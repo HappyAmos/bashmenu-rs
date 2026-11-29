@@ -158,7 +158,7 @@ impl HelpModal {
 
         // Collect wrapped lines with formatting tags
         let mut wrapped_lines: Vec<ratatui::text::Line<'static>> = Vec::new();
-        let mut in_code_block = false;
+        let mut in_code_block: Option<(char, usize)> = None;
 
         let raw_lines: Vec<&str> = self.raw_content.lines().collect();
         let mut line_idx = 0;
@@ -167,9 +167,26 @@ impl HelpModal {
             let line = raw_lines[line_idx];
             let trimmed = line.trim();
 
-            // 1. Fenced code block delimiters
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                in_code_block = !in_code_block;
+            // 1. Fenced code block delimiters (CommonMark fence char + length matching)
+            if let Some((open_ch, open_len)) = in_code_block {
+                if trimmed.len() >= open_len && trimmed.chars().all(|c| c == open_ch) {
+                    in_code_block = None;
+                    wrapped_lines.push(ratatui::text::Line::from(vec![
+                        ratatui::text::Span::styled(
+                            line.to_string(),
+                            Style::default()
+                                .fg(Color::DarkGray)
+                                .bg(styles.background)
+                                .add_modifier(Modifier::DIM),
+                        ),
+                    ]));
+                    line_idx += 1;
+                    continue;
+                }
+            } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                let fence_ch = trimmed.chars().next().unwrap_or('`');
+                let fence_len = trimmed.chars().take_while(|&c| c == fence_ch).count();
+                in_code_block = Some((fence_ch, fence_len));
                 wrapped_lines.push(ratatui::text::Line::from(vec![
                     ratatui::text::Span::styled(
                         line.to_string(),
@@ -184,7 +201,7 @@ impl HelpModal {
             }
 
             // 2. Lines inside code block
-            if in_code_block {
+            if in_code_block.is_some() {
                 let wrapped = wrap_help_text(line, avail_w);
                 for wl in wrapped {
                     wrapped_lines.push(ratatui::text::Line::from(vec![
@@ -603,5 +620,90 @@ mod tests {
             frame0, frame1,
             "Overflowing value cell should scroll horizontally via marquee"
         );
+    }
+
+    #[test]
+    fn test_help_modal_nested_fenced_code_blocks() {
+        let md = "\
+~~~markdown
+```bashmenu-bash: id=\"greet\"
+echo hi
+```
+After inner fence
+~~~
+Outside text
+";
+        let modal = HelpModal::new("Nested Fence", md);
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let inner = modal.render(area, &styles, &mut buf);
+
+        // Find the row containing "After inner fence" — it must still be Yellow (inside outer ~~~)
+        let mut found_after = false;
+        let mut found_outside = false;
+        for y in inner.y..inner.y + inner.height {
+            let row_text: String = (inner.x..inner.x + inner.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            if let Some(col) = row_text.find("After inner fence") {
+                found_after = true;
+                assert_eq!(
+                    buf[(inner.x + col as u16, y)].fg,
+                    Color::Yellow,
+                    "Line after inner backtick fence must remain inside outer tilde code block"
+                );
+            }
+            if let Some(col) = row_text.find("Outside text") {
+                found_outside = true;
+                assert_ne!(
+                    buf[(inner.x + col as u16, y)].fg,
+                    Color::Yellow,
+                    "Line after closing tilde fence must be normal text"
+                );
+            }
+        }
+        assert!(found_after, "Expected 'After inner fence' to be rendered");
+        assert!(found_outside, "Expected 'Outside text' to be rendered");
+    }
+
+    #[test]
+    fn test_markdown_reference_is_vanilla_and_macros_documents_interactive_schema() {
+        let md = bashmenu_core::markdown_reference_text();
+        assert!(md.contains("# Markdown Syntax Reference"));
+        assert!(md.contains("**Bold**"));
+        assert!(!md.contains("interactive: true"));
+        assert!(!md.contains("bashmenu-bash"));
+
+        let cfg = bashmenu_core::BashMenuConfig::default();
+        let ctx = bashmenu_core::MacroContext::new(&cfg);
+        let macros = bashmenu_core::render_placeholder_help_text(&ctx);
+        for needle in [
+            "interactive: true",
+            "{imarkdown:<path>}",
+            "#!/usr/bin/env -S bashmenu --imarkdown",
+            "{input:",
+            "{radio:",
+            "{checkbox:",
+            "{button:",
+            "{run:",
+            "{page:",
+            "page=\"page1\"",
+            "clipboard-copy",
+            "{clear}",
+            "{id:",
+            "bashmenu-bash: id=",
+        ] {
+            assert!(
+                macros.contains(needle),
+                "render_placeholder_help_text() must document `{needle}`"
+            );
+        }
+
+        let modal = HelpModal::new("Placeholders & Macros", &macros);
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 90, 30);
+        let mut buf = Buffer::empty(area);
+        modal.render(area, &styles, &mut buf);
     }
 }

@@ -1922,6 +1922,129 @@ fn parse_quoted_value(s: &str) -> Option<(String, &str)> {
     None
 }
 
+/// Splits the inner argument list of `{concat: ...}` on unquoted, top-level
+/// (`brace_depth == 0`) `:` separators, unquoting quoted literals while
+/// preserving whitespace inside quotes.
+fn split_concat_args(inner: &str) -> Vec<(String, bool)> {
+    let mut args = Vec::new();
+    let mut rest = inner.trim();
+
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if let Some(stripped) = rest.strip_prefix(':') {
+            // Empty argument before `:`
+            args.push((String::new(), false));
+            rest = stripped;
+            continue;
+        }
+
+        if matches!(rest.as_bytes().first(), Some(b'"' | b'\'' | b'`')) {
+            if let Some((qval, tail)) = parse_quoted_value(rest) {
+                args.push((qval, true));
+                let after_ws = tail.trim_start();
+                if let Some(stripped) = after_ws.strip_prefix(':') {
+                    rest = stripped;
+                    if rest.trim().is_empty() {
+                        args.push((String::new(), false));
+                        break;
+                    }
+                    continue;
+                } else {
+                    rest = after_ws;
+                    continue;
+                }
+            }
+        }
+
+        let mut depth = 0usize;
+        let mut in_quote: Option<char> = None;
+        let mut escaped = false;
+        let mut split_at = rest.len();
+        for (idx, ch) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' && in_quote.is_some() {
+                escaped = true;
+                continue;
+            }
+            if let Some(q) = in_quote {
+                if ch == q {
+                    in_quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '"' | '\'' | '`' => in_quote = Some(ch),
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                ':' if depth == 0 => {
+                    split_at = idx;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let seg = rest[..split_at].trim();
+        args.push((seg.to_string(), false));
+        if split_at < rest.len() {
+            rest = &rest[split_at + 1..];
+            if rest.trim().is_empty() {
+                args.push((String::new(), false));
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    args
+}
+
+/// Expands all unescaped `{concat: <s1>: <s2>[: ...]}` string concatenation
+/// directives, including arbitrarily nested `{concat:...}` expressions.
+pub fn expand_concat_macros(text: &str) -> String {
+    expand_concat_internal(text, 0)
+}
+
+fn expand_concat_internal(text: &str, depth: usize) -> String {
+    if depth >= 16 || !text.contains("{concat:") {
+        return text.to_string();
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut cursor = 0usize;
+
+    while let Some(rel) = text[cursor..].find("{concat:") {
+        let start = cursor + rel;
+        if start > 0 && bytes[start - 1] == b'{' {
+            out.push_str(&text[cursor..start + 8]);
+            cursor = start + 8;
+            continue;
+        }
+        if let Some(end) = scan_balanced_macro_end(text, start) {
+            out.push_str(&text[cursor..start]);
+            let inner = &text[start + 8..end - 1];
+            for (arg, was_quoted) in split_concat_args(inner) {
+                if !was_quoted && arg.contains("{concat:") {
+                    out.push_str(&expand_concat_internal(&arg, depth + 1));
+                } else {
+                    out.push_str(&arg);
+                }
+            }
+            cursor = end;
+        } else {
+            out.push_str(&text[cursor..start + 8]);
+            cursor = start + 8;
+        }
+    }
+
+    out.push_str(&text[cursor..]);
+    out
+}
+
 /// Checks if `rest` starts with a recognized inline macro key/flag token.
 fn starts_with_macro_key(rest: &str) -> bool {
     let trimmed = rest.trim_start();
@@ -2594,6 +2717,11 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
             .to_string();
     }
 
+    // 8. String concatenation: {concat: <s1>: <s2>[: ...]}
+    if res.contains("{concat:") {
+        res = expand_concat_macros(&res);
+    }
+
     // Recursive resolution (up to depth 3) if placeholders remain
     if res.contains('{') && depth < 3 {
         res = interpolate_internal(&res, ctx, depth + 1);
@@ -2713,5 +2841,55 @@ Body text
         let (fm2, body2) = parse_markdown_frontmatter_full(no_fm);
         assert_eq!(fm2.title, None);
         assert_eq!(body2, "# Plain Doc\n");
+    }
+
+    #[test]
+    fn test_concat_macro_basic_nested_and_with_placeholders() {
+        let config = BashMenuConfig::default();
+        let mut ctx = MacroContext::new(&config);
+        ctx.extra_vars
+            .insert("os".to_string(), "Ubuntu".to_string());
+
+        // Basic 2-arg concat
+        assert_eq!(
+            interpolate_placeholders(r#"{concat: "wel": "come"}"#, &ctx),
+            "welcome"
+        );
+
+        // Nested concat with live {id:...} preserved for interactive Markdown
+        let nested =
+            interpolate_placeholders(r#"{concat: {concat: "on a ": {id:os}}: " machine!"}"#, &ctx);
+        assert_eq!(nested, "on a {id:os} machine!");
+
+        // Then resolved via substitute_id_placeholders (even when value contains `:`)
+        let vars = HashMap::from([("os".to_string(), "Ubuntu: 24.04".to_string())]);
+        assert_eq!(
+            crate::substitute_id_placeholders(&nested, &vars),
+            "on a Ubuntu: 24.04 machine!"
+        );
+        // Also works directly in substitute_id_placeholders without prior interpolate_placeholders
+        assert_eq!(
+            crate::substitute_id_placeholders(
+                r#"{concat: {concat: "on a ": {id:os}}: " machine!"}"#,
+                &vars
+            ),
+            "on a Ubuntu: 24.04 machine!"
+        );
+
+        // Mixed with standard placeholders + quoted colons/braces + 3+ args
+        assert_eq!(
+            interpolate_placeholders(r#"{concat: "OS: ": {os}: " [ok]"}"#, &ctx),
+            "OS: Ubuntu [ok]"
+        );
+        assert_eq!(
+            interpolate_placeholders(r#"{concat: "a:b": "c}d"}"#, &ctx),
+            "a:bc}d"
+        );
+
+        // Double-brace escaping preserves literal {concat:...}
+        assert_eq!(
+            interpolate_placeholders(r#"{{concat: "wel": "come"}}"#, &ctx),
+            r#"{concat: "wel": "come"}"#
+        );
     }
 }

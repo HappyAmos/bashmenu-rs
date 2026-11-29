@@ -881,6 +881,9 @@ Environment inspection directive. Displays an environment overview table modal s
 .B {info:<path>}
 User-defined Markdown popup directive (e.g., {info:{bashmenu_dir}/info.md} or {info:~/.config/bashmenu/info.md}). Parses optional YAML frontmatter keys (`--- ... ---` block with title, width as a 1..100 percentage of window width, and height as a 1..100 percentage of window height), expands placeholders in the title and Markdown body, and renders the content in a popup modal. When content exceeds the visible window height, a vertical scrollbar is shown and text can be scrolled using keyboard keys (Up/Down/PgUp/PgDn/Home/End) or the mouse (scroll wheel and scrollbar clicks/drags).
 .TP
+.B {concat: <s1>: <s2>[: ...]}
+Universal string concatenation directive available everywhere macros are expanded. Joins two or more colon-separated quoted or unquoted strings/macros and supports arbitrary nesting (e.g., {concat: "wel": "come"} produces "welcome", or {concat: {concat: "on a ": {id:os}}: " machine!"}).
+.TP
 .B {{<placeholder>}}
 Double-brace escaping: renders literal {<placeholder>} without expanding its value (e.g., {{user}} renders as {user}, and {{{user}}} renders as {username_value}). Works across {info:<path>} Markdown files, about.md, menu labels, titles, and messages.
 .TP
@@ -1157,15 +1160,67 @@ normally.
 Every \fB{input}\fR, \fB{radio}\fR, and \fB{checkbox}\fR exports its \fBid\fR
 as a Bash environment variable (\fB$VAR\fR) and expands \fB{id:VAR}\fR inside
 both Markdown text and \fBbashmenu-bash\fR blocks. Scripts can open live
-\fB{param:...}\fR, \fB{message:...}\fR, and \fB{toast:...}\fR popups and write
-computed values back to the document via \fB{id:VAR="VALUE"}\fR.
+\fB{param:...}\fR, \fB{message:...}\fR, and \fB{toast:...}\fR popups, expand
+static placeholders with \fBbm_placeholder '{version}'\fR, and write
+computed values back to the document via \fB{id:VAR="VALUE"}\fR (or
+\fBbm_set\fR).
 .IP \(bu 2
-.B Soft-Refresh & Controls:
+.B Soft-Refresh, Auto-Run & Page Controls:
 Pressing \fBEnter\fR, \fBTab\fR, or \fBShift+Tab\fR in an input (or toggling a
-radio/checkbox) soft-refreshes \fB{id:...}\fR live. \fBtype="action"\fR buttons
-run scripts in-place without closing; \fBtype="submit"\fR/\fB"ok"\fR run their
-optional action and clear/continue past \fB{clear}\fR (or close);
+radio/checkbox) soft-refreshes \fB{id:...}\fR live. \fB{run: blockId}\fR
+executes a reserved script block once before its page loads (showing an error
+toast and top-of-page warning banner on non-zero exit). Both \fB{button:...}\fR
+and \fB{run:...}\fR accept optional \fBargs="--flag val"\fR, shell-tokenized
+into positional \fB$1\fR, \fB$2\fR, \fB"$@"\fR with per-token \fB{id:...}\fR
+expansion. \fB{page}\fR / \fB{page: id="page1": title="..."}\fR defines pages
+(\fB{clear}\fR is kept for backwards compatibility). \fBtype="action"\fR runs
+scripts in-place; \fBtype="clipboard-copy"\fR copies \fBdata="..."\fR to the
+system clipboard and displays a confirmation toast (also available in scripts
+via \fB{clipboard-copy:"..."}\fR / \fBbm_clipboard\fR); \fBtype="back"\fR,
+\fBtype="forward"\fR (or
+\fBaction="{back}"\fR/\fB"{forward}"\fR), and \fBpage="page1"\fR navigate
+between pages; \fBtype="submit"\fR/\fB"ok"\fR advance or close;
 \fBtype="cancel"\fR exits immediately.
+.PP
+.B Button Types (type="..."):
+.TP
+.B submit (default: "Submit"), ok (default: "OK")
+Runs optional \fBaction\fR, then advances to the next \fB{page}\fR / \fB{clear}\fR (or closes with exit code 0).
+.TP
+.B action (aliases: button, run; default: "Run")
+Runs \fBaction\fR in-place and stays on the current page.
+.TP
+.B back (default: "Back")
+Runs optional \fBaction\fR, then navigates to the previous page.
+.TP
+.B forward (alias: next; default: "Next")
+Runs optional \fBaction\fR, then navigates to the next page.
+.TP
+.B clipboard-copy (default: "Copy")
+Copies \fBdata="..."\fR to the system clipboard and displays a "Copied to clipboard" toast (plus optional \fBaction\fR).
+.TP
+.B cancel (default: "Cancel")
+Runs optional cleanup \fBaction\fR and closes immediately (exit code 1).
+.PP
+.B Button Actions & Attributes:
+.TP
+.B action="<blockId>"
+Executes the reserved \fBbashmenu-bash: id="<blockId>"\fR script block.
+.TP
+.B action="{back}", action="{forward}", action="{next}"
+Built-in shorthand navigation actions to move to the previous or next page.
+.TP
+.B args="--flag 'val'"
+Shell-tokenized positional arguments (\fB$1\fR, \fB$2\fR, \fB"$@"\fR) passed to \fBaction\fR with per-token \fB{id:...}\fR expansion.
+.TP
+.B data="text"
+Generic payload (supports \fB{user}\fR, \fB{id:...}\fR, \fB{concat:...}\fR); used by \fBtype="clipboard-copy"\fR.
+.TP
+.B page="page1"
+Jumps directly to \fB{page: id="page1"}\fR (runs optional \fBaction\fR first).
+.TP
+.B text="..." / label="..."
+Custom visible button label override (supports placeholders).
 .PP
 .B Example Interactive Markdown File:
 .RS

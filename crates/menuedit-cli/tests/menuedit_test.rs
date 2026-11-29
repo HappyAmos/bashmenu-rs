@@ -2325,3 +2325,82 @@ fn test_item_edit_modal_uses_ok_button_instead_of_save_ctrl_s() {
     );
     assert!(matches!(res, ItemEditResult::Save(_)));
 }
+
+#[test]
+fn test_type_picker_marquee_scrolls_overflowing_item_issue_127() {
+    use crossterm::event::KeyCode;
+    use menuedit_cli::type_picker::ItemTypePickerModal;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    let mut picker = ItemTypePickerModal::new("imarkdown");
+    let theme = bashmenu_core::Theme::default();
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&theme, true);
+    let area = Rect::new(0, 0, 44, 22);
+
+    let render_text = |p: &mut ItemTypePickerModal| -> String {
+        let mut buf = Buffer::empty(area);
+        p.render(area, &styles, &mut buf);
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let frame0 = render_text(&mut picker);
+    for _ in 0..8 {
+        picker.tick_marquee();
+    }
+    assert!(picker.marquee.offset > 0);
+    let frame1 = render_text(&mut picker);
+    assert_ne!(
+        frame0, frame1,
+        "Selected overflowing item in ItemTypePickerModal must marquee horizontally"
+    );
+
+    // Navigating to another item resets marquee offset
+    picker.handle_key(KeyCode::Up);
+    assert_eq!(picker.marquee.offset, 0);
+}
+
+#[test]
+fn test_submenu_rename_updates_submenu_title_issue_114() {
+    use bashmenu_core::MenuItem;
+    use menuedit_cli::item_edit::ItemEditModal;
+    use menuedit_cli::mutate_item_type;
+
+    // 1. Create a new submenu (simulating `menuedit` 'a' -> 'submenu')
+    let mut item = MenuItem {
+        label: "New submenu".to_string(),
+        ..Default::default()
+    };
+    mutate_item_type(&mut item, "submenu");
+    assert_eq!(
+        item.submenu.as_ref().map(|s| s.title.as_str()),
+        Some("New submenu")
+    );
+
+    // 2. Rename the submenu in ItemEditModal to "GitHub" and save
+    let mut modal = ItemEditModal::new(&item);
+    modal.title_input.set_text("GitHub");
+    let updated = modal.build_updated_item();
+    assert_eq!(updated.label, "GitHub");
+    assert_eq!(
+        updated.submenu.as_ref().map(|s| s.title.as_str()),
+        Some("GitHub"),
+        "Renaming a submenu must synchronize submenu.title instead of leaving 'New submenu'"
+    );
+
+    // 3. Renaming again from "GitHub" -> "GitHub Tools" keeps submenu.title synced
+    let mut modal2 = ItemEditModal::new(&updated);
+    modal2.title_input.set_text("GitHub Tools");
+    let updated2 = modal2.build_updated_item();
+    assert_eq!(
+        updated2.submenu.as_ref().map(|s| s.title.as_str()),
+        Some("GitHub Tools")
+    );
+}

@@ -4,15 +4,15 @@
 use super::frame::{is_close_button_clicked, render_modal_frame, render_modal_scrollbar};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::{
-    substitute_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec, InputFieldSpec,
-    MarkdownFormBlock, RadioLayout, RadioSpec,
+    expand_script_args, substitute_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec,
+    InputFieldSpec, MarkdownFormBlock, PageMeta, RadioLayout, RadioSpec,
 };
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Action emitted by [`InteractiveMarkdownModal`] on user input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub enum InteractiveFormAction {
     Continue {
         /// Optional reserved `bashmenu-bash:id="..."` block to run.
         action: Option<String>,
+        /// Expanded positional arguments (`$1`, `$2`, ...) from `args="..."`.
+        args: Vec<String>,
         /// Committed `id -> value` map across all visited pages.
         vars: HashMap<String, String>,
     },
@@ -28,6 +30,48 @@ pub enum InteractiveFormAction {
     RunInPlace {
         /// Optional reserved `bashmenu-bash:id="..."` block to run.
         action: Option<String>,
+        /// Expanded positional arguments (`$1`, `$2`, ...) from `args="..."`.
+        args: Vec<String>,
+        /// Committed `id -> value` map across all visited pages.
+        vars: HashMap<String, String>,
+    },
+    /// A `back` button (or `action="{back}"`) was activated.
+    NavigateBack {
+        /// Optional reserved `bashmenu-bash:id="..."` block to run before navigating.
+        action: Option<String>,
+        /// Expanded positional arguments (`$1`, `$2`, ...) from `args="..."`.
+        args: Vec<String>,
+        /// Committed `id -> value` map across all visited pages.
+        vars: HashMap<String, String>,
+    },
+    /// A `forward` / `next` button (or `action="{forward}"`) was activated.
+    NavigateForward {
+        /// Optional reserved `bashmenu-bash:id="..."` block to run before navigating.
+        action: Option<String>,
+        /// Expanded positional arguments (`$1`, `$2`, ...) from `args="..."`.
+        args: Vec<String>,
+        /// Committed `id -> value` map across all visited pages.
+        vars: HashMap<String, String>,
+    },
+    /// A button with `page="<id>"` was activated to jump to a named `{page: id="..."}`.
+    NavigateToPage {
+        /// Target page ID to jump to.
+        page_id: String,
+        /// Optional reserved `bashmenu-bash:id="..."` block to run before jumping.
+        action: Option<String>,
+        /// Expanded positional arguments (`$1`, `$2`, ...) from `args="..."`.
+        args: Vec<String>,
+        /// Committed `id -> value` map across all visited pages.
+        vars: HashMap<String, String>,
+    },
+    /// A `clipboard-copy` button was activated to copy `data` to the system clipboard.
+    ClipboardCopy {
+        /// Expanded text payload from `data="..."` (with `{id:...}` and `{concat:...}` resolved).
+        data: String,
+        /// Optional reserved `bashmenu-bash:id="..."` block to run after copying.
+        action: Option<String>,
+        /// Expanded positional arguments (`$1`, `$2`, ...) from `args="..."`.
+        args: Vec<String>,
         /// Committed `id -> value` map across all visited pages.
         vars: HashMap<String, String>,
     },
@@ -35,6 +79,8 @@ pub enum InteractiveFormAction {
     Cancel {
         /// Optional reserved `bashmenu-bash:id="..."` cleanup block to run.
         action: Option<String>,
+        /// Expanded positional arguments (`$1`, `$2`, ...) from `args="..."`.
+        args: Vec<String>,
         /// Committed `id -> value` map across all visited pages.
         vars: HashMap<String, String>,
     },
@@ -122,19 +168,28 @@ pub struct InputFieldState {
     pub scroll_y: usize,
     /// Horizontal scroll offset for single-line inputs.
     pub scroll_x: usize,
+    /// True once the user has manually edited this field.
+    pub dirty: bool,
 }
 
 impl InputFieldState {
     /// Creates an editable input state pre-populated with `spec.default_value`.
     pub fn from_spec(spec: InputFieldSpec) -> Self {
+        let initial = spec.default_value.clone();
+        Self::from_spec_with_initial(spec, &initial)
+    }
+
+    /// Creates an editable input state pre-populated with `initial` while keeping
+    /// `spec.default_value` intact as the original template.
+    pub fn from_spec_with_initial(spec: InputFieldSpec, initial: &str) -> Self {
         let lines: Vec<String> = if spec.multiline {
-            if spec.default_value.is_empty() {
+            if initial.is_empty() {
                 vec![String::new()]
             } else {
-                spec.default_value.lines().map(String::from).collect()
+                initial.lines().map(String::from).collect()
             }
         } else {
-            vec![spec.default_value.replace(['\r', '\n'], " ")]
+            vec![initial.replace(['\r', '\n'], " ")]
         };
         let cursor_row = lines.len().saturating_sub(1);
         let cursor_col = lines[cursor_row].chars().count();
@@ -145,6 +200,7 @@ impl InputFieldState {
             cursor_col,
             scroll_y: 0,
             scroll_x: 0,
+            dirty: false,
         }
     }
 
@@ -174,6 +230,7 @@ impl InputFieldState {
         if !self.spec.multiline && (ch == '\n' || ch == '\r') {
             return;
         }
+        self.dirty = true;
         if ch == '\n' {
             let line = &mut self.lines[self.cursor_row];
             let byte_idx = Self::byte_index_at(line, self.cursor_col);
@@ -210,6 +267,7 @@ impl InputFieldState {
             let end = Self::byte_index_at(line, self.cursor_col);
             line.replace_range(start..end, "");
             self.cursor_col -= 1;
+            self.dirty = true;
         } else if self.spec.multiline && self.cursor_row > 0 {
             let removed = self.lines.remove(self.cursor_row);
             self.cursor_row -= 1;
@@ -217,6 +275,7 @@ impl InputFieldState {
             self.lines[self.cursor_row].push_str(&removed);
             self.cursor_col = prev_len;
             self.ensure_cursor_visible();
+            self.dirty = true;
         }
     }
 
@@ -228,9 +287,11 @@ impl InputFieldState {
             let start = Self::byte_index_at(line, self.cursor_col);
             let end = Self::byte_index_at(line, self.cursor_col + 1);
             line.replace_range(start..end, "");
+            self.dirty = true;
         } else if self.spec.multiline && self.cursor_row + 1 < self.lines.len() {
             let next = self.lines.remove(self.cursor_row + 1);
             self.lines[self.cursor_row].push_str(&next);
+            self.dirty = true;
         }
     }
 
@@ -267,10 +328,16 @@ pub struct InteractiveMarkdownModal {
     pub width_percent: Option<u16>,
     /// Optional window height as percentage of terminal height (`1..=100`).
     pub height_percent: Option<u16>,
-    /// Ordered pages separated by `{clear}`.
+    /// Ordered pages separated by `{page}` / `{clear}`.
     pub pages: Vec<Vec<MarkdownFormBlock>>,
+    /// Per-page metadata (`id`, `title`) parallel to [`Self::pages`].
+    pub page_meta: Vec<PageMeta>,
     /// Index of the currently displayed page (`0..pages.len()`).
     pub current_page: usize,
+    /// `(page_idx, run_idx)` pairs for `{run:...}` blocks that have already fired once.
+    pub executed_runs: HashSet<(usize, usize)>,
+    /// Warning-colored error messages pinned at the top of the current page.
+    pub error_banners: Vec<String>,
     /// Runtime state for each [`MarkdownFormBlock::Input`] on the current page.
     pub fields: Vec<InputFieldState>,
     /// Runtime state for each [`MarkdownFormBlock::Radio`] on the current page.
@@ -299,6 +366,9 @@ pub struct InteractiveMarkdownModal {
     last_button_rects: RefCell<Vec<Rect>>,
     /// Cached fallback `[ OK ]` button screen rectangle.
     last_ok_rect: RefCell<Option<Rect>>,
+    /// Cached `(focus_target, start_vrow, end_vrow)` spans from the last render pass
+    /// so `Tab` / `Shift+Tab` auto-scrolls the viewport to keep focused controls visible.
+    last_focus_vrows: RefCell<Vec<(FormFocus, usize, usize)>>,
 }
 
 impl InteractiveMarkdownModal {
@@ -312,12 +382,16 @@ impl InteractiveMarkdownModal {
         if pages.is_empty() {
             pages.push(Vec::new());
         }
+        let page_meta = vec![PageMeta::default(); pages.len()];
         let mut modal = Self {
             title: title.into(),
             width_percent: None,
             height_percent: None,
             pages,
+            page_meta,
             current_page: 0,
+            executed_runs: HashSet::new(),
+            error_banners: Vec::new(),
             fields: Vec::new(),
             radios: Vec::new(),
             checkboxes: Vec::new(),
@@ -332,6 +406,7 @@ impl InteractiveMarkdownModal {
             last_checkbox_rects: RefCell::new(Vec::new()),
             last_button_rects: RefCell::new(Vec::new()),
             last_ok_rect: RefCell::new(None),
+            last_focus_vrows: RefCell::new(Vec::new()),
         };
         modal.load_current_page();
         modal
@@ -348,6 +423,56 @@ impl InteractiveMarkdownModal {
         self
     }
 
+    /// Attaches per-page metadata (`id`, `title`) parsed from `{page:...}` directives.
+    pub fn with_page_meta(mut self, mut meta: Vec<PageMeta>) -> Self {
+        meta.resize_with(self.pages.len(), PageMeta::default);
+        self.page_meta = meta;
+        self
+    }
+
+    /// Returns the effective modal title for the current page (preferring
+    /// `{page: title="..."}` over the document title, with `{id:...}` expanded).
+    pub fn active_title(&self) -> String {
+        let raw = self
+            .page_meta
+            .get(self.current_page)
+            .and_then(|m| m.title.as_deref())
+            .unwrap_or(&self.title);
+        substitute_id_placeholders(raw, &self.committed_vars)
+    }
+
+    /// Appends a warning-colored error banner to display at the top of the current page.
+    pub fn push_error_banner(&mut self, msg: impl Into<String>) {
+        let text = msg.into();
+        if !text.trim().is_empty() {
+            self.error_banners.push(text);
+        }
+    }
+
+    /// Clears any warning/error banners pinned at the top of the current page.
+    pub fn clear_error_banners(&mut self) {
+        self.error_banners.clear();
+    }
+
+    /// Collects and marks as executed all unexecuted `{run:...}` directives on
+    /// the current page in document order as `(block_id, optional_raw_args)`.
+    pub fn take_pending_runs(&mut self) -> Vec<(String, Option<String>)> {
+        let mut pending = Vec::new();
+        let page_idx = self.current_page;
+        let mut run_idx = 0usize;
+        if let Some(blocks) = self.pages.get(page_idx) {
+            for b in blocks {
+                if let MarkdownFormBlock::Run { id, args } = b {
+                    if self.executed_runs.insert((page_idx, run_idx)) {
+                        pending.push((id.clone(), args.clone()));
+                    }
+                    run_idx += 1;
+                }
+            }
+        }
+        pending
+    }
+
     /// Populates `fields`, `radios`, `checkboxes`, `buttons`, `committed_vars` defaults,
     /// and initial focus for `self.current_page`.
     fn load_current_page(&mut self) {
@@ -359,7 +484,30 @@ impl InteractiveMarkdownModal {
             for b in blocks {
                 match b {
                     MarkdownFormBlock::Input { spec, .. } => {
-                        let st = InputFieldState::from_spec(spec.clone());
+                        let (initial, was_prev) = if !spec.id.is_empty() {
+                            if let Some(prev) = self.committed_vars.get(&spec.id) {
+                                (prev.clone(), true)
+                            } else {
+                                (
+                                    substitute_id_placeholders(
+                                        &spec.default_value,
+                                        &self.committed_vars,
+                                    ),
+                                    false,
+                                )
+                            }
+                        } else {
+                            (
+                                substitute_id_placeholders(
+                                    &spec.default_value,
+                                    &self.committed_vars,
+                                ),
+                                false,
+                            )
+                        };
+                        let mut st =
+                            InputFieldState::from_spec_with_initial(spec.clone(), &initial);
+                        st.dirty = was_prev;
                         if !st.spec.id.is_empty() {
                             self.committed_vars
                                 .entry(st.spec.id.clone())
@@ -368,27 +516,36 @@ impl InteractiveMarkdownModal {
                         self.fields.push(st);
                     }
                     MarkdownFormBlock::Radio(spec) => {
-                        let st = RadioFieldState::from_spec(spec.clone());
+                        let mut st = RadioFieldState::from_spec(spec.clone());
                         if !st.spec.id.is_empty() {
-                            self.committed_vars
-                                .entry(st.spec.id.clone())
-                                .or_insert_with(|| st.value());
+                            if let Some(prev) = self.committed_vars.get(&st.spec.id) {
+                                if let Some(idx) = st.spec.options.iter().position(|o| o == prev) {
+                                    st.selected = idx;
+                                }
+                            } else {
+                                self.committed_vars.insert(st.spec.id.clone(), st.value());
+                            }
                         }
                         self.radios.push(st);
                     }
                     MarkdownFormBlock::Checkbox(spec) => {
-                        let st = CheckboxFieldState::from_spec(spec.clone());
+                        let mut st = CheckboxFieldState::from_spec(spec.clone());
                         if !st.spec.id.is_empty() {
-                            self.committed_vars
-                                .entry(st.spec.id.clone())
-                                .or_insert_with(|| st.value());
+                            if let Some(prev) = self.committed_vars.get(&st.spec.id) {
+                                st.checked = matches!(
+                                    prev.trim().to_ascii_lowercase().as_str(),
+                                    "true" | "1" | "yes" | "on"
+                                );
+                            } else {
+                                self.committed_vars.insert(st.spec.id.clone(), st.value());
+                            }
                         }
                         self.checkboxes.push(st);
                     }
                     MarkdownFormBlock::Buttons(btns) => {
                         self.buttons.extend(btns.iter().cloned());
                     }
-                    MarkdownFormBlock::Text(_) => {}
+                    MarkdownFormBlock::Text(_) | MarkdownFormBlock::Run { .. } => {}
                 }
             }
         }
@@ -401,22 +558,59 @@ impl InteractiveMarkdownModal {
             .unwrap_or(FormFocus::FallbackOk);
     }
 
-    /// Returns true if another `{clear}` page follows the current page.
+    /// Returns true if a previous page exists before the current page.
+    pub fn has_prev_page(&self) -> bool {
+        self.current_page > 0
+    }
+
+    /// Returns true if another `{page}` / `{clear}` page follows the current page.
     pub fn has_next_page(&self) -> bool {
         self.current_page + 1 < self.pages.len()
     }
 
-    /// Advances to the next `{clear}` page (clearing the visible document while
-    /// preserving `committed_vars`). Returns `false` if already on the last page.
-    pub fn advance_page(&mut self) -> bool {
-        if self.current_page + 1 < self.pages.len() {
+    /// Navigates to the previous page while preserving `committed_vars`.
+    /// Returns `false` if already on page 0.
+    pub fn prev_page(&mut self) -> bool {
+        if self.current_page > 0 {
             self.soft_refresh();
-            self.current_page += 1;
+            self.current_page -= 1;
+            self.error_banners.clear();
             self.load_current_page();
             true
         } else {
             false
         }
+    }
+
+    /// Advances to the next `{page}` / `{clear}` page (clearing the visible document while
+    /// preserving `committed_vars`). Returns `false` if already on the last page.
+    pub fn advance_page(&mut self) -> bool {
+        if self.current_page + 1 < self.pages.len() {
+            self.soft_refresh();
+            self.current_page += 1;
+            self.error_banners.clear();
+            self.load_current_page();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Jumps directly to the page whose `{page: id="..."}` matches `target_id`.
+    /// Returns `false` if no page has that ID.
+    pub fn go_to_page_id(&mut self, target_id: &str) -> bool {
+        let Some(idx) = self
+            .page_meta
+            .iter()
+            .position(|m| m.id.as_deref() == Some(target_id))
+        else {
+            return false;
+        };
+        self.soft_refresh();
+        self.current_page = idx;
+        self.error_banners.clear();
+        self.load_current_page();
+        true
     }
 
     /// Commits all current page input, radio, and checkbox values into [`Self::committed_vars`].
@@ -441,12 +635,22 @@ impl InteractiveMarkdownModal {
     /// Sets a variable in [`Self::committed_vars`] (e.g. from `{id:var="value"}`
     /// script write-back) and synchronizes any matching widget on the current page.
     pub fn set_var(&mut self, id: String, value: String) {
+        self.committed_vars.insert(id.clone(), value.clone());
+        let mut derived_updates: Vec<(String, String)> = Vec::new();
         for f in &mut self.fields {
             if f.spec.id == id {
-                let mut spec = f.spec.clone();
-                spec.default_value = value.clone();
-                *f = InputFieldState::from_spec(spec);
+                *f = InputFieldState::from_spec_with_initial(f.spec.clone(), &value);
+            } else if !f.dirty && f.spec.default_value.contains("{id:") {
+                let expanded =
+                    substitute_id_placeholders(&f.spec.default_value, &self.committed_vars);
+                *f = InputFieldState::from_spec_with_initial(f.spec.clone(), &expanded);
+                if !f.spec.id.is_empty() {
+                    derived_updates.push((f.spec.id.clone(), f.value()));
+                }
             }
+        }
+        for (k, v) in derived_updates {
+            self.committed_vars.insert(k, v);
         }
         for r in &mut self.radios {
             if r.spec.id == id {
@@ -463,7 +667,6 @@ impl InteractiveMarkdownModal {
                 );
             }
         }
-        self.committed_vars.insert(id, value);
     }
 
     /// Returns the display label for a [`ButtonSpec`].
@@ -475,6 +678,9 @@ impl InteractiveMarkdownModal {
             ButtonType::Submit => "Submit".to_string(),
             ButtonType::Ok => t!("common.buttons.ok"),
             ButtonType::Action => "Run".to_string(),
+            ButtonType::Back => "Back".to_string(),
+            ButtonType::Forward => "Next".to_string(),
+            ButtonType::ClipboardCopy => "Copy".to_string(),
             ButtonType::Cancel => t!("common.buttons.cancel"),
         }
     }
@@ -482,17 +688,49 @@ impl InteractiveMarkdownModal {
     /// Emits the [`InteractiveFormAction`] for activating `spec`.
     fn activate_button(&mut self, spec: &ButtonSpec) -> InteractiveFormAction {
         self.soft_refresh();
+        let args = expand_script_args(spec.args.as_deref(), &self.committed_vars);
+        if let Some(ref page_id) = spec.page {
+            return InteractiveFormAction::NavigateToPage {
+                page_id: page_id.clone(),
+                action: spec.action.clone(),
+                args,
+                vars: self.committed_vars.clone(),
+            };
+        }
         match spec.button_type {
             ButtonType::Cancel => InteractiveFormAction::Cancel {
                 action: spec.action.clone(),
+                args,
                 vars: self.committed_vars.clone(),
             },
+            ButtonType::Back => InteractiveFormAction::NavigateBack {
+                action: spec.action.clone(),
+                args,
+                vars: self.committed_vars.clone(),
+            },
+            ButtonType::Forward => InteractiveFormAction::NavigateForward {
+                action: spec.action.clone(),
+                args,
+                vars: self.committed_vars.clone(),
+            },
+            ButtonType::ClipboardCopy => {
+                let raw_data = spec.data.as_deref().unwrap_or("");
+                let data = substitute_id_placeholders(raw_data, &self.committed_vars);
+                InteractiveFormAction::ClipboardCopy {
+                    data,
+                    action: spec.action.clone(),
+                    args,
+                    vars: self.committed_vars.clone(),
+                }
+            }
             ButtonType::Action => InteractiveFormAction::RunInPlace {
                 action: spec.action.clone(),
+                args,
                 vars: self.committed_vars.clone(),
             },
             ButtonType::Submit | ButtonType::Ok => InteractiveFormAction::Continue {
                 action: spec.action.clone(),
+                args,
                 vars: self.committed_vars.clone(),
             },
         }
@@ -541,7 +779,7 @@ impl InteractiveMarkdownModal {
                             btn_i += 1;
                         }
                     }
-                    MarkdownFormBlock::Text(_) => {}
+                    MarkdownFormBlock::Text(_) | MarkdownFormBlock::Run { .. } => {}
                 }
             }
         }
@@ -549,6 +787,36 @@ impl InteractiveMarkdownModal {
             ring.push(FormFocus::FallbackOk);
         }
         ring
+    }
+
+    /// Adjusts `scroll_offset` so the currently focused control is visible inside
+    /// the modal viewport (used by `Tab` / `Shift+Tab` navigation).
+    pub fn ensure_focus_visible(&mut self) {
+        let Some(content_h) = self.last_content_h.get() else {
+            return;
+        };
+        if content_h == 0 {
+            return;
+        }
+        let target_span = self
+            .last_focus_vrows
+            .borrow()
+            .iter()
+            .find(|(f, _, _)| *f == self.focus)
+            .map(|&(_, s, e)| (s, e));
+        let Some((start_row, end_row)) = target_span else {
+            return;
+        };
+
+        if start_row < self.scroll_offset {
+            self.scroll_offset = start_row;
+        } else if end_row >= self.scroll_offset + content_h {
+            self.scroll_offset = end_row.saturating_add(1).saturating_sub(content_h);
+        }
+
+        if let Some(max_s) = self.last_max_scroll.get() {
+            self.scroll_offset = self.scroll_offset.min(max_s);
+        }
     }
 
     fn cycle_focus(&mut self, forward: bool) {
@@ -565,6 +833,7 @@ impl InteractiveMarkdownModal {
             pos - 1
         };
         self.focus = ring[next];
+        self.ensure_focus_visible();
     }
 
     /// Handles keyboard input with modifiers.
@@ -578,6 +847,7 @@ impl InteractiveMarkdownModal {
                 self.soft_refresh();
                 return Some(InteractiveFormAction::Cancel {
                     action: None,
+                    args: Vec::new(),
                     vars: self.committed_vars.clone(),
                 });
             }
@@ -614,6 +884,7 @@ impl InteractiveMarkdownModal {
                     self.soft_refresh();
                     Some(InteractiveFormAction::Continue {
                         action: None,
+                        args: Vec::new(),
                         vars: self.committed_vars.clone(),
                     })
                 }
@@ -773,6 +1044,7 @@ impl InteractiveMarkdownModal {
                     self.soft_refresh();
                     return Some(InteractiveFormAction::Cancel {
                         action: None,
+                        args: Vec::new(),
                         vars: self.committed_vars.clone(),
                     });
                 }
@@ -804,6 +1076,7 @@ impl InteractiveMarkdownModal {
                         self.soft_refresh();
                         return Some(InteractiveFormAction::Continue {
                             action: None,
+                            args: Vec::new(),
                             vars: self.committed_vars.clone(),
                         });
                     }
@@ -948,8 +1221,12 @@ impl InteractiveMarkdownModal {
                         MarkdownFormBlock::Buttons(_) => {
                             est_rows += 2;
                         }
+                        MarkdownFormBlock::Run { .. } => {}
                     }
                 }
+            }
+            if !self.error_banners.is_empty() {
+                est_rows += self.error_banners.len() + 1;
             }
             (est_rows as u16 + 6).min(max_h).max(10.min(max_h))
         };
@@ -959,7 +1236,8 @@ impl InteractiveMarkdownModal {
     /// Renders the current page of the interactive Markdown form modal.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let eff_title = self.active_title();
+        let inner = render_modal_frame(area, dialog_w, dialog_h, &eff_title, styles, buf);
 
         let has_inline_buttons = !self.buttons.is_empty();
         let left_x = inner.x + 2;
@@ -1004,12 +1282,25 @@ impl InteractiveMarkdownModal {
             .bg(styles.background)
             .add_modifier(Modifier::BOLD);
         let base_style = styles.text.bg(styles.background);
+        let warning_style = Style::default()
+            .fg(Color::Yellow)
+            .bg(styles.background)
+            .add_modifier(Modifier::BOLD);
 
         let mut vrows: Vec<VirtualRow> = Vec::new();
+        if !self.error_banners.is_empty() {
+            for banner in &self.error_banners {
+                for wl in super::input::wrap_prompt_text(banner, avail_w.max(1)) {
+                    vrows.push(VirtualRow::Text(wl, warning_style));
+                }
+            }
+            vrows.push(VirtualRow::Blank);
+        }
         let mut field_counter = 0usize;
         let mut radio_counter = 0usize;
         let mut checkbox_counter = 0usize;
         let mut button_counter = 0usize;
+        let mut focus_vrows: Vec<(FormFocus, usize, usize)> = Vec::new();
 
         if let Some(blocks) = self.pages.get(self.current_page) {
             for block in blocks {
@@ -1036,6 +1327,7 @@ impl InteractiveMarkdownModal {
                         let f_idx = field_counter;
                         field_counter += 1;
                         if let Some(f) = self.fields.get(f_idx) {
+                            let start_vr = vrows.len();
                             for r in 0..f.visible_rows() {
                                 vrows.push(VirtualRow::InputRow {
                                     field_idx: f_idx,
@@ -1043,12 +1335,15 @@ impl InteractiveMarkdownModal {
                                     prefix: if r == 0 { prefix.clone() } else { None },
                                 });
                             }
+                            let end_vr = vrows.len().saturating_sub(1);
+                            focus_vrows.push((FormFocus::Input(f_idx), start_vr, end_vr));
                             vrows.push(VirtualRow::Blank);
                         }
                     }
                     MarkdownFormBlock::Radio(spec) => {
                         let r_idx = radio_counter;
                         radio_counter += 1;
+                        let start_vr = vrows.len();
                         match spec.layout {
                             RadioLayout::Vertical => {
                                 for opt_idx in 0..spec.options.len() {
@@ -1062,26 +1357,35 @@ impl InteractiveMarkdownModal {
                                 vrows.push(VirtualRow::RadioHorizontalRow { radio_idx: r_idx });
                             }
                         }
+                        let end_vr = vrows.len().saturating_sub(1).max(start_vr);
+                        focus_vrows.push((FormFocus::Radio(r_idx), start_vr, end_vr));
                         vrows.push(VirtualRow::Blank);
                     }
                     MarkdownFormBlock::Checkbox(_) => {
                         let c_idx = checkbox_counter;
                         checkbox_counter += 1;
+                        let vr = vrows.len();
                         vrows.push(VirtualRow::CheckboxRow {
                             checkbox_idx: c_idx,
                         });
+                        focus_vrows.push((FormFocus::Checkbox(c_idx), vr, vr));
                         vrows.push(VirtualRow::Blank);
                     }
                     MarkdownFormBlock::Buttons(btns) => {
                         let start_idx = button_counter;
                         let count = btns.len();
                         button_counter += count;
+                        let vr = vrows.len();
                         vrows.push(VirtualRow::ButtonRow {
                             start_btn_idx: start_idx,
                             count,
                         });
+                        for b_idx in start_idx..start_idx + count {
+                            focus_vrows.push((FormFocus::Button(b_idx), vr, vr));
+                        }
                         vrows.push(VirtualRow::Blank);
                     }
+                    MarkdownFormBlock::Run { .. } => {}
                 }
             }
         }
@@ -1090,6 +1394,7 @@ impl InteractiveMarkdownModal {
         let eff_scroll = self.scroll_offset.min(max_scroll);
         self.last_max_scroll.set(Some(max_scroll));
         self.last_content_h.set(Some(content_h));
+        *self.last_focus_vrows.borrow_mut() = focus_vrows;
 
         let mut field_rects = vec![Rect::default(); self.fields.len()];
         let mut radio_rects: Vec<Vec<Rect>> = self
@@ -1306,7 +1611,12 @@ impl InteractiveMarkdownModal {
                         let clipped: String = rendered.chars().take(max_chars).collect();
                         let base_btn = match spec.button_type {
                             ButtonType::Cancel => styles.modal_cancel_button,
-                            ButtonType::Submit | ButtonType::Ok | ButtonType::Action => {
+                            ButtonType::Submit
+                            | ButtonType::Ok
+                            | ButtonType::Action
+                            | ButtonType::Back
+                            | ButtonType::Forward
+                            | ButtonType::ClipboardCopy => {
                                 styles.modal_yes_button.add_modifier(Modifier::BOLD)
                             }
                         };
@@ -1418,7 +1728,12 @@ Notes:
         assert_eq!(modal.focus, FormFocus::FallbackOk);
         let action = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
         match action {
-            Some(InteractiveFormAction::Continue { action: None, vars }) => {
+            Some(InteractiveFormAction::Continue {
+                action: None,
+                args,
+                vars,
+            }) => {
+                assert!(args.is_empty());
                 assert_eq!(vars.get("userName").map(String::as_str), Some("andrew1"));
                 assert_eq!(
                     vars.get("userNotes").map(String::as_str),
@@ -1525,6 +1840,7 @@ Welcome back, {id:guestName}!
             act,
             Some(InteractiveFormAction::Continue {
                 action: Some("greetUser".to_string()),
+                args: Vec::new(),
                 vars: HashMap::from([("guestName".to_string(), "Alice".to_string())]),
             })
         );
@@ -1613,6 +1929,7 @@ Result: {id:lookupResult}
             act,
             Some(InteractiveFormAction::RunInPlace {
                 action: Some("doLookup".to_string()),
+                args: Vec::new(),
                 vars: HashMap::from([("targetHost".to_string(), "localhost".to_string())]),
             })
         );
@@ -1632,5 +1949,224 @@ Result: {id:lookupResult}
         }
         assert!(rendered.contains("Result: 127.0.0.1"));
         assert!(rendered.contains("[ Lookup ]"));
+    }
+
+    #[test]
+    fn test_page_navigation_runs_once_and_warning_banner() {
+        let md = "\
+{page: id=\"page1\": title=\"First Page\"}
+{run: init1}
+Name: {input: default=\"Alice\": id=\"guest\"}
+{button: type=\"forward\"}
+
+{page: id=\"page2\": title=\"Second Page\"}
+{run: init2}
+Hello {id:guest}!
+{button: type=\"back\"} {button: type=\"action\": text=\"Go to page 1\": page=\"page1\"}
+";
+        let doc = parse_interactive_markdown_doc(md);
+        let mut modal = InteractiveMarkdownModal::from_pages("Doc Title", doc.pages)
+            .with_page_meta(doc.page_meta);
+
+        // Page 0: active title + pending run fires once
+        assert_eq!(modal.active_title(), "First Page");
+        assert_eq!(modal.take_pending_runs(), vec![("init1".to_string(), None)]);
+        assert!(modal.take_pending_runs().is_empty());
+
+        // Push a warning banner and verify it renders in Yellow at top of modal
+        modal.push_error_banner("Error: Exit Code 2 - Script failed");
+        let area = Rect::new(0, 0, 80, 18);
+        let mut buf = Buffer::empty(area);
+        let styles = ResolvedThemeStyles::default();
+        let inner = modal.render(area, &styles, &mut buf);
+        let mut found_warning = false;
+        for y in inner.y..inner.y + inner.height {
+            let row_text: String = (inner.x..inner.x + inner.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            if let Some(col) = row_text.find("Error: Exit Code 2") {
+                found_warning = true;
+                assert_eq!(buf[(inner.x + col as u16, y)].fg, Color::Yellow);
+            }
+        }
+        assert!(found_warning, "Expected warning banner at top of document");
+
+        // Edit input to "Alice!" and press Forward button -> NavigateForward
+        modal.handle_key_with_modifiers(KeyCode::Char('!'), KeyModifiers::NONE);
+        modal.handle_key_with_modifiers(KeyCode::Tab, KeyModifiers::NONE);
+        let fwd = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(matches!(
+            fwd,
+            Some(InteractiveFormAction::NavigateForward { action: None, .. })
+        ));
+
+        // Advance to page 2: banner clears, title updates, init2 runs once
+        assert!(modal.advance_page());
+        assert!(modal.error_banners.is_empty());
+        assert_eq!(modal.active_title(), "Second Page");
+        assert_eq!(modal.take_pending_runs(), vec![("init2".to_string(), None)]);
+        assert!(modal.take_pending_runs().is_empty());
+
+        // Press button 0 (Back) -> NavigateBack, button 1 (page="page1") -> NavigateToPage
+        let back = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(matches!(
+            back,
+            Some(InteractiveFormAction::NavigateBack { action: None, .. })
+        ));
+        modal.handle_key_with_modifiers(KeyCode::Tab, KeyModifiers::NONE);
+        let jump = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(matches!(
+            jump,
+            Some(InteractiveFormAction::NavigateToPage {
+                ref page_id,
+                action: None,
+                ..
+            }) if page_id == "page1"
+        ));
+
+        // Jumping back to page1 preserves input value ("Alice!") and does NOT re-run init1
+        assert!(modal.go_to_page_id("page1"));
+        assert_eq!(modal.active_title(), "First Page");
+        assert_eq!(modal.fields[0].value(), "Alice!");
+        assert!(modal.take_pending_runs().is_empty());
+    }
+
+    #[test]
+    fn test_input_default_id_placeholder_resolves_on_set_var() {
+        let md = "\
+{run: init}
+OS: {input: default=\"{id:os}\": id=\"guestOS\"}
+";
+        let doc = parse_interactive_markdown_doc(md);
+        let mut modal = InteractiveMarkdownModal::from_pages("System Environment", doc.pages);
+
+        // Before {run: init} writes `os`, unresolved `{id:os}` expands to empty string (not literal)
+        assert_eq!(modal.fields[0].value(), "");
+
+        // When {run: init} writes `{id:os="Ubuntu 24.04"}`, untouched `guestOS` updates automatically
+        modal.set_var("os".to_string(), "Ubuntu 24.04".to_string());
+        assert_eq!(modal.fields[0].value(), "Ubuntu 24.04");
+        assert_eq!(
+            modal.committed_vars.get("guestOS").map(String::as_str),
+            Some("Ubuntu 24.04")
+        );
+
+        // Once the user edits `guestOS`, subsequent `set_var("os", ...)` must not clobber their edit
+        modal.handle_key_with_modifiers(KeyCode::Char('!'), KeyModifiers::NONE);
+        assert_eq!(modal.fields[0].value(), "Ubuntu 24.04!");
+        modal.set_var("os".to_string(), "Arch Linux".to_string());
+        assert_eq!(modal.fields[0].value(), "Ubuntu 24.04!");
+    }
+
+    #[test]
+    fn test_button_args_emitted_with_per_token_id_expansion() {
+        let md = "\
+{run: init: args=\"--fast --mode dev\"}
+Name: {input: default=\"Jane Doe\": id=\"guest\"}
+{button: type=\"action\": text=\"Go\": action=\"deploy\": args=\"update --user {id:guest} --flag\"}
+";
+        let doc = parse_interactive_markdown_doc(md);
+        let mut modal = InteractiveMarkdownModal::from_pages("Args Test", doc.pages);
+
+        assert_eq!(
+            modal.take_pending_runs(),
+            vec![("init".to_string(), Some("--fast --mode dev".to_string()))]
+        );
+
+        modal.handle_key_with_modifiers(KeyCode::Tab, KeyModifiers::NONE);
+        let act = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            act,
+            Some(InteractiveFormAction::RunInPlace {
+                action: Some("deploy".to_string()),
+                args: vec![
+                    "update".to_string(),
+                    "--user".to_string(),
+                    "Jane Doe".to_string(),
+                    "--flag".to_string(),
+                ],
+                vars: HashMap::from([("guest".to_string(), "Jane Doe".to_string())]),
+            })
+        );
+    }
+
+    #[test]
+    fn test_clipboard_copy_button_emits_expanded_data() {
+        let md = "\
+OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
+{button: type=\"clipboard-copy\": text=\"Copy OS\": data=\"{concat: 'OS: ': {id:guestOS}}\"}
+";
+        let doc = parse_interactive_markdown_doc(md);
+        let mut modal = InteractiveMarkdownModal::from_pages("Clipboard Test", doc.pages);
+
+        modal.handle_key_with_modifiers(KeyCode::Tab, KeyModifiers::NONE);
+        let act = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            act,
+            Some(InteractiveFormAction::ClipboardCopy {
+                data: "OS: Ubuntu 24.04".to_string(),
+                action: None,
+                args: Vec::new(),
+                vars: HashMap::from([("guestOS".to_string(), "Ubuntu 24.04".to_string())]),
+            })
+        );
+    }
+
+    #[test]
+    fn test_tab_and_backtab_auto_scroll_viewport_issue_128() {
+        let mut md = String::new();
+        for i in 1..=10 {
+            md.push_str(&format!(
+                "- **Field {i}:** description line\n  Input {i}: {{input: default=\"val{i}\": id=\"f{i}\"}}\n"
+            ));
+        }
+        md.push_str("{button: type=\"ok\": text=\"Done\"}\n");
+
+        let doc = parse_interactive_markdown_doc(&md);
+        let mut modal = InteractiveMarkdownModal::from_pages("Long Form", doc.pages);
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 76, 12);
+        let mut buf = Buffer::empty(area);
+
+        // Initial render populates focus_vrows and viewport dimensions
+        modal.render(area, &styles, &mut buf);
+        assert_eq!(modal.scroll_offset, 0);
+        assert_eq!(modal.focus, FormFocus::Input(0));
+
+        // Tab forward all the way to the final Done button; viewport must auto-scroll down
+        for _ in 0..10 {
+            modal.handle_key_with_modifiers(KeyCode::Tab, KeyModifiers::NONE);
+            modal.render(area, &styles, &mut buf);
+        }
+        assert_eq!(modal.focus, FormFocus::Button(0));
+        assert!(
+            modal.scroll_offset > 0,
+            "Tabbing to off-screen bottom controls must auto-scroll viewport down"
+        );
+        let bottom_scroll = modal.scroll_offset;
+
+        // Verify the focused [ Done ] button is actually rendered on screen
+        let mut rendered = String::new();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                rendered.push_str(buf[(x, y)].symbol());
+            }
+            rendered.push('\n');
+        }
+        assert!(
+            rendered.contains("[ Done ]"),
+            "Focused bottom button must be visible on screen after Tab auto-scroll"
+        );
+
+        // Shift+Tab back up to the first input; viewport must auto-scroll back up
+        for _ in 0..10 {
+            modal.handle_key_with_modifiers(KeyCode::BackTab, KeyModifiers::SHIFT);
+            modal.render(area, &styles, &mut buf);
+        }
+        assert_eq!(modal.focus, FormFocus::Input(0));
+        assert!(
+            modal.scroll_offset < bottom_scroll,
+            "Shift+Tab back to top controls must auto-scroll viewport up"
+        );
     }
 }

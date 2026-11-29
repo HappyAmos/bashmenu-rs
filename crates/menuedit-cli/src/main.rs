@@ -1810,11 +1810,18 @@ fn main() -> Result<()> {
                 ActiveModal::Help(modal) => {
                     modal.tick_marquee();
                 }
-                ActiveModal::ItemEdit(_, _, Some(child)) => {
-                    if let ChildModal::Help(modal) = child.as_mut() {
+                ActiveModal::TypePicker(modal, _) => {
+                    modal.tick_marquee();
+                }
+                ActiveModal::ItemEdit(_, _, Some(child)) => match child.as_mut() {
+                    ChildModal::Help(modal) => {
                         modal.tick_marquee();
                     }
-                }
+                    ChildModal::TypePicker(modal) => {
+                        modal.tick_marquee();
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
             last_marquee_tick = std::time::Instant::now();

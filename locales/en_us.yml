@@ -359,8 +359,12 @@ help:
     | {{radio:VAR:"Option 1":"Option 2"}} | Single-choice radio list in interactive Markdown (supports id=, default=, layout="horizontal") |
     | {{checkbox:VAR:"Label":false}} | Boolean toggle checkbox in interactive Markdown (exports "true"/"false") |
     | {{id:VAR}} | Live interpolated value from matching {{input}}/{{radio}}/{{checkbox}} (in Bash: {{id:VAR="VAL"}} writes back) |
-    | {{button:type="submit"\|"ok"\|"action"\|"cancel":action="ID"}} | Action button invoking reserved ```bashmenu-bash:id="ID"``` block (action stays on page; optional text="...") |
-    | {{clear}} | Clears the interactive Markdown screen before rendering subsequent content |
+    | {{button:type="submit"\|"ok"\|"action"\|"back"\|"forward"\|"clipboard-copy"\|"cancel":action="ID":args="...":data="...":page="pageId"}} | Interactive button (types: submit, ok, action, back, forward/next, clipboard-copy, cancel; actions: block ID, {{back}}, {{forward}}; optional text/args/data/page) |
+    | {{run:blockId:args="..."}} | Executes reserved ```bashmenu-bash:id="blockId"``` once before page load (optional args as $1/$2; non-zero exit shows error toast + warning banner) |
+    | {{page:id="page1":title="..."}} | Starts a new interactive Markdown page with optional id (for page="page1" jumps) and title override |
+    | {{clear}} | Backwards-compatible interactive Markdown page break alias (preserves {{id:...}} values) |
+    | {{clipboard-copy:"TEXT"}} / bm_clipboard | Inside bashmenu-bash, copies text to the system clipboard and displays a confirmation toast |
+    | bm_placeholder '{{version}}' | Inside bashmenu-bash, expands any static BashMenu placeholder (e.g. {{user}}, {{version}}, {{host}}) via UI-RPC |
     | {{file_picker}} | Launches visual file chooser dialog |
     | {{file_picker:path:<dir>}} | File chooser opening in specified default directory |
     | {{file_picker:stem}} | Path without file extension (/path/to/img) |
@@ -471,6 +475,7 @@ help:
     | {{env:<var_name>}} | Environment variable value (e.g. {{env:USER}}) |
     | {{env}} / {{environment}} | Environment inspection modal / overview table |
     | {{info:<path>}} / {{imarkdown:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
+    | {{concat: <s1>: <s2>}} | Concatenates two or more strings/macros (supports nesting, e.g. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Built-in action: opens BashMenu documentation manual |
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |
     | {{text_editor}} | Built-in action: launches bashedit text editor |
@@ -491,14 +496,88 @@ help:
     | {{{{user}}}} | Renders literal {{user}} without expanding its value |
     | {{{{{{user}}}}}} | Renders {{{user}}} (outer literal braces around expanded value) |
 
-    ## Markdown Modal Frontmatter ({{info:<path>}})
+    ## Markdown Modal Frontmatter ({{info:<path>}} / {{imarkdown:<path>}})
     | Frontmatter Key | Description |
     | :--- | :--- |
+    | #!/usr/bin/env -S bashmenu --imarkdown | Optional line-1 shebang for standalone executable .md files |
     | --- ... --- | Optional YAML frontmatter block at the top of a Markdown file |
     | title: <text> | Popup window title (supports placeholders; defaults to filename) |
     | width: <1..100>[%] | Popup width as % of terminal width (accepts 80, "80", or "80%") |
     | height: <1..100>[%] | Popup height as % of terminal height (accepts 70, "70", or "70%") |
-    | interactive: true | Enables reserved bashmenu-bash:id="..." blocks, {{input:...}}, {{button:...}}, {{clear}}, and live {{id:...}} |
+    | interactive: true | Enables reserved bashmenu-bash blocks, {{input}}, {{radio}}, {{checkbox}}, {{button}}, {{run}}, {{page}}/{{clear}}, and live {{id:...}} |
+
+    ### Button Types (type="...")
+    | Type | Default Label | Behavior |
+    | :--- | :--- | :--- |
+    | submit (default) | Submit | Runs optional action, then advances to next {{page}} / {{clear}} (or closes, exit 0) |
+    | ok | OK | Same as submit (runs optional action, advances or closes, exit 0) |
+    | action (button / run) | Run | Runs action in-place and stays on the current page |
+    | back | Back | Runs optional action, then navigates to the previous page |
+    | forward (next) | Next | Runs optional action, then navigates to the next page |
+    | clipboard-copy | Copy | Copies data="..." to system clipboard + shows "Copied to clipboard" toast (plus optional action) |
+    | cancel | Cancel | Runs optional cleanup action and closes immediately (exit 1) |
+
+    ### Button Actions & Attributes
+    | Attribute | Behavior |
+    | :--- | :--- |
+    | action="<blockId>" | Executes the reserved ```bashmenu-bash: id="<blockId>"``` script block |
+    | action="{{back}}" | Shorthand built-in navigation: moves to the previous page |
+    | action="{{forward}}" / "{{next}}" | Shorthand built-in navigation: moves to the next page |
+    | args="--flag 'val'" | Shell-tokenized positional args ($1, $2, "$@") passed to action (per-token {{id:...}} expansion) |
+    | data="text" | Generic payload (supports {{user}}, {{id:...}}, {{concat:...}}); used by type="clipboard-copy" |
+    | page="page1" | Jumps directly to {{page: id="page1"}} (runs optional action first) |
+    | text="..." / label="..." | Custom button label override (supports placeholders) |
+
+    ### Example 1: Simple Interactive Form
+    ~~~markdown
+    ---
+    title: Quick Profile
+    width: 70%
+    height: 60%
+    interactive: true
+    ---
+
+    Name: {{input: default="{{user}}": id="guest"}}
+    Vibe:
+    {{radio: vibe: "Retro": "Minimal": layout="horizontal"}}
+    {{checkbox: showHost: "Include hostname": true}}
+
+    Preview: **{{id:guest}}** ({{id:vibe}}, host={{id:showHost}})
+
+    {{button: type="ok": text="Done"}}    {{button: type="cancel"}}
+    ~~~
+
+    ### Example 2: Auto-Run, Script Action & Multi-Page ({{page}} / {{run}})
+    ~~~markdown
+    #!/usr/bin/env -S bashmenu --imarkdown
+    ---
+    title: Greeting Demo
+    width: 75%
+    height: 65%
+    interactive: true
+    ---
+
+    ```bashmenu-bash: id="init"
+    {{id:started="$(date '+%H:%M:%S')"}}
+    ```
+
+    ```bashmenu-bash: id="greet"
+    {{id:reply="Hello $guest (started $started)!"}}
+    {{message:"Computed greeting for {{id:guest}}."}}
+    ```
+
+    {{page: id="page1"}}
+    {{run: init}}
+    Name: {{input: default="{{user}}": id="guest"}}
+    Output: {{id:reply}}
+
+    {{button: type="action": text="Run": action="greet"}}    {{button: type="forward"}}    {{button: type="cancel"}}
+
+    {{page: id="summary": title="Summary"}}
+    # Summary
+    Final result: **{{id:reply}}**
+    {{button: type="back"}}    {{button: type="action": text="Go to page 1": page="page1"}}    {{button: type="ok"}}
+    ~~~
   markdown_reference: |-
     # Markdown Syntax Reference
 
@@ -519,16 +598,7 @@ help:
     | `![Alt](path/to/img)` | Image embed reference |
     | `---` or `***` | Horizontal divider rule |
     | ```` ```bash ```` | Fenced code block with syntax highlight |
-    | `{{placeholder}}` | Escaped literal `{placeholder}` (no macro expansion) |
-
-    ## YAML Frontmatter for Custom Modals (`{info:<path>}`)
-
-    | Frontmatter Key | Description |
-    | :--- | :--- |
-    | `--- ... ---` | Optional YAML frontmatter block at the top of a `.md` file |
-    | `title: <text>` | Popup window title (supports placeholders; defaults to filename) |
-    | `width: <1..100>[%]` | Popup width as % of terminal width (e.g. `80`, `"80"`, `"80%"`) |
-    | `height: <1..100>[%]` | Popup height as % of terminal height (e.g. `70`, `"70"`, `"70%"`) |
+    | `\| Col 1 \| Col 2 \|` | Pipe-delimited Markdown table |
   bashedit_controls: |-
     # BashEdit Keybindings & Controls
 
