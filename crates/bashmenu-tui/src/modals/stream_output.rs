@@ -126,7 +126,9 @@ impl StreamOutputModal {
         let rows = dh.saturating_sub(3 + header_rows).max(4);
         self.pty_size = (cols, rows);
         if let Some(ref mut parser) = self.vt_parser {
-            parser.set_size(rows, cols);
+            let nz_rows = std::num::NonZeroU16::new(rows).unwrap_or(std::num::NonZeroU16::MIN);
+            let nz_cols = std::num::NonZeroU16::new(cols).unwrap_or(std::num::NonZeroU16::MIN);
+            parser.set_size(nz_rows, nz_cols);
         }
         #[cfg(unix)]
         if let Some(ref handle) = self.pty_resize_handle {
@@ -180,9 +182,11 @@ impl StreamOutputModal {
             if let Ok((mut child, master_file)) = spawn_unix_pty(&cmd_str, cols, rows) {
                 self.child_pid = Some(child.id());
                 self.uses_pty = true;
+                let nz_rows = std::num::NonZeroU16::new(rows).unwrap_or(std::num::NonZeroU16::MIN);
+                let nz_cols = std::num::NonZeroU16::new(cols).unwrap_or(std::num::NonZeroU16::MIN);
                 self.vt_parser = Some(Box::new(vt100::Parser::new(
-                    rows,
-                    cols,
+                    nz_rows,
+                    nz_cols,
                     VT100_SCROLLBACK_LINES,
                 )));
                 self.pty_resize_handle = master_file.try_clone().ok();
@@ -308,7 +312,7 @@ impl StreamOutputModal {
                 if self.auto_scroll {
                     self.vt_scrollback = 0;
                 }
-                parser.set_scrollback(self.vt_scrollback);
+                parser.screen_mut().set_scrollback(self.vt_scrollback);
                 self.lines = parser
                     .screen()
                     .contents()
@@ -385,7 +389,7 @@ impl StreamOutputModal {
         if self.vt_scrollback != 0 {
             self.vt_scrollback = 0;
             if let Some(ref mut parser) = self.vt_parser {
-                parser.set_scrollback(0);
+                parser.screen_mut().set_scrollback(0);
             }
         }
     }
@@ -395,7 +399,7 @@ impl StreamOutputModal {
         self.auto_scroll = false;
         if let Some(ref mut parser) = self.vt_parser {
             self.vt_scrollback = self.vt_scrollback.saturating_add(delta);
-            parser.set_scrollback(self.vt_scrollback);
+            parser.screen_mut().set_scrollback(self.vt_scrollback);
             self.vt_scrollback = parser.screen().scrollback();
         } else {
             self.scroll_offset = self.scroll_offset.saturating_sub(delta);
@@ -406,7 +410,7 @@ impl StreamOutputModal {
     fn scroll_down(&mut self, delta: usize) {
         if let Some(ref mut parser) = self.vt_parser {
             self.vt_scrollback = self.vt_scrollback.saturating_sub(delta);
-            parser.set_scrollback(self.vt_scrollback);
+            parser.screen_mut().set_scrollback(self.vt_scrollback);
             self.vt_scrollback = parser.screen().scrollback();
             if self.vt_scrollback == 0 {
                 self.auto_scroll = true;
@@ -614,8 +618,8 @@ impl StreamOutputModal {
             // 1a. Render embedded VT100 terminal screen with full cell styling & cursor
             let screen = parser.screen();
             let (screen_rows, screen_cols) = screen.size();
-            let render_rows = content_h.min(screen_rows as usize);
-            let render_cols = avail_w.min(screen_cols as usize);
+            let render_rows = content_h.min(screen_rows.get() as usize);
+            let render_cols = avail_w.min(screen_cols.get() as usize);
 
             for r in 0..render_rows {
                 let y = content_y + r as u16;
@@ -648,7 +652,7 @@ impl StreamOutputModal {
                     if sym.is_empty() {
                         target.set_char(' ');
                     } else {
-                        target.set_symbol(&sym);
+                        target.set_symbol(sym);
                     }
                     target.set_style(st);
                 }
