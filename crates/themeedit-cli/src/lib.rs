@@ -3,8 +3,9 @@
 pub mod preview;
 pub use preview::{
     extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
-    render_preview_pane_with_chrome, toast_preview_boxes, PreviewTabSpan,
+    hit_test_syntax_preview, preview_tab_bar_layout, render_preview_pane,
+    render_preview_pane_with_base, render_preview_pane_with_chrome, syntax_preview_token_spans,
+    toast_preview_boxes, PreviewTabSpan, SYNTAX_PREVIEW_ROWS,
 };
 
 use anyhow::Result;
@@ -148,11 +149,13 @@ pub enum PreviewMode {
     ThemeEditor,
     /// Shortcuts editor (`shortcutedit`) preview
     ShortcutEditor,
+    /// Syntax highlighting (`bashedit` & `bmpager`) preview
+    Syntax,
 }
 
 impl PreviewMode {
-    /// Ordered list of all seven preview tabs (`1` through `7`).
-    pub const ALL: [PreviewMode; 7] = [
+    /// Ordered list of all eight preview tabs (`1` through `8`).
+    pub const ALL: [PreviewMode; 8] = [
         PreviewMode::Menu,
         PreviewMode::TextEditor,
         PreviewMode::Modals,
@@ -160,6 +163,7 @@ impl PreviewMode {
         PreviewMode::Toast,
         PreviewMode::ThemeEditor,
         PreviewMode::ShortcutEditor,
+        PreviewMode::Syntax,
     ];
 
     /// Cycles to the next preview mode screen.
@@ -171,20 +175,22 @@ impl PreviewMode {
             PreviewMode::MenuEditor => PreviewMode::Toast,
             PreviewMode::Toast => PreviewMode::ThemeEditor,
             PreviewMode::ThemeEditor => PreviewMode::ShortcutEditor,
-            PreviewMode::ShortcutEditor => PreviewMode::Menu,
+            PreviewMode::ShortcutEditor => PreviewMode::Syntax,
+            PreviewMode::Syntax => PreviewMode::Menu,
         }
     }
 
     /// Cycles to the previous preview mode screen (`Shift+Tab`).
     pub fn prev(self) -> Self {
         match self {
-            PreviewMode::Menu => PreviewMode::ShortcutEditor,
+            PreviewMode::Menu => PreviewMode::Syntax,
             PreviewMode::TextEditor => PreviewMode::Menu,
             PreviewMode::Modals => PreviewMode::TextEditor,
             PreviewMode::MenuEditor => PreviewMode::Modals,
             PreviewMode::Toast => PreviewMode::MenuEditor,
             PreviewMode::ThemeEditor => PreviewMode::Toast,
             PreviewMode::ShortcutEditor => PreviewMode::ThemeEditor,
+            PreviewMode::Syntax => PreviewMode::ShortcutEditor,
         }
     }
 
@@ -198,6 +204,7 @@ impl PreviewMode {
             PreviewMode::Toast => ThemeActivity::Toasts,
             PreviewMode::ThemeEditor => ThemeActivity::ThemeEdit,
             PreviewMode::ShortcutEditor => ThemeActivity::ShortcutEdit,
+            PreviewMode::Syntax => ThemeActivity::Syntax,
         }
     }
 
@@ -211,6 +218,7 @@ impl PreviewMode {
             PreviewMode::Toast => "Toast Notifications",
             PreviewMode::ThemeEditor => "Theme Editor",
             PreviewMode::ShortcutEditor => "Shortcuts Editor",
+            PreviewMode::Syntax => "Syntax Highlighting",
         }
     }
 
@@ -224,6 +232,7 @@ impl PreviewMode {
             PreviewMode::Toast => "5:Toasts",
             PreviewMode::ThemeEditor => "6:ThemeEdit",
             PreviewMode::ShortcutEditor => "7:Shortcuts",
+            PreviewMode::Syntax => "8:Syntax",
         }
     }
 
@@ -237,6 +246,7 @@ impl PreviewMode {
             PreviewMode::Toast => "5:Tst",
             PreviewMode::ThemeEditor => "6:Thm",
             PreviewMode::ShortcutEditor => "7:Keys",
+            PreviewMode::Syntax => "8:Syn",
         }
     }
 }
@@ -567,6 +577,71 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Whitespace Color".to_string(),
                 kind: TokenKind::Color("whitespace".to_string()),
+            },
+            // Syntax Highlighting Tokens
+            TokenItem {
+                label: "Comment".to_string(),
+                kind: TokenKind::Color("comment".to_string()),
+            },
+            TokenItem {
+                label: "Keyword".to_string(),
+                kind: TokenKind::Color("keyword".to_string()),
+            },
+            TokenItem {
+                label: "Type Name".to_string(),
+                kind: TokenKind::Color("type_name".to_string()),
+            },
+            TokenItem {
+                label: "Function".to_string(),
+                kind: TokenKind::Color("function".to_string()),
+            },
+            TokenItem {
+                label: "String Literal".to_string(),
+                kind: TokenKind::Color("string".to_string()),
+            },
+            TokenItem {
+                label: "Number Literal".to_string(),
+                kind: TokenKind::Color("number".to_string()),
+            },
+            TokenItem {
+                label: "Constant".to_string(),
+                kind: TokenKind::Color("constant".to_string()),
+            },
+            TokenItem {
+                label: "Variable".to_string(),
+                kind: TokenKind::Color("variable".to_string()),
+            },
+            TokenItem {
+                label: "Operator".to_string(),
+                kind: TokenKind::Color("operator".to_string()),
+            },
+            TokenItem {
+                label: "Attribute / Tag".to_string(),
+                kind: TokenKind::Color("attribute".to_string()),
+            },
+            TokenItem {
+                label: "Heading (MD)".to_string(),
+                kind: TokenKind::Color("heading".to_string()),
+            },
+            TokenItem {
+                label: "Emphasis (MD)".to_string(),
+                kind: TokenKind::Color("emphasis".to_string()),
+            },
+            TokenItem {
+                label: "Inline Code (MD)".to_string(),
+                kind: TokenKind::Color("code".to_string()),
+            },
+            TokenItem {
+                label: "Link / URL (MD)".to_string(),
+                kind: TokenKind::Color("link".to_string()),
+            },
+            TokenItem {
+                label: "Quote (MD)".to_string(),
+                kind: TokenKind::Color("quote".to_string()),
+            },
+            TokenItem {
+                label: "Punctuation".to_string(),
+                kind: TokenKind::Color("punctuation".to_string()),
             },
             // Borders
             TokenItem {
@@ -2203,6 +2278,22 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
         "toast_info" => styles.toast_info,
         "toast_warning" => styles.toast_warning,
         "toast_error" => styles.toast_error,
+        "comment" => styles.syntax.comment.fg.unwrap_or(Color::DarkGray),
+        "keyword" => styles.syntax.keyword.fg.unwrap_or(Color::Magenta),
+        "type_name" => styles.syntax.type_name.fg.unwrap_or(Color::Yellow),
+        "function" => styles.syntax.function.fg.unwrap_or(Color::LightBlue),
+        "string" => styles.syntax.string.fg.unwrap_or(Color::Green),
+        "number" => styles.syntax.number.fg.unwrap_or(Color::LightRed),
+        "constant" => styles.syntax.constant.fg.unwrap_or(Color::LightMagenta),
+        "variable" => styles.syntax.variable.fg.unwrap_or(Color::White),
+        "operator" => styles.syntax.operator.fg.unwrap_or(Color::Cyan),
+        "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::LightYellow),
+        "heading" => styles.syntax.heading.fg.unwrap_or(Color::Cyan),
+        "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::LightYellow),
+        "code" => styles.syntax.code.fg.unwrap_or(Color::Green),
+        "link" => styles.syntax.link.fg.unwrap_or(Color::LightBlue),
+        "quote" => styles.syntax.quote.fg.unwrap_or(Color::DarkGray),
+        "punctuation" => styles.syntax.punctuation.fg.unwrap_or(Color::Gray),
         _ => Color::White,
     }
 }
@@ -2827,7 +2918,44 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 2, p_inner_x + 2, p_inner_x + 28));
                 spans.push((content_start_y + 4, p_inner_x + 2, p_inner_x + 24));
             }
+            PreviewMode::Syntax => {
+                spans.extend(syntax_preview_token_spans(
+                    "text",
+                    p_inner_x,
+                    content_start_y,
+                    p_avail_w,
+                ));
+            }
         },
+        TokenKind::Color(key)
+            if mode == PreviewMode::Syntax
+                && matches!(
+                    key.as_str(),
+                    "comment"
+                        | "keyword"
+                        | "type_name"
+                        | "function"
+                        | "string"
+                        | "number"
+                        | "constant"
+                        | "variable"
+                        | "operator"
+                        | "attribute"
+                        | "heading"
+                        | "emphasis"
+                        | "code"
+                        | "link"
+                        | "quote"
+                        | "punctuation"
+                ) =>
+        {
+            spans.extend(syntax_preview_token_spans(
+                key.as_str(),
+                p_inner_x,
+                content_start_y,
+                p_avail_w,
+            ));
+        }
         TokenKind::Color(key) if key == "accent" => match mode {
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;

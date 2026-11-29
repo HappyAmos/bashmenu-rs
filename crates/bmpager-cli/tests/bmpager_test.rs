@@ -450,3 +450,52 @@ fn test_bmpager_markdown_image_before_setext_rule_no_orphan_heading() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_bmpager_syntax_highlighting_and_no_syntax_override() {
+    let dir = std::env::temp_dir().join(format!("bmpager_syntax_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let rs_path = dir.join("demo.rs");
+    std::fs::write(&rs_path, "fn main() {\n    let x = 42;\n}\n").expect("write demo.rs");
+
+    // 1. Auto-detected Rust file emits ANSI syntax highlighting by default
+    let out = bmpager_cmd()
+        .arg(rs_path.to_str().unwrap())
+        .output()
+        .expect("run bmpager on demo.rs");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("\x1b["),
+        "Expected ANSI syntax highlighting on .rs file:\n{stdout}"
+    );
+    assert!(stdout.contains("main"));
+
+    // 2. `--no-syntax` suppresses syntax highlighting
+    let out_plain = bmpager_cmd()
+        .args(["--no-syntax", rs_path.to_str().unwrap()])
+        .output()
+        .expect("run bmpager --no-syntax on demo.rs");
+    assert!(out_plain.status.success());
+    let stdout_plain = String::from_utf8_lossy(&out_plain.stdout);
+    assert!(
+        !stdout_plain.contains("\x1b["),
+        "Expected no ANSI escapes under --no-syntax:\n{stdout_plain}"
+    );
+
+    // 3. Markdown fenced Rust code block is highlighted inside `--markdown`
+    let md_path = dir.join("code.md");
+    std::fs::write(&md_path, "# Demo\n\n```rust\nfn hi() { let n = 7; }\n```\n")
+        .expect("write code.md");
+    let out_md = bmpager_cmd()
+        .args(["--markdown", md_path.to_str().unwrap()])
+        .output()
+        .expect("run bmpager --markdown on code.md");
+    assert!(out_md.status.success());
+    let stdout_md = String::from_utf8_lossy(&out_md.stdout);
+    assert!(stdout_md.contains("Demo"));
+    assert!(stdout_md.contains("fn"));
+    assert!(stdout_md.contains("\x1b["));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

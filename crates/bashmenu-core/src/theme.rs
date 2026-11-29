@@ -7,13 +7,14 @@ use std::fs;
 use std::path::Path;
 
 /// Canonical activity override section keys stored inside a theme palette.
-pub const ACTIVITY_OVERRIDE_KEYS: [&str; 6] = [
+pub const ACTIVITY_OVERRIDE_KEYS: [&str; 7] = [
     "bashedit",
     "modals",
     "menuedit",
     "toasts",
     "themeedit",
     "shortcutedit",
+    "syntax",
 ];
 
 /// Returns `true` if `token` stores a single scalar color rather than a `[fg, bg]` pair.
@@ -154,6 +155,25 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "toast_info",
             "toast_warning",
             "toast_error",
+        ],
+        "syntax" => &[
+            "text",
+            "comment",
+            "keyword",
+            "type_name",
+            "function",
+            "string",
+            "number",
+            "constant",
+            "variable",
+            "operator",
+            "attribute",
+            "heading",
+            "emphasis",
+            "code",
+            "link",
+            "quote",
+            "punctuation",
         ],
         _ => &[],
     }

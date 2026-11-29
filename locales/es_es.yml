@@ -168,6 +168,7 @@ bashedit:
   line_numbers_display: "Números de línea {status}"
   soft_wrap_display: "Ajuste de línea {status}"
   auto_indent_display: "Sangría automática {status}"
+  syntax_display: "Resaltado de sintaxis {status}"
   selected_all: "Todo seleccionado"
   help_manual_title: "Manual de BashEdit"
   placeholders_title: "Marcadores de posición y macros disponibles"
@@ -614,6 +615,7 @@ help:
     | `F8` | Mostrar referencia rápida de sintaxis Markdown |
     | `F9` / `Alt+W` | Alternar ajuste de línea (Soft-Wrap) |
     | `Alt+I` | Alternar sangría automática al pulsar Enter (activa por defecto) |
+    | `Alt+H` | Alternar resaltado de sintaxis (detectado por archivo/shebang) |
     | `Shift+Tab` | Reducir sangría de la línea actual o selección |
     | `^O` / `^R` | Abrir selector de archivos |
     | `^S` | Guardar archivo |
@@ -666,6 +668,8 @@ cli:
     wrap: "Ajustar líneas largas al ancho de la ventana de terminal"
     tab_to_spaces: "Convertir pulsaciones de Tab en espacios en lugar de caracteres de tabulación"
     no_auto_indent: "Desactivar la sangría automática al pulsar Enter"
+    syntax: "Lenguaje explícito de resaltado de sintaxis (ej. \"rust\", \"markdown\", \"bash\", \"plain\")"
+    no_syntax: "Desactivar el resaltado de sintaxis"
     line: "Número de línea inicial al que saltar"
     theme: "Nombre del tema a sobrescribir"
     local: "Cargar y guardar archivos de configuración en el directorio actual"
@@ -720,6 +724,9 @@ cli:
         -m, --markdown    Renderizar la entrada formateada como Markdown.
         -w, --wrap        Ajustar líneas de texto plano al ancho de la ventana.
         --remote-images   Descargar y almacenar en caché imágenes Markdown http(s) (opcional).
+        --syntax=LANG     Forzar lenguaje de resaltado de sintaxis (ej. rust, md, bash, plain).
+        --no-syntax       Desactivar el resaltado de sintaxis en código y bloques Markdown.
+        --theme=NOMBRE    Sobrescribir la paleta de sintaxis activa de bashmenu.themes.
         +N                Comenzar en la línea N arriba de la ventana.
         +/PATRÓN          Comenzar en la primera línea que contenga PATRÓN.
         -c, --no-color    Descartar secuencias ANSI en lugar de renderizarlas.

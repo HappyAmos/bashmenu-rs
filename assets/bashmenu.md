@@ -206,6 +206,8 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `--wrap` | Enable soft word-wrapping at startup. |
 | `--tab-to-spaces <BOOL>` | Convert Tab key presses into spaces (`true` or `false`). |
 | `--no-auto-indent` | Disable automatic indentation on `Enter` (enabled by default). |
+| `--syntax <LANG>` | Force syntax highlighting language (e.g., `rust`, `markdown`, `bash`, `yaml`, `plain`). |
+| `--no-syntax` | Disable `syntect` syntax highlighting. |
 | `-l`, `--line <N>` | Jump to 1-based line number `<N>` on open. |
 | `-t`, `--theme <NAME>` | Override active color theme. |
 | `--local` | Load configuration and theme files from current working directory. |
@@ -222,6 +224,7 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `F8` | View Markdown syntax quick reference modal. |
 | `F9` / `Alt+W` | Toggle soft-wrap text display. |
 | `Alt+I` | Toggle auto-indent on `Enter` (enabled by default; bypassed on paste). |
+| `Alt+H` | Toggle `syntect` syntax highlighting (auto-detected by file/shebang; custom `.sublime-syntax` files supported in `~/.config/bashmenu/syntaxes/`). |
 | `Shift+Tab` | Unindent current line or active selection by one indent level. |
 | `Ctrl+Q` / `ESC` | Exit editor (prompts save if modified). |
 | `Ctrl+O` / `Ctrl+R` | Open file via file picker modal. |
@@ -275,6 +278,9 @@ The `bmpager` standalone pager provides full-screen interactive viewing of files
 | :--- | :--- |
 | `-m`, `--markdown` | Render input formatted as CommonMark Markdown (wrapped to window width, with inline local PNG/JPEG/WebP/GIF/SVG image rendering via Unicode half-blocks). |
 | `--remote-images` | Opt-in flag to download and cache remote `http(s)://` Markdown images (including SVGs) into `{cache_dir}/images/` (5s timeout, 10 MiB cap; disabled by default). |
+| `--syntax <LANG>` | Force syntax highlighting language for code files or piped streams (e.g., `rust`, `js`, `bash`, `yaml`, `plain`). |
+| `--no-syntax` | Disable syntax highlighting for code files and Markdown fenced code blocks. |
+| `--theme <NAME>` | Override the active `bashmenu.themes` `syntax:` color palette. |
 | `-w`, `--wrap`, `--wrap-text` | Soft-wrap non-markdown plain and ANSI text lines to terminal width. |
 | `-c`, `--no-color` | Discard ANSI escape sequences instead of rendering colors. |
 | `--no-help` | Hide the bottom help bar for maximum content lines. |

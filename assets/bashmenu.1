@@ -279,7 +279,7 @@ When launching menuedit from bashmenu (via F4 or menu item action), the editor t
 .B Interactive Menu Merge Mode:
 When upgrading BashMenu or adopting upstream additions, menuedit provides an interactive semantic merge engine: \fBmenuedit --merge\fR [--user-menu FILE] [--vanilla-menu FILE] [--output-menu FILE] [--backup FILE] [-y|--yes]. The installer also exposes \fB./install.sh --merge\fR to automatically reconcile existing user menus with new upstream templates, saving a .bak backup and running schema validation via \fBymlcheck -m\fR.
 .SS Built-in Text Editor (bashedit)
-The application features a built-in text editor supporting tabs, auto-indent, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [-l|--line N] [-t|--theme NAME] [--local] [FILE].
+The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--local] [FILE].
 .TP
 .B F1
 View BashEdit keybindings manual modal dialog.
@@ -310,6 +310,9 @@ Toggle soft-wrap text display.
 .TP
 .B Alt+I
 Toggle automatic indentation on Enter (enabled by default; bypassed on bracketed paste).
+.TP
+.B Alt+H
+Toggle syntect syntax highlighting (auto-detected by filename, extension, or shebang; custom .sublime-syntax files supported in ~/.config/bashmenu/syntaxes/).
 .TP
 .B Shift+Tab
 Unindent the current line or active selection by one tab stop or leading tab.

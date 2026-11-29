@@ -31,6 +31,12 @@ pub struct PagerArgs {
     pub wrap_text: bool,
     /// Whether to download and cache remote `http(s)://` Markdown images (opt-in)
     pub remote_images: bool,
+    /// Explicit syntax highlighting language (e.g. "rust", "markdown", "bash", "plain")
+    pub syntax: Option<String>,
+    /// Disable syntax highlighting for code files and Markdown fenced code blocks
+    pub no_syntax: bool,
+    /// Optional theme override name from `bashmenu.themes`
+    pub theme: Option<String>,
     /// Override active locale (e.g. "en_US", "es_ES")
     pub locale: Option<String>,
 }
@@ -52,6 +58,9 @@ impl Default for PagerArgs {
             markdown: false,
             wrap_text: false,
             remote_images: false,
+            syntax: None,
+            no_syntax: false,
+            theme: None,
             locale: None,
         }
     }
@@ -84,6 +93,24 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             args.wrap_text = true;
         } else if arg == "--remote-images" {
             args.remote_images = true;
+        } else if arg == "--no-syntax" {
+            args.no_syntax = true;
+        } else if let Some(val) = arg.strip_prefix("--syntax=") {
+            args.syntax = Some(val.to_string());
+        } else if arg == "--syntax" {
+            i += 1;
+            if i >= raw_args.len() {
+                return Err("--syntax needs a value".to_string());
+            }
+            args.syntax = Some(raw_args[i].clone());
+        } else if let Some(val) = arg.strip_prefix("--theme=") {
+            args.theme = Some(val.to_string());
+        } else if arg == "--theme" {
+            i += 1;
+            if i >= raw_args.len() {
+                return Err("--theme needs a value".to_string());
+            }
+            args.theme = Some(raw_args[i].clone());
         } else if arg == "-c" || arg == "--no-color" || arg == "--no-colour" {
             args.strip_colors = true;
         } else if arg == "--no-help" {

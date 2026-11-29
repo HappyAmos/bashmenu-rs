@@ -3045,6 +3045,9 @@ fn hit_test_preview_with_style(
                 right_area.x + right_area.width.saturating_sub(1),
             ))
         }
+        PreviewMode::Syntax => {
+            themeedit_cli::hit_test_syntax_preview(col, row, p_inner_x, p_inner_y, p_avail_w)
+        }
     }
 }
 
@@ -3283,7 +3286,7 @@ mod tests {
     fn test_resolve_clicked_preview_tab_switches_to_exact_tab() {
         let right_area = Rect::new(43, 2, 100, 24);
         let tabs = preview_tab_bar_layout(right_area, PreviewMode::Menu);
-        assert_eq!(tabs.len(), 7);
+        assert_eq!(tabs.len(), PreviewMode::ALL.len());
         for tab in &tabs {
             let mid_x = tab.x_start + (tab.x_end - tab.x_start) / 2;
             assert_eq!(
