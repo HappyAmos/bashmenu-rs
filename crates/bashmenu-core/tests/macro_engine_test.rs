@@ -899,7 +899,12 @@ fn test_render_placeholder_help_text_tables_and_values() {
     // Escaping & Frontmatter documentation sections are present
     assert!(rendered.contains("## Escaping Literal Braces"));
     assert!(rendered.contains("| {{user}} | Renders literal {user} without expanding its value |"));
-    assert!(rendered.contains("## Markdown Modal Frontmatter ({info:<path>})"));
+    assert!(rendered.contains("## Markdown Modal Frontmatter ({info:<path>} / {imarkdown:<path>})"));
+    assert!(rendered.contains("| {run:blockId:args=\"...\"} |"));
+    assert!(rendered.contains("| {page:id=\"page1\":title=\"...\"} |"));
+    assert!(rendered.contains("| {clipboard-copy:\"TEXT\"} / bm_clipboard |"));
+    assert!(rendered.contains("| bm_placeholder '{version}' |"));
+    assert!(rendered.contains("| {concat: <s1>: <s2>} |"));
     assert!(rendered.contains("| title: <text> |"));
     assert!(rendered.contains("| width: <1..100>[%] |"));
     assert!(rendered.contains("| height: <1..100>[%] |"));

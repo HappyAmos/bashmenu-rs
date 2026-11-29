@@ -2,12 +2,14 @@
 
 use bashmenu_core::t;
 use bashmenu_tui::{
-    compute_modal_inner, is_close_button_clicked, render_modal_frame, ResolvedThemeStyles,
+    compute_modal_inner, get_marquee_slice, is_close_button_clicked, render_modal_frame,
+    MarqueeTracker, ResolvedThemeStyles,
 };
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Available menu item types presented in the type selection modal `(type_name, description)`.
 pub const ITEM_TYPES: &[(&str, &str)] = &[
@@ -41,6 +43,8 @@ pub struct ItemTypePickerModal {
     pub selected_idx: usize,
     /// Vertical scroll offset for long item type lists
     pub scroll_offset: usize,
+    /// Horizontal marquee tracker for overflowing selected row text
+    pub marquee: MarqueeTracker,
 }
 
 impl ItemTypePickerModal {
@@ -60,12 +64,19 @@ impl ItemTypePickerModal {
         Self {
             selected_idx,
             scroll_offset,
+            marquee: MarqueeTracker::default(),
         }
+    }
+
+    /// Advances the horizontal marquee ticker for overflowing selected item text.
+    pub fn tick_marquee(&mut self) -> bool {
+        self.marquee.tick()
     }
 
     /// Handles keyboard event. Returns `Some(Some(type))` on choice, `Some(None)` on cancel, `None` to continue.
     pub fn handle_key(&mut self, code: KeyCode) -> Option<Option<String>> {
-        match code {
+        let prev_idx = self.selected_idx;
+        let result = match code {
             KeyCode::Enter => {
                 let chosen = ITEM_TYPES[self.selected_idx].0.to_string();
                 Some(Some(chosen))
@@ -107,7 +118,11 @@ impl ItemTypePickerModal {
                 None
             }
             _ => None,
+        };
+        if self.selected_idx != prev_idx {
+            self.marquee.reset();
         }
+        result
     }
 
     /// Handles mouse event
@@ -120,6 +135,7 @@ impl ItemTypePickerModal {
             MouseEventKind::ScrollDown => {
                 if self.selected_idx + 1 < ITEM_TYPES.len() {
                     self.selected_idx += 1;
+                    self.marquee.reset();
                 }
                 if self.scroll_offset + 1 < ITEM_TYPES.len() {
                     self.scroll_offset += 1;
@@ -129,6 +145,7 @@ impl ItemTypePickerModal {
             MouseEventKind::ScrollUp => {
                 if self.selected_idx > 0 {
                     self.selected_idx -= 1;
+                    self.marquee.reset();
                 }
                 self.scroll_offset = self.scroll_offset.saturating_sub(1);
                 None
@@ -212,11 +229,23 @@ impl ItemTypePickerModal {
             };
 
             let line_str = format!(" {:<14} - {} ", type_id, desc);
-            let truncated: String = line_str
-                .chars()
-                .take(inner.width.saturating_sub(3) as usize)
-                .collect();
-            buf.set_string(inner.x + 1, y, &truncated, row_style);
+            let avail_row_w = inner.width.saturating_sub(3) as usize;
+            let display_str = if UnicodeWidthStr::width(line_str.as_str()) > avail_row_w {
+                if is_sel {
+                    get_marquee_slice(
+                        &line_str,
+                        avail_row_w,
+                        self.marquee.offset,
+                        &styles.marquee_char,
+                        styles.marquee_gap,
+                    )
+                } else {
+                    truncate_with_ellipsis(&line_str, avail_row_w)
+                }
+            } else {
+                line_str
+            };
+            buf.set_string(inner.x + 1, y, &display_str, row_style);
         }
 
         // Scroll indicators when items overflow content area
@@ -256,4 +285,29 @@ impl ItemTypePickerModal {
 
         inner
     }
+}
+
+/// Truncates `text` to fit within `max_w` display columns, appending `…` when clipped.
+fn truncate_with_ellipsis(text: &str, max_w: usize) -> String {
+    if max_w == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= max_w {
+        return text.to_string();
+    }
+    if max_w == 1 {
+        return "…".to_string();
+    }
+    let mut out = String::new();
+    let mut w = 0usize;
+    for ch in text.chars() {
+        let cw = ch.width().unwrap_or(0);
+        if w + cw + 1 > max_w {
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    out.push('…');
+    out
 }

@@ -1114,8 +1114,17 @@ impl MenuView {
         let item = level.items[level.selected_idx].clone();
         if item.r#type == MenuItemType::Submenu || item.submenu.is_some() {
             if let Some(sub) = item.submenu {
+                let effective_title = if sub.title.trim().is_empty()
+                    || (sub.title == "New submenu"
+                        && !item.label.trim().is_empty()
+                        && item.label != "New submenu")
+                {
+                    item.label.clone()
+                } else {
+                    sub.title
+                };
                 self.stack.push(MenuLevel {
-                    title: sub.title,
+                    title: effective_title,
                     items: sub.items,
                     selected_idx: 0,
                     scroll_offset: 0,

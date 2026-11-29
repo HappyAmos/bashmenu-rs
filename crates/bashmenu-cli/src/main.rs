@@ -158,14 +158,201 @@ struct Cli {
     imarkdown: Option<PathBuf>,
 }
 
+/// Navigation action executed once a suspended interactive Markdown script completes.
+enum PostScriptNav {
+    /// Close the modal (or show static output if any) once the script completes.
+    Close,
+    /// Remain on the current page and drain any remaining `{run:...}` directives.
+    StayOnPage,
+    /// Advance to the next page, or close if already on the final page.
+    AdvanceOrClose,
+    /// Navigate to the previous page (or remain on page 0).
+    PrevPage,
+    /// Navigate to the next page (or remain on the final page).
+    NextPage,
+    /// Jump to a named `{page: id="..."}` page (or remain if not found).
+    GoToPage(String),
+}
+
 /// State preserved while an interactive Markdown form's reserved script runs.
 struct SuspendedInteractiveForm {
     modal: Box<bashmenu_tui::InteractiveMarkdownModal>,
     reserved_scripts: std::collections::HashMap<String, bashmenu_core::ScriptBlock>,
     frontmatter: bashmenu_core::MarkdownFrontmatter,
     fallback_title: String,
-    close_after_action: bool,
-    stay_on_page: bool,
+    post_nav: PostScriptNav,
+    /// Block ID currently executing (used for error reporting on non-zero exit).
+    running_block_id: Option<String>,
+    /// True when executing a page-load `{run:...}` directive.
+    is_auto_run: bool,
+    /// Remaining `{run:...}` `(block_id, optional_raw_args)` pairs queued for the active page.
+    pending_runs: std::collections::VecDeque<(String, Option<String>)>,
+}
+
+/// Builds an [`bashmenu_tui::InteractiveMarkdownModal`] from an interactive Markdown
+/// body by interpolating static placeholders across pages and page metadata.
+fn build_interactive_form_modal(
+    body: &str,
+    fm: &bashmenu_core::MarkdownFrontmatter,
+    fallback_title: &str,
+    safe_ctx: &MacroContext,
+) -> (
+    bashmenu_tui::InteractiveMarkdownModal,
+    std::collections::HashMap<String, bashmenu_core::ScriptBlock>,
+) {
+    let form_title = fm
+        .title
+        .as_deref()
+        .map(|t| interpolate_placeholders(t, safe_ctx))
+        .unwrap_or_else(|| fallback_title.to_string());
+    let doc = bashmenu_core::parse_interactive_markdown_doc(body);
+    let interpolated_pages: Vec<Vec<bashmenu_core::MarkdownFormBlock>> = doc
+        .pages
+        .into_iter()
+        .map(|page| {
+            page.into_iter()
+                .map(|b| match b {
+                    bashmenu_core::MarkdownFormBlock::Text(t) => {
+                        bashmenu_core::MarkdownFormBlock::Text(interpolate_placeholders(
+                            &t, safe_ctx,
+                        ))
+                    }
+                    bashmenu_core::MarkdownFormBlock::Input { prefix, mut spec } => {
+                        let prefix = prefix.map(|p| interpolate_placeholders(&p, safe_ctx));
+                        if spec.default_value.contains('{') {
+                            spec.default_value =
+                                interpolate_placeholders(&spec.default_value, safe_ctx);
+                        }
+                        bashmenu_core::MarkdownFormBlock::Input { prefix, spec }
+                    }
+                    bashmenu_core::MarkdownFormBlock::Radio(mut spec) => {
+                        for opt in &mut spec.options {
+                            if opt.contains('{') {
+                                *opt = interpolate_placeholders(opt, safe_ctx);
+                            }
+                        }
+                        bashmenu_core::MarkdownFormBlock::Radio(spec)
+                    }
+                    bashmenu_core::MarkdownFormBlock::Checkbox(mut spec) => {
+                        if spec.label.contains('{') {
+                            spec.label = interpolate_placeholders(&spec.label, safe_ctx);
+                        }
+                        bashmenu_core::MarkdownFormBlock::Checkbox(spec)
+                    }
+                    bashmenu_core::MarkdownFormBlock::Buttons(mut btns) => {
+                        for btn in &mut btns {
+                            if let Some(ref mut lbl) = btn.label {
+                                if lbl.contains('{') {
+                                    *lbl = interpolate_placeholders(lbl, safe_ctx);
+                                }
+                            }
+                            if let Some(ref mut raw_args) = btn.args {
+                                if raw_args.contains('{') {
+                                    *raw_args = interpolate_placeholders(raw_args, safe_ctx);
+                                }
+                            }
+                            if let Some(ref mut raw_data) = btn.data {
+                                if raw_data.contains('{') {
+                                    *raw_data = interpolate_placeholders(raw_data, safe_ctx);
+                                }
+                            }
+                        }
+                        bashmenu_core::MarkdownFormBlock::Buttons(btns)
+                    }
+                    bashmenu_core::MarkdownFormBlock::Run { id, mut args } => {
+                        if let Some(ref mut raw_args) = args {
+                            if raw_args.contains('{') {
+                                *raw_args = interpolate_placeholders(raw_args, safe_ctx);
+                            }
+                        }
+                        bashmenu_core::MarkdownFormBlock::Run { id, args }
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let interpolated_meta: Vec<bashmenu_core::PageMeta> = doc
+        .page_meta
+        .into_iter()
+        .map(|mut m| {
+            if let Some(ref title) = m.title {
+                if title.contains('{') {
+                    m.title = Some(interpolate_placeholders(title, safe_ctx));
+                }
+            }
+            m
+        })
+        .collect();
+    let modal = bashmenu_tui::InteractiveMarkdownModal::from_pages(form_title, interpolated_pages)
+        .with_page_meta(interpolated_meta)
+        .with_dimensions(fm.width, fm.height);
+    (modal, doc.reserved_scripts)
+}
+
+/// Drains any unexecuted `{run:...}` directives on `modal`'s current page before
+/// presenting the modal to the user. Spawns the next pending script if one exists,
+/// or activates `ActiveModal::InteractiveForm` once all page-load runs finish.
+#[allow(clippy::too_many_arguments)]
+fn activate_or_run_form_page(
+    mut modal: Box<bashmenu_tui::InteractiveMarkdownModal>,
+    reserved_scripts: std::collections::HashMap<String, bashmenu_core::ScriptBlock>,
+    frontmatter: bashmenu_core::MarkdownFrontmatter,
+    fallback_title: String,
+    mut pending_runs: std::collections::VecDeque<(String, Option<String>)>,
+    active_modal: &mut ActiveModal,
+    active_interactive_md: &mut Option<ui_rpc::InteractiveMdSession>,
+    suspended_interactive_form: &mut Option<SuspendedInteractiveForm>,
+    toast_rack: &mut ToastRack,
+) {
+    for item in modal.take_pending_runs() {
+        pending_runs.push_back(item);
+    }
+
+    while let Some((block_id, raw_args)) = pending_runs.pop_front() {
+        if let Some(script) = reserved_scripts.get(&block_id).cloned() {
+            let vars = modal.committed_vars.clone();
+            let expanded_args = bashmenu_core::expand_script_args(raw_args.as_deref(), &vars);
+            match ui_rpc::spawn_reserved_script_block(
+                script,
+                frontmatter.clone(),
+                fallback_title.clone(),
+                ui_rpc::current_bashmenu_exe(),
+                vars,
+                expanded_args,
+            ) {
+                Ok(session) => {
+                    *active_interactive_md = Some(session);
+                    *suspended_interactive_form = Some(SuspendedInteractiveForm {
+                        modal,
+                        reserved_scripts,
+                        frontmatter,
+                        fallback_title,
+                        post_nav: PostScriptNav::StayOnPage,
+                        running_block_id: Some(block_id),
+                        is_auto_run: true,
+                        pending_runs,
+                    });
+                    return;
+                }
+                Err(err) => {
+                    let msg = format!("Error: Exit Code 1 - {err}");
+                    push_error_toast(toast_rack, "Interactive Markdown", msg.clone(), 6.0);
+                    modal.push_error_banner(msg);
+                }
+            }
+        } else {
+            let msg = format!("Error: Exit Code 127 - Unknown run block '{block_id}'");
+            push_error_toast(toast_rack, "Interactive Markdown", msg.clone(), 6.0);
+            modal.push_error_banner(msg);
+        }
+    }
+
+    *active_modal = ActiveModal::InteractiveForm {
+        modal,
+        reserved_scripts,
+        frontmatter,
+        fallback_title,
+    };
 }
 
 /// Active popup modal dialog currently being presented in the main menu loop.
@@ -678,71 +865,21 @@ fn main() -> Result<()> {
             .to_string();
         let (fm, body) = bashmenu_core::parse_markdown_frontmatter_full(&raw_content);
         let safe_ctx = init_ctx.clone().with_allow_command_macros(false);
-        let form_title = fm
-            .title
-            .as_deref()
-            .map(|t| interpolate_placeholders(t, &safe_ctx))
-            .unwrap_or_else(|| fallback_title.clone());
 
         if bashmenu_core::has_interactive_markdown_form(body) {
-            let doc = bashmenu_core::parse_interactive_markdown_doc(body);
-            let interpolated_pages: Vec<Vec<bashmenu_core::MarkdownFormBlock>> = doc
-                .pages
-                .into_iter()
-                .map(|page| {
-                    page.into_iter()
-                        .map(|b| match b {
-                            bashmenu_core::MarkdownFormBlock::Text(t) => {
-                                bashmenu_core::MarkdownFormBlock::Text(interpolate_placeholders(
-                                    &t, &safe_ctx,
-                                ))
-                            }
-                            bashmenu_core::MarkdownFormBlock::Input { prefix, mut spec } => {
-                                let prefix =
-                                    prefix.map(|p| interpolate_placeholders(&p, &safe_ctx));
-                                if spec.default_value.contains('{') {
-                                    spec.default_value =
-                                        interpolate_placeholders(&spec.default_value, &safe_ctx);
-                                }
-                                bashmenu_core::MarkdownFormBlock::Input { prefix, spec }
-                            }
-                            bashmenu_core::MarkdownFormBlock::Radio(mut spec) => {
-                                for opt in &mut spec.options {
-                                    if opt.contains('{') {
-                                        *opt = interpolate_placeholders(opt, &safe_ctx);
-                                    }
-                                }
-                                bashmenu_core::MarkdownFormBlock::Radio(spec)
-                            }
-                            bashmenu_core::MarkdownFormBlock::Checkbox(mut spec) => {
-                                if spec.label.contains('{') {
-                                    spec.label = interpolate_placeholders(&spec.label, &safe_ctx);
-                                }
-                                bashmenu_core::MarkdownFormBlock::Checkbox(spec)
-                            }
-                            bashmenu_core::MarkdownFormBlock::Buttons(mut btns) => {
-                                for btn in &mut btns {
-                                    if let Some(ref mut lbl) = btn.label {
-                                        if lbl.contains('{') {
-                                            *lbl = interpolate_placeholders(lbl, &safe_ctx);
-                                        }
-                                    }
-                                }
-                                bashmenu_core::MarkdownFormBlock::Buttons(btns)
-                            }
-                        })
-                        .collect()
-                })
-                .collect();
-            let form_modal =
-                bashmenu_tui::InteractiveMarkdownModal::from_pages(form_title, interpolated_pages)
-                    .with_dimensions(fm.width, fm.height);
-            active_modal = ActiveModal::InteractiveForm {
-                modal: Box::new(form_modal),
-                reserved_scripts: doc.reserved_scripts,
-                frontmatter: fm,
+            let (form_modal, reserved_scripts) =
+                build_interactive_form_modal(body, &fm, &fallback_title, &safe_ctx);
+            activate_or_run_form_page(
+                Box::new(form_modal),
+                reserved_scripts,
+                fm,
                 fallback_title,
-            };
+                std::collections::VecDeque::new(),
+                &mut active_modal,
+                &mut active_interactive_md,
+                &mut suspended_interactive_form,
+                &mut toast_rack,
+            );
         } else if fm.interactive {
             match ui_rpc::spawn_interactive_markdown(
                 fm,
@@ -761,6 +898,11 @@ fn main() -> Result<()> {
                 }
             }
         } else {
+            let form_title = fm
+                .title
+                .as_deref()
+                .map(|t| interpolate_placeholders(t, &safe_ctx))
+                .unwrap_or_else(|| fallback_title.clone());
             let rendered_body = interpolate_placeholders(body, &safe_ctx);
             active_modal = ActiveModal::Message(
                 MessageModal::new(form_title, rendered_body).with_dimensions(fm.width, fm.height),
@@ -911,6 +1053,21 @@ fn main() -> Result<()> {
                             });
                             need_redraw = true;
                         }
+                        bashmenu_core::UiRpcRequest::ClipboardCopy { text } => {
+                            bashmenu_tui::set_clipboard_text(&text);
+                            toast_rack.add(ToastNotification {
+                                message: "Copied to clipboard".to_string(),
+                                title: Some("Clipboard".to_string()),
+                                severity: ToastSeverity::Information,
+                                timeout_secs: 2.5,
+                            });
+                            let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                ok: true,
+                                value: String::new(),
+                                cancelled: false,
+                            });
+                            need_redraw = true;
+                        }
                     }
                 }
             }
@@ -921,15 +1078,64 @@ fn main() -> Result<()> {
         if let Some(done) = finished_md {
             active_interactive_md = None;
             if let Some(mut suspended) = suspended_interactive_form.take() {
-                if suspended.stay_on_page
-                    || (!suspended.close_after_action && suspended.modal.advance_page())
-                {
-                    active_modal = ActiveModal::InteractiveForm {
-                        modal: suspended.modal,
-                        reserved_scripts: suspended.reserved_scripts,
-                        frontmatter: suspended.frontmatter,
-                        fallback_title: suspended.fallback_title,
-                    };
+                if done.exit_code != 0 && suspended.is_auto_run {
+                    let first_err = done
+                        .stderr
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| {
+                            let name = suspended.running_block_id.as_deref().unwrap_or("script");
+                            format!("Block '{name}' failed")
+                        });
+                    let err_msg = format!("Error: Exit Code {} - {}", done.exit_code, first_err);
+                    push_error_toast(
+                        &mut toast_rack,
+                        "Interactive Markdown",
+                        err_msg.clone(),
+                        6.0,
+                    );
+                    suspended.modal.push_error_banner(err_msg);
+                }
+
+                let show_form = match suspended.post_nav {
+                    PostScriptNav::StayOnPage => true,
+                    PostScriptNav::AdvanceOrClose => suspended.modal.advance_page(),
+                    PostScriptNav::PrevPage => {
+                        suspended.modal.prev_page();
+                        true
+                    }
+                    PostScriptNav::NextPage => {
+                        suspended.modal.advance_page();
+                        true
+                    }
+                    PostScriptNav::GoToPage(ref page_id) => {
+                        if !suspended.modal.go_to_page_id(page_id) {
+                            push_error_toast(
+                                &mut toast_rack,
+                                "Interactive Markdown",
+                                format!("Unknown page '{page_id}'"),
+                                5.0,
+                            );
+                        }
+                        true
+                    }
+                    PostScriptNav::Close => false,
+                };
+
+                if show_form {
+                    activate_or_run_form_page(
+                        suspended.modal,
+                        suspended.reserved_scripts,
+                        suspended.frontmatter,
+                        suspended.fallback_title,
+                        suspended.pending_runs,
+                        &mut active_modal,
+                        &mut active_interactive_md,
+                        &mut suspended_interactive_form,
+                        &mut toast_rack,
+                    );
                 } else {
                     let mut ctx = make_macro_ctx!(&config).with_allow_command_macros(false);
                     ctx.window_width = size.width as usize;
@@ -2033,10 +2239,14 @@ fn main() -> Result<()> {
                         } = std::mem::replace(&mut active_modal, ActiveModal::None)
                         {
                             match act {
-                                bashmenu_tui::InteractiveFormAction::Continue { action, vars } => {
+                                bashmenu_tui::InteractiveFormAction::Continue {
+                                    action,
+                                    args,
+                                    vars,
+                                } => {
                                     let script_opt = match action.as_deref() {
                                         Some(id) => match reserved_scripts.get(id).cloned() {
-                                            Some(s) => Some(s),
+                                            Some(s) => Some((id.to_string(), s)),
                                             None => {
                                                 push_error_toast(
                                                     &mut toast_rack,
@@ -2049,16 +2259,21 @@ fn main() -> Result<()> {
                                         },
                                         None => None,
                                     };
-                                    if let Some(script) = script_opt {
+                                    if let Some((block_id, script)) = script_opt {
                                         match ui_rpc::spawn_reserved_script_block(
                                             script,
                                             frontmatter.clone(),
                                             fallback_title.clone(),
                                             ui_rpc::current_bashmenu_exe(),
                                             vars,
+                                            args,
                                         ) {
                                             Ok(session) => {
-                                                let close_after_action = !modal.has_next_page();
+                                                let post_nav = if modal.has_next_page() {
+                                                    PostScriptNav::AdvanceOrClose
+                                                } else {
+                                                    PostScriptNav::Close
+                                                };
                                                 active_interactive_md = Some(session);
                                                 suspended_interactive_form =
                                                     Some(SuspendedInteractiveForm {
@@ -2066,8 +2281,11 @@ fn main() -> Result<()> {
                                                         reserved_scripts,
                                                         frontmatter,
                                                         fallback_title,
-                                                        close_after_action,
-                                                        stay_on_page: false,
+                                                        post_nav,
+                                                        running_block_id: Some(block_id),
+                                                        is_auto_run: false,
+                                                        pending_runs:
+                                                            std::collections::VecDeque::new(),
                                                     });
                                             }
                                             Err(err) => {
@@ -2079,21 +2297,27 @@ fn main() -> Result<()> {
                                             }
                                         }
                                     } else if modal.advance_page() {
-                                        active_modal = ActiveModal::InteractiveForm {
+                                        activate_or_run_form_page(
                                             modal,
                                             reserved_scripts,
                                             frontmatter,
                                             fallback_title,
-                                        };
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
                                     }
                                 }
                                 bashmenu_tui::InteractiveFormAction::RunInPlace {
                                     action,
+                                    args,
                                     vars,
                                 } => {
                                     let script_opt = match action.as_deref() {
                                         Some(id) => match reserved_scripts.get(id).cloned() {
-                                            Some(s) => Some(s),
+                                            Some(s) => Some((id.to_string(), s)),
                                             None => {
                                                 push_error_toast(
                                                     &mut toast_rack,
@@ -2106,13 +2330,14 @@ fn main() -> Result<()> {
                                         },
                                         None => None,
                                     };
-                                    if let Some(script) = script_opt {
+                                    if let Some((block_id, script)) = script_opt {
                                         match ui_rpc::spawn_reserved_script_block(
                                             script,
                                             frontmatter.clone(),
                                             fallback_title.clone(),
                                             ui_rpc::current_bashmenu_exe(),
                                             vars,
+                                            args,
                                         ) {
                                             Ok(session) => {
                                                 active_interactive_md = Some(session);
@@ -2122,8 +2347,11 @@ fn main() -> Result<()> {
                                                         reserved_scripts,
                                                         frontmatter,
                                                         fallback_title,
-                                                        close_after_action: false,
-                                                        stay_on_page: true,
+                                                        post_nav: PostScriptNav::StayOnPage,
+                                                        running_block_id: Some(block_id),
+                                                        is_auto_run: false,
+                                                        pending_runs:
+                                                            std::collections::VecDeque::new(),
                                                     });
                                             }
                                             Err(err) => {
@@ -2143,7 +2371,289 @@ fn main() -> Result<()> {
                                         };
                                     }
                                 }
-                                bashmenu_tui::InteractiveFormAction::Cancel { action, vars } => {
+                                bashmenu_tui::InteractiveFormAction::NavigateBack {
+                                    action,
+                                    args,
+                                    vars,
+                                } => {
+                                    let script_opt = match action.as_deref() {
+                                        Some(id) => match reserved_scripts.get(id).cloned() {
+                                            Some(s) => Some((id.to_string(), s)),
+                                            None => {
+                                                push_error_toast(
+                                                    &mut toast_rack,
+                                                    "Interactive Markdown",
+                                                    format!("Unknown action block '{id}'"),
+                                                    5.0,
+                                                );
+                                                None
+                                            }
+                                        },
+                                        None => None,
+                                    };
+                                    if let Some((block_id, script)) = script_opt {
+                                        match ui_rpc::spawn_reserved_script_block(
+                                            script,
+                                            frontmatter.clone(),
+                                            fallback_title.clone(),
+                                            ui_rpc::current_bashmenu_exe(),
+                                            vars,
+                                            args,
+                                        ) {
+                                            Ok(session) => {
+                                                active_interactive_md = Some(session);
+                                                suspended_interactive_form =
+                                                    Some(SuspendedInteractiveForm {
+                                                        modal,
+                                                        reserved_scripts,
+                                                        frontmatter,
+                                                        fallback_title,
+                                                        post_nav: PostScriptNav::PrevPage,
+                                                        running_block_id: Some(block_id),
+                                                        is_auto_run: false,
+                                                        pending_runs:
+                                                            std::collections::VecDeque::new(),
+                                                    });
+                                            }
+                                            Err(err) => {
+                                                active_modal =
+                                                    ActiveModal::Message(MessageModal::new(
+                                                        "Interactive Markdown Error",
+                                                        err.to_string(),
+                                                    ));
+                                            }
+                                        }
+                                    } else {
+                                        modal.prev_page();
+                                        activate_or_run_form_page(
+                                            modal,
+                                            reserved_scripts,
+                                            frontmatter,
+                                            fallback_title,
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
+                                    }
+                                }
+                                bashmenu_tui::InteractiveFormAction::NavigateForward {
+                                    action,
+                                    args,
+                                    vars,
+                                } => {
+                                    let script_opt = match action.as_deref() {
+                                        Some(id) => match reserved_scripts.get(id).cloned() {
+                                            Some(s) => Some((id.to_string(), s)),
+                                            None => {
+                                                push_error_toast(
+                                                    &mut toast_rack,
+                                                    "Interactive Markdown",
+                                                    format!("Unknown action block '{id}'"),
+                                                    5.0,
+                                                );
+                                                None
+                                            }
+                                        },
+                                        None => None,
+                                    };
+                                    if let Some((block_id, script)) = script_opt {
+                                        match ui_rpc::spawn_reserved_script_block(
+                                            script,
+                                            frontmatter.clone(),
+                                            fallback_title.clone(),
+                                            ui_rpc::current_bashmenu_exe(),
+                                            vars,
+                                            args,
+                                        ) {
+                                            Ok(session) => {
+                                                active_interactive_md = Some(session);
+                                                suspended_interactive_form =
+                                                    Some(SuspendedInteractiveForm {
+                                                        modal,
+                                                        reserved_scripts,
+                                                        frontmatter,
+                                                        fallback_title,
+                                                        post_nav: PostScriptNav::NextPage,
+                                                        running_block_id: Some(block_id),
+                                                        is_auto_run: false,
+                                                        pending_runs:
+                                                            std::collections::VecDeque::new(),
+                                                    });
+                                            }
+                                            Err(err) => {
+                                                active_modal =
+                                                    ActiveModal::Message(MessageModal::new(
+                                                        "Interactive Markdown Error",
+                                                        err.to_string(),
+                                                    ));
+                                            }
+                                        }
+                                    } else {
+                                        modal.advance_page();
+                                        activate_or_run_form_page(
+                                            modal,
+                                            reserved_scripts,
+                                            frontmatter,
+                                            fallback_title,
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
+                                    }
+                                }
+                                bashmenu_tui::InteractiveFormAction::NavigateToPage {
+                                    page_id,
+                                    action,
+                                    args,
+                                    vars,
+                                } => {
+                                    let script_opt = match action.as_deref() {
+                                        Some(id) => match reserved_scripts.get(id).cloned() {
+                                            Some(s) => Some((id.to_string(), s)),
+                                            None => {
+                                                push_error_toast(
+                                                    &mut toast_rack,
+                                                    "Interactive Markdown",
+                                                    format!("Unknown action block '{id}'"),
+                                                    5.0,
+                                                );
+                                                None
+                                            }
+                                        },
+                                        None => None,
+                                    };
+                                    if let Some((block_id, script)) = script_opt {
+                                        match ui_rpc::spawn_reserved_script_block(
+                                            script,
+                                            frontmatter.clone(),
+                                            fallback_title.clone(),
+                                            ui_rpc::current_bashmenu_exe(),
+                                            vars,
+                                            args,
+                                        ) {
+                                            Ok(session) => {
+                                                active_interactive_md = Some(session);
+                                                suspended_interactive_form =
+                                                    Some(SuspendedInteractiveForm {
+                                                        modal,
+                                                        reserved_scripts,
+                                                        frontmatter,
+                                                        fallback_title,
+                                                        post_nav: PostScriptNav::GoToPage(page_id),
+                                                        running_block_id: Some(block_id),
+                                                        is_auto_run: false,
+                                                        pending_runs:
+                                                            std::collections::VecDeque::new(),
+                                                    });
+                                            }
+                                            Err(err) => {
+                                                active_modal =
+                                                    ActiveModal::Message(MessageModal::new(
+                                                        "Interactive Markdown Error",
+                                                        err.to_string(),
+                                                    ));
+                                            }
+                                        }
+                                    } else {
+                                        if !modal.go_to_page_id(&page_id) {
+                                            push_error_toast(
+                                                &mut toast_rack,
+                                                "Interactive Markdown",
+                                                format!("Unknown page '{page_id}'"),
+                                                5.0,
+                                            );
+                                        }
+                                        activate_or_run_form_page(
+                                            modal,
+                                            reserved_scripts,
+                                            frontmatter,
+                                            fallback_title,
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
+                                    }
+                                }
+                                bashmenu_tui::InteractiveFormAction::ClipboardCopy {
+                                    data,
+                                    action,
+                                    args,
+                                    vars,
+                                } => {
+                                    bashmenu_tui::set_clipboard_text(&data);
+                                    toast_rack.add(ToastNotification {
+                                        message: "Copied to clipboard".to_string(),
+                                        title: Some("Clipboard".to_string()),
+                                        severity: ToastSeverity::Information,
+                                        timeout_secs: 2.5,
+                                    });
+                                    let script_opt = match action.as_deref() {
+                                        Some(id) => match reserved_scripts.get(id).cloned() {
+                                            Some(s) => Some((id.to_string(), s)),
+                                            None => {
+                                                push_error_toast(
+                                                    &mut toast_rack,
+                                                    "Interactive Markdown",
+                                                    format!("Unknown action block '{id}'"),
+                                                    5.0,
+                                                );
+                                                None
+                                            }
+                                        },
+                                        None => None,
+                                    };
+                                    if let Some((block_id, script)) = script_opt {
+                                        match ui_rpc::spawn_reserved_script_block(
+                                            script,
+                                            frontmatter.clone(),
+                                            fallback_title.clone(),
+                                            ui_rpc::current_bashmenu_exe(),
+                                            vars,
+                                            args,
+                                        ) {
+                                            Ok(session) => {
+                                                active_interactive_md = Some(session);
+                                                suspended_interactive_form =
+                                                    Some(SuspendedInteractiveForm {
+                                                        modal,
+                                                        reserved_scripts,
+                                                        frontmatter,
+                                                        fallback_title,
+                                                        post_nav: PostScriptNav::StayOnPage,
+                                                        running_block_id: Some(block_id),
+                                                        is_auto_run: false,
+                                                        pending_runs:
+                                                            std::collections::VecDeque::new(),
+                                                    });
+                                            }
+                                            Err(err) => {
+                                                active_modal =
+                                                    ActiveModal::Message(MessageModal::new(
+                                                        "Interactive Markdown Error",
+                                                        err.to_string(),
+                                                    ));
+                                            }
+                                        }
+                                    } else {
+                                        active_modal = ActiveModal::InteractiveForm {
+                                            modal,
+                                            reserved_scripts,
+                                            frontmatter,
+                                            fallback_title,
+                                        };
+                                    }
+                                }
+                                bashmenu_tui::InteractiveFormAction::Cancel {
+                                    action,
+                                    args,
+                                    vars,
+                                } => {
                                     if standalone_imarkdown {
                                         standalone_cancelled = true;
                                     }
@@ -2155,6 +2665,7 @@ fn main() -> Result<()> {
                                                 fallback_title.clone(),
                                                 ui_rpc::current_bashmenu_exe(),
                                                 vars,
+                                                args,
                                             ) {
                                                 Ok(session) => {
                                                     active_interactive_md = Some(session);
@@ -2164,8 +2675,11 @@ fn main() -> Result<()> {
                                                             reserved_scripts,
                                                             frontmatter,
                                                             fallback_title,
-                                                            close_after_action: true,
-                                                            stay_on_page: false,
+                                                            post_nav: PostScriptNav::Close,
+                                                            running_block_id: Some(id.to_string()),
+                                                            is_auto_run: false,
+                                                            pending_runs:
+                                                                std::collections::VecDeque::new(),
                                                         });
                                                 }
                                                 Err(err) => {
@@ -3259,112 +3773,24 @@ fn main() -> Result<()> {
                                 if let Some((fm, fallback_title, body)) = interactive_launch {
                                     if bashmenu_core::has_interactive_markdown_form(&body) {
                                         let safe_ctx = ctx.clone().with_allow_command_macros(false);
-                                        let form_title = fm
-                                            .title
-                                            .as_deref()
-                                            .map(|t| interpolate_placeholders(t, &safe_ctx))
-                                            .unwrap_or_else(|| fallback_title.clone());
-                                        let doc =
-                                            bashmenu_core::parse_interactive_markdown_doc(&body);
-                                        let interpolated_pages: Vec<
-                                            Vec<bashmenu_core::MarkdownFormBlock>,
-                                        > = doc
-                                            .pages
-                                            .into_iter()
-                                            .map(|page| {
-                                                page.into_iter()
-                                                    .map(|b| match b {
-                                                        bashmenu_core::MarkdownFormBlock::Text(
-                                                            t,
-                                                        ) => {
-                                                            bashmenu_core::MarkdownFormBlock::Text(
-                                                                interpolate_placeholders(
-                                                                    &t, &safe_ctx,
-                                                                ),
-                                                            )
-                                                        }
-                                                        bashmenu_core::MarkdownFormBlock::Input {
-                                                            prefix,
-                                                            mut spec,
-                                                        } => {
-                                                            let prefix = prefix.map(|p| {
-                                                                interpolate_placeholders(
-                                                                    &p, &safe_ctx,
-                                                                )
-                                                            });
-                                                            if spec.default_value.contains('{') {
-                                                                spec.default_value =
-                                                                    interpolate_placeholders(
-                                                                        &spec.default_value,
-                                                                        &safe_ctx,
-                                                                    );
-                                                            }
-                                                            bashmenu_core::MarkdownFormBlock::Input {
-                                                                prefix,
-                                                                spec,
-                                                            }
-                                                        }
-                                                        bashmenu_core::MarkdownFormBlock::Radio(
-                                                            mut spec,
-                                                        ) => {
-                                                            for opt in &mut spec.options {
-                                                                if opt.contains('{') {
-                                                                    *opt = interpolate_placeholders(
-                                                                        opt, &safe_ctx,
-                                                                    );
-                                                                }
-                                                            }
-                                                            bashmenu_core::MarkdownFormBlock::Radio(
-                                                                spec,
-                                                            )
-                                                        }
-                                                        bashmenu_core::MarkdownFormBlock::Checkbox(
-                                                            mut spec,
-                                                        ) => {
-                                                            if spec.label.contains('{') {
-                                                                spec.label =
-                                                                    interpolate_placeholders(
-                                                                        &spec.label, &safe_ctx,
-                                                                    );
-                                                            }
-                                                            bashmenu_core::MarkdownFormBlock::Checkbox(
-                                                                spec,
-                                                            )
-                                                        }
-                                                        bashmenu_core::MarkdownFormBlock::Buttons(
-                                                            mut btns,
-                                                        ) => {
-                                                            for btn in &mut btns {
-                                                                if let Some(ref mut lbl) = btn.label
-                                                                {
-                                                                    if lbl.contains('{') {
-                                                                        *lbl =
-                                                                            interpolate_placeholders(
-                                                                                lbl, &safe_ctx,
-                                                                            );
-                                                                    }
-                                                                }
-                                                            }
-                                                            bashmenu_core::MarkdownFormBlock::Buttons(
-                                                                btns,
-                                                            )
-                                                        }
-                                                    })
-                                                    .collect()
-                                            })
-                                            .collect();
-                                        let form_modal =
-                                            bashmenu_tui::InteractiveMarkdownModal::from_pages(
-                                                form_title,
-                                                interpolated_pages,
-                                            )
-                                            .with_dimensions(fm.width, fm.height);
-                                        active_modal = ActiveModal::InteractiveForm {
-                                            modal: Box::new(form_modal),
-                                            reserved_scripts: doc.reserved_scripts,
-                                            frontmatter: fm,
+                                        let (form_modal, reserved_scripts) =
+                                            build_interactive_form_modal(
+                                                &body,
+                                                &fm,
+                                                &fallback_title,
+                                                &safe_ctx,
+                                            );
+                                        activate_or_run_form_page(
+                                            Box::new(form_modal),
+                                            reserved_scripts,
+                                            fm,
                                             fallback_title,
-                                        };
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
                                     } else {
                                         match ui_rpc::spawn_interactive_markdown(
                                             fm,

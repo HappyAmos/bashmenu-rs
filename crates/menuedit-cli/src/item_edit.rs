@@ -1884,7 +1884,14 @@ impl ItemEditModal {
                     };
                 }
                 "submenu" => {
-                    if item.submenu.is_none() {
+                    if let Some(ref mut sub) = item.submenu {
+                        if sub.title.trim().is_empty()
+                            || sub.title == self.item.label
+                            || sub.title == "New submenu"
+                        {
+                            sub.title = item.label.clone();
+                        }
+                    } else {
                         item.submenu = Some(bashmenu_core::Submenu {
                             title: item.label.clone(),
                             items: Vec::new(),

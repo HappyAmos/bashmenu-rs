@@ -1120,6 +1120,7 @@ These variables are dynamically resolved using active configuration and environm
 | `{toast:SECONDS:"Message"}` / `{toast:"Message"}` | Configurable non-blocking toast notification directive. Displays a brief floating toast notification on the bottom-right corner for specified seconds (defaults to 1-2 seconds if omitted) and resolves to an empty string. Supports double quotes, single quotes, or unquoted strings (e.g. `{toast: 2: "Saved"}` or `{toast: "Done"}`). |
 | `{env}` / `{environment}` | Displays an environment overview table modal showing active file locations for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `cheat.yml`, and application version. Can also be interpolated inline as a Markdown table. |
 | `{info:<path>}` | Loads a user-defined Markdown file (supporting nested placeholders such as `{info:{bashmenu_dir}/info.md}` or tilde paths `{info:~/.config/bashmenu/info.md}`), parses optional YAML frontmatter (`title`, `width` %, `height` %), expands all placeholders in the body, and displays it in a popup modal. Automatically renders a vertical scrollbar when content exceeds the modal height, supporting keyboard (`Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End`) and mouse (scroll wheel and scrollbar clicks/drags) scrolling. |
+| `{concat: <s1>: <s2>[: ...]}` | Universal string concatenation directive available everywhere macros are expanded (menu labels, titles, gutters, modals, and interactive Markdown). Joins two or more colon-separated quoted or unquoted strings/macros and supports arbitrary nesting (e.g., `{concat: "wel": "come"}` → `welcome`, or `{concat: {concat: "on a ": {id:os}}: " machine!"}`). |
 | `{{<placeholder>}}` | Double-brace escaping: renders literal `{<placeholder>}` without expanding its value (e.g., `{{user}}` → `{user}`, `{{{user}}}` → `{alice}`). Works across `{info:<path>}` Markdown files, `about.md`, labels, titles, and messages. |
 | `{help}` | Built-in action macro: opens BashMenu documentation (`assets/bashmenu.md`) via `bmpager --markdown` (with built-in Help modal fallback). |
 | `{theme_picker}` | Built-in action macro: opens the interactive theme selector modal. |
@@ -1239,15 +1240,43 @@ When a Markdown file includes `interactive: true` in its YAML frontmatter, BashM
   Every `{input}`, `{radio}`, and `{checkbox}` widget with an `id` exports its committed value as a Bash environment variable (`$VAR`) when an action runs. Inside `bashmenu-bash` blocks, `{id:VAR}` also expands to `${VAR:-}`.
 - **Live UI-RPC & Script-to-Page Write-Back (`{id:VAR="VALUE"}`):**
   Running `bashmenu-bash` blocks communicate with the live BashMenu TUI over a private `0600` Unix domain socket:
-  - `{param:...}` / `{message:...}` / `{toast:...}` inside Bash open real TUI modals/toasts mid-script.
-  - `{id:VAR="VALUE"}` writes a computed value from Bash back into the document's live `{id:VAR}` map (and updates any matching form widget on screen).
-- **Soft-Refresh, Buttons & `{clear}`:**
+  - `{param:...}` / `{message:...}` / `{toast:...}` inside Bash open real TUI modals/toasts mid-script (also callable as `bm_param`, `bm_message`, `bm_toast`, `bm_clipboard`).
+  - `bm_placeholder '{version}'` expands any static BashMenu placeholder (such as `{user}`, `{host}`, `{version}`) from inside a `bashmenu-bash` block via UI-RPC.
+  - `{id:VAR="VALUE"}` (or `bm_set VAR "VALUE"`) writes a computed value from Bash back into the document's live `{id:VAR}` map (and updates any matching form widget on screen).
+- **Soft-Refresh, Buttons, `{run}`, `{page}` & `{clear}`:**
   - Pressing `Enter`, `Tab`, or `Shift+Tab` in an `{input}` field (or changing a `{radio}` / `{checkbox}`) triggers a soft-refresh that updates all `{id:...}` placeholders live on the page.
-  - `{button: type="action": text="Compute": action="..."}` runs its Bash block **in-place** and stays on the current view so `{id:VAR="VALUE"}` updates appear immediately.
-  - `{button: type="submit": action="..."}` and `{button: type="ok": action="..."}` run their optional Bash block, then clear/advance past `{clear}` (if present) or close the modal.
+  - `{run: blockId}` (or `{run: blockId: args="--init"}`) executes a reserved `bashmenu-bash` block **once** before its page loads (using `{id:VAR="VALUE"}` write-back). On non-zero exit, BashMenu displays both an error toast and a warning-colored error banner at the top of the page.
+  - `{page}` / `{page: id="page1": title="Step 1"}` separates multi-page flows with optional page IDs and title overrides while preserving all committed `{id:...}` values (`{clear}` is kept as a backwards-compatible alias).
+  - `{button: type="action": text="Compute": action="...": args="--flag val"}` runs its Bash block **in-place** and stays on the current view so `{id:VAR="VALUE"}` updates appear immediately. Optional `args="..."` on `{button:...}` or `{run:...}` are shell-tokenized into positional `$1`, `$2`, `"$@"` with per-token `{id:...}` expansion (spaces inside variable values stay single arguments).
+  - `{button: type="clipboard-copy": text="Copy": data="OS: {id:guestOS}"}` copies the expanded `data` payload to the system clipboard (OSC 52, `pbcopy`, `wl-copy`, `xclip`/`xsel`, `clip.exe`, `termux-clipboard-set`) and displays a `"Copied to clipboard"` toast. Inside `bashmenu-bash` blocks, `{clipboard-copy:"$TEXT"}` / `bm_clipboard "$TEXT"` performs the same copy + toast via UI-RPC.
+  - `{button: type="back"}` / `{button: type="forward"}` (or `action="{back}"` / `action="{forward}"`) navigate to the previous/next page; `{button: type="action": text="Go to page 1": page="page1"}` jumps directly to `{page: id="page1"}` (optionally running `action="..."` first).
+  - `{button: type="submit": action="..."}` and `{button: type="ok": action="..."}` run their optional Bash block, then advance to the next `{page}` / `{clear}` (if present) or close the modal.
   - `{button: type="cancel": action="..."}` runs its optional cleanup block and closes the modal immediately.
-  - `{clear}` clears the interactive Markdown screen before rendering subsequent content while preserving all committed `{id:...}` values.
   - `Up`/`Down` arrows (when not moving inside a multiline input or radio group), `PageUp`/`PageDown`, and mouse wheel scroll the modal viewport.
+
+#### Button Types (`type="..."`)
+
+| Type | Default Label | Behavior |
+| :--- | :--- | :--- |
+| `submit` *(default)* | `Submit` | Runs optional `action`, then advances to the next `{page}` / `{clear}` (or closes, exit `0`). |
+| `ok` | `OK` | Same as `submit` (runs optional `action`, advances or closes, exit `0`). |
+| `action` *(aliases: `button`, `run`)* | `Run` | Runs `action` in-place and stays on the current page. |
+| `back` | `Back` | Runs optional `action`, then navigates to the previous page. |
+| `forward` *(alias: `next`)* | `Next` | Runs optional `action`, then navigates to the next page. |
+| `clipboard-copy` | `Copy` | Copies `data="..."` to the system clipboard and shows a `"Copied to clipboard"` toast (plus optional `action`). |
+| `cancel` | `Cancel` | Runs optional cleanup `action` and closes immediately (exit `1`). |
+
+#### Button Actions & Attributes
+
+| Attribute | Behavior |
+| :--- | :--- |
+| `action="<blockId>"` | Executes the reserved ```` ```bashmenu-bash: id="<blockId>" ```` script block. |
+| `action="{back}"` | Built-in shorthand: navigates to the previous page. |
+| `action="{forward}"` / `"{next}"` | Built-in shorthand: navigates to the next page. |
+| `args="--flag 'val'"` | Shell-tokenized positional arguments (`$1`, `$2`, `"$@"`) passed to `action` (per-token `{id:...}` expansion). |
+| `data="text"` | Generic payload (supports `{user}`, `{id:...}`, `{concat:...}`); used by `type="clipboard-copy"`. |
+| `page="page1"` | Jumps directly to `{page: id="page1"}` (runs optional `action` first). |
+| `text="..."` / `label="..."` | Custom visible button label override (supports placeholders). |
 
 #### Complete In-Document Example
 

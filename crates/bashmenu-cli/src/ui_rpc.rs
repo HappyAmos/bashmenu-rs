@@ -27,6 +27,10 @@ pub struct InteractiveMdResult {
     pub fallback_title: String,
     /// Combined Markdown body (static segments + captured script stdout).
     pub markdown_body: String,
+    /// Exit code of the last executed script block (`0` on success).
+    pub exit_code: i32,
+    /// Captured standard error output from executed script blocks.
+    pub stderr: String,
 }
 
 /// Live background session running an `interactive: true` Markdown document.
@@ -66,6 +70,9 @@ pub fn maybe_run_ui_rpc_client(args: &[String]) -> Option<i32> {
         "--ui-rpc-set-var" => UiRpcRequest::SetVar {
             id: args.get(2).cloned().unwrap_or_default(),
             value: args.get(3).cloned().unwrap_or_default(),
+        },
+        "--ui-rpc-clipboard-copy" => UiRpcRequest::ClipboardCopy {
+            text: args.get(2).cloned().unwrap_or_default(),
         },
         _ => return None,
     };
@@ -169,13 +176,33 @@ fn runtime_base_dir() -> PathBuf {
 ///
 /// Executes each `bashmenu-bash` code block in order while relaying live UI-RPC
 /// modal requests (`{param}`, `{message}`, `{toast}`) back to the TUI event loop.
-#[cfg(unix)]
 pub fn spawn_interactive_markdown(
     frontmatter: MarkdownFrontmatter,
     fallback_title: String,
     raw_body: String,
     self_bin: PathBuf,
     initial_vars: HashMap<String, String>,
+) -> std::io::Result<InteractiveMdSession> {
+    spawn_interactive_markdown_with_args(
+        frontmatter,
+        fallback_title,
+        raw_body,
+        self_bin,
+        initial_vars,
+        Vec::new(),
+    )
+}
+
+/// Spawns a background runner for an `interactive: true` Markdown document with
+/// explicit positional CLI arguments (`$1`, `$2`, ...) passed to `bashmenu-bash`.
+#[cfg(unix)]
+pub fn spawn_interactive_markdown_with_args(
+    frontmatter: MarkdownFrontmatter,
+    fallback_title: String,
+    raw_body: String,
+    self_bin: PathBuf,
+    initial_vars: HashMap<String, String>,
+    script_args: Vec<String>,
 ) -> std::io::Result<InteractiveMdSession> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -251,6 +278,8 @@ pub fn spawn_interactive_markdown(
     std::thread::spawn(move || {
         let segments = parse_interactive_markdown(&raw_body);
         let mut combined_md = String::new();
+        let mut last_exit_code: i32 = 0;
+        let mut combined_stderr = String::new();
 
         for seg in segments {
             match seg {
@@ -271,27 +300,59 @@ pub fn spawn_interactive_markdown(
                                 f.write_all(transpiled.as_bytes())?;
                                 f.flush()
                             });
-                        if write_res.is_ok() {
-                            let mut cmd = std::process::Command::new("/bin/bash");
-                            cmd.arg(&script_path).env(UI_RPC_SOCKET_ENV, &sock_path);
-                            for (k, v) in &initial_vars {
-                                if is_valid_bash_identifier(k) {
-                                    cmd.env(k, v);
+                        match write_res {
+                            Ok(()) => {
+                                let mut cmd = std::process::Command::new("/bin/bash");
+                                cmd.arg(&script_path)
+                                    .args(&script_args)
+                                    .env(UI_RPC_SOCKET_ENV, &sock_path);
+                                for (k, v) in &initial_vars {
+                                    if is_valid_bash_identifier(k) {
+                                        cmd.env(k, v);
+                                    }
+                                }
+                                let out = cmd.output();
+                                let _ = std::fs::remove_file(&script_path);
+                                match out {
+                                    Ok(output) => {
+                                        last_exit_code = output.status.code().unwrap_or(1);
+                                        let stderr_text = String::from_utf8_lossy(&output.stderr);
+                                        if !stderr_text.trim().is_empty() {
+                                            if !combined_stderr.is_empty()
+                                                && !combined_stderr.ends_with('\n')
+                                            {
+                                                combined_stderr.push('\n');
+                                            }
+                                            combined_stderr.push_str(&stderr_text);
+                                        }
+                                        let stdout = String::from_utf8_lossy(&output.stdout);
+                                        if !stdout.trim().is_empty() {
+                                            if !combined_md.is_empty()
+                                                && !combined_md.ends_with('\n')
+                                            {
+                                                combined_md.push('\n');
+                                            }
+                                            combined_md.push_str(&stdout);
+                                            if !combined_md.ends_with('\n') {
+                                                combined_md.push('\n');
+                                            }
+                                        }
+                                    }
+                                    Err(err) => {
+                                        last_exit_code = 1;
+                                        if !combined_stderr.is_empty() {
+                                            combined_stderr.push('\n');
+                                        }
+                                        combined_stderr.push_str(&err.to_string());
+                                    }
                                 }
                             }
-                            let out = cmd.output();
-                            let _ = std::fs::remove_file(&script_path);
-                            if let Ok(output) = out {
-                                let stdout = String::from_utf8_lossy(&output.stdout);
-                                if !stdout.trim().is_empty() {
-                                    if !combined_md.is_empty() && !combined_md.ends_with('\n') {
-                                        combined_md.push('\n');
-                                    }
-                                    combined_md.push_str(&stdout);
-                                    if !combined_md.ends_with('\n') {
-                                        combined_md.push('\n');
-                                    }
+                            Err(err) => {
+                                last_exit_code = 1;
+                                if !combined_stderr.is_empty() {
+                                    combined_stderr.push('\n');
                                 }
+                                combined_stderr.push_str(&err.to_string());
                             }
                         }
                     } else {
@@ -311,6 +372,8 @@ pub fn spawn_interactive_markdown(
             frontmatter,
             fallback_title,
             markdown_body: combined_md,
+            exit_code: last_exit_code,
+            stderr: combined_stderr,
         });
     });
 
@@ -318,12 +381,13 @@ pub fn spawn_interactive_markdown(
 }
 
 #[cfg(not(unix))]
-pub fn spawn_interactive_markdown(
+pub fn spawn_interactive_markdown_with_args(
     frontmatter: MarkdownFrontmatter,
     fallback_title: String,
     raw_body: String,
     _self_bin: PathBuf,
     _initial_vars: HashMap<String, String>,
+    _script_args: Vec<String>,
 ) -> std::io::Result<InteractiveMdSession> {
     let (_rpc_tx, rpc_rx) = mpsc::channel();
     let (done_tx, done_rx) = mpsc::channel();
@@ -331,21 +395,31 @@ pub fn spawn_interactive_markdown(
         frontmatter,
         fallback_title,
         markdown_body: raw_body,
+        exit_code: 0,
+        stderr: String::new(),
     });
     Ok(InteractiveMdSession { rpc_rx, done_rx })
 }
 
 /// Spawns a background runner for a single named reserved `bashmenu-<lang>:id="..."`
-/// script block triggered by a `{button: action="..."}` press.
+/// script block triggered by a `{button: action="..."}` press or `{run:...}` directive.
 pub fn spawn_reserved_script_block(
     script: ScriptBlock,
     frontmatter: MarkdownFrontmatter,
     fallback_title: String,
     self_bin: PathBuf,
     initial_vars: HashMap<String, String>,
+    script_args: Vec<String>,
 ) -> std::io::Result<InteractiveMdSession> {
     let wrapped = format!("````bashmenu-{}\n{}\n````\n", script.language, script.code);
-    spawn_interactive_markdown(frontmatter, fallback_title, wrapped, self_bin, initial_vars)
+    spawn_interactive_markdown_with_args(
+        frontmatter,
+        fallback_title,
+        wrapped,
+        self_bin,
+        initial_vars,
+        script_args,
+    )
 }
 
 /// Resolves the path to the currently running `bashmenu` executable for UI-RPC callbacks.
