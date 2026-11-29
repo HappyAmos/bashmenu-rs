@@ -1,6 +1,8 @@
 //! Markdown renderer using `pulldown-cmark` producing styled ANSI terminal output.
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use bashmenu_core::{detect_syntax, highlight_text_lines, SyntaxToken};
+use bashmenu_tui::ResolvedSyntaxPalette;
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -64,13 +66,37 @@ pub fn render_markdown_with_options(
     .text
 }
 
-/// Render Markdown string into ANSI text plus any decoded multi-frame GIF animations.
+/// Render Markdown string into ANSI text plus any decoded multi-frame GIF animations
+/// using the default syntax palette.
+#[allow(dead_code)]
 pub fn render_markdown_full(
     source: &str,
     terminal_width: usize,
     base_dir: Option<&Path>,
     allow_images: bool,
     allow_remote_images: bool,
+) -> RenderedMarkdown {
+    render_markdown_themed(
+        source,
+        terminal_width,
+        base_dir,
+        allow_images,
+        allow_remote_images,
+        &ResolvedSyntaxPalette::default(),
+        true,
+    )
+}
+
+/// Render Markdown string into ANSI text using the active `ResolvedSyntaxPalette`
+/// and optional `syntect` fenced code-block syntax highlighting.
+pub fn render_markdown_themed(
+    source: &str,
+    terminal_width: usize,
+    base_dir: Option<&Path>,
+    allow_images: bool,
+    allow_remote_images: bool,
+    palette: &ResolvedSyntaxPalette,
+    highlight_code_blocks: bool,
 ) -> RenderedMarkdown {
     let width = terminal_width.clamp(40, 160);
     let mut options = Options::empty();
@@ -85,6 +111,8 @@ pub fn render_markdown_full(
         base_dir.map(Path::to_path_buf),
         allow_images,
         allow_remote_images,
+        palette.clone(),
+        highlight_code_blocks,
     );
     renderer.run(parser);
     renderer.finish_full()
@@ -106,6 +134,12 @@ struct MarkdownRenderer {
     in_code_block: bool,
     /// Accumulated code block text
     code_block_text: String,
+    /// Optional language info string on the active fenced code block (e.g. `"rust"`, `"bash"`)
+    code_block_lang: Option<String>,
+    /// Active theme syntax palette for headings, links, inline code, quotes, and fenced code
+    palette: ResolvedSyntaxPalette,
+    /// Whether to apply `syntect` syntax highlighting to fenced code blocks
+    highlight_code_blocks: bool,
     /// Active list nesting stack (unordered vs ordered with item index)
     list_stack: Vec<ListState>,
     /// Target URL for markdown links being rendered
@@ -160,6 +194,8 @@ impl MarkdownRenderer {
         base_dir: Option<PathBuf>,
         allow_images: bool,
         allow_remote_images: bool,
+        palette: ResolvedSyntaxPalette,
+        highlight_code_blocks: bool,
     ) -> Self {
         Self {
             width,
@@ -169,6 +205,9 @@ impl MarkdownRenderer {
             heading_text: String::new(),
             in_code_block: false,
             code_block_text: String::new(),
+            code_block_lang: None,
+            palette,
+            highlight_code_blocks,
             list_stack: Vec::new(),
             link_url: None,
             image_dest: None,
@@ -321,14 +360,27 @@ impl MarkdownRenderer {
                     self.flush_line();
                     self.in_blockquote = false;
                 }
-                Event::Start(Tag::CodeBlock(_)) => {
+                Event::Start(Tag::CodeBlock(kind)) => {
                     self.ensure_blank_line();
                     self.in_code_block = true;
                     self.code_block_text.clear();
+                    self.code_block_lang = match kind {
+                        CodeBlockKind::Fenced(info) => {
+                            let lang = info
+                                .split(|c: char| c.is_whitespace() || c == ':')
+                                .next()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned);
+                            lang
+                        }
+                        CodeBlockKind::Indented => None,
+                    };
                 }
                 Event::End(TagEnd::CodeBlock) => {
                     self.in_code_block = false;
                     self.render_code_block();
+                    self.code_block_lang = None;
                 }
                 Event::Start(Tag::List(start)) => {
                     self.ensure_blank_line();
@@ -452,14 +504,21 @@ impl MarkdownRenderer {
                     } else if self.in_table {
                         self.current_cell.push_str(&format!("`{}`", code));
                     } else {
-                        // Inline code styled distinctively (with OSC 8 link if inside link)
+                        // Inline code styled from active theme syntax palette
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
                         let styled = if let Some(ref url) = self.link_url {
                             format!(
-                                "\x1b]8;;{}\x1b\\\x1b[38;5;208;48;5;236m `{}` \x1b[0m\x1b]8;;\x1b\\",
-                                url, code
+                                "\x1b]8;;{}\x1b\\{} `{}` \x1b[0m\x1b]8;;\x1b\\",
+                                url, code_esc, code
                             )
                         } else {
-                            format!("\x1b[38;5;208;48;5;236m {} \x1b[0m", code)
+                            format!("{} {} \x1b[0m", code_esc, code)
                         };
                         self.emit_word(&styled);
                     }
@@ -467,8 +526,15 @@ impl MarkdownRenderer {
                 Event::Rule => {
                     self.ensure_blank_line();
                     let rule = "─".repeat(self.width);
+                    let rule_esc = self.palette.ansi_escape_for_token(
+                        SyntaxToken::Punctuation,
+                        false,
+                        false,
+                        false,
+                        true,
+                    );
                     self.output
-                        .push_str(&format!("\x1b[38;5;240m{}\x1b[0m\n", rule));
+                        .push_str(&format!("{}{}\x1b[0m\n", rule_esc, rule));
                 }
                 Event::SoftBreak => {
                     if self.heading_level.is_some() {
@@ -505,10 +571,17 @@ impl MarkdownRenderer {
             }
 
             if let Some(ref url) = self.link_url {
-                // Emit OSC 8 hyperlink with underline styling
+                // Emit OSC 8 hyperlink with themed underline styling
+                let link_esc = self.palette.ansi_escape_for_token(
+                    SyntaxToken::Link,
+                    false,
+                    false,
+                    true,
+                    false,
+                );
                 word.push_str(&format!(
-                    "\x1b]8;;{}\x1b\\\x1b[4;36m{}\x1b[0m\x1b]8;;\x1b\\",
-                    url, raw_word
+                    "\x1b]8;;{}\x1b\\{}{}\x1b[0m\x1b]8;;\x1b\\",
+                    url, link_esc, raw_word
                 ));
             } else {
                 word.push_str(raw_word);
@@ -528,6 +601,13 @@ impl MarkdownRenderer {
         if text.is_empty() {
             return;
         }
+        let h1_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Heading, true, false, false, false);
+        let h2_esc = h1_esc.clone();
+        let h3_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Attribute, true, false, false, false);
         match level {
             HeadingLevel::H1 => {
                 // Match rich.sh heavy box panel:
@@ -543,21 +623,21 @@ impl MarkdownRenderer {
                 let bot_border = format!("┗{}┛", "━".repeat(box_inner_w + 2));
 
                 self.output
-                    .push_str(&format!("\x1b[1;36m{}\x1b[0m\n", top_border));
+                    .push_str(&format!("{}{}\x1b[0m\n", h1_esc, top_border));
                 self.output
-                    .push_str(&format!("\x1b[1;36m{}\x1b[0m\n", mid_content));
+                    .push_str(&format!("{}{}\x1b[0m\n", h1_esc, mid_content));
                 self.output
-                    .push_str(&format!("\x1b[1;36m{}\x1b[0m\n", bot_border));
+                    .push_str(&format!("{}{}\x1b[0m\n", h1_esc, bot_border));
             }
             HeadingLevel::H2 => {
                 self.output.push('\n');
                 self.output
-                    .push_str(&format!("\x1b[1;96m## {}\x1b[0m\n", text));
+                    .push_str(&format!("{}## {}\x1b[0m\n", h2_esc, text));
             }
             HeadingLevel::H3 => {
                 self.output.push('\n');
                 self.output
-                    .push_str(&format!("\x1b[1;93m### {}\x1b[0m\n", text));
+                    .push_str(&format!("{}### {}\x1b[0m\n", h3_esc, text));
             }
             HeadingLevel::H4 => {
                 self.output
@@ -572,11 +652,25 @@ impl MarkdownRenderer {
 
     /// Renders a syntax-highlighted code block enclosed in a box frame.
     fn render_code_block(&mut self) {
-        let border_color = "\x1b[38;5;240m";
-        let text_color = "\x1b[38;5;223m";
+        let border_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Punctuation, false, false, false, true);
+        let fallback_text_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Code, false, false, false, false);
         let reset = "\x1b[0m";
 
-        let lines: Vec<&str> = self.code_block_text.lines().collect();
+        let expanded_block = self.code_block_text.replace('\t', "    ");
+        let lines: Vec<&str> = expanded_block.lines().collect();
+        let highlighted_spans = if self.highlight_code_blocks {
+            self.code_block_lang
+                .as_deref()
+                .and_then(|lang| detect_syntax(None, None, Some(lang)))
+                .map(|syn| highlight_text_lines(&expanded_block, syn))
+        } else {
+            None
+        };
+
         let box_w = self.width.saturating_sub(2);
         let max_code_w = box_w.saturating_sub(4);
 
@@ -586,28 +680,63 @@ impl MarkdownRenderer {
             "─".repeat(box_w),
             reset
         ));
-        for line in lines {
-            let expanded = line.replace('\t', "    ");
-            let mut clipped = String::new();
+        for (idx, line) in lines.iter().enumerate() {
             let mut vis = 0usize;
-            for ch in expanded.chars() {
-                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                if vis + cw > max_code_w {
-                    break;
+            let mut styled_line = String::new();
+            if let Some(ref all_spans) = highlighted_spans {
+                if let Some(line_spans) = all_spans.get(idx) {
+                    if !line_spans.is_empty() {
+                        for sp in line_spans {
+                            let seg = &line[sp.start.min(line.len())..sp.end.min(line.len())];
+                            let mut clipped_seg = String::new();
+                            for ch in seg.chars() {
+                                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                                if vis + cw > max_code_w {
+                                    break;
+                                }
+                                clipped_seg.push(ch);
+                                vis += cw;
+                            }
+                            if !clipped_seg.is_empty() {
+                                let esc = self.palette.ansi_escape_for_span(sp);
+                                if esc.is_empty() {
+                                    styled_line.push_str(&clipped_seg);
+                                } else {
+                                    styled_line.push_str(&esc);
+                                    styled_line.push_str(&clipped_seg);
+                                    styled_line.push_str(reset);
+                                }
+                            }
+                            if vis >= max_code_w {
+                                break;
+                            }
+                        }
+                    }
                 }
-                clipped.push(ch);
-                vis += cw;
+            }
+            if styled_line.is_empty() && !line.is_empty() {
+                let mut clipped = String::new();
+                for ch in line.chars() {
+                    let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                    if vis + cw > max_code_w {
+                        break;
+                    }
+                    clipped.push(ch);
+                    vis += cw;
+                }
+                styled_line.push_str(&fallback_text_color);
+                styled_line.push_str(&clipped);
+                styled_line.push_str(reset);
             }
             let pad = max_code_w.saturating_sub(vis);
             self.output.push_str(&format!(
-                "{}│{}  {}{}{}  {}{}│{}\n",
+                "{}│{}  {}{}  {}{}│{}\n",
                 border_color,
                 reset,
-                text_color,
-                clipped,
-                reset,
+                styled_line,
                 " ".repeat(pad),
                 border_color,
+                "",
                 reset
             ));
         }

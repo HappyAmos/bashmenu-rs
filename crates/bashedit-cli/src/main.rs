@@ -64,6 +64,14 @@ struct Cli {
     #[arg(long)]
     no_auto_indent: bool,
 
+    /// Explicit syntax highlighting language (e.g. "rust", "markdown", "bash", "plain")
+    #[arg(long)]
+    syntax: Option<String>,
+
+    /// Disable syntax highlighting
+    #[arg(long)]
+    no_syntax: bool,
+
     /// Initial line number to jump to
     #[arg(short, long, default_value = "1")]
     line: usize,
@@ -338,6 +346,8 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("no_auto_indent", |a| {
             a.help(t!("cli.bashedit.no_auto_indent"))
         })
+        .mut_arg("syntax", |a| a.help(t!("cli.bashedit.syntax")))
+        .mut_arg("no_syntax", |a| a.help(t!("cli.bashedit.no_syntax")))
         .mut_arg("line", |a| a.help(t!("cli.bashedit.line")))
         .mut_arg("theme", |a| a.help(t!("cli.bashedit.theme")))
         .mut_arg("local", |a| a.help(t!("cli.bashedit.local")))
@@ -425,6 +435,9 @@ fn main() -> Result<()> {
     } else {
         tabs.push(EditorBuffer::new_empty());
     }
+    if let Some(ref syn) = cli.syntax {
+        tabs[0].set_syntax_override(Some(syn.clone()));
+    }
 
     let mut active_tab_idx = 0;
     let mut show_line_numbers = true;
@@ -432,6 +445,7 @@ fn main() -> Result<()> {
     let mut soft_wrap = cli.wrap;
     let tab_to_spaces = cli.tab_to_spaces;
     let mut auto_indent = !cli.no_auto_indent;
+    let mut syntax_enabled = !cli.no_syntax;
     let mut shared_cutbuffer: Vec<String> = Vec::new();
 
     let mut active_modal = if let Some((header, lines, tab_idx)) = pending_recovery {
@@ -629,8 +643,28 @@ fn main() -> Result<()> {
 
             // 3. Editor Canvas (Row 2 .. H - 4)
             let inner_x = area.x + 1;
+            let (vis_doc_start, vis_doc_end) = if soft_wrap {
+                let first_v = tabs[active_tab_idx].scroll_row;
+                let last_v = (first_v + editor_canvas_h).min(v_lines.len());
+                if first_v < last_v {
+                    (v_lines[first_v].doc_row, v_lines[last_v - 1].doc_row + 1)
+                } else {
+                    (0, 0)
+                }
+            } else {
+                let s = tabs[active_tab_idx].scroll_row;
+                let e = (s + editor_canvas_h).min(tabs[active_tab_idx].lines.len());
+                (s, e)
+            };
+            if syntax_enabled && vis_doc_start < vis_doc_end {
+                tabs[active_tab_idx].ensure_syntax_highlighted(vis_doc_end);
+            }
+
             let active_tab = &tabs[active_tab_idx];
             let selection_range = active_tab.get_selection_range();
+            let text_base_bg = styles.text.bg.unwrap_or(styles.background);
+            let mut cached_wrapped_row: Option<(usize, Vec<char>, Vec<Option<Style>>)> = None;
+            let mut ch_buf = [0u8; 4];
 
             for view_row in 0..editor_canvas_h {
                 let screen_y = editor_canvas_y + view_row as u16;
@@ -656,8 +690,30 @@ fn main() -> Result<()> {
                         }
                     }
 
-                    let line_str = &active_tab.lines[doc_row];
-                    let chars: Vec<char> = line_str.chars().collect();
+                    let need_refresh = cached_wrapped_row
+                        .as_ref()
+                        .is_none_or(|(r, _, _)| *r != doc_row);
+                    if need_refresh {
+                        let line_str = &active_tab.lines[doc_row];
+                        let chars: Vec<char> = line_str.chars().collect();
+                        let row_styles = if syntax_enabled {
+                            active_tab
+                                .cached_syntax_line(doc_row)
+                                .map(|spans| {
+                                    build_line_char_styles(
+                                        line_str,
+                                        spans,
+                                        &styles.syntax,
+                                        text_base_bg,
+                                    )
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        cached_wrapped_row = Some((doc_row, chars, row_styles));
+                    }
+                    let (_, chars, row_char_styles) = cached_wrapped_row.as_ref().unwrap();
                     let text_start_x = inner_x + line_num_w as u16;
                     let slice_len = vl.end_col.saturating_sub(vl.start_col);
 
@@ -670,6 +726,7 @@ fn main() -> Result<()> {
                             let is_cursor = doc_row == active_tab.cursor_row
                                 && doc_col == active_tab.cursor_col;
                             let is_selected = is_cell_selected(selection_range, doc_row, doc_col);
+                            let syn_style = row_char_styles.get(doc_col).copied().flatten();
                             let (display_ch, style) = editor_cell_appearance(
                                 raw_ch,
                                 doc_col,
@@ -677,10 +734,16 @@ fn main() -> Result<()> {
                                 is_cursor,
                                 is_selected,
                                 show_whitespace,
+                                syn_style,
                                 &styles,
                             );
 
-                            buf.set_string(screen_x, screen_y, display_ch.to_string(), style);
+                            buf.set_string(
+                                screen_x,
+                                screen_y,
+                                display_ch.encode_utf8(&mut ch_buf),
+                                style,
+                            );
                         }
                     }
 
@@ -713,6 +776,21 @@ fn main() -> Result<()> {
 
                     let line_str = &active_tab.lines[doc_row];
                     let chars: Vec<char> = line_str.chars().collect();
+                    let row_char_styles = if syntax_enabled {
+                        active_tab
+                            .cached_syntax_line(doc_row)
+                            .map(|spans| {
+                                build_line_char_styles(
+                                    line_str,
+                                    spans,
+                                    &styles.syntax,
+                                    text_base_bg,
+                                )
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
                     let text_start_x = inner_x + line_num_w as u16;
 
                     for view_col in 0..text_w {
@@ -723,6 +801,7 @@ fn main() -> Result<()> {
                         let is_cursor =
                             doc_row == active_tab.cursor_row && doc_col == active_tab.cursor_col;
                         let is_selected = is_cell_selected(selection_range, doc_row, doc_col);
+                        let syn_style = row_char_styles.get(doc_col).copied().flatten();
                         let (display_ch, style) = editor_cell_appearance(
                             raw_ch,
                             doc_col,
@@ -730,10 +809,16 @@ fn main() -> Result<()> {
                             is_cursor,
                             is_selected,
                             show_whitespace,
+                            syn_style,
                             &styles,
                         );
 
-                        buf.set_string(screen_x, screen_y, display_ch.to_string(), style);
+                        buf.set_string(
+                            screen_x,
+                            screen_y,
+                            display_ch.encode_utf8(&mut ch_buf),
+                            style,
+                        );
                     }
 
                     // Cursor rendered at trailing end of line
@@ -834,6 +919,13 @@ fn main() -> Result<()> {
             } else {
                 "[Clean]"
             };
+            let syntax_badge = if !syntax_enabled {
+                "[Syntax:Off]".to_string()
+            } else if let Some(lang) = active_tab.syntax_name() {
+                format!("[{}]", lang)
+            } else {
+                "[Plain]".to_string()
+            };
 
             let cur_line = (active_tab.cursor_row + 1).to_string();
             let total_l = active_tab.lines.len().to_string();
@@ -850,9 +942,12 @@ fn main() -> Result<()> {
             buf.set_string(inner_x, status_y, &pos_str, styles.text);
 
             let status_info = if !active_tab.status_message.is_empty() {
-                format!("{}  {}", active_tab.status_message, status_flags)
+                format!(
+                    "{}  {}  {}",
+                    active_tab.status_message, syntax_badge, status_flags
+                )
             } else {
-                status_flags.to_string()
+                format!("{}  {}", syntax_badge, status_flags)
             };
 
             let status_info_x = (area.x + area.width).saturating_sub(status_info.len() as u16 + 2);
@@ -1253,6 +1348,18 @@ fn main() -> Result<()> {
                                 tabs[active_tab_idx].status_message = t!(
                                     "bashedit.auto_indent_display",
                                     status => if auto_indent {
+                                        t!("bashedit.status_enabled")
+                                    } else {
+                                        t!("bashedit.status_disabled")
+                                    }
+                                );
+                                continue;
+                            }
+                            KeyCode::Char('h') | KeyCode::Char('H') => {
+                                syntax_enabled = !syntax_enabled;
+                                tabs[active_tab_idx].status_message = t!(
+                                    "bashedit.syntax_display",
+                                    status => if syntax_enabled {
                                         t!("bashedit.status_enabled")
                                     } else {
                                         t!("bashedit.status_disabled")
@@ -1721,7 +1828,43 @@ fn is_cell_selected(
     }
 }
 
+/// Maps byte-indexed `SyntaxSpan` slices for a line onto a per-char `Option<Style>` vector.
+fn build_line_char_styles(
+    line: &str,
+    spans: &[bashmenu_core::SyntaxSpan],
+    palette: &bashmenu_tui::ResolvedSyntaxPalette,
+    base_bg: Color,
+) -> Vec<Option<Style>> {
+    if spans.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(line.chars().count());
+    let mut span_idx = 0usize;
+    for (byte_idx, _) in line.char_indices() {
+        while span_idx < spans.len() && spans[span_idx].end <= byte_idx {
+            span_idx += 1;
+        }
+        let st = spans.get(span_idx).and_then(|sp| {
+            if byte_idx >= sp.start
+                && byte_idx < sp.end
+                && (sp.token != bashmenu_core::SyntaxToken::Plain
+                    || sp.bold
+                    || sp.italic
+                    || sp.underline
+                    || sp.dim)
+            {
+                Some(palette.style_for_span(sp, Some(base_bg)))
+            } else {
+                None
+            }
+        });
+        out.push(st);
+    }
+    out
+}
+
 /// Resolves display character and style for one canvas cell in `bashedit`.
+#[allow(clippy::too_many_arguments)]
 fn editor_cell_appearance(
     raw_ch: char,
     doc_col: usize,
@@ -1729,6 +1872,7 @@ fn editor_cell_appearance(
     is_cursor: bool,
     is_selected: bool,
     show_whitespace: bool,
+    syntax_style: Option<Style>,
     styles: &ResolvedThemeStyles,
 ) -> (char, Style) {
     let is_ws = show_whitespace && doc_col < line_len && (raw_ch == ' ' || raw_ch == '\t');
@@ -1752,6 +1896,8 @@ fn editor_cell_appearance(
         styles.selection
     } else if is_ws {
         styles.whitespace
+    } else if let Some(syn_st) = syntax_style {
+        syn_st
     } else {
         styles.text
     };

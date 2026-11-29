@@ -3045,6 +3045,9 @@ fn hit_test_preview_with_style(
                 right_area.x + right_area.width.saturating_sub(1),
             ))
         }
+        PreviewMode::Syntax => {
+            themeedit_cli::hit_test_syntax_preview(col, row, p_inner_x, p_inner_y, p_avail_w)
+        }
     }
 }
 

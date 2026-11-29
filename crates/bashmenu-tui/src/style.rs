@@ -2,7 +2,7 @@
 
 use crate::borders::ResolvedWindowBorders;
 use crate::wallpaper::{color_to_rgb, rgb_to_ansi16_name, rgb_to_ansi8_name, rgb_to_xterm256};
-use bashmenu_core::{activity_override_tokens, Theme};
+use bashmenu_core::{activity_override_tokens, SyntaxSpan, SyntaxToken, Theme};
 use ratatui::style::{Color, Modifier, Style};
 use std::collections::HashMap;
 
@@ -24,6 +24,8 @@ pub enum ThemeActivity {
     ThemeEdit,
     /// Custom keybinding and `shortcutedit` shortcuts screen.
     ShortcutEdit,
+    /// Syntax highlighting token palette for `bashedit` and `bmpager`.
+    Syntax,
 }
 
 impl ThemeActivity {
@@ -37,6 +39,7 @@ impl ThemeActivity {
             Self::Toasts => "toasts",
             Self::ThemeEdit => "themeedit",
             Self::ShortcutEdit => "shortcutedit",
+            Self::Syntax => "syntax",
         }
     }
 
@@ -49,7 +52,7 @@ impl ThemeActivity {
         }
     }
 
-    /// Returns all six override activity variants excluding `MainMenu`.
+    /// Returns all seven override activity variants excluding `MainMenu`.
     pub fn all_override_activities() -> &'static [ThemeActivity] {
         &[
             Self::BashEdit,
@@ -58,6 +61,7 @@ impl ThemeActivity {
             Self::Toasts,
             Self::ThemeEdit,
             Self::ShortcutEdit,
+            Self::Syntax,
         ]
     }
 
@@ -400,6 +404,8 @@ pub struct ResolvedThemeStyles {
     pub line_numbers: Style,
     /// Visible whitespace glyph style in text editors
     pub whitespace: Style,
+    /// Resolved syntax highlighting token palette for `bashedit` and `bmpager`
+    pub syntax: ResolvedSyntaxPalette,
     /// Active terminal color capability tier
     pub tier: ColorTier,
 }
@@ -467,6 +473,7 @@ impl Default for ResolvedThemeStyles {
                 .add_modifier(Modifier::DIM),
             line_numbers: Style::default().fg(Color::DarkGray),
             whitespace: Style::default().fg(Color::DarkGray),
+            syntax: ResolvedSyntaxPalette::default(),
             tier: ColorTier::TrueColor,
         }
     }
@@ -1014,6 +1021,7 @@ impl ResolvedThemeStyles {
         }
 
         resolved.borders = ResolvedWindowBorders::from_theme_borders(theme.window.as_ref());
+        resolved.syntax = ResolvedSyntaxPalette::from_base_and_theme(&resolved, theme, tier);
 
         resolved
     }
@@ -1094,6 +1102,286 @@ impl ResolvedThemeStyles {
     }
 }
 
+/// Converts a Ratatui `Color` into an ANSI SGR foreground parameter string (without `\x1b[` / `m`).
+pub fn color_to_ansi_fg_param(color: Color) -> Option<String> {
+    match color {
+        Color::Reset => None,
+        Color::Black => Some("30".to_string()),
+        Color::Red => Some("31".to_string()),
+        Color::Green => Some("32".to_string()),
+        Color::Yellow => Some("33".to_string()),
+        Color::Blue => Some("34".to_string()),
+        Color::Magenta => Some("35".to_string()),
+        Color::Cyan => Some("36".to_string()),
+        Color::Gray => Some("37".to_string()),
+        Color::DarkGray => Some("90".to_string()),
+        Color::LightRed => Some("91".to_string()),
+        Color::LightGreen => Some("92".to_string()),
+        Color::LightYellow => Some("93".to_string()),
+        Color::LightBlue => Some("94".to_string()),
+        Color::LightMagenta => Some("95".to_string()),
+        Color::LightCyan => Some("96".to_string()),
+        Color::White => Some("97".to_string()),
+        Color::Indexed(idx) => Some(format!("38;5;{}", idx)),
+        Color::Rgb(r, g, b) => Some(format!("38;2;{};{};{}", r, g, b)),
+    }
+}
+
+/// Converts a Ratatui `Color` into an ANSI SGR background parameter string (without `\x1b[` / `m`).
+pub fn color_to_ansi_bg_param(color: Color) -> Option<String> {
+    match color {
+        Color::Reset => None,
+        Color::Black => Some("40".to_string()),
+        Color::Red => Some("41".to_string()),
+        Color::Green => Some("42".to_string()),
+        Color::Yellow => Some("43".to_string()),
+        Color::Blue => Some("44".to_string()),
+        Color::Magenta => Some("45".to_string()),
+        Color::Cyan => Some("46".to_string()),
+        Color::Gray => Some("47".to_string()),
+        Color::DarkGray => Some("100".to_string()),
+        Color::LightRed => Some("101".to_string()),
+        Color::LightGreen => Some("102".to_string()),
+        Color::LightYellow => Some("103".to_string()),
+        Color::LightBlue => Some("104".to_string()),
+        Color::LightMagenta => Some("105".to_string()),
+        Color::LightCyan => Some("106".to_string()),
+        Color::White => Some("107".to_string()),
+        Color::Indexed(idx) => Some(format!("48;5;{}", idx)),
+        Color::Rgb(r, g, b) => Some(format!("48;2;{};{};{}", r, g, b)),
+    }
+}
+
+/// Resolved semantic syntax-highlighting palette derived from the active `Theme`
+/// and its per-theme `syntax:` overrides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSyntaxPalette {
+    pub comment: Style,
+    pub keyword: Style,
+    pub type_name: Style,
+    pub function: Style,
+    pub string: Style,
+    pub number: Style,
+    pub constant: Style,
+    pub variable: Style,
+    pub operator: Style,
+    pub attribute: Style,
+    pub heading: Style,
+    pub emphasis: Style,
+    pub code: Style,
+    pub link: Style,
+    pub quote: Style,
+    pub punctuation: Style,
+    pub plain: Style,
+}
+
+impl Default for ResolvedSyntaxPalette {
+    fn default() -> Self {
+        Self {
+            comment: Style::default().fg(Color::DarkGray),
+            keyword: Style::default().fg(Color::Magenta),
+            type_name: Style::default().fg(Color::Yellow),
+            function: Style::default().fg(Color::LightBlue),
+            string: Style::default().fg(Color::Green),
+            number: Style::default().fg(Color::LightRed),
+            constant: Style::default().fg(Color::LightMagenta),
+            variable: Style::default().fg(Color::White),
+            operator: Style::default().fg(Color::Cyan),
+            attribute: Style::default().fg(Color::LightYellow),
+            heading: Style::default().fg(Color::Cyan),
+            emphasis: Style::default().fg(Color::LightYellow),
+            code: Style::default().fg(Color::Green),
+            link: Style::default().fg(Color::LightBlue),
+            quote: Style::default().fg(Color::DarkGray),
+            punctuation: Style::default().fg(Color::Gray),
+            plain: Style::default(),
+        }
+    }
+}
+
+impl ResolvedSyntaxPalette {
+    /// Resolves syntax token colors from an already-resolved base style plus `theme`'s `syntax:` overrides.
+    pub fn from_base_and_theme(base: &ResolvedThemeStyles, theme: &Theme, tier: ColorTier) -> Self {
+        let ds = |c: Color| downsample_color_to_tier(c, tier);
+
+        let mut pal = Self {
+            comment: Style::default().fg(ds(Color::DarkGray)),
+            keyword: Style::default().fg(ds(Color::Magenta)),
+            type_name: Style::default().fg(ds(Color::Yellow)),
+            function: Style::default().fg(ds(Color::LightBlue)),
+            string: Style::default().fg(ds(Color::Green)),
+            number: Style::default().fg(ds(Color::LightRed)),
+            constant: Style::default().fg(ds(Color::LightMagenta)),
+            variable: Style::default().fg(base.text.fg.unwrap_or_else(|| ds(Color::White))),
+            operator: Style::default().fg(ds(Color::Cyan)),
+            attribute: Style::default().fg(ds(Color::LightYellow)),
+            heading: Style::default().fg(base
+                .title
+                .fg
+                .or(base.accent.fg)
+                .unwrap_or_else(|| ds(Color::Cyan))),
+            emphasis: Style::default().fg(ds(Color::LightYellow)),
+            code: Style::default().fg(ds(Color::Green)),
+            link: Style::default().fg(base.shortcut_key.fg.unwrap_or_else(|| ds(Color::LightBlue))),
+            quote: Style::default().fg(base.gutter.fg.unwrap_or_else(|| ds(Color::DarkGray))),
+            punctuation: Style::default().fg(ds(Color::Gray)),
+            plain: base.text,
+        };
+
+        let palette_candidates: [Option<&HashMap<String, serde_json::Value>>; 3] = match tier {
+            ColorTier::Color8 => [
+                theme.colors_8.as_ref(),
+                theme.colors_16.as_ref(),
+                theme.colors_256.as_ref(),
+            ],
+            ColorTier::Color16 => [
+                theme.colors_16.as_ref(),
+                theme.colors_256.as_ref(),
+                theme.colors_8.as_ref(),
+            ],
+            ColorTier::Color256 | ColorTier::TrueColor => [
+                theme.colors_256.as_ref(),
+                theme.colors_16.as_ref(),
+                theme.colors_8.as_ref(),
+            ],
+        };
+
+        if let Some(sub) = palette_candidates
+            .into_iter()
+            .flatten()
+            .find_map(|p| find_activity_map(p, ThemeActivity::Syntax))
+        {
+            let apply_tok = |target: &mut Style, key: &str| {
+                if let Some(val) = sub.get(key) {
+                    if !is_inherited_color_value(val) {
+                        if let Some(st) = parse_style_pair_with_tier(Some(val), tier) {
+                            *target = merge_style_pair(*target, st, None);
+                        }
+                    }
+                }
+            };
+            apply_tok(&mut pal.plain, "text");
+            apply_tok(&mut pal.comment, "comment");
+            apply_tok(&mut pal.keyword, "keyword");
+            apply_tok(&mut pal.type_name, "type_name");
+            apply_tok(&mut pal.function, "function");
+            apply_tok(&mut pal.string, "string");
+            apply_tok(&mut pal.number, "number");
+            apply_tok(&mut pal.constant, "constant");
+            apply_tok(&mut pal.variable, "variable");
+            apply_tok(&mut pal.operator, "operator");
+            apply_tok(&mut pal.attribute, "attribute");
+            apply_tok(&mut pal.heading, "heading");
+            apply_tok(&mut pal.emphasis, "emphasis");
+            apply_tok(&mut pal.code, "code");
+            apply_tok(&mut pal.link, "link");
+            apply_tok(&mut pal.quote, "quote");
+            apply_tok(&mut pal.punctuation, "punctuation");
+        }
+
+        pal
+    }
+
+    /// Resolves syntax token colors from `theme` for an explicit `ColorTier`.
+    /// Any `-1` (inherited) token uses theme-derived or readable ANSI defaults.
+    pub fn from_theme_with_tier(theme: &Theme, tier: ColorTier) -> Self {
+        ResolvedThemeStyles::from_theme_with_tier(theme, false, tier).syntax
+    }
+
+    /// Resolves syntax token colors from `theme` using the detected terminal color tier.
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self::from_theme_with_tier(theme, ColorTier::detect())
+    }
+
+    /// Returns the base `Style` for a `SyntaxToken`.
+    pub fn style_for_token(&self, token: SyntaxToken) -> Style {
+        match token {
+            SyntaxToken::Plain => self.plain,
+            SyntaxToken::Comment => self.comment,
+            SyntaxToken::Keyword => self.keyword,
+            SyntaxToken::TypeName => self.type_name,
+            SyntaxToken::Function => self.function,
+            SyntaxToken::String => self.string,
+            SyntaxToken::Number => self.number,
+            SyntaxToken::Constant => self.constant,
+            SyntaxToken::Variable => self.variable,
+            SyntaxToken::Operator => self.operator,
+            SyntaxToken::Attribute => self.attribute,
+            SyntaxToken::Heading => self.heading,
+            SyntaxToken::Emphasis => self.emphasis,
+            SyntaxToken::Code => self.code,
+            SyntaxToken::Link => self.link,
+            SyntaxToken::Quote => self.quote,
+            SyntaxToken::Punctuation => self.punctuation,
+        }
+    }
+
+    /// Returns the resolved `Style` for a `SyntaxSpan`, layering token colors and modifiers
+    /// over `base_bg` when the token does not specify an explicit background.
+    pub fn style_for_span(&self, span: &SyntaxSpan, base_bg: Option<Color>) -> Style {
+        let mut st = self.style_for_token(span.token);
+        if st.bg.is_none() {
+            if let Some(bg) = base_bg {
+                st = st.bg(bg);
+            }
+        }
+        if span.bold {
+            st = st.add_modifier(Modifier::BOLD);
+        }
+        if span.italic {
+            st = st.add_modifier(Modifier::ITALIC);
+        }
+        if span.underline {
+            st = st.add_modifier(Modifier::UNDERLINED);
+        }
+        if span.dim {
+            st = st.add_modifier(Modifier::DIM);
+        }
+        st
+    }
+
+    /// Returns an ANSI SGR escape sequence (`\x1b[...m`) for a `SyntaxToken` plus optional modifiers.
+    pub fn ansi_escape_for_token(
+        &self,
+        token: SyntaxToken,
+        bold: bool,
+        italic: bool,
+        underline: bool,
+        dim: bool,
+    ) -> String {
+        let st = self.style_for_token(token);
+        let mut params: Vec<String> = Vec::new();
+        if bold {
+            params.push("1".to_string());
+        }
+        if dim {
+            params.push("2".to_string());
+        }
+        if italic {
+            params.push("3".to_string());
+        }
+        if underline {
+            params.push("4".to_string());
+        }
+        if let Some(fg) = st.fg.and_then(color_to_ansi_fg_param) {
+            params.push(fg);
+        }
+        if let Some(bg) = st.bg.and_then(color_to_ansi_bg_param) {
+            params.push(bg);
+        }
+        if params.is_empty() {
+            String::new()
+        } else {
+            format!("\x1b[{}m", params.join(";"))
+        }
+    }
+
+    /// Formats a `SyntaxSpan` prefix ANSI sequence (`\x1b[...m`).
+    pub fn ansi_escape_for_span(&self, span: &SyntaxSpan) -> String {
+        self.ansi_escape_for_token(span.token, span.bold, span.italic, span.underline, span.dim)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1147,5 +1435,33 @@ mod tests {
         };
         let resolved = ResolvedThemeStyles::from_theme(&theme, true);
         assert_eq!(resolved.default_icon, "{nf:*:#f005}");
+    }
+
+    #[test]
+    fn test_resolved_syntax_palette_per_theme_override_and_inheritance() {
+        let mut theme_a = Theme::default();
+        let mut c256_a = std::collections::HashMap::new();
+        let mut syn_a = serde_json::Map::new();
+        syn_a.insert(
+            "keyword".to_string(),
+            serde_json::Value::Array(vec![
+                serde_json::Value::Number(196.into()),
+                serde_json::Value::Number((-1).into()),
+            ]),
+        );
+        c256_a.insert("syntax".to_string(), serde_json::Value::Object(syn_a));
+        theme_a.colors_256 = Some(c256_a);
+
+        let theme_b = Theme::default();
+
+        let pal_a = ResolvedSyntaxPalette::from_theme_with_tier(&theme_a, ColorTier::Color256);
+        let pal_b = ResolvedSyntaxPalette::from_theme_with_tier(&theme_b, ColorTier::Color256);
+
+        assert_eq!(pal_a.keyword.fg, Some(Color::Indexed(196)));
+        assert_ne!(pal_b.keyword.fg, Some(Color::Indexed(196)));
+        assert_eq!(
+            pal_a.ansi_escape_for_token(SyntaxToken::Keyword, true, false, false, false),
+            "\x1b[1;38;5;196m"
+        );
     }
 }

@@ -64,6 +64,10 @@ pub struct EditorBuffer {
     pub mark_row: usize,
     /// Selection mark anchor column index
     pub mark_col: usize,
+    /// Optional explicit syntax override (e.g. `"rust"`, `"markdown"`, `"plain"`)
+    pub syntax_override: Option<String>,
+    /// Incremental `syntect` highlighter for the active language (if detected/enabled)
+    pub syntax_highlighter: Option<bashmenu_core::DocumentHighlighter>,
 }
 
 impl EditorBuffer {
@@ -88,6 +92,8 @@ impl EditorBuffer {
             mark_active: false,
             mark_row: 0,
             mark_col: 0,
+            syntax_override: None,
+            syntax_highlighter: None,
         }
     }
 
@@ -95,7 +101,65 @@ impl EditorBuffer {
     pub fn set_file_path(&mut self, path: PathBuf) {
         self.swap_path = get_swap_path(&path);
         self.file_path = Some(path);
+        self.refresh_syntax();
         self.flush_swap();
+    }
+
+    /// Re-detects and initializes the syntax highlighter from `syntax_override`,
+    /// `file_path`, and the first line (shebang).
+    pub fn refresh_syntax(&mut self) {
+        let first_line = self.lines.first().map(|s| s.as_str());
+        self.syntax_highlighter = bashmenu_core::detect_syntax(
+            self.file_path.as_deref(),
+            first_line,
+            self.syntax_override.as_deref(),
+        )
+        .map(bashmenu_core::DocumentHighlighter::new);
+    }
+
+    /// Sets an explicit syntax override and refreshes the active highlighter.
+    pub fn set_syntax_override(&mut self, syntax: Option<String>) {
+        self.syntax_override = syntax;
+        self.refresh_syntax();
+    }
+
+    /// Returns the active syntax language name (e.g. `"Rust"`, `"Markdown"`), or `None` for plain text.
+    pub fn syntax_name(&self) -> Option<&'static str> {
+        self.syntax_highlighter.as_ref().map(|h| h.syntax_name())
+    }
+
+    /// Invalidates cached syntax checkpoints from `line_idx` onward.
+    pub fn invalidate_syntax_from(&mut self, line_idx: usize) {
+        if let Some(hl) = &mut self.syntax_highlighter {
+            hl.invalidate_from(line_idx);
+        }
+    }
+
+    /// Ensures syntax spans are computed and cached up to `end_row_exclusive` (O(1) on cache hit).
+    pub fn ensure_syntax_highlighted(&mut self, end_row_exclusive: usize) {
+        if let Some(hl) = &mut self.syntax_highlighter {
+            hl.ensure_highlighted(&self.lines, end_row_exclusive);
+        }
+    }
+
+    /// Returns cached syntax spans for `row` without allocating.
+    pub fn cached_syntax_line(&self, row: usize) -> Option<&[bashmenu_core::SyntaxSpan]> {
+        self.syntax_highlighter
+            .as_ref()
+            .and_then(|hl| hl.cached_line(row))
+    }
+
+    /// Computes syntax spans for logical rows `start_row..end_row_exclusive`.
+    pub fn highlight_visible_lines(
+        &mut self,
+        start_row: usize,
+        end_row_exclusive: usize,
+    ) -> Vec<Vec<bashmenu_core::SyntaxSpan>> {
+        if let Some(hl) = &mut self.syntax_highlighter {
+            hl.highlight_lines(&self.lines, start_row, end_row_exclusive)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Opens an existing document from disk or creates a new file at path.
@@ -150,7 +214,10 @@ impl EditorBuffer {
             mark_active: false,
             mark_row: 0,
             mark_col: 0,
+            syntax_override: None,
+            syntax_highlighter: None,
         };
+        buf.refresh_syntax();
 
         // Write initial clean swap file if not read-only
         buf.flush_swap();
@@ -231,6 +298,12 @@ impl EditorBuffer {
             self.undo_stack.remove(0);
         }
         self.redo_stack.clear();
+        let dirty_from = if self.mark_active {
+            self.cursor_row.min(self.mark_row)
+        } else {
+            self.cursor_row
+        };
+        self.invalidate_syntax_from(dirty_from);
     }
 
     /// Reverts buffer state to preceding undo snapshot
@@ -251,6 +324,7 @@ impl EditorBuffer {
             self.mark_row = snap.mark_row;
             self.mark_col = snap.mark_col;
             self.clamp_cursor();
+            self.invalidate_syntax_from(0);
             self.record_edit();
             self.status_message = "Undo".to_string();
             true
@@ -278,6 +352,7 @@ impl EditorBuffer {
             self.mark_row = snap.mark_row;
             self.mark_col = snap.mark_col;
             self.clamp_cursor();
+            self.invalidate_syntax_from(0);
             self.record_edit();
             self.status_message = "Redo".to_string();
             true

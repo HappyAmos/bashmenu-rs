@@ -959,6 +959,258 @@ pub fn render_preview_pane_with_chrome(
         PreviewMode::ShortcutEditor => {
             render_shortcut_editor_preview(right_area, buf, preview_styles);
         }
+        PreviewMode::Syntax => {
+            render_syntax_preview(right_area, buf, preview_styles);
+        }
+    }
+}
+
+/// Canonical `(text, syntax_token_key)` segments for each row of the `8:Syntax` preview.
+/// Shared by rendering, mouse click hit-testing, and sidebar token flash spans so they stay 100% aligned.
+pub const SYNTAX_PREVIEW_ROWS: &[&[(&str, Option<&str>)]] = &[
+    &[(
+        "// Single-line comment: Rust & Markdown preview",
+        Some("comment"),
+    )],
+    &[("/* Multi-line block comment", Some("comment"))],
+    &[(" * demonstrating syntax token colors */", Some("comment"))],
+    &[("#[derive(Debug)]", Some("attribute"))],
+    &[
+        ("pub", Some("keyword")),
+        (" ", None),
+        ("struct", Some("keyword")),
+        (" ", None),
+        ("Config", Some("type_name")),
+        (" ", None),
+        ("{", Some("punctuation")),
+        (" ", None),
+        ("retries", Some("variable")),
+        (":", Some("punctuation")),
+        (" ", None),
+        ("usize", Some("type_name")),
+        (" ", None),
+        ("}", Some("punctuation")),
+    ],
+    &[
+        ("fn", Some("keyword")),
+        (" ", None),
+        ("greet", Some("function")),
+        ("(", Some("punctuation")),
+        ("name", Some("variable")),
+        (":", Some("punctuation")),
+        (" ", None),
+        ("&", Some("operator")),
+        ("str", Some("type_name")),
+        (")", Some("punctuation")),
+        (" ", None),
+        ("->", Some("operator")),
+        (" ", None),
+        ("bool", Some("type_name")),
+        (" ", None),
+        ("{", Some("punctuation")),
+    ],
+    &[
+        ("    ", None),
+        ("let", Some("keyword")),
+        (" ", None),
+        ("msg", Some("variable")),
+        (" ", None),
+        ("=", Some("operator")),
+        (" ", None),
+        ("\"Hello, BashMenu!\"", Some("string")),
+        (";", Some("punctuation")),
+    ],
+    &[
+        ("    ", None),
+        ("let", Some("keyword")),
+        (" ", None),
+        ("count", Some("variable")),
+        (" ", None),
+        ("=", Some("operator")),
+        (" ", None),
+        ("42", Some("number")),
+        (";", Some("punctuation")),
+        (" ", None),
+        ("return", Some("keyword")),
+        (" ", None),
+        ("true", Some("constant")),
+        (";", Some("punctuation")),
+    ],
+    &[("}", Some("punctuation"))],
+    &[],
+    &[("# Markdown Heading 1", Some("heading"))],
+    &[
+        ("## Heading 2", Some("heading")),
+        ("  ", None),
+        ("### Heading 3", Some("attribute")),
+    ],
+    &[
+        ("Plain text", Some("text")),
+        (", ", Some("punctuation")),
+        ("**Bold**", Some("emphasis")),
+        (", ", Some("punctuation")),
+        ("*Italic*", Some("emphasis")),
+        (", ", Some("punctuation")),
+        ("`inline_code()`", Some("code")),
+    ],
+    &[
+        ("-", Some("keyword")),
+        (" ", None),
+        ("Bullet item", Some("text")),
+        ("  ", None),
+        ("1.", Some("keyword")),
+        (" ", None),
+        ("Ordered", Some("text")),
+        ("  ", None),
+        ("---", Some("punctuation")),
+    ],
+    &[
+        ("> Quoted note", Some("quote")),
+        ("  ", None),
+        (
+            "[BashMenu](https://github.com/HappyAmos/bashmenu-rs)",
+            Some("link"),
+        ),
+    ],
+    &[
+        ("|", Some("punctuation")),
+        (" Header A ", Some("heading")),
+        ("|", Some("punctuation")),
+        (" Header B ", Some("heading")),
+        ("|", Some("punctuation")),
+    ],
+    &[("| :--- | :--- |", Some("punctuation"))],
+    &[
+        ("|", Some("punctuation")),
+        (" ", None),
+        ("plain", Some("text")),
+        ("    ", None),
+        ("|", Some("punctuation")),
+        (" ", None),
+        ("`code`", Some("code")),
+        ("   ", None),
+        ("|", Some("punctuation")),
+    ],
+    &[("```sh", Some("punctuation"))],
+    &[
+        ("echo", Some("function")),
+        (" ", None),
+        ("\"Hello from fenced code\"", Some("string")),
+    ],
+    &[("```", Some("punctuation"))],
+];
+
+/// Hit-tests `(col, row)` against the exact token segment columns in `SYNTAX_PREVIEW_ROWS`.
+pub fn hit_test_syntax_preview(
+    col: u16,
+    row: u16,
+    p_inner_x: u16,
+    p_inner_y: u16,
+    p_avail_w: u16,
+) -> Option<(&'static str, u16, u16, u16)> {
+    if row < p_inner_y || col < p_inner_x {
+        return None;
+    }
+    let rel_row = (row - p_inner_y) as usize;
+    let segments = SYNTAX_PREVIEW_ROWS.get(rel_row)?;
+    let max_x = p_inner_x + p_avail_w;
+    let mut x = p_inner_x;
+    for &(text, tok_opt) in *segments {
+        if x >= max_x {
+            break;
+        }
+        let rem = (max_x - x) as usize;
+        let seg_w = text.chars().take(rem).count() as u16;
+        let seg_end = x.saturating_add(seg_w);
+        if col >= x && col < seg_end {
+            return tok_opt.map(|tok| (tok, row, x, seg_end));
+        }
+        x = seg_end;
+    }
+    None
+}
+
+/// Returns every `(row, start_x, end_x)` span in `SYNTAX_PREVIEW_ROWS` matching `token_key`.
+pub fn syntax_preview_token_spans(
+    token_key: &str,
+    p_inner_x: u16,
+    p_inner_y: u16,
+    p_avail_w: u16,
+) -> Vec<(u16, u16, u16)> {
+    let mut spans = Vec::new();
+    let max_x = p_inner_x + p_avail_w;
+    for (row_idx, segments) in SYNTAX_PREVIEW_ROWS.iter().enumerate() {
+        let y = p_inner_y + row_idx as u16;
+        let mut x = p_inner_x;
+        for &(text, tok_opt) in *segments {
+            if x >= max_x {
+                break;
+            }
+            let rem = (max_x - x) as usize;
+            let seg_w = text.chars().take(rem).count() as u16;
+            let seg_end = x.saturating_add(seg_w);
+            if tok_opt == Some(token_key) && seg_end > x {
+                spans.push((y, x, seg_end));
+            }
+            x = seg_end;
+        }
+    }
+    spans
+}
+
+/// Renders a live syntax-highlighting preview demonstrating both code and Markdown tokens.
+fn render_syntax_preview(right_area: Rect, buf: &mut Buffer, preview_styles: &ResolvedThemeStyles) {
+    let p_inner_x = right_area.x + 2;
+    let p_inner_y = right_area.y + 2;
+    let p_avail_w = right_area.width.saturating_sub(4) as usize;
+    let p_avail_h = right_area.height.saturating_sub(4) as usize;
+    let bg = preview_styles.background;
+    let syn = &preview_styles.syntax;
+    let with_bg = |st: Style| {
+        if st.bg.is_none() || st.bg == Some(Color::Reset) {
+            st.bg(bg)
+        } else {
+            st
+        }
+    };
+    let style_for = |tok: Option<&str>| match tok {
+        Some("text") => with_bg(syn.plain),
+        Some("comment") => with_bg(syn.comment).add_modifier(Modifier::ITALIC | Modifier::DIM),
+        Some("keyword") => with_bg(syn.keyword).add_modifier(Modifier::BOLD),
+        Some("type_name") => with_bg(syn.type_name),
+        Some("function") => with_bg(syn.function),
+        Some("string") => with_bg(syn.string),
+        Some("number") => with_bg(syn.number),
+        Some("constant") => with_bg(syn.constant),
+        Some("variable") => with_bg(syn.variable),
+        Some("operator") => with_bg(syn.operator),
+        Some("attribute") => with_bg(syn.attribute),
+        Some("heading") => with_bg(syn.heading).add_modifier(Modifier::BOLD),
+        Some("emphasis") => with_bg(syn.emphasis).add_modifier(Modifier::BOLD),
+        Some("code") => with_bg(syn.code),
+        Some("link") => with_bg(syn.link).add_modifier(Modifier::UNDERLINED),
+        Some("quote") => with_bg(syn.quote).add_modifier(Modifier::ITALIC),
+        Some("punctuation") => with_bg(syn.punctuation),
+        _ => with_bg(preview_styles.text),
+    };
+
+    for (idx, segments) in SYNTAX_PREVIEW_ROWS.iter().enumerate() {
+        if idx >= p_avail_h {
+            break;
+        }
+        let y = p_inner_y + idx as u16;
+        let mut x = p_inner_x;
+        let max_x = p_inner_x + p_avail_w as u16;
+        for &(text, tok_opt) in *segments {
+            if x >= max_x {
+                break;
+            }
+            let rem = (max_x - x) as usize;
+            let truncated: String = text.chars().take(rem).collect();
+            let w = truncated.chars().count() as u16;
+            buf.set_string(x, y, &truncated, style_for(tok_opt));
+            x = x.saturating_add(w);
+        }
     }
 }
 

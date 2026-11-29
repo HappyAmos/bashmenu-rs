@@ -12,6 +12,7 @@ pub mod menu_merge;
 pub mod notebook;
 pub mod plugin;
 pub mod shortcuts;
+pub mod syntax;
 pub mod theme;
 
 pub use config::{
@@ -69,6 +70,10 @@ pub use shortcuts::{
     builtin_action_locale_key, load_shortcuts, normalize_key_spec, normalize_single_key_token,
     resolve_builtin_description, resolve_shortcuts_path, save_shortcuts, validate_key_spec,
     ShortcutEntry, ShortcutsConfig, BUILTIN_ACTIONS, SHORTCUTS_HEADER,
+};
+pub use syntax::{
+    classify_scope_stack, detect_syntax, global_syntax_set, highlight_text_lines,
+    DocumentHighlighter, SyntaxSpan, SyntaxToken, MAX_HIGHLIGHT_LINES, MAX_HIGHLIGHT_LINE_BYTES,
 };
 pub use theme::{
     activity_override_tokens, default_activity_overrides_map, is_random_theme_spec,

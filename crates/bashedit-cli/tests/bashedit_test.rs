@@ -832,7 +832,48 @@ fn test_select_all_and_no_auto_indent_flag_and_help() {
     // Verify F1 help manual documents the new/updated shortcuts
     let help = bashmenu_core::bashedit_help_text();
     assert!(help.contains("Alt+I"));
+    assert!(help.contains("Alt+H"));
     assert!(help.contains("Shift+Tab"));
     assert!(help.contains("Ctrl+Shift+S"));
     assert!(help.contains("Select All"));
+}
+
+#[test]
+fn test_bashedit_syntax_detection_highlighting_and_cli_flags() {
+    let dir = std::env::temp_dir().join(format!("bashedit_syntax_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let rs_file = dir.join("sample.rs");
+    std::fs::write(&rs_file, "fn hello() {\n    // greet\n    let n = 42;\n}\n")
+        .expect("write sample.rs");
+
+    let mut buf = EditorBuffer::open(&rs_file).expect("open sample.rs");
+    assert_eq!(buf.syntax_name(), Some("Rust"));
+
+    let spans = buf.highlight_visible_lines(0, buf.lines.len());
+    assert_eq!(spans.len(), 4);
+    assert!(spans[0]
+        .iter()
+        .any(|s| s.token == bashmenu_core::SyntaxToken::Keyword));
+    assert!(spans[1]
+        .iter()
+        .any(|s| s.token == bashmenu_core::SyntaxToken::Comment));
+    assert!(spans[2]
+        .iter()
+        .any(|s| s.token == bashmenu_core::SyntaxToken::Number));
+
+    // Explicit override to plain disables syntax
+    buf.set_syntax_override(Some("plain".to_string()));
+    assert_eq!(buf.syntax_name(), None);
+
+    // Verify `--syntax` and `--no-syntax` appear in `bashedit --help`
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_bashedit"))
+        .arg("--help")
+        .output()
+        .expect("Failed to execute bashedit --help");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--syntax"));
+    assert!(stdout.contains("--no-syntax"));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

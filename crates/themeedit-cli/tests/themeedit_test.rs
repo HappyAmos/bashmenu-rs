@@ -123,9 +123,15 @@ fn test_themeedit_preview_mode_cycling() {
     assert_eq!(state.preview_mode.title(), "Shortcuts Editor");
 
     state.preview_mode = state.preview_mode.next();
+    assert_eq!(state.preview_mode, PreviewMode::Syntax);
+    assert_eq!(state.preview_mode.title(), "Syntax Highlighting");
+
+    state.preview_mode = state.preview_mode.next();
     assert_eq!(state.preview_mode, PreviewMode::Menu);
 
     // Reverse cycling via prev()
+    state.preview_mode = state.preview_mode.prev();
+    assert_eq!(state.preview_mode, PreviewMode::Syntax);
     state.preview_mode = state.preview_mode.prev();
     assert_eq!(state.preview_mode, PreviewMode::ShortcutEditor);
     state.preview_mode = state.preview_mode.prev();
@@ -3889,4 +3895,108 @@ fn test_issue_85_default_input_box_text_and_all_tokens_match_color_picker() {
             }
         }
     }
+}
+
+#[test]
+fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
+    use themeedit_cli::{hit_test_syntax_preview, syntax_preview_token_spans};
+
+    let x0 = 10u16;
+    let y0 = 5u16;
+    let w = 70u16;
+
+    // Row 0: single-line comment, Rows 1-2: multi-line block comment
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 1, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 5, y0 + 2, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+
+    // Row 4: `pub struct Config { retries: usize }`
+    // `pub` (0..3) = keyword, `Config` (11..17) = type_name, `retries` (20..27) = variable
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 1, y0 + 4, x0, y0, w).map(|(k, ..)| k),
+        Some("keyword")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 12, y0 + 4, x0, y0, w).map(|(k, ..)| k),
+        Some("type_name")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 21, y0 + 4, x0, y0, w).map(|(k, ..)| k),
+        Some("variable")
+    );
+
+    // Row 6: `    let msg = "Hello, BashMenu!";`
+    // `let` (4..7) = keyword, `"Hello, BashMenu!"` (14..32) = string
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 5, y0 + 6, x0, y0, w).map(|(k, ..)| k),
+        Some("keyword")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 16, y0 + 6, x0, y0, w).map(|(k, ..)| k),
+        Some("string")
+    );
+
+    // Row 11: `## Heading 2  ### Heading 3`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 11, x0, y0, w).map(|(k, ..)| k),
+        Some("heading")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 16, y0 + 11, x0, y0, w).map(|(k, ..)| k),
+        Some("attribute")
+    );
+
+    // Row 12: `Plain text, **Bold**, *Italic*, `inline_code()``
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 12, x0, y0, w).map(|(k, ..)| k),
+        Some("text")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 14, y0 + 12, x0, y0, w).map(|(k, ..)| k),
+        Some("emphasis")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 34, y0 + 12, x0, y0, w).map(|(k, ..)| k),
+        Some("code")
+    );
+
+    // Row 14: `> Quoted note  [BashMenu](https://github.com/HappyAmos/bashmenu-rs)`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 3, y0 + 14, x0, y0, w).map(|(k, ..)| k),
+        Some("quote")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 20, y0 + 14, x0, y0, w).map(|(k, ..)| k),
+        Some("link")
+    );
+
+    // Row 15: `| Header A | Header B |`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 3, y0 + 15, x0, y0, w).map(|(k, ..)| k),
+        Some("heading")
+    );
+
+    // Row 19: `echo "Hello from fenced code"` (inside ```sh block)
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 1, y0 + 19, x0, y0, w).map(|(k, ..)| k),
+        Some("function")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 8, y0 + 19, x0, y0, w).map(|(k, ..)| k),
+        Some("string")
+    );
+
+    // Selecting `keyword` flashes only keyword segments across rows (not entire lines)
+    let kw_spans = syntax_preview_token_spans("keyword", x0, y0, w);
+    assert!(kw_spans.len() >= 5);
+    assert!(kw_spans.iter().all(|&(_, s, e)| (e - s) <= 6));
 }

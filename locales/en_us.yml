@@ -170,6 +170,7 @@ bashedit:
   line_numbers_display: "Line numbers {status}"
   soft_wrap_display: "Soft wrap {status}"
   auto_indent_display: "Auto-indent {status}"
+  syntax_display: "Syntax highlighting {status}"
   selected_all: "Selected All"
   help_manual_title: "BashEdit Manual"
   placeholders_title: "Available Placeholders & Macros"
@@ -616,6 +617,7 @@ help:
     | `F8` | Show Markdown Syntax Quick Reference |
     | `F9` / `Alt+W` | Toggle Soft-Wrap |
     | `Alt+I` | Toggle Auto-Indent on Enter (enabled by default) |
+    | `Alt+H` | Toggle Syntax Highlighting (auto-detected by file/shebang) |
     | `Shift+Tab` | Unindent Current Line or Active Selection |
     | `^O` / `^R` | Open File Picker |
     | `^S` | Save File |
@@ -668,6 +670,8 @@ cli:
     wrap: "Soft-wrap long lines to fit terminal viewport"
     tab_to_spaces: "Convert tab keypresses to spaces instead of raw tab characters"
     no_auto_indent: "Disable automatic indentation on Enter"
+    syntax: "Explicit syntax highlighting language (e.g. \"rust\", \"markdown\", \"bash\", \"plain\")"
+    no_syntax: "Disable syntax highlighting"
     line: "Initial line number to jump to"
     theme: "Theme override name"
     local: "Load and save configuration files in current working directory"
@@ -722,6 +726,9 @@ cli:
         -m, --markdown    Render input formatted as Markdown.
         -w, --wrap        Soft-wrap non-markdown text lines to window width.
         --remote-images   Download and cache remote http(s) Markdown images (opt-in).
+        --syntax=LANG     Force syntax highlighting language (e.g. rust, md, bash, plain).
+        --no-syntax       Disable syntax highlighting for code and Markdown fences.
+        --theme=NAME      Override active bashmenu.themes syntax palette.
         +N                Start with line N at the top of the window.
         +/PATTERN         Start at the first line containing PATTERN.
         -c, --no-color    Discard ANSI escape sequences instead of rendering them.
