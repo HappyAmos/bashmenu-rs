@@ -746,8 +746,8 @@ fn test_menuedit_find_node_path_and_ancestor_expansion() {
     let nested_path = find_node_path(
         &menu,
         None,
-        Some("Bashmenu Settings"),
-        Some("Options & Settings > Bashmenu Settings"),
+        Some("Configure Status Gutter"),
+        Some("Options & Settings > Configure Status Gutter"),
     )
     .expect("Title chain should resolve nested item");
     assert!(nested_path.len() >= 2);

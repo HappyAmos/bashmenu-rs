@@ -279,7 +279,7 @@ When launching menuedit from bashmenu (via F4 or menu item action), the editor t
 .B Interactive Menu Merge Mode:
 When upgrading BashMenu or adopting upstream additions, menuedit provides an interactive semantic merge engine: \fBmenuedit --merge\fR [--user-menu FILE] [--vanilla-menu FILE] [--output-menu FILE] [--backup FILE] [-y|--yes]. The installer also exposes \fB./install.sh --merge\fR to automatically reconcile existing user menus with new upstream templates, saving a .bak backup and running schema validation via \fBymlcheck -m\fR.
 .SS Built-in Text Editor (bashedit)
-The application features a built-in text editor supporting tabs, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [-l|--line N] [-t|--theme NAME] [--local] [FILE].
+The application features a built-in text editor supporting tabs, auto-indent, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [-l|--line N] [-t|--theme NAME] [--local] [FILE].
 .TP
 .B F1
 View BashEdit keybindings manual modal dialog.
@@ -308,6 +308,12 @@ View Markdown syntax quick reference modal.
 .B F9, Alt+W
 Toggle soft-wrap text display.
 .TP
+.B Alt+I
+Toggle automatic indentation on Enter (enabled by default; bypassed on bracketed paste).
+.TP
+.B Shift+Tab
+Unindent the current line or active selection by one tab stop or leading tab.
+.TP
 .B Ctrl+Q, ESC
 Exit editor (prompts to save if modifications exist).
 .TP
@@ -317,8 +323,11 @@ Open file via file picker modal into current or new tab.
 .B Ctrl+S
 Save active file buffer.
 .TP
-.B Ctrl+A
+.B Ctrl+Shift+S
 Save As (prompts for destination file path).
+.TP
+.B Ctrl+A
+Select all text in the active buffer.
 .TP
 .B Ctrl+N, Ctrl+E, [ + ]
 Create a new empty document tab.

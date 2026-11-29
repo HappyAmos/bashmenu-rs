@@ -169,6 +169,8 @@ bashedit:
   whitespace_display: "Whitespace display {status}"
   line_numbers_display: "Line numbers {status}"
   soft_wrap_display: "Soft wrap {status}"
+  auto_indent_display: "Auto-indent {status}"
+  selected_all: "Selected All"
   help_manual_title: "BashEdit Manual"
   placeholders_title: "Available Placeholders & Macros"
   markdown_ref_title: "Markdown Syntax Reference"
@@ -581,24 +583,24 @@ help:
   markdown_reference: |-
     # Markdown Syntax Reference
 
-    | Syntax | Output / Action |
-    | :--- | :--- |
-    | `# Heading 1` | Top-level section heading |
-    | `## Heading 2` | Secondary section heading |
-    | `### Heading 3` | Subsection heading |
-    | `**Bold**` or `__Bold__` | Bold weighted text |
-    | `*Italic*` or `_Italic_` | Italic emphasized text |
-    | `~~Strikethrough~~` | Strikethrough text |
-    | `` `code` `` | Inline monospace code snippet |
-    | `> Blockquote` | Quoted callout block |
-    | `- Item` or `* Item` | Unordered bulleted list item |
-    | `1. Item` | Ordered numbered list item |
-    | `- [ ] Todo` / `- [x] Done` | Task list checkboxes |
-    | `[Title](url)` | Hyperlink anchor reference |
-    | `![Alt](path/to/img)` | Image embed reference |
-    | `---` or `***` | Horizontal divider rule |
-    | ```` ```bash ```` | Fenced code block with syntax highlight |
-    | `\| Col 1 \| Col 2 \|` | Pipe-delimited Markdown table |
+    | Syntax | Output / Action | Rendered Example |
+    | :--- | :--- | :--- |
+    | `# Heading 1` | Top-level section heading | [b][color=cyan]Heading 1[/color][/b] |
+    | `## Heading 2` | Secondary section heading | [b][color=yellow]Heading 2[/color][/b] |
+    | `### Heading 3` | Subsection heading | [b][color=magenta]Heading 3[/color][/b] |
+    | `**Bold**` or `__Bold__` | Bold weighted text | [b]Bold[/b] |
+    | `*Italic*` or `_Italic_` | Italic emphasized text | [i]Italic[/i] |
+    | `~~Strikethrough~~` | Strikethrough text | [s]Strikethrough[/s] |
+    | `` `code` `` | Inline monospace code snippet | [color=green]code[/color] |
+    | `> Blockquote` | Quoted callout block | [dim]│ Blockquote[/dim] |
+    | `- Item` or `* Item` | Unordered bulleted list item | • Item |
+    | `1. Item` | Ordered numbered list item | 1. Item |
+    | `- [ ] Todo` / `- [x] Done` | Task list checkboxes | ☐ Todo / ☑ Done |
+    | `[Title](url)` | Hyperlink anchor reference | [u][color=blue]Title[/color][/u] |
+    | `![Alt](path/to/img)` | Image embed reference | [dim]\[Image: Alt][/dim] |
+    | `---` or `***` | Horizontal divider rule | [dim]────────────[/dim] |
+    | ```` ```bash ```` | Fenced code block | [color=yellow]echo "hi"[/color] |
+    | `\| Col 1 \| Col 2 \|` | Pipe-delimited Markdown table | ┌─┬─┐ │A│B│ └─┴─┘ |
   bashedit_controls: |-
     # BashEdit Keybindings & Controls
 
@@ -613,9 +615,12 @@ help:
     | `F7` / `Alt+N` | Toggle Line Numbers |
     | `F8` | Show Markdown Syntax Quick Reference |
     | `F9` / `Alt+W` | Toggle Soft-Wrap |
+    | `Alt+I` | Toggle Auto-Indent on Enter (enabled by default) |
+    | `Shift+Tab` | Unindent Current Line or Active Selection |
     | `^O` / `^R` | Open File Picker |
     | `^S` | Save File |
-    | `^A` | Save File As (Save Under New Name) |
+    | `Ctrl+Shift+S` | Save File As (Save Under New Name) |
+    | `^A` | Select All |
     | `^N` / `^E` / `[ + ]` | New Tab / New File |
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch Tabs (Prev / Next) |
     | `Ctrl+Left` / `Ctrl+Right` | Move Word Left / Right |
@@ -662,6 +667,7 @@ cli:
     show_whitespace: "Display visible glyphs for space and tab characters"
     wrap: "Soft-wrap long lines to fit terminal viewport"
     tab_to_spaces: "Convert tab keypresses to spaces instead of raw tab characters"
+    no_auto_indent: "Disable automatic indentation on Enter"
     line: "Initial line number to jump to"
     theme: "Theme override name"
     local: "Load and save configuration files in current working directory"

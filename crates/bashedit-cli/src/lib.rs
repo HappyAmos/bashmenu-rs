@@ -580,8 +580,17 @@ impl EditorBuffer {
         self.record_edit();
     }
 
-    /// Splits current line at cursor position, creating a new line below.
+    /// Splits current line at cursor position, creating a new line below with
+    /// auto-indent enabled.
     pub fn insert_newline(&mut self) {
+        self.insert_newline_with_indent(true);
+    }
+
+    /// Splits current line at cursor position, creating a new line below.
+    ///
+    /// When `auto_indent` is `true`, copies leading spaces/tabs from the
+    /// portion of the current line before the cursor onto the new line.
+    pub fn insert_newline_with_indent(&mut self, auto_indent: bool) {
         if self.is_read_only {
             return;
         }
@@ -605,13 +614,98 @@ impl EditorBuffer {
             .map(|(i, _)| i)
             .unwrap_or(line.len());
 
-        let remainder = line[byte_pos..].to_string();
+        let indent: String = if auto_indent {
+            line[..byte_pos]
+                .chars()
+                .take_while(|&c| c == ' ' || c == '\t')
+                .collect()
+        } else {
+            String::new()
+        };
+        let indent_chars = indent.chars().count();
+
+        let remainder = format!("{}{}", indent, &line[byte_pos..]);
         self.lines[self.cursor_row].truncate(byte_pos);
         self.lines.insert(self.cursor_row + 1, remainder);
 
         self.cursor_row += 1;
-        self.cursor_col = 0;
+        self.cursor_col = indent_chars;
         self.record_edit();
+    }
+
+    /// Removes one indentation level (a single leading `\t` or up to `tabstop`
+    /// leading spaces) from the current line or every line in the active selection.
+    pub fn unindent(&mut self, tabstop: usize) {
+        if self.is_read_only || self.lines.is_empty() {
+            return;
+        }
+        let max_spaces = tabstop.max(1);
+        let indent_to_remove = |line: &str| -> usize {
+            if line.starts_with('\t') {
+                1
+            } else {
+                line.chars()
+                    .take(max_spaces)
+                    .take_while(|&c| c == ' ')
+                    .count()
+            }
+        };
+
+        let (start_row, end_row) = if self.mark_active {
+            if let Some(((sr, _), (er, _))) = self.get_selection_range() {
+                (sr, er)
+            } else {
+                (self.cursor_row, self.cursor_row)
+            }
+        } else {
+            (self.cursor_row, self.cursor_row)
+        };
+
+        let last_idx = self.lines.len().saturating_sub(1);
+        let sr = start_row.min(last_idx);
+        let er = end_row.min(last_idx);
+
+        let any_removable = (sr..=er).any(|r| indent_to_remove(&self.lines[r]) > 0);
+        if !any_removable {
+            return;
+        }
+
+        self.push_undo();
+        for r in sr..=er {
+            let remove_chars = indent_to_remove(&self.lines[r]);
+            if remove_chars > 0 {
+                let byte_end = self.lines[r]
+                    .char_indices()
+                    .nth(remove_chars)
+                    .map(|(i, _)| i)
+                    .unwrap_or(self.lines[r].len());
+                self.lines[r].drain(..byte_end);
+                if r == self.cursor_row {
+                    self.cursor_col = self.cursor_col.saturating_sub(remove_chars);
+                }
+                if self.mark_active && r == self.mark_row {
+                    self.mark_col = self.mark_col.saturating_sub(remove_chars);
+                }
+            }
+        }
+        self.record_edit();
+    }
+
+    /// Selects the entire buffer from `(0, 0)` to the end of the final line.
+    pub fn select_all(&mut self) {
+        if self.lines.is_empty() {
+            self.mark_active = false;
+            self.cursor_row = 0;
+            self.cursor_col = 0;
+            return;
+        }
+        let last_row = self.lines.len().saturating_sub(1);
+        let last_col = self.lines[last_row].chars().count();
+        self.mark_active = true;
+        self.mark_row = 0;
+        self.mark_col = 0;
+        self.cursor_row = last_row;
+        self.cursor_col = last_col;
     }
 
     /// Deletes the character before the cursor (or active selection).
