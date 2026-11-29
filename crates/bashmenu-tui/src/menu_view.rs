@@ -1,7 +1,7 @@
 //! Main menu view rendering, viewport management, and keyboard/mouse interaction.
 
 use crate::bbcode::{
-    parse_bbcode_spans, split_label_brackets, truncate_to_width, visible_text_len,
+    parse_bbcode_spans, split_label_brackets, strip_bbcode, truncate_to_width, visible_text_len,
 };
 use crate::gutter::{
     has_hidden_gutter_text, wrap_spread_help_gutter, wrap_spread_help_gutter_layout,
@@ -1274,19 +1274,25 @@ impl MenuView {
         let title_cap_len = b.title_left_cap.chars().count() + b.title_right_cap.chars().count();
         let max_body_w = w.saturating_sub(6 + title_cap_len);
         let title_vis = visible_text_len(&title_body);
-        let display_title_body: String = if title_vis > max_body_w && max_body_w > 0 {
+        let title_base_style = self.styles.text.add_modifier(Modifier::BOLD);
+        let (title_spans, title_body_vis) = if title_vis > max_body_w && max_body_w > 0 {
             marquee_overflow = true;
-            get_marquee_slice(
-                &title_body,
+            let stripped = strip_bbcode(&title_body);
+            let sliced = get_marquee_slice(
+                &stripped,
                 max_body_w,
                 self.marquee_tracker.offset,
                 &self.styles.marquee_char,
                 self.styles.marquee_gap,
-            )
+            );
+            let vis = visible_text_len(&sliced);
+            (vec![Span::styled(sliced, title_base_style)], vis)
         } else {
-            title_body.chars().take(max_body_w).collect()
+            let truncated = truncate_to_width(&title_body, max_body_w);
+            let vis = visible_text_len(&truncated);
+            (parse_bbcode_spans(&truncated, title_base_style), vis)
         };
-        let title_len = title_cap_len + display_title_body.chars().count();
+        let title_len = title_cap_len + title_body_vis;
 
         let left_b = 2.max((w.saturating_sub(title_len)) / 2);
         let right_b = w.saturating_sub(left_b + title_len);
@@ -1298,18 +1304,18 @@ impl MenuView {
             b.border_top_left,
             b.border_horizontal_top.repeat(left_fill),
             b.title_left_cap,
-            display_title_body,
+            " ".repeat(title_body_vis),
             b.title_right_cap,
             b.border_horizontal_top.repeat(right_fill),
             b.border_top_right
         );
         buf.set_string(area.x, area.y, &top_line, border_style);
         let title_start_x = area.x + 1 + left_fill as u16 + b.title_left_cap.chars().count() as u16;
-        buf.set_string(
+        buf.set_line(
             title_start_x,
             area.y,
-            &display_title_body,
-            self.styles.text.add_modifier(Modifier::BOLD),
+            &Line::from(title_spans),
+            title_body_vis as u16,
         );
 
         // 3. Render Blank Margin row (area.y + 1)
@@ -2159,5 +2165,48 @@ mod tests {
         view.handle_key(KeyCode::Down);
         view.render(area, &mut buf);
         assert!(view.has_active_marquee());
+    }
+
+    #[test]
+    fn test_menu_title_renders_bbcode_formatting_and_strips_raw_tags() {
+        let schema = MenuSchema {
+            title: "[b][color=cyan]Options & Settings[/color][/b]".to_string(),
+            items: vec![MenuItem {
+                label: "Item 1".to_string(),
+                r#type: MenuItemType::Command,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new());
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let top_row: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(
+            top_row.contains("Options & Settings"),
+            "Expected clean title text, got: {top_row:?}"
+        );
+        assert!(
+            !top_row.contains("[b]") && !top_row.contains("[/b]") && !top_row.contains("[color="),
+            "Raw BBCode tags must not appear in menu title bar: {top_row:?}"
+        );
+        let byte_idx = top_row.find("Options & Settings").unwrap();
+        let col = top_row[..byte_idx].chars().count() as u16;
+        assert_eq!(buf[(col, 0)].fg, Color::Cyan);
+        assert!(buf[(col, 0)].modifier.contains(Modifier::BOLD));
+
+        // Narrow viewport marquee also strips raw BBCode tags
+        let narrow = Rect::new(0, 0, 22, 10);
+        let mut narrow_buf = Buffer::empty(narrow);
+        view.render(narrow, &mut narrow_buf);
+        let narrow_top: String = (0..narrow.width)
+            .map(|x| narrow_buf[(x, 0)].symbol())
+            .collect();
+        assert!(
+            !narrow_top.contains("[b]") && !narrow_top.contains("[color="),
+            "Narrow marquee title must not leak raw BBCode tags: {narrow_top:?}"
+        );
     }
 }
