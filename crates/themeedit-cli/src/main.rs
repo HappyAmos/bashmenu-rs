@@ -3286,7 +3286,7 @@ mod tests {
     fn test_resolve_clicked_preview_tab_switches_to_exact_tab() {
         let right_area = Rect::new(43, 2, 100, 24);
         let tabs = preview_tab_bar_layout(right_area, PreviewMode::Menu);
-        assert_eq!(tabs.len(), 7);
+        assert_eq!(tabs.len(), PreviewMode::ALL.len());
         for tab in &tabs {
             let mid_x = tab.x_start + (tab.x_end - tab.x_start) / 2;
             assert_eq!(
