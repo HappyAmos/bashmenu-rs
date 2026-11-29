@@ -3176,7 +3176,7 @@ fn main() -> Result<()> {
                                     {
                                         MenuAction::None
                                     } else {
-                                        menu_view.handle_key(key.code)
+                                        menu_view.handle_key_with_modifiers(key.code, key.modifiers)
                                     }
                                 }
                                 ShortcutDispatchResult::LeaderActivated

@@ -967,14 +967,14 @@ Notes formatted in Markdown support interactive GFM task-list checkboxes (`- [ ]
 * **Automatic Persistence:** Checked states are updated in the YAML file on disk immediately.
 
 #### Help Gutter & Note Actions
-* **Create Note (`[N]`):** When entering a notebook submenu, the bottom help gutter displays `[N]: New Note`. Pressing `n` or `N` prompts for a note title and opens the note editor.
+* **Create Note (`[INS]` / `Alt+N`):** When entering a notebook submenu, the bottom help gutter displays `[INS]: New Note`. Pressing `Insert` or `Alt+N` prompts for a note title and opens the note editor.
 * **View Note (`ENTER`):** Opens `NoteViewerModal` with wrapped, formatted Markdown or BBCode text and interactive task checkboxes.
 * **Edit Note (`[E]`):** Inside `NoteViewerModal`, press `e` or `E` to edit the note inside the in-modal `NoteEditorModal` (`Ctrl+S` Save, `ESC` Cancel, `Ctrl+A` Select All, `Ctrl+C` Copy, `Ctrl+X` Cut, `Ctrl+V` Paste, `Shift+Arrows/Home/End/PgUp/PgDn` selection, `Ctrl+Left/Right` word jump, `Ctrl+Home/End` document start/end).
 * **Full-Screen Edit (`[F]` / `F3`):** Inside `NoteViewerModal`, press `f`, `F`, or `F3` to open the note inside the full-screen `bashedit` text editor.
-* **Rename Note (`[M]`):** Press `m` or `M` in either the notebook submenu or `NoteViewerModal` to rename the selected note.
+* **Rename Note (`[ALT+M]`):** Press `Alt+M` in the notebook submenu (or `m` inside `NoteViewerModal`) to rename the selected note.
 * **Show / Hide Completed Tasks (`[H]`):** Inside `NoteViewerModal`, press `h` or `H` to toggle visibility of completed (`- [x]`) checklist items.
 * **Copy Note (`[C]`):** Inside `NoteViewerModal`, press `c` or `C` to copy the raw note markdown to the terminal clipboard via OSC 52.
-* **Delete Note (`[D]`):** Press `d` or `D` in either the notebook submenu or `NoteViewerModal` to delete the note (prompts confirmation).
+* **Delete Note (`[DEL]` / `Alt+D`):** Press `Delete` or `Alt+D` in the notebook submenu (or `d` inside `NoteViewerModal`) to delete the note (prompts confirmation). Using `Ins`/`Del`/`Alt+` shortcuts in the notebook list prevents collisions with single-letter menu hotkeys (`d`, `m`, `n`) on large note lists.
 
 #### Smart Auto-Formatting & Clipboard Interoperability
 * **Auto-Formatting on Enter:** When editing notes in `NoteEditorModal`, pressing `Enter` automatically continues checkboxes (`- [ ]`), unordered bullets (`- `, `* `, `+ `), numbered lists (`1. ` -> `2. `), and blockquotes (`> `). Pressing `Enter` on an empty marker clears the marker (smart de-escalation). Pressing `Tab` inserts 4 spaces.

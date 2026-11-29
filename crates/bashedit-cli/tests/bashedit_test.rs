@@ -877,3 +877,53 @@ fn test_bashedit_syntax_detection_highlighting_and_cli_flags() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_bashedit_permanent_status_badges_option2_and_compact() {
+    use bashedit_cli::{
+        build_bashedit_status_badges, EditorStatusSnapshot, KeyboardLockState, StatusBadgeKind,
+    };
+
+    let snap = EditorStatusSnapshot {
+        show_whitespace: false,
+        auto_indent: true,
+        soft_wrap: true,
+        syntax_enabled: true,
+        syntax_name: Some("Rust"),
+        locks: KeyboardLockState {
+            caps: Some(true),
+            num: Some(false),
+            scroll: Some(false),
+        },
+        is_read_only: false,
+        is_modified: true,
+    };
+
+    let full = build_bashedit_status_badges(snap, false);
+    let full_texts: Vec<&str> = full.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(
+        full_texts,
+        vec![
+            "WS:Off",
+            "AI:On",
+            "Wrap:On",
+            "Syn:Rust",
+            "CAPS",
+            "num",
+            "scrl",
+            "[Modified]"
+        ]
+    );
+    assert_eq!(full[0].kind, StatusBadgeKind::Inactive);
+    assert_eq!(full[1].kind, StatusBadgeKind::Active);
+    assert_eq!(full[4].kind, StatusBadgeKind::Active);
+    assert_eq!(full[5].kind, StatusBadgeKind::Inactive);
+    assert_eq!(full[7].kind, StatusBadgeKind::FileModified);
+
+    let compact = build_bashedit_status_badges(snap, true);
+    let compact_texts: Vec<&str> = compact.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(
+        compact_texts,
+        vec!["ws", "AI", "WRP", "SYN:Rust", "CAPS", "num", "scrl", "[Mod]"]
+    );
+}
