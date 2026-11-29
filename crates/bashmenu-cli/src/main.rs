@@ -1835,7 +1835,8 @@ fn main() -> Result<()> {
                                 help: HelpModal::new(
                                     t!("bashedit.markdown_ref_title"),
                                     &markdown_reference_text(),
-                                ),
+                                )
+                                .with_last_col_bbcode(true),
                             };
                         }
                         NoteEditorAction::None => {}

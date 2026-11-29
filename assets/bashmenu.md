@@ -205,6 +205,7 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `--show-whitespace` | Render spaces and tabs with visible markers. |
 | `--wrap` | Enable soft word-wrapping at startup. |
 | `--tab-to-spaces <BOOL>` | Convert Tab key presses into spaces (`true` or `false`). |
+| `--no-auto-indent` | Disable automatic indentation on `Enter` (enabled by default). |
 | `-l`, `--line <N>` | Jump to 1-based line number `<N>` on open. |
 | `-t`, `--theme <NAME>` | Override active color theme. |
 | `--local` | Load configuration and theme files from current working directory. |
@@ -220,10 +221,13 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `F7` / `Alt+N` | Toggle line numbers gutter display. |
 | `F8` | View Markdown syntax quick reference modal. |
 | `F9` / `Alt+W` | Toggle soft-wrap text display. |
+| `Alt+I` | Toggle auto-indent on `Enter` (enabled by default; bypassed on paste). |
+| `Shift+Tab` | Unindent current line or active selection by one indent level. |
 | `Ctrl+Q` / `ESC` | Exit editor (prompts save if modified). |
 | `Ctrl+O` / `Ctrl+R` | Open file via file picker modal. |
 | `Ctrl+S` | Save active file. |
-| `Ctrl+A` | Save As (prompt destination path). |
+| `Ctrl+Shift+S` | Save As (prompt destination path). |
+| `Ctrl+A` | Select all text in the active buffer. |
 | `Ctrl+N` / `Ctrl+E` / `[ + ]` | Create new empty tab document. |
 | `Alt+Left` / `Alt+Right` | Switch to previous / next tab. |
 | `Alt+]` / `Ctrl+Tab` | Switch to next tab. |

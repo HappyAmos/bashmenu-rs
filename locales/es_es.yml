@@ -167,6 +167,8 @@ bashedit:
   whitespace_display: "Visualización de espacios en blanco {status}"
   line_numbers_display: "Números de línea {status}"
   soft_wrap_display: "Ajuste de línea {status}"
+  auto_indent_display: "Sangría automática {status}"
+  selected_all: "Todo seleccionado"
   help_manual_title: "Manual de BashEdit"
   placeholders_title: "Marcadores de posición y macros disponibles"
   markdown_ref_title: "Referencia de sintaxis Markdown"
@@ -579,24 +581,24 @@ help:
   markdown_reference: |-
     # Referencia de sintaxis Markdown
 
-    | Sintaxis | Salida / Acción |
-    | :--- | :--- |
-    | `# Heading 1` | Encabezado de sección principal |
-    | `## Heading 2` | Encabezado de sección secundaria |
-    | `### Heading 3` | Encabezado de subsección |
-    | `**Bold**` or `__Bold__` | Texto en negrita |
-    | `*Italic*` or `_Italic_` | Texto en cursiva |
-    | `~~Strikethrough~~` | Texto tachado |
-    | `` `code` `` | Fragmento de código en línea |
-    | `> Blockquote` | Bloque de cita |
-    | `- Item` or `* Item` | Elemento de lista sin ordenar |
-    | `1. Item` | Elemento de lista numerada |
-    | `- [ ] Todo` / `- [x] Done` | Casillas de lista de tareas |
-    | `[Title](url)` | Enlace de hipervínculo |
-    | `![Alt](path/to/img)` | Referencia de imagen incrustada |
-    | `---` or `***` | Línea divisoria horizontal |
-    | ```` ```bash ```` | Bloque de código delimitado con resaltado de sintaxis |
-    | `\| Col 1 \| Col 2 \|` | Tabla Markdown delimitada por barras |
+    | Sintaxis | Salida / Acción | Ejemplo renderizado |
+    | :--- | :--- | :--- |
+    | `# Heading 1` | Encabezado de sección principal | [b][color=cyan]Heading 1[/color][/b] |
+    | `## Heading 2` | Encabezado de sección secundaria | [b][color=yellow]Heading 2[/color][/b] |
+    | `### Heading 3` | Encabezado de subsección | [b][color=magenta]Heading 3[/color][/b] |
+    | `**Bold**` or `__Bold__` | Texto en negrita | [b]Bold[/b] |
+    | `*Italic*` or `_Italic_` | Texto en cursiva | [i]Italic[/i] |
+    | `~~Strikethrough~~` | Texto tachado | [s]Strikethrough[/s] |
+    | `` `code` `` | Fragmento de código en línea | [color=green]code[/color] |
+    | `> Blockquote` | Bloque de cita | [dim]│ Blockquote[/dim] |
+    | `- Item` or `* Item` | Elemento de lista sin ordenar | • Item |
+    | `1. Item` | Elemento de lista numerada | 1. Item |
+    | `- [ ] Todo` / `- [x] Done` | Casillas de lista de tareas | ☐ Todo / ☑ Done |
+    | `[Title](url)` | Enlace de hipervínculo | [u][color=blue]Title[/color][/u] |
+    | `![Alt](path/to/img)` | Referencia de imagen incrustada | [dim]\[Image: Alt][/dim] |
+    | `---` or `***` | Línea divisoria horizontal | [dim]────────────[/dim] |
+    | ```` ```bash ```` | Bloque de código delimitado | [color=yellow]echo "hi"[/color] |
+    | `\| Col 1 \| Col 2 \|` | Tabla Markdown delimitada por barras | ┌─┬─┐ │A│B│ └─┴─┘ |
   bashedit_controls: |-
     # Atajos y controles de BashEdit
 
@@ -611,9 +613,12 @@ help:
     | `F7` / `Alt+N` | Alternar números de línea |
     | `F8` | Mostrar referencia rápida de sintaxis Markdown |
     | `F9` / `Alt+W` | Alternar ajuste de línea (Soft-Wrap) |
+    | `Alt+I` | Alternar sangría automática al pulsar Enter (activa por defecto) |
+    | `Shift+Tab` | Reducir sangría de la línea actual o selección |
     | `^O` / `^R` | Abrir selector de archivos |
     | `^S` | Guardar archivo |
-    | `^A` | Guardar archivo como (nuevo nombre) |
+    | `Ctrl+Shift+S` | Guardar archivo como (nuevo nombre) |
+    | `^A` | Seleccionar todo |
     | `^N` / `^E` / `[ + ]` | Nueva pestaña / Nuevo archivo |
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cambiar pestaña (Anterior / Siguiente) |
     | `Ctrl+Left` / `Ctrl+Right` | Mover palabra izquierda / derecha |
@@ -660,6 +665,7 @@ cli:
     show_whitespace: "Mostrar glifos visibles para espacios y tabulaciones"
     wrap: "Ajustar líneas largas al ancho de la ventana de terminal"
     tab_to_spaces: "Convertir pulsaciones de Tab en espacios en lugar de caracteres de tabulación"
+    no_auto_indent: "Desactivar la sangría automática al pulsar Enter"
     line: "Número de línea inicial al que saltar"
     theme: "Nombre del tema a sobrescribir"
     local: "Cargar y guardar archivos de configuración en el directorio actual"

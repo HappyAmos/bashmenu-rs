@@ -60,6 +60,10 @@ struct Cli {
     #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
     tab_to_spaces: bool,
 
+    /// Disable automatic indentation on Enter
+    #[arg(long)]
+    no_auto_indent: bool,
+
     /// Initial line number to jump to
     #[arg(short, long, default_value = "1")]
     line: usize,
@@ -331,6 +335,9 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("tab_to_spaces", |a| {
             a.help(t!("cli.bashedit.tab_to_spaces"))
         })
+        .mut_arg("no_auto_indent", |a| {
+            a.help(t!("cli.bashedit.no_auto_indent"))
+        })
         .mut_arg("line", |a| a.help(t!("cli.bashedit.line")))
         .mut_arg("theme", |a| a.help(t!("cli.bashedit.theme")))
         .mut_arg("local", |a| a.help(t!("cli.bashedit.local")))
@@ -424,6 +431,7 @@ fn main() -> Result<()> {
     let mut show_whitespace = cli.show_whitespace;
     let mut soft_wrap = cli.wrap;
     let tab_to_spaces = cli.tab_to_spaces;
+    let mut auto_indent = !cli.no_auto_indent;
     let mut shared_cutbuffer: Vec<String> = Vec::new();
 
     let mut active_modal = if let Some((header, lines, tab_idx)) = pending_recovery {
@@ -790,7 +798,7 @@ fn main() -> Result<()> {
                 ("^N Tab", FooterAction::NewTab),
                 ("^O Open", FooterAction::OpenFile),
                 ("^S Save", FooterAction::SaveFile),
-                ("^A SaveAs", FooterAction::SaveFileAs),
+                ("^⇧S SaveAs", FooterAction::SaveFileAs),
                 ("^W Search", FooterAction::Search),
                 ("^Z Undo", FooterAction::Undo),
                 ("Alt+←/→ Tab", FooterAction::NextTab),
@@ -994,10 +1002,13 @@ fn main() -> Result<()> {
                             continue;
                         }
                         KeyCode::F(8) => {
-                            active_modal = ActiveModal::MarkdownReference(HelpModal::new(
-                                t!("bashedit.markdown_ref_title"),
-                                &markdown_reference_text(),
-                            ));
+                            active_modal = ActiveModal::MarkdownReference(
+                                HelpModal::new(
+                                    t!("bashedit.markdown_ref_title"),
+                                    &markdown_reference_text(),
+                                )
+                                .with_last_col_bbcode(true),
+                            );
                             continue;
                         }
                         KeyCode::F(9) => {
@@ -1018,9 +1029,16 @@ fn main() -> Result<()> {
                     // Ctrl key combinations
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         match k.code {
+                            KeyCode::Char('S') => {
+                                active_modal =
+                                    ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
+                                continue;
+                            }
                             KeyCode::Char('s') => {
                                 let tab = &mut tabs[active_tab_idx];
-                                if tab.file_path.is_none() {
+                                if k.modifiers.contains(KeyModifiers::SHIFT)
+                                    || tab.file_path.is_none()
+                                {
                                     active_modal = ActiveModal::SaveAs(make_save_as_modal(tab));
                                 } else {
                                     let res = tab.save_to_disk();
@@ -1028,9 +1046,9 @@ fn main() -> Result<()> {
                                 }
                                 continue;
                             }
-                            KeyCode::Char('a') => {
-                                active_modal =
-                                    ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
+                            KeyCode::Char('a') | KeyCode::Char('A') => {
+                                tabs[active_tab_idx].select_all();
+                                tabs[active_tab_idx].status_message = t!("bashedit.selected_all");
                                 continue;
                             }
                             KeyCode::Char('n') | KeyCode::Char('e') => {
@@ -1230,6 +1248,18 @@ fn main() -> Result<()> {
                                 );
                                 continue;
                             }
+                            KeyCode::Char('i') | KeyCode::Char('I') => {
+                                auto_indent = !auto_indent;
+                                tabs[active_tab_idx].status_message = t!(
+                                    "bashedit.auto_indent_display",
+                                    status => if auto_indent {
+                                        t!("bashedit.status_enabled")
+                                    } else {
+                                        t!("bashedit.status_disabled")
+                                    }
+                                );
+                                continue;
+                            }
                             _ => {}
                         }
                     }
@@ -1353,7 +1383,7 @@ fn main() -> Result<()> {
                         }
                         KeyCode::Backspace => active_tab.delete_backspace(),
                         KeyCode::Delete => active_tab.delete_char(),
-                        KeyCode::Enter => active_tab.insert_newline(),
+                        KeyCode::Enter => active_tab.insert_newline_with_indent(auto_indent),
                         KeyCode::Tab => {
                             if tab_to_spaces {
                                 for _ in 0..cli.tabstop {
@@ -1362,6 +1392,9 @@ fn main() -> Result<()> {
                             } else {
                                 active_tab.insert_char('\t');
                             }
+                        }
+                        KeyCode::BackTab => {
+                            active_tab.unindent(cli.tabstop);
                         }
                         KeyCode::Char(ch) => {
                             active_tab.insert_char(ch);
@@ -1551,11 +1584,13 @@ fn main() -> Result<()> {
                                         );
                                     }
                                     FooterAction::MarkdownReference => {
-                                        active_modal =
-                                            ActiveModal::MarkdownReference(HelpModal::new(
+                                        active_modal = ActiveModal::MarkdownReference(
+                                            HelpModal::new(
                                                 t!("bashedit.markdown_ref_title"),
                                                 &markdown_reference_text(),
-                                            ));
+                                            )
+                                            .with_last_col_bbcode(true),
+                                        );
                                     }
                                     FooterAction::NewTab => {
                                         tabs.push(EditorBuffer::new_empty());

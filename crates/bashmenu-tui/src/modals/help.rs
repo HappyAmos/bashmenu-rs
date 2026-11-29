@@ -25,6 +25,8 @@ pub struct HelpModal {
     pub marquee: MarqueeTracker,
     /// Whether overflowing cells in the final column of 3+ column tables scroll via marquee
     pub marquee_last_col: bool,
+    /// Whether the final column of tables parses BBCode formatting tags (for live previews)
+    pub bbcode_last_col: bool,
 }
 
 impl HelpModal {
@@ -38,6 +40,7 @@ impl HelpModal {
             scroll_offset: 0,
             marquee: MarqueeTracker::default(),
             marquee_last_col: false,
+            bbcode_last_col: false,
         }
     }
 
@@ -45,6 +48,13 @@ impl HelpModal {
     /// final column of 3+ column Markdown tables (such as the live Value column).
     pub fn with_value_marquee(mut self, enabled: bool) -> Self {
         self.marquee_last_col = enabled;
+        self
+    }
+
+    /// Enables or disables BBCode tag parsing in the final column of Markdown tables
+    /// (used by the Markdown syntax reference modal to render styled examples).
+    pub fn with_last_col_bbcode(mut self, enabled: bool) -> Self {
+        self.bbcode_last_col = enabled;
         self
     }
 
@@ -234,6 +244,7 @@ impl HelpModal {
                     avail_w,
                     styles,
                     self.marquee_last_col,
+                    self.bbcode_last_col,
                     self.marquee.offset,
                     &mut wrapped_lines,
                 );
@@ -410,6 +421,7 @@ fn render_table(
     avail_w: usize,
     styles: &ResolvedThemeStyles,
     marquee_last_col: bool,
+    bbcode_last_col: bool,
     marquee_offset: usize,
     wrapped_lines: &mut Vec<ratatui::text::Line<'static>>,
 ) {
@@ -422,11 +434,17 @@ fn render_table(
     }
 
     let mut col_widths = vec![0usize; cols];
-    for row in table_rows {
+    for (r_idx, row) in table_rows.iter().enumerate() {
         for (c, cw) in col_widths.iter_mut().enumerate() {
             let len = row
                 .get(c)
-                .map(|s| UnicodeWidthStr::width(s.as_str()))
+                .map(|s| {
+                    if bbcode_last_col && r_idx > 0 && c == cols - 1 {
+                        crate::bbcode::visible_text_len(s)
+                    } else {
+                        UnicodeWidthStr::width(s.as_str())
+                    }
+                })
                 .unwrap_or(0);
             *cw = (*cw).max(len);
         }
@@ -498,7 +516,9 @@ fn render_table(
         let cell_lines: Vec<Vec<String>> = (0..cols)
             .map(|c| {
                 let cell_text = r.get(c).map(|s| s.as_str()).unwrap_or("");
-                if use_last_col_marquee && c == cols - 1 {
+                if bbcode_last_col && c == cols - 1 {
+                    vec![crate::bbcode::truncate_to_width(cell_text, col_widths[c])]
+                } else if use_last_col_marquee && c == cols - 1 {
                     let vis_w = UnicodeWidthStr::width(cell_text);
                     if vis_w > col_widths[c] {
                         vec![get_marquee_slice(
@@ -522,17 +542,28 @@ fn render_table(
             row_spans.push(ratatui::text::Span::styled("│", border_style));
             for c in 0..cols {
                 let line_text = cell_lines[c].get(h).map(|s| s.as_str()).unwrap_or("");
-                let cell_vis = UnicodeWidthStr::width(line_text);
-                let pad = col_widths[c].saturating_sub(cell_vis);
                 let cell_style = if c == 0 {
                     code_col_style
                 } else {
                     text_col_style
                 };
-                row_spans.push(ratatui::text::Span::styled(
-                    format!(" {}{} ", line_text, " ".repeat(pad)),
-                    cell_style,
-                ));
+                if bbcode_last_col && c == cols - 1 {
+                    let cell_vis = crate::bbcode::visible_text_len(line_text);
+                    let pad = col_widths[c].saturating_sub(cell_vis);
+                    row_spans.push(ratatui::text::Span::styled(" ", cell_style));
+                    row_spans.extend(crate::bbcode::parse_bbcode_spans(line_text, cell_style));
+                    row_spans.push(ratatui::text::Span::styled(
+                        format!("{} ", " ".repeat(pad)),
+                        cell_style,
+                    ));
+                } else {
+                    let cell_vis = UnicodeWidthStr::width(line_text);
+                    let pad = col_widths[c].saturating_sub(cell_vis);
+                    row_spans.push(ratatui::text::Span::styled(
+                        format!(" {}{} ", line_text, " ".repeat(pad)),
+                        cell_style,
+                    ));
+                }
                 row_spans.push(ratatui::text::Span::styled("│", border_style));
             }
             wrapped_lines.push(ratatui::text::Line::from(row_spans));
@@ -705,5 +736,75 @@ Outside text
         let area = Rect::new(0, 0, 90, 30);
         let mut buf = Buffer::empty(area);
         modal.render(area, &styles, &mut buf);
+    }
+
+    #[test]
+    fn test_markdown_reference_renders_styled_example_column() {
+        let md = bashmenu_core::markdown_reference_text();
+        assert!(md.contains("Rendered Example"));
+
+        let modal = HelpModal::new("Markdown Reference", &md).with_last_col_bbcode(true);
+        let styles = ResolvedThemeStyles::default();
+        // Tall enough to fit the entire reference table without scrolling
+        let area = Rect::new(0, 0, 100, 80);
+        let mut buf = Buffer::empty(area);
+        let inner = modal.render(area, &styles, &mut buf);
+
+        let mut all_text = String::new();
+        let mut checked_heading1 = false;
+        let mut checked_bold = false;
+        let mut checked_italic = false;
+        let mut checked_image_literal = false;
+
+        for y in inner.y..inner.y + inner.height {
+            let row_text: String = (inner.x..inner.x + inner.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            all_text.push_str(&row_text);
+            all_text.push('\n');
+
+            if row_text.contains("# Heading 1") {
+                if let Some(byte_idx) = row_text.rfind("Heading 1") {
+                    let col = row_text[..byte_idx].chars().count() as u16;
+                    let cell = &buf[(inner.x + col, y)];
+                    assert_eq!(cell.fg, Color::Cyan);
+                    assert!(cell.modifier.contains(Modifier::BOLD));
+                    checked_heading1 = true;
+                }
+            }
+            if row_text.contains("**Bold**") {
+                if let Some(byte_idx) = row_text.rfind("Bold") {
+                    let col = row_text[..byte_idx].chars().count() as u16;
+                    let cell = &buf[(inner.x + col, y)];
+                    assert!(cell.modifier.contains(Modifier::BOLD));
+                    checked_bold = true;
+                }
+            }
+            if row_text.contains("*Italic*") {
+                if let Some(byte_idx) = row_text.rfind("Italic") {
+                    let col = row_text[..byte_idx].chars().count() as u16;
+                    let cell = &buf[(inner.x + col, y)];
+                    assert!(cell.modifier.contains(Modifier::ITALIC));
+                    checked_italic = true;
+                }
+            }
+            if row_text.contains("[Image: Alt]") {
+                checked_image_literal = true;
+            }
+        }
+
+        assert!(checked_heading1, "Expected styled Heading 1 example");
+        assert!(checked_bold, "Expected styled Bold example");
+        assert!(checked_italic, "Expected styled Italic example");
+        assert!(
+            checked_image_literal,
+            "Expected escaped [Image: Alt] to render literally"
+        );
+        assert!(
+            !all_text.contains("[b]")
+                && !all_text.contains("[/b]")
+                && !all_text.contains("[color="),
+            "Raw BBCode tags must not leak into the rendered table"
+        );
     }
 }
