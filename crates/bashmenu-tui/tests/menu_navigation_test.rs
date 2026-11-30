@@ -727,19 +727,26 @@ fn test_notebook_menu_interaction() {
         }
     );
 
-    // Press 'n' for new note
-    let action = view.handle_key(KeyCode::Char('n'));
+    // Press Insert or Alt+N for new note
+    let action = view.handle_key(KeyCode::Insert);
+    assert_eq!(
+        action,
+        MenuAction::NewNote("/path/to/notes.yml".to_string())
+    );
+    let action = view.handle_key_with_modifiers(KeyCode::Char('n'), KeyModifiers::ALT);
     assert_eq!(
         action,
         MenuAction::NewNote("/path/to/notes.yml".to_string())
     );
 
-    // Press 'm' to rename
-    let action = view.handle_key(KeyCode::Char('m'));
+    // Press Alt+M to rename
+    let action = view.handle_key_with_modifiers(KeyCode::Char('m'), KeyModifiers::ALT);
     assert_eq!(action, MenuAction::RenameNote("TODO".to_string()));
 
-    // Press 'd' to delete
-    let action = view.handle_key(KeyCode::Char('d'));
+    // Press Delete or Alt+D to delete
+    let action = view.handle_key(KeyCode::Delete);
+    assert_eq!(action, MenuAction::DeleteNote("TODO".to_string()));
+    let action = view.handle_key_with_modifiers(KeyCode::Char('d'), KeyModifiers::ALT);
     assert_eq!(action, MenuAction::DeleteNote("TODO".to_string()));
 
     // Press Esc to exit notebook

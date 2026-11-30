@@ -1277,3 +1277,284 @@ pub fn page_visual_down(
     *cursor_row = target_vl.doc_row;
     *cursor_col = target_vl.start_col + col_offset.min(max_col);
 }
+
+/// Hardware keyboard lock indicator states (Caps Lock, Num Lock, Scroll Lock).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyboardLockState {
+    /// Caps Lock active state (`None` if unavailable on this platform/terminal).
+    pub caps: Option<bool>,
+    /// Num Lock active state (`None` if unavailable on this platform/terminal).
+    pub num: Option<bool>,
+    /// Scroll Lock active state (`None` if unavailable on this platform/terminal).
+    pub scroll: Option<bool>,
+}
+
+impl KeyboardLockState {
+    /// Reads live keyboard lock states from OS LEDs when available (Linux sysfs
+    /// `/sys/class/leds/*::{capslock,numlock,scrolllock}/brightness` or TTY
+    /// `KDGKBLED` ioctl), returning `None` fields when unavailable.
+    pub fn read_system() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            use std::sync::OnceLock;
+
+            struct LedPaths {
+                caps: Vec<PathBuf>,
+                num: Vec<PathBuf>,
+                scroll: Vec<PathBuf>,
+            }
+
+            static LED_PATHS: OnceLock<LedPaths> = OnceLock::new();
+            let paths = LED_PATHS.get_or_init(|| {
+                let mut caps = Vec::new();
+                let mut num = Vec::new();
+                let mut scroll = Vec::new();
+                if let Ok(entries) = fs::read_dir("/sys/class/leds") {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        let brightness = entry.path().join("brightness");
+                        if name.ends_with("::capslock") {
+                            caps.push(brightness);
+                        } else if name.ends_with("::numlock") {
+                            num.push(brightness);
+                        } else if name.ends_with("::scrolllock") {
+                            scroll.push(brightness);
+                        }
+                    }
+                }
+                LedPaths { caps, num, scroll }
+            });
+
+            let read_led = |list: &[PathBuf]| -> Option<bool> {
+                if list.is_empty() {
+                    return None;
+                }
+                let mut any_readable = false;
+                for p in list {
+                    if let Ok(raw) = fs::read_to_string(p) {
+                        any_readable = true;
+                        if raw.trim().parse::<u32>().unwrap_or(0) > 0 {
+                            return Some(true);
+                        }
+                    }
+                }
+                if any_readable {
+                    Some(false)
+                } else {
+                    None
+                }
+            };
+
+            let mut state = Self {
+                caps: read_led(&paths.caps),
+                num: read_led(&paths.num),
+                scroll: read_led(&paths.scroll),
+            };
+
+            if state.caps.is_none() && state.num.is_none() && state.scroll.is_none() {
+                // Fallback for Linux virtual console (/dev/tty*) via KDGKBLED (0x4B64)
+                const KDGKBLED: libc::c_ulong = 0x4B64;
+                let mut flags: libc::c_char = 0;
+                // SAFETY: `KDGKBLED` writes a single byte bitmask into `flags` when fd 0 is a VT.
+                let rc = unsafe { libc::ioctl(0, KDGKBLED as _, &mut flags) };
+                if rc == 0 {
+                    let bits = flags as u8;
+                    state.scroll = Some((bits & 0x01) != 0);
+                    state.num = Some((bits & 0x02) != 0);
+                    state.caps = Some((bits & 0x04) != 0);
+                }
+            }
+            state
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self::default()
+        }
+    }
+}
+
+/// Semantic visual category for a permanent status bar badge in `bashedit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusBadgeKind {
+    /// Enabled mode toggle or active lock key (highlighted/accent).
+    Active,
+    /// Disabled mode toggle or inactive lock key (dimmed/gutter).
+    Inactive,
+    /// Unmodified clean buffer state.
+    FileClean,
+    /// Modified buffer with unsaved edits.
+    FileModified,
+    /// Read-only buffer state.
+    FileReadOnly,
+}
+
+/// A single permanent status badge rendered on `bashedit`'s bottom status bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusBadge {
+    /// Display text for this badge.
+    pub text: String,
+    /// Semantic style category.
+    pub kind: StatusBadgeKind,
+}
+
+/// Input flags used to format `bashedit`'s permanent right-aligned status bar.
+#[derive(Debug, Clone, Copy)]
+pub struct EditorStatusSnapshot<'a> {
+    /// Whether visible whitespace glyphs are enabled.
+    pub show_whitespace: bool,
+    /// Whether auto-indent on Enter is enabled.
+    pub auto_indent: bool,
+    /// Whether soft word-wrap is enabled.
+    pub soft_wrap: bool,
+    /// Whether syntax highlighting is enabled.
+    pub syntax_enabled: bool,
+    /// Active detected syntax name (e.g. `"Rust"`, `"Markdown"`), or `None` for plain text.
+    pub syntax_name: Option<&'a str>,
+    /// Hardware / terminal keyboard lock indicator states.
+    pub locks: KeyboardLockState,
+    /// Whether the active buffer is read-only.
+    pub is_read_only: bool,
+    /// Whether the active buffer has unsaved edits.
+    pub is_modified: bool,
+}
+
+/// Builds the permanent Option 2 status badges for `bashedit`, automatically compacting
+/// labels when `compact` is `true` (narrow terminals `< 96` columns).
+pub fn build_bashedit_status_badges(
+    snap: EditorStatusSnapshot<'_>,
+    compact: bool,
+) -> Vec<StatusBadge> {
+    let mut badges = Vec::with_capacity(8);
+
+    // A: White-Space Visibility
+    badges.push(StatusBadge {
+        text: if compact {
+            if snap.show_whitespace { "WS" } else { "ws" }.to_string()
+        } else if snap.show_whitespace {
+            "WS:On".to_string()
+        } else {
+            "WS:Off".to_string()
+        },
+        kind: if snap.show_whitespace {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // B: Auto-Indent
+    badges.push(StatusBadge {
+        text: if compact {
+            if snap.auto_indent { "AI" } else { "ai" }.to_string()
+        } else if snap.auto_indent {
+            "AI:On".to_string()
+        } else {
+            "AI:Off".to_string()
+        },
+        kind: if snap.auto_indent {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // D: Word Wrap
+    badges.push(StatusBadge {
+        text: if compact {
+            if snap.soft_wrap { "WRP" } else { "wrp" }.to_string()
+        } else if snap.soft_wrap {
+            "Wrap:On".to_string()
+        } else {
+            "Wrap:Off".to_string()
+        },
+        kind: if snap.soft_wrap {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // C: Syntax Highlighting
+    let syn_text = if !snap.syntax_enabled {
+        if compact { "syn" } else { "Syn:Off" }.to_string()
+    } else if let Some(lang) = snap.syntax_name {
+        let short_lang = match lang {
+            "Markdown" => "MD",
+            "Bourne Again Shell (bash)" => "Bash",
+            "JavaScript" => "JS",
+            "TypeScript" => "TS",
+            other => other,
+        };
+        if compact {
+            format!("SYN:{short_lang}")
+        } else {
+            format!("Syn:{short_lang}")
+        }
+    } else if compact {
+        "SYN:Plain".to_string()
+    } else {
+        "Syn:Plain".to_string()
+    };
+    badges.push(StatusBadge {
+        text: syn_text,
+        kind: if snap.syntax_enabled {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // E: Caps Lock, Num Lock, Scroll Lock (shown when detected)
+    if let Some(on) = snap.locks.caps {
+        badges.push(StatusBadge {
+            text: if on { "CAPS" } else { "caps" }.to_string(),
+            kind: if on {
+                StatusBadgeKind::Active
+            } else {
+                StatusBadgeKind::Inactive
+            },
+        });
+    }
+    if let Some(on) = snap.locks.num {
+        badges.push(StatusBadge {
+            text: if on { "NUM" } else { "num" }.to_string(),
+            kind: if on {
+                StatusBadgeKind::Active
+            } else {
+                StatusBadgeKind::Inactive
+            },
+        });
+    }
+    if let Some(on) = snap.locks.scroll {
+        badges.push(StatusBadge {
+            text: if on { "SCRL" } else { "scrl" }.to_string(),
+            kind: if on {
+                StatusBadgeKind::Active
+            } else {
+                StatusBadgeKind::Inactive
+            },
+        });
+    }
+
+    // F: File State (Modified / Clean / Read-Only)
+    let (file_text, file_kind) = if snap.is_read_only {
+        (
+            if compact { "[RO]" } else { "[Read-Only]" },
+            StatusBadgeKind::FileReadOnly,
+        )
+    } else if snap.is_modified {
+        (
+            if compact { "[Mod]" } else { "[Modified]" },
+            StatusBadgeKind::FileModified,
+        )
+    } else {
+        ("[Clean]", StatusBadgeKind::FileClean)
+    };
+    badges.push(StatusBadge {
+        text: file_text.to_string(),
+        kind: file_kind,
+    });
+
+    badges
+}

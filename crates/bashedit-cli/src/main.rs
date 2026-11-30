@@ -3,9 +3,10 @@
 
 use anyhow::Result;
 use bashedit_cli::{
-    compute_visual_lines, cursor_to_visual, get_swap_path, is_pid_running, move_visual_down,
-    move_visual_end, move_visual_home, move_visual_up, page_visual_down, page_visual_up,
-    read_swap_file, remove_swap_file, EditorBuffer, SwapHeader, VisualLine,
+    build_bashedit_status_badges, compute_visual_lines, cursor_to_visual, get_swap_path,
+    is_pid_running, move_visual_down, move_visual_end, move_visual_home, move_visual_up,
+    page_visual_down, page_visual_up, read_swap_file, remove_swap_file, EditorBuffer,
+    EditorStatusSnapshot, KeyboardLockState, StatusBadgeKind, SwapHeader, VisualLine,
 };
 use bashmenu_core::{
     bashedit_help_text, load_config, load_themes, markdown_reference_text,
@@ -18,7 +19,7 @@ use bashmenu_tui::{
 };
 use clap::Parser;
 use crossterm::event::{
-    self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+    self, Event, KeyCode, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -460,10 +461,47 @@ fn main() -> Result<()> {
 
     let mut last_grid_origin = (0, 0);
     let mut toast_rack = ToastRack::new();
+    let mut fallback_locks = KeyboardLockState::default();
     let mut last_marquee_tick = std::time::Instant::now();
     let marquee_interval = Duration::from_millis(250);
 
+    // Clear initial static status text ("Ready" / "New Buffer") so startup doesn't pop a toast
+    for t in &mut tabs {
+        t.status_message.clear();
+    }
+
     loop {
+        // Forward any transient editor status messages to toast notifications so the
+        // bottom status bar stays strictly reserved for permanent status indicators.
+        let pending_msg = std::mem::take(&mut tabs[active_tab_idx].status_message);
+        if !pending_msg.is_empty() && pending_msg != "Ready" && pending_msg != "New Buffer" {
+            let lower = pending_msg.to_ascii_lowercase();
+            let sev = if lower.contains("error") || lower.contains("failed") {
+                ToastSeverity::Error
+            } else if lower.contains("read-only")
+                || lower.contains("not found")
+                || lower.contains("nothing to")
+            {
+                ToastSeverity::Warning
+            } else {
+                ToastSeverity::Information
+            };
+            let mut toast = ToastNotification::new(
+                pending_msg,
+                Some(t!("common.dialogs.info_title")),
+                toast_styles.toast_timeout,
+            );
+            toast.severity = sev;
+            toast_rack.add(toast);
+        }
+
+        let sys_locks = KeyboardLockState::read_system();
+        let active_locks = KeyboardLockState {
+            caps: sys_locks.caps.or(fallback_locks.caps),
+            num: sys_locks.num.or(fallback_locks.num),
+            scroll: sys_locks.scroll.or(fallback_locks.scroll),
+        };
+
         let size = guard.terminal_mut().size()?;
         let area = Rect::new(0, 0, size.width, size.height);
 
@@ -911,22 +949,7 @@ fn main() -> Result<()> {
                 }
             }
 
-            // 6. Status Gutter (Row H - 1)
-            let status_flags = if active_tab.is_read_only {
-                "[Read-Only]"
-            } else if active_tab.is_modified {
-                "[Modified]"
-            } else {
-                "[Clean]"
-            };
-            let syntax_badge = if !syntax_enabled {
-                "[Syntax:Off]".to_string()
-            } else if let Some(lang) = active_tab.syntax_name() {
-                format!("[{}]", lang)
-            } else {
-                "[Plain]".to_string()
-            };
-
+            // 6. Status Gutter (Row H - 1) — permanent Option 2 status indicators only
             let cur_line = (active_tab.cursor_row + 1).to_string();
             let total_l = active_tab.lines.len().to_string();
             let cur_col = (active_tab.cursor_col + 1).to_string();
@@ -941,27 +964,57 @@ fn main() -> Result<()> {
             );
             buf.set_string(inner_x, status_y, &pos_str, styles.text);
 
-            let status_info = if !active_tab.status_message.is_empty() {
-                format!(
-                    "{}  {}  {}",
-                    active_tab.status_message, syntax_badge, status_flags
-                )
-            } else {
-                format!("{}  {}", syntax_badge, status_flags)
+            let status_snap = EditorStatusSnapshot {
+                show_whitespace,
+                auto_indent,
+                soft_wrap,
+                syntax_enabled,
+                syntax_name: active_tab.syntax_name(),
+                locks: active_locks,
+                is_read_only: active_tab.is_read_only,
+                is_modified: active_tab.is_modified,
             };
+            let right_budget = (area.width as usize).saturating_sub(pos_str.len() + 3);
+            let mut badges = build_bashedit_status_badges(status_snap, area.width < 96);
+            let measure_badges = |items: &[bashedit_cli::StatusBadge]| -> usize {
+                items.iter().map(|b| b.text.chars().count()).sum::<usize>()
+                    + items.len().saturating_sub(1) * 2
+            };
+            if measure_badges(&badges) > right_budget {
+                badges = build_bashedit_status_badges(status_snap, true);
+            }
 
-            let status_info_x = (area.x + area.width).saturating_sub(status_info.len() as u16 + 2);
-            let status_color = if active_tab.is_modified {
-                styles.toast_warning
-            } else {
-                styles.toast_info
-            };
-            buf.set_string(
-                status_info_x,
-                status_y,
-                &status_info,
-                Style::default().fg(status_color),
-            );
+            let total_badges_w = measure_badges(&badges);
+            let mut bx = (area.x + area.width)
+                .saturating_sub(total_badges_w as u16 + 2)
+                .max(inner_x + pos_str.len() as u16);
+            let max_bx = area.x + area.width.saturating_sub(1);
+            for (idx, badge) in badges.iter().enumerate() {
+                if idx > 0 {
+                    bx = bx.saturating_add(2);
+                }
+                if bx >= max_bx {
+                    break;
+                }
+                let b_style = match badge.kind {
+                    StatusBadgeKind::Active => styles.accent.add_modifier(Modifier::BOLD),
+                    StatusBadgeKind::Inactive => styles.gutter.add_modifier(Modifier::DIM),
+                    StatusBadgeKind::FileClean => Style::default()
+                        .fg(styles.toast_info)
+                        .add_modifier(Modifier::BOLD),
+                    StatusBadgeKind::FileModified => Style::default()
+                        .fg(styles.toast_warning)
+                        .add_modifier(Modifier::BOLD),
+                    StatusBadgeKind::FileReadOnly => Style::default()
+                        .fg(styles.toast_error)
+                        .add_modifier(Modifier::BOLD),
+                };
+                let rem = (max_bx - bx) as usize;
+                let clipped: String = badge.text.chars().take(rem).collect();
+                let w = clipped.chars().count() as u16;
+                buf.set_string(bx, status_y, &clipped, b_style);
+                bx = bx.saturating_add(w);
+            }
 
             // 7. Active Toasts
             toast_rack.render(area, &toast_styles, buf);
@@ -1002,6 +1055,16 @@ fn main() -> Result<()> {
             if let Event::Key(k) = &ev {
                 if k.kind == KeyEventKind::Release {
                     continue;
+                }
+                if k.state.contains(KeyEventState::CAPS_LOCK) {
+                    fallback_locks.caps = Some(true);
+                } else if fallback_locks.caps == Some(true) {
+                    fallback_locks.caps = Some(false);
+                }
+                if k.state.contains(KeyEventState::NUM_LOCK) {
+                    fallback_locks.num = Some(true);
+                } else if fallback_locks.num == Some(true) {
+                    fallback_locks.num = Some(false);
                 }
             }
 
