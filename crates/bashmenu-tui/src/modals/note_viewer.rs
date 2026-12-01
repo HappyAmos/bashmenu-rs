@@ -556,7 +556,6 @@ impl NoteViewerModal {
         let quote_style = syn.style_for_token(SyntaxToken::Quote);
         let bullet_style = syn.style_for_token(SyntaxToken::Attribute);
         let ordered_num_style = syn.style_for_token(SyntaxToken::Number);
-        let table_pipe_style = syn.style_for_token(SyntaxToken::Punctuation);
 
         let mut idx = 0;
         while idx < raw_lines.len() {
@@ -776,29 +775,12 @@ impl NoteViewerModal {
                 continue;
             }
 
-            // 6. Markdown Tables (`| ... |`)
-            if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.len() >= 2 {
-                if is_markdown_table_separator(trimmed) {
-                    visible_entries.push((
-                        idx,
-                        Line::from(vec![Span::styled(trimmed.to_string(), rule_style)]),
-                    ));
-                } else {
-                    let is_header = raw_lines
-                        .get(idx + 1)
-                        .map(|next| is_markdown_table_separator(next.trim()))
-                        .unwrap_or(false);
-                    let cell_base = if is_header { h1_style } else { styles.text };
-                    let mut spans = Vec::new();
-                    let inner_cells = &trimmed[1..trimmed.len() - 1];
-                    spans.push(Span::styled("|", table_pipe_style));
-                    for cell in inner_cells.split('|') {
-                        spans.extend(parse_markdown_spans(cell, cell_base, syn));
-                        spans.push(Span::styled("|", table_pipe_style));
-                    }
-                    visible_entries.push((idx, Line::from(spans)));
-                }
-                idx += 1;
+            // 6. GFM Markdown Tables (`| Header | ... |` followed by `| --- | ... |`)
+            if let Some((next_idx, table_lines)) =
+                render_gfm_table_block(&raw_lines, idx, avail_w, styles)
+            {
+                visible_entries.extend(table_lines);
+                idx = next_idx;
                 continue;
             }
 
@@ -931,7 +913,7 @@ impl NoteViewerModal {
 }
 
 /// Parses an ATX Markdown heading (`#`..`######` followed by whitespace) into `(level, body)`.
-fn parse_heading_line(trimmed: &str) -> Option<(usize, &str)> {
+pub(crate) fn parse_heading_line(trimmed: &str) -> Option<(usize, &str)> {
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     if (1..=6).contains(&hashes) {
         let rest = &trimmed[hashes..];
@@ -942,24 +924,210 @@ fn parse_heading_line(trimmed: &str) -> Option<(usize, &str)> {
     None
 }
 
-/// Checks if a trimmed line is a Markdown table separator row (e.g. `| --- | :---: |`).
-fn is_markdown_table_separator(trimmed: &str) -> bool {
-    if !trimmed.starts_with('|') || !trimmed.ends_with('|') || trimmed.len() < 3 {
-        return false;
+/// Column alignment parsed from a GFM Markdown table separator row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Splits a pipe-delimited Markdown table row into trimmed cell strings.
+fn parse_pipe_row(trimmed: &str) -> Option<Vec<String>> {
+    if !trimmed.contains('|') {
+        return None;
     }
-    let inner = &trimmed[1..trimmed.len() - 1];
-    let mut has_dash = false;
-    for cell in inner.split('|') {
-        let c = cell.trim();
-        if c.is_empty() {
-            return false;
-        }
-        if !c.bytes().all(|b| b == b'-' || b == b':') || !c.contains('-') {
-            return false;
-        }
-        has_dash = true;
+    let stripped = trimmed
+        .strip_prefix('|')
+        .unwrap_or(trimmed)
+        .strip_suffix('|')
+        .unwrap_or(trimmed);
+    if stripped.is_empty() && trimmed.len() < 2 {
+        return None;
     }
-    has_dash
+    let cells: Vec<String> = stripped.split('|').map(|c| c.trim().to_string()).collect();
+    if cells.is_empty() {
+        None
+    } else {
+        Some(cells)
+    }
+}
+
+/// Parses a GFM table separator row (e.g. `| :--- | :---: | ---: |`) into per-column alignments.
+fn parse_gfm_separator_row(trimmed: &str) -> Option<Vec<TableAlign>> {
+    if !trimmed.contains('|') {
+        return None;
+    }
+    let cells = parse_pipe_row(trimmed)?;
+    let mut aligns = Vec::with_capacity(cells.len());
+    for cell in &cells {
+        if cell.is_empty() || !cell.bytes().all(|b| b == b'-' || b == b':') || !cell.contains('-') {
+            return None;
+        }
+        let left = cell.starts_with(':');
+        let right = cell.ends_with(':');
+        aligns.push(match (left, right) {
+            (true, true) => TableAlign::Center,
+            (false, true) => TableAlign::Right,
+            _ => TableAlign::Left,
+        });
+    }
+    Some(aligns)
+}
+
+/// Computes visual column width of rendered `Span`s.
+fn spans_visual_width(spans: &[Span<'_>]) -> usize {
+    spans
+        .iter()
+        .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()))
+        .sum()
+}
+
+/// Renders a GFM Markdown table block starting at `lines[start_idx]` into box-drawn,
+/// column-aligned, theme-styled `(raw_line_idx, Line)` rows constrained to `avail_w`.
+///
+/// Requires a valid GFM header row at `start_idx` immediately followed by a separator
+/// row (`| --- | --- |`) at `start_idx + 1`.
+pub(crate) fn render_gfm_table_block(
+    lines: &[&str],
+    start_idx: usize,
+    avail_w: usize,
+    styles: &ResolvedThemeStyles,
+) -> Option<(usize, Vec<(usize, Line<'static>)>)> {
+    let header_line = lines.get(start_idx)?.trim();
+    let sep_line = lines.get(start_idx + 1)?.trim();
+    let header_cells = parse_pipe_row(header_line)?;
+    let aligns = parse_gfm_separator_row(sep_line)?;
+    if header_cells.is_empty() || aligns.is_empty() {
+        return None;
+    }
+
+    let mut rows: Vec<(usize, Vec<String>)> = vec![(start_idx, header_cells)];
+    let mut next_idx = start_idx + 2;
+    while next_idx < lines.len() {
+        let trimmed = lines[next_idx].trim();
+        if trimmed.is_empty() || !trimmed.starts_with('|') {
+            break;
+        }
+        if let Some(cells) = parse_pipe_row(trimmed) {
+            rows.push((next_idx, cells));
+            next_idx += 1;
+        } else {
+            break;
+        }
+    }
+
+    let num_cols = rows
+        .iter()
+        .map(|(_, r)| r.len())
+        .max()
+        .unwrap_or(1)
+        .max(aligns.len());
+
+    let syn = &styles.syntax;
+    let border_style = syn
+        .style_for_token(SyntaxToken::Punctuation)
+        .add_modifier(Modifier::DIM);
+    let header_style = syn
+        .style_for_token(SyntaxToken::Heading)
+        .add_modifier(Modifier::BOLD);
+
+    // Measure natural width per column using parsed inline spans (without raw markdown syntax)
+    let mut col_widths = vec![3usize; num_cols];
+    for (row_pos, (_, cells)) in rows.iter().enumerate() {
+        let base_st = if row_pos == 0 {
+            header_style
+        } else {
+            styles.text
+        };
+        for (c, cell) in cells.iter().enumerate() {
+            let spans = parse_markdown_spans(cell, base_st, syn);
+            let w = spans_visual_width(&spans);
+            if w > col_widths[c] {
+                col_widths[c] = w;
+            }
+        }
+    }
+
+    // Shrink widest columns iteratively to fit within avail_w
+    let overhead = 3 * num_cols + 1;
+    if avail_w > overhead {
+        let max_content = avail_w - overhead;
+        while col_widths.iter().sum::<usize>() > max_content {
+            let Some((widest_idx, _)) = col_widths.iter().enumerate().max_by_key(|&(_, w)| *w)
+            else {
+                break;
+            };
+            if col_widths[widest_idx] <= 3 {
+                break;
+            }
+            col_widths[widest_idx] -= 1;
+        }
+    }
+
+    let make_border = |left: &str, mid: &str, right: &str| -> Line<'static> {
+        let mut s = String::from(left);
+        for (i, &w) in col_widths.iter().enumerate() {
+            s.push_str(&"─".repeat(w + 2));
+            s.push_str(if i + 1 < num_cols { mid } else { right });
+        }
+        Line::from(vec![Span::styled(s, border_style)])
+    };
+
+    let mut out: Vec<(usize, Line<'static>)> = Vec::new();
+    out.push((start_idx, make_border("┌", "┬", "┐")));
+
+    for (row_pos, (raw_idx, cells)) in rows.iter().enumerate() {
+        let base_st = if row_pos == 0 {
+            header_style
+        } else {
+            styles.text
+        };
+        let wrapped_cols: Vec<Vec<String>> = (0..num_cols)
+            .map(|c| {
+                let txt = cells.get(c).map(|s| s.as_str()).unwrap_or("");
+                let lines = textwrap_simple(txt, col_widths[c].max(1));
+                if lines.is_empty() {
+                    vec![String::new()]
+                } else {
+                    lines
+                }
+            })
+            .collect();
+        let row_h = wrapped_cols.iter().map(|v| v.len()).max().unwrap_or(1);
+
+        for sub_r in 0..row_h {
+            let mut spans = vec![Span::styled("│", border_style)];
+            for c in 0..num_cols {
+                let col_w = col_widths[c];
+                let cell_txt = wrapped_cols[c].get(sub_r).map(|s| s.as_str()).unwrap_or("");
+                let cell_spans = parse_markdown_spans(cell_txt, base_st, syn);
+                let vis_w = spans_visual_width(&cell_spans);
+                let pad = col_w.saturating_sub(vis_w);
+                let align = aligns.get(c).copied().unwrap_or(TableAlign::Left);
+                let (pad_l, pad_r) = match align {
+                    TableAlign::Left => (0, pad),
+                    TableAlign::Right => (pad, 0),
+                    TableAlign::Center => (pad / 2, pad - pad / 2),
+                };
+                spans.push(Span::styled(format!(" {}", " ".repeat(pad_l)), base_st));
+                spans.extend(cell_spans);
+                spans.push(Span::styled(format!("{} ", " ".repeat(pad_r)), base_st));
+                spans.push(Span::styled("│", border_style));
+            }
+            out.push((*raw_idx, Line::from(spans)));
+        }
+
+        // Draw horizontal divider between header row and body rows
+        if row_pos == 0 && rows.len() > 1 {
+            out.push((start_idx + 1, make_border("├", "┼", "┤")));
+        }
+    }
+
+    let last_raw = rows.last().map(|(i, _)| *i).unwrap_or(start_idx);
+    out.push((last_raw, make_border("└", "┴", "┘")));
+
+    Some((next_idx, out))
 }
 
 /// Parses an ordered Markdown list item (`1. `, `2) `, etc.) returning `(indent, prefix, rest)`.
@@ -982,7 +1150,7 @@ fn parse_ordered_list_line(line: &str) -> Option<(usize, &str, &str)> {
 
 /// Parses inline Markdown (`code`, `**bold**`, `*italic*`, `~~strike~~`, `[label](url)`)
 /// using the active theme's `ResolvedSyntaxPalette`.
-fn parse_markdown_spans(
+pub(crate) fn parse_markdown_spans(
     text: &str,
     base_style: Style,
     syn: &ResolvedSyntaxPalette,

@@ -3186,11 +3186,38 @@ fn test_note_viewer_and_editor_use_theme_syntax_palette() {
     let (q_fg, _) = find_cell_fg(3, "│").expect("Blockquote bar rendered");
     assert_eq!(q_fg, custom_quote);
 
-    // Row 5: table header pipe uses syntax.punctuation and text uses syntax.heading
-    let (p_fg, _) = find_cell_fg(5, "|").expect("Table pipe rendered");
+    // Row 5..9: GFM table renders with box borders (syntax.punctuation) and header (syntax.heading)
+    let (top_fg, _) = find_cell_fg(5, "┌").expect("Table top-left box border rendered");
+    assert_eq!(top_fg, custom_punct);
+    let (p_fg, _) = find_cell_fg(6, "│").expect("Table header vertical border rendered");
     assert_eq!(p_fg, custom_punct);
-    let (th_fg, _) = find_cell_fg(5, "C").expect("Table header 'C' rendered");
+    let (th_fg, _) = find_cell_fg(6, "C").expect("Table header 'C' rendered");
     assert_eq!(th_fg, custom_heading);
+    let (mid_fg, _) = find_cell_fg(7, "├").expect("Table header divider rendered");
+    assert_eq!(mid_fg, custom_punct);
+    let (bot_fg, _) = find_cell_fg(9, "└").expect("Table bottom-left box border rendered");
+    assert_eq!(bot_fg, custom_punct);
+
+    // InteractiveMarkdownModal renders GFM tables with box borders and theme syntax colors
+    let imd_doc = bashmenu_core::parse_interactive_markdown_doc(
+        "# Test Table\n\n| Col 1 | Col 2 |\n| :--- | ---: |\n| alpha | 42 |\n\n{button: type=\"ok\"}\n",
+    );
+    let imd_modal = bashmenu_tui::InteractiveMarkdownModal::from_pages("Table Form", imd_doc.pages);
+    let mut ibuf = Buffer::empty(area);
+    let iinner = imd_modal.render(area, &styles, &mut ibuf);
+    let imd_text: String = (iinner.y..iinner.y + iinner.height)
+        .map(|y| {
+            (iinner.x..iinner.x + iinner.width)
+                .map(|x| ibuf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(imd_text.contains('┌') && imd_text.contains('┬') && imd_text.contains('┐'));
+    assert!(imd_text.contains("Col 1") && imd_text.contains("Col 2"));
+    assert!(imd_text.contains('├') && imd_text.contains('┼') && imd_text.contains('┤'));
+    assert!(imd_text.contains("alpha") && imd_text.contains("42"));
+    assert!(imd_text.contains('└') && imd_text.contains('┴') && imd_text.contains('┘'));
 
     // Monochrome styles must keep monochrome syntax palette
     let mono = ResolvedThemeStyles::monochrome();
