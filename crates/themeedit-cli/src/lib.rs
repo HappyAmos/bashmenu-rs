@@ -625,8 +625,16 @@ impl ThemeEditorState {
                 kind: TokenKind::Color("attribute".to_string()),
             },
             TokenItem {
-                label: "Heading (MD)".to_string(),
+                label: "Heading 1 (MD)".to_string(),
                 kind: TokenKind::Color("heading".to_string()),
+            },
+            TokenItem {
+                label: "Heading 2 (MD)".to_string(),
+                kind: TokenKind::Color("heading_2".to_string()),
+            },
+            TokenItem {
+                label: "Heading 3 (MD)".to_string(),
+                kind: TokenKind::Color("heading_3".to_string()),
             },
             TokenItem {
                 label: "Emphasis (MD)".to_string(),
@@ -995,7 +1003,14 @@ impl ThemeEditorState {
     /// Writes `color` to the Base (`1:Menu`) palette instead of the active tab,
     /// and resets any local override on the current tab to `Inherit` (`-1`) so
     /// the new base color is immediately visible in the current preview pane.
+    ///
+    /// For activity-only tokens that do not exist on `1:Menu` (such as syntax
+    /// highlighting tokens on `8:Syntax`), writes directly to the active tab.
     pub fn set_color_token_value_for_base(&mut self, key: &str, color: Color) {
+        if !ThemeActivity::MainMenu.supported_tokens().contains(&key) {
+            self.set_color_token_value(key, color);
+            return;
+        }
         self.set_color_token_value_for_activity(key, color, ThemeActivity::MainMenu);
         if self.active_activity() != ThemeActivity::MainMenu {
             self.reset_color_token_to_inherit(key);
@@ -2082,6 +2097,8 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
         "operator" => styles.syntax.operator.fg.unwrap_or(Color::Cyan),
         "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::LightYellow),
         "heading" => styles.syntax.heading.fg.unwrap_or(Color::Cyan),
+        "heading_2" => styles.syntax.heading_2.fg.unwrap_or(Color::Cyan),
+        "heading_3" => styles.syntax.heading_3.fg.unwrap_or(Color::LightYellow),
         "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::LightYellow),
         "code" => styles.syntax.code.fg.unwrap_or(Color::Green),
         "link" => styles.syntax.link.fg.unwrap_or(Color::LightBlue),
@@ -2735,6 +2752,8 @@ pub fn get_token_preview_spans(
                         | "operator"
                         | "attribute"
                         | "heading"
+                        | "heading_2"
+                        | "heading_3"
                         | "emphasis"
                         | "code"
                         | "link"

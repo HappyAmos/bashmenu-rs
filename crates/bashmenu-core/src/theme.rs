@@ -169,6 +169,8 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "operator",
             "attribute",
             "heading",
+            "heading_2",
+            "heading_3",
             "emphasis",
             "code",
             "link",
