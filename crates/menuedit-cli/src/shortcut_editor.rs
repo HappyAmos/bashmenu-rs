@@ -1644,13 +1644,13 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
         .map(|t| {
             ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::ShortcutEdit)
         })
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::monochrome);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::monochrome);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::monochrome);
 
     let shortcuts_cfg = if shortcuts_path.exists() {
         load_shortcuts(&shortcuts_path).unwrap_or_default()

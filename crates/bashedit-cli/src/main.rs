@@ -85,6 +85,10 @@ struct Cli {
     #[arg(long)]
     local: bool,
 
+    /// Load configuration files strictly from repository defaults directory
+    #[arg(long)]
+    repo: bool,
+
     /// Override active locale (e.g. "en_US", "es_ES", or path to YAML locale file)
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
@@ -278,7 +282,9 @@ fn launch_markdown_preview(guard: &mut TerminalGuard, tab: &EditorBuffer) {
     let md_text = tab.lines.join("\n");
     if let Ok(temp_file) = create_secure_preview_file(&md_text) {
         let _ = guard.suspend_keep_alt(|| {
-            let _ = Command::new(&pager_bin)
+            let mut cmd = Command::new(&pager_bin);
+            bashmenu_core::apply_runtime_mode_args(&mut cmd);
+            let _ = cmd
                 .arg("--markdown")
                 .arg("--no-file")
                 .arg(&temp_file)
@@ -352,6 +358,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("line", |a| a.help(t!("cli.bashedit.line")))
         .mut_arg("theme", |a| a.help(t!("cli.bashedit.theme")))
         .mut_arg("local", |a| a.help(t!("cli.bashedit.local")))
+        .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.bashedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -377,19 +384,12 @@ fn main() -> Result<()> {
     let matches = build_cli_command().get_matches();
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
     let mut guard = TerminalGuard::init()?;
 
-    // Load active theme configuration (single source of truth: ~/.config/bashmenu/)
-    let config_path = if cli.local {
-        PathBuf::from("bashmenu.yml")
-    } else {
-        bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"))
-    };
-    let themes_path = if cli.local {
-        PathBuf::from("bashmenu.themes")
-    } else {
-        bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"))
-    };
+    // Load active theme configuration respecting --local / --repo / standard inheritance
+    let config_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
+    let themes_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"));
     let config = load_config(&config_path).unwrap_or_default();
 
     bashmenu_core::init_locale_from_env(cli.locale.as_deref(), config.settings.locale.as_deref());
@@ -402,13 +402,13 @@ fn main() -> Result<()> {
 
     let styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::BashEdit))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::monochrome);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::monochrome);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::monochrome);
 
     // Initialize document tabs
     let mut tabs: Vec<EditorBuffer> = Vec::new();

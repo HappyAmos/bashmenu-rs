@@ -39,6 +39,10 @@ pub struct PagerArgs {
     pub theme: Option<String>,
     /// Override active locale (e.g. "en_US", "es_ES")
     pub locale: Option<String>,
+    /// Load configuration and theme files from current working directory
+    pub local: bool,
+    /// Load configuration and theme files strictly from repository defaults directory
+    pub repo: bool,
 }
 
 impl Default for PagerArgs {
@@ -62,6 +66,8 @@ impl Default for PagerArgs {
             no_syntax: false,
             theme: None,
             locale: None,
+            local: false,
+            repo: false,
         }
     }
 }
@@ -165,6 +171,10 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
                 return Err("--reload-cmd needs a value".to_string());
             }
             args.reload_cmd = Some(raw_args[i].clone());
+        } else if arg == "--local" {
+            args.local = true;
+        } else if arg == "--repo" {
+            args.repo = true;
         } else if let Some(val) = arg.strip_prefix("--locale=") {
             args.locale = Some(val.to_string());
         } else if arg == "-l" || arg == "--locale" {

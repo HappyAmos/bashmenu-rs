@@ -103,6 +103,8 @@ bashmenu:
   rename_note_prompt: "Enter new note title:"
   delete_note_title: "Delete Note"
   delete_note_confirm: "Are you sure you want to delete note '{title}'?"
+  local_init_title: "Initialize Local Workspace"
+  local_init_message: "No BashMenu configurations were found in:\n{dir}\n\nWould you like to load default configurations for this folder?"
   notes_swap_detected: "Swap file found (PID {pid}); concurrent session detected"
   notes_saved_from_editor: "Notebook saved from editor"
   notes_merged_conflicts: "Merge conflicts marked with <<<<<<< and >>>>>>>"
@@ -392,19 +394,19 @@ help:
     | {{home}} | User home directory path | {home} |
     | {{dev_dir}} | Repository root directory | {dev_dir} |
     | {{dev}} | Alias for {{dev_dir}} | {dev} |
-    | {{defaults_dir}} | Repository defaults directory | {defaults_dir} |
+    | {{defaults_dir}} | Repository defaults directory ({{dev_dir}}/defaults) | {defaults_dir} |
     | {{defaults}} | Alias for {{defaults_dir}} | {defaults} |
-    | {{bashmenu_dir}} | Application root directory | {bashmenu_dir} |
-    | {{config_dir}} | Alias for {{bashmenu_dir}} | {config_dir} |
-    | {{scripts_dir}} | Scripts directory path | {scripts_dir} |
+    | {{config_dir}} | Active configuration directory ({{home}}/.config/bashmenu, {{defaults_dir}} with --repo, or CWD with --local) | {config_dir} |
+    | {{config}} | Alias for {{config_dir}} | {config} |
+    | {{scripts_dir}} | Scripts directory path ({{config_dir}}/scripts) | {scripts_dir} |
     | {{scripts}} | Alias for {{scripts_dir}} | {scripts} |
-    | {{templates_dir}} | Templates directory path | {templates_dir} |
+    | {{templates_dir}} | Templates directory path ({{config_dir}}/templates) | {templates_dir} |
     | {{templates}} | Alias for {{templates_dir}} | {templates} |
-    | {{cache_dir}} | Cache directory path | {cache_dir} |
+    | {{cache_dir}} | Cache directory path ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | Alias for {{cache_dir}} | {cache} |
-    | {{notebooks_dir}} | Notebooks directory path | {notebooks_dir} |
+    | {{notebooks_dir}} | Notebooks directory path ({{config_dir}}/notebooks, or {{config_dir}} with --repo) | {notebooks_dir} |
     | {{notebooks}} | Alias for {{notebooks_dir}} | {notebooks} |
-    | {{shortcuts_file}} | Custom shortcuts file path | {shortcuts_file} |
+    | {{shortcuts_file}} | Custom shortcuts file path ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
     | {{shortcuts}} | Alias for {{shortcuts_file}} | {shortcuts} |
     | {{bashmenu_yml}} | Currently loaded bashmenu.yml | {bashmenu_yml} |
     | {{bashmenu_mnu}} | Currently loaded bashmenu.mnu | {bashmenu_mnu} |
@@ -734,7 +736,8 @@ cli:
         -c, --no-color    Discard ANSI escape sequences instead of rendering them.
         --no-help         Omit the shortcut hints from the command bar.
         --no-file         Do not show filename badge or allow editing current file.
-        --editor=MODE     Editor mode: 'default' ($EDITOR) or 'builtin' (BashEdit).
+        --editor=MODE     Editor mode ('default', 'builtin'), command, or template
+                          using {file}, {line_number}/{line}, {dir}, {filename}.
         --builtin-editor  Use built-in editor (bashedit).
         --system-editor   Use system default editor ($EDITOR / $VISUAL).
         --max-lines=N     Store at most N input lines (default 1000000).

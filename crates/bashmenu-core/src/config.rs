@@ -731,6 +731,45 @@ pub fn resolve_app_path<P: AsRef<Path>>(target: P) -> PathBuf {
         return target.to_path_buf();
     }
 
+    match crate::macro_engine::get_runtime_path_mode() {
+        crate::macro_engine::RuntimePathMode::Repo { dev_dir } => {
+            let defaults_path = dev_dir.join("defaults").join(target);
+            if defaults_path.exists() {
+                return defaults_path;
+            }
+            let assets_path = dev_dir.join("assets").join(target);
+            if assets_path.exists() {
+                return assets_path;
+            }
+            let dev_path = dev_dir.join(target);
+            if dev_path.exists() {
+                return dev_path;
+            }
+            return defaults_path;
+        }
+        crate::macro_engine::RuntimePathMode::Local { config_dir } => {
+            let local_path = config_dir.join(target);
+            if local_path.exists() {
+                return local_path;
+            }
+            let home = std::env::var("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("/"));
+            let user_cfg_dir = get_user_config_dir();
+            let dev_dir = resolve_dev_dir(&home, &user_cfg_dir);
+            let defaults_path = dev_dir.join("defaults").join(target);
+            if defaults_path.exists() {
+                return defaults_path;
+            }
+            let assets_path = dev_dir.join("assets").join(target);
+            if assets_path.exists() {
+                return assets_path;
+            }
+            return local_path;
+        }
+        crate::macro_engine::RuntimePathMode::Standard => {}
+    }
+
     let user_cfg_dir = get_user_config_dir();
     let user_path = user_cfg_dir.join(target);
     if user_path.exists() {
@@ -767,6 +806,245 @@ pub fn resolve_app_path<P: AsRef<Path>>(target: P) -> PathBuf {
 
     // Default to the single source of truth in ~/.config/bashmenu/
     user_path
+}
+
+/// Canonical configuration filenames checked for local workspace initialization.
+const LOCAL_CONFIG_FILES: &[&str] = &[
+    "bashmenu.yml",
+    "bashmenu.mnu",
+    "bashmenu.themes",
+    "shortcuts.yml",
+    "cheat.yml",
+];
+
+/// Returns `true` if `dir` already contains at least one BashMenu configuration file.
+pub fn has_any_local_config(dir: &Path) -> bool {
+    LOCAL_CONFIG_FILES
+        .iter()
+        .any(|name| dir.join(name).is_file())
+}
+
+/// Recursively copies files from `src` into `dst` as real directories/files
+/// (never symlinks), preserving any files that already exist in `dst`.
+fn copy_dir_no_clobber(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst).map_err(|e| BashMenuError::Io {
+        path: dst.to_path_buf(),
+        source: e,
+    })?;
+    let entries = fs::read_dir(src).map_err(|e| BashMenuError::Io {
+        path: src.to_path_buf(),
+        source: e,
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|e| BashMenuError::Io {
+            path: src.to_path_buf(),
+            source: e,
+        })?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_no_clobber(&src_path, &dst_path)?;
+        } else if src_path.is_file() && !dst_path.exists() {
+            fs::copy(&src_path, &dst_path).map_err(|e| BashMenuError::Io {
+                path: dst_path.clone(),
+                source: e,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Seeds a `--local` directory from `{defaults_dir}` with all default configuration
+/// files and real `scripts/`, `templates/`, and `notebooks/` directories (never
+/// symlinks), preserving any files that already exist in `local_dir`.
+pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
+    fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
+        path: local_dir.to_path_buf(),
+        source: e,
+    })?;
+
+    for name in LOCAL_CONFIG_FILES {
+        let src = defaults_dir.join(name);
+        let dst = local_dir.join(name);
+        if !dst.exists() && src.is_file() {
+            fs::copy(&src, &dst).map_err(|e| BashMenuError::Io {
+                path: dst.clone(),
+                source: e,
+            })?;
+        }
+    }
+
+    let scripts_src = defaults_dir.join("scripts");
+    let scripts_dst = local_dir.join("scripts");
+    if scripts_src.is_dir() {
+        copy_dir_no_clobber(&scripts_src, &scripts_dst)?;
+    } else {
+        fs::create_dir_all(&scripts_dst).map_err(|e| BashMenuError::Io {
+            path: scripts_dst,
+            source: e,
+        })?;
+    }
+
+    let templates_src = defaults_dir.join("templates");
+    let templates_dst = local_dir.join("templates");
+    if templates_src.is_dir() {
+        copy_dir_no_clobber(&templates_src, &templates_dst)?;
+    } else {
+        fs::create_dir_all(&templates_dst).map_err(|e| BashMenuError::Io {
+            path: templates_dst,
+            source: e,
+        })?;
+    }
+
+    let notebooks_dst = local_dir.join("notebooks");
+    fs::create_dir_all(&notebooks_dst).map_err(|e| BashMenuError::Io {
+        path: notebooks_dst.clone(),
+        source: e,
+    })?;
+    let notes_src = defaults_dir.join("notes.yml");
+    let notes_dst = notebooks_dst.join("notes.yml");
+    if !notes_dst.exists() && notes_src.is_file() {
+        fs::copy(&notes_src, &notes_dst).map_err(|e| BashMenuError::Io {
+            path: notes_dst,
+            source: e,
+        })?;
+    }
+
+    Ok(())
+}
+
+/// Seeds a `--local` directory with a minimalist configuration set:
+/// - Minimal `bashmenu.yml` (no plugins, no status gutter, empty theme for monochrome fallback)
+/// - Minimal `bashmenu.mnu` containing the complete `Options & Settings` submenu from
+///   `{defaults_dir}/bashmenu.mnu`, `Help`, and `Exit Menu`
+/// - Blank `shortcuts.yml`, blank `bashmenu.themes`, blank `cheat.yml`
+/// - Empty real `scripts/`, `templates/`, and `notebooks/` directories
+pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
+    fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
+        path: local_dir.to_path_buf(),
+        source: e,
+    })?;
+
+    for sub in ["scripts", "templates", "notebooks"] {
+        let sub_dir = local_dir.join(sub);
+        fs::create_dir_all(&sub_dir).map_err(|e| BashMenuError::Io {
+            path: sub_dir,
+            source: e,
+        })?;
+    }
+
+    // 1. Minimalist bashmenu.yml (no plugins, no status gutter, no theme -> monochrome fallback)
+    let cfg_dst = local_dir.join("bashmenu.yml");
+    if !cfg_dst.exists() {
+        let minimal_cfg = BashMenuConfig {
+            version: default_version(),
+            theme: String::new(),
+            settings: Settings {
+                scripts_dir: Some("{config_dir}/scripts".to_string()),
+                templates_dir: Some("{config_dir}/templates".to_string()),
+                cache_dir: Some("{home}/.cache/bashmenu".to_string()),
+                plugins: None,
+                status_gutter: None,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        save_config(&cfg_dst, &minimal_cfg)?;
+    }
+
+    // 2. Minimalist bashmenu.mnu: Options & Settings submenu (from defaults) + Help + Exit
+    let menu_dst = local_dir.join("bashmenu.mnu");
+    if !menu_dst.exists() {
+        let defaults_menu = crate::menu::load_menu(defaults_dir.join("bashmenu.mnu")).ok();
+        let mut items = Vec::new();
+
+        if let Some(ref def_menu) = defaults_menu {
+            if let Some(opts) = def_menu.items.iter().find(|i| {
+                i.r#type == crate::menu::MenuItemType::Submenu
+                    && i.label.contains("Options & Settings")
+            }) {
+                items.push(opts.clone());
+            }
+            if let Some(help) = def_menu.items.iter().find(|i| {
+                i.r#type != crate::menu::MenuItemType::Divider
+                    && i.r#type != crate::menu::MenuItemType::Submenu
+                    && i.label.contains("Help")
+            }) {
+                items.push(help.clone());
+            } else {
+                items.push(crate::menu::MenuItem {
+                    label: "Help".to_string(),
+                    r#type: crate::menu::MenuItemType::Command,
+                    action: Some("{help}".to_string()),
+                    ..Default::default()
+                });
+            }
+            if let Some(exit_item) = def_menu
+                .items
+                .iter()
+                .find(|i| i.r#type == crate::menu::MenuItemType::Exit)
+            {
+                items.push(exit_item.clone());
+            } else {
+                items.push(crate::menu::MenuItem {
+                    label: "Exit Menu".to_string(),
+                    r#type: crate::menu::MenuItemType::Exit,
+                    ..Default::default()
+                });
+            }
+        } else {
+            items.push(crate::menu::MenuItem {
+                label: "Help".to_string(),
+                r#type: crate::menu::MenuItemType::Command,
+                action: Some("{help}".to_string()),
+                ..Default::default()
+            });
+            items.push(crate::menu::MenuItem {
+                label: "Exit Menu".to_string(),
+                r#type: crate::menu::MenuItemType::Exit,
+                ..Default::default()
+            });
+        }
+
+        let minimal_menu = crate::menu::MenuSchema {
+            version: default_version(),
+            title: "BashMenu".to_string(),
+            items,
+            extra: HashMap::new(),
+        };
+        crate::menu::save_menu(&menu_dst, &minimal_menu)?;
+    }
+
+    // 3. Blank shortcuts.yml
+    let shortcuts_dst = local_dir.join("shortcuts.yml");
+    if !shortcuts_dst.exists() {
+        crate::shortcuts::save_shortcuts(
+            &shortcuts_dst,
+            &crate::shortcuts::ShortcutsConfig::default(),
+        )?;
+    }
+
+    // 4. Blank bashmenu.themes (empty map triggers monochrome fallback)
+    let themes_dst = local_dir.join("bashmenu.themes");
+    if !themes_dst.exists() {
+        fs::write(&themes_dst, "# BashMenu Themes\n{}\n").map_err(|e| BashMenuError::Io {
+            path: themes_dst,
+            source: e,
+        })?;
+    }
+
+    // 5. Blank cheat.yml
+    let cheat_dst = local_dir.join("cheat.yml");
+    if !cheat_dst.exists() {
+        fs::write(&cheat_dst, "# BashMenu Cheat Configuration\n").map_err(|e| {
+            BashMenuError::Io {
+                path: cheat_dst,
+                source: e,
+            }
+        })?;
+    }
+
+    Ok(())
 }
 
 /// Loads and parses `bashmenu.yml` from the specified path.
@@ -1101,5 +1379,70 @@ mod tests {
             config.settings.marquee_speed_duration(),
             std::time::Duration::from_millis(150)
         );
+    }
+
+    #[test]
+    fn test_local_seeding_from_defaults_and_minimal() {
+        let defaults_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../defaults");
+        assert!(defaults_dir.is_dir());
+
+        // 1. Full default seeding
+        let full_dir = std::env::temp_dir().join(format!("bm_local_full_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&full_dir);
+        fs::create_dir_all(&full_dir).unwrap();
+        assert!(!has_any_local_config(&full_dir));
+
+        seed_local_dir_from_defaults(&full_dir, &defaults_dir).unwrap();
+        assert!(has_any_local_config(&full_dir));
+        for f in LOCAL_CONFIG_FILES {
+            assert!(full_dir.join(f).is_file(), "expected {f} to be seeded");
+        }
+        assert!(full_dir.join("scripts").is_dir() && !full_dir.join("scripts").is_symlink());
+        assert!(full_dir.join("templates").is_dir() && !full_dir.join("templates").is_symlink());
+        assert!(
+            full_dir.join("notebooks/notes.yml").is_file()
+                && !full_dir.join("notebooks").is_symlink()
+        );
+        let _ = fs::remove_dir_all(&full_dir);
+
+        // 2. Minimal seeding (<No> choice)
+        let min_dir = std::env::temp_dir().join(format!("bm_local_minimal_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&min_dir);
+        fs::create_dir_all(&min_dir).unwrap();
+        assert!(!has_any_local_config(&min_dir));
+
+        seed_local_dir_minimal(&min_dir, &defaults_dir).unwrap();
+        assert!(has_any_local_config(&min_dir));
+        for sub in ["scripts", "templates", "notebooks"] {
+            assert!(min_dir.join(sub).is_dir() && !min_dir.join(sub).is_symlink());
+        }
+
+        let cfg = load_config(min_dir.join("bashmenu.yml")).unwrap();
+        assert!(cfg.theme.is_empty());
+        assert!(cfg.settings.plugins.is_none());
+        assert!(cfg.settings.status_gutter.is_none());
+        assert_eq!(
+            cfg.settings.scripts_dir.as_deref(),
+            Some("{config_dir}/scripts")
+        );
+
+        let mnu = crate::menu::load_menu(min_dir.join("bashmenu.mnu")).unwrap();
+        assert_eq!(mnu.items.len(), 3);
+        assert!(mnu.items[0].label.contains("Options & Settings"));
+        assert_eq!(mnu.items[0].r#type, crate::menu::MenuItemType::Submenu);
+        assert!(mnu.items[0]
+            .submenu
+            .as_ref()
+            .is_some_and(|s| !s.items.is_empty()));
+        assert!(mnu.items[1].label.contains("Help"));
+        assert_eq!(mnu.items[2].r#type, crate::menu::MenuItemType::Exit);
+
+        let sc = crate::shortcuts::load_shortcuts(min_dir.join("shortcuts.yml")).unwrap();
+        assert!(sc.shortcuts.is_empty());
+        let themes = crate::theme::load_themes(min_dir.join("bashmenu.themes")).unwrap();
+        assert!(themes.is_empty());
+        assert!(min_dir.join("cheat.yml").is_file());
+
+        let _ = fs::remove_dir_all(&min_dir);
     }
 }

@@ -158,7 +158,7 @@ Dynamic aliases shell template sourced inside user profiles.
 .SH KEYBOARD SHORTCUTS
 .SS Main Menu Interface (bashmenu)
 .TP
-.B UP, DOWN, k, j
+.B UP, DOWN
 Navigate highlighted selection row.
 .TP
 .B HOME, END
@@ -442,7 +442,7 @@ Omit filename badge and disable editor launching.
 Hide the bottom help bar for maximum content lines.
 .TP
 .B --editor=MODE
-Configure editor mode (default / system or builtin / bm).
+Configure editor mode (default / system, builtin / bm), an editor command (vim, nano), or a custom command template using {file}, {line_number} (alias {line}), {dir}, and {filename} (e.g., "bashedit -l {line_number} {file}" or "hx {file}:{line_number}"). Also configurable via settings.pager_editor in bashmenu.yml.
 .TP
 .B --builtin-editor, --bm-editor
 Shorthand for --editor=builtin (launches bashedit).
@@ -605,6 +605,17 @@ Text editor layout configurations.
 .TP
 .B on_yes, on_no, message
 Confirmation options and alert prompts.
+.SS Custom Keyboard Shortcuts (shortcuts.yml)
+Stored in {config_dir}/shortcuts.yml (default: {defaults_dir}/shortcuts.yml) and validated via ymlcheck -s shortcuts.yml.
+.TP
+.B leader_key, leader_timeout_ms, show_leader_hint
+Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true).
+.TP
+.B shortcuts[]
+Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, theme_selector), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
+.TP
+.B Built-in action macros (type: builtin)
+{help}, {theme_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}.
 .SH SECTION TYPES
 .TP
 .B submenu
@@ -776,7 +787,7 @@ Folder name without parent path.
 Parent directory path of the chosen directory.
 .SS Picker Auto-Starting Folders
 Default starting folders can be configured inline using \fB:path:<dir>\fR (e.g.
-"{file_picker:path:{bashmenu_dir}/assets/wallpapers}"), or by preceding
+"{file_picker:path:{config_dir}/assets/wallpapers}"), or by preceding
 the placeholder with a folder path (e.g. "{templates_dir}/{file_picker}" or
 "~/projects/{dir_picker}"). Both methods set the visual chooser's start
 folder and avoid double-prefixing.
@@ -798,26 +809,26 @@ Environment variable lookup (e.g., {env:USER}, {env:HOME}).
 .B {home}
 User's absolute home directory path.
 .TP
-.B {bashmenu_dir}
-User configuration root directory (~/.config/bashmenu).
-.TP
 .B {dev_dir}, {dev}
-Local git repository and development workspace root directory.
+Local git repository root directory (always points to the repo root).
 .TP
 .B {defaults_dir}, {defaults}
-Repository defaults configuration directory ({dev_dir}/defaults).
+Repository defaults directory ({dev_dir}/defaults, always).
+.TP
+.B {config_dir}, {config}
+Active configuration directory ({home}/.config/bashmenu, {defaults_dir} under --repo, or current working directory under --local).
 .TP
 .B {templates_dir}, {templates}, {scripts_dir}, {scripts}
-Templates and scripts folders paths.
+Templates ({config_dir}/templates) and scripts ({config_dir}/scripts) directories.
 .TP
 .B {cache_dir}, {cache}
-Cache folder paths (defaults to ~/.cache/bashmenu). Sets $CACHE_DIR.
+Cache directory ({home}/.cache/bashmenu, always). Sets $CACHE_DIR.
 .TP
 .B {notebooks_dir}, {notebooks}
-Custom notes and notebooks directory path ({bashmenu_dir}/notebooks).
+Notebooks directory ({config_dir}/notebooks, or {config_dir} under --repo).
 .TP
 .B {shortcuts_file}, {shortcuts}
-Full path to the active shortcuts.yml keyboard shortcuts file.
+Full path to the active shortcuts.yml keyboard shortcuts file ({config_dir}/shortcuts.yml).
 .TP
 .B {bashrc}, {zshrc}, {profile}, {bash_profile}, {zprofile}, {shell_profile}
 User shell profile configuration paths with intelligent existence fallback.
@@ -891,7 +902,7 @@ Configurable non-blocking toast notification directive. Displays a floating toas
 Environment inspection directive. Displays an environment overview table modal showing active file locations for bashmenu.yml, bashmenu.mnu, bashmenu.themes, shortcuts.yml, cheat.yml, and application version. Can also be interpolated inline as a Markdown table.
 .TP
 .B {info:<path>}
-User-defined Markdown popup directive (e.g., {info:{bashmenu_dir}/info.md} or {info:~/.config/bashmenu/info.md}). Parses optional YAML frontmatter keys (`--- ... ---` block with title, width as a 1..100 percentage of window width, and height as a 1..100 percentage of window height), expands placeholders in the title and Markdown body, and renders the content in a popup modal. When content exceeds the visible window height, a vertical scrollbar is shown and text can be scrolled using keyboard keys (Up/Down/PgUp/PgDn/Home/End) or the mouse (scroll wheel and scrollbar clicks/drags).
+User-defined Markdown popup directive (e.g., {info:{config_dir}/info.md} or {info:~/.config/bashmenu/info.md}). Parses optional YAML frontmatter keys (`--- ... ---` block with title, width as a 1..100 percentage of window width, and height as a 1..100 percentage of window height), expands placeholders in the title and Markdown body, and renders the content in a popup modal. When content exceeds the visible window height, a vertical scrollbar is shown and text can be scrolled using keyboard keys (Up/Down/PgUp/PgDn/Home/End) or the mouse (scroll wheel and scrollbar clicks/drags).
 .TP
 .B {concat: <s1>: <s2>[: ...]}
 Universal string concatenation directive available everywhere macros are expanded. Joins two or more colon-separated quoted or unquoted strings/macros and supports arbitrary nesting (e.g., {concat: "wel": "come"} produces "welcome", or {concat: {concat: "on a ": {id:os}}: " machine!"}).
@@ -1028,7 +1039,7 @@ Supported settings:
 Boolean master switch enabling or disabling wallpaper compositing.
 .TP
 .B image
-Path to wallpaper image (PNG or JPG format). Supports system placeholders like {bashmenu_dir}.
+Path to wallpaper image (PNG or JPG format). Supports system placeholders like {config_dir}.
 .TP
 .B opacity
 Float factor between 0.0 (transparent) and 1.0 (opaque), default 0.35. Lower values blend more theme background tint.

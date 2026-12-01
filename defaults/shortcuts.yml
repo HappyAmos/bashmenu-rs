@@ -12,6 +12,18 @@
 #
 # Set `show_in_gutter: false` to keep a shortcut active without showing it in
 # the main menu help gutter. Entries render in the exact order listed below.
+#
+# Example shortcut entry:
+#   - key: "<leader> u"
+#     description: System Uptime
+#     type: command
+#     action: "uptime"
+#     execution_mode: streaming   # console | streaming | interactive
+#     window_percent: 60          # 20..100 (streaming/interactive modal size)
+#     quiet: false                # suppress header/pause in console mode
+#     alt_buffer: true            # run in alternate screen buffer
+#     enabled: true               # set false to disable without deleting
+#     show_in_gutter: true        # set false to hide from main menu help gutter
 # ==============================================================================
 leader_key: ctrl+space
 leader_timeout_ms: 1500
@@ -92,7 +104,7 @@ shortcuts:
 - key: <leader> e
   description: Browse & Edit File
   type: editor
-  file: '{file_picker:path={bashmenu_dir}}'
+  file: '{file_picker:path={config_dir}}'
   tabstop: 4
 - key: <leader> i
   description: System Status Toast

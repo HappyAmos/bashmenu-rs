@@ -22,28 +22,14 @@ Installation is fairly simple if you already have Rust installed. Just clone thi
 
 I welcome contributors to help find bugs, do multi-platform testing, write translations, provide feedback, etc.
 
-## Features
-
-- **Pure Terminal TUI**
-- **Configurable Visual Screen Transitions**
-- **Direct Linux Framebuffer Support (`/dev/fb0`)**
-- **Automated Color Resolution Fallback**
-- **Markdown Notebooks**
-- **TrueColor Wallpaper Compositor**
-- **Macro Engine**
-- **Interactive Directives**
-- **Adaptive Nerdfont & Glyph Resolver**
-- **Background Plugin Engine**
-- **Global Leader Chords & Which-Key Overlay**
-
 - **Interactive Companion Tool Suite**:
-  - `bashmenu` (`bm`): Main interactive menu system with nested submenu stacks, screensavers, and clean raw-mode process suspension.
-  - `menuedit`: Visual menu hierarchy tree editor with add/edit/delete/move actions and type mutation.
+  - `bashmenu` (`bm`): Main interactive menu system with nested submenus. Also acts as the engine for interactive markdown.
+  - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and type mutation.
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
   - `themeedit`: Visual theme & palette editor with 2D 256-color picker, CP437 ASCII picker, and split-screen live preview.
-  - `bashedit`: Full-screen terminal text editor with colocated `.<filename>.swp` swap files, crash recovery prompts, and universal clipboard.
-  - `bmpager`: Standalone terminal pager with markdown parsing, fenced code block framing, clickable hyperlinks, soft word wrap and shortcuts to edit.
-  - `cheat`: CLI Markdown cheatsheet search engine and interactive viewer.
+  - `bashedit`: Terminal text editor with universal clipboard, limited syntax highlighting and auto-indent.
+  - `bmpager`: Terminal pager with markdown parsing, code block framing, hyperlinks, limited image (half-block) support, soft word wrap and shortcuts to edit.
+  - `cheat`: CLI Markdown cheatsheet search engine and viewer.
   - `ymlcheck`: Standalone YAML schema validator and configuration linter.
 
 ---
@@ -62,6 +48,8 @@ cd bashmenu-rs
 ```
 
 The installer builds all workspace binaries in release mode and installs them to `$HOME/.local/bin` (or `/usr/local/bin` if running as root).
+
+As of now, the only installation method is via cloning the repo.
 
 ---
 

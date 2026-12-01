@@ -435,15 +435,15 @@ fn test_bbcode_placeholder_and_right_aligned_brackets() {
     impl Drop for EnvRestore {
         fn drop(&mut self) {
             match &self.0 {
-                Some(v) => std::env::set_var("BASHMENU_DIR", v),
-                None => std::env::remove_var("BASHMENU_DIR"),
+                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
             }
         }
     }
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = EnvRestore(std::env::var("BASHMENU_DIR").ok());
-    std::env::set_var("BASHMENU_DIR", "/opt/bashmenu");
+    let _restore = EnvRestore(std::env::var("XDG_CONFIG_HOME").ok());
+    std::env::set_var("XDG_CONFIG_HOME", "/opt");
 
     let area = Rect::new(0, 0, 80, 24);
     let mut buf = Buffer::empty(area);
@@ -480,6 +480,62 @@ fn test_bbcode_placeholder_and_right_aligned_brackets() {
         }
     }
     assert!(found_notes_line, "Notes line must be rendered");
+
+    // Verify --repo mode expands {notebooks_dir}/notes.yml to {defaults_dir}/notes.yml in MenuView
+    let prev_mode = bashmenu_core::get_runtime_path_mode();
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+        dev_dir: std::path::PathBuf::from("/repo/bm"),
+    });
+    let mut repo_buf = Buffer::empty(area);
+    view.render(area, &mut repo_buf);
+    let mut found_repo_notes = false;
+    for y in 2..20 {
+        let mut line_str = String::new();
+        for x in 0..80 {
+            line_str.push(repo_buf[(x, y)].symbol().chars().next().unwrap_or(' '));
+        }
+        if line_str.contains("Notes") {
+            assert!(
+                line_str.contains("/repo/bm/defaults/notes.yml]"),
+                "Repo mode must expand {{notebooks_dir}} to {{defaults_dir}}: {}",
+                line_str
+            );
+            found_repo_notes = true;
+            break;
+        }
+    }
+    assert!(
+        found_repo_notes,
+        "Notes row must be rendered in --repo mode"
+    );
+
+    // Verify --local mode expands {notebooks_dir}/notes.yml to <local_dir>/notebooks/notes.yml
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Local {
+        config_dir: std::path::PathBuf::from("/tmp/custom"),
+    });
+    let mut local_buf = Buffer::empty(area);
+    view.render(area, &mut local_buf);
+    let mut found_local_notes = false;
+    for y in 2..20 {
+        let mut line_str = String::new();
+        for x in 0..80 {
+            line_str.push(local_buf[(x, y)].symbol().chars().next().unwrap_or(' '));
+        }
+        if line_str.contains("Notes") {
+            assert!(
+                line_str.contains("/tmp/custom/notebooks/notes.yml]"),
+                "Local mode must expand {{notebooks_dir}} to <cwd>/notebooks: {}",
+                line_str
+            );
+            found_local_notes = true;
+            break;
+        }
+    }
+    assert!(
+        found_local_notes,
+        "Notes row must be rendered in --local mode"
+    );
+    bashmenu_core::set_runtime_path_mode(prev_mode);
 
     // Verify Configure Ping Target [{settings.ping_target}] was expanded to [1.1.1.1]
     let mut found_ping_line = false;
@@ -1109,7 +1165,7 @@ fn test_menu_selected_path_and_title_chain() {
     assert_eq!(view.selected_item().unwrap().label, "First Command");
 
     // Navigate to Submenu Test (index 3) and enter it
-    view.handle_key(KeyCode::Char('j'));
+    view.handle_key(KeyCode::Down);
     assert_eq!(view.selected_index(), 3);
     assert_eq!(view.selected_path(), vec![3]);
     assert_eq!(view.active_title_chain(), vec!["Submenu Test"]);
@@ -1686,4 +1742,61 @@ fn test_menu_view_help_gutter_localization() {
 
     // Restore to en_US
     let _ = bashmenu_core::set_locale("en_US");
+}
+
+#[test]
+fn test_j_and_k_do_not_hijack_menu_navigation_or_item_shortcuts() {
+    // 20 items: 1..9 -> '1'..'9', 10..18 -> 'a'..'i', 19 -> 'j', 20 -> 'k'
+    let items: Vec<MenuItem> = (1..=20)
+        .map(|n| MenuItem {
+            label: format!("Item {n}"),
+            r#type: MenuItemType::Command,
+            command: Some(format!("echo {n}")),
+            ..Default::default()
+        })
+        .collect();
+    let schema = MenuSchema {
+        version: "0.0.1".to_string(),
+        title: "Shortcut Test".to_string(),
+        items,
+        extra: Default::default(),
+    };
+
+    let mut view = MenuView::new(
+        schema.clone(),
+        ResolvedThemeStyles::default(),
+        true,
+        "Status".to_string(),
+    );
+    assert_eq!(view.selected_index(), 0);
+
+    // Pressing 'j' must activate item #19 (shortcut 'j'), not move selection down
+    let act_j = view.handle_key(KeyCode::Char('j'));
+    assert!(
+        matches!(act_j, MenuAction::Execute(ref item) if item.label == "Item 19"),
+        "expected 'j' to trigger Item 19 shortcut, got {:?}",
+        act_j
+    );
+
+    // Pressing 'k' must activate item #20 (shortcut 'k'), not move selection up
+    let act_k = view.handle_key(KeyCode::Char('k'));
+    assert!(
+        matches!(act_k, MenuAction::Execute(ref item) if item.label == "Item 20"),
+        "expected 'k' to trigger Item 20 shortcut, got {:?}",
+        act_k
+    );
+
+    // Even when shortcut badges are disabled, 'j'/'k' must not move the cursor
+    let mut no_sc_view = MenuView::new(
+        schema,
+        ResolvedThemeStyles::default(),
+        true,
+        "Status".to_string(),
+    );
+    no_sc_view.set_show_shortcuts(false);
+    assert_eq!(no_sc_view.selected_index(), 0);
+    assert_eq!(no_sc_view.handle_key(KeyCode::Char('j')), MenuAction::None);
+    assert_eq!(no_sc_view.selected_index(), 0);
+    assert_eq!(no_sc_view.handle_key(KeyCode::Char('k')), MenuAction::None);
+    assert_eq!(no_sc_view.selected_index(), 0);
 }

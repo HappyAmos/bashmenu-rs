@@ -4,7 +4,11 @@ use bashmenu_core::{detect_syntax, highlight_text_lines, SyntaxToken};
 use bashmenu_tui::ResolvedSyntaxPalette;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
@@ -15,6 +19,59 @@ const REMOTE_IMAGE_TIMEOUT_SECS: u64 = 5;
 /// Maximum decoded frames retained for a single animated GIF (longer GIFs are
 /// evenly stride-sampled across their full duration rather than truncated).
 const MAX_GIF_FRAMES: usize = 1000;
+
+/// Controls how multi-frame animated GIFs are decoded during Markdown rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GifDecodeMode {
+    /// Decode only frame 0 as a static image (ideal for non-TTY passthrough).
+    StaticFirstFrame,
+    /// Decode frame 0 immediately and decode remaining frames on a background
+    /// thread so interactive startup is instantaneous.
+    BackgroundStream,
+    /// Decode all frames synchronously (used by deterministic tests and
+    /// backwards-compatible callers).
+    SyncAll,
+}
+
+/// A single pre-rendered half-block ANSI GIF frame paired with its display delay.
+pub type GifFrame = (Vec<String>, Duration);
+
+/// Thread-safe slot holding remaining GIF frames once decoded in the background.
+type GifFrameSlot = Arc<Mutex<Option<Vec<GifFrame>>>>;
+
+/// Shared handle receiving remaining animated GIF frames decoded on a background
+/// worker thread.
+#[derive(Debug, Clone)]
+pub struct PendingGifFrames {
+    /// Completed frames (`1..N`) once background decoding finishes.
+    slot: GifFrameSlot,
+    /// Set to `true` when the background worker has finished (with or without
+    /// extra frames).
+    done: Arc<AtomicBool>,
+    /// Set to `true` to cooperatively cancel background decoding (e.g. on exit
+    /// or resize).
+    cancel: Arc<AtomicBool>,
+}
+
+impl PendingGifFrames {
+    /// Signals the background GIF decoder thread to stop early.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns `true` if the background GIF decoder thread has finished.
+    pub fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+
+    /// Takes the decoded frames if the background worker has finished.
+    pub fn take_ready(&self) -> Option<Vec<(Vec<String>, Duration)>> {
+        if !self.is_done() {
+            return None;
+        }
+        self.slot.lock().ok().and_then(|mut guard| guard.take())
+    }
+}
 
 /// Pre-rendered multi-frame GIF animation anchored at a line index in the document.
 #[derive(Debug, Clone)]
@@ -27,6 +84,37 @@ pub struct AnimatedImage {
     pub current_frame: usize,
     /// Next scheduled frame advance time.
     pub next_tick: Instant,
+    /// Optional background decoder delivering frames `1..N` asynchronously.
+    pub pending: Option<PendingGifFrames>,
+}
+
+impl AnimatedImage {
+    /// Polls any attached background GIF decoder and appends newly decoded
+    /// frames. Returns `true` if new frames were integrated.
+    pub fn poll_pending(&mut self) -> bool {
+        let Some(ref pending) = self.pending else {
+            return false;
+        };
+        if !pending.is_done() {
+            return false;
+        }
+        let extra = pending.take_ready();
+        self.pending = None;
+        if let Some(frames) = extra {
+            if !frames.is_empty() {
+                self.frames.extend(frames);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Signals any in-flight background GIF decoder thread to stop.
+    pub fn cancel_pending(&self) {
+        if let Some(ref pending) = self.pending {
+            pending.cancel();
+        }
+    }
 }
 
 /// Rendered Markdown output paired with any embedded animated GIFs.
@@ -98,12 +186,51 @@ pub fn render_markdown_themed(
     palette: &ResolvedSyntaxPalette,
     highlight_code_blocks: bool,
 ) -> RenderedMarkdown {
+    render_markdown_themed_with_gif_mode(
+        source,
+        terminal_width,
+        base_dir,
+        allow_images,
+        allow_remote_images,
+        palette,
+        highlight_code_blocks,
+        GifDecodeMode::SyncAll,
+    )
+}
+
+/// Render Markdown string into ANSI text using the active `ResolvedSyntaxPalette`,
+/// optional `syntect` fenced code-block syntax highlighting, and explicit
+/// animated GIF decoding strategy.
+#[allow(clippy::too_many_arguments)]
+pub fn render_markdown_themed_with_gif_mode(
+    source: &str,
+    terminal_width: usize,
+    base_dir: Option<&Path>,
+    allow_images: bool,
+    allow_remote_images: bool,
+    palette: &ResolvedSyntaxPalette,
+    highlight_code_blocks: bool,
+    gif_mode: GifDecodeMode,
+) -> RenderedMarkdown {
     let width = terminal_width.clamp(40, 160);
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_HEADING_ATTRIBUTES);
+
+    let predecoded_images = if allow_images {
+        predecode_markdown_images(
+            source,
+            options,
+            width,
+            base_dir,
+            allow_remote_images,
+            gif_mode,
+        )
+    } else {
+        HashMap::new()
+    };
 
     let parser = Parser::new_ext(source, options);
     let mut renderer = MarkdownRenderer::new(
@@ -113,9 +240,27 @@ pub fn render_markdown_themed(
         allow_remote_images,
         palette.clone(),
         highlight_code_blocks,
+        predecoded_images,
     );
     renderer.run(parser);
     renderer.finish_full()
+}
+
+/// Pre-decoded result for a Markdown image destination computed ahead of time
+/// (in parallel when a document references multiple images).
+#[derive(Clone)]
+enum PredecodedImage {
+    /// Crisp 3-row Option B SVG badge (`([top, mid, bot], visual_width)`).
+    SvgBadge([String; 3], usize),
+    /// Static half-block ANSI image lines.
+    HalfBlocks(Vec<String>),
+    /// Animated GIF with immediate initial frames and optional background stream.
+    AnimatedGif {
+        frames: Vec<(Vec<String>, Duration)>,
+        pending: Option<PendingGifFrames>,
+    },
+    /// Image could not be fetched or decoded; emit text fallback.
+    Fallback,
 }
 
 /// Stateful Markdown stream renderer converting Pulldown-Cmark events to ANSI-styled terminal text.
@@ -126,6 +271,8 @@ struct MarkdownRenderer {
     output: String,
     /// Current pending visual line buffer
     current_line: String,
+    /// Cached visual display width of `current_line` in terminal cells
+    current_line_vis: usize,
     /// Active heading level being processed
     heading_level: Option<HeadingLevel>,
     /// Accumulated heading text
@@ -149,11 +296,14 @@ struct MarkdownRenderer {
     /// Accumulated alt text for the active markdown image tag
     image_alt: String,
     /// Optional base directory for resolving relative image paths
+    #[allow(dead_code)]
     base_dir: Option<PathBuf>,
     /// Whether ANSI half-block image rendering is enabled (false under `--no-color`)
     allow_images: bool,
     /// Whether remote `http(s)://` image fetching into `{cache_dir}/images` is enabled
     allow_remote_images: bool,
+    /// Pre-decoded images keyed by trimmed Markdown destination string
+    predecoded_images: HashMap<String, PredecodedImage>,
     /// Pending 3-row crisp SVG badges (`([top, mid, bot], visual_width)`) to render side-by-side
     pending_badges: Vec<([String; 3], usize)>,
     /// Multi-frame animated GIFs collected during rendering
@@ -196,11 +346,13 @@ impl MarkdownRenderer {
         allow_remote_images: bool,
         palette: ResolvedSyntaxPalette,
         highlight_code_blocks: bool,
+        predecoded_images: HashMap<String, PredecodedImage>,
     ) -> Self {
         Self {
             width,
             output: String::new(),
             current_line: String::new(),
+            current_line_vis: 0,
             heading_level: None,
             heading_text: String::new(),
             in_code_block: false,
@@ -215,6 +367,7 @@ impl MarkdownRenderer {
             base_dir,
             allow_images,
             allow_remote_images,
+            predecoded_images,
             pending_badges: Vec::new(),
             animations: Vec::new(),
             in_table: false,
@@ -251,8 +404,7 @@ impl MarkdownRenderer {
         for (rows, bw) in badges {
             let sep_w = if cur_w > 0 { 1 } else { 0 };
             if cur_w > 0 && cur_w + sep_w + bw > self.width {
-                self.output
-                    .push_str(&format!("{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n"));
+                let _ = write!(self.output, "{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n");
                 row0.clear();
                 row1.clear();
                 row2.clear();
@@ -270,8 +422,7 @@ impl MarkdownRenderer {
             cur_w += bw;
         }
         if cur_w > 0 {
-            self.output
-                .push_str(&format!("{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n"));
+            let _ = write!(self.output, "{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n");
         }
     }
 
@@ -282,6 +433,7 @@ impl MarkdownRenderer {
             self.output.push_str(&self.current_line);
             self.output.push('\n');
             self.current_line.clear();
+            self.current_line_vis = 0;
         } else {
             self.flush_badges();
         }
@@ -298,37 +450,46 @@ impl MarkdownRenderer {
     /// Emits a word to the active line, soft-wrapping to a continuation line if line width is exceeded.
     fn emit_word(&mut self, word: &str) {
         self.flush_badges();
-        let prefix = if self.in_blockquote {
-            "\x1b[38;5;244m│ \x1b[0m"
-        } else if let Some(state) = self.list_stack.last() {
-            match state {
-                ListState::Unordered => "  • ",
-                ListState::Ordered(n) => &format!(" {}. ", n),
-            }
-        } else {
-            ""
-        };
-
-        let current_vis = crate::ansi::visual_width(&self.current_line);
         let word_vis = crate::ansi::visual_width(word);
 
         if self.current_line.is_empty() {
-            self.current_line.push_str(prefix);
+            let prefix_vis = if self.in_blockquote {
+                self.current_line.push_str("\x1b[38;5;244m│ \x1b[0m");
+                2
+            } else if let Some(state) = self.list_stack.last() {
+                match *state {
+                    ListState::Unordered => {
+                        self.current_line.push_str("  • ");
+                        4
+                    }
+                    ListState::Ordered(n) => {
+                        let start_len = self.current_line.len();
+                        let _ = write!(self.current_line, " {}. ", n);
+                        self.current_line.len() - start_len
+                    }
+                }
+            } else {
+                0
+            };
             self.current_line.push_str(word);
-        } else if current_vis + 1 + word_vis <= self.width {
+            self.current_line_vis = prefix_vis + word_vis;
+        } else if self.current_line_vis + 1 + word_vis <= self.width {
             self.current_line.push(' ');
             self.current_line.push_str(word);
+            self.current_line_vis += 1 + word_vis;
         } else {
             self.flush_line();
-            let indent = if self.in_blockquote {
-                "\x1b[38;5;244m│ \x1b[0m"
+            let indent_vis = if self.in_blockquote {
+                self.current_line.push_str("\x1b[38;5;244m│ \x1b[0m");
+                2
             } else if !self.list_stack.is_empty() {
-                "    "
+                self.current_line.push_str("    ");
+                4
             } else {
-                ""
+                0
             };
-            self.current_line.push_str(indent);
             self.current_line.push_str(word);
+            self.current_line_vis = indent_vis + word_vis;
         }
     }
 
@@ -934,11 +1095,12 @@ impl MarkdownRenderer {
 
         let emit_fallback = |out: &mut String| {
             if is_http {
-                out.push_str(&format!(
-                    "\x1b]8;;{dest_trimmed}\x1b\\\x1b[2;36m[Image: {fallback_label}]\x1b[0m\x1b]8;;\x1b\\\n"
-                ));
+                let _ = writeln!(
+                    out,
+                    "\x1b]8;;{dest_trimmed}\x1b\\\x1b[2;36m[Image: {fallback_label}]\x1b[0m\x1b]8;;\x1b\\"
+                );
             } else {
-                out.push_str(&format!("\x1b[2;33m[Image: {fallback_label}]\x1b[0m\n"));
+                let _ = writeln!(out, "\x1b[2;33m[Image: {fallback_label}]\x1b[0m");
             }
         };
 
@@ -953,78 +1115,51 @@ impl MarkdownRenderer {
             return;
         }
 
-        let resolved = if is_http {
-            let cache_dir = resolve_image_cache_dir();
-            match fetch_remote_image_cached(dest_trimmed, &cache_dir) {
-                Some(path) => path,
-                None => {
+        let predecoded = self.predecoded_images.get(dest_trimmed).cloned();
+        match predecoded {
+            Some(PredecodedImage::SvgBadge(mut badge_rows, badge_w)) => {
+                if let Some(ref url) = self.link_url {
+                    for row in &mut badge_rows {
+                        *row = format!("\x1b]8;;{url}\x1b\\{row}\x1b]8;;\x1b\\");
+                    }
+                }
+                if !self.current_line.is_empty() {
                     self.flush_line();
-                    self.ensure_blank_line();
-                    emit_fallback(&mut self.output);
-                    return;
                 }
+                self.pending_badges.push((badge_rows, badge_w));
             }
-        } else {
-            resolve_markdown_image_path(dest_trimmed, self.base_dir.as_deref())
-        };
-        let Ok(raw_bytes) = std::fs::read(&resolved) else {
-            self.flush_line();
-            self.ensure_blank_line();
-            emit_fallback(&mut self.output);
-            return;
-        };
-
-        // Try crisp 3-row Option B badge rendering first for badge-like SVGs with text
-        if let Some((mut badge_rows, badge_w)) = try_render_svg_badge(&raw_bytes) {
-            if let Some(ref url) = self.link_url {
-                for row in &mut badge_rows {
-                    *row = format!("\x1b]8;;{url}\x1b\\{row}\x1b]8;;\x1b\\");
-                }
-            }
-            if !self.current_line.is_empty() {
+            Some(PredecodedImage::AnimatedGif { frames, pending }) => {
                 self.flush_line();
+                self.ensure_blank_line();
+                let start_line = self.output.bytes().filter(|&b| b == b'\n').count();
+                if let Some((first_lines, first_delay)) = frames.first() {
+                    for line in first_lines {
+                        self.output.push_str(line);
+                        self.output.push('\n');
+                    }
+                    let next_tick = Instant::now() + *first_delay;
+                    self.animations.push(AnimatedImage {
+                        start_line,
+                        frames,
+                        current_frame: 0,
+                        next_tick,
+                        pending,
+                    });
+                }
             }
-            self.pending_badges.push((badge_rows, badge_w));
-            return;
-        }
-
-        let max_cols = self.width.saturating_sub(2).clamp(8, 120);
-        let max_rows = 28usize;
-
-        // Check for multi-frame animated GIFs
-        if let Some(frames) = try_decode_animated_gif(&raw_bytes, max_cols, max_rows) {
-            self.flush_line();
-            self.ensure_blank_line();
-            let start_line = self.output.bytes().filter(|&b| b == b'\n').count();
-            if let Some((first_lines, first_delay)) = frames.first() {
-                for line in first_lines {
-                    self.output.push_str(line);
+            Some(PredecodedImage::HalfBlocks(rows)) => {
+                self.flush_line();
+                self.ensure_blank_line();
+                for row in rows {
+                    self.output.push_str(&row);
                     self.output.push('\n');
                 }
-                let next_tick = Instant::now() + *first_delay;
-                self.animations.push(AnimatedImage {
-                    start_line,
-                    frames,
-                    current_frame: 0,
-                    next_tick,
-                });
             }
-            return;
-        }
-
-        let Some(rgba) = decode_image_or_svg(&raw_bytes, max_cols, max_rows) else {
-            self.flush_line();
-            self.ensure_blank_line();
-            emit_fallback(&mut self.output);
-            return;
-        };
-
-        self.flush_line();
-        self.ensure_blank_line();
-
-        for row in render_rgba_to_halfblocks(&rgba) {
-            self.output.push_str(&row);
-            self.output.push('\n');
+            Some(PredecodedImage::Fallback) | None => {
+                self.flush_line();
+                self.ensure_blank_line();
+                emit_fallback(&mut self.output);
+            }
         }
     }
 
@@ -1036,6 +1171,217 @@ impl MarkdownRenderer {
             text: self.output,
             animations: self.animations,
         }
+    }
+}
+
+/// Fast magic-byte pre-check returning `true` only when `bytes` plausibly
+/// contains an SVG or gzipped SVGZ document. Prevents raster formats (PNG,
+/// JPEG, GIF, WebP) from triggering expensive `svg_fontdb()` system font scans.
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    if bytes.len() < 4 {
+        return false;
+    }
+    // Reject known raster magic headers immediately.
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(&[0xff, 0xd8, 0xff])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+    {
+        return false;
+    }
+    // Gzipped SVGZ
+    if bytes[0] == 0x1f && bytes[1] == 0x8b {
+        return true;
+    }
+    // Skip optional UTF-8 BOM and leading ASCII whitespace, then require `<`
+    let mut slice = bytes;
+    if slice.starts_with(&[0xef, 0xbb, 0xbf]) {
+        slice = &slice[3..];
+    }
+    let trimmed = slice
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|pos| &slice[pos..])
+        .unwrap_or(&[]);
+    trimmed.starts_with(b"<")
+}
+
+/// Pre-scans Markdown source for unique renderable image destinations and
+/// fetches, decodes, resizes, and converts them to ANSI in parallel.
+fn predecode_markdown_images(
+    source: &str,
+    options: Options,
+    width: usize,
+    base_dir: Option<&Path>,
+    allow_remote_images: bool,
+    gif_mode: GifDecodeMode,
+) -> HashMap<String, PredecodedImage> {
+    let mut seen = HashSet::new();
+    let mut targets: Vec<String> = Vec::new();
+    let mut in_table = false;
+
+    for event in Parser::new_ext(source, options) {
+        match event {
+            Event::Start(Tag::Table(_)) => in_table = true,
+            Event::End(TagEnd::Table) => in_table = false,
+            Event::Start(Tag::Image { dest_url, .. }) if !in_table => {
+                let dest = dest_url.trim();
+                if dest.is_empty() || dest.starts_with("data:") {
+                    continue;
+                }
+                let is_http = dest.starts_with("http://") || dest.starts_with("https://");
+                if is_http && !allow_remote_images {
+                    continue;
+                }
+                if seen.insert(dest.to_string()) {
+                    targets.push(dest.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if targets.is_empty() {
+        return HashMap::new();
+    }
+
+    let max_cols = width.saturating_sub(2).clamp(8, 120);
+    let max_rows = 28usize;
+    let has_remote = targets
+        .iter()
+        .any(|d| d.starts_with("http://") || d.starts_with("https://"));
+    let cache_dir = if has_remote {
+        Some(resolve_image_cache_dir())
+    } else {
+        None
+    };
+    let agent = if has_remote {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(REMOTE_IMAGE_TIMEOUT_SECS)))
+            .max_redirects(5)
+            .build();
+        Some(ureq::Agent::new_with_config(config))
+    } else {
+        None
+    };
+
+    if targets.len() == 1 {
+        let dest = targets.into_iter().next().unwrap_or_default();
+        let decoded = decode_single_image_target(
+            &dest,
+            base_dir,
+            cache_dir.as_deref(),
+            agent.as_ref(),
+            max_cols,
+            max_rows,
+            gif_mode,
+        );
+        let mut map = HashMap::with_capacity(1);
+        map.insert(dest, decoded);
+        return map;
+    }
+
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(2, 8)
+        .min(targets.len());
+    let work_queue = Mutex::new(targets.into_iter());
+    let results: Mutex<HashMap<String, PredecodedImage>> = Mutex::new(HashMap::new());
+
+    std::thread::scope(|s| {
+        for _ in 0..worker_count {
+            let work_queue = &work_queue;
+            let results = &results;
+            let cache_dir = cache_dir.as_deref();
+            let agent = agent.as_ref();
+            s.spawn(move || loop {
+                let next_dest = {
+                    let Ok(mut guard) = work_queue.lock() else {
+                        break;
+                    };
+                    guard.next()
+                };
+                let Some(dest) = next_dest else {
+                    break;
+                };
+                let decoded = decode_single_image_target(
+                    &dest, base_dir, cache_dir, agent, max_cols, max_rows, gif_mode,
+                );
+                if let Ok(mut out) = results.lock() {
+                    out.insert(dest, decoded);
+                }
+            });
+        }
+    });
+
+    results.into_inner().unwrap_or_default()
+}
+
+/// Fetches (if remote) and decodes a single Markdown image destination into a
+/// `PredecodedImage`, writing newly downloaded valid remote images to cache.
+fn decode_single_image_target(
+    dest_trimmed: &str,
+    base_dir: Option<&Path>,
+    cache_dir: Option<&Path>,
+    agent: Option<&ureq::Agent>,
+    max_cols: usize,
+    max_rows: usize,
+    gif_mode: GifDecodeMode,
+) -> PredecodedImage {
+    let is_http = dest_trimmed.starts_with("http://") || dest_trimmed.starts_with("https://");
+    let (raw_bytes, cache_write_target) = if is_http {
+        let Some(cdir) = cache_dir else {
+            return PredecodedImage::Fallback;
+        };
+        let Some(ag) = agent else {
+            return PredecodedImage::Fallback;
+        };
+        match fetch_remote_image_bytes(dest_trimmed, cdir, ag) {
+            Some(pair) => pair,
+            None => return PredecodedImage::Fallback,
+        }
+    } else {
+        let resolved = resolve_markdown_image_path(dest_trimmed, base_dir);
+        match std::fs::read(&resolved) {
+            Ok(bytes) => (bytes, None),
+            Err(_) => return PredecodedImage::Fallback,
+        }
+    };
+
+    let decoded = decode_image_bytes(raw_bytes, max_cols, max_rows, gif_mode);
+    if !matches!(decoded, PredecodedImage::Fallback) {
+        if let Some((cdir, hash_hex, cache_path, bytes_to_cache)) = cache_write_target {
+            write_remote_image_cache(&cdir, &hash_hex, &cache_path, &bytes_to_cache);
+        }
+    }
+    decoded
+}
+
+/// Decodes raw image or SVG bytes into a `PredecodedImage` (SVG badge, animated
+/// GIF, static half-block bitmap, or fallback).
+fn decode_image_bytes(
+    raw_bytes: Vec<u8>,
+    max_cols: usize,
+    max_rows: usize,
+    gif_mode: GifDecodeMode,
+) -> PredecodedImage {
+    if looks_like_svg(&raw_bytes) {
+        if let Some((badge_rows, badge_w)) = try_render_svg_badge(&raw_bytes) {
+            return PredecodedImage::SvgBadge(badge_rows, badge_w);
+        }
+    }
+
+    if raw_bytes.starts_with(b"GIF87a") || raw_bytes.starts_with(b"GIF89a") {
+        if let Some(gif_res) = try_decode_gif(raw_bytes.clone(), max_cols, max_rows, gif_mode) {
+            return gif_res;
+        }
+    }
+
+    match decode_image_or_svg(&raw_bytes, max_cols, max_rows) {
+        Some(rgba) => PredecodedImage::HalfBlocks(render_rgba_to_halfblocks(&rgba)),
+        None => PredecodedImage::Fallback,
     }
 }
 
@@ -1055,7 +1401,7 @@ fn render_rgba_to_halfblocks(rgba: &image::RgbaImage) -> Vec<String> {
     let mut rows = Vec::with_capacity((target_h as usize).div_ceil(2));
     let mut y = 0u32;
     while y < target_h {
-        let mut row = String::with_capacity(target_w as usize * 8);
+        let mut row = String::with_capacity(target_w as usize * 12);
         let mut last_style: Option<CellStyle> = None;
         for x in 0..target_w {
             let top = rgba.get_pixel(x, y).0;
@@ -1079,10 +1425,10 @@ fn render_rgba_to_halfblocks(rgba: &image::RgbaImage) -> Vec<String> {
                 match style {
                     CellStyle::Reset => row.push_str("\x1b[0m"),
                     CellStyle::FgOnly(r, g, b) => {
-                        row.push_str(&format!("\x1b[0m\x1b[38;2;{r};{g};{b}m"));
+                        let _ = write!(row, "\x1b[0m\x1b[38;2;{r};{g};{b}m");
                     }
                     CellStyle::FgBg(tr, tg, tb, br, bg, bb) => {
-                        row.push_str(&format!("\x1b[38;2;{tr};{tg};{tb};48;2;{br};{bg};{bb}m"));
+                        let _ = write!(row, "\x1b[38;2;{tr};{tg};{tb};48;2;{br};{bg};{bb}m");
                     }
                 }
                 last_style = Some(style);
@@ -1096,24 +1442,34 @@ fn render_rgba_to_halfblocks(rgba: &image::RgbaImage) -> Vec<String> {
     rows
 }
 
-/// Decodes a multi-frame animated GIF into pre-rendered half-block ANSI frames
-/// paired with their frame delays. Returns `None` for non-GIFs or single-frame GIFs.
-fn try_decode_animated_gif(
-    bytes: &[u8],
+/// Computes the clamped frame delay in milliseconds from a decoded GIF frame.
+#[inline]
+fn gif_frame_delay_ms(frame: &image::Frame) -> u64 {
+    let (numer, denom) = frame.delay().numer_denom_ms();
+    if denom == 0 {
+        100u64
+    } else {
+        (numer as u64 / denom as u64).clamp(20, 5000)
+    }
+}
+
+/// Decodes a GIF according to `gif_mode`:
+/// - `StaticFirstFrame`: decodes only frame 0 for instant non-TTY output.
+/// - `BackgroundStream`: decodes frame 0 immediately and decodes frames `1..N`
+///   on a background worker thread so interactive startup does not stall.
+/// - `SyncAll`: decodes all frames synchronously.
+fn try_decode_gif(
+    bytes: Vec<u8>,
     max_cols: usize,
     max_rows: usize,
-) -> Option<Vec<(Vec<String>, Duration)>> {
-    if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
-        return None;
-    }
+    gif_mode: GifDecodeMode,
+) -> Option<PredecodedImage> {
     use image::AnimationDecoder;
-    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
-    let raw_frames: Vec<image::Frame> = decoder.into_frames().filter_map(Result::ok).collect();
-    if raw_frames.len() <= 1 {
-        return None;
-    }
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
+    let mut frames_iter = decoder.into_frames();
+    let first_frame = frames_iter.next()?.ok()?;
 
-    let first_buf = raw_frames[0].buffer();
+    let first_buf = first_frame.buffer();
     let (target_w, target_h) = compute_target_dimensions(
         first_buf.width() as f64,
         first_buf.height() as f64,
@@ -1121,23 +1477,129 @@ fn try_decode_animated_gif(
         max_rows,
         false,
     );
+    let first_resized = image::imageops::resize(
+        first_buf,
+        target_w,
+        target_h,
+        image::imageops::FilterType::Triangle,
+    );
+    let first_lines = render_rgba_to_halfblocks(&first_resized);
+    let first_delay = Duration::from_millis(gif_frame_delay_ms(&first_frame).clamp(50, 5000));
 
-    // If a GIF exceeds MAX_GIF_FRAMES, stride-sample evenly across its entire
-    // duration (accumulating skipped delays) instead of cutting off early.
+    if gif_mode == GifDecodeMode::StaticFirstFrame {
+        return Some(PredecodedImage::HalfBlocks(first_lines));
+    }
+
+    // Peek at frame 1 to detect whether the GIF is actually multi-frame.
+    let second_frame = frames_iter.next().and_then(Result::ok);
+    let Some(second_frame) = second_frame else {
+        return Some(PredecodedImage::HalfBlocks(first_lines));
+    };
+
+    if gif_mode == GifDecodeMode::BackgroundStream {
+        drop(frames_iter);
+        drop(first_frame);
+        drop(second_frame);
+
+        let slot: GifFrameSlot = Arc::new(Mutex::new(None));
+        let done = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        let pending = PendingGifFrames {
+            slot: Arc::clone(&slot),
+            done: Arc::clone(&done),
+            cancel: Arc::clone(&cancel),
+        };
+
+        std::thread::spawn(move || {
+            let decoded = decode_remaining_gif_frames(&bytes, target_w, target_h, Some(&cancel));
+            if let Some(extra) = decoded {
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(extra);
+                }
+            }
+            done.store(true, Ordering::Release);
+        });
+
+        return Some(PredecodedImage::AnimatedGif {
+            frames: vec![(first_lines, first_delay)],
+            pending: Some(pending),
+        });
+    }
+
+    // GifDecodeMode::SyncAll
+    let mut raw_frames = Vec::new();
+    raw_frames.push(first_frame);
+    raw_frames.push(second_frame);
+    raw_frames.extend(frames_iter.filter_map(Result::ok));
+
     let stride = raw_frames.len().div_ceil(MAX_GIF_FRAMES).max(1);
     let mut out = Vec::with_capacity(raw_frames.len().min(MAX_GIF_FRAMES));
-    let mut i = 0usize;
+    // Reuse already-rendered frame 0 when stride == 1
+    let mut i = if stride == 1 {
+        out.push((first_lines, first_delay));
+        1usize
+    } else {
+        0usize
+    };
     while i < raw_frames.len() {
         let mut total_ms = 0u64;
         let end = (i + stride).min(raw_frames.len());
         for f in &raw_frames[i..end] {
-            let (numer, denom) = f.delay().numer_denom_ms();
-            let ms = if denom == 0 {
-                100u64
-            } else {
-                (numer as u64 / denom as u64).clamp(20, 5000)
-            };
-            total_ms = total_ms.saturating_add(ms);
+            total_ms = total_ms.saturating_add(gif_frame_delay_ms(f));
+        }
+        let resized = image::imageops::resize(
+            raw_frames[i].buffer(),
+            target_w,
+            target_h,
+            image::imageops::FilterType::Triangle,
+        );
+        out.push((
+            render_rgba_to_halfblocks(&resized),
+            Duration::from_millis(total_ms.clamp(50, 5000)),
+        ));
+        i = end;
+    }
+    Some(PredecodedImage::AnimatedGif {
+        frames: out,
+        pending: None,
+    })
+}
+
+/// Decodes frames `1..N` of an animated GIF (with stride-sampling if over
+/// `MAX_GIF_FRAMES`), stopping early if `cancel` is signaled.
+fn decode_remaining_gif_frames(
+    bytes: &[u8],
+    target_w: u32,
+    target_h: u32,
+    cancel: Option<&AtomicBool>,
+) -> Option<Vec<(Vec<String>, Duration)>> {
+    use image::AnimationDecoder;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut raw_frames = Vec::new();
+    for frame in decoder.into_frames() {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
+        if let Ok(f) = frame {
+            raw_frames.push(f);
+        }
+    }
+    if raw_frames.len() <= 1 {
+        return None;
+    }
+
+    let stride = raw_frames.len().div_ceil(MAX_GIF_FRAMES).max(1);
+    let mut out = Vec::with_capacity(raw_frames.len().min(MAX_GIF_FRAMES));
+    let mut i = stride.min(raw_frames.len());
+    while i < raw_frames.len() {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let mut total_ms = 0u64;
+        let end = (i + stride).min(raw_frames.len());
+        for f in &raw_frames[i..end] {
+            total_ms = total_ms.saturating_add(gif_frame_delay_ms(f));
         }
         let resized = image::imageops::resize(
             raw_frames[i].buffer(),
@@ -1207,23 +1669,28 @@ fn resolve_image_cache_dir() -> PathBuf {
     base_cache.join("images")
 }
 
-/// Downloads an `http(s)://` image natively via `ureq` (rustls) into
-/// `cache_dir/<sha256>.img`, returning the cached file path on success.
-fn fetch_remote_image_cached(url: &str, cache_dir: &Path) -> Option<PathBuf> {
+/// Pending cache write metadata `(cache_dir, hash_hex, cache_path, bytes)` for
+/// a newly downloaded remote image.
+type RemoteCacheWrite = (PathBuf, String, PathBuf, Vec<u8>);
+
+/// Loads a remote `http(s)://` image from `cache_dir/<sha256>.img` if cached,
+/// or downloads it via the shared `ureq::Agent`. Returns the raw bytes plus
+/// optional deferred cache-write metadata (written only after successful decode).
+fn fetch_remote_image_bytes(
+    url: &str,
+    cache_dir: &Path,
+    agent: &ureq::Agent,
+) -> Option<(Vec<u8>, Option<RemoteCacheWrite>)> {
     let mut hasher = Sha256::new();
     hasher.update(url.as_bytes());
     let digest = hasher.finalize();
     let hash_hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     let cache_path = cache_dir.join(format!("{hash_hex}.img"));
     if cache_path.is_file() {
-        return Some(cache_path);
+        let bytes = std::fs::read(&cache_path).ok()?;
+        return Some((bytes, None));
     }
 
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(REMOTE_IMAGE_TIMEOUT_SECS)))
-        .max_redirects(5)
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
     let mut resp = agent
         .get(url)
         .header("User-Agent", concat!("bmpager/", env!("CARGO_PKG_VERSION")))
@@ -1236,24 +1703,23 @@ fn fetch_remote_image_cached(url: &str, cache_dir: &Path) -> Option<PathBuf> {
         .read_to_vec()
         .ok()?;
 
-    // Verify the payload is a supported raster image or valid SVG before caching.
-    if image::load_from_memory(&bytes).is_err() && !is_valid_svg_bytes(&bytes) {
-        return None;
-    }
+    let cache_write = (cache_dir.to_path_buf(), hash_hex, cache_path, bytes.clone());
+    Some((bytes, Some(cache_write)))
+}
 
+/// Atomically writes validated remote image bytes into `cache_dir/<hash>.img`.
+fn write_remote_image_cache(cache_dir: &Path, hash_hex: &str, cache_path: &Path, bytes: &[u8]) {
     if std::fs::create_dir_all(cache_dir).is_err() {
-        return None;
+        return;
     }
     let tmp_path = cache_dir.join(format!("{hash_hex}.tmp.{}", std::process::id()));
-    if std::fs::write(&tmp_path, &bytes).is_err() {
+    if std::fs::write(&tmp_path, bytes).is_err() {
         let _ = std::fs::remove_file(&tmp_path);
-        return None;
+        return;
     }
-    if std::fs::rename(&tmp_path, &cache_path).is_err() {
+    if std::fs::rename(&tmp_path, cache_path).is_err() {
         let _ = std::fs::remove_file(&tmp_path);
-        return None;
     }
-    Some(cache_path)
 }
 
 /// Shared lazily-loaded system font database for SVG `<text>` rendering.
@@ -1283,12 +1749,6 @@ fn svg_fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
         }
         std::sync::Arc::new(db)
     }))
-}
-
-/// Returns `true` if `bytes` parses as a valid SVG / SVGZ document.
-fn is_valid_svg_bytes(bytes: &[u8]) -> bool {
-    let opt = resvg::usvg::Options::default();
-    resvg::usvg::Tree::from_data(bytes, &opt).is_ok()
 }
 
 /// Extracted text segment from a badge-like SVG (`shields.io`, GitHub Actions, etc.).
@@ -1492,7 +1952,8 @@ fn compute_target_dimensions(
 /// Decodes raster image bytes (PNG/JPEG/WebP/GIF) or rasterizes an SVG/SVGZ
 /// into an RGBA buffer sized to fit `(max_cols, max_rows * 2)` pixels.
 fn decode_image_or_svg(bytes: &[u8], max_cols: usize, max_rows: usize) -> Option<image::RgbaImage> {
-    if let Ok(img) = image::load_from_memory(bytes) {
+    if !looks_like_svg(bytes) {
+        let img = image::load_from_memory(bytes).ok()?;
         let (target_w, target_h) = compute_target_dimensions(
             img.width() as f64,
             img.height() as f64,
@@ -1500,10 +1961,14 @@ fn decode_image_or_svg(bytes: &[u8], max_cols: usize, max_rows: usize) -> Option
             max_rows,
             false,
         );
-        return Some(
+        let resized = if img.width() > target_w.saturating_mul(2)
+            && img.height() > target_h.saturating_mul(2)
+        {
+            img.thumbnail_exact(target_w, target_h)
+        } else {
             img.resize_exact(target_w, target_h, image::imageops::FilterType::Triangle)
-                .to_rgba8(),
-        );
+        };
+        return Some(resized.to_rgba8());
     }
 
     let opt = resvg::usvg::Options {

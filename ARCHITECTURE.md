@@ -50,7 +50,7 @@ bashmenu-rs/
   1. CP437 ASCII `{ascii:NNN}` lookup (0..=255).
   2. Adaptive `{nf:[char]:[nerd]:[emoji]}` glyph resolver based on `use_nerd_fonts`.
   3. Environment variables `{env:NAME}`.
-  4. Runtime builtins (`{home}`, `{bashmenu_dir}`, `{dev_dir}`, `{dev}`, `{scripts_dir}`, `{notebooks_dir}`, `{cache_dir}`, `{shortcuts_file}`, `{shortcuts}`).
+  4. Runtime builtins (`{home}`, `{dev_dir}`, `{dev}`, `{defaults_dir}`, `{defaults}`, `{config_dir}`, `{config}`, `{scripts_dir}`, `{templates_dir}`, `{notebooks_dir}`, `{cache_dir}`, `{shortcuts_file}`, `{shortcuts}`).
   5. Dot-notation configuration paths (`{user.<key>}`, `{settings.<key>}`, `{app.<key>}`).
   6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{env}` / `{environment}` (environment overview modal), `{info:<path>}` (Markdown modal), `{param}` / `{prompt}` (interactive input), `{file_picker}` / `{dir_picker}`, and `{toast:SECS:"MSG"}`.
 - **Strict 4-Column Icon Slot Invariant**:

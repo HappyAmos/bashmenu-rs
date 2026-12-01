@@ -34,6 +34,14 @@ pub struct CliArgs {
     #[arg(short = 'd', long = "directory")]
     pub directory: bool,
 
+    /// Load cheat.yml from the current working directory.
+    #[arg(long)]
+    pub local: bool,
+
+    /// Load cheat.yml strictly from the repository defaults directory.
+    #[arg(long)]
+    pub repo: bool,
+
     /// Override active locale (e.g. "en_US", "es_ES", or path to YAML locale file)
     #[arg(short = 'L', long = "locale")]
     pub locale: Option<String>,

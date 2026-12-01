@@ -365,18 +365,23 @@ impl ThemeEditorState {
                 }
             };
 
-            // Try reading active theme from bashmenu.yml if available
+            // Try reading active theme from bashmenu.yml respecting active RuntimePathMode
             let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
             if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
                 if let Some(name) = check_cfg(&cfg) {
                     return Some(name);
                 }
             }
-            if let Ok(home) = std::env::var("HOME") {
-                let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
-                if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
-                    if let Some(name) = check_cfg(&cfg) {
-                        return Some(name);
+            if matches!(
+                bashmenu_core::get_runtime_path_mode(),
+                bashmenu_core::RuntimePathMode::Standard
+            ) {
+                if let Ok(home) = std::env::var("HOME") {
+                    let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
+                    if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
+                        if let Some(name) = check_cfg(&cfg) {
+                            return Some(name);
+                        }
                     }
                 }
             }
@@ -398,7 +403,7 @@ impl ThemeEditorState {
                 sorted.into_iter().next()
             }
         })
-        .unwrap_or_else(|| "dracula".to_string());
+        .unwrap_or_else(|| "default".to_string());
 
         let current_theme = themes
             .get(&initial_name)
@@ -750,225 +755,13 @@ impl ThemeEditorState {
         }
     }
 
-    /// Creates a base fallback theme with standard borders and color mappings.
+    /// Creates a base fallback monochrome theme with standard borders and all palette depths.
     pub fn create_default_theme() -> Theme {
-        let mut t = Theme::default();
-        let borders = WindowBorders {
-            border_horizontal: Some("─".to_string()),
-            border_vertical: Some("│".to_string()),
-            border_top_left: Some("┌".to_string()),
-            border_top_right: Some("┐".to_string()),
-            border_bottom_left: Some("└".to_string()),
-            border_bottom_right: Some("┘".to_string()),
-            left_tee: Some("├".to_string()),
-            right_tee: Some("┤".to_string()),
-            top_tee: Some("┬".to_string()),
-            bottom_tee: Some("┴".to_string()),
-            ..Default::default()
-        };
-        t.window = Some(borders);
-        t.indicator = Some("> ".to_string());
-        t.default_icon = Some(bashmenu_core::DEFAULT_ITEM_ICON.to_string());
-
-        let mut colors = HashMap::new();
-        colors.insert(
-            "title".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(201.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "text".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "highlight".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "border".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "divider".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "accent".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "shortcut_key".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(201.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "gutter".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(239.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "plugin".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(212.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "footer".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "window_close_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(203.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "shadow".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(236.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_yes_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_no_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(203.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_cancel_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(245.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "selection".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "key_color".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(226.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "selected_tab".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "selected_tab_text".to_string(),
-            serde_json::Value::Number(255.into()),
-        );
-        colors.insert(
-            "input_box".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(236.into()),
-            ]),
-        );
-        colors.insert(
-            "input_box_text".to_string(),
-            serde_json::Value::Number(255.into()),
-        );
-        colors.insert(
-            "input_box_unfocused".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(248.into()),
-                serde_json::Value::Number(234.into()),
-            ]),
-        );
-        colors.insert(
-            "input_box_unfocused_text".to_string(),
-            serde_json::Value::Number(248.into()),
-        );
-        colors.insert(
-            "unselected_tab".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(245.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "line_numbers".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(242.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "whitespace".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(239.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_info".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_warning".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(214.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_error".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(196.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.extend(default_activity_overrides_map());
-        t.colors_16 = Some(bashmenu_tui::downsample_palette_to_16(&colors));
-        t.colors_8 = Some(bashmenu_tui::downsample_palette_to_8(&colors));
-        t.colors_256 = Some(colors);
+        let mut t = Theme::monochrome();
+        if let Some(ref colors) = t.colors_256 {
+            t.colors_16 = Some(bashmenu_tui::downsample_palette_to_16(colors));
+            t.colors_8 = Some(bashmenu_tui::downsample_palette_to_8(colors));
+        }
         t
     }
 

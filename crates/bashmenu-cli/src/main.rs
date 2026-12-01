@@ -105,10 +105,61 @@ fn resolve_bashmenu_styles(
         )
     } else {
         (
-            ResolvedThemeStyles::default().with_toast_timeout(toast_timeout),
-            ResolvedThemeStyles::default().with_toast_timeout(toast_timeout),
-            ResolvedThemeStyles::default().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
         )
+    }
+}
+
+/// Displays an interactive 3-button confirmation modal (`<Yes> <No> <Cancel>`)
+/// when `bashmenu --local` is launched in a directory containing no configuration files.
+fn prompt_local_workspace_init(local_dir: &Path) -> Result<ConfirmChoice> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Ok(ConfirmChoice::Yes);
+    }
+
+    let mut guard = TerminalGuard::init()?;
+    let styles = ResolvedThemeStyles::monochrome();
+    let dir_str = local_dir.display().to_string();
+    let title = t!("bashmenu.local_init_title");
+    let message = t!("bashmenu.local_init_message", dir => &dir_str);
+    let mut modal = ConfirmModal::new(title, message);
+    let mut last_area = ratatui::layout::Rect::default();
+
+    loop {
+        guard.draw(|f| {
+            let area = f.area();
+            last_area = area;
+            modal.render(area, &styles, f.buffer_mut());
+        })?;
+
+        if event::poll(Duration::from_millis(50))? {
+            match event::read()? {
+                Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
+                    if key.code == KeyCode::Char('c')
+                        && key
+                            .modifiers
+                            .contains(crossterm::event::KeyModifiers::CONTROL)
+                    {
+                        return Ok(ConfirmChoice::Cancel);
+                    }
+                    if let Some(choice) = modal.handle_key(key.code) {
+                        return Ok(choice);
+                    }
+                }
+                Event::Mouse(mouse) => {
+                    if let Some(choice) = modal.handle_mouse(mouse, last_area) {
+                        return Ok(choice);
+                    }
+                }
+                Event::Resize(_, _) => {
+                    guard.request_clear();
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -548,15 +599,47 @@ fn main() -> Result<()> {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/"));
+    let user_cfg_dir = bashmenu_core::get_user_config_dir();
+    let dev_dir = bashmenu_core::resolve_dev_dir(&home, &user_cfg_dir);
+    let defaults_dir = dev_dir.join("defaults");
+
     let repo_dir = if cli.repo {
-        let home = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("/"));
-        let cfg_dir = bashmenu_core::get_user_config_dir();
-        Some(bashmenu_core::resolve_dev_dir(&home, &cfg_dir))
+        Some(dev_dir.clone())
     } else {
         None
     };
+
+    if let Some(ref rdir) = repo_dir {
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+            dev_dir: rdir.clone(),
+        });
+        std::env::set_var("BASHMENU_REPO_DIR", rdir);
+        std::env::remove_var("BASHMENU_LOCAL_DIR");
+    } else if cli.local {
+        let local_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Local {
+            config_dir: local_cwd.clone(),
+        });
+        std::env::set_var("BASHMENU_LOCAL_DIR", &local_cwd);
+        std::env::remove_var("BASHMENU_REPO_DIR");
+        if !bashmenu_core::has_any_local_config(&local_cwd) {
+            bashmenu_core::init_locale_from_env(cli.locale.as_deref(), None);
+            match prompt_local_workspace_init(&local_cwd)? {
+                ConfirmChoice::Yes => {
+                    let _ = bashmenu_core::seed_local_dir_from_defaults(&local_cwd, &defaults_dir);
+                }
+                ConfirmChoice::No => {
+                    let _ = bashmenu_core::seed_local_dir_minimal(&local_cwd, &defaults_dir);
+                }
+                ConfirmChoice::Cancel => {
+                    return Ok(());
+                }
+            }
+        }
+    }
 
     // 2. Load Configuration and Menus
     let config_path = if let Some(ref cp) = cli.config {
@@ -575,19 +658,20 @@ fn main() -> Result<()> {
             Err(e) => {
                 startup_config_err =
                     Some(format!("Failed to parse {}: {}", config_path.display(), e));
-                let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-                let dev_cfg = repo_dir
-                    .clone()
-                    .unwrap_or_else(|| {
-                        bashmenu_core::resolve_dev_dir(&home, &bashmenu_core::get_user_config_dir())
-                    })
-                    .join("defaults/bashmenu.yml");
+                let dev_cfg = defaults_dir.join("bashmenu.yml");
                 if dev_cfg.exists() && dev_cfg != config_path {
                     load_config(&dev_cfg).unwrap_or_default()
                 } else {
                     BashMenuConfig::default()
                 }
             }
+        }
+    } else if cli.local {
+        let def_cfg = defaults_dir.join("bashmenu.yml");
+        if def_cfg.is_file() {
+            load_config(&def_cfg).unwrap_or_default()
+        } else {
+            BashMenuConfig::default()
         }
     } else {
         let vanilla_cfg = bashmenu_core::resolve_app_path("bashmenu.yml");
@@ -620,6 +704,13 @@ fn main() -> Result<()> {
     };
     let menu = if menu_path.exists() {
         load_menu(&menu_path).unwrap_or_default()
+    } else if cli.local {
+        let def_menu = defaults_dir.join("bashmenu.mnu");
+        if def_menu.is_file() {
+            load_menu(&def_menu).unwrap_or_default()
+        } else {
+            MenuSchema::default()
+        }
     } else {
         let vanilla_menu = bashmenu_core::resolve_app_path("bashmenu.mnu");
         if vanilla_menu.exists() && vanilla_menu != menu_path {
@@ -643,6 +734,13 @@ fn main() -> Result<()> {
     };
     let shortcuts_cfg = if shortcuts_path.exists() {
         load_shortcuts(&shortcuts_path).unwrap_or_default()
+    } else if cli.local {
+        let def_sc = defaults_dir.join("shortcuts.yml");
+        if def_sc.is_file() {
+            load_shortcuts(&def_sc).unwrap_or_default()
+        } else {
+            ShortcutsConfig::default()
+        }
     } else {
         ShortcutsConfig::default()
     };
@@ -663,6 +761,13 @@ fn main() -> Result<()> {
     };
     let mut themes = if themes_path.exists() {
         load_themes(&themes_path).unwrap_or_default()
+    } else if cli.local {
+        let def_themes = defaults_dir.join("bashmenu.themes");
+        if def_themes.is_file() {
+            load_themes(&def_themes).unwrap_or_default()
+        } else {
+            Default::default()
+        }
     } else {
         Default::default()
     };
@@ -740,8 +845,8 @@ fn main() -> Result<()> {
     };
 
     // 4. Macro Context & Status Gutter
-    let active_bashmenu_dir = if let Some(ref rdir) = repo_dir {
-        rdir.clone()
+    let active_config_dir = if let Some(ref rdir) = repo_dir {
+        rdir.join("defaults")
     } else if cli.local {
         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
     } else {
@@ -749,9 +854,9 @@ fn main() -> Result<()> {
     };
 
     macro_rules! make_macro_ctx {
-        ($cfg:expr) => {
-            MacroContext::new($cfg)
-                .with_bashmenu_dir(active_bashmenu_dir.clone())
+        ($cfg:expr) => {{
+            let mut ctx = MacroContext::new($cfg)
+                .with_config_dir(active_config_dir.clone())
                 .with_repo_mode(cli.repo)
                 .with_local_mode(cli.local)
                 .with_paths(
@@ -762,8 +867,12 @@ fn main() -> Result<()> {
                     cheat_path.clone(),
                 )
                 .with_color_mode(active_color_mode)
-                .with_tty_mode(active_tty_mode.clone())
-        };
+                .with_tty_mode(active_tty_mode.clone());
+            if let Some(ref rdir) = repo_dir {
+                ctx = ctx.with_dev_dir(rdir.clone());
+            }
+            ctx
+        }};
     }
     let status_gutter = {
         let initial_ctx = make_macro_ctx!(&config);
@@ -778,7 +887,7 @@ fn main() -> Result<()> {
     // 5. Initialize Plugin Engine
     let (plugin_tx, plugin_rx) = mpsc::channel();
     let plugin_engine = PluginEngine::new().with_sender(plugin_tx);
-    plugin_engine.trigger_refresh(&config, false);
+    plugin_engine.trigger_refresh_with_ctx(&config, &make_macro_ctx!(&config), false);
 
     // 6. Initialize Terminal Guard
     if let Some(ref mut fb) = fb_device {
@@ -1202,7 +1311,7 @@ fn main() -> Result<()> {
         };
 
         if last_plugin_check.elapsed() >= gutter_interval {
-            plugin_engine.trigger_refresh(&config, false);
+            plugin_engine.trigger_refresh_with_ctx(&config, &make_macro_ctx!(&config), false);
             if let Some(ref gutter_tmpl) = config.settings.status_gutter {
                 let mut ctx = make_macro_ctx!(&config);
                 ctx.window_width = size.width as usize;
@@ -1675,6 +1784,7 @@ fn main() -> Result<()> {
                                 }
                                 let _ = guard.suspend(|| {
                                     let mut cmd = Command::new(&editor_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
                                     cmd.arg(&temp_file);
                                     let _ = cmd.status();
                                     Ok(())
@@ -3284,8 +3394,9 @@ fn main() -> Result<()> {
                     match action {
                         MenuAction::Help => {
                             let ctx = make_macro_ctx!(&config);
-                            let asset_cand = ctx.bashmenu_dir.join("assets/bashmenu.md");
-                            let cand = ctx.bashmenu_dir.join("bashmenu.md");
+                            let cfg_dir = ctx.effective_config_dir();
+                            let asset_cand = cfg_dir.join("assets/bashmenu.md");
+                            let cand = cfg_dir.join("bashmenu.md");
                             let doc_path = if asset_cand.exists() {
                                 asset_cand
                             } else if cand.exists() {
@@ -3309,16 +3420,15 @@ fn main() -> Result<()> {
                                     });
                                 }
                                 let _ = guard.suspend_keep_alt(|| {
-                                    let _ = Command::new(&pager_bin)
-                                        .arg("--markdown")
-                                        .arg(&doc_path)
-                                        .status();
+                                    let mut cmd = Command::new(&pager_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    let _ = cmd.arg("--markdown").arg(&doc_path).status();
                                     Ok(())
                                 });
                                 last_interaction = Instant::now();
                                 pending_transition = true;
                             } else {
-                                let help_content = "BashMenu Documentation\n\nNavigation:\n  Up/Down, k/j: Navigate items\n  Enter: Select item\n  Esc/q: Back or exit\n\nFunction Keys:\n  F1: Help manual\n  F2: Theme picker\n  F3: Text editor\n  F4: Menu editor\n  F5: Reload config and menus\n  F6: Toggle shortcut numbers\n  F7: Configure status gutter\n  F8: Theme editor\n  F9: Keyboard shortcut editor".to_string();
+                                let help_content = "BashMenu Documentation\n\nNavigation:\n  Up/Down: Navigate items\n  Enter: Select item\n  Esc/q: Back or exit\n\nFunction Keys:\n  F1: Help manual\n  F2: Theme picker\n  F3: Text editor\n  F4: Menu editor\n  F5: Reload config and menus\n  F6: Toggle shortcut numbers\n  F7: Configure status gutter\n  F8: Theme editor\n  F9: Keyboard shortcut editor".to_string();
                                 active_modal = ActiveModal::Help(HelpModal::new(
                                     "BashMenu Help",
                                     &help_content,
@@ -3342,7 +3452,9 @@ fn main() -> Result<()> {
                                 });
                             }
                             let _ = guard.suspend_keep_alt(|| {
-                                let _ = Command::new(&editor_bin).status();
+                                let mut cmd = Command::new(&editor_bin);
+                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                let _ = cmd.status();
                                 Ok(())
                             });
                             last_interaction = Instant::now();
@@ -3368,6 +3480,7 @@ fn main() -> Result<()> {
                             }
                             let _ = guard.suspend_keep_alt(|| {
                                 let mut cmd = Command::new(&menuedit_bin);
+                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
                                 cmd.arg("-f").arg(&menu_path);
                                 if !path_str.is_empty() {
                                     cmd.arg("--select-path").arg(&path_str);
@@ -3469,7 +3582,11 @@ fn main() -> Result<()> {
                             let div_ch = styles.divider_char.chars().next().unwrap_or('─');
                             let rows = plugin_engine.format_display_rows(&config, avail_w, div_ch);
                             menu_view.set_plugin_rows(rows);
-                            plugin_engine.trigger_refresh(&config, true);
+                            plugin_engine.trigger_refresh_with_ctx(
+                                &config,
+                                &make_macro_ctx!(&config),
+                                true,
+                            );
 
                             if !pending_transition {
                                 guard.request_clear();
@@ -3512,12 +3629,13 @@ fn main() -> Result<()> {
                                 });
                             }
                             let _ = guard.suspend_keep_alt(|| {
-                                let _ = Command::new(&themeedit_bin)
-                                    .arg("-f")
-                                    .arg(&themes_path)
-                                    .arg("-t")
-                                    .arg(&active_theme_name)
-                                    .status();
+                                let mut cmd = Command::new(&themeedit_bin);
+                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                cmd.arg("-f").arg(&themes_path);
+                                if !active_theme_name.is_empty() {
+                                    cmd.arg("-t").arg(&active_theme_name);
+                                }
+                                let _ = cmd.status();
                                 Ok(())
                             });
                             last_interaction = Instant::now();
@@ -3535,12 +3653,13 @@ fn main() -> Result<()> {
                                 });
                             }
                             let _ = guard.suspend_keep_alt(|| {
-                                let status = Command::new(&shortcutedit_bin)
-                                    .arg("-f")
-                                    .arg(&shortcuts_path)
-                                    .status();
+                                let mut cmd = Command::new(&shortcutedit_bin);
+                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                let status = cmd.arg("-f").arg(&shortcuts_path).status();
                                 if status.is_err() {
-                                    let _ = Command::new(&menuedit_bin)
+                                    let mut fallback = Command::new(&menuedit_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut fallback);
+                                    let _ = fallback
                                         .arg("--shortcuts")
                                         .arg("-f")
                                         .arg(&shortcuts_path)
@@ -3969,7 +4088,7 @@ fn main() -> Result<()> {
                                         } else if Path::new(&template_str).is_absolute() {
                                             PathBuf::from(&template_str)
                                         } else {
-                                            ctx.bashmenu_dir.join(&template_str)
+                                            ctx.effective_config_dir().join(&template_str)
                                         };
 
                                     if !template_path.exists() {
@@ -4130,6 +4249,7 @@ fn main() -> Result<()> {
                                 }
                                 let _ = guard.suspend_keep_alt(|| {
                                     let mut cmd = Command::new(&editor_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
                                     let trimmed = target.trim();
                                     if !trimmed.is_empty() {
                                         cmd.arg(trimmed);
@@ -4184,12 +4304,13 @@ fn main() -> Result<()> {
                                         }
                                     }
                                     let _ = guard.suspend_keep_alt(|| {
-                                        let _ = Command::new(&themeedit_bin)
-                                            .arg("-f")
-                                            .arg(&themes_path)
-                                            .arg("-t")
-                                            .arg(&active_theme_name)
-                                            .status();
+                                        let mut cmd = Command::new(&themeedit_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        cmd.arg("-f").arg(&themes_path);
+                                        if !active_theme_name.is_empty() {
+                                            cmd.arg("-t").arg(&active_theme_name);
+                                        }
+                                        let _ = cmd.status();
                                         Ok(())
                                     });
                                     last_interaction = Instant::now();
@@ -4231,6 +4352,7 @@ fn main() -> Result<()> {
                                     }
                                     let _ = guard.suspend_keep_alt(|| {
                                         let mut cmd = Command::new(&menuedit_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
                                         cmd.arg("-f").arg(&menu_path);
                                         if !path_str.is_empty() {
                                             cmd.arg("--select-path").arg(&path_str);
