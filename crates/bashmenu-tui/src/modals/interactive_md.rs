@@ -1251,6 +1251,7 @@ impl InteractiveMarkdownModal {
 
         enum VirtualRow {
             Text(String, Style),
+            StyledLine(ratatui::text::Line<'static>),
             InputRow {
                 field_idx: usize,
                 row_in_field: usize,
@@ -1273,14 +1274,26 @@ impl InteractiveMarkdownModal {
             Blank,
         }
 
-        let h1_style = styles
-            .title
+        let syn = &styles.syntax;
+        let h1_style = syn
+            .style_for_token(bashmenu_core::SyntaxToken::Heading)
             .bg(styles.background)
             .add_modifier(Modifier::BOLD);
-        let h2_style = styles
-            .accent
+        let h2_style = syn
+            .style_for_token(bashmenu_core::SyntaxToken::Heading2)
             .bg(styles.background)
             .add_modifier(Modifier::BOLD);
+        let h3_style = syn
+            .style_for_token(bashmenu_core::SyntaxToken::Heading3)
+            .bg(styles.background)
+            .add_modifier(Modifier::BOLD);
+        let rule_style = syn
+            .style_for_token(bashmenu_core::SyntaxToken::Punctuation)
+            .bg(styles.background)
+            .add_modifier(Modifier::DIM);
+        let quote_style = syn
+            .style_for_token(bashmenu_core::SyntaxToken::Quote)
+            .bg(styles.background);
         let base_style = styles.text.bg(styles.background);
         let warning_style = Style::default()
             .fg(Color::Yellow)
@@ -1307,19 +1320,80 @@ impl InteractiveMarkdownModal {
                 match block {
                     MarkdownFormBlock::Text(t) => {
                         let expanded = substitute_id_placeholders(t, &self.committed_vars);
-                        for raw_line in expanded.lines() {
+                        let raw_lines: Vec<&str> = expanded.lines().collect();
+                        let mut l_idx = 0;
+                        while l_idx < raw_lines.len() {
+                            let raw_line = raw_lines[l_idx];
                             let trimmed = raw_line.trim();
                             if trimmed.is_empty() {
                                 vrows.push(VirtualRow::Blank);
-                            } else if trimmed.starts_with("# ") {
-                                vrows.push(VirtualRow::Text(trimmed.to_string(), h1_style));
-                            } else if trimmed.starts_with("## ") {
-                                vrows.push(VirtualRow::Text(trimmed.to_string(), h2_style));
-                            } else {
-                                for wl in super::input::wrap_prompt_text(raw_line, avail_w.max(1)) {
+                                l_idx += 1;
+                                continue;
+                            }
+                            if let Some((next_idx, table_lines)) =
+                                super::note_viewer::render_gfm_table_block(
+                                    &raw_lines, l_idx, avail_w, styles,
+                                )
+                            {
+                                for (_, line) in table_lines {
+                                    vrows.push(VirtualRow::StyledLine(line));
+                                }
+                                l_idx = next_idx;
+                                continue;
+                            }
+                            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+                                vrows
+                                    .push(VirtualRow::Text("─".repeat(avail_w.max(1)), rule_style));
+                                l_idx += 1;
+                                continue;
+                            }
+                            if let Some((level, _)) =
+                                super::note_viewer::parse_heading_line(trimmed)
+                            {
+                                let h_st = match level {
+                                    1 => h1_style,
+                                    2 => h2_style,
+                                    _ => h3_style,
+                                };
+                                for wl in super::input::wrap_prompt_text(trimmed, avail_w.max(1)) {
+                                    vrows.push(VirtualRow::Text(wl, h_st));
+                                }
+                                l_idx += 1;
+                                continue;
+                            }
+                            if let Some(bq) = trimmed.strip_prefix("> ") {
+                                let bq_text_style = quote_style.add_modifier(Modifier::ITALIC);
+                                for wl in super::input::wrap_prompt_text(
+                                    bq,
+                                    avail_w.saturating_sub(2).max(1),
+                                ) {
+                                    let mut spans =
+                                        vec![ratatui::text::Span::styled("│ ", quote_style)];
+                                    spans.extend(super::note_viewer::parse_markdown_spans(
+                                        &wl,
+                                        bq_text_style,
+                                        syn,
+                                    ));
+                                    vrows.push(VirtualRow::StyledLine(ratatui::text::Line::from(
+                                        spans,
+                                    )));
+                                }
+                                l_idx += 1;
+                                continue;
+                            }
+                            for wl in super::input::wrap_prompt_text(raw_line, avail_w.max(1)) {
+                                if crate::bbcode::strip_bbcode(&wl) != wl {
                                     vrows.push(VirtualRow::Text(wl, base_style));
+                                } else {
+                                    let spans = super::note_viewer::parse_markdown_spans(
+                                        &wl, base_style, syn,
+                                    );
+                                    vrows.push(VirtualRow::StyledLine(ratatui::text::Line::from(
+                                        spans,
+                                    )));
                                 }
                             }
+                            l_idx += 1;
                         }
                         vrows.push(VirtualRow::Blank);
                     }
@@ -1412,6 +1486,21 @@ impl InteractiveMarkdownModal {
                 VirtualRow::Text(text, style) => {
                     let spans = crate::bbcode::parse_bbcode_spans(text, *style);
                     buf.set_line(left_x, y, &ratatui::text::Line::from(spans), avail_w as u16);
+                }
+                VirtualRow::StyledLine(line) => {
+                    let bg_filled = ratatui::text::Line::from(
+                        line.spans
+                            .iter()
+                            .map(|s| {
+                                let mut st = s.style;
+                                if st.bg.is_none() || st.bg == Some(Color::Reset) {
+                                    st = st.bg(styles.background);
+                                }
+                                ratatui::text::Span::styled(s.content.clone(), st)
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    buf.set_line(left_x, y, &bg_filled, avail_w as u16);
                 }
                 VirtualRow::InputRow {
                     field_idx,

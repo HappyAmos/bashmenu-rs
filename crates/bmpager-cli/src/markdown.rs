@@ -977,7 +977,15 @@ impl MarkdownRenderer {
             }
         }
 
-        let border_color = "\x1b[38;5;242m";
+        let border_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Punctuation, false, false, false, true);
+        let header_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Heading, true, false, false, false);
+        let first_col_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Attribute, true, false, false, false);
         let reset = "\x1b[0m";
 
         // Top border: ┌───┬───┐
@@ -1014,16 +1022,20 @@ impl MarkdownRenderer {
 
                     if r_idx == 0 {
                         row_line.push_str(&format!(
-                            " \x1b[1;37m{}\x1b[0m{} {}│{}",
+                            " {}{}{}{} {}│{}",
+                            header_color,
                             cell_line,
+                            reset,
                             " ".repeat(pad),
                             border_color,
                             reset
                         ));
                     } else if c == 0 {
                         row_line.push_str(&format!(
-                            " \x1b[1;96m{}\x1b[0m{} {}│{}",
+                            " {}{}{}{} {}│{}",
+                            first_col_color,
                             cell_line,
+                            reset,
                             " ".repeat(pad),
                             border_color,
                             reset
