@@ -4000,3 +4000,31 @@ fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
     assert!(kw_spans.len() >= 5);
     assert!(kw_spans.iter().all(|&(_, s, e)| (e - s) <= 6));
 }
+
+#[test]
+fn test_empty_themes_file_defaults_to_monochrome() {
+    use ratatui::style::Color;
+    use themeedit_cli::EditorChromeTheme;
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("themeedit_empty_monochrome_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let themes_path = tmp_dir.join("bashmenu.themes");
+    std::fs::write(&themes_path, "# BashMenu Themes\n{}\n").unwrap();
+
+    let state = ThemeEditorState::new(themes_path, None);
+    assert_eq!(state.current_name, "default");
+
+    let chrome = EditorChromeTheme::from_state(&state, Some(""));
+    assert_eq!(chrome.configured_name, "default");
+
+    let chrome_styles = chrome.resolve_styles(true);
+    // Must be monochrome (grayscale / white / black), never Dracula magenta (201) or purple (61)
+    assert_eq!(chrome_styles.title.fg, Some(Color::Indexed(255)));
+    assert_eq!(chrome_styles.border, Color::Indexed(250));
+    assert_eq!(chrome_styles.highlight.bg, Some(Color::Indexed(255)));
+    assert_eq!(chrome_styles.highlight.fg, Some(Color::Indexed(0)));
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

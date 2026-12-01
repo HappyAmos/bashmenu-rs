@@ -28,6 +28,8 @@ fn build_cli_command() -> Command {
         .mut_arg("list", |a| a.help(t!("cli.cheat.list")))
         .mut_arg("search", |a| a.help(t!("cli.cheat.search")))
         .mut_arg("directory", |a| a.help(t!("cli.cheat.directory")))
+        .mut_arg("local", |a| a.help(t!("cli.bashmenu.local")))
+        .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.cheat.locale")))
         .arg(
             Arg::new("help")
@@ -50,6 +52,7 @@ fn main() {
     bashmenu_core::preinit_locale_from_args(false);
     let matches = build_cli_command().get_matches();
     let args = CliArgs::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    bashmenu_core::init_runtime_path_mode(args.local, args.repo);
 
     if args.locale.is_some() {
         bashmenu_core::init_locale_from_env(args.locale.as_deref(), None);

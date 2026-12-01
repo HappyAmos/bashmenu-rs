@@ -26,6 +26,7 @@ editor for Linux systems.
   - [4.2 Menu Structure (`bashmenu.mnu`)](#42-menu-structure-bashmenumnu)
   - [4.3 Color Themes Specification (`bashmenu.themes`)](#43-color-themes-specification-bashmenuthemes)
   - [4.4 Wallpaper Backgrounds & Image Preparation](#44-wallpaper-backgrounds--image-preparation)
+  - [4.5 Custom Keyboard Shortcuts Schema (`shortcuts.yml`)](#45-custom-keyboard-shortcuts-schema-shortcutsyml)
 - [5. Complete Menu Option Types Reference](#5-complete-menu-option-types-reference)
   - [5.1 Notebook Menu Option (`type: notebook`)](#51-notebook-menu-option-type-notebook)
 - [6. Dynamic Directives & Variables](#6-dynamic-directives--variables)
@@ -82,7 +83,7 @@ HA Bash Menu is comprised of modular scripts and configuration files:
 | `--shortcuts <FILE>` | `-s` | Explicit path to keyboard shortcuts file (default: `~/.config/bashmenu/shortcuts.yml`). |
 | `--repo` | `-r` | Load configuration files (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `cheat.yml`, `notes.yml`) from repository `defaults/` directory. |
 | `--image` | `-i` | Render full-resolution TrueColor background images directly via the Linux framebuffer (`/dev/fb0`) instead of character-block translation. |
-| `--local` | | Load and save configuration files in current working directory. |
+| `--local` | | Load and save configuration files in current working directory (prompts `<Yes>/<No>/<Cancel>` to seed defaults from `{defaults_dir}` or a minimalist monochrome workspace when no configs exist; missing files inherit from `{defaults_dir}`). |
 | `--imarkdown <FILE>` | | Run an interactive (or static) Markdown document directly as a standalone TUI without launching the main menu (supports `#!/usr/bin/env -S bashmenu --imarkdown` shebangs; exits `0` on submit/OK and `1` on cancel). |
 
 ---
@@ -133,7 +134,7 @@ Used as dynamic templates for code generation, settings, or block injections:
 ### 3.1 Main Menu Engine (`bashmenu`)
 | Keybinding | Action |
 | :--- | :--- |
-| `UP` / `DOWN`, `k` / `j` | Navigate highlighted selection row. |
+| `UP` / `DOWN` | Navigate highlighted selection row. |
 | `Home` / `End` | Jump to first / last item in the current menu. |
 | `PageUp` / `PageDown` | Scroll selection up / down by a page increment (10 items). |
 | `1` - `9`, `a` - `z`, `A` - `Z` | Direct option shortcut hotkey jump (when shortcut badges are enabled). |
@@ -285,7 +286,7 @@ The `bmpager` standalone pager provides full-screen interactive viewing of files
 | `-c`, `--no-color` | Discard ANSI escape sequences instead of rendering colors. |
 | `--no-help` | Hide the bottom help bar for maximum content lines. |
 | `--no-file`, `--no-edit`, `--view-only` | Omit filename badge and disable editor launching. |
-| `--editor=MODE` | Configure editor mode (`default` / `system` or `builtin` / `bm`). |
+| `--editor=MODE` | Configure editor mode (`default` / `system`, `builtin` / `bm`), an editor command (`vim`, `nano`), or a custom template with `{file}`, `{line_number}` (alias `{line}`), `{dir}`, and `{filename}` (e.g., `bashedit -l {line_number} {file}`, `code --wait -g {file}:{line_number}`). Also configurable via `settings.pager_editor` in `bashmenu.yml`. |
 | `--builtin-editor`, `--bm-editor` | Shorthand for `--editor=builtin` (launches `bashedit`). |
 | `--system-editor`, `--default-editor` | Shorthand for `--editor=default` (uses `$VISUAL` / `$EDITOR`). |
 | `--max-lines=N` | Cap in-memory line buffer to `N` lines (ring buffer). |
@@ -327,11 +328,11 @@ The `cheat` standalone CLI tool searches, lists, and displays Markdown cheatshee
 Configuration is stored in `~/.config/bashmenu/cheat.yml` (pointing to `dir: ~/cheat`, overridable via `CHEAT_CONFIG`). Cheatsheets are rendered via `bmpager --markdown` with raw standard output fallback.
 
 ### 3.7 Custom Keyboard Shortcuts Editor (`shortcutedit` / `menuedit --shortcuts`)
-`shortcutedit` (also accessible via `menuedit --shortcuts`, `shortcutedit [-f|--file <FILE>] [--local]`, or `F9` / `<leader> s` from the main menu) is a split-screen visual editor for `shortcuts.yml` (`{bashmenu_dir}/shortcuts.yml`).
+`shortcutedit` (also accessible via `menuedit --shortcuts`, `shortcutedit [-f|--file <FILE>] [--local]`, or `F9` / `<leader> s` from the main menu) is a split-screen visual editor for `shortcuts.yml` (`{config_dir}/shortcuts.yml`).
 
 - **Leader Key Chords (`<Ctrl+Space>`):** Pressing the configured `leader_key` (default `ctrl+space`) in the main menu opens a compact *which-key* popup overlay showing all active `<leader> <key>` shortcuts and waits up to `leader_timeout_ms` (`1500` ms default) for the follow-up key.
 - **Direct Shortcuts:** Function keys (`F10`, `F12`) and modified combos (`ctrl+<key>`, `alt+<key>`) execute immediately with a single keystroke.
-- **Full Placeholder & Execution Mode Parity:** Every shortcut supports all 6-tier macro placeholders (`{dev_dir}`, `{bashmenu_dir}`, `{scripts_dir}`, `{param:prompt=...}`, `{file_picker}`, `{dir_picker}`, `{toast:...}`) and execution modes (`console`, `streaming`, `interactive`, `quiet`, `alt_buffer`, `window_percent`).
+- **Full Placeholder & Execution Mode Parity:** Every shortcut supports all 6-tier macro placeholders (`{dev_dir}`, `{config_dir}`, `{scripts_dir}`, `{param:prompt=...}`, `{file_picker}`, `{dir_picker}`, `{toast:...}`) and execution modes (`console`, `streaming`, `interactive`, `quiet`, `alt_buffer`, `window_percent`).
 
 | Keybinding | Action |
 | :--- | :--- |
@@ -796,7 +797,7 @@ Wallpapers can be specified either globally in user settings (`bashmenu.yml`) or
 settings:
   background:
     enabled: true
-    image: "{bashmenu_dir}/assets/wallpapers/twilight.png"
+    image: "{config_dir}/assets/wallpapers/twilight.png"
     opacity: 0.35    # Float between 0.0 (transparent) and 1.0 (opaque)
     scaling: "cover" # "cover", "stretch", "fit", "center", or "tile"
     clustering: 0    # Integer 0 to 128 (default: 0). Default 0 preserves full photographic fidelity.
@@ -808,7 +809,7 @@ settings:
 # In bashmenu.themes (Theme-level default):
 twilight:
   theme_background:
-    image: "{bashmenu_dir}/assets/wallpapers/twilight.png"
+    image: "{config_dir}/assets/wallpapers/twilight.png"
     opacity: 0.35
     scaling: "cover"
     clustering: 0
@@ -820,7 +821,7 @@ twilight:
 | Background Setting | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `enabled` | Boolean | `true` | Master switch to enable or disable wallpaper background compositing. |
-| `image` | String | (theme) | Path to wallpaper image (PNG/JPG). Supports `{bashmenu_dir}` and placeholders. |
+| `image` | String | (theme) | Path to wallpaper image (PNG/JPG). Supports `{config_dir}` and placeholders. |
 | `opacity` | Float | `0.35` | Blending factor (`0.0` to `1.0`). Lower values blend more theme background tint. |
 | `scaling` | String | `"cover"` | Scaling mode: `"cover"` (proportional fill with auto-crop), `"stretch"` (exact fit), `"fit"` (proportional inside window), `"center"` (1:1 original size), or `"tile"` (repeat pattern). |
 | `clustering` | Integer | `0` | Horizontal delta threshold (`0` to `128`). Default `0` preserves full photographic detail without horizontal streaking. |
@@ -900,6 +901,80 @@ pngquant --nofs 24 --speed 1 --ext -clean.png input.png
 > [!IMPORTANT]
 > Never use default `pngquant` with dithering enabled on terminal wallpapers. Floyd-Steinberg dithering scatters single-pixel dots across gradients, breaking adjacent cell matching and degrading terminal rendering throughput.
 
+### 4.5 Custom Keyboard Shortcuts Schema (`shortcuts.yml`)
+
+Keyboard shortcuts are stored in `{config_dir}/shortcuts.yml` (canonical default: `{defaults_dir}/shortcuts.yml`, validated via `ymlcheck -s shortcuts.yml` and edited visually via `shortcutedit` / `F9`).
+
+#### Top-Level Properties
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `leader_key` | String | `"ctrl+space"` | Global leader key chord prefix (normalized from forms like `ctrl+space`, `C-space`, `<Ctrl+Space>`). |
+| `leader_timeout_ms` | Integer | `1500` | Milliseconds to wait for the follow-up key after pressing `leader_key` (`0` waits indefinitely until a key or `Esc` is pressed). |
+| `show_leader_hint` | Boolean | `true` | Displays the compact *which-key* popup overlay while in Leader Pending mode. |
+| `shortcuts` | Sequence | `[]` | Ordered list of `ShortcutEntry` items (rendered in the help gutter and leader overlay in exact listed order). |
+
+#### Shortcut Entry (`shortcuts[]`) Properties
+
+| Field | Type | Required / Default | Description |
+| :--- | :--- | :--- | :--- |
+| `key` | String | **Required** | Direct key combo (`"F1"`, `"F10"`, `"F12"`, `"ctrl+g"`, `"alt+t"`, `"esc"`, `"enter"`) or leader chord (`"<leader> t"`). Note: `F11` is reserved for OS fullscreen; unmodified single characters cannot be bound directly. |
+| `description` | String | Optional (`""`) | Label shown in `shortcutedit`, the help gutter, and the leader popup. When omitted on `type: builtin`, auto-derives from the active locale. |
+| `type` | String | `"command"` | Action type: `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`. |
+| `action` | String | Optional | Primary target command, built-in macro, script, or file path. Supports all 6-tier placeholders (`{config_dir}`, `{dev_dir}`, `{scripts_dir}`, `{param:...}`, `{file_picker:...}`, `{dir_picker}`, `{toast:...}`). |
+| `command` | String | Optional | Explicit command alias for `type: command`. |
+| `script` | String | Optional | Explicit script path for `type: script`. |
+| `file` | String | Optional | Target file path for `type: editor` or `type: notebook`. |
+| `title` | String | Optional | Modal or toast title override. |
+| `message` | String | Optional | Message body for `type: toast` or `type: confirm`. |
+| `prompt` | String | Optional | Prompt text for `{param}` input modals. |
+| `start_dir` | String | Optional | Working directory for command/script execution or file pickers. |
+| `execution_mode` | String | `"console"` | Subprocess display mode: `console`, `streaming`, or `interactive` (PTY + VT100). |
+| `quiet` | Boolean | `false` | Suppress console header and `"Press [ENTER] to return to menu..."` pause in `console` mode. |
+| `alt_buffer` | Boolean | `true` | Run `console` commands inside the alternate screen buffer. |
+| `window_percent` | Integer | Optional | Floating modal size percentage (`20`–`100`) for `streaming` and `interactive` modes. |
+| `tabstop` | Integer | Optional | Tab width override when `type: editor`. |
+| `timeout` | Float | Optional | Display duration in seconds when `type: toast`. |
+| `enabled` | Boolean | `true` | Set to `false` to disable the shortcut without deleting it. |
+| `show_in_gutter` | Boolean | `true` | Set to `false` to keep the shortcut active while hiding it from the main menu help gutter. |
+
+#### Built-In Action Macros (`type: builtin`)
+
+`{help}`, `{theme_picker}`, `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, `{toggle_gutter}`.
+
+#### Complete Example (`shortcuts.yml`)
+
+```yaml
+leader_key: ctrl+space
+leader_timeout_ms: 1500
+show_leader_hint: true
+shortcuts:
+  - key: F1
+    type: builtin
+    action: '{help}'
+  - key: enter
+    type: builtin
+    action: '{select}'
+    show_in_gutter: false
+  - key: '<leader> g'
+    description: Git Status Summary
+    type: command
+    action: 'git -C {dev_dir} status -sb'
+    execution_mode: streaming
+    window_percent: 60
+  - key: '<leader> e'
+    description: Edit Config File
+    type: editor
+    file: '{file_picker:path={config_dir}}'
+  - key: '<leader> t'
+    description: Interactive Shell
+    type: command
+    action: '{env:SHELL}'
+    execution_mode: console
+    quiet: true
+    alt_buffer: false
+```
+
 ---
 
 ## 5. Complete Menu Option Types Reference
@@ -935,7 +1010,7 @@ The `notebook` option type turns a menu entry into a dynamic notes collection su
 ```
 
 #### Notebook File Resolution
-When `file` is specified, the application resolves it dynamically using system placeholders (such as `{notebooks_dir}` and `{bashmenu_dir}`). If `file` is omitted or a relative path is given, the engine checks the `notebooks/` directory first (`{bashmenu_dir}/notebooks/notes.yml`), followed by the application root directory (`{bashmenu_dir}/notes.yml`). If the file does not exist, it is automatically initialized with standard metadata upon first access.
+When `file` is specified, the application resolves it dynamically using system placeholders (such as `{notebooks_dir}` and `{config_dir}`). If `file` is omitted or a relative path is given, the engine checks the `notebooks/` directory first (`{config_dir}/notebooks/notes.yml`), followed by the application root directory (`{config_dir}/notes.yml`). If the file does not exist, it is automatically initialized with standard metadata upon first access.
 
 #### Notebook YAML Schema
 Notebooks utilize a clean, human-readable YAML structure with note titles represented as parent mapping keys:
@@ -1040,7 +1115,7 @@ When targeting shell commands, substituted values are **POSIX single-quote escap
 
 #### Picker Auto-Starting Folders (Pro Tip):
 You can specify the default starting folder for file and directory pickers in two convenient ways:
-1. **Inline starting path syntax**: Embed `:path:<dir>` (or simply `:<dir>`) directly into the picker directive, such as `{file_picker:path:{bashmenu_dir}/assets/wallpapers}` or `{dir_picker:~/Projects}`. This inline option takes highest precedence over the item's generic `start_dir` property.
+1. **Inline starting path syntax**: Embed `:path:<dir>` (or simply `:<dir>`) directly into the picker directive, such as `{file_picker:path:{config_dir}/assets/wallpapers}` or `{dir_picker:~/Projects}`. This inline option takes highest precedence over the item's generic `start_dir` property.
 2. **Preceding path syntax**: Precede `{file_picker}` or `{dir_picker}` with a valid folder path in the action string (e.g., `"{templates_dir}/{file_picker}"` or `"/var/log/{file_picker}"`). The engine automatically parses the prefix, validates it, and launches the visual chooser inside that directory, completely avoiding double-prefixing.
 
 Both starting path styles work when combined with path decomposition modifiers and file/folder creation modes (e.g. `{file_picker:path:~/Pictures:stem}` or `{file_picker_new:path:~/notes}`).
@@ -1069,7 +1144,7 @@ When passing selected files or folders to commands, you often need to alter the 
 - Convert Image To BM Wallpaper:
     type: command
     start_dir: '~/Pictures'
-    command: 'convert "{file_picker:path:{bashmenu_dir}/assets/wallpapers}" -resize 80x48\! -blur 0x0.5 +dither -colors 16 -scale 480x360\! "{file_picker:stem}.pixel.png"'
+    command: 'convert "{file_picker:path:{config_dir}/assets/wallpapers}" -resize 80x48\! -blur 0x0.5 +dither -colors 16 -scale 480x360\! "{file_picker:stem}.pixel.png"'
 ```
 If the user selects `/home/user/Pictures/twilight.jpg`, `{file_picker:stem}.pixel.png` resolves to `/home/user/Pictures/twilight.pixel.png`.
 
@@ -1083,14 +1158,14 @@ These variables are dynamically resolved using active configuration and environm
 | `{user-mode}` | Current privilege mode (`"root"` if running with root/sudo privileges, otherwise `"user"`). |
 | `{env:VAR_NAME}` | Environment variable lookup (e.g., `{env:USER}`, `{env:HOME}`). |
 | `{home}` | User's absolute home directory path. |
-| `{bashmenu_dir}` | User configuration root directory path (`~/.config/bashmenu`). |
-| `{dev_dir}` / `{dev}` | Local git repository / development workspace root directory path. |
-| `{defaults_dir}` / `{defaults}` | Repository defaults configuration directory path (`{dev_dir}/defaults`). |
-| `{templates_dir}` / `{templates}` | Templates folder path (`settings.templates_dir`). |
-| `{scripts_dir}` / `{scripts}` | Scripts folder path (`settings.scripts_dir`). |
-| `{cache_dir}` / `{cache}` | Cache folder path (`settings.cache_dir`, default `~/.cache/bashmenu`). Sets `$CACHE_DIR`. |
-| `{notebooks_dir}` / `{notebooks}` | Custom notes and notebook collection directory path (`{bashmenu_dir}/notebooks`). |
-| `{shortcuts_file}` / `{shortcuts}` | Path to active `shortcuts.yml` keyboard shortcuts configuration file. |
+| `{dev_dir}` / `{dev}` | Local git repository root directory path (always points to the repo root). |
+| `{defaults_dir}` / `{defaults}` | Repository defaults directory path (`{dev_dir}/defaults`, always). |
+| `{config_dir}` / `{config}` | Active configuration directory (`{home}/.config/bashmenu`, `{defaults_dir}` under `--repo`, or current working directory under `--local`). |
+| `{templates_dir}` / `{templates}` | Templates folder path (`{config_dir}/templates`). |
+| `{scripts_dir}` / `{scripts}` | Scripts folder path (`{config_dir}/scripts`). |
+| `{cache_dir}` / `{cache}` | Cache folder path (`{home}/.cache/bashmenu`, always). Sets `$CACHE_DIR`. |
+| `{notebooks_dir}` / `{notebooks}` | Notebooks directory path (`{config_dir}/notebooks`, or `{config_dir}` under `--repo`). |
+| `{shortcuts_file}` / `{shortcuts}` | Path to active `shortcuts.yml` keyboard shortcuts configuration file (`{config_dir}/shortcuts.yml`). |
 | `{bash_aliases}` | Path to `~/.bash_aliases`. |
 | `{bashrc}` | Path to `~/.bashrc`. |
 | `{zshrc}` | Path to `~/.zshrc`. |
@@ -1129,7 +1204,7 @@ These variables are dynamically resolved using active configuration and environm
 | `{command:shell_cmd}` / `{cmd:shell_cmd}` | Dynamic shell command execution placeholder. Runs `shell_cmd` via system shell, sanitizes and strips trailing whitespace/newlines, and replaces the tag with the command output (supports nested braces and a 30.0s TTL cache, cleared on `<F5>`). |
 | `{toast:SECONDS:"Message"}` / `{toast:"Message"}` | Configurable non-blocking toast notification directive. Displays a brief floating toast notification on the bottom-right corner for specified seconds (defaults to 1-2 seconds if omitted) and resolves to an empty string. Supports double quotes, single quotes, or unquoted strings (e.g. `{toast: 2: "Saved"}` or `{toast: "Done"}`). |
 | `{env}` / `{environment}` | Displays an environment overview table modal showing active file locations for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `cheat.yml`, and application version. Can also be interpolated inline as a Markdown table. |
-| `{info:<path>}` | Loads a user-defined Markdown file (supporting nested placeholders such as `{info:{bashmenu_dir}/info.md}` or tilde paths `{info:~/.config/bashmenu/info.md}`), parses optional YAML frontmatter (`title`, `width` %, `height` %), expands all placeholders in the body, and displays it in a popup modal. Automatically renders a vertical scrollbar when content exceeds the modal height, supporting keyboard (`Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End`) and mouse (scroll wheel and scrollbar clicks/drags) scrolling. |
+| `{info:<path>}` | Loads a user-defined Markdown file (supporting nested placeholders such as `{info:{config_dir}/info.md}` or tilde paths `{info:~/.config/bashmenu/info.md}`), parses optional YAML frontmatter (`title`, `width` %, `height` %), expands all placeholders in the body, and displays it in a popup modal. Automatically renders a vertical scrollbar when content exceeds the modal height, supporting keyboard (`Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End`) and mouse (scroll wheel and scrollbar clicks/drags) scrolling. |
 | `{concat: <s1>: <s2>[: ...]}` | Universal string concatenation directive available everywhere macros are expanded (menu labels, titles, gutters, modals, and interactive Markdown). Joins two or more colon-separated quoted or unquoted strings/macros and supports arbitrary nesting (e.g., `{concat: "wel": "come"}` → `welcome`, or `{concat: {concat: "on a ": {id:os}}: " machine!"}`). |
 | `{{<placeholder>}}` | Double-brace escaping: renders literal `{<placeholder>}` without expanding its value (e.g., `{{user}}` → `{user}`, `{{{user}}}` → `{alice}`). Works across `{info:<path>}` Markdown files, `about.md`, labels, titles, and messages. |
 | `{help}` | Built-in action macro: opens BashMenu documentation (`assets/bashmenu.md`) via `bmpager --markdown` (with built-in Help modal fallback). |

@@ -479,6 +479,59 @@ impl Default for ResolvedThemeStyles {
     }
 }
 
+impl ResolvedThemeStyles {
+    /// Returns a crisp monochrome fallback theme (white/gray/black only) used
+    /// when no theme configurations are found.
+    pub fn monochrome() -> Self {
+        Self {
+            background: Color::Reset,
+            border: Color::Gray,
+            title: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            text: Style::default().fg(Color::White),
+            highlight: Style::default()
+                .fg(Color::Black)
+                .bg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            accent: Style::default().fg(Color::White),
+            footer: Style::default().fg(Color::DarkGray),
+            gutter: Style::default().fg(Color::DarkGray),
+            help_text: Style::default().fg(Color::Gray),
+            plugin: Style::default().fg(Color::Gray),
+            selection: Style::default().fg(Color::Black).bg(Color::White),
+            shortcut_key: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            key_color: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            divider: Style::default().fg(Color::DarkGray),
+            window_close_button: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            toast_info: Color::White,
+            toast_warning: Color::Gray,
+            toast_error: Color::White,
+            scrollbar: Style::default().fg(Color::Gray),
+            shadow: Style::default().fg(Color::DarkGray).bg(Color::Black),
+            modal_yes_button: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            modal_no_button: Style::default().fg(Color::Gray),
+            modal_cancel_button: Style::default().fg(Color::DarkGray),
+            input_box: Style::default().fg(Color::White).bg(Color::DarkGray),
+            input_box_unfocused: Style::default().fg(Color::Gray).bg(Color::Black),
+            selected_tab: Style::default()
+                .fg(Color::Black)
+                .bg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            unselected_tab: Style::default().fg(Color::Gray),
+            ..Self::default()
+        }
+    }
+}
+
 /// Parses a color identifier (number, hex string, or named constant) into a
 /// Ratatui Color respecting the given terminal color tier.
 pub fn parse_color_value_with_tier(val: &serde_json::Value, tier: ColorTier) -> Option<Color> {

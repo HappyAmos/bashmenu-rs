@@ -35,16 +35,21 @@ fn test_status_gutter_interpolation() {
 }
 
 #[test]
-fn test_config_dir_alias_to_bashmenu_dir() {
+fn test_config_dir_and_short_alias() {
     let config = BashMenuConfig::default();
     let mut ctx = MacroContext::new(&config);
-    ctx.bashmenu_dir = std::path::PathBuf::from("/etc/bashmenu_custom");
+    ctx.config_dir = std::path::PathBuf::from("/etc/bashmenu_custom");
 
     let result = interpolate_placeholders("Path: {config_dir}/scripts", &ctx);
     assert_eq!(result, "Path: /etc/bashmenu_custom/scripts");
 
-    let both = interpolate_placeholders("{bashmenu_dir} == {config_dir}", &ctx);
+    let both = interpolate_placeholders("{config} == {config_dir}", &ctx);
     assert_eq!(both, "/etc/bashmenu_custom == /etc/bashmenu_custom");
+
+    assert_eq!(
+        interpolate_placeholders("{bashmenu_dir}", &ctx),
+        "{bashmenu_dir}"
+    );
 }
 
 #[test]
@@ -107,7 +112,7 @@ fn test_right_aligned_bracket_placeholders_expansion() {
     );
 
     let mut ctx = MacroContext::new(&config);
-    ctx.bashmenu_dir = std::path::PathBuf::from("/home/user/.config/bashmenu");
+    ctx.config_dir = std::path::PathBuf::from("/home/user/.config/bashmenu");
 
     let test_cases = vec![
         (
@@ -210,7 +215,7 @@ fn test_profile_and_editor_placeholders_expansion() {
 
     // Verify bashmenu.md expansion
     let help_action =
-        interpolate_placeholders("{scripts_dir}/rich.sh {bashmenu_dir}/bashmenu.md", &ctx);
+        interpolate_placeholders("{scripts_dir}/rich.sh {config_dir}/bashmenu.md", &ctx);
     assert!(help_action.ends_with("/bashmenu.md"));
     assert!(help_action.contains("/scripts/rich.sh"));
 }
@@ -317,7 +322,7 @@ fn test_file_and_dir_picker_macros_and_modifiers() {
     let config = load_config(fixture).expect("load config");
     let mut ctx = MacroContext::new(&config);
     ctx.home_dir = PathBuf::from("/home/testuser");
-    ctx.bashmenu_dir = PathBuf::from("/home/testuser/.config/bashmenu");
+    ctx.config_dir = PathBuf::from("/home/testuser/.config/bashmenu");
 
     // 1. Extract picker specs
     let spec1 = extract_picker_spec("cd {dir_picker_new} && opencode", &ctx, Some("~/github"))
@@ -328,7 +333,7 @@ fn test_file_and_dir_picker_macros_and_modifiers() {
     assert_eq!(spec1.start_dir, PathBuf::from("/home/testuser/github"));
 
     let spec2 = extract_picker_spec(
-        "cat {file_picker:path:{bashmenu_dir}/scripts:name}",
+        "cat {file_picker:path:{config_dir}/scripts:name}",
         &ctx,
         None,
     )
@@ -430,7 +435,7 @@ fn test_shell_and_macro_injection_defense_issue_91() {
     let config = load_config(fixture).expect("load config");
     let mut ctx = MacroContext::new(&config);
     ctx.home_dir = PathBuf::from("/home/testuser");
-    ctx.bashmenu_dir = PathBuf::from("/home/testuser/.config/bashmenu");
+    ctx.config_dir = PathBuf::from("/home/testuser/.config/bashmenu");
 
     // 1. POSIX single-quote helper & quote-context preservation
     assert_eq!(
@@ -528,7 +533,7 @@ fn test_shell_and_macro_injection_defense_issue_91() {
     macro_item.apply_param_placeholder("{command:echo PWNED}{toast:5:\"Fake\"}");
     let expected = format!(
         "{}/scripts/tool.sh '{{command:echo PWNED}}{{toast:5:\"Fake\"}}'",
-        ctx.bashmenu_dir.display()
+        ctx.config_dir.display()
     );
     assert_eq!(macro_item.command.as_deref(), Some(expected.as_str()));
     // Idempotent second call must NOT evaluate {command:...} from user input
@@ -762,8 +767,8 @@ fn test_info_macro_and_frontmatter_dimensions() {
     assert!(body.starts_with("| Key | Val |"));
 
     assert_eq!(
-        bashmenu_core::extract_info_macro_path("run {info:{bashmenu_dir}/info.md} now").as_deref(),
-        Some("{bashmenu_dir}/info.md")
+        bashmenu_core::extract_info_macro_path("run {info:{config_dir}/info.md} now").as_deref(),
+        Some("{config_dir}/info.md")
     );
     assert_eq!(
         bashmenu_core::extract_info_macro_path("{info:~/.config/bashmenu/info.md}").as_deref(),
@@ -775,9 +780,9 @@ fn test_info_macro_and_frontmatter_dimensions() {
         Some("~/.config/bashmenu/playground.md")
     );
     assert_eq!(
-        bashmenu_core::extract_info_macro_path("open {imarkdown:{bashmenu_dir}/wizard.md}")
+        bashmenu_core::extract_info_macro_path("open {imarkdown:{config_dir}/wizard.md}")
             .as_deref(),
-        Some("{bashmenu_dir}/wizard.md")
+        Some("{config_dir}/wizard.md")
     );
     assert_eq!(
         bashmenu_core::extract_info_macro_path("{{imarkdown:escaped.md}}"),
@@ -804,17 +809,17 @@ fn test_info_macro_and_frontmatter_dimensions() {
     let mut ctx = MacroContext::new(&config)
         .with_app_version("9.9.9")
         .with_color_mode("256 color");
-    ctx.bashmenu_dir = td.clone();
+    ctx.config_dir = td.clone();
 
     let (rendered_fm, rendered_body) = ctx
-        .render_info_file("{bashmenu_dir}/info.md")
+        .render_info_file("{config_dir}/info.md")
         .expect("info.md should render");
     assert_eq!(rendered_fm.title.as_deref(), Some("Custom Info 9.9.9"));
     assert_eq!(rendered_fm.width, Some(75));
     assert_eq!(rendered_fm.height, Some(50));
     assert!(rendered_body.contains("| Mode | 256 color |"));
 
-    let inline = interpolate_placeholders("{info:{bashmenu_dir}/info.md}", &ctx);
+    let inline = interpolate_placeholders("{info:{config_dir}/info.md}", &ctx);
     assert_eq!(inline, rendered_body);
 
     let _ = std::fs::remove_dir_all(&td);
@@ -951,9 +956,9 @@ fn test_allow_command_macros_guard_local_mode_and_info_file_issue_95() {
     )
     .expect("write untrusted info.md");
 
-    let trusted_ctx = MacroContext::new(&config).with_bashmenu_dir(tmp.clone());
+    let trusted_ctx = MacroContext::new(&config).with_config_dir(tmp.clone());
     let (fm, body) = trusted_ctx
-        .render_info_file("{bashmenu_dir}/untrusted.md")
+        .render_info_file("{config_dir}/untrusted.md")
         .expect("render info");
     assert_eq!(
         fm.title.as_deref(),

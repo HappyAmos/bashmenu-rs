@@ -41,7 +41,7 @@ fn test_repo_mode_notebook_isolation() {
     let cfg =
         bashmenu_core::load_config(repo_root.join("defaults/bashmenu.yml")).unwrap_or_default();
     let ctx = bashmenu_core::MacroContext::new(&cfg)
-        .with_bashmenu_dir(repo_root.clone())
+        .with_dev_dir(repo_root.clone())
         .with_repo_mode(true);
     let resolved = bashmenu_core::resolve_notebook_path(Some("{notebooks_dir}/notes.yml"), &ctx);
     assert_eq!(

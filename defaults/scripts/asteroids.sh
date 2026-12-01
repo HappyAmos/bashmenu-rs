@@ -55,7 +55,7 @@ if [ -z "$CACHE_DIR" ]; then
         fi
         if [ -n "$RAW_CACHE" ] && [ "$RAW_CACHE" != "null" ]; then
             CACHE_DIR="${RAW_CACHE//\{home\}/$HOME}"
-            CACHE_DIR="${CACHE_DIR//\{bashmenu_dir\}/$(dirname "$SCRIPT_DIR")}"
+            CACHE_DIR="${CACHE_DIR//\{config_dir\}/$(dirname "$SCRIPT_DIR")}"
         fi
     fi
 fi

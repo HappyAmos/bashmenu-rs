@@ -32,6 +32,7 @@ pub fn display_markdown(file_path: &Path) {
     // 1. Try to render via native bmpager
     if let Some(bmpager) = find_bmpager() {
         let mut cmd = Command::new(bmpager);
+        bashmenu_core::apply_runtime_mode_args(&mut cmd);
         cmd.arg("--markdown");
         cmd.arg(file_path);
 

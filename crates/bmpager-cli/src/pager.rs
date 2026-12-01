@@ -12,19 +12,113 @@ use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
+use std::borrow::Cow;
 use std::io::{stdout, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+/// Incremental viewport-driven syntax highlighter backed by
+/// `bashmenu_core::DocumentHighlighter`. Only parses up to the bottom visible
+/// row so opening large source files is instantaneous.
+pub struct LazySyntaxHighlighter {
+    /// Active `syntect` language grammar.
+    syntax: &'static bashmenu_core::syntax::SyntaxReference,
+    /// Stateful incremental highlighter with checkpoint caching.
+    highlighter: bashmenu_core::DocumentHighlighter,
+    /// Unwrapped logical lines when `wrap_text` is enabled (`None` when
+    /// `Pager::lines` itself holds the unwrapped logical lines).
+    logical_lines: Option<Vec<String>>,
+    /// Mapping from each wrapped display row to `(logical_row, sub_row)` when
+    /// `wrap_text` is enabled.
+    wrap_map: Option<Vec<(usize, usize)>>,
+}
+
+impl LazySyntaxHighlighter {
+    /// Creates an unwrapped lazy highlighter operating directly on `Pager::lines`.
+    pub fn new(syntax: &'static bashmenu_core::syntax::SyntaxReference) -> Self {
+        Self {
+            syntax,
+            highlighter: bashmenu_core::DocumentHighlighter::new(syntax),
+            logical_lines: None,
+            wrap_map: None,
+        }
+    }
+
+    /// Creates a wrapped lazy highlighter operating on `logical_lines` with a
+    /// display-row-to-`(logical_row, sub_row)` map.
+    pub fn new_wrapped(
+        syntax: &'static bashmenu_core::syntax::SyntaxReference,
+        logical_lines: Vec<String>,
+        wrap_map: Vec<(usize, usize)>,
+    ) -> Self {
+        Self {
+            syntax,
+            highlighter: bashmenu_core::DocumentHighlighter::new(syntax),
+            logical_lines: Some(logical_lines),
+            wrap_map: Some(wrap_map),
+        }
+    }
+}
+
+/// Applies `syntect` `SyntaxSpan` colors from `palette` onto a single source line.
+pub fn format_highlighted_line(
+    line: &str,
+    spans: &[bashmenu_core::SyntaxSpan],
+    palette: &bashmenu_tui::ResolvedSyntaxPalette,
+) -> String {
+    if spans.is_empty() {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len() + spans.len() * 16);
+    for sp in spans {
+        let seg = &line[sp.start.min(line.len())..sp.end.min(line.len())];
+        let esc = palette.ansi_escape_for_span(sp);
+        if esc.is_empty() {
+            out.push_str(seg);
+        } else {
+            out.push_str(&esc);
+            out.push_str(seg);
+            out.push_str("\x1b[0m");
+        }
+    }
+    out
+}
+
+/// Soft-wraps `logical_lines` to `max_width` columns while recording the
+/// `(logical_row, sub_row)` mapping for each emitted display line.
+pub fn wrap_lines_with_map(
+    logical_lines: &[String],
+    max_width: usize,
+) -> (Vec<String>, Vec<(usize, usize)>) {
+    let mut display = Vec::with_capacity(logical_lines.len());
+    let mut map = Vec::with_capacity(logical_lines.len());
+    for (l_idx, line) in logical_lines.iter().enumerate() {
+        let wrapped = crate::ansi::wrap_text_line(line, max_width);
+        for (sub_idx, wline) in wrapped.into_iter().enumerate() {
+            display.push(wline);
+            map.push((l_idx, sub_idx));
+        }
+    }
+    if display.is_empty() {
+        display.push(String::new());
+        map.push((0, 0));
+    }
+    (display, map)
+}
+
 /// Interactive terminal pager state machine.
 pub struct Pager {
-    /// Document lines with formatting codes intact
+    /// Document lines with formatting codes intact (or plain lines when `lazy_syntax` is active)
     pub lines: Vec<String>,
     /// Original raw text content retained for lossless wrap toggling and resize reflow
     pub raw_content: String,
     /// Multi-frame animated GIFs anchored to line offsets in `lines`
     pub animations: Vec<crate::markdown::AnimatedImage>,
+    /// Active theme syntax palette used when rendering syntax-highlighted lines or Markdown
+    pub syntax_palette: bashmenu_tui::ResolvedSyntaxPalette,
+    /// Optional viewport-lazy syntax highlighter for non-Markdown / raw-mode documents
+    pub lazy_syntax: Option<LazySyntaxHighlighter>,
     /// When `true`, bypasses active content renderers (e.g. Markdown) to show raw source text
     pub raw_mode: bool,
     /// 1-based index of the line currently at the top of the viewport
@@ -66,9 +160,25 @@ impl Drop for PagerTerminalGuard {
     }
 }
 
+impl Drop for Pager {
+    fn drop(&mut self) {
+        for anim in &self.animations {
+            anim.cancel_pending();
+        }
+    }
+}
+
 impl Pager {
     /// Initializes a new interactive pager with document lines and configuration arguments.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(lines: Vec<String>, args: PagerArgs) -> Self {
+        let raw_content = lines.join("\n");
+        Self::new_with_raw(lines, raw_content, args)
+    }
+
+    /// Initializes a new interactive pager with pre-split display lines and the
+    /// original raw document string, avoiding a redundant `lines.join("\n")` copy.
+    pub fn new_with_raw(lines: Vec<String>, raw_content: String, args: PagerArgs) -> Self {
         let total = lines.len();
         let target_file = if !args.files.is_empty() {
             Some(args.files[0].clone())
@@ -76,11 +186,12 @@ impl Pager {
             args.associated_file.clone()
         };
 
-        let raw_content = lines.join("\n");
         let mut pager = Self {
             lines,
             raw_content,
             animations: Vec::new(),
+            syntax_palette: bashmenu_tui::ResolvedSyntaxPalette::default(),
+            lazy_syntax: None,
             raw_mode: false,
             top_line: 1,
             total,
@@ -100,8 +211,23 @@ impl Pager {
 
     /// Attaches the original unformatted raw content so toggling wrap (`w`) or
     /// resizing the terminal reflows text losslessly.
+    #[allow(dead_code)]
     pub fn with_raw_content(mut self, raw_content: String) -> Self {
         self.raw_content = raw_content;
+        self
+    }
+
+    /// Attaches the active theme syntax palette so resize/raw-toggle reflows
+    /// preserve themed Markdown code highlighting.
+    pub fn with_syntax_palette(mut self, palette: bashmenu_tui::ResolvedSyntaxPalette) -> Self {
+        self.syntax_palette = palette;
+        self
+    }
+
+    /// Attaches a viewport-lazy `DocumentHighlighter` for incremental syntax
+    /// highlighting on visible lines.
+    pub fn with_lazy_syntax(mut self, lazy: Option<LazySyntaxHighlighter>) -> Self {
+        self.lazy_syntax = lazy;
         self
     }
 
@@ -112,7 +238,8 @@ impl Pager {
     }
 
     /// Returns the shortest wait duration until the next visible animated GIF
-    /// frame should advance, or `None` if no animations are currently visible.
+    /// frame should advance (or pending background frames should be polled), or
+    /// `None` if no animations are currently visible.
     fn next_animation_timeout(&self) -> Option<Duration> {
         if self.animations.is_empty() {
             return None;
@@ -128,7 +255,13 @@ impl Pager {
             }
             let anim_end = anim.start_line + h;
             if anim.start_line < view_end && anim_end > view_start {
-                let wait = anim.next_tick.saturating_duration_since(now);
+                let wait = if anim.pending.is_some() {
+                    Duration::from_millis(50)
+                } else if anim.frames.len() > 1 {
+                    anim.next_tick.saturating_duration_since(now)
+                } else {
+                    continue;
+                };
                 earliest = Some(match earliest {
                     Some(cur) => cur.min(wait),
                     None => wait,
@@ -150,6 +283,10 @@ impl Pager {
         let mut changed = false;
 
         for anim in &mut self.animations {
+            let arrived = anim.poll_pending();
+            if arrived {
+                anim.next_tick = now;
+            }
             if anim.frames.len() <= 1 {
                 continue;
             }
@@ -173,35 +310,85 @@ impl Pager {
     /// Rebuilds display `lines` from `raw_content` using the current wrap/markdown
     /// mode and terminal width, clamping `top_line` safely.
     pub fn rebuild_lines(&mut self) {
+        for anim in &self.animations {
+            anim.cancel_pending();
+        }
         let width = self.cols.clamp(20, 500);
-        let md_base_dir = self
+        let source_path = self
             .args
             .associated_file
-            .as_ref()
-            .or_else(|| self.args.files.first())
-            .and_then(|p| p.parent())
-            .map(std::path::Path::to_path_buf);
-        let mut rebuilt: Vec<String> = if self.args.markdown && !self.raw_mode {
-            let rendered = crate::markdown::render_markdown_full(
+            .as_deref()
+            .or_else(|| self.args.files.first().map(PathBuf::as_path));
+        let md_base_dir = source_path.and_then(|p| p.parent()).map(Path::to_path_buf);
+
+        if self.args.markdown && !self.raw_mode {
+            self.lazy_syntax = None;
+            let rendered = crate::markdown::render_markdown_themed_with_gif_mode(
                 &self.raw_content,
                 width,
                 md_base_dir.as_deref(),
                 !self.args.strip_colors,
                 self.args.remote_images,
+                &self.syntax_palette,
+                !self.args.no_syntax && !self.args.strip_colors,
+                crate::markdown::GifDecodeMode::BackgroundStream,
             );
             self.animations = rendered.animations;
-            rendered.text.lines().map(|s| s.to_string()).collect()
-        } else if self.args.wrap_text {
-            self.animations.clear();
-            crate::ansi::wrap_text_content(&self.raw_content, width)
+            let mut rebuilt: Vec<String> = rendered.text.lines().map(|s| s.to_string()).collect();
+            if rebuilt.len() > self.args.max_lines {
+                rebuilt.truncate(self.args.max_lines);
+            }
+            self.lines = rebuilt;
         } else {
             self.animations.clear();
-            self.raw_content.lines().map(|s| s.to_string()).collect()
-        };
-        if rebuilt.len() > self.args.max_lines {
-            rebuilt.truncate(self.args.max_lines);
+            let can_highlight = !self.args.no_syntax
+                && !self.args.strip_colors
+                && (self.args.syntax.is_some() || !self.raw_content.contains('\x1b'));
+            let detected_syntax = if can_highlight {
+                self.lazy_syntax.as_ref().map(|l| l.syntax).or_else(|| {
+                    bashmenu_core::detect_syntax(
+                        source_path,
+                        self.raw_content.lines().next(),
+                        self.args.syntax.as_deref(),
+                    )
+                })
+            } else {
+                None
+            };
+
+            if self.args.wrap_text {
+                if let Some(syn) = detected_syntax {
+                    let logical_lines: Vec<String> =
+                        self.raw_content.lines().map(|s| s.to_string()).collect();
+                    let (mut display, mut wrap_map) = wrap_lines_with_map(&logical_lines, width);
+                    if display.len() > self.args.max_lines {
+                        display.truncate(self.args.max_lines);
+                        wrap_map.truncate(self.args.max_lines);
+                    }
+                    self.lines = display;
+                    self.lazy_syntax = Some(LazySyntaxHighlighter::new_wrapped(
+                        syn,
+                        logical_lines,
+                        wrap_map,
+                    ));
+                } else {
+                    self.lazy_syntax = None;
+                    let mut rebuilt = crate::ansi::wrap_text_content(&self.raw_content, width);
+                    if rebuilt.len() > self.args.max_lines {
+                        rebuilt.truncate(self.args.max_lines);
+                    }
+                    self.lines = rebuilt;
+                }
+            } else {
+                let mut rebuilt: Vec<String> =
+                    self.raw_content.lines().map(|s| s.to_string()).collect();
+                if rebuilt.len() > self.args.max_lines {
+                    rebuilt.truncate(self.args.max_lines);
+                }
+                self.lines = rebuilt;
+                self.lazy_syntax = detected_syntax.map(LazySyntaxHighlighter::new);
+            }
         }
-        self.lines = rebuilt;
         self.total = self.lines.len();
         self.clamp_top();
     }
@@ -565,21 +752,98 @@ impl Pager {
         bar
     }
 
+    /// Advances the incremental `DocumentHighlighter` frontier only up to the
+    /// bottom visible row `last_shown` (1-based inclusive).
+    pub fn ensure_visible_highlighted(&mut self, last_shown: usize) {
+        let Some(ref mut lazy) = self.lazy_syntax else {
+            return;
+        };
+        if last_shown == 0 {
+            return;
+        }
+        if let (Some(ref logical_lines), Some(ref wrap_map)) = (&lazy.logical_lines, &lazy.wrap_map)
+        {
+            let start_idx = self.top_line.saturating_sub(1);
+            let end_idx = last_shown.min(wrap_map.len());
+            if let Some(max_logical) = wrap_map
+                .get(start_idx..end_idx)
+                .and_then(|slice| slice.iter().map(|&(l, _)| l).max())
+            {
+                lazy.highlighter
+                    .ensure_highlighted(logical_lines, max_logical + 1);
+            }
+        } else {
+            lazy.highlighter.ensure_highlighted(&self.lines, last_shown);
+        }
+    }
+
+    /// Returns the ANSI-formatted display line at 0-based `idx`, applying cached
+    /// lazy syntax spans when `lazy_syntax` is active.
+    pub fn display_line_for_render(
+        &self,
+        idx: usize,
+        wrap_cache: &mut Option<(usize, Vec<String>)>,
+    ) -> Cow<'_, str> {
+        let fallback = self.lines.get(idx).map(|s| s.as_str()).unwrap_or("");
+        if self.args.strip_colors {
+            return Cow::Borrowed(fallback);
+        }
+        let Some(ref lazy) = self.lazy_syntax else {
+            return Cow::Borrowed(fallback);
+        };
+        if let (Some(ref logical_lines), Some(ref wrap_map)) = (&lazy.logical_lines, &lazy.wrap_map)
+        {
+            let Some(&(l_idx, sub_idx)) = wrap_map.get(idx) else {
+                return Cow::Borrowed(fallback);
+            };
+            let need_compute = wrap_cache
+                .as_ref()
+                .map(|(cached_l, _)| *cached_l != l_idx)
+                .unwrap_or(true);
+            if need_compute {
+                let raw_line = logical_lines.get(l_idx).map(|s| s.as_str()).unwrap_or("");
+                let highlighted = if let Some(spans) = lazy.highlighter.cached_line(l_idx) {
+                    format_highlighted_line(raw_line, spans, &self.syntax_palette)
+                } else {
+                    raw_line.to_string()
+                };
+                let width = self.cols.clamp(20, 500);
+                let wrapped = crate::ansi::wrap_text_line(&highlighted, width);
+                *wrap_cache = Some((l_idx, wrapped));
+            }
+            if let Some((_, ref wrapped)) = wrap_cache {
+                if let Some(line) = wrapped.get(sub_idx) {
+                    return Cow::Owned(line.clone());
+                }
+            }
+            return Cow::Borrowed(fallback);
+        }
+
+        if let Some(spans) = lazy.highlighter.cached_line(idx) {
+            if !spans.is_empty() {
+                return Cow::Owned(format_highlighted_line(
+                    fallback,
+                    spans,
+                    &self.syntax_palette,
+                ));
+            }
+        }
+        Cow::Borrowed(fallback)
+    }
+
     /// Redraws visible document lines, trailing tildes, and status bar into stdout.
-    fn render(&self) -> anyhow::Result<()> {
+    fn render(&mut self) -> anyhow::Result<()> {
         let last_shown = (self.top_line + self.page_rows - 1).min(self.total);
+        self.ensure_visible_highlighted(last_shown);
         let bar_line = self.build_bar(last_shown);
 
         let mut frame = String::with_capacity(self.rows * (self.cols + 16));
         let mut row = 1;
+        let mut wrap_cache: Option<(usize, Vec<String>)> = None;
 
         for line_idx in self.top_line..=last_shown {
-            let raw_line = self
-                .lines
-                .get(line_idx - 1)
-                .map(|s| s.as_str())
-                .unwrap_or("");
-            let clipped = clip_ansi_line(raw_line, self.cols, self.args.strip_colors);
+            let raw_line = self.display_line_for_render(line_idx - 1, &mut wrap_cache);
+            let clipped = clip_ansi_line(&raw_line, self.cols, self.args.strip_colors);
             frame.push_str(&format!("\x1b[{};1H{}\x1b[0m\x1b[K", row, clipped));
             row += 1;
         }
@@ -1067,5 +1331,145 @@ mod tests {
             .unwrap();
         assert!(!pager.raw_mode);
         assert!(!pager.lines.iter().any(|l| l.starts_with("# Hello Heading")));
+    }
+
+    #[test]
+    fn test_pager_animated_gif_background_stream_and_static_first_frame() {
+        let dir = std::env::temp_dir().join(format!("bmpager_bg_gif_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let gif_path = dir.join("stream.gif");
+
+        {
+            let file = std::fs::File::create(&gif_path).expect("create gif");
+            let mut enc = image::codecs::gif::GifEncoder::new(file);
+            let mut f0 = image::RgbaImage::new(4, 4);
+            for px in f0.pixels_mut() {
+                *px = image::Rgba([255, 0, 0, 255]);
+            }
+            let mut f1 = image::RgbaImage::new(4, 4);
+            for px in f1.pixels_mut() {
+                *px = image::Rgba([0, 255, 0, 255]);
+            }
+            let delay = image::Delay::from_numer_denom_ms(100, 1);
+            enc.encode_frame(image::Frame::from_parts(f0, 0, 0, delay))
+                .expect("encode f0");
+            enc.encode_frame(image::Frame::from_parts(f1, 0, 0, delay))
+                .expect("encode f1");
+        }
+
+        let palette = bashmenu_tui::ResolvedSyntaxPalette::default();
+
+        // 1. StaticFirstFrame decodes only frame 0 and produces no animations
+        let static_md = crate::markdown::render_markdown_themed_with_gif_mode(
+            "![Stream](stream.gif)\n",
+            80,
+            Some(&dir),
+            true,
+            false,
+            &palette,
+            false,
+            crate::markdown::GifDecodeMode::StaticFirstFrame,
+        );
+        assert!(static_md.animations.is_empty());
+        assert!(static_md.text.contains("38;2;255;0;0"));
+
+        // 2. BackgroundStream returns frame 0 immediately and streams frame 1 in background
+        let bg_md = crate::markdown::render_markdown_themed_with_gif_mode(
+            "![Stream](stream.gif)\n",
+            80,
+            Some(&dir),
+            true,
+            false,
+            &palette,
+            false,
+            crate::markdown::GifDecodeMode::BackgroundStream,
+        );
+        assert_eq!(bg_md.animations.len(), 1);
+        assert_eq!(bg_md.animations[0].frames.len(), 1);
+
+        let lines: Vec<String> = bg_md.text.lines().map(String::from).collect();
+        let mut pager = Pager::new(lines, PagerArgs::default()).with_animations(bg_md.animations);
+        let start = pager.animations[0].start_line;
+        assert!(pager.lines[start].contains("38;2;255;0;0"));
+
+        // Wait briefly for the background worker to deliver frame 1
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pager.animations[0].frames.len() < 2 && Instant::now() < deadline {
+            pager.tick_animations();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(pager.animations[0].frames.len(), 2);
+        assert!(pager.lines[start].contains("38;2;0;255;0"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_pager_lazy_syntax_highlighter_unwrapped_and_wrapped() {
+        let rust = bashmenu_core::detect_syntax(None, None, Some("rust")).expect("Rust syntax");
+        let lines: Vec<String> = (0..500)
+            .map(|i| {
+                format!(
+                    "fn func_{i}() {{ let value_{i} = {i}; // long comment for wrapping test }}"
+                )
+            })
+            .collect();
+        let raw = lines.join("\n");
+        let args = PagerArgs {
+            syntax: Some("rust".to_string()),
+            ..Default::default()
+        };
+
+        let mut pager = Pager::new_with_raw(lines, raw, args)
+            .with_lazy_syntax(Some(LazySyntaxHighlighter::new(rust)));
+        pager.cols = 40;
+        pager.page_rows = 20;
+
+        // Only highlight the first visible viewport (lines 1..=20)
+        pager.ensure_visible_highlighted(20);
+        {
+            let lazy = pager.lazy_syntax.as_ref().expect("lazy syntax active");
+            assert!(
+                lazy.highlighter.cached_line(0).is_some(),
+                "line 0 should be highlighted"
+            );
+            assert!(
+                lazy.highlighter.cached_line(19).is_some(),
+                "line 19 should be highlighted"
+            );
+            assert!(
+                lazy.highlighter.cached_line(499).is_none(),
+                "off-screen line 499 must remain unparsed until scrolled into view"
+            );
+        }
+
+        let mut wrap_cache = None;
+        let rendered_line0 = pager.display_line_for_render(0, &mut wrap_cache);
+        assert!(
+            rendered_line0.contains("\x1b["),
+            "expected ANSI syntax highlighting on visible line 0: {rendered_line0}"
+        );
+        assert!(rendered_line0.contains("func_0"));
+
+        // Toggle wrap ('w') -> switches to wrapped lazy syntax mode and still highlights visible lines
+        pager.toggle_wrap();
+        assert!(pager.args.wrap_text);
+        pager.ensure_visible_highlighted(20);
+        let mut wrap_cache2 = None;
+        let wrapped_line0 = pager.display_line_for_render(0, &mut wrap_cache2);
+        assert!(
+            wrapped_line0.contains("\x1b["),
+            "expected ANSI syntax highlighting on wrapped line 0: {wrapped_line0}"
+        );
+        assert!(
+            pager
+                .lazy_syntax
+                .as_ref()
+                .expect("lazy syntax active")
+                .highlighter
+                .cached_line(499)
+                .is_none(),
+            "off-screen line 499 must remain unparsed in wrapped mode too"
+        );
     }
 }

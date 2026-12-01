@@ -242,14 +242,10 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     fi
 done
 
-# Symlink assets and scripts into user config directory if present
+# Symlink assets and locales into user config directory if present
 if [ -d "$SCRIPT_DIR/assets" ]; then
     ln -sfn "$SCRIPT_DIR/assets" "$CONFIG_DIR/assets"
     echo "  [+] Symlinked assets -> $CONFIG_DIR/assets"
-fi
-if [ -d "$SCRIPT_DIR/scripts" ]; then
-    ln -sfn "$SCRIPT_DIR/scripts" "$CONFIG_DIR/scripts"
-    echo "  [+] Symlinked scripts -> $CONFIG_DIR/scripts"
 fi
 if [ -f "$SCRIPT_DIR/assets/bashmenu.md" ]; then
     ln -sfn "$SCRIPT_DIR/assets/bashmenu.md" "$CONFIG_DIR/bashmenu.md"
@@ -259,12 +255,32 @@ if [ -d "$SCRIPT_DIR/locales" ]; then
     ln -sfn "$SCRIPT_DIR/locales" "$CONFIG_DIR/locales"
     echo "  [+] Symlinked locales -> $CONFIG_DIR/locales"
 fi
-if [ -d "$SCRIPT_DIR/templates" ]; then
-    ln -sfn "$SCRIPT_DIR/templates" "$CONFIG_DIR/templates"
-    echo "  [+] Symlinked templates -> $CONFIG_DIR/templates"
+
+# Copy scripts and templates into user config directory (real directories, not symlinks)
+SCRIPTS_SRC="$SCRIPT_DIR/defaults/scripts"
+if [ -d "$SCRIPTS_SRC" ]; then
+    if [ -L "$CONFIG_DIR/scripts" ]; then
+        rm -f "$CONFIG_DIR/scripts"
+    fi
+    mkdir -p "$CONFIG_DIR/scripts"
+    cp -Rf "$SCRIPTS_SRC"/. "$CONFIG_DIR/scripts/"
+    echo "  [+] Installed scripts -> $CONFIG_DIR/scripts"
 fi
 
-# Initialize user notebooks directory if missing
+TEMPLATES_SRC="$SCRIPT_DIR/defaults/templates"
+if [ -d "$TEMPLATES_SRC" ]; then
+    if [ -L "$CONFIG_DIR/templates" ]; then
+        rm -f "$CONFIG_DIR/templates"
+    fi
+    mkdir -p "$CONFIG_DIR/templates"
+    cp -Rf "$TEMPLATES_SRC"/. "$CONFIG_DIR/templates/"
+    echo "  [+] Installed templates -> $CONFIG_DIR/templates"
+fi
+
+# Initialize user notebooks directory (real directory, not symlink)
+if [ -L "$CONFIG_DIR/notebooks" ]; then
+    rm -f "$CONFIG_DIR/notebooks"
+fi
 if [ -f "$SCRIPT_DIR/defaults/notes.yml" ] && [ ! -f "$CONFIG_DIR/notebooks/notes.yml" ] && [ ! -f "$CONFIG_DIR/notes.yml" ]; then
     mkdir -p "$CONFIG_DIR/notebooks"
     cp "$SCRIPT_DIR/defaults/notes.yml" "$CONFIG_DIR/notebooks/notes.yml"

@@ -28,6 +28,7 @@ fn main() {
         }
     };
 
+    bashmenu_core::init_runtime_path_mode(args.local, args.repo);
     bashmenu_core::init_locale_from_env(args.locale.as_deref(), None);
 
     // 3. Collect Raw Input
@@ -70,10 +71,7 @@ fn main() {
         }
     }
 
-    // 4. Resolve active BashMenu theme syntax palette
-    let syntax_palette = load_active_syntax_palette(args.theme.as_deref());
-
-    // 5. Check Markdown flag or auto-detection
+    // 4. Check Markdown flag or auto-detection
     let is_markdown = args.markdown
         || (args.files.len() == 1
             && args.files[0]
@@ -82,8 +80,17 @@ fn main() {
                 .unwrap_or(false)
             && args.markdown);
 
+    // 5. Resolve active BashMenu theme syntax palette only when colors/syntax are active
+    let syntax_palette = if args.strip_colors || (!is_markdown && args.no_syntax) {
+        bashmenu_tui::ResolvedSyntaxPalette::default()
+    } else {
+        load_active_syntax_palette(args.theme.as_deref())
+    };
+
     let (cols, _) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_width = (cols as usize).clamp(20, 500);
+
+    let is_tty = stdout().is_terminal();
 
     // 6. Format and split content into lines
     let source_path = args
@@ -95,8 +102,14 @@ fn main() {
         .and_then(|p| p.parent())
         .map(std::path::Path::to_path_buf);
     let mut md_animations = Vec::new();
+    let mut lazy_syntax: Option<pager::LazySyntaxHighlighter> = None;
     let mut lines: Vec<String> = if is_markdown {
-        let rendered = markdown::render_markdown_themed(
+        let gif_mode = if is_tty {
+            markdown::GifDecodeMode::BackgroundStream
+        } else {
+            markdown::GifDecodeMode::StaticFirstFrame
+        };
+        let rendered = markdown::render_markdown_themed_with_gif_mode(
             &raw_content,
             term_width,
             md_base_dir.as_deref(),
@@ -104,6 +117,7 @@ fn main() {
             args.remote_images,
             &syntax_palette,
             !args.no_syntax && !args.strip_colors,
+            gif_mode,
         );
         md_animations = rendered.animations;
         rendered.text.lines().map(|s| s.to_string()).collect()
@@ -111,24 +125,60 @@ fn main() {
         let can_highlight = !args.no_syntax
             && !args.strip_colors
             && (args.syntax.is_some() || !raw_content.contains('\x1b'));
-        let highlighted_content = if can_highlight {
-            if let Some(syn) = bashmenu_core::detect_syntax(
+        let detected_syntax = if can_highlight {
+            bashmenu_core::detect_syntax(
                 source_path,
                 raw_content.lines().next(),
                 args.syntax.as_deref(),
-            ) {
-                render_syntax_highlighted_ansi(&raw_content, syn, &syntax_palette)
-            } else {
-                raw_content.clone()
-            }
+            )
         } else {
-            raw_content.clone()
+            None
         };
 
-        if args.wrap_text {
-            ansi::wrap_text_content(&highlighted_content, term_width)
+        if is_tty {
+            // Interactive TTY: defer syntax highlighting lazily to visible lines
+            // via `bashmenu_core::DocumentHighlighter` (same architecture as `bashedit`).
+            if args.wrap_text {
+                if let Some(syn) = detected_syntax {
+                    let logical_lines: Vec<String> =
+                        raw_content.lines().map(|s| s.to_string()).collect();
+                    let (mut display, mut wrap_map) =
+                        pager::wrap_lines_with_map(&logical_lines, term_width);
+                    if display.len() > args.max_lines {
+                        display.truncate(args.max_lines);
+                        wrap_map.truncate(args.max_lines);
+                        truncated = true;
+                    }
+                    lazy_syntax = Some(pager::LazySyntaxHighlighter::new_wrapped(
+                        syn,
+                        logical_lines,
+                        wrap_map,
+                    ));
+                    display
+                } else {
+                    ansi::wrap_text_content(&raw_content, term_width)
+                }
+            } else {
+                lazy_syntax = detected_syntax.map(pager::LazySyntaxHighlighter::new);
+                raw_content.lines().map(|s| s.to_string()).collect()
+            }
         } else {
-            highlighted_content.lines().map(|s| s.to_string()).collect()
+            // Non-TTY passthrough: highlight eagerly for piped stdout output.
+            let highlighted: std::borrow::Cow<'_, str> = if let Some(syn) = detected_syntax {
+                std::borrow::Cow::Owned(render_syntax_highlighted_ansi(
+                    &raw_content,
+                    syn,
+                    &syntax_palette,
+                ))
+            } else {
+                std::borrow::Cow::Borrowed(&raw_content)
+            };
+
+            if args.wrap_text {
+                ansi::wrap_text_content(&highlighted, term_width)
+            } else {
+                highlighted.lines().map(|s| s.to_string()).collect()
+            }
         }
     };
     if lines.len() > args.max_lines {
@@ -137,21 +187,22 @@ fn main() {
     }
 
     // 6. Passthrough mode if stdout is not a TTY
-    if !stdout().is_terminal() {
-        use std::io::{ErrorKind, Write};
-        let mut out = stdout();
+    if !is_tty {
+        use std::io::{BufWriter, ErrorKind, Write};
+        let mut out = BufWriter::new(stdout().lock());
         for line in &lines {
-            let out_line = if args.strip_colors {
-                ansi::strip_ansi(line)
+            let res = if args.strip_colors {
+                writeln!(out, "{}", ansi::strip_ansi(line))
             } else {
-                line.clone()
+                writeln!(out, "{}", line)
             };
-            if let Err(e) = writeln!(out, "{}", out_line) {
+            if let Err(e) = res {
                 if e.kind() == ErrorKind::BrokenPipe {
                     exit(0);
                 }
             }
         }
+        let _ = out.flush();
         if truncated {
             eprintln!(
                 "bmpager: {}",
@@ -162,8 +213,9 @@ fn main() {
     }
 
     // 7. Interactive full-screen Pager
-    let mut pager = Pager::new(lines, args)
-        .with_raw_content(raw_content)
+    let mut pager = Pager::new_with_raw(lines, raw_content, args)
+        .with_syntax_palette(syntax_palette)
+        .with_lazy_syntax(lazy_syntax)
         .with_animations(md_animations);
     if truncated {
         pager.message = t!("bmpager.stored_lines", count => pager.args.max_lines);

@@ -31,7 +31,7 @@ clippy:
 	cargo clippy --workspace --all-targets -- -D warnings
 
 shellcheck:
-	shellcheck *.sh scripts/*.sh
+	shellcheck *.sh defaults/scripts/*.sh
 
 test:
 	cargo test --workspace

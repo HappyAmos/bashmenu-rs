@@ -710,11 +710,11 @@ impl MenuView {
         let has_alt = modifiers.contains(KeyModifiers::ALT);
         let has_ctrl = modifiers.contains(KeyModifiers::CONTROL);
         match code {
-            KeyCode::Up | KeyCode::Char('k') if !has_alt && !has_ctrl => {
+            KeyCode::Up if !has_alt && !has_ctrl => {
                 self.move_up();
                 MenuAction::None
             }
-            KeyCode::Down | KeyCode::Char('j') if !has_alt && !has_ctrl => {
+            KeyCode::Down if !has_alt && !has_ctrl => {
                 self.move_down();
                 MenuAction::None
             }

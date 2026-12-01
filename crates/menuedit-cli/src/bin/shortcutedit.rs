@@ -24,6 +24,10 @@ struct Cli {
     #[arg(long)]
     local: bool,
 
+    /// Load and save shortcuts.yml strictly in repository defaults directory
+    #[arg(long)]
+    repo: bool,
+
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
@@ -40,6 +44,7 @@ fn build_cli_command() -> clap::Command {
         .disable_version_flag(true)
         .mut_arg("file", |a| a.help(t!("cli.shortcutedit.file")))
         .mut_arg("local", |a| a.help(t!("cli.shortcutedit.local")))
+        .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.shortcutedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -64,12 +69,9 @@ fn main() -> Result<()> {
     let matches = build_cli_command().get_matches();
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
 
-    let cfg_path = if cli.local {
-        PathBuf::from("./bashmenu.yml")
-    } else {
-        bashmenu_core::resolve_app_path("bashmenu.yml")
-    };
+    let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
     let cfg = bashmenu_core::load_config(&cfg_path).ok();
 
     bashmenu_core::init_locale_from_env(
@@ -85,6 +87,8 @@ fn main() -> Result<()> {
         } else {
             bashmenu_core::resolve_app_path(f)
         }
+    } else if cli.repo {
+        bashmenu_core::resolve_app_path("shortcuts.yml")
     } else {
         resolve_shortcuts_path(cli.local)
     };

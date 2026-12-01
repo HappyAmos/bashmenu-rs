@@ -1,30 +1,118 @@
 //! ANSI escape sequence utilities for terminal text clipping and formatting.
 
-use regex::Regex;
-use std::sync::LazyLock;
 use unicode_width::UnicodeWidthChar;
 
-/// Regular expression matching ANSI CSI control sequences (`\x1b[...]`).
-static ANSI_CSI_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[a-zA-Z]").unwrap());
-
-/// Regular expression matching ANSI OSC operating system command sequences (`\x1b]...`).
-static ANSI_OSC_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)").unwrap());
-
-/// Strips all ANSI escape codes (CSI and OSC) from a string.
-pub fn strip_ansi(text: &str) -> String {
-    let no_csi = ANSI_CSI_RE.replace_all(text, "");
-    ANSI_OSC_RE.replace_all(&no_csi, "").to_string()
+/// If `bytes[i..]` starts with an ANSI CSI (`\x1b\[[0-9;?]*[a-zA-Z]`) or OSC
+/// (`\x1b\][^\x07\x1b]*(\x07|\x1b\\)`) escape sequence, returns the byte index
+/// immediately following that sequence.
+#[inline]
+fn ansi_escape_end(bytes: &[u8], i: usize) -> Option<usize> {
+    if i + 1 >= bytes.len() || bytes[i] != 0x1b {
+        return None;
+    }
+    match bytes[i + 1] {
+        b'[' => {
+            let mut j = i + 2;
+            while j < bytes.len() && matches!(bytes[j], b'0'..=b'9' | b';' | b'?') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                Some(j + 1)
+            } else {
+                None
+            }
+        }
+        b']' => {
+            let mut j = i + 2;
+            while j < bytes.len() {
+                if bytes[j] == 0x07 {
+                    return Some(j + 1);
+                }
+                if bytes[j] == 0x1b {
+                    return if j + 1 < bytes.len() && bytes[j + 1] == b'\\' {
+                        Some(j + 2)
+                    } else {
+                        None
+                    };
+                }
+                j += 1;
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
-/// Computes the visual display width of a string in terminal cells, ignoring ANSI codes.
+/// Strips all ANSI escape codes (CSI and OSC) from a string in a single pass.
+pub fn strip_ansi(text: &str) -> String {
+    if !text.as_bytes().contains(&0x1b) {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut chunk_start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if let Some(end) = ansi_escape_end(bytes, i) {
+                if chunk_start < i {
+                    out.push_str(&text[chunk_start..i]);
+                }
+                i = end;
+                chunk_start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if chunk_start < bytes.len() {
+        out.push_str(&text[chunk_start..]);
+    }
+    out
+}
+
+/// Computes the visual display width of a string in terminal cells, ignoring ANSI codes,
+/// with zero heap allocations.
 pub fn visual_width(text: &str) -> usize {
-    let clean = strip_ansi(text);
-    clean
-        .chars()
-        .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
-        .sum()
+    let bytes = text.as_bytes();
+    if !bytes.contains(&0x1b) {
+        if text.is_ascii() {
+            return bytes
+                .iter()
+                .filter(|&&b| (0x20..=0x7e).contains(&b))
+                .count();
+        }
+        return text
+            .chars()
+            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
+            .sum();
+    }
+
+    let mut width = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if let Some(end) = ansi_escape_end(bytes, i) {
+                i = end;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        let b = bytes[i];
+        if b < 0x80 {
+            if (0x20..=0x7e).contains(&b) {
+                width += 1;
+            }
+            i += 1;
+        } else if let Some(ch) = text[i..].chars().next() {
+            width += UnicodeWidthChar::width(ch).unwrap_or(0);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    width
 }
 
 /// Clips an ANSI string to fit within `max_cols` terminal columns.

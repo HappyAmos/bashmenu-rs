@@ -58,7 +58,8 @@ fn default_note_type() -> String {
 
 /// Resolves a notebook file path, checking `notebooks/` directory first.
 pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> PathBuf {
-    let notebooks_dir = ctx.bashmenu_dir.join("notebooks");
+    let cfg_dir = ctx.effective_config_dir();
+    let notebooks_dir = ctx.notebooks_dir();
     let raw = match raw_path {
         Some(s) if !s.trim().is_empty() => s.trim(),
         _ => {
@@ -66,7 +67,7 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
             if default_nb.exists() {
                 return default_nb;
             }
-            let root_nb = ctx.bashmenu_dir.join("notes.yml");
+            let root_nb = cfg_dir.join("notes.yml");
             if root_nb.exists() {
                 return root_nb;
             }
@@ -92,20 +93,15 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
     // In isolated mode (--repo or --local), never inspect or return user config ~/.config/bashmenu
     if ctx.is_repo_mode() || ctx.is_local_mode() {
         let user_cfg = ctx.home_dir.join(".config/bashmenu");
-        let defaults_dir = ctx.bashmenu_dir.join("defaults");
 
-        // If an absolute path is inside user config directory, re-root it to ctx.bashmenu_dir
+        // If an absolute path is inside user config directory, re-root it to cfg_dir / notebooks_dir
         if p.is_absolute() {
             if let Ok(rel) = p.strip_prefix(&user_cfg) {
                 let re_rooted_nb = notebooks_dir.join(rel);
                 if re_rooted_nb.exists() {
                     return re_rooted_nb;
                 }
-                let re_rooted_def = defaults_dir.join(rel);
-                if re_rooted_def.exists() {
-                    return re_rooted_def;
-                }
-                let re_rooted_root = ctx.bashmenu_dir.join(rel);
+                let re_rooted_root = cfg_dir.join(rel);
                 if re_rooted_root.exists() {
                     return re_rooted_root;
                 }
@@ -114,21 +110,15 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
                     if cand_nb.exists() {
                         return cand_nb;
                     }
-                    let cand_def = defaults_dir.join(file_name);
-                    if cand_def.exists() {
-                        return cand_def;
-                    }
-                    let cand_root = ctx.bashmenu_dir.join(file_name);
+                    let cand_root = cfg_dir.join(file_name);
                     if cand_root.exists() {
                         return cand_root;
                     }
                 }
                 return if notebooks_dir.exists() {
                     notebooks_dir.join(rel)
-                } else if defaults_dir.exists() {
-                    defaults_dir.join(rel)
                 } else {
-                    ctx.bashmenu_dir.join(rel)
+                    cfg_dir.join(rel)
                 };
             }
 
@@ -142,11 +132,7 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
                 if cand_nb.exists() {
                     return cand_nb;
                 }
-                let cand_def = defaults_dir.join(file_name);
-                if cand_def.exists() {
-                    return cand_def;
-                }
-                let cand_root = ctx.bashmenu_dir.join(file_name);
+                let cand_root = cfg_dir.join(file_name);
                 if cand_root.exists() {
                     return cand_root;
                 }
@@ -154,24 +140,17 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
 
             return if notebooks_dir.exists() {
                 notebooks_dir.join(p.file_name().map(PathBuf::from).unwrap_or(p))
-            } else if defaults_dir.exists() {
-                defaults_dir.join(p.file_name().map(PathBuf::from).unwrap_or(p))
             } else {
-                ctx.bashmenu_dir
-                    .join(p.file_name().map(PathBuf::from).unwrap_or(p))
+                cfg_dir.join(p.file_name().map(PathBuf::from).unwrap_or(p))
             };
         }
 
-        // Relative path in isolated mode: strictly check notebooks_dir, defaults_dir, then bashmenu_dir
+        // Relative path in isolated mode: strictly check notebooks_dir then cfg_dir
         let cand1 = notebooks_dir.join(&p);
         if cand1.exists() {
             return cand1;
         }
-        let cand_def = defaults_dir.join(&p);
-        if cand_def.exists() {
-            return cand_def;
-        }
-        let cand2 = ctx.bashmenu_dir.join(&p);
+        let cand2 = cfg_dir.join(&p);
         if cand2.exists() {
             return cand2;
         }
@@ -180,23 +159,13 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
             if cand_file_nb.exists() {
                 return cand_file_nb;
             }
-            let cand_file_def = defaults_dir.join(file_name);
-            if cand_file_def.exists() {
-                return cand_file_def;
-            }
-            let cand_file_root = ctx.bashmenu_dir.join(file_name);
+            let cand_file_root = cfg_dir.join(file_name);
             if cand_file_root.exists() {
                 return cand_file_root;
             }
         }
 
-        return if notebooks_dir.exists() {
-            cand1
-        } else if defaults_dir.exists() {
-            cand_def
-        } else {
-            cand2
-        };
+        return if notebooks_dir.exists() { cand1 } else { cand2 };
     }
 
     if p.is_absolute() && p.exists() {
@@ -218,12 +187,12 @@ pub fn resolve_notebook_path(raw_path: Option<&str>, ctx: &MacroContext) -> Path
         }
     }
 
-    // 2nd Priority: {bashmenu_dir}/notebooks/ or {bashmenu_dir}/
+    // 2nd Priority: {config_dir}/notebooks/ or {config_dir}/
     let cand1 = notebooks_dir.join(&p);
     if cand1.exists() {
         return cand1;
     }
-    let cand2 = ctx.bashmenu_dir.join(&p);
+    let cand2 = cfg_dir.join(&p);
     if cand2.exists() {
         return cand2;
     }
@@ -818,7 +787,9 @@ mod tests {
         let _ = fs::create_dir_all(&local_dir);
 
         let user_notes = user_cfg.join("notes.yml");
-        let repo_notes = repo_dir.join("notes.yml");
+        let repo_defaults = repo_dir.join("defaults");
+        fs::create_dir_all(&repo_defaults).unwrap();
+        let repo_notes = repo_defaults.join("notes.yml");
         let local_notes = local_dir.join("notes.yml");
 
         fs::write(&user_notes, "notebook:\n  title: User Config\n").unwrap();
@@ -827,28 +798,28 @@ mod tests {
 
         let cfg = crate::config::BashMenuConfig::default();
 
-        // 1. Repo mode isolation test
+        // 1. Repo mode isolation test (dev_dir = repo_dir -> config_dir = defaults_dir = notebooks_dir)
         let mut repo_ctx = MacroContext::new(&cfg)
-            .with_bashmenu_dir(repo_dir.clone())
+            .with_dev_dir(repo_dir.clone())
             .with_repo_mode(true);
         repo_ctx.home_dir = user_home.clone();
 
-        // Resolving {notebooks_dir}/notes.yml in repo mode must pick repo notes.yml, never user config
+        // Resolving {notebooks_dir}/notes.yml in repo mode must pick defaults/notes.yml, never user config
         let resolved_repo = resolve_notebook_path(Some("{notebooks_dir}/notes.yml"), &repo_ctx);
         assert_eq!(resolved_repo, repo_notes);
 
-        // Resolving None in repo mode must pick repo notes.yml
+        // Resolving None in repo mode must pick defaults/notes.yml
         let resolved_repo_default = resolve_notebook_path(None, &repo_ctx);
         assert_eq!(resolved_repo_default, repo_notes);
 
-        // Even passing an explicit user config path while in repo mode must redirect into repo
+        // Even passing an explicit user config path while in repo mode must redirect into defaults
         let resolved_repo_tampered =
             resolve_notebook_path(Some(user_notes.to_str().unwrap()), &repo_ctx);
         assert_eq!(resolved_repo_tampered, repo_notes);
 
         // 2. Local mode isolation test
         let mut local_ctx = MacroContext::new(&cfg)
-            .with_bashmenu_dir(local_dir.clone())
+            .with_config_dir(local_dir.clone())
             .with_local_mode(true);
         local_ctx.home_dir = user_home.clone();
 

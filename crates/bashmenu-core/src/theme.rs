@@ -411,7 +411,7 @@ pub struct WallpaperConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Image path (e.g. assets/wallpapers/alaska-mountain.png or {bashmenu_dir}/...)
+    /// Image path (e.g. assets/wallpapers/alaska-mountain.png or {config_dir}/...)
     #[serde(default)]
     pub image: Option<String>,
 
@@ -634,7 +634,7 @@ impl Theme {
             "input_box_unfocused_text".to_string(),
             serde_json::Value::Number(248.into()),
         );
-        colors.insert("modal_no_button".to_string(), make_pair(203, -1));
+        colors.insert("modal_no_button".to_string(), make_pair(250, -1));
         colors.insert("modal_cancel_button".to_string(), make_pair(245, -1));
         colors.insert("toast_info".to_string(), make_pair(255, -1));
         colors.insert("toast_warning".to_string(), make_pair(250, -1));

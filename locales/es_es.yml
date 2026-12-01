@@ -101,6 +101,8 @@ bashmenu:
   rename_note_prompt: "Ingrese el nuevo título de la nota:"
   delete_note_title: "Eliminar Nota"
   delete_note_confirm: "¿Está seguro de que desea eliminar la nota '{title}'?"
+  local_init_title: "Inicializar espacio local"
+  local_init_message: "No se encontraron configuraciones de BashMenu en:\n{dir}\n\n¿Desea cargar las configuraciones predeterminadas en esta carpeta?"
   notes_swap_detected: "Archivo de intercambio detectado (PID {pid}); sesión concurrente detectada"
   notes_saved_from_editor: "Cuaderno guardado desde el editor"
   notes_merged_conflicts: "Conflictos de fusión marcados con <<<<<<< y >>>>>>>"
@@ -390,19 +392,19 @@ help:
     | {{home}} | Ruta del directorio personal del usuario | {home} |
     | {{dev_dir}} | Directorio raíz del repositorio | {dev_dir} |
     | {{dev}} | Alias de {{dev_dir}} | {dev} |
-    | {{defaults_dir}} | Directorio de valores predeterminados | {defaults_dir} |
+    | {{defaults_dir}} | Directorio de valores predeterminados ({{dev_dir}}/defaults) | {defaults_dir} |
     | {{defaults}} | Alias de {{defaults_dir}} | {defaults} |
-    | {{bashmenu_dir}} | Directorio raíz de la aplicación | {bashmenu_dir} |
-    | {{config_dir}} | Alias de {{bashmenu_dir}} | {config_dir} |
-    | {{scripts_dir}} | Ruta del directorio de scripts | {scripts_dir} |
+    | {{config_dir}} | Directorio de configuración activo ({{home}}/.config/bashmenu, {{defaults_dir}} con --repo o CWD con --local) | {config_dir} |
+    | {{config}} | Alias de {{config_dir}} | {config} |
+    | {{scripts_dir}} | Ruta del directorio de scripts ({{config_dir}}/scripts) | {scripts_dir} |
     | {{scripts}} | Alias de {{scripts_dir}} | {scripts} |
-    | {{templates_dir}} | Ruta del directorio de plantillas | {templates_dir} |
+    | {{templates_dir}} | Ruta del directorio de plantillas ({{config_dir}}/templates) | {templates_dir} |
     | {{templates}} | Alias de {{templates_dir}} | {templates} |
-    | {{cache_dir}} | Ruta del directorio de caché | {cache_dir} |
+    | {{cache_dir}} | Ruta del directorio de caché ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | Alias de {{cache_dir}} | {cache} |
-    | {{notebooks_dir}} | Ruta del directorio de cuadernos | {notebooks_dir} |
+    | {{notebooks_dir}} | Ruta del directorio de cuadernos ({{config_dir}}/notebooks, o {{config_dir}} con --repo) | {notebooks_dir} |
     | {{notebooks}} | Alias de {{notebooks_dir}} | {notebooks} |
-    | {{shortcuts_file}} | Ruta del archivo de atajos personalizados | {shortcuts_file} |
+    | {{shortcuts_file}} | Ruta del archivo de atajos personalizados ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
     | {{shortcuts}} | Alias de {{shortcuts_file}} | {shortcuts} |
     | {{bashmenu_yml}} | Archivo bashmenu.yml cargado actualmente | {bashmenu_yml} |
     | {{bashmenu_mnu}} | Archivo bashmenu.mnu cargado actualmente | {bashmenu_mnu} |
@@ -732,7 +734,8 @@ cli:
         -c, --no-color    Descartar secuencias ANSI en lugar de renderizarlas.
         --no-help         Omitir las pistas de atajos en la barra inferior.
         --no-file         No mostrar nombre de archivo ni permitir editarlo.
-        --editor=MODO     Modo editor: 'default' ($EDITOR) o 'builtin' (BashEdit).
+        --editor=MODO     Modo editor ('default', 'builtin'), comando o plantilla
+                          con {file}, {line_number}/{line}, {dir}, {filename}.
         --builtin-editor  Usar editor integrado (bashedit).
         --system-editor   Usar editor del sistema ($EDITOR / $VISUAL).
         --max-lines=N     Almacenar como máximo N líneas (predeterminado 1000000).
