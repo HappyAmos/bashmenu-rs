@@ -51,10 +51,11 @@ pub use modals::{
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{
-    ansi_index_to_color, ansi_name_to_color, downsample_color_to_16, downsample_color_to_8,
-    downsample_color_to_tier, is_inherited_color_value, parse_color_value,
-    parse_color_value_with_tier, parse_style_pair, parse_style_pair_with_tier, ColorTier,
-    ResolvedThemeStyles, ThemeActivity,
+    ansi_index_to_color, ansi_name_to_color, color_to_ansi_bg_param, color_to_ansi_fg_param,
+    downsample_color_to_16, downsample_color_to_8, downsample_color_to_tier,
+    is_inherited_color_value, parse_color_value, parse_color_value_with_tier, parse_style_pair,
+    parse_style_pair_with_tier, ColorTier, ResolvedSyntaxPalette, ResolvedThemeStyles,
+    ThemeActivity,
 };
 pub use terminal::{ensure_terminal_sane, TerminalGuard, TerminalOutput};
 pub use text_input::TextInput;

@@ -403,15 +403,26 @@ impl PluginEngine {
     /// If `force` is true or if elapsed time > `plugin.sleep`, a background
     /// thread is spawned to run the command and update cache.
     pub fn trigger_refresh(&self, config: &BashMenuConfig, force: bool) {
+        let ctx = MacroContext::new(config);
+        self.trigger_refresh_with_ctx(config, &ctx, force);
+    }
+
+    /// Trigger background update for plugins using an explicit [`MacroContext`]
+    /// so `--repo` and `--local` modes resolve `{config_dir}/scripts` accurately.
+    pub fn trigger_refresh_with_ctx(
+        &self,
+        config: &BashMenuConfig,
+        ctx: &MacroContext,
+        force: bool,
+    ) {
         let parsed = Self::parse_plugins(config);
         let now = Instant::now();
-        let ctx = MacroContext::new(config);
         let scripts_dir_str = config
             .settings
             .scripts_dir
             .as_deref()
-            .unwrap_or("{bashmenu_dir}/scripts");
-        let expanded_scripts_dir = interpolate_placeholders(scripts_dir_str, &ctx);
+            .unwrap_or("{config_dir}/scripts");
+        let expanded_scripts_dir = interpolate_placeholders(scripts_dir_str, ctx);
         let scripts_dir = PathBuf::from(expanded_scripts_dir);
 
         for (name, plugin) in parsed.plugins {
@@ -420,7 +431,7 @@ impl PluginEngine {
                 _ => continue,
             };
 
-            let script_cmd = interpolate_placeholders(script_raw, &ctx);
+            let script_cmd = interpolate_placeholders(script_raw, ctx);
 
             // Check cache validity
             let needs_fetch = if force {

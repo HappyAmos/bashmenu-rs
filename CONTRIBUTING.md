@@ -114,7 +114,7 @@ Shell scripts in the root directory (`#!/bin/sh` entrypoints) or `scripts/` (`#!
   # ==============================================================================
   ```
 - Pass `shellcheck` with zero warnings.
-- Avoid hardcoded user directories (use dynamic variables or macros like `{home}`, `{bashmenu_dir}`, `{scripts_dir}`).
+- Avoid hardcoded user directories (use dynamic variables or macros like `{home}`, `{config_dir}`, `{scripts_dir}`).
 
 ---
 

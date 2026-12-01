@@ -2,7 +2,8 @@
 //! and `bashmenu-bash` macro transpilation.
 
 use crate::macro_engine::{
-    find_message_macro_span, parse_inline_macro_fields, posix_shell_quote, scan_balanced_macro_end,
+    expand_concat_macros, find_message_macro_span, parse_inline_macro_fields, posix_shell_quote,
+    scan_balanced_macro_end,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -55,6 +56,12 @@ pub enum ButtonType {
     Ok,
     /// Runs an action in-place without closing or advancing (`type="action"` / `"button"`, default label `"Run"`).
     Action,
+    /// Navigates to the previous page (`type="back"`, default label `"Back"`).
+    Back,
+    /// Navigates to the next page (`type="forward"` / `"next"`, default label `"Next"`).
+    Forward,
+    /// Copies `data="..."` to the system clipboard (`type="clipboard-copy"`, default label `"Copy"`).
+    ClipboardCopy,
     /// Exits/cancels the interactive document (`type="cancel"`, default label `"Cancel"`).
     Cancel,
 }
@@ -62,10 +69,16 @@ pub enum ButtonType {
 /// Specification for an interactive `{button:...}` control in Markdown.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ButtonSpec {
-    /// Button role (`submit`, `ok`, `cancel`).
+    /// Button role (`submit`, `ok`, `action`, `back`, `forward`, `clipboard-copy`, `cancel`).
     pub button_type: ButtonType,
     /// Optional reserved code block ID (`action="exampleCodeBlock"`).
     pub action: Option<String>,
+    /// Optional raw argument string (`args="--flag 'my value'"`) passed as `$1`, `$2`, ...
+    pub args: Option<String>,
+    /// Optional generic data payload (`data="..."`, e.g. text for `type="clipboard-copy"`).
+    pub data: Option<String>,
+    /// Optional target page ID (`page="page1"`) to navigate to.
+    pub page: Option<String>,
     /// Optional custom label override (`text="..."` / `label="..."`).
     pub label: Option<String>,
 }
@@ -82,6 +95,9 @@ impl ButtonSpec {
             ButtonType::Submit => "Submit",
             ButtonType::Ok => "OK",
             ButtonType::Action => "Run",
+            ButtonType::Back => "Back",
+            ButtonType::Forward => "Next",
+            ButtonType::ClipboardCopy => "Copy",
             ButtonType::Cancel => "Cancel",
         }
     }
@@ -139,6 +155,15 @@ pub struct CheckboxSpec {
     pub default_checked: bool,
 }
 
+/// Optional metadata for a page in an interactive Markdown document (`{page:...}`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PageMeta {
+    /// Optional page identifier (`{page: id="step2"}` or `{page: step2}`).
+    pub id: Option<String>,
+    /// Optional per-page modal title override (`{page: title="Summary"}`).
+    pub title: Option<String>,
+}
+
 /// A rendered element inside an interactive Markdown form document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownFormBlock {
@@ -158,16 +183,25 @@ pub enum MarkdownFormBlock {
     Checkbox(CheckboxSpec),
     /// One or more `{button:...}` controls rendered side-by-side on a single row.
     Buttons(Vec<ButtonSpec>),
+    /// Non-visual `{run:<block_id>}` directive executed once before the page loads.
+    Run {
+        /// Reserved `bashmenu-bash:id="..."` block identifier.
+        id: String,
+        /// Optional raw argument string (`args="..."`) passed as `$1`, `$2`, ...
+        args: Option<String>,
+    },
 }
 
 /// A parsed multi-page interactive Markdown document with reserved named
-/// `bashmenu-<lang>:id="..."` script blocks and `{clear}`-delimited pages.
+/// `bashmenu-<lang>:id="..."` script blocks and `{page}`/`{clear}`-delimited pages.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InteractiveMarkdownDoc {
     /// Named code blocks held in reserve (never rendered into visible Markdown).
     pub reserved_scripts: std::collections::HashMap<String, ScriptBlock>,
-    /// Ordered pages separated by `{clear}` (always at least 1 page if non-empty).
+    /// Ordered pages separated by `{page}` / `{clear}` (always at least 1 page if non-empty).
     pub pages: Vec<Vec<MarkdownFormBlock>>,
+    /// Per-page metadata (`id`, `title`) parallel to [`Self::pages`].
+    pub page_meta: Vec<PageMeta>,
 }
 
 /// A segment of an interactive Markdown document.
@@ -235,6 +269,13 @@ pub enum UiRpcRequest {
         /// Value to store for `{id:<name>}` and subsequent script runs.
         #[serde(default)]
         value: String,
+    },
+    /// Copies text to the system clipboard and displays a confirmation toast
+    /// (`{clipboard:"..."}` / `bm_clipboard`).
+    ClipboardCopy {
+        /// Text payload to copy to the system clipboard.
+        #[serde(default)]
+        text: String,
     },
 }
 
@@ -569,14 +610,15 @@ pub fn parse_markdown_form_blocks(body: &str) -> Vec<MarkdownFormBlock> {
     blocks
 }
 
-/// Replaces `{id:<name>}` placeholders in `text` using `vars` (resolving unknown
-/// IDs to `""`), while skipping double-brace escaped `{{id:...}}` and lines
-/// inside fenced code blocks.
+/// Replaces `{id:<name>}` placeholders (and any `{concat:...}` string macros)
+/// in `text` using `vars` (resolving unknown IDs to `""`), while skipping
+/// double-brace escaped `{{id:...}}` / `{{concat:...}}` and lines inside fenced
+/// code blocks.
 pub fn substitute_id_placeholders(
     text: &str,
     vars: &std::collections::HashMap<String, String>,
 ) -> String {
-    if !text.contains("{id:") {
+    if !text.contains("{id:") && !text.contains("{concat:") {
         return text.to_string();
     }
 
@@ -601,19 +643,27 @@ pub fn substitute_id_placeholders(
             continue;
         }
 
+        let work_owned;
+        let work_line: &str = if raw_line.contains("{concat:") {
+            work_owned = expand_concat_macros(raw_line);
+            work_owned.as_str()
+        } else {
+            raw_line
+        };
+
         let mut cursor = 0usize;
-        let bytes = raw_line.as_bytes();
-        while let Some(rel) = raw_line[cursor..].find("{id:") {
+        let bytes = work_line.as_bytes();
+        while let Some(rel) = work_line[cursor..].find("{id:") {
             let start = cursor + rel;
             if start > 0 && bytes[start - 1] == b'{' {
-                out.push_str(&raw_line[cursor..start + 4]);
+                out.push_str(&work_line[cursor..start + 4]);
                 cursor = start + 4;
                 continue;
             }
-            if let Some(end_rel) = raw_line[start + 4..].find('}') {
+            if let Some(end_rel) = work_line[start + 4..].find('}') {
                 let end = start + 4 + end_rel + 1;
-                let var_name = raw_line[start + 4..start + 4 + end_rel].trim();
-                out.push_str(&raw_line[cursor..start]);
+                let var_name = work_line[start + 4..start + 4 + end_rel].trim();
+                out.push_str(&work_line[cursor..start]);
                 if let Some(val) = vars.get(var_name) {
                     out.push_str(val);
                 }
@@ -622,10 +672,94 @@ pub fn substitute_id_placeholders(
                 break;
             }
         }
-        out.push_str(&raw_line[cursor..]);
+        out.push_str(&work_line[cursor..]);
     }
 
     out
+}
+
+/// Splits a shell-style argument string (`--flag "hello world" 'a b'`) into
+/// individual argument tokens without invoking a shell.
+pub fn split_shell_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '\\' {
+                    if let Some(&next) = chars.peek() {
+                        if matches!(next, '"' | '\\' | '$' | '`') {
+                            cur.push(next);
+                            chars.next();
+                        } else {
+                            cur.push('\\');
+                        }
+                    } else {
+                        cur.push('\\');
+                    }
+                } else if ch == '"' {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some(_) => unreachable!(),
+            None => match ch {
+                c if c.is_whitespace() => {
+                    if in_token {
+                        args.push(std::mem::take(&mut cur));
+                        in_token = false;
+                    }
+                }
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_token = true;
+                }
+                '\\' => {
+                    in_token = true;
+                    if let Some(next) = chars.next() {
+                        cur.push(next);
+                    }
+                }
+                _ => {
+                    in_token = true;
+                    cur.push(ch);
+                }
+            },
+        }
+    }
+
+    if in_token {
+        args.push(cur);
+    }
+    args
+}
+
+/// Tokenizes an optional `args="..."` string via [`split_shell_args`] and expands
+/// `{id:...}` / `{concat:...}` placeholders per token so spaces inside `{id:...}`
+/// values stay intact as single positional arguments.
+pub fn expand_script_args(
+    raw: Option<&str>,
+    vars: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    let Some(s) = raw else {
+        return Vec::new();
+    };
+    split_shell_args(s)
+        .into_iter()
+        .map(|tok| substitute_id_placeholders(&tok, vars))
+        .collect()
 }
 
 /// Parses a `{button:...}` macro inner payload into a [`ButtonSpec`].
@@ -644,7 +778,7 @@ fn parse_button_macro_fields(inner: &str) -> ButtonSpec {
         }
 
         let mut matched_key: Option<(&str, &str)> = None;
-        for key in ["type", "action", "text", "label"] {
+        for key in ["type", "action", "args", "data", "page", "text", "label"] {
             if let Some(after) = rest.strip_prefix(key) {
                 let after_ws = after.trim_start();
                 if after_ws.is_empty() || after_ws.starts_with('=') || after_ws.starts_with(':') {
@@ -693,14 +827,40 @@ fn parse_button_macro_fields(inner: &str) -> ButtonSpec {
                     spec.button_type = match lower.as_str() {
                         "ok" => ButtonType::Ok,
                         "action" | "button" | "run" => ButtonType::Action,
+                        "back" => ButtonType::Back,
+                        "forward" | "next" => ButtonType::Forward,
+                        "clipboard-copy" => ButtonType::ClipboardCopy,
                         "cancel" => ButtonType::Cancel,
                         _ => ButtonType::Submit,
                     };
                 }
                 "action" => {
                     let trimmed = val.trim();
-                    if !trimmed.is_empty() {
+                    if trimmed.eq_ignore_ascii_case("{back}") {
+                        spec.button_type = ButtonType::Back;
+                        spec.action = None;
+                    } else if trimmed.eq_ignore_ascii_case("{forward}")
+                        || trimmed.eq_ignore_ascii_case("{next}")
+                    {
+                        spec.button_type = ButtonType::Forward;
+                        spec.action = None;
+                    } else if !trimmed.is_empty() {
                         spec.action = Some(trimmed.to_string());
+                    }
+                }
+                "args" => {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        spec.args = Some(trimmed.to_string());
+                    }
+                }
+                "data" => {
+                    spec.data = Some(val);
+                }
+                "page" => {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        spec.page = Some(trimmed.to_string());
                     }
                 }
                 "text" | "label" => {
@@ -810,13 +970,101 @@ fn parse_bashmenu_fence_header(after_ticks: &str) -> Option<(String, Option<Stri
     Some((lang, None))
 }
 
+/// Parses a standalone `{page}` or `{page: ...}` line into [`PageMeta`].
+///
+/// Supports `{page}`, `{page: step2}`, `{page: id="step2"}`, and
+/// `{page: id="step2": title="Step 2"}`. Ignores escaped `{{page...}}`.
+pub fn parse_page_directive(line: &str) -> Option<PageMeta> {
+    let trimmed = line.trim();
+    if trimmed.starts_with("{{") || !trimmed.starts_with("{page") || !trimmed.ends_with('}') {
+        return None;
+    }
+    let after = &trimmed[5..trimmed.len() - 1];
+    if after.is_empty() {
+        return Some(PageMeta::default());
+    }
+    let inner = after.strip_prefix(':')?;
+    let mut meta = PageMeta::default();
+    for (seg, quoted) in split_colon_macro_args(inner) {
+        if !quoted {
+            if let Some((k, v)) = parse_kv_arg(&seg, &["id", "title"]) {
+                let v_trim = v.trim().to_string();
+                if !v_trim.is_empty() {
+                    match k.as_str() {
+                        "id" => meta.id = Some(v_trim),
+                        "title" => meta.title = Some(v_trim),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+        }
+        if meta.id.is_none() && !seg.trim().is_empty() {
+            meta.id = Some(seg.trim().to_string());
+        }
+    }
+    Some(meta)
+}
+
+/// Finds the first unescaped `{run:...}` macro span in `s` and returns its
+/// `(start, end, block_id, optional_args)`.
+///
+/// Supports `{run: myBlock}`, `{run: "myBlock"}`, `{run: id="myBlock"}`,
+/// `{run: action="myBlock"}`, and optional `: args="--flag val"`. Skips
+/// double-brace escaped `{{run:...}}`.
+pub fn find_run_macro_span(s: &str) -> Option<(usize, usize, String, Option<String>)> {
+    const PREFIX: &str = "{run:";
+    let bytes = s.as_bytes();
+    let mut search_from = 0usize;
+
+    while let Some(rel) = s[search_from..].find(PREFIX) {
+        let start = search_from + rel;
+        if start > 0 && bytes[start - 1] == b'{' {
+            search_from = start + PREFIX.len();
+            continue;
+        }
+        if let Some(end) = scan_balanced_macro_end(s, start) {
+            let inner = s[start + PREFIX.len()..end - 1].trim();
+            let mut block_id = String::new();
+            let mut args: Option<String> = None;
+            for (seg, quoted) in split_colon_macro_args(inner) {
+                if !quoted {
+                    if let Some((k, v)) = parse_kv_arg(&seg, &["id", "action", "block", "args"]) {
+                        let vt = v.trim();
+                        if !vt.is_empty() {
+                            if k == "args" {
+                                args = Some(vt.to_string());
+                            } else if block_id.is_empty() {
+                                block_id = vt.to_string();
+                            }
+                        }
+                        continue;
+                    }
+                }
+                if block_id.is_empty() && !seg.trim().is_empty() {
+                    block_id = seg.trim().to_string();
+                }
+            }
+            if !block_id.is_empty() {
+                return Some((start, end, block_id, args));
+            }
+            search_from = end;
+            continue;
+        }
+        search_from = start + PREFIX.len();
+    }
+    None
+}
+
 /// Parses an interactive Markdown document into reserved named
-/// `bashmenu-<lang>:id="..."` code blocks and `{clear}`-delimited pages of
-/// [`MarkdownFormBlock`]s (`Text`, `Input`, `Buttons`).
+/// `bashmenu-<lang>:id="..."` code blocks and `{page}`/`{clear}`-delimited pages of
+/// [`MarkdownFormBlock`]s (`Text`, `Input`, `Radio`, `Checkbox`, `Buttons`, `Run`).
 pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
     let mut reserved_scripts = std::collections::HashMap::new();
     let mut pages: Vec<Vec<MarkdownFormBlock>> = Vec::new();
+    let mut page_meta: Vec<PageMeta> = Vec::new();
     let mut current_page: Vec<MarkdownFormBlock> = Vec::new();
+    let mut current_meta = PageMeta::default();
     let mut text_buf = String::new();
     let mut in_std_fence: Option<usize> = None;
 
@@ -874,10 +1122,44 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
             }
         }
 
-        // Check for standalone `{clear}` page break (not `{{clear}}`)
+        // Check for standalone `{page}` / `{page: ...}` page break (not `{{page...}}`)
+        if let Some(meta) = parse_page_directive(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            if pages.is_empty()
+                && current_page.is_empty()
+                && current_meta.id.is_none()
+                && current_meta.title.is_none()
+            {
+                current_meta = meta;
+            } else {
+                pages.push(std::mem::take(&mut current_page));
+                page_meta.push(std::mem::take(&mut current_meta));
+                current_meta = meta;
+            }
+            continue;
+        }
+
+        // Check for standalone `{clear}` page break (backwards compatibility; not `{{clear}}`)
         if line.trim() == "{clear}" {
             flush_text(&mut text_buf, &mut current_page);
             pages.push(std::mem::take(&mut current_page));
+            page_meta.push(std::mem::take(&mut current_meta));
+            continue;
+        }
+
+        // Check for `{run:...}` auto-run directive
+        if let Some((start, end, block_id, args)) = find_run_macro_span(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let before = &line[..start];
+            let after = &line[end..];
+            if !before.trim().is_empty() {
+                current_page.push(MarkdownFormBlock::Text(before.trim_end().to_string()));
+            }
+            current_page.push(MarkdownFormBlock::Run { id: block_id, args });
+            if !after.trim().is_empty() {
+                text_buf.push_str(after.trim_start());
+                text_buf.push('\n');
+            }
             continue;
         }
 
@@ -971,13 +1253,19 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
     }
 
     flush_text(&mut text_buf, &mut current_page);
-    if !current_page.is_empty() || pages.is_empty() {
+    if !current_page.is_empty()
+        || pages.is_empty()
+        || current_meta.id.is_some()
+        || current_meta.title.is_some()
+    {
         pages.push(current_page);
+        page_meta.push(current_meta);
     }
 
     InteractiveMarkdownDoc {
         reserved_scripts,
         pages,
+        page_meta,
     }
 }
 
@@ -1196,12 +1484,16 @@ pub fn find_checkbox_macro_span(s: &str) -> Option<(usize, usize, CheckboxSpec)>
 }
 
 /// Returns true if the Markdown body uses interactive form features (`{input}`,
-/// `{radio}`, `{checkbox}`, `{button}`, `{clear}`, or reserved
-/// `bashmenu-<lang>:id="..."` blocks).
+/// `{radio}`, `{checkbox}`, `{button}`, `{run}`, `{page}`, `{clear}`, or
+/// reserved `bashmenu-<lang>:id="..."` blocks).
 pub fn has_interactive_markdown_form(body: &str) -> bool {
     let doc = parse_interactive_markdown_doc(body);
     !doc.reserved_scripts.is_empty()
         || doc.pages.len() > 1
+        || doc
+            .page_meta
+            .iter()
+            .any(|m| m.id.is_some() || m.title.is_some())
         || doc.pages.iter().flatten().any(|b| {
             matches!(
                 b,
@@ -1209,6 +1501,7 @@ pub fn has_interactive_markdown_form(body: &str) -> bool {
                     | MarkdownFormBlock::Radio(_)
                     | MarkdownFormBlock::Checkbox(_)
                     | MarkdownFormBlock::Buttons(_)
+                    | MarkdownFormBlock::Run { .. }
             )
         })
 }
@@ -1346,6 +1639,41 @@ fn transpile_bash_line(line: &str) -> String {
         search_from = start + 4;
     }
 
+    // 3b. Rewrite `{clipboard-copy:...}` / `{clipboard:...}` into `__bm_clipboard <VALUE>`
+    for prefix in ["{clipboard-copy:", "{clipboard:"] {
+        search_from = 0;
+        while search_from < out.len() {
+            let Some(rel_start) = out[search_from..].find(prefix) else {
+                break;
+            };
+            let start = search_from + rel_start;
+            if start > 0 && out.as_bytes()[start - 1] == b'{' {
+                search_from = start + prefix.len();
+                continue;
+            }
+            let Some(end) = scan_balanced_macro_end(&out, start) else {
+                search_from = start + prefix.len();
+                continue;
+            };
+            let raw_val = out[start + prefix.len()..end - 1].trim();
+            let bash_val = if ((raw_val.starts_with('\'') && raw_val.ends_with('\''))
+                || (raw_val.starts_with('"') && raw_val.ends_with('"')))
+                && raw_val.len() >= 2
+            {
+                raw_val.to_string()
+            } else if raw_val.starts_with('`') && raw_val.ends_with('`') && raw_val.len() >= 2 {
+                let inner_q = escape_for_bash_double_quotes(&raw_val[1..raw_val.len() - 1]);
+                format!("\"{inner_q}\"")
+            } else {
+                let inner_q = escape_for_bash_double_quotes(raw_val);
+                format!("\"{inner_q}\"")
+            };
+            let replacement = format!("__bm_clipboard {bash_val}");
+            out.replace_range(start..end, &replacement);
+            search_from = start + replacement.len();
+        }
+    }
+
     // 4. Rewrite `{id:<VAR>}` reads into `${<VAR>:-}` so form input variables expand
     //    both inside `{param:...}` / `{message:...}` strings and regular Bash lines.
     search_from = 0;
@@ -1387,10 +1715,13 @@ pub fn transpile_bashmenu_bash(raw_code: &str, self_bin: &Path) -> String {
     script.push_str("__bm_toast() { \"$__BM_BIN\" --ui-rpc-toast \"$1\" \"$2\"; }\n");
     script.push_str("__bm_placeholder() { \"$__BM_BIN\" --ui-rpc-placeholder \"$1\"; }\n");
     script.push_str("__bm_set() { \"$__BM_BIN\" --ui-rpc-set-var \"$1\" \"$2\"; }\n");
+    script.push_str("__bm_clipboard() { \"$__BM_BIN\" --ui-rpc-clipboard-copy \"$1\"; }\n");
     script.push_str("bm_param() { __bm_param \"${1:-}\" \"${2:-}\" \"${3:-}\" \"${4:-0}\"; }\n");
     script.push_str("bm_message() { __bm_message \"${1:-}\" \"${2:-}\"; }\n");
     script.push_str("bm_toast() { __bm_toast \"${1:-}\" \"${2:-}\"; }\n");
     script.push_str("bm_set() { __bm_set \"${1:-}\" \"${2:-}\"; }\n");
+    script.push_str("bm_placeholder() { __bm_placeholder \"${1:-}\"; }\n");
+    script.push_str("bm_clipboard() { __bm_clipboard \"${1:-}\"; }\n");
 
     let mut first_line = true;
     for line in raw_code.split_inclusive('\n') {
@@ -1677,5 +2008,145 @@ echo \"shown literally\"
         // Escaped macros are ignored
         assert!(find_radio_macro_span(r#"{{radio: rdoValue: "A": "B"}}"#).is_none());
         assert!(find_checkbox_macro_span(r#"{{checkbox: flag: "Label"}}"#).is_none());
+    }
+
+    #[test]
+    fn test_parse_run_page_and_navigation_buttons() {
+        let md = r#"
+```bashmenu-bash: id="init"
+{id:greeting="hi"}
+```
+
+{page: id="page1": title="Step 1"}
+{run: init}
+Welcome! Escaped: {{run: init}} and {{page}}
+{button: type="forward"} {button: text="Skip": action="{forward}"}
+
+{page: id="page2": title="Step 2"}
+{run: action="init"}
+{button: type="back"} {button: type="action": text="Go to page 1": page="page1"}
+
+{clear}
+Legacy page 3
+{button: text="Back Shorthand": action="{back}"}
+"#;
+        assert!(has_interactive_markdown_form(md));
+        let doc = parse_interactive_markdown_doc(md);
+        assert_eq!(doc.pages.len(), 3);
+        assert_eq!(doc.page_meta.len(), 3);
+        assert_eq!(doc.page_meta[0].id.as_deref(), Some("page1"));
+        assert_eq!(doc.page_meta[0].title.as_deref(), Some("Step 1"));
+        assert_eq!(doc.page_meta[1].id.as_deref(), Some("page2"));
+        assert_eq!(doc.page_meta[1].title.as_deref(), Some("Step 2"));
+        assert_eq!(doc.page_meta[2].id, None);
+        assert_eq!(doc.page_meta[2].title, None);
+
+        assert!(doc.pages[0]
+            .iter()
+            .any(|b| matches!(b, MarkdownFormBlock::Run { id, args: None } if id == "init")));
+        assert!(doc.pages[1]
+            .iter()
+            .any(|b| matches!(b, MarkdownFormBlock::Run { id, args: None } if id == "init")));
+
+        // Page 0 buttons: Forward + action="{forward}" shorthand
+        assert!(doc.pages[0].iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Buttons(btns)
+                if btns.len() == 2
+                    && btns[0].button_type == ButtonType::Forward
+                    && btns[1].button_type == ButtonType::Forward
+                    && btns[1].action.is_none()
+        )));
+
+        // Page 1 buttons: Back + page="page1"
+        assert!(doc.pages[1].iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Buttons(btns)
+                if btns.len() == 2
+                    && btns[0].button_type == ButtonType::Back
+                    && btns[1].button_type == ButtonType::Action
+                    && btns[1].page.as_deref() == Some("page1")
+                    && btns[1].label.as_deref() == Some("Go to page 1")
+        )));
+
+        // Page 2 button: action="{back}" shorthand
+        assert!(doc.pages[2].iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Buttons(btns)
+                if btns.len() == 1
+                    && btns[0].button_type == ButtonType::Back
+                    && btns[0].action.is_none()
+        )));
+
+        // Escaped directives remain untouched
+        assert!(find_run_macro_span("{{run: init}}").is_none());
+        assert!(parse_page_directive("{{page: id=\"x\"}}").is_none());
+    }
+
+    #[test]
+    fn test_button_and_run_args_splitting_and_per_token_id_expansion() {
+        // Shell-style word splitting preserves quoted spaces and colons
+        assert_eq!(
+            split_shell_args("--markdown -test --url 'https://example.com' --msg \"hello world\""),
+            vec![
+                "--markdown",
+                "-test",
+                "--url",
+                "https://example.com",
+                "--msg",
+                "hello world"
+            ]
+        );
+
+        // Per-token {id:...} expansion keeps spaces inside a variable value as a single token
+        let vars = std::collections::HashMap::from([("guest".to_string(), "Jane Doe".to_string())]);
+        assert_eq!(
+            expand_script_args(Some("--user {id:guest} --verbose"), &vars),
+            vec!["--user", "Jane Doe", "--verbose"]
+        );
+
+        // Parsing `{button: ...: args="..."}` and `{run: ...: args="..."}`
+        let (_, _, btn) = find_button_macro_span(
+            r#"{button: type="action": text="Deploy": action="deploy": args="update 'dry run' --user {id:guest}"}"#,
+        )
+        .expect("parse button with args");
+        assert_eq!(btn.action.as_deref(), Some("deploy"));
+        assert_eq!(
+            btn.args.as_deref(),
+            Some("update 'dry run' --user {id:guest}")
+        );
+
+        let (_, _, run_id, run_args) =
+            find_run_macro_span(r#"{run: init: args="--fast --env staging"}"#)
+                .expect("parse run with args");
+        assert_eq!(run_id, "init");
+        assert_eq!(run_args.as_deref(), Some("--fast --env staging"));
+    }
+
+    #[test]
+    fn test_clipboard_copy_button_and_bash_transpilation() {
+        let (_, _, btn) = find_button_macro_span(
+            r#"{button: type="clipboard-copy": text="Copy Report": data="OS: {id:guestOS}\nUser: {user}"}"#,
+        )
+        .expect("parse clipboard-copy button");
+        assert_eq!(btn.button_type, ButtonType::ClipboardCopy);
+        assert_eq!(btn.display_label(), "Copy Report");
+        assert_eq!(btn.data.as_deref(), Some("OS: {id:guestOS}\nUser: {user}"));
+
+        // Default label is "Copy"
+        let (_, _, def_btn) =
+            find_button_macro_span(r#"{button: type="clipboard-copy": data="hello"}"#)
+                .expect("parse default clipboard-copy button");
+        assert_eq!(def_btn.display_label(), "Copy");
+
+        // Transpiling `{clipboard-copy:...}` / `{clipboard:...}` in bashmenu-bash
+        let transpiled = transpile_bashmenu_bash(
+            r#"{clipboard-copy:"Report for {id:guestOS}"}"#,
+            Path::new("/usr/local/bin/bashmenu"),
+        );
+        assert!(transpiled.contains("__bm_clipboard()"));
+        assert!(transpiled.contains("bm_clipboard()"));
+        assert!(transpiled.contains("bm_placeholder()"));
+        assert!(transpiled.contains("__bm_clipboard \"Report for ${guestOS:-}\""));
     }
 }

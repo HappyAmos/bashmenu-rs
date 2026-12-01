@@ -48,6 +48,10 @@ struct Cli {
     #[arg(long)]
     local: bool,
 
+    /// Load and save theme files strictly in repository defaults directory
+    #[arg(long)]
+    repo: bool,
+
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
@@ -237,6 +241,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("file", |a| a.help(t!("cli.themeedit.file")))
         .mut_arg("theme", |a| a.help(t!("cli.themeedit.theme")))
         .mut_arg("local", |a| a.help(t!("cli.themeedit.local")))
+        .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.themeedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -262,11 +267,8 @@ fn main() -> Result<()> {
     let matches = build_cli_command().get_matches();
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-    let cfg_path = if cli.local {
-        PathBuf::from("./bashmenu.yml")
-    } else {
-        bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"))
-    };
+    bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
     let cfg = bashmenu_core::load_config(&cfg_path).ok();
     bashmenu_core::init_locale_from_env(
         cli.locale.as_deref(),
@@ -277,6 +279,8 @@ fn main() -> Result<()> {
         resolve_themes_path(f, cli.local)
     } else if cli.local {
         PathBuf::from("./bashmenu.themes")
+    } else if cli.repo {
+        bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"))
     } else {
         let user_themes = bashmenu_core::get_user_config_dir().join("bashmenu.themes");
         if user_themes.exists() {
@@ -2134,10 +2138,19 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 "Pick Line Numbers Color"
             } else if key == "key_color" {
                 "Pick Key Color"
+            } else if key == "heading" {
+                "Pick Heading 1 (MD) Color"
+            } else if key == "heading_2" {
+                "Pick Heading 2 (MD) Color"
+            } else if key == "heading_3" {
+                "Pick Heading 3 (MD) Color"
             } else {
                 "Pick Theme Color"
             };
-            let show_base_opt = state.preview_mode != PreviewMode::Menu;
+            let show_base_opt = state.preview_mode != PreviewMode::Menu
+                && ThemeActivity::MainMenu
+                    .supported_tokens()
+                    .contains(&key.as_str());
             let mut picker = ColorPickerModal::new(title, initial_color)
                 .with_apply_to_base_option(show_base_opt);
             if let Some(resolved_wp) = state
@@ -3045,6 +3058,9 @@ fn hit_test_preview_with_style(
                 right_area.x + right_area.width.saturating_sub(1),
             ))
         }
+        PreviewMode::Syntax => {
+            themeedit_cli::hit_test_syntax_preview(col, row, p_inner_x, p_inner_y, p_avail_w)
+        }
     }
 }
 
@@ -3283,7 +3299,7 @@ mod tests {
     fn test_resolve_clicked_preview_tab_switches_to_exact_tab() {
         let right_area = Rect::new(43, 2, 100, 24);
         let tabs = preview_tab_bar_layout(right_area, PreviewMode::Menu);
-        assert_eq!(tabs.len(), 7);
+        assert_eq!(tabs.len(), PreviewMode::ALL.len());
         for tab in &tabs {
             let mid_x = tab.x_start + (tab.x_end - tab.x_start) / 2;
             assert_eq!(

@@ -39,6 +39,17 @@ pub fn get_config_path() -> Result<PathBuf> {
         }
     }
 
+    match bashmenu_core::get_runtime_path_mode() {
+        bashmenu_core::RuntimePathMode::Repo { .. }
+        | bashmenu_core::RuntimePathMode::Local { .. } => {
+            let p = bashmenu_core::resolve_app_path("cheat.yml");
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+        bashmenu_core::RuntimePathMode::Standard => {}
+    }
+
     let user_cfg = bashmenu_core::get_user_config_dir().join("cheat.yml");
     if user_cfg.is_file() {
         return Ok(user_cfg);

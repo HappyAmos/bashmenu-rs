@@ -1,7 +1,7 @@
 //! Main menu view rendering, viewport management, and keyboard/mouse interaction.
 
 use crate::bbcode::{
-    parse_bbcode_spans, split_label_brackets, truncate_to_width, visible_text_len,
+    parse_bbcode_spans, split_label_brackets, strip_bbcode, truncate_to_width, visible_text_len,
 };
 use crate::gutter::{
     has_hidden_gutter_text, wrap_spread_help_gutter, wrap_spread_help_gutter_layout,
@@ -14,7 +14,7 @@ use bashmenu_core::{
     format_icon_slot, interpolate_placeholders, t, BashMenuConfig, MacroContext, MenuItem,
     MenuItemType, MenuSchema, PluginDisplayRow, ShortcutEntry, WallpaperConfig,
 };
-use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
@@ -695,15 +695,26 @@ impl MenuView {
         }
     }
 
-    /// Handles keyboard event
+    /// Handles keyboard event without modifier flags.
     pub fn handle_key(&mut self, code: KeyCode) -> MenuAction {
+        self.handle_key_with_modifiers(code, KeyModifiers::NONE)
+    }
+
+    /// Handles keyboard event with explicit modifier flags (e.g. `Alt+N`, `Alt+M`, `Alt+D`).
+    pub fn handle_key_with_modifiers(
+        &mut self,
+        code: KeyCode,
+        modifiers: KeyModifiers,
+    ) -> MenuAction {
         self.gutter_hover.handle_interaction();
+        let has_alt = modifiers.contains(KeyModifiers::ALT);
+        let has_ctrl = modifiers.contains(KeyModifiers::CONTROL);
         match code {
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up if !has_alt && !has_ctrl => {
                 self.move_up();
                 MenuAction::None
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down if !has_alt && !has_ctrl => {
                 self.move_down();
                 MenuAction::None
             }
@@ -732,15 +743,23 @@ impl MenuView {
                 MenuAction::None
             }
             KeyCode::Enter => self.activate_selected(),
-            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => self.go_back(),
-            KeyCode::Char('n') | KeyCode::Char('N') if self.is_current_notebook() => {
+            KeyCode::Esc | KeyCode::Backspace => self.go_back(),
+            KeyCode::Char('q') if !has_alt && !has_ctrl => self.go_back(),
+            KeyCode::Insert if self.is_current_notebook() => {
                 if let Some(fp) = self.current_notebook_file() {
                     MenuAction::NewNote(fp.to_string())
                 } else {
                     MenuAction::None
                 }
             }
-            KeyCode::Char('m') | KeyCode::Char('M') if self.is_current_notebook() => {
+            KeyCode::Char('n') | KeyCode::Char('N') if has_alt && self.is_current_notebook() => {
+                if let Some(fp) = self.current_notebook_file() {
+                    MenuAction::NewNote(fp.to_string())
+                } else {
+                    MenuAction::None
+                }
+            }
+            KeyCode::Char('m') | KeyCode::Char('M') if has_alt && self.is_current_notebook() => {
                 let level = self.current_level();
                 if level.selected_idx < level.items.len() {
                     let sel = &level.items[level.selected_idx];
@@ -753,7 +772,7 @@ impl MenuView {
                     MenuAction::None
                 }
             }
-            KeyCode::Char('d') | KeyCode::Char('D') if self.is_current_notebook() => {
+            KeyCode::Delete if self.is_current_notebook() => {
                 let level = self.current_level();
                 if level.selected_idx < level.items.len() {
                     let sel = &level.items[level.selected_idx];
@@ -766,17 +785,34 @@ impl MenuView {
                     MenuAction::None
                 }
             }
-            KeyCode::Char(c) if c.is_ascii_digit() && c != '0' => {
+            KeyCode::Char('d') | KeyCode::Char('D') if has_alt && self.is_current_notebook() => {
+                let level = self.current_level();
+                if level.selected_idx < level.items.len() {
+                    let sel = &level.items[level.selected_idx];
+                    if sel.r#type == MenuItemType::NotebookNote {
+                        MenuAction::DeleteNote(sel.label.clone())
+                    } else {
+                        MenuAction::None
+                    }
+                } else {
+                    MenuAction::None
+                }
+            }
+            KeyCode::Char(c) if !has_alt && !has_ctrl && c.is_ascii_digit() && c != '0' => {
                 // Number shortcuts 1..9
                 let target_num = (c as u8 - b'0') as usize;
                 self.activate_shortcut_index(target_num)
             }
-            KeyCode::Char(c) if self.show_shortcuts && c.is_ascii_lowercase() => {
+            KeyCode::Char(c)
+                if !has_alt && !has_ctrl && self.show_shortcuts && c.is_ascii_lowercase() =>
+            {
                 // Letter shortcuts a..z
                 let target_num = 10 + (c as u8 - b'a') as usize;
                 self.activate_shortcut_index(target_num)
             }
-            KeyCode::Char(c) if self.show_shortcuts && c.is_ascii_uppercase() => {
+            KeyCode::Char(c)
+                if !has_alt && !has_ctrl && self.show_shortcuts && c.is_ascii_uppercase() =>
+            {
                 // Letter shortcuts A..Z
                 let target_num = 36 + (c as u8 - b'A') as usize;
                 self.activate_shortcut_index(target_num)
@@ -831,10 +867,10 @@ impl MenuView {
             let delete = t!("common.gutters.delete_note");
             let back = t!("common.gutters.back");
             return vec![
-                format!("[N]: {new_note}"),
+                format!("[INS]: {new_note}"),
                 format!("[ENTER]: {read}"),
-                format!("[M]: {rename}"),
-                format!("[D]: {delete}"),
+                format!("[ALT+M]: {rename}"),
+                format!("[DEL]: {delete}"),
                 format!("[ESC]: {back}"),
             ];
         }
@@ -935,12 +971,13 @@ impl MenuView {
             || tok.contains(&t!("common.gutters.read_note"))
         {
             self.activate_selected()
-        } else if tok.contains("[N]")
+        } else if tok.contains("[INS]")
+            || tok.contains("[ALT+N]")
             || tok.contains("New Note")
             || tok.contains(&t!("common.gutters.new_note"))
         {
             MenuAction::NewNote(String::new())
-        } else if tok.contains("[M]")
+        } else if tok.contains("[ALT+M]")
             || tok.contains("Rename")
             || tok.contains(&t!("common.gutters.rename_note"))
         {
@@ -953,7 +990,8 @@ impl MenuView {
             } else {
                 MenuAction::None
             }
-        } else if tok.contains("[D]")
+        } else if tok.contains("[DEL]")
+            || tok.contains("[ALT+D]")
             || tok.contains("Delete")
             || tok.contains(&t!("common.gutters.delete_note"))
         {
@@ -1114,8 +1152,17 @@ impl MenuView {
         let item = level.items[level.selected_idx].clone();
         if item.r#type == MenuItemType::Submenu || item.submenu.is_some() {
             if let Some(sub) = item.submenu {
+                let effective_title = if sub.title.trim().is_empty()
+                    || (sub.title == "New submenu"
+                        && !item.label.trim().is_empty()
+                        && item.label != "New submenu")
+                {
+                    item.label.clone()
+                } else {
+                    sub.title
+                };
                 self.stack.push(MenuLevel {
-                    title: sub.title,
+                    title: effective_title,
                     items: sub.items,
                     selected_idx: 0,
                     scroll_offset: 0,
@@ -1265,19 +1312,25 @@ impl MenuView {
         let title_cap_len = b.title_left_cap.chars().count() + b.title_right_cap.chars().count();
         let max_body_w = w.saturating_sub(6 + title_cap_len);
         let title_vis = visible_text_len(&title_body);
-        let display_title_body: String = if title_vis > max_body_w && max_body_w > 0 {
+        let title_base_style = self.styles.text.add_modifier(Modifier::BOLD);
+        let (title_spans, title_body_vis) = if title_vis > max_body_w && max_body_w > 0 {
             marquee_overflow = true;
-            get_marquee_slice(
-                &title_body,
+            let stripped = strip_bbcode(&title_body);
+            let sliced = get_marquee_slice(
+                &stripped,
                 max_body_w,
                 self.marquee_tracker.offset,
                 &self.styles.marquee_char,
                 self.styles.marquee_gap,
-            )
+            );
+            let vis = visible_text_len(&sliced);
+            (vec![Span::styled(sliced, title_base_style)], vis)
         } else {
-            title_body.chars().take(max_body_w).collect()
+            let truncated = truncate_to_width(&title_body, max_body_w);
+            let vis = visible_text_len(&truncated);
+            (parse_bbcode_spans(&truncated, title_base_style), vis)
         };
-        let title_len = title_cap_len + display_title_body.chars().count();
+        let title_len = title_cap_len + title_body_vis;
 
         let left_b = 2.max((w.saturating_sub(title_len)) / 2);
         let right_b = w.saturating_sub(left_b + title_len);
@@ -1289,18 +1342,18 @@ impl MenuView {
             b.border_top_left,
             b.border_horizontal_top.repeat(left_fill),
             b.title_left_cap,
-            display_title_body,
+            " ".repeat(title_body_vis),
             b.title_right_cap,
             b.border_horizontal_top.repeat(right_fill),
             b.border_top_right
         );
         buf.set_string(area.x, area.y, &top_line, border_style);
         let title_start_x = area.x + 1 + left_fill as u16 + b.title_left_cap.chars().count() as u16;
-        buf.set_string(
+        buf.set_line(
             title_start_x,
             area.y,
-            &display_title_body,
-            self.styles.text.add_modifier(Modifier::BOLD),
+            &Line::from(title_spans),
+            title_body_vis as u16,
         );
 
         // 3. Render Blank Margin row (area.y + 1)
@@ -2133,7 +2186,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new());
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), true, String::new());
 
         // Status gutter deduplication
         assert!(view.update_status_gutter("12:00".to_string()));
@@ -2150,5 +2203,136 @@ mod tests {
         view.handle_key(KeyCode::Down);
         view.render(area, &mut buf);
         assert!(view.has_active_marquee());
+    }
+
+    #[test]
+    fn test_menu_title_renders_bbcode_formatting_and_strips_raw_tags() {
+        let schema = MenuSchema {
+            title: "[b][color=cyan]Options & Settings[/color][/b]".to_string(),
+            items: vec![MenuItem {
+                label: "Item 1".to_string(),
+                r#type: MenuItemType::Command,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), true, String::new());
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let top_row: String = (0..area.width).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(
+            top_row.contains("Options & Settings"),
+            "Expected clean title text, got: {top_row:?}"
+        );
+        assert!(
+            !top_row.contains("[b]") && !top_row.contains("[/b]") && !top_row.contains("[color="),
+            "Raw BBCode tags must not appear in menu title bar: {top_row:?}"
+        );
+        let byte_idx = top_row.find("Options & Settings").unwrap();
+        let col = top_row[..byte_idx].chars().count() as u16;
+        assert_eq!(buf[(col, 0)].fg, Color::Cyan);
+        assert!(buf[(col, 0)].modifier.contains(Modifier::BOLD));
+
+        // Narrow viewport marquee also strips raw BBCode tags
+        let narrow = Rect::new(0, 0, 22, 10);
+        let mut narrow_buf = Buffer::empty(narrow);
+        view.render(narrow, &mut narrow_buf);
+        let narrow_top: String = (0..narrow.width)
+            .map(|x| narrow_buf[(x, 0)].symbol())
+            .collect();
+        assert!(
+            !narrow_top.contains("[b]") && !narrow_top.contains("[color="),
+            "Narrow marquee title must not leak raw BBCode tags: {narrow_top:?}"
+        );
+    }
+
+    #[test]
+    fn test_notebook_shortcuts_ins_del_alt_and_bare_hotkeys_no_conflict() {
+        // Build a notebook submenu with 24 notes so hotkeys include `d` (13th), `m` (22nd), `n` (23rd)
+        let mut note_items = Vec::new();
+        for i in 1..=24 {
+            note_items.push(MenuItem {
+                label: format!("Note {i:02}"),
+                r#type: MenuItemType::NotebookNote,
+                file: Some("/tmp/notes.yml".to_string()),
+                ..Default::default()
+            });
+        }
+        let schema = MenuSchema {
+            title: "Main".to_string(),
+            items: vec![MenuItem {
+                label: "Notes".to_string(),
+                r#type: MenuItemType::Notebook,
+                file: Some("/tmp/notes.yml".to_string()),
+                submenu: Some(bashmenu_core::Submenu {
+                    title: "Notes".to_string(),
+                    items: note_items,
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), true, String::new());
+        // Enter the Notes notebook submenu
+        view.push_notebook(
+            "Notes".to_string(),
+            view.current_level().items[0]
+                .submenu
+                .as_ref()
+                .unwrap()
+                .items
+                .clone(),
+            "/tmp/notes.yml".to_string(),
+        );
+        assert!(view.is_current_notebook());
+
+        // Help gutter displays [INS], [ALT+M], [DEL]
+        let tokens = view.get_help_tokens();
+        assert!(tokens.iter().any(|t| t.starts_with("[INS]:")));
+        assert!(tokens.iter().any(|t| t.starts_with("[ALT+M]:")));
+        assert!(tokens.iter().any(|t| t.starts_with("[DEL]:")));
+
+        // Insert & Alt+N => NewNote
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Insert, KeyModifiers::NONE),
+            MenuAction::NewNote("/tmp/notes.yml".to_string())
+        );
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('n'), KeyModifiers::ALT),
+            MenuAction::NewNote("/tmp/notes.yml".to_string())
+        );
+
+        // Alt+M => RenameNote
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('m'), KeyModifiers::ALT),
+            MenuAction::RenameNote("Note 01".to_string())
+        );
+
+        // Delete & Alt+D => DeleteNote
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Delete, KeyModifiers::NONE),
+            MenuAction::DeleteNote("Note 01".to_string())
+        );
+        assert_eq!(
+            view.handle_key_with_modifiers(KeyCode::Char('d'), KeyModifiers::ALT),
+            MenuAction::DeleteNote("Note 01".to_string())
+        );
+
+        // Bare `d`, `m`, `n` must open the corresponding note hotkey rather than delete/rename/create
+        assert!(matches!(
+            view.handle_key_with_modifiers(KeyCode::Char('d'), KeyModifiers::NONE),
+            MenuAction::ViewNote { note_title, .. } if note_title == "Note 13"
+        ));
+        assert!(matches!(
+            view.handle_key_with_modifiers(KeyCode::Char('m'), KeyModifiers::NONE),
+            MenuAction::ViewNote { note_title, .. } if note_title == "Note 22"
+        ));
+        assert!(matches!(
+            view.handle_key_with_modifiers(KeyCode::Char('n'), KeyModifiers::NONE),
+            MenuAction::ViewNote { note_title, .. } if note_title == "Note 23"
+        ));
     }
 }

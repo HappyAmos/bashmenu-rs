@@ -109,7 +109,22 @@ pub fn set_clipboard_text(text: &str) {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(mut child) = Command::new("clip.exe")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
             if let Ok(mut child) = Command::new("wl-copy")
@@ -144,6 +159,40 @@ pub fn set_clipboard_text(text: &str) {
             // Fallback to xsel
             if let Ok(mut child) = Command::new("xsel")
                 .args(["-b", "-i"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                let _ = child.wait();
+                return;
+            }
+        }
+
+        // WSL clipboard fallback (`clip.exe`)
+        if std::env::var_os("WSL_DISTRO_NAME").is_some()
+            || std::env::var_os("WSL_INTEROP").is_some()
+        {
+            if let Ok(mut child) = Command::new("clip.exe")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                let _ = child.wait();
+                return;
+            }
+        }
+
+        // Termux clipboard fallback (`termux-clipboard-set`)
+        if std::env::var_os("TERMUX_VERSION").is_some() {
+            if let Ok(mut child) = Command::new("termux-clipboard-set")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

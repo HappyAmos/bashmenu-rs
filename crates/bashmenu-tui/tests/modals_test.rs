@@ -3102,3 +3102,134 @@ fn test_issue_88_theme_picker_footer_uses_help_text_color() {
         "ThemePickerModal help footer must use styles.help_text foreground and styles.background"
     );
 }
+
+#[test]
+fn test_note_viewer_and_editor_use_theme_syntax_palette() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::{Color, Modifier, Style};
+
+    let custom_heading = Color::Indexed(199);
+    let custom_attr = Color::Indexed(208);
+    let custom_code = Color::Indexed(118);
+    let custom_emph = Color::Indexed(220);
+    let custom_link = Color::Indexed(81);
+    let custom_quote = Color::Indexed(147);
+    let custom_punct = Color::Indexed(244);
+
+    let mut styles = ResolvedThemeStyles::default();
+    styles.syntax.heading = Style::default().fg(custom_heading);
+    styles.syntax.heading_2 = Style::default().fg(custom_heading);
+    styles.syntax.heading_3 = Style::default().fg(custom_attr);
+    styles.syntax.attribute = Style::default().fg(custom_attr);
+    styles.syntax.code = Style::default().fg(custom_code);
+    styles.syntax.emphasis = Style::default().fg(custom_emph);
+    styles.syntax.link = Style::default().fg(custom_link);
+    styles.syntax.quote = Style::default().fg(custom_quote);
+    styles.syntax.punctuation = Style::default().fg(custom_punct);
+
+    let md = "\
+# Main Title
+### Sub Title
+**Bold** *Italic* ~~Old~~ `inline()` [Docs](https://example.com)
+> Quoted note
+1. Ordered item
+| Col A | Col B |
+| --- | --- |
+| val1 | val2 |
+";
+
+    let mut viewer = NoteViewerModal::new("Theme Test", "notes.yml", md);
+    // Select last line so heading/inline lines are rendered without REVERSED
+    viewer.selected_line = 7;
+    viewer.follow_selection = false;
+    let area = Rect::new(0, 0, 78, 24);
+    let mut buf = Buffer::empty(area);
+    let inner = viewer.render(area, &styles, &mut buf);
+
+    let find_cell_fg = |row_offset: u16, ch: &str| -> Option<(Color, Modifier)> {
+        let y = inner.y + 1 + row_offset;
+        (inner.x..inner.x + inner.width).find_map(|x| {
+            let cell = &buf[(x, y)];
+            if cell.symbol() == ch {
+                Some((cell.fg, cell.modifier))
+            } else {
+                None
+            }
+        })
+    };
+
+    // Row 0: `# Main Title` uses syntax.heading + BOLD
+    let (h1_fg, h1_mod) = find_cell_fg(0, "#").expect("H1 '#' rendered");
+    assert_eq!(h1_fg, custom_heading);
+    assert!(h1_mod.contains(Modifier::BOLD));
+
+    // Row 1: `### Sub Title` uses syntax.attribute + BOLD (same as bmpager)
+    let (h3_fg, h3_mod) = find_cell_fg(1, "#").expect("H3 '#' rendered");
+    assert_eq!(h3_fg, custom_attr);
+    assert!(h3_mod.contains(Modifier::BOLD));
+
+    // Row 2: bold, italic, strikethrough, inline code, link
+    let (b_fg, b_mod) = find_cell_fg(2, "B").expect("Bold 'B' rendered");
+    assert_eq!(b_fg, custom_emph);
+    assert!(b_mod.contains(Modifier::BOLD));
+    let (i_fg, i_mod) = find_cell_fg(2, "I").expect("Italic 'I' rendered");
+    assert_eq!(i_fg, custom_emph);
+    assert!(i_mod.contains(Modifier::ITALIC));
+    let (c_fg, _) = find_cell_fg(2, "(").expect("Inline code '(' rendered");
+    assert_eq!(c_fg, custom_code);
+    let (l_fg, l_mod) = find_cell_fg(2, "D").expect("Link 'D' rendered");
+    assert_eq!(l_fg, custom_link);
+    assert!(l_mod.contains(Modifier::UNDERLINED));
+
+    // Row 3: blockquote bar uses syntax.quote
+    let (q_fg, _) = find_cell_fg(3, "│").expect("Blockquote bar rendered");
+    assert_eq!(q_fg, custom_quote);
+
+    // Row 5..9: GFM table renders with box borders (syntax.punctuation) and header (syntax.heading)
+    let (top_fg, _) = find_cell_fg(5, "┌").expect("Table top-left box border rendered");
+    assert_eq!(top_fg, custom_punct);
+    let (p_fg, _) = find_cell_fg(6, "│").expect("Table header vertical border rendered");
+    assert_eq!(p_fg, custom_punct);
+    let (th_fg, _) = find_cell_fg(6, "C").expect("Table header 'C' rendered");
+    assert_eq!(th_fg, custom_heading);
+    let (mid_fg, _) = find_cell_fg(7, "├").expect("Table header divider rendered");
+    assert_eq!(mid_fg, custom_punct);
+    let (bot_fg, _) = find_cell_fg(9, "└").expect("Table bottom-left box border rendered");
+    assert_eq!(bot_fg, custom_punct);
+
+    // InteractiveMarkdownModal renders GFM tables with box borders and theme syntax colors
+    let imd_doc = bashmenu_core::parse_interactive_markdown_doc(
+        "# Test Table\n\n| Col 1 | Col 2 |\n| :--- | ---: |\n| alpha | 42 |\n\n{button: type=\"ok\"}\n",
+    );
+    let imd_modal = bashmenu_tui::InteractiveMarkdownModal::from_pages("Table Form", imd_doc.pages);
+    let mut ibuf = Buffer::empty(area);
+    let iinner = imd_modal.render(area, &styles, &mut ibuf);
+    let imd_text: String = (iinner.y..iinner.y + iinner.height)
+        .map(|y| {
+            (iinner.x..iinner.x + iinner.width)
+                .map(|x| ibuf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(imd_text.contains('┌') && imd_text.contains('┬') && imd_text.contains('┐'));
+    assert!(imd_text.contains("Col 1") && imd_text.contains("Col 2"));
+    assert!(imd_text.contains('├') && imd_text.contains('┼') && imd_text.contains('┤'));
+    assert!(imd_text.contains("alpha") && imd_text.contains("42"));
+    assert!(imd_text.contains('└') && imd_text.contains('┴') && imd_text.contains('┘'));
+
+    // Monochrome styles must keep monochrome syntax palette
+    let mono = ResolvedThemeStyles::monochrome();
+    assert_eq!(mono.syntax.heading.fg, Some(Color::White));
+    assert_eq!(mono.syntax.code.fg, Some(Color::Gray));
+
+    // NoteEditorModal heading must use syntax.heading instead of hardcoded Cyan
+    let mut editor = NoteEditorModal::new("Edit Test", "notes.yml", "# Heading\nBody");
+    editor.cursor_row = 1;
+    let mut ebuf = Buffer::empty(area);
+    let einner = editor.render(area, &styles, &mut ebuf);
+    let head_cell = &ebuf[(einner.x + 2, einner.y + 1)];
+    assert_eq!(head_cell.symbol(), "#");
+    assert_eq!(head_cell.fg, custom_heading);
+}

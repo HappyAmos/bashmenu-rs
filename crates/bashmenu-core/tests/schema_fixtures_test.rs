@@ -41,7 +41,7 @@ fn test_parse_production_bashmenu_yml() {
     assert_eq!(config.settings.use_nerd_fonts, Some(true));
     assert_eq!(
         config.settings.scripts_dir,
-        Some("{bashmenu_dir}/scripts".to_string())
+        Some("{config_dir}/scripts".to_string())
     );
     assert_eq!(config.settings.transition, Some("blinds".to_string()));
     assert_eq!(config.settings.transition_speed, Some("fast".to_string()));

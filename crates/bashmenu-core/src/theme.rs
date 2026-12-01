@@ -7,13 +7,14 @@ use std::fs;
 use std::path::Path;
 
 /// Canonical activity override section keys stored inside a theme palette.
-pub const ACTIVITY_OVERRIDE_KEYS: [&str; 6] = [
+pub const ACTIVITY_OVERRIDE_KEYS: [&str; 7] = [
     "bashedit",
     "modals",
     "menuedit",
     "toasts",
     "themeedit",
     "shortcutedit",
+    "syntax",
 ];
 
 /// Returns `true` if `token` stores a single scalar color rather than a `[fg, bg]` pair.
@@ -154,6 +155,27 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "toast_info",
             "toast_warning",
             "toast_error",
+        ],
+        "syntax" => &[
+            "text",
+            "comment",
+            "keyword",
+            "type_name",
+            "function",
+            "string",
+            "number",
+            "constant",
+            "variable",
+            "operator",
+            "attribute",
+            "heading",
+            "heading_2",
+            "heading_3",
+            "emphasis",
+            "code",
+            "link",
+            "quote",
+            "punctuation",
         ],
         _ => &[],
     }
@@ -391,7 +413,7 @@ pub struct WallpaperConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Image path (e.g. assets/wallpapers/alaska-mountain.png or {bashmenu_dir}/...)
+    /// Image path (e.g. assets/wallpapers/alaska-mountain.png or {config_dir}/...)
     #[serde(default)]
     pub image: Option<String>,
 
@@ -614,7 +636,7 @@ impl Theme {
             "input_box_unfocused_text".to_string(),
             serde_json::Value::Number(248.into()),
         );
-        colors.insert("modal_no_button".to_string(), make_pair(203, -1));
+        colors.insert("modal_no_button".to_string(), make_pair(250, -1));
         colors.insert("modal_cancel_button".to_string(), make_pair(245, -1));
         colors.insert("toast_info".to_string(), make_pair(255, -1));
         colors.insert("toast_warning".to_string(), make_pair(250, -1));

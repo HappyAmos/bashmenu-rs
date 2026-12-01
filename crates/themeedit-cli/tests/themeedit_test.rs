@@ -123,9 +123,15 @@ fn test_themeedit_preview_mode_cycling() {
     assert_eq!(state.preview_mode.title(), "Shortcuts Editor");
 
     state.preview_mode = state.preview_mode.next();
+    assert_eq!(state.preview_mode, PreviewMode::Syntax);
+    assert_eq!(state.preview_mode.title(), "Syntax Highlighting");
+
+    state.preview_mode = state.preview_mode.next();
     assert_eq!(state.preview_mode, PreviewMode::Menu);
 
     // Reverse cycling via prev()
+    state.preview_mode = state.preview_mode.prev();
+    assert_eq!(state.preview_mode, PreviewMode::Syntax);
     state.preview_mode = state.preview_mode.prev();
     assert_eq!(state.preview_mode, PreviewMode::ShortcutEditor);
     state.preview_mode = state.preview_mode.prev();
@@ -3889,4 +3895,203 @@ fn test_issue_85_default_input_box_text_and_all_tokens_match_color_picker() {
             }
         }
     }
+}
+
+#[test]
+fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
+    use themeedit_cli::{hit_test_syntax_preview, syntax_preview_token_spans};
+
+    let x0 = 10u16;
+    let y0 = 5u16;
+    let w = 70u16;
+
+    // Row 0: single-line comment, Rows 1-2: multi-line block comment
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 1, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 5, y0 + 2, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+
+    // Row 4: `pub struct Config { retries: usize }`
+    // `pub` (0..3) = keyword, `Config` (11..17) = type_name, `retries` (20..27) = variable
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 1, y0 + 4, x0, y0, w).map(|(k, ..)| k),
+        Some("keyword")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 12, y0 + 4, x0, y0, w).map(|(k, ..)| k),
+        Some("type_name")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 21, y0 + 4, x0, y0, w).map(|(k, ..)| k),
+        Some("variable")
+    );
+
+    // Row 6: `    let msg = "Hello, BashMenu!";`
+    // `let` (4..7) = keyword, `"Hello, BashMenu!"` (14..32) = string
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 5, y0 + 6, x0, y0, w).map(|(k, ..)| k),
+        Some("keyword")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 16, y0 + 6, x0, y0, w).map(|(k, ..)| k),
+        Some("string")
+    );
+
+    // Row 10: `# Markdown Heading 1`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 10, x0, y0, w).map(|(k, ..)| k),
+        Some("heading")
+    );
+    // Row 11: `## Heading 2`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 11, x0, y0, w).map(|(k, ..)| k),
+        Some("heading_2")
+    );
+    // Clicking past the end of `## Heading 2` does not swallow another token
+    assert_eq!(hit_test_syntax_preview(x0 + 20, y0 + 11, x0, y0, w), None);
+    // Row 12: `### Heading 3`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 12, x0, y0, w).map(|(k, ..)| k),
+        Some("heading_3")
+    );
+
+    // Row 13: `Plain text, **Bold**, *Italic*, `inline_code()``
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 13, x0, y0, w).map(|(k, ..)| k),
+        Some("text")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 14, y0 + 13, x0, y0, w).map(|(k, ..)| k),
+        Some("emphasis")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 34, y0 + 13, x0, y0, w).map(|(k, ..)| k),
+        Some("code")
+    );
+
+    // Row 15: `> Quoted note  [BashMenu](https://github.com/HappyAmos/bashmenu-rs)`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 3, y0 + 15, x0, y0, w).map(|(k, ..)| k),
+        Some("quote")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 20, y0 + 15, x0, y0, w).map(|(k, ..)| k),
+        Some("link")
+    );
+
+    // Row 16: `| Header A | Header B |`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 3, y0 + 16, x0, y0, w).map(|(k, ..)| k),
+        Some("heading")
+    );
+
+    // Row 20: `echo "Hello from fenced code"` (inside ```sh block)
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 1, y0 + 20, x0, y0, w).map(|(k, ..)| k),
+        Some("function")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 8, y0 + 20, x0, y0, w).map(|(k, ..)| k),
+        Some("string")
+    );
+
+    // Selecting `keyword` flashes only keyword segments across rows (not entire lines)
+    let kw_spans = syntax_preview_token_spans("keyword", x0, y0, w);
+    assert!(kw_spans.len() >= 5);
+    assert!(kw_spans.iter().all(|&(_, s, e)| (e - s) <= 6));
+}
+
+#[test]
+fn test_empty_themes_file_defaults_to_monochrome() {
+    use ratatui::style::Color;
+    use themeedit_cli::EditorChromeTheme;
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("themeedit_empty_monochrome_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let themes_path = tmp_dir.join("bashmenu.themes");
+    std::fs::write(&themes_path, "# BashMenu Themes\n{}\n").unwrap();
+
+    let state = ThemeEditorState::new(themes_path, None);
+    assert_eq!(state.current_name, "default");
+
+    let chrome = EditorChromeTheme::from_state(&state, Some(""));
+    assert_eq!(chrome.configured_name, "default");
+
+    let chrome_styles = chrome.resolve_styles(true);
+    // Must be monochrome (grayscale / white / black), never Dracula magenta (201) or purple (61)
+    assert_eq!(chrome_styles.title.fg, Some(Color::Indexed(255)));
+    assert_eq!(chrome_styles.border, Color::Indexed(250));
+    assert_eq!(chrome_styles.highlight.bg, Some(Color::Indexed(255)));
+    assert_eq!(chrome_styles.highlight.fg, Some(Color::Indexed(0)));
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_syntax_heading_1_2_3_assignment_and_apply_to_base_guard() {
+    use bashmenu_tui::{ColorTier, ResolvedThemeStyles, ThemeActivity};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Color;
+    use themeedit_cli::{render_preview_pane, PreviewMode};
+
+    let themes_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("defaults/bashmenu.themes");
+    let mut state = ThemeEditorState::new(themes_path, Some("dracula".to_string()));
+    state.preview_mode = PreviewMode::Syntax;
+
+    // 1. Assigning heading via set_color_token_value_for_base must NOT wipe syntax.heading
+    //    to -1; it must write into `syntax:` and immediately reflect in preview styles.
+    let h1_color = Color::Indexed(196);
+    let h2_color = Color::Indexed(208);
+    let h3_color = Color::Indexed(118);
+
+    state.set_color_token_value_for_base("heading", h1_color);
+    state.set_color_token_value("heading_2", h2_color);
+    state.set_color_token_value("heading_3", h3_color);
+
+    let preview_styles = ResolvedThemeStyles::from_theme_with_tier_for_activity(
+        &state.current_theme,
+        true,
+        ColorTier::Color256,
+        ThemeActivity::Syntax,
+    );
+    assert_eq!(preview_styles.syntax.heading.fg, Some(h1_color));
+    assert_eq!(preview_styles.syntax.heading_2.fg, Some(h2_color));
+    assert_eq!(preview_styles.syntax.heading_3.fg, Some(h3_color));
+
+    // 2. Render 8:Syntax preview and verify the three separate heading rows reflect all 3 colors
+    let right_area = Rect::new(0, 0, 70, 26);
+    let mut buf = Buffer::empty(right_area);
+    let mut wp = None;
+    render_preview_pane(
+        right_area,
+        &mut buf,
+        PreviewMode::Syntax,
+        &preview_styles,
+        &mut wp,
+    );
+
+    let p_inner_x = right_area.x + 2;
+    let p_inner_y = right_area.y + 2;
+    assert_eq!(buf[(p_inner_x, p_inner_y + 10)].symbol(), "#");
+    assert_eq!(buf[(p_inner_x, p_inner_y + 10)].fg, h1_color);
+    assert_eq!(buf[(p_inner_x, p_inner_y + 11)].symbol(), "#");
+    assert_eq!(buf[(p_inner_x, p_inner_y + 11)].fg, h2_color);
+    assert_eq!(buf[(p_inner_x, p_inner_y + 12)].symbol(), "#");
+    assert_eq!(buf[(p_inner_x, p_inner_y + 12)].fg, h3_color);
 }

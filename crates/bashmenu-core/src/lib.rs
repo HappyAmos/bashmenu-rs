@@ -12,11 +12,13 @@ pub mod menu_merge;
 pub mod notebook;
 pub mod plugin;
 pub mod shortcuts;
+pub mod syntax;
 pub mod theme;
 
 pub use config::{
-    get_user_config_dir, load_config, locate_companion_tool, resolve_app_path,
-    resolve_path_with_local, save_config, BashMenuConfig, Settings, CONFIG_HEADER,
+    get_user_config_dir, has_any_local_config, load_config, locate_companion_tool,
+    resolve_app_path, resolve_path_with_local, save_config, seed_local_dir_from_defaults,
+    seed_local_dir_minimal, BashMenuConfig, Settings, CONFIG_HEADER,
 };
 pub use constants::*;
 pub use error::{BashMenuError, Result};
@@ -30,23 +32,25 @@ pub use i18n::{
     set_locale, translate, translate_with, LocaleCatalog, LocaleInfo, DEFAULT_EN_US_YAML,
 };
 pub use interactive_md::{
-    find_button_macro_span, find_checkbox_macro_span, find_input_macro_span, find_radio_macro_span,
-    has_interactive_markdown_form, has_markdown_form_inputs, is_valid_bash_identifier,
-    parse_interactive_markdown, parse_interactive_markdown_doc, parse_markdown_form_blocks,
-    substitute_id_placeholders, transpile_bashmenu_bash, ButtonSpec, ButtonType, CheckboxSpec,
-    InputFieldSpec, InteractiveMarkdownDoc, MarkdownFormBlock, MarkdownSegment, RadioLayout,
-    RadioSpec, ScriptBlock, UiRpcRequest, UiRpcResponse, UI_RPC_SOCKET_ENV,
+    expand_script_args, find_button_macro_span, find_checkbox_macro_span, find_input_macro_span,
+    find_radio_macro_span, find_run_macro_span, has_interactive_markdown_form,
+    has_markdown_form_inputs, is_valid_bash_identifier, parse_interactive_markdown,
+    parse_interactive_markdown_doc, parse_markdown_form_blocks, parse_page_directive,
+    split_shell_args, substitute_id_placeholders, transpile_bashmenu_bash, ButtonSpec, ButtonType,
+    CheckboxSpec, InputFieldSpec, InteractiveMarkdownDoc, MarkdownFormBlock, MarkdownSegment,
+    PageMeta, RadioLayout, RadioSpec, ScriptBlock, UiRpcRequest, UiRpcResponse, UI_RPC_SOCKET_ENV,
 };
 pub use macro_engine::{
     apply_dir_picker_macros, apply_dir_picker_macros_raw, apply_file_picker_macros,
-    apply_file_picker_macros_raw, clear_command_cache, detect_color_mode, detect_tty_mode,
-    evaluate_color_mode, evaluate_tty_mode, extract_first_message_macro, extract_info_macro_path,
-    extract_picker_spec, extract_toasts, find_info_macro_span, find_message_macro_span,
-    full_file_location, interpolate_placeholders, parse_markdown_frontmatter,
+    apply_file_picker_macros_raw, apply_runtime_mode_args, clear_command_cache, detect_color_mode,
+    detect_tty_mode, evaluate_color_mode, evaluate_tty_mode, expand_concat_macros,
+    extract_first_message_macro, extract_info_macro_path, extract_picker_spec, extract_toasts,
+    find_info_macro_span, find_message_macro_span, full_file_location, get_runtime_path_mode,
+    init_runtime_path_mode, interpolate_placeholders, parse_markdown_frontmatter,
     parse_markdown_frontmatter_full, parse_picker_macro, posix_shell_quote,
-    resolve_config_dot_path, resolve_dev_dir, resolve_workspace_version, shell_quote_for_context,
-    MacroContext, MarkdownFrontmatter, MessageMacroData, PickerSpec, ToastNotification,
-    ToastSeverity,
+    resolve_config_dot_path, resolve_dev_dir, resolve_workspace_version, set_runtime_path_mode,
+    shell_quote_for_context, MacroContext, MarkdownFrontmatter, MessageMacroData, PickerSpec,
+    RuntimePathMode, ToastNotification, ToastSeverity,
 };
 pub use menu::{
     load_menu, save_menu, ConfirmAction, ConfirmActionDetails, ExecutionMode, MenuItem,
@@ -68,6 +72,10 @@ pub use shortcuts::{
     builtin_action_locale_key, load_shortcuts, normalize_key_spec, normalize_single_key_token,
     resolve_builtin_description, resolve_shortcuts_path, save_shortcuts, validate_key_spec,
     ShortcutEntry, ShortcutsConfig, BUILTIN_ACTIONS, SHORTCUTS_HEADER,
+};
+pub use syntax::{
+    classify_scope_stack, detect_syntax, global_syntax_set, highlight_text_lines,
+    DocumentHighlighter, SyntaxSpan, SyntaxToken, MAX_HIGHLIGHT_LINES, MAX_HIGHLIGHT_LINE_BYTES,
 };
 pub use theme::{
     activity_override_tokens, default_activity_overrides_map, is_random_theme_spec,

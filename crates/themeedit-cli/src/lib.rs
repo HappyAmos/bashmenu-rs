@@ -3,8 +3,9 @@
 pub mod preview;
 pub use preview::{
     extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
-    render_preview_pane_with_chrome, toast_preview_boxes, PreviewTabSpan,
+    hit_test_syntax_preview, preview_tab_bar_layout, render_preview_pane,
+    render_preview_pane_with_base, render_preview_pane_with_chrome, syntax_preview_token_spans,
+    toast_preview_boxes, PreviewTabSpan, SYNTAX_PREVIEW_ROWS,
 };
 
 use anyhow::Result;
@@ -148,11 +149,13 @@ pub enum PreviewMode {
     ThemeEditor,
     /// Shortcuts editor (`shortcutedit`) preview
     ShortcutEditor,
+    /// Syntax highlighting (`bashedit` & `bmpager`) preview
+    Syntax,
 }
 
 impl PreviewMode {
-    /// Ordered list of all seven preview tabs (`1` through `7`).
-    pub const ALL: [PreviewMode; 7] = [
+    /// Ordered list of all eight preview tabs (`1` through `8`).
+    pub const ALL: [PreviewMode; 8] = [
         PreviewMode::Menu,
         PreviewMode::TextEditor,
         PreviewMode::Modals,
@@ -160,6 +163,7 @@ impl PreviewMode {
         PreviewMode::Toast,
         PreviewMode::ThemeEditor,
         PreviewMode::ShortcutEditor,
+        PreviewMode::Syntax,
     ];
 
     /// Cycles to the next preview mode screen.
@@ -171,20 +175,22 @@ impl PreviewMode {
             PreviewMode::MenuEditor => PreviewMode::Toast,
             PreviewMode::Toast => PreviewMode::ThemeEditor,
             PreviewMode::ThemeEditor => PreviewMode::ShortcutEditor,
-            PreviewMode::ShortcutEditor => PreviewMode::Menu,
+            PreviewMode::ShortcutEditor => PreviewMode::Syntax,
+            PreviewMode::Syntax => PreviewMode::Menu,
         }
     }
 
     /// Cycles to the previous preview mode screen (`Shift+Tab`).
     pub fn prev(self) -> Self {
         match self {
-            PreviewMode::Menu => PreviewMode::ShortcutEditor,
+            PreviewMode::Menu => PreviewMode::Syntax,
             PreviewMode::TextEditor => PreviewMode::Menu,
             PreviewMode::Modals => PreviewMode::TextEditor,
             PreviewMode::MenuEditor => PreviewMode::Modals,
             PreviewMode::Toast => PreviewMode::MenuEditor,
             PreviewMode::ThemeEditor => PreviewMode::Toast,
             PreviewMode::ShortcutEditor => PreviewMode::ThemeEditor,
+            PreviewMode::Syntax => PreviewMode::ShortcutEditor,
         }
     }
 
@@ -198,6 +204,7 @@ impl PreviewMode {
             PreviewMode::Toast => ThemeActivity::Toasts,
             PreviewMode::ThemeEditor => ThemeActivity::ThemeEdit,
             PreviewMode::ShortcutEditor => ThemeActivity::ShortcutEdit,
+            PreviewMode::Syntax => ThemeActivity::Syntax,
         }
     }
 
@@ -211,6 +218,7 @@ impl PreviewMode {
             PreviewMode::Toast => "Toast Notifications",
             PreviewMode::ThemeEditor => "Theme Editor",
             PreviewMode::ShortcutEditor => "Shortcuts Editor",
+            PreviewMode::Syntax => "Syntax Highlighting",
         }
     }
 
@@ -224,6 +232,7 @@ impl PreviewMode {
             PreviewMode::Toast => "5:Toasts",
             PreviewMode::ThemeEditor => "6:ThemeEdit",
             PreviewMode::ShortcutEditor => "7:Shortcuts",
+            PreviewMode::Syntax => "8:Syntax",
         }
     }
 
@@ -237,6 +246,7 @@ impl PreviewMode {
             PreviewMode::Toast => "5:Tst",
             PreviewMode::ThemeEditor => "6:Thm",
             PreviewMode::ShortcutEditor => "7:Keys",
+            PreviewMode::Syntax => "8:Syn",
         }
     }
 }
@@ -355,18 +365,23 @@ impl ThemeEditorState {
                 }
             };
 
-            // Try reading active theme from bashmenu.yml if available
+            // Try reading active theme from bashmenu.yml respecting active RuntimePathMode
             let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
             if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
                 if let Some(name) = check_cfg(&cfg) {
                     return Some(name);
                 }
             }
-            if let Ok(home) = std::env::var("HOME") {
-                let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
-                if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
-                    if let Some(name) = check_cfg(&cfg) {
-                        return Some(name);
+            if matches!(
+                bashmenu_core::get_runtime_path_mode(),
+                bashmenu_core::RuntimePathMode::Standard
+            ) {
+                if let Ok(home) = std::env::var("HOME") {
+                    let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
+                    if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
+                        if let Some(name) = check_cfg(&cfg) {
+                            return Some(name);
+                        }
                     }
                 }
             }
@@ -388,7 +403,7 @@ impl ThemeEditorState {
                 sorted.into_iter().next()
             }
         })
-        .unwrap_or_else(|| "dracula".to_string());
+        .unwrap_or_else(|| "default".to_string());
 
         let current_theme = themes
             .get(&initial_name)
@@ -568,6 +583,79 @@ impl ThemeEditorState {
                 label: "Whitespace Color".to_string(),
                 kind: TokenKind::Color("whitespace".to_string()),
             },
+            // Syntax Highlighting Tokens
+            TokenItem {
+                label: "Comment".to_string(),
+                kind: TokenKind::Color("comment".to_string()),
+            },
+            TokenItem {
+                label: "Keyword".to_string(),
+                kind: TokenKind::Color("keyword".to_string()),
+            },
+            TokenItem {
+                label: "Type Name".to_string(),
+                kind: TokenKind::Color("type_name".to_string()),
+            },
+            TokenItem {
+                label: "Function".to_string(),
+                kind: TokenKind::Color("function".to_string()),
+            },
+            TokenItem {
+                label: "String Literal".to_string(),
+                kind: TokenKind::Color("string".to_string()),
+            },
+            TokenItem {
+                label: "Number Literal".to_string(),
+                kind: TokenKind::Color("number".to_string()),
+            },
+            TokenItem {
+                label: "Constant".to_string(),
+                kind: TokenKind::Color("constant".to_string()),
+            },
+            TokenItem {
+                label: "Variable".to_string(),
+                kind: TokenKind::Color("variable".to_string()),
+            },
+            TokenItem {
+                label: "Operator".to_string(),
+                kind: TokenKind::Color("operator".to_string()),
+            },
+            TokenItem {
+                label: "Attribute / Tag".to_string(),
+                kind: TokenKind::Color("attribute".to_string()),
+            },
+            TokenItem {
+                label: "Heading 1 (MD)".to_string(),
+                kind: TokenKind::Color("heading".to_string()),
+            },
+            TokenItem {
+                label: "Heading 2 (MD)".to_string(),
+                kind: TokenKind::Color("heading_2".to_string()),
+            },
+            TokenItem {
+                label: "Heading 3 (MD)".to_string(),
+                kind: TokenKind::Color("heading_3".to_string()),
+            },
+            TokenItem {
+                label: "Emphasis (MD)".to_string(),
+                kind: TokenKind::Color("emphasis".to_string()),
+            },
+            TokenItem {
+                label: "Inline Code (MD)".to_string(),
+                kind: TokenKind::Color("code".to_string()),
+            },
+            TokenItem {
+                label: "Link / URL (MD)".to_string(),
+                kind: TokenKind::Color("link".to_string()),
+            },
+            TokenItem {
+                label: "Quote (MD)".to_string(),
+                kind: TokenKind::Color("quote".to_string()),
+            },
+            TokenItem {
+                label: "Punctuation".to_string(),
+                kind: TokenKind::Color("punctuation".to_string()),
+            },
             // Borders
             TokenItem {
                 label: "Horizontal Border".to_string(),
@@ -675,225 +763,13 @@ impl ThemeEditorState {
         }
     }
 
-    /// Creates a base fallback theme with standard borders and color mappings.
+    /// Creates a base fallback monochrome theme with standard borders and all palette depths.
     pub fn create_default_theme() -> Theme {
-        let mut t = Theme::default();
-        let borders = WindowBorders {
-            border_horizontal: Some("─".to_string()),
-            border_vertical: Some("│".to_string()),
-            border_top_left: Some("┌".to_string()),
-            border_top_right: Some("┐".to_string()),
-            border_bottom_left: Some("└".to_string()),
-            border_bottom_right: Some("┘".to_string()),
-            left_tee: Some("├".to_string()),
-            right_tee: Some("┤".to_string()),
-            top_tee: Some("┬".to_string()),
-            bottom_tee: Some("┴".to_string()),
-            ..Default::default()
-        };
-        t.window = Some(borders);
-        t.indicator = Some("> ".to_string());
-        t.default_icon = Some(bashmenu_core::DEFAULT_ITEM_ICON.to_string());
-
-        let mut colors = HashMap::new();
-        colors.insert(
-            "title".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(201.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "text".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "highlight".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "border".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "divider".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "accent".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "shortcut_key".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(201.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "gutter".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(239.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "plugin".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(212.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "footer".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "window_close_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(203.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "shadow".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(236.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_yes_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_no_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(203.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_cancel_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(245.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "selection".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "key_color".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(226.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "selected_tab".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "selected_tab_text".to_string(),
-            serde_json::Value::Number(255.into()),
-        );
-        colors.insert(
-            "input_box".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(236.into()),
-            ]),
-        );
-        colors.insert(
-            "input_box_text".to_string(),
-            serde_json::Value::Number(255.into()),
-        );
-        colors.insert(
-            "input_box_unfocused".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(248.into()),
-                serde_json::Value::Number(234.into()),
-            ]),
-        );
-        colors.insert(
-            "input_box_unfocused_text".to_string(),
-            serde_json::Value::Number(248.into()),
-        );
-        colors.insert(
-            "unselected_tab".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(245.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "line_numbers".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(242.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "whitespace".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(239.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_info".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_warning".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(214.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_error".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(196.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.extend(default_activity_overrides_map());
-        t.colors_16 = Some(bashmenu_tui::downsample_palette_to_16(&colors));
-        t.colors_8 = Some(bashmenu_tui::downsample_palette_to_8(&colors));
-        t.colors_256 = Some(colors);
+        let mut t = Theme::monochrome();
+        if let Some(ref colors) = t.colors_256 {
+            t.colors_16 = Some(bashmenu_tui::downsample_palette_to_16(colors));
+            t.colors_8 = Some(bashmenu_tui::downsample_palette_to_8(colors));
+        }
         t
     }
 
@@ -1127,7 +1003,14 @@ impl ThemeEditorState {
     /// Writes `color` to the Base (`1:Menu`) palette instead of the active tab,
     /// and resets any local override on the current tab to `Inherit` (`-1`) so
     /// the new base color is immediately visible in the current preview pane.
+    ///
+    /// For activity-only tokens that do not exist on `1:Menu` (such as syntax
+    /// highlighting tokens on `8:Syntax`), writes directly to the active tab.
     pub fn set_color_token_value_for_base(&mut self, key: &str, color: Color) {
+        if !ThemeActivity::MainMenu.supported_tokens().contains(&key) {
+            self.set_color_token_value(key, color);
+            return;
+        }
         self.set_color_token_value_for_activity(key, color, ThemeActivity::MainMenu);
         if self.active_activity() != ThemeActivity::MainMenu {
             self.reset_color_token_to_inherit(key);
@@ -2203,6 +2086,24 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
         "toast_info" => styles.toast_info,
         "toast_warning" => styles.toast_warning,
         "toast_error" => styles.toast_error,
+        "comment" => styles.syntax.comment.fg.unwrap_or(Color::DarkGray),
+        "keyword" => styles.syntax.keyword.fg.unwrap_or(Color::Magenta),
+        "type_name" => styles.syntax.type_name.fg.unwrap_or(Color::Yellow),
+        "function" => styles.syntax.function.fg.unwrap_or(Color::LightBlue),
+        "string" => styles.syntax.string.fg.unwrap_or(Color::Green),
+        "number" => styles.syntax.number.fg.unwrap_or(Color::LightRed),
+        "constant" => styles.syntax.constant.fg.unwrap_or(Color::LightMagenta),
+        "variable" => styles.syntax.variable.fg.unwrap_or(Color::White),
+        "operator" => styles.syntax.operator.fg.unwrap_or(Color::Cyan),
+        "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::LightYellow),
+        "heading" => styles.syntax.heading.fg.unwrap_or(Color::Cyan),
+        "heading_2" => styles.syntax.heading_2.fg.unwrap_or(Color::Cyan),
+        "heading_3" => styles.syntax.heading_3.fg.unwrap_or(Color::LightYellow),
+        "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::LightYellow),
+        "code" => styles.syntax.code.fg.unwrap_or(Color::Green),
+        "link" => styles.syntax.link.fg.unwrap_or(Color::LightBlue),
+        "quote" => styles.syntax.quote.fg.unwrap_or(Color::DarkGray),
+        "punctuation" => styles.syntax.punctuation.fg.unwrap_or(Color::Gray),
         _ => Color::White,
     }
 }
@@ -2827,7 +2728,46 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 2, p_inner_x + 2, p_inner_x + 28));
                 spans.push((content_start_y + 4, p_inner_x + 2, p_inner_x + 24));
             }
+            PreviewMode::Syntax => {
+                spans.extend(syntax_preview_token_spans(
+                    "text",
+                    p_inner_x,
+                    content_start_y,
+                    p_avail_w,
+                ));
+            }
         },
+        TokenKind::Color(key)
+            if mode == PreviewMode::Syntax
+                && matches!(
+                    key.as_str(),
+                    "comment"
+                        | "keyword"
+                        | "type_name"
+                        | "function"
+                        | "string"
+                        | "number"
+                        | "constant"
+                        | "variable"
+                        | "operator"
+                        | "attribute"
+                        | "heading"
+                        | "heading_2"
+                        | "heading_3"
+                        | "emphasis"
+                        | "code"
+                        | "link"
+                        | "quote"
+                        | "punctuation"
+                ) =>
+        {
+            spans.extend(syntax_preview_token_spans(
+                key.as_str(),
+                p_inner_x,
+                content_start_y,
+                p_avail_w,
+            ));
+        }
         TokenKind::Color(key) if key == "accent" => match mode {
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;

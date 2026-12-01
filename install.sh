@@ -10,8 +10,12 @@ set -e
 
 UPDATE_MENU=false
 MERGE_MENU=false
+BUILD_DEBUG=false
 for arg in "$@"; do
     case "$arg" in
+        -d|--debug)
+            BUILD_DEBUG=true
+            ;;
         --merge|--merge-menu)
             MERGE_MENU=true
             ;;
@@ -22,6 +26,7 @@ for arg in "$@"; do
             echo "Usage: ./install.sh [OPTIONS]"
             echo ""
             echo "Options:"
+            echo "  -d, --debug             Build and install debug binaries (faster compile times)"
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
             echo "  -h, --help              Display this help message and exit"
@@ -38,14 +43,19 @@ echo "              Installing BashMenu-RS System                        "
 echo "==================================================================="
 
 # Check for pre-built release bundle binaries in bin/
-# (Never skip cargo build just because target/release/ exists from a prior build)
+# (Never skip cargo build just because target/release/ exists from a prior build,
+#  and always compile from source when --debug is requested)
 HAS_PREBUILT=true
-for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
-    if [ ! -f "$SCRIPT_DIR/bin/$bin" ]; then
-        HAS_PREBUILT=false
-        break
-    fi
-done
+if [ "$BUILD_DEBUG" = "true" ]; then
+    HAS_PREBUILT=false
+else
+    for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+        if [ ! -f "$SCRIPT_DIR/bin/$bin" ]; then
+            HAS_PREBUILT=false
+            break
+        fi
+    done
+fi
 
 # If pre-built binaries are not present, verify Cargo toolchain
 if [ "$HAS_PREBUILT" = "false" ]; then
@@ -144,8 +154,17 @@ elif [ "$(id -u)" = "0" ]; then
 fi
 mkdir -p "$BIN_DIR"
 
+if [ "$BUILD_DEBUG" = "true" ]; then
+    TARGET_PROFILE_DIR="target/debug"
+else
+    TARGET_PROFILE_DIR="target/release"
+fi
+
 if [ "$HAS_PREBUILT" = "true" ]; then
     echo "==> Using pre-built binaries (skipping compilation)..."
+elif [ "$BUILD_DEBUG" = "true" ]; then
+    echo "==> Building all debug binaries (workspace)..."
+    (cd "$SCRIPT_DIR" && cargo build --workspace)
 else
     echo "==> Building all release binaries (workspace)..."
     (cd "$SCRIPT_DIR" && cargo build --release --workspace)
@@ -153,10 +172,10 @@ fi
 
 echo "==> Installing binaries to $BIN_DIR..."
 for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
-    if [ -f "$SCRIPT_DIR/bin/$bin" ]; then
+    if [ "$HAS_PREBUILT" = "true" ] && [ -f "$SCRIPT_DIR/bin/$bin" ]; then
         src="$SCRIPT_DIR/bin/$bin"
     else
-        src="$SCRIPT_DIR/target/release/$bin"
+        src="$SCRIPT_DIR/$TARGET_PROFILE_DIR/$bin"
     fi
     if [ -f "$src" ]; then
         rm -f "$BIN_DIR/$bin"
@@ -164,7 +183,7 @@ for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager ch
         chmod +x "$BIN_DIR/$bin"
         echo "  [+] Installed $bin -> $BIN_DIR/$bin"
     else
-        echo "  [!] Warning: Binary $bin not found in bin/ or target/release/" >&2
+        echo "  [!] Warning: Binary $bin not found in bin/ or $TARGET_PROFILE_DIR/" >&2
     fi
 done
 
@@ -177,8 +196,8 @@ resolve_tool_bin() {
     tool="$1"
     if [ -x "$BIN_DIR/$tool" ]; then
         echo "$BIN_DIR/$tool"
-    elif [ -x "$SCRIPT_DIR/target/release/$tool" ]; then
-        echo "$SCRIPT_DIR/target/release/$tool"
+    elif [ -x "$SCRIPT_DIR/$TARGET_PROFILE_DIR/$tool" ]; then
+        echo "$SCRIPT_DIR/$TARGET_PROFILE_DIR/$tool"
     elif [ -x "$SCRIPT_DIR/bin/$tool" ]; then
         echo "$SCRIPT_DIR/bin/$tool"
     elif command -v "$tool" >/dev/null 2>&1; then
@@ -242,14 +261,10 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     fi
 done
 
-# Symlink assets and scripts into user config directory if present
+# Symlink assets and locales into user config directory if present
 if [ -d "$SCRIPT_DIR/assets" ]; then
     ln -sfn "$SCRIPT_DIR/assets" "$CONFIG_DIR/assets"
     echo "  [+] Symlinked assets -> $CONFIG_DIR/assets"
-fi
-if [ -d "$SCRIPT_DIR/scripts" ]; then
-    ln -sfn "$SCRIPT_DIR/scripts" "$CONFIG_DIR/scripts"
-    echo "  [+] Symlinked scripts -> $CONFIG_DIR/scripts"
 fi
 if [ -f "$SCRIPT_DIR/assets/bashmenu.md" ]; then
     ln -sfn "$SCRIPT_DIR/assets/bashmenu.md" "$CONFIG_DIR/bashmenu.md"
@@ -259,12 +274,32 @@ if [ -d "$SCRIPT_DIR/locales" ]; then
     ln -sfn "$SCRIPT_DIR/locales" "$CONFIG_DIR/locales"
     echo "  [+] Symlinked locales -> $CONFIG_DIR/locales"
 fi
-if [ -d "$SCRIPT_DIR/templates" ]; then
-    ln -sfn "$SCRIPT_DIR/templates" "$CONFIG_DIR/templates"
-    echo "  [+] Symlinked templates -> $CONFIG_DIR/templates"
+
+# Copy scripts and templates into user config directory (real directories, not symlinks)
+SCRIPTS_SRC="$SCRIPT_DIR/defaults/scripts"
+if [ -d "$SCRIPTS_SRC" ]; then
+    if [ -L "$CONFIG_DIR/scripts" ]; then
+        rm -f "$CONFIG_DIR/scripts"
+    fi
+    mkdir -p "$CONFIG_DIR/scripts"
+    cp -Rf "$SCRIPTS_SRC"/. "$CONFIG_DIR/scripts/"
+    echo "  [+] Installed scripts -> $CONFIG_DIR/scripts"
 fi
 
-# Initialize user notebooks directory if missing
+TEMPLATES_SRC="$SCRIPT_DIR/defaults/templates"
+if [ -d "$TEMPLATES_SRC" ]; then
+    if [ -L "$CONFIG_DIR/templates" ]; then
+        rm -f "$CONFIG_DIR/templates"
+    fi
+    mkdir -p "$CONFIG_DIR/templates"
+    cp -Rf "$TEMPLATES_SRC"/. "$CONFIG_DIR/templates/"
+    echo "  [+] Installed templates -> $CONFIG_DIR/templates"
+fi
+
+# Initialize user notebooks directory (real directory, not symlink)
+if [ -L "$CONFIG_DIR/notebooks" ]; then
+    rm -f "$CONFIG_DIR/notebooks"
+fi
 if [ -f "$SCRIPT_DIR/defaults/notes.yml" ] && [ ! -f "$CONFIG_DIR/notebooks/notes.yml" ] && [ ! -f "$CONFIG_DIR/notes.yml" ]; then
     mkdir -p "$CONFIG_DIR/notebooks"
     cp "$SCRIPT_DIR/defaults/notes.yml" "$CONFIG_DIR/notebooks/notes.yml"

@@ -2,7 +2,7 @@
 //!
 //! Evaluates placeholders in priority order:
 //! 1. Environment variables: `{env:VAR_NAME}`
-//! 2. Runtime & system builtins: `{home}`, `{bashmenu_dir}`, `{scripts_dir}`, `{user}`, `{theme}`, etc.
+//! 2. Runtime & system builtins: `{home}`, `{dev_dir}`, `{defaults_dir}`, `{config_dir}`, `{scripts_dir}`, `{user}`, `{theme}`, etc.
 //! 3. Configuration properties: `{user.<key>}`, `{settings.<key>}`, `{app.<key>}`
 //! 4. CP437 ASCII codes: `{ascii:NNN}`
 //! 5. Adaptive glyphs: `{nf:[char]:[hex]:[emoji]}`
@@ -13,14 +13,115 @@ use crate::glyph::{parse_ascii_val, resolve_glyph};
 use regex::{Captures, Regex};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
+
+/// Process-wide path resolution mode controlling default `{config_dir}`,
+/// `{notebooks_dir}`, and isolation flags in [`MacroContext::new`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RuntimePathMode {
+    /// Standard user configuration mode (`{home}/.config/bashmenu`).
+    #[default]
+    Standard,
+    /// Repository isolation mode (`--repo`): `{dev_dir}` is `dev_dir`,
+    /// `{config_dir}` and `{notebooks_dir}` resolve to `{dev_dir}/defaults`.
+    Repo {
+        /// Repository root directory (`{dev_dir}`).
+        dev_dir: PathBuf,
+    },
+    /// Local directory isolation mode (`--local`): `{config_dir}` resolves to
+    /// `config_dir` (e.g. current working directory), `{notebooks_dir}` to
+    /// `{config_dir}/notebooks`, and `{command:...}` macros are disabled.
+    Local {
+        /// Local working directory used as `{config_dir}`.
+        config_dir: PathBuf,
+    },
+}
+
+fn runtime_path_mode_lock() -> &'static RwLock<RuntimePathMode> {
+    static MODE: OnceLock<RwLock<RuntimePathMode>> = OnceLock::new();
+    MODE.get_or_init(|| RwLock::new(RuntimePathMode::Standard))
+}
+
+/// Sets the process-wide [`RuntimePathMode`] inherited by [`MacroContext::new`].
+pub fn set_runtime_path_mode(mode: RuntimePathMode) {
+    if let Ok(mut guard) = runtime_path_mode_lock().write() {
+        *guard = mode;
+    }
+}
+
+/// Returns the active process-wide [`RuntimePathMode`].
+pub fn get_runtime_path_mode() -> RuntimePathMode {
+    runtime_path_mode_lock()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+/// Initializes the process-wide [`RuntimePathMode`] from CLI `--local` / `--repo`
+/// flags (with optional `BASHMENU_REPO_DIR` / `BASHMENU_LOCAL_DIR` environment
+/// fallback when neither CLI flag is passed) and returns the active mode.
+pub fn init_runtime_path_mode(local: bool, repo: bool) -> RuntimePathMode {
+    let mode = if repo {
+        let home = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/"));
+        let user_cfg = crate::config::get_user_config_dir();
+        let dev_dir = resolve_dev_dir(&home, &user_cfg);
+        RuntimePathMode::Repo { dev_dir }
+    } else if local {
+        let config_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        RuntimePathMode::Local { config_dir }
+    } else if let Ok(rdir) = std::env::var("BASHMENU_REPO_DIR") {
+        let trimmed = rdir.trim();
+        if !trimmed.is_empty() {
+            RuntimePathMode::Repo {
+                dev_dir: PathBuf::from(trimmed),
+            }
+        } else {
+            RuntimePathMode::Standard
+        }
+    } else if let Ok(ldir) = std::env::var("BASHMENU_LOCAL_DIR") {
+        let trimmed = ldir.trim();
+        if !trimmed.is_empty() {
+            RuntimePathMode::Local {
+                config_dir: PathBuf::from(trimmed),
+            }
+        } else {
+            RuntimePathMode::Standard
+        }
+    } else {
+        RuntimePathMode::Standard
+    };
+    set_runtime_path_mode(mode.clone());
+    mode
+}
+
+/// Appends `--repo` or `--local` (and matching environment variables) to a
+/// companion suite [`std::process::Command`] according to the active
+/// [`RuntimePathMode`].
+pub fn apply_runtime_mode_args(cmd: &mut std::process::Command) {
+    match get_runtime_path_mode() {
+        RuntimePathMode::Repo { dev_dir } => {
+            cmd.arg("--repo");
+            cmd.env("BASHMENU_REPO_DIR", dev_dir);
+            cmd.env_remove("BASHMENU_LOCAL_DIR");
+        }
+        RuntimePathMode::Local { config_dir } => {
+            cmd.arg("--local");
+            cmd.env("BASHMENU_LOCAL_DIR", config_dir);
+            cmd.env_remove("BASHMENU_REPO_DIR");
+        }
+        RuntimePathMode::Standard => {}
+    }
+}
 
 /// Runtime context passed into the macro interpolation engine
 #[derive(Debug, Clone)]
 pub struct MacroContext<'a> {
     /// Active application configuration
     pub config: &'a BashMenuConfig,
-    /// Root directory of BashMenu
-    pub bashmenu_dir: PathBuf,
+    /// Active configuration directory (`~/.config/bashmenu`, `{defaults_dir}` under `--repo`, or `<cwd>` under `--local`)
+    pub config_dir: PathBuf,
     /// User home directory
     pub home_dir: PathBuf,
     /// Development/repository root directory where bashmenu-rs resides
@@ -76,36 +177,33 @@ pub fn full_file_location(path: &Path) -> String {
 }
 
 impl<'a> MacroContext<'a> {
-    /// Creates a default context with detected environment paths
+    /// Creates a default context with detected environment paths, inheriting the
+    /// active process-wide [`RuntimePathMode`] (`Standard`, `--repo`, or `--local`).
     pub fn new(config: &'a BashMenuConfig) -> Self {
         let home_dir = std::env::var("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/"));
-        let bashmenu_dir = std::env::var("BASHMENU_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                let user_cfg = home_dir.join(".config/bashmenu");
-                if user_cfg.exists() {
-                    user_cfg
-                } else {
-                    let cur = std::env::current_dir().unwrap_or_else(|_| home_dir.clone());
-                    if cur.join("bashmenu.mnu").exists()
-                        || cur.join("bashmenu.yml").exists()
-                        || cur.join("defaults/bashmenu.mnu").exists()
-                        || cur.join("defaults/bashmenu.yml").exists()
-                    {
-                        cur
-                    } else {
-                        user_cfg
-                    }
+        let default_cfg_dir = crate::config::get_user_config_dir();
+        let (config_dir, dev_dir, repo_mode, local_mode, allow_command_macros) =
+            match get_runtime_path_mode() {
+                RuntimePathMode::Standard => {
+                    let dev = resolve_dev_dir(&home_dir, &default_cfg_dir);
+                    (default_cfg_dir, dev, false, false, true)
                 }
-            });
-        let dev_dir = resolve_dev_dir(&home_dir, &bashmenu_dir);
+                RuntimePathMode::Repo { dev_dir } => {
+                    let defaults = dev_dir.join("defaults");
+                    (defaults, dev_dir, true, false, true)
+                }
+                RuntimePathMode::Local { config_dir } => {
+                    let dev = resolve_dev_dir(&home_dir, &default_cfg_dir);
+                    (config_dir, dev, false, true, false)
+                }
+            };
         let version = resolve_workspace_version(&dev_dir);
 
         Self {
             config,
-            bashmenu_dir,
+            config_dir,
             home_dir,
             dev_dir,
             config_path: None,
@@ -116,9 +214,9 @@ impl<'a> MacroContext<'a> {
             color_mode: None,
             tty_mode: None,
             version,
-            repo_mode: false,
-            local_mode: false,
-            allow_command_macros: true,
+            repo_mode,
+            local_mode,
+            allow_command_macros,
             window_width: 80,
             window_height: 24,
             screen_width: 80,
@@ -126,9 +224,27 @@ impl<'a> MacroContext<'a> {
         }
     }
 
-    /// Sets an explicit root `bashmenu_dir` for the context.
-    pub fn with_bashmenu_dir(mut self, dir: PathBuf) -> Self {
-        self.bashmenu_dir = dir;
+    /// Sets an explicit `home_dir` for the context. If `config_dir` still points
+    /// at the previous default `{old_home}/.config/bashmenu`, it is updated to
+    /// `{new_home}/.config/bashmenu` so `{config_dir}` and `{cache_dir}` inherit `{home}`.
+    pub fn with_home_dir(mut self, dir: PathBuf) -> Self {
+        let prev_default_cfg = self.home_dir.join(".config/bashmenu");
+        if self.config_dir == prev_default_cfg {
+            self.config_dir = dir.join(".config/bashmenu");
+        }
+        self.home_dir = dir;
+        self
+    }
+
+    /// Sets an explicit `config_dir` for the context.
+    pub fn with_config_dir(mut self, dir: PathBuf) -> Self {
+        self.config_dir = dir;
+        self
+    }
+
+    /// Sets an explicit `dev_dir` (repository root) for the context.
+    pub fn with_dev_dir(mut self, dir: PathBuf) -> Self {
+        self.dev_dir = dir;
         self
     }
 
@@ -164,6 +280,49 @@ impl<'a> MacroContext<'a> {
     /// Returns true if running in local isolation mode (`--local`).
     pub fn is_local_mode(&self) -> bool {
         self.local_mode
+    }
+
+    /// Returns `{defaults_dir}` (`{dev_dir}/defaults`).
+    pub fn defaults_dir(&self) -> PathBuf {
+        self.dev_dir.join("defaults")
+    }
+
+    /// Returns the effective `{config_dir}`:
+    /// - `{defaults_dir}` when `--repo` mode is active
+    /// - `self.config_dir` otherwise (`~/.config/bashmenu`, or `<cwd>` under `--local`)
+    pub fn effective_config_dir(&self) -> PathBuf {
+        if self.repo_mode {
+            self.defaults_dir()
+        } else {
+            self.config_dir.clone()
+        }
+    }
+
+    /// Returns `{notebooks_dir}`:
+    /// - `{config_dir}` (`{defaults_dir}`) when `--repo` mode is active
+    /// - `{config_dir}/notebooks` otherwise (standard and `--local`)
+    pub fn notebooks_dir(&self) -> PathBuf {
+        let cfg_dir = self.effective_config_dir();
+        if self.repo_mode {
+            cfg_dir
+        } else {
+            cfg_dir.join("notebooks")
+        }
+    }
+
+    /// Returns `{shortcuts_file}` (`{config_dir}/shortcuts.yml`).
+    pub fn shortcuts_file(&self) -> PathBuf {
+        self.effective_config_dir().join("shortcuts.yml")
+    }
+
+    /// Returns the default `{cache_dir}` (`$XDG_CACHE_HOME/bashmenu` or `~/.cache/bashmenu`).
+    pub fn default_cache_dir(&self) -> PathBuf {
+        if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("bashmenu");
+            }
+        }
+        self.home_dir.join(".cache/bashmenu")
     }
 
     /// Sets an explicit application version for the context.
@@ -209,20 +368,15 @@ impl<'a> MacroContext<'a> {
     /// Resolves the current path to bashmenu.yml.
     pub fn resolve_config_path(&self) -> PathBuf {
         self.config_path.clone().unwrap_or_else(|| {
-            let p = self.bashmenu_dir.join("bashmenu.yml");
+            let p = self.effective_config_dir().join("bashmenu.yml");
             if p.exists() {
                 p
             } else {
-                let def = self.dev_dir.join("defaults/bashmenu.yml");
+                let def = self.defaults_dir().join("bashmenu.yml");
                 if def.exists() {
                     def
                 } else {
-                    let dev = self.dev_dir.join("bashmenu.yml");
-                    if dev.exists() {
-                        dev
-                    } else {
-                        p
-                    }
+                    p
                 }
             }
         })
@@ -231,20 +385,15 @@ impl<'a> MacroContext<'a> {
     /// Resolves the current path to bashmenu.mnu.
     pub fn resolve_menu_path(&self) -> PathBuf {
         self.menu_path.clone().unwrap_or_else(|| {
-            let p = self.bashmenu_dir.join("bashmenu.mnu");
+            let p = self.effective_config_dir().join("bashmenu.mnu");
             if p.exists() {
                 p
             } else {
-                let def = self.dev_dir.join("defaults/bashmenu.mnu");
+                let def = self.defaults_dir().join("bashmenu.mnu");
                 if def.exists() {
                     def
                 } else {
-                    let dev = self.dev_dir.join("bashmenu.mnu");
-                    if dev.exists() {
-                        dev
-                    } else {
-                        p
-                    }
+                    p
                 }
             }
         })
@@ -253,20 +402,15 @@ impl<'a> MacroContext<'a> {
     /// Resolves the current path to bashmenu.themes.
     pub fn resolve_themes_path(&self) -> PathBuf {
         self.themes_path.clone().unwrap_or_else(|| {
-            let p = self.bashmenu_dir.join("bashmenu.themes");
+            let p = self.effective_config_dir().join("bashmenu.themes");
             if p.exists() {
                 p
             } else {
-                let def = self.dev_dir.join("defaults/bashmenu.themes");
+                let def = self.defaults_dir().join("bashmenu.themes");
                 if def.exists() {
                     def
                 } else {
-                    let dev = self.dev_dir.join("bashmenu.themes");
-                    if dev.exists() {
-                        dev
-                    } else {
-                        p
-                    }
+                    p
                 }
             }
         })
@@ -275,20 +419,15 @@ impl<'a> MacroContext<'a> {
     /// Resolves the current path to shortcuts.yml.
     pub fn resolve_shortcuts_path(&self) -> PathBuf {
         self.shortcuts_path.clone().unwrap_or_else(|| {
-            let p = self.bashmenu_dir.join("shortcuts.yml");
+            let p = self.effective_config_dir().join("shortcuts.yml");
             if p.exists() {
                 p
             } else {
-                let def = self.dev_dir.join("defaults/shortcuts.yml");
+                let def = self.defaults_dir().join("shortcuts.yml");
                 if def.exists() {
                     def
                 } else {
-                    let dev = self.dev_dir.join("shortcuts.yml");
-                    if dev.exists() {
-                        dev
-                    } else {
-                        p
-                    }
+                    p
                 }
             }
         })
@@ -297,20 +436,15 @@ impl<'a> MacroContext<'a> {
     /// Resolves the current path to cheat.yml.
     pub fn resolve_cheat_path(&self) -> PathBuf {
         self.cheat_path.clone().unwrap_or_else(|| {
-            let p = self.bashmenu_dir.join("cheat.yml");
+            let p = self.effective_config_dir().join("cheat.yml");
             if p.exists() {
                 p
             } else {
-                let def = self.dev_dir.join("defaults/cheat.yml");
+                let def = self.defaults_dir().join("cheat.yml");
                 if def.exists() {
                     def
                 } else {
-                    let dev = self.dev_dir.join("cheat.yml");
-                    if dev.exists() {
-                        dev
-                    } else {
-                        p
-                    }
+                    p
                 }
             }
         })
@@ -320,7 +454,7 @@ impl<'a> MacroContext<'a> {
     pub fn resolve_about_md_path(&self) -> Option<PathBuf> {
         let candidates = [
             self.dev_dir.join("assets/about.md"),
-            self.bashmenu_dir.join("assets/about.md"),
+            self.effective_config_dir().join("assets/about.md"),
             PathBuf::from("assets/about.md"),
             PathBuf::from("/usr/local/share/bashmenu/assets/about.md"),
             PathBuf::from("/opt/bashmenu/assets/about.md"),
@@ -362,16 +496,16 @@ impl<'a> MacroContext<'a> {
     }
 
     /// Resolves an `{info:<path>}` file path expression (expanding placeholders
-    /// and leading `~`) against the filesystem, `bashmenu_dir`, and `dev_dir`.
+    /// and leading `~`) against the filesystem, `config_dir`, and `dev_dir`.
     pub fn resolve_info_file_path(&self, path_expr: &str) -> PathBuf {
         let expanded_expr = interpolate_placeholders(path_expr.trim(), self);
         let candidate = expand_tilde_path(&expanded_expr, &self.home_dir);
         if candidate.is_absolute() || candidate.is_file() {
             candidate
         } else {
-            let in_bm = self.bashmenu_dir.join(&candidate);
-            if in_bm.is_file() {
-                in_bm
+            let in_cfg = self.effective_config_dir().join(&candidate);
+            if in_cfg.is_file() {
+                in_cfg
             } else {
                 let in_dev = self.dev_dir.join(&candidate);
                 if in_dev.is_file() {
@@ -1922,6 +2056,129 @@ fn parse_quoted_value(s: &str) -> Option<(String, &str)> {
     None
 }
 
+/// Splits the inner argument list of `{concat: ...}` on unquoted, top-level
+/// (`brace_depth == 0`) `:` separators, unquoting quoted literals while
+/// preserving whitespace inside quotes.
+fn split_concat_args(inner: &str) -> Vec<(String, bool)> {
+    let mut args = Vec::new();
+    let mut rest = inner.trim();
+
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if let Some(stripped) = rest.strip_prefix(':') {
+            // Empty argument before `:`
+            args.push((String::new(), false));
+            rest = stripped;
+            continue;
+        }
+
+        if matches!(rest.as_bytes().first(), Some(b'"' | b'\'' | b'`')) {
+            if let Some((qval, tail)) = parse_quoted_value(rest) {
+                args.push((qval, true));
+                let after_ws = tail.trim_start();
+                if let Some(stripped) = after_ws.strip_prefix(':') {
+                    rest = stripped;
+                    if rest.trim().is_empty() {
+                        args.push((String::new(), false));
+                        break;
+                    }
+                    continue;
+                } else {
+                    rest = after_ws;
+                    continue;
+                }
+            }
+        }
+
+        let mut depth = 0usize;
+        let mut in_quote: Option<char> = None;
+        let mut escaped = false;
+        let mut split_at = rest.len();
+        for (idx, ch) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' && in_quote.is_some() {
+                escaped = true;
+                continue;
+            }
+            if let Some(q) = in_quote {
+                if ch == q {
+                    in_quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '"' | '\'' | '`' => in_quote = Some(ch),
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                ':' if depth == 0 => {
+                    split_at = idx;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let seg = rest[..split_at].trim();
+        args.push((seg.to_string(), false));
+        if split_at < rest.len() {
+            rest = &rest[split_at + 1..];
+            if rest.trim().is_empty() {
+                args.push((String::new(), false));
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    args
+}
+
+/// Expands all unescaped `{concat: <s1>: <s2>[: ...]}` string concatenation
+/// directives, including arbitrarily nested `{concat:...}` expressions.
+pub fn expand_concat_macros(text: &str) -> String {
+    expand_concat_internal(text, 0)
+}
+
+fn expand_concat_internal(text: &str, depth: usize) -> String {
+    if depth >= 16 || !text.contains("{concat:") {
+        return text.to_string();
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut cursor = 0usize;
+
+    while let Some(rel) = text[cursor..].find("{concat:") {
+        let start = cursor + rel;
+        if start > 0 && bytes[start - 1] == b'{' {
+            out.push_str(&text[cursor..start + 8]);
+            cursor = start + 8;
+            continue;
+        }
+        if let Some(end) = scan_balanced_macro_end(text, start) {
+            out.push_str(&text[cursor..start]);
+            let inner = &text[start + 8..end - 1];
+            for (arg, was_quoted) in split_concat_args(inner) {
+                if !was_quoted && arg.contains("{concat:") {
+                    out.push_str(&expand_concat_internal(&arg, depth + 1));
+                } else {
+                    out.push_str(&arg);
+                }
+            }
+            cursor = end;
+        } else {
+            out.push_str(&text[cursor..start + 8]);
+            cursor = start + 8;
+        }
+    }
+
+    out.push_str(&text[cursor..]);
+    out
+}
+
 /// Checks if `rest` starts with a recognized inline macro key/flag token.
 fn starts_with_macro_key(rest: &str) -> bool {
     let trimmed = rest.trim_start();
@@ -2250,14 +2507,14 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
         direct_map.insert("{dev}", dev_str);
     }
     if res.contains("{defaults_dir}") || res.contains("{defaults}") {
-        let defaults_str = ctx.dev_dir.join("defaults").to_string_lossy().to_string();
+        let defaults_str = ctx.defaults_dir().to_string_lossy().to_string();
         direct_map.insert("{defaults_dir}", defaults_str.clone());
         direct_map.insert("{defaults}", defaults_str);
     }
-    if res.contains("{bashmenu_dir}") || res.contains("{config_dir}") {
-        let bm_dir = ctx.bashmenu_dir.to_string_lossy().to_string();
-        direct_map.insert("{bashmenu_dir}", bm_dir.clone());
-        direct_map.insert("{config_dir}", bm_dir);
+    if res.contains("{config_dir}") || res.contains("{config}") {
+        let cfg_dir = ctx.effective_config_dir().to_string_lossy().to_string();
+        direct_map.insert("{config_dir}", cfg_dir.clone());
+        direct_map.insert("{config}", cfg_dir);
     }
     if res.contains("{scripts_dir}") || res.contains("{scripts}") {
         let scripts_dir = ctx
@@ -2265,7 +2522,7 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
             .settings
             .scripts_dir
             .clone()
-            .unwrap_or_else(|| format!("{}/scripts", ctx.bashmenu_dir.display()));
+            .unwrap_or_else(|| format!("{}/scripts", ctx.effective_config_dir().display()));
         direct_map.insert("{scripts_dir}", scripts_dir.clone());
         direct_map.insert("{scripts}", scripts_dir);
     }
@@ -2275,7 +2532,7 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
             .settings
             .templates_dir
             .clone()
-            .unwrap_or_else(|| format!("{}/templates", ctx.bashmenu_dir.display()));
+            .unwrap_or_else(|| format!("{}/templates", ctx.effective_config_dir().display()));
         direct_map.insert("{templates_dir}", templates_dir.clone());
         direct_map.insert("{templates}", templates_dir);
     }
@@ -2285,29 +2542,17 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
             .settings
             .cache_dir
             .clone()
-            .unwrap_or_else(|| format!("{}/.cache/bashmenu", ctx.home_dir.display()));
+            .unwrap_or_else(|| ctx.default_cache_dir().to_string_lossy().to_string());
         direct_map.insert("{cache_dir}", cache_dir.clone());
         direct_map.insert("{cache}", cache_dir);
     }
     if res.contains("{notebooks_dir}") || res.contains("{notebooks}") {
-        let n_dir = ctx.bashmenu_dir.join("notebooks");
-        let notebooks_dir = if n_dir.exists() {
-            n_dir.to_string_lossy().to_string()
-        } else if ctx.bashmenu_dir.join("defaults/notes.yml").exists() {
-            ctx.bashmenu_dir
-                .join("defaults")
-                .to_string_lossy()
-                .to_string()
-        } else if ctx.bashmenu_dir.join("notes.yml").exists() {
-            ctx.bashmenu_dir.to_string_lossy().to_string()
-        } else {
-            n_dir.to_string_lossy().to_string()
-        };
+        let notebooks_dir = ctx.notebooks_dir().to_string_lossy().to_string();
         direct_map.insert("{notebooks_dir}", notebooks_dir.clone());
         direct_map.insert("{notebooks}", notebooks_dir);
     }
     if res.contains("{shortcuts_file}") || res.contains("{shortcuts}") {
-        let shortcuts_file = format!("{}/shortcuts.yml", ctx.bashmenu_dir.display());
+        let shortcuts_file = ctx.shortcuts_file().to_string_lossy().to_string();
         direct_map.insert("{shortcuts_file}", shortcuts_file.clone());
         direct_map.insert("{shortcuts}", shortcuts_file);
     }
@@ -2594,6 +2839,11 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
             .to_string();
     }
 
+    // 8. String concatenation: {concat: <s1>: <s2>[: ...]}
+    if res.contains("{concat:") {
+        res = expand_concat_macros(&res);
+    }
+
     // Recursive resolution (up to depth 3) if placeholders remain
     if res.contains('{') && depth < 3 {
         res = interpolate_internal(&res, ctx, depth + 1);
@@ -2618,7 +2868,7 @@ mod tests {
         );
 
         let mut ctx = MacroContext::new(&config);
-        ctx.bashmenu_dir = PathBuf::from("/opt/bashmenu");
+        ctx.config_dir = PathBuf::from("/opt/bashmenu");
         ctx.home_dir = PathBuf::from("/home/user");
 
         // Environment variable
@@ -2630,7 +2880,11 @@ mod tests {
 
         // Runtime builtins
         assert_eq!(
-            interpolate_placeholders("Path: {bashmenu_dir}/bin", &ctx),
+            interpolate_placeholders("Path: {config_dir}/bin", &ctx),
+            "Path: /opt/bashmenu/bin"
+        );
+        assert_eq!(
+            interpolate_placeholders("Path: {config}/bin", &ctx),
             "Path: /opt/bashmenu/bin"
         );
         assert_eq!(
@@ -2650,10 +2904,137 @@ mod tests {
             "Border: ─"
         );
 
-        // Nested macro resolution: {scripts_dir} -> {bashmenu_dir}/scripts -> /opt/bashmenu/scripts
+        // Nested macro resolution: {scripts_dir} -> {config_dir}/scripts -> /opt/bashmenu/scripts
         assert_eq!(
             interpolate_placeholders("Run: {scripts_dir}/tool.sh", &ctx),
             "Run: /opt/bashmenu/scripts/tool.sh"
+        );
+    }
+
+    #[test]
+    fn test_location_placeholder_inheritance_standard_repo_and_local() {
+        let mut config = BashMenuConfig::default();
+        config.settings.scripts_dir = Some("{config_dir}/scripts".to_string());
+        config.settings.templates_dir = Some("{config_dir}/templates".to_string());
+        config.settings.cache_dir = Some("{home}/.cache/bashmenu".to_string());
+
+        // 1. Standard mode: config_dir and cache_dir both inherit from {home}
+        let std_ctx = MacroContext::new(&config)
+            .with_dev_dir(PathBuf::from("/repo/bashmenu-rs"))
+            .with_home_dir(PathBuf::from("/home/u"));
+        assert_eq!(
+            interpolate_placeholders("{dev_dir}|{dev}", &std_ctx),
+            "/repo/bashmenu-rs|/repo/bashmenu-rs"
+        );
+        assert_eq!(
+            interpolate_placeholders("{defaults_dir}|{defaults}", &std_ctx),
+            "/repo/bashmenu-rs/defaults|/repo/bashmenu-rs/defaults"
+        );
+        assert_eq!(
+            interpolate_placeholders("{config_dir}|{config}", &std_ctx),
+            "/home/u/.config/bashmenu|/home/u/.config/bashmenu"
+        );
+        assert_eq!(
+            interpolate_placeholders("{scripts_dir}|{scripts}", &std_ctx),
+            "/home/u/.config/bashmenu/scripts|/home/u/.config/bashmenu/scripts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{templates_dir}|{templates}", &std_ctx),
+            "/home/u/.config/bashmenu/templates|/home/u/.config/bashmenu/templates"
+        );
+        assert_eq!(
+            interpolate_placeholders("{cache_dir}|{cache}", &std_ctx),
+            "/home/u/.cache/bashmenu|/home/u/.cache/bashmenu"
+        );
+        assert_eq!(
+            interpolate_placeholders("{notebooks_dir}|{notebooks}", &std_ctx),
+            "/home/u/.config/bashmenu/notebooks|/home/u/.config/bashmenu/notebooks"
+        );
+        assert_eq!(
+            interpolate_placeholders("{shortcuts_file}|{shortcuts}", &std_ctx),
+            "/home/u/.config/bashmenu/shortcuts.yml|/home/u/.config/bashmenu/shortcuts.yml"
+        );
+        assert_eq!(
+            interpolate_placeholders("{bashmenu_dir}", &std_ctx),
+            "{bashmenu_dir}"
+        );
+
+        // 2. --repo mode: config_dir -> {defaults_dir}, notebooks_dir -> {config_dir} ({defaults_dir})
+        let mut repo_ctx = MacroContext::new(&config)
+            .with_dev_dir(PathBuf::from("/repo/bashmenu-rs"))
+            .with_config_dir(PathBuf::from("/home/u/.config/bashmenu"))
+            .with_repo_mode(true);
+        repo_ctx.home_dir = PathBuf::from("/home/u");
+        assert_eq!(
+            interpolate_placeholders("{dev_dir}", &repo_ctx),
+            "/repo/bashmenu-rs"
+        );
+        assert_eq!(
+            interpolate_placeholders("{defaults_dir}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults"
+        );
+        assert_eq!(
+            interpolate_placeholders("{config_dir}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults"
+        );
+        assert_eq!(
+            interpolate_placeholders("{scripts_dir}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/scripts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{templates_dir}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/templates"
+        );
+        assert_eq!(
+            interpolate_placeholders("{notebooks_dir}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults"
+        );
+        assert_eq!(
+            interpolate_placeholders("{shortcuts_file}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/shortcuts.yml"
+        );
+        assert_eq!(
+            interpolate_placeholders("{cache_dir}", &repo_ctx),
+            "/home/u/.cache/bashmenu"
+        );
+
+        // 3. --local mode: dev_dir & defaults_dir stay repo, config_dir -> custom folder
+        let mut local_ctx = MacroContext::new(&config)
+            .with_dev_dir(PathBuf::from("/repo/bashmenu-rs"))
+            .with_config_dir(PathBuf::from("/home/u/custom/folder"))
+            .with_local_mode(true);
+        local_ctx.home_dir = PathBuf::from("/home/u");
+        assert_eq!(
+            interpolate_placeholders("{dev_dir}", &local_ctx),
+            "/repo/bashmenu-rs"
+        );
+        assert_eq!(
+            interpolate_placeholders("{defaults_dir}", &local_ctx),
+            "/repo/bashmenu-rs/defaults"
+        );
+        assert_eq!(
+            interpolate_placeholders("{config_dir}", &local_ctx),
+            "/home/u/custom/folder"
+        );
+        assert_eq!(
+            interpolate_placeholders("{scripts_dir}", &local_ctx),
+            "/home/u/custom/folder/scripts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{templates_dir}", &local_ctx),
+            "/home/u/custom/folder/templates"
+        );
+        assert_eq!(
+            interpolate_placeholders("{notebooks_dir}", &local_ctx),
+            "/home/u/custom/folder/notebooks"
+        );
+        assert_eq!(
+            interpolate_placeholders("{shortcuts_file}", &local_ctx),
+            "/home/u/custom/folder/shortcuts.yml"
+        );
+        assert_eq!(
+            interpolate_placeholders("{cache_dir}", &local_ctx),
+            "/home/u/.cache/bashmenu"
         );
     }
 
@@ -2713,5 +3094,55 @@ Body text
         let (fm2, body2) = parse_markdown_frontmatter_full(no_fm);
         assert_eq!(fm2.title, None);
         assert_eq!(body2, "# Plain Doc\n");
+    }
+
+    #[test]
+    fn test_concat_macro_basic_nested_and_with_placeholders() {
+        let config = BashMenuConfig::default();
+        let mut ctx = MacroContext::new(&config);
+        ctx.extra_vars
+            .insert("os".to_string(), "Ubuntu".to_string());
+
+        // Basic 2-arg concat
+        assert_eq!(
+            interpolate_placeholders(r#"{concat: "wel": "come"}"#, &ctx),
+            "welcome"
+        );
+
+        // Nested concat with live {id:...} preserved for interactive Markdown
+        let nested =
+            interpolate_placeholders(r#"{concat: {concat: "on a ": {id:os}}: " machine!"}"#, &ctx);
+        assert_eq!(nested, "on a {id:os} machine!");
+
+        // Then resolved via substitute_id_placeholders (even when value contains `:`)
+        let vars = HashMap::from([("os".to_string(), "Ubuntu: 24.04".to_string())]);
+        assert_eq!(
+            crate::substitute_id_placeholders(&nested, &vars),
+            "on a Ubuntu: 24.04 machine!"
+        );
+        // Also works directly in substitute_id_placeholders without prior interpolate_placeholders
+        assert_eq!(
+            crate::substitute_id_placeholders(
+                r#"{concat: {concat: "on a ": {id:os}}: " machine!"}"#,
+                &vars
+            ),
+            "on a Ubuntu: 24.04 machine!"
+        );
+
+        // Mixed with standard placeholders + quoted colons/braces + 3+ args
+        assert_eq!(
+            interpolate_placeholders(r#"{concat: "OS: ": {os}: " [ok]"}"#, &ctx),
+            "OS: Ubuntu [ok]"
+        );
+        assert_eq!(
+            interpolate_placeholders(r#"{concat: "a:b": "c}d"}"#, &ctx),
+            "a:bc}d"
+        );
+
+        // Double-brace escaping preserves literal {concat:...}
+        assert_eq!(
+            interpolate_placeholders(r#"{{concat: "wel": "come"}}"#, &ctx),
+            r#"{concat: "wel": "come"}"#
+        );
     }
 }

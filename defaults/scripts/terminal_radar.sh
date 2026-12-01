@@ -20,12 +20,15 @@ USER_AGENT="terminal-radar-bash/3.1"
 
 TMP_DIR=""
 SAVED_STTY=""
+BG_PID=""
+TARGET_SIZE=""
 FRAME_COUNT=0
 LAST_MOD_EPOCH=0
 STATION=""
 RESOLVED_LABEL=""
 FRAMES=()
 TIMESTAMPS=()
+CURL_OPTS=(-sfL --connect-timeout 8 --max-time 20)
 
 usage() {
     cat <<EOF
@@ -60,6 +63,10 @@ EOF
 }
 
 cleanup() {
+    if [[ -n "$BG_PID" ]]; then
+        kill "$BG_PID" 2>/dev/null || true
+        wait "$BG_PID" 2>/dev/null || true
+    fi
     printf "\033[?25h\033[0m"
     if [[ -n "$SAVED_STTY" ]]; then
         stty "$SAVED_STTY" 2>/dev/null || true
@@ -162,26 +169,24 @@ resolve_station() {
     esac
 
     if [[ "$input" =~ ^[0-9]{5}$ ]]; then
-        echo "Looking up coordinates for ZIP code $input..."
         local zip_json lat lon points_json
-        zip_json=$(curl -sf "https://api.zippopotam.us/us/$input" || true)
+        zip_json=$(curl "${CURL_OPTS[@]}" "https://api.zippopotam.us/us/$input" || true)
         lat=$(printf "%s" "$zip_json" | json_val "latitude")
         lon=$(printf "%s" "$zip_json" | json_val "longitude")
 
         if [[ -z "$lat" || -z "$lon" ]]; then
             echo "Error: Could not resolve ZIP code '$input'." >&2
-            exit 1
+            return 1
         fi
 
-        echo "Finding nearest NWS radar tower for ($lat, $lon)..."
-        points_json=$(curl -sf -H "User-Agent: $USER_AGENT" "https://api.weather.gov/points/${lat},${lon}" || true)
+        points_json=$(curl "${CURL_OPTS[@]}" -H "User-Agent: $USER_AGENT" "https://api.weather.gov/points/${lat},${lon}" || true)
         STATION=$(printf "%s" "$points_json" | json_val "radarStation")
         if [[ -z "$STATION" || "$STATION" == "null" ]]; then
             echo "Error: Could not find an NWS radar station for ZIP '$input' ($lat, $lon)." >&2
-            exit 1
+            return 1
         fi
         RESOLVED_LABEL="ZIP $input -> $STATION"
-        return
+        return 0
     fi
 
     if [[ "$input" =~ ^[A-Z]{3,4}$ ]]; then
@@ -191,166 +196,128 @@ resolve_station() {
         fi
 
         local station_json
-        station_json=$(curl -sf -H "User-Agent: $USER_AGENT" "https://api.weather.gov/stations/${icao}" 2>/dev/null || true)
+        station_json=$(curl "${CURL_OPTS[@]}" -H "User-Agent: $USER_AGENT" "https://api.weather.gov/stations/${icao}" 2>/dev/null || true)
         if [[ -n "$station_json" ]]; then
             local found
             found=$(printf "%s" "$station_json" | json_val "radarStation")
             if [[ -n "$found" && "$found" != "null" ]]; then
                 STATION="$found"
                 RESOLVED_LABEL="$icao -> $STATION"
-                return
+                return 0
             fi
         fi
 
         STATION="$icao"
         RESOLVED_LABEL="Station $STATION"
-        return
+        return 0
     fi
 
     STATION="$input"
     RESOLVED_LABEL="$STATION"
+    return 0
 }
 
-# --- Fast byte-slice helper (GNU dd skip_bytes/count_bytes with POSIX fallback) ---
-extract_bytes() {
-    local src="$1"
-    local offset="$2"
-    local length="$3"
-    local dest="$4"
-    local append="${5:-0}"
-
-    if [[ "$append" == "1" ]]; then
-        dd if="$src" bs=4096 iflag=skip_bytes,count_bytes skip="$offset" count="$length" >> "$dest" 2>/dev/null \
-            || dd if="$src" bs=1 skip="$offset" count="$length" >> "$dest" 2>/dev/null
-    else
-        dd if="$src" of="$dest" bs=4096 iflag=skip_bytes,count_bytes skip="$offset" count="$length" 2>/dev/null \
-            || dd if="$src" of="$dest" bs=1 skip="$offset" count="$length" 2>/dev/null
+# --- Determine Target Render Dimensions ---
+compute_target_size() {
+    if [[ -n "$SIZE" ]]; then
+        TARGET_SIZE="$SIZE"
+        return
     fi
+    local cols rows max_h max_w
+    cols=$(tput cols 2>/dev/null || echo 80)
+    rows=$(tput lines 2>/dev/null || echo 36)
+    max_h=$(( rows - 4 ))
+    if (( max_h < 12 )); then
+        max_h=12
+    fi
+    max_w=$(( max_h * 2 ))
+    if (( max_w > cols )); then
+        max_w=$cols
+    fi
+    TARGET_SIZE="${max_w}x${max_h}"
 }
 
-# --- Pure Bash Binary GIF Frame Splitter ---
-# Reads an animated GIF byte stream via od/dd and splits each Graphic Control
-# Extension (0x21 0xF9) + Image Descriptor block into standalone valid GIF files
-# so chafa can render each frame individually without Python or ImageMagick.
-split_gif_pure_bash() {
+# --- Animated GIF Composited Frame Renderer (chafa + awk) ---
+# Lets chafa's built-in libnsgif decoder composite all delta/inter-frame layers
+# in a single pass (--animate=on --duration=0 --speed=1000fps), then splits the
+# ANSI stream in awk (C-speed, avoiding O(N^2) Bash string slicing) into files.
+render_gif_frames_to_dir() {
     local gif_file="$1"
-    local out_dir="$2"
+    local target_size="$2"
+    local out_dir="$3"
 
-    # Read entire file as space-separated hex bytes
-    local hex_stream
-    hex_stream=$(od -An -tx1 -v "$gif_file" | tr -s ' \n' ' ')
-    local -a bytes
-    read -ra bytes <<< "$hex_stream"
-    local total=${#bytes[@]}
+    rm -f "$out_dir"/frame_*.ansi
+    local count
+    count=$(
+        chafa --format=symbols --animate=on --duration=0 --speed=1000fps \
+            --symbols "$SYMBOL_MODE" --colors "$COLOR_MODE" --size "$target_size" \
+            "$gif_file" \
+        | awk -v outdir="$out_dir" '
+            BEGIN {
+                esc = sprintf("%c", 27)
+                save_seq = esc "[s"
+                rest_seq = esc "[u"
+                idx = 0
+                started = 0
+                fname = sprintf("%s/frame_%03d.ansi", outdir, idx)
+                buf = ""
+            }
+            {
+                line = $0
+                if (!started) {
+                    pos = index(line, save_seq)
+                    if (pos > 0) {
+                        line = substr(line, pos + length(save_seq))
+                    }
+                    started = 1
+                }
+                gsub(/\033\[\?25[lh]/, "", line)
+                while ((pos = index(line, rest_seq)) > 0) {
+                    before = substr(line, 1, pos - 1)
+                    if (before != "") {
+                        buf = (buf == "" ? before : buf "\n" before)
+                    }
+                    if (buf != "") {
+                        printf "%s", buf > fname
+                        close(fname)
+                        idx++
+                        fname = sprintf("%s/frame_%03d.ansi", outdir, idx)
+                        buf = ""
+                    }
+                    line = substr(line, pos + length(rest_seq))
+                }
+                if (line != "") {
+                    buf = (buf == "" ? line : buf "\n" line)
+                }
+            }
+            END {
+                if (buf != "") {
+                    printf "%s", buf > fname
+                    close(fname)
+                    idx++
+                }
+                print idx
+            }
+        '
+    ) || return 1
 
-    if (( total < 14 )); then
-        return 1
-    fi
-
-    # Header (6 bytes) + Logical Screen Descriptor (7 bytes)
-    local packed=$(( 16#${bytes[10]} ))
-    local gct_flag=$(( (packed >> 7) & 1 ))
-    local gct_size=0
-    if (( gct_flag == 1 )); then
-        local gct_exp=$(( packed & 7 ))
-        gct_size=$(( 3 * (1 << (gct_exp + 1)) ))
-    fi
-
-    local header_end=$(( 13 + gct_size ))
-    if (( header_end >= total )); then
-        return 1
-    fi
-
-    # Extract shared header + Global Color Table once
-    extract_bytes "$gif_file" 0 "$header_end" "$out_dir/header.bin" 0
-
-    local pos=$header_end
-    local idx=0
-    local gce_start=-1
-
-    # Helper to skip GIF data sub-blocks starting at $pos
-    skip_subblocks() {
-        while (( pos < total )); do
-            local sz=$(( 16#${bytes[pos]} ))
-            pos=$(( pos + 1 ))
-            if (( sz == 0 )); then
-                break
-            fi
-            pos=$(( pos + sz ))
-        done
-    }
-
-    while (( pos < total )); do
-        local b="${bytes[pos]}"
-
-        if [[ "$b" == "3b" ]]; then
-            # GIF Trailer (0x3B)
-            break
-        elif [[ "$b" == "21" ]]; then
-            # Extension Introducer (0x21)
-            local label="00"
-            if (( pos + 1 < total )); then
-                label="${bytes[pos+1]}"
-            fi
-            if [[ "$label" == "f9" ]]; then
-                # Graphic Control Extension marks start of next frame
-                gce_start=$pos
-                pos=$(( pos + 2 ))
-                skip_subblocks
-            else
-                # Application, Comment, or Plain Text Extension
-                pos=$(( pos + 2 ))
-                skip_subblocks
-            fi
-        elif [[ "$b" == "2c" ]]; then
-            # Image Descriptor (0x2C) requires at least 10 bytes
-            if (( pos + 9 >= total )); then
-                break
-            fi
-            local frame_start=$pos
-            if (( gce_start >= 0 )); then
-                frame_start=$gce_start
-            fi
-
-            local img_packed=$(( 16#${bytes[pos+9]} ))
-            local lct_flag=$(( (img_packed >> 7) & 1 ))
-            local lct_size=0
-            if (( lct_flag == 1 )); then
-                local lct_exp=$(( img_packed & 7 ))
-                lct_size=$(( 3 * (1 << (lct_exp + 1)) ))
-            fi
-
-            # Advance past Image Descriptor (10 bytes) + LCT + LZW Min Code Size (1 byte)
-            pos=$(( pos + 10 + lct_size + 1 ))
-            skip_subblocks
-
-            local frame_len=$(( pos - frame_start ))
-            local out_gif
-            printf -v out_gif "%s/frame_%03d.gif" "$out_dir" "$idx"
-
-            cp "$out_dir/header.bin" "$out_gif"
-            extract_bytes "$gif_file" "$frame_start" "$frame_len" "$out_gif" 1
-            printf '\x3b' >> "$out_gif"
-
-            idx=$(( idx + 1 ))
-            gce_start=-1
-        else
-            pos=$(( pos + 1 ))
-        fi
-    done
-
-    echo "$idx"
+    [[ "$count" =~ ^[0-9]+$ ]] && (( count > 0 )) || return 1
+    printf "%s\n" "$count" > "$out_dir/count.txt"
+    return 0
 }
 
-# --- Fetch & Pre-Render Frames ---
-fetch_and_render() {
+# --- Fetch & Pre-Render Frames into a Staging Directory ---
+fetch_and_render_to_dir() {
+    local out_dir="$1"
+    local target_size="$2"
     local url="https://radar.weather.gov/ridge/standard/${STATION}_loop.gif"
-    local raw_gif="$TMP_DIR/loop.gif"
-    local hdr_file="$TMP_DIR/headers.txt"
+    local raw_gif="$out_dir/loop.gif"
+    local hdr_file="$out_dir/headers.txt"
 
-    rm -f "$TMP_DIR"/frame_*.gif "$raw_gif" "$hdr_file"
+    mkdir -p "$out_dir"
+    rm -f "$out_dir"/frame_*.ansi "$out_dir/timestamps.txt" "$out_dir/count.txt" "$raw_gif" "$hdr_file"
 
-    if ! curl -sfL -D "$hdr_file" -H "User-Agent: $USER_AGENT" "$url" -o "$raw_gif"; then
+    if ! curl "${CURL_OPTS[@]}" -D "$hdr_file" -H "User-Agent: $USER_AGENT" "$url" -o "$raw_gif"; then
         return 1
     fi
 
@@ -367,84 +334,150 @@ fetch_and_render() {
         LAST_MOD_EPOCH=$(date +%s)
     fi
 
-    # Determine terminal dimensions
-    local cols rows target_size
-    if [[ -n "$SIZE" ]]; then
-        target_size="$SIZE"
-    else
-        cols=$(tput cols 2>/dev/null || echo 80)
-        rows=$(tput lines 2>/dev/null || echo 36)
-        local max_h=$(( rows - 4 ))
-        if (( max_h < 12 )); then
-            max_h=12
-        fi
-        local max_w=$(( max_h * 2 ))
-        if (( max_w > cols )); then
-            max_w=$cols
-        fi
-        target_size="${max_w}x${max_h}"
-    fi
-
-    # Split GIF into individual frames in pure Bash
-    local count
-    count=$(split_gif_pure_bash "$raw_gif" "$TMP_DIR" || echo "0")
-
-    FRAMES=()
-    TIMESTAMPS=()
-
-    if (( count > 0 )); then
-        FRAME_COUNT=$count
-        local i
+    # Decode and composite all frames directly via chafa + awk
+    if render_gif_frames_to_dir "$raw_gif" "$target_size" "$out_dir"; then
+        local count i
+        count=$(cat "$out_dir/count.txt")
         # NWS standard loops update roughly every 5 minutes (300s) leading up to Last-Modified
-        for (( i=0; i<FRAME_COUNT; i++ )); do
-            local f_path
-            printf -v f_path "%s/frame_%03d.gif" "$TMP_DIR" "$i"
-            FRAMES+=("$(chafa --symbols "$SYMBOL_MODE" --colors "$COLOR_MODE" --size "$target_size" "$f_path")")
-
-            local offset_sec=$(( (FRAME_COUNT - 1 - i) * 300 ))
+        for (( i=0; i<count; i++ )); do
+            local offset_sec=$(( (count - 1 - i) * 300 ))
             local frame_epoch=$(( LAST_MOD_EPOCH - offset_sec ))
             local local_ts utc_ts
             local_ts=$(date -d "@$frame_epoch" "+%Y-%m-%d %H:%M %Z" 2>/dev/null || date "+%Y-%m-%d %H:%M %Z")
             utc_ts=$(date -u -d "@$frame_epoch" "+%H:%MZ" 2>/dev/null || date -u "+%H:%MZ")
-            TIMESTAMPS+=("${local_ts} (${utc_ts}) [est.]")
+            printf "%s (%s) [est.]\n" "$local_ts" "$utc_ts" >> "$out_dir/timestamps.txt"
         done
     else
         # Fallback to single static image if station has no active multi-frame loop
         local static_url="https://radar.weather.gov/ridge/standard/${STATION}_0.gif"
-        curl -sfL -H "User-Agent: $USER_AGENT" "$static_url" -o "$raw_gif" || return 1
-        FRAME_COUNT=1
-        FRAMES+=("$(chafa --symbols "$SYMBOL_MODE" --colors "$COLOR_MODE" --size "$target_size" "$raw_gif")")
+        curl "${CURL_OPTS[@]}" -H "User-Agent: $USER_AGENT" "$static_url" -o "$raw_gif" || return 1
+        chafa --format=symbols --symbols "$SYMBOL_MODE" --colors "$COLOR_MODE" --size "$target_size" "$raw_gif" \
+            > "$out_dir/frame_000.ansi" || return 1
+        printf "1\n" > "$out_dir/count.txt"
         local local_ts utc_ts
         local_ts=$(date -d "@$LAST_MOD_EPOCH" "+%Y-%m-%d %H:%M %Z" 2>/dev/null || date "+%Y-%m-%d %H:%M %Z")
         utc_ts=$(date -u -d "@$LAST_MOD_EPOCH" "+%H:%MZ" 2>/dev/null || date -u "+%H:%MZ")
-        TIMESTAMPS+=("${local_ts} (${utc_ts})")
+        printf "%s (%s)\n" "$local_ts" "$utc_ts" > "$out_dir/timestamps.txt"
     fi
 
     return 0
 }
 
+# --- Load Pre-Rendered Frames from Staging Directory into Memory ---
+load_frames_from_dir() {
+    local src_dir="$1"
+    if [[ ! -f "$src_dir/count.txt" ]]; then
+        return 1
+    fi
+    local count i f_path
+    count=$(cat "$src_dir/count.txt")
+    if ! [[ "$count" =~ ^[0-9]+$ ]] || (( count == 0 )); then
+        return 1
+    fi
+
+    FRAMES=()
+    for (( i=0; i<count; i++ )); do
+        printf -v f_path "%s/frame_%03d.ansi" "$src_dir" "$i"
+        if [[ ! -f "$f_path" ]]; then
+            return 1
+        fi
+        FRAMES+=("$(cat "$f_path")")
+    done
+
+    TIMESTAMPS=()
+    if [[ -f "$src_dir/timestamps.txt" ]]; then
+        mapfile -t TIMESTAMPS < "$src_dir/timestamps.txt"
+    fi
+    FRAME_COUNT=${#FRAMES[@]}
+    (( FRAME_COUNT > 0 ))
+}
+
 # --- Main Execution ---
 TMP_DIR=$(mktemp -d)
-resolve_station "$TARGET"
+compute_target_size
 
-echo "Fetching radar loop for $RESOLVED_LABEL..."
-if ! fetch_and_render; then
-    echo "Error: Failed to retrieve radar imagery for '$STATION'." >&2
-    exit 1
-fi
-
-# Save terminal state, hide cursor, and disable echo
+# Save terminal state, hide cursor, and disable echo immediately so q/Esc works during loading
 SAVED_STTY=$(stty -g 2>/dev/null || true)
 printf "\033[?25l"
 stty -echo 2>/dev/null || true
 
+# Run initial station lookup + fetch + render in background so UI never locks up
+INIT_DIR="$TMP_DIR/init"
+mkdir -p "$INIT_DIR"
+(
+    if ! resolve_station "$TARGET" 2>"$INIT_DIR/err.txt"; then
+        exit 1
+    fi
+    printf "%s\n" "$STATION" > "$INIT_DIR/station.txt"
+    printf "%s\n" "$RESOLVED_LABEL" > "$INIT_DIR/label.txt"
+    if ! fetch_and_render_to_dir "$INIT_DIR" "$TARGET_SIZE" 2>>"$INIT_DIR/err.txt"; then
+        echo "Error: Failed to retrieve radar imagery for '$STATION'." >> "$INIT_DIR/err.txt"
+        exit 1
+    fi
+) &
+BG_PID=$!
+
+spin_chars=('|' '/' '-' "\\")
+spin_i=0
+while kill -0 "$BG_PID" 2>/dev/null; do
+    printf "\r\033[1;36mNWS Radar:\033[0m Loading \033[1;33m%s\033[0m... %s  \033[2m(Press q/Esc to cancel)\033[0m\033[K" \
+        "$TARGET" "${spin_chars[$spin_i]}"
+    spin_i=$(( (spin_i + 1) % 4 ))
+    cancel_key=""
+    if IFS= read -rsn1 -t 0.1 cancel_key; then
+        case "$cancel_key" in
+            "q"|"Q"|$'\x1b')
+                printf "\r\033[K"
+                exit 0
+                ;;
+        esac
+    fi
+done
+
+init_rc=0
+wait "$BG_PID" || init_rc=$?
+BG_PID=""
+printf "\r\033[K"
+
+if (( init_rc != 0 )); then
+    if [[ -s "$INIT_DIR/err.txt" ]]; then
+        cat "$INIT_DIR/err.txt" >&2
+    else
+        echo "Error: Failed to retrieve radar imagery for '$TARGET'." >&2
+    fi
+    exit 1
+fi
+
+STATION=$(cat "$INIT_DIR/station.txt")
+RESOLVED_LABEL=$(cat "$INIT_DIR/label.txt")
+if ! load_frames_from_dir "$INIT_DIR"; then
+    echo "Error: Failed to load rendered radar frames for '$STATION'." >&2
+    exit 1
+fi
+
 idx=0
 paused=0
 status_note=""
+refresh_dir="$TMP_DIR/refresh"
 
 clear
 
 while true; do
+    # Reap completed background refresh without blocking playback
+    if [[ -n "$BG_PID" ]] && ! kill -0 "$BG_PID" 2>/dev/null; then
+        ref_rc=0
+        wait "$BG_PID" || ref_rc=$?
+        BG_PID=""
+        if (( ref_rc == 0 )) && load_frames_from_dir "$refresh_dir"; then
+            if (( idx >= FRAME_COUNT )); then
+                idx=0
+            fi
+            status_note="[Refreshed $(date +%H:%M:%S)]"
+        else
+            status_note="[Refresh failed]"
+        fi
+    fi
+
     # Build current frame output in a single buffer for tear-free terminal updates
     local_state="PLAYING"
     if (( paused == 1 )); then
@@ -454,10 +487,15 @@ while true; do
     fps_x10=$(( 10000 / DELAY_MS ))
     fps_str="$(( fps_x10 / 10 )).$(( fps_x10 % 10 ))"
 
+    live_note="$status_note"
+    if [[ -n "$BG_PID" ]]; then
+        live_note="[Refreshing...]"
+    fi
+
     header_line=$(printf "\033[1;36mNWS Radar:\033[0m %-22s \033[1;33mFrame:\033[0m %02d/%02d  \033[1;32mTime:\033[0m %s" \
         "$RESOLVED_LABEL" "$(( idx + 1 ))" "$FRAME_COUNT" "${TIMESTAMPS[$idx]}")
     footer_line=$(printf "\033[7m %s \033[0m Speed: %dms (%s FPS) | [+/-] Speed  [</>] Step  [r] Refresh  [Space] Pause  [q/Esc] Quit %s" \
-        "$local_state" "$DELAY_MS" "$fps_str" "$status_note")
+        "$local_state" "$DELAY_MS" "$fps_str" "$live_note")
 
     # Move cursor to home (1,1), print header + pre-rendered frame + footer, clear trailing lines
     printf "\033[H%s\033[K\n%s\n%s\033[K\033[J" "$header_line" "${FRAMES[$idx]}" "$footer_line"
@@ -515,14 +553,11 @@ while true; do
                 fi
                 ;;
             "r"|"R")
-                printf "\033[H\033[1;33mRefreshing radar loop for %s...\033[K\033[0m" "$RESOLVED_LABEL"
-                if fetch_and_render; then
-                    idx=0
-                    status_note="[Refreshed $(date +%H:%M:%S)]"
-                else
-                    status_note="[Refresh failed]"
+                if [[ -z "$BG_PID" ]]; then
+                    compute_target_size
+                    fetch_and_render_to_dir "$refresh_dir" "$TARGET_SIZE" >/dev/null 2>&1 &
+                    BG_PID=$!
                 fi
-                clear
                 ;;
             " ")
                 paused=$(( 1 - paused ))

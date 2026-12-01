@@ -101,6 +101,8 @@ bashmenu:
   rename_note_prompt: "Ingrese el nuevo título de la nota:"
   delete_note_title: "Eliminar Nota"
   delete_note_confirm: "¿Está seguro de que desea eliminar la nota '{title}'?"
+  local_init_title: "Inicializar espacio local"
+  local_init_message: "No se encontraron configuraciones de BashMenu en:\n{dir}\n\n¿Desea cargar las configuraciones predeterminadas en esta carpeta?"
   notes_swap_detected: "Archivo de intercambio detectado (PID {pid}); sesión concurrente detectada"
   notes_saved_from_editor: "Cuaderno guardado desde el editor"
   notes_merged_conflicts: "Conflictos de fusión marcados con <<<<<<< y >>>>>>>"
@@ -167,6 +169,9 @@ bashedit:
   whitespace_display: "Visualización de espacios en blanco {status}"
   line_numbers_display: "Números de línea {status}"
   soft_wrap_display: "Ajuste de línea {status}"
+  auto_indent_display: "Sangría automática {status}"
+  syntax_display: "Resaltado de sintaxis {status}"
+  selected_all: "Todo seleccionado"
   help_manual_title: "Manual de BashEdit"
   placeholders_title: "Marcadores de posición y macros disponibles"
   markdown_ref_title: "Referencia de sintaxis Markdown"
@@ -357,8 +362,12 @@ help:
     | {{radio:VAR:"Option 1":"Option 2"}} | Lista de selección única en Markdown interactivo (admite id=, default=, layout="horizontal") |
     | {{checkbox:VAR:"Label":false}} | Casilla de verificación booleana en Markdown interactivo (exporta "true"/"false") |
     | {{id:VAR}} | Valor interpolado en vivo de {{input}}/{{radio}}/{{checkbox}} (en Bash: {{id:VAR="VAL"}} escribe al documento) |
-    | {{button:type="submit"\|"ok"\|"action"\|"cancel":action="ID"}} | Botón de acción que ejecuta ```bashmenu-bash:id="ID"``` (action permanece en página; opcional text="...") |
-    | {{clear}} | Limpia la pantalla de Markdown interactivo antes de mostrar el contenido siguiente |
+    | {{button:type="submit"\|"ok"\|"action"\|"back"\|"forward"\|"clipboard-copy"\|"cancel":action="ID":args="...":data="...":page="pageId"}} | Botón interactivo (tipos: submit, ok, action, back, forward/next, clipboard-copy, cancel; acciones: ID de bloque, {{back}}, {{forward}}; opcional text/args/data/page) |
+    | {{run:blockId:args="..."}} | Ejecuta ```bashmenu-bash:id="blockId"``` una vez antes de cargar la página (args opcional como $1/$2; error muestra toast y aviso superior) |
+    | {{page:id="page1":title="..."}} | Inicia una nueva página de Markdown interactivo con id opcional (para saltos page="page1") y título |
+    | {{clear}} | Alias compatible de salto de página en Markdown interactivo (conserva valores {{id:...}}) |
+    | {{clipboard-copy:"TEXT"}} / bm_clipboard | Dentro de bashmenu-bash, copia texto al portapapeles del sistema y muestra un toast de confirmación |
+    | bm_placeholder '{{version}}' | Dentro de bashmenu-bash, expande cualquier marcador estático de BashMenu (ej. {{user}}, {{version}}, {{host}}) vía UI-RPC |
     | {{file_picker}} | Abre el selector visual de archivos |
     | {{file_picker:path:<dir>}} | Selector de archivos en el directorio especificado |
     | {{file_picker:stem}} | Ruta sin extensión de archivo (/ruta/a/img) |
@@ -383,19 +392,19 @@ help:
     | {{home}} | Ruta del directorio personal del usuario | {home} |
     | {{dev_dir}} | Directorio raíz del repositorio | {dev_dir} |
     | {{dev}} | Alias de {{dev_dir}} | {dev} |
-    | {{defaults_dir}} | Directorio de valores predeterminados | {defaults_dir} |
+    | {{defaults_dir}} | Directorio de valores predeterminados ({{dev_dir}}/defaults) | {defaults_dir} |
     | {{defaults}} | Alias de {{defaults_dir}} | {defaults} |
-    | {{bashmenu_dir}} | Directorio raíz de la aplicación | {bashmenu_dir} |
-    | {{config_dir}} | Alias de {{bashmenu_dir}} | {config_dir} |
-    | {{scripts_dir}} | Ruta del directorio de scripts | {scripts_dir} |
+    | {{config_dir}} | Directorio de configuración activo ({{home}}/.config/bashmenu, {{defaults_dir}} con --repo o CWD con --local) | {config_dir} |
+    | {{config}} | Alias de {{config_dir}} | {config} |
+    | {{scripts_dir}} | Ruta del directorio de scripts ({{config_dir}}/scripts) | {scripts_dir} |
     | {{scripts}} | Alias de {{scripts_dir}} | {scripts} |
-    | {{templates_dir}} | Ruta del directorio de plantillas | {templates_dir} |
+    | {{templates_dir}} | Ruta del directorio de plantillas ({{config_dir}}/templates) | {templates_dir} |
     | {{templates}} | Alias de {{templates_dir}} | {templates} |
-    | {{cache_dir}} | Ruta del directorio de caché | {cache_dir} |
+    | {{cache_dir}} | Ruta del directorio de caché ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | Alias de {{cache_dir}} | {cache} |
-    | {{notebooks_dir}} | Ruta del directorio de cuadernos | {notebooks_dir} |
+    | {{notebooks_dir}} | Ruta del directorio de cuadernos ({{config_dir}}/notebooks, o {{config_dir}} con --repo) | {notebooks_dir} |
     | {{notebooks}} | Alias de {{notebooks_dir}} | {notebooks} |
-    | {{shortcuts_file}} | Ruta del archivo de atajos personalizados | {shortcuts_file} |
+    | {{shortcuts_file}} | Ruta del archivo de atajos personalizados ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
     | {{shortcuts}} | Alias de {{shortcuts_file}} | {shortcuts} |
     | {{bashmenu_yml}} | Archivo bashmenu.yml cargado actualmente | {bashmenu_yml} |
     | {{bashmenu_mnu}} | Archivo bashmenu.mnu cargado actualmente | {bashmenu_mnu} |
@@ -469,6 +478,7 @@ help:
     | {{env:<var_name>}} | Valor de variable de entorno (ej. {{env:USER}}) |
     | {{env}} / {{environment}} | Modal / tabla de inspección de variables de entorno |
     | {{info:<path>}} / {{imarkdown:<path>}} | Muestra archivo Markdown / Markdown interactivo con frontmatter YAML (title, width, height, interactive) |
+    | {{concat: <s1>: <s2>}} | Concatena dos o más cadenas/macros (admite anidamiento, ej. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Acción integrada: abre el manual de documentación de BashMenu |
     | {{theme_picker}} | Acción integrada: abre el selector interactivo de temas |
     | {{text_editor}} | Acción integrada: inicia el editor de texto bashedit |
@@ -489,44 +499,109 @@ help:
     | {{{{user}}}} | Muestra {{user}} literal sin expandir su valor |
     | {{{{{{user}}}}}} | Muestra {{{user}}} (llaves literales alrededor del valor expandido) |
 
-    ## Frontmatter YAML para modales Markdown ({{info:<path>}})
+    ## Frontmatter YAML para modales Markdown ({{info:<path>}} / {{imarkdown:<path>}})
     | Clave Frontmatter | Descripción |
     | :--- | :--- |
+    | #!/usr/bin/env -S bashmenu --imarkdown | Shebang opcional en línea 1 para archivos .md ejecutables independientes |
     | --- ... --- | Bloque YAML frontmatter opcional al inicio de un archivo Markdown |
     | title: <text> | Título de la ventana emergente (admite marcadores; por defecto el archivo) |
     | width: <1..100>[%] | Ancho en % de la terminal (acepta 80, "80" o "80%") |
     | height: <1..100>[%] | Alto en % de la terminal (acepta 70, "70" o "70%") |
-    | interactive: true | Habilita bloques reservados bashmenu-bash:id="...", {{input:...}}, {{button:...}}, {{clear}} y {{id:...}} en vivo |
+    | interactive: true | Habilita bloques bashmenu-bash, {{input}}, {{radio}}, {{checkbox}}, {{button}}, {{run}}, {{page}}/{{clear}} y {{id:...}} en vivo |
+
+    ### Tipos de botón (type="...")
+    | Tipo | Etiqueta por defecto | Comportamiento |
+    | :--- | :--- | :--- |
+    | submit (por defecto) | Submit | Ejecuta action opcional y avanza al siguiente {{page}} / {{clear}} (o cierra, salida 0) |
+    | ok | OK | Igual que submit (ejecuta action opcional, avanza o cierra, salida 0) |
+    | action (button / run) | Run | Ejecuta action en el sitio y permanece en la página actual |
+    | back | Back | Ejecuta action opcional y navega a la página anterior |
+    | forward (next) | Next | Ejecuta action opcional y navega a la página siguiente |
+    | clipboard-copy | Copy | Copia data="..." al portapapeles y muestra toast "Copied to clipboard" (más action opcional) |
+    | cancel | Cancel | Ejecuta action de limpieza opcional y cierra inmediatamente (salida 1) |
+
+    ### Acciones y atributos de botón
+    | Atributo | Comportamiento |
+    | :--- | :--- |
+    | action="<blockId>" | Ejecuta el bloque reservado ```bashmenu-bash: id="<blockId>"``` |
+    | action="{{back}}" | Atajo de navegación integrado: vuelve a la página anterior |
+    | action="{{forward}}" / "{{next}}" | Atajo de navegación integrado: avanza a la página siguiente |
+    | args="--flag 'val'" | Argumentos posicionales ($1, $2, "$@") para action (con expansión {{id:...}} por argumento) |
+    | data="text" | Carga genérica (admite {{user}}, {{id:...}}, {{concat:...}}); usado por type="clipboard-copy" |
+    | page="page1" | Salta directamente a {{page: id="page1"}} (ejecuta action opcional primero) |
+    | text="..." / label="..." | Etiqueta personalizada del botón (admite marcadores) |
+
+    ### Ejemplo 1: Formulario interactivo sencillo
+    ~~~markdown
+    ---
+    title: Perfil Rápido
+    width: 70%
+    height: 60%
+    interactive: true
+    ---
+
+    Nombre: {{input: default="{{user}}": id="guest"}}
+    Estilo:
+    {{radio: vibe: "Retro": "Minimal": layout="horizontal"}}
+    {{checkbox: showHost: "Include hostname": true}}
+
+    Vista previa: **{{id:guest}}** ({{id:vibe}}, host={{id:showHost}})
+
+    {{button: type="ok": text="Done"}}    {{button: type="cancel"}}
+    ~~~
+
+    ### Ejemplo 2: Auto-ejecución, acción Bash y multipágina ({{page}} / {{run}})
+    ~~~markdown
+    #!/usr/bin/env -S bashmenu --imarkdown
+    ---
+    title: Demo de Saludo
+    width: 75%
+    height: 65%
+    interactive: true
+    ---
+
+    ```bashmenu-bash: id="init"
+    {{id:started="$(date '+%H:%M:%S')"}}
+    ```
+
+    ```bashmenu-bash: id="greet"
+    {{id:reply="Hello $guest (started $started)!"}}
+    {{message:"Computed greeting for {{id:guest}}."}}
+    ```
+
+    {{page: id="page1"}}
+    {{run: init}}
+    Nombre: {{input: default="{{user}}": id="guest"}}
+    Salida: {{id:reply}}
+
+    {{button: type="action": text="Run": action="greet"}}    {{button: type="forward"}}    {{button: type="cancel"}}
+
+    {{page: id="summary": title="Summary"}}
+    # Resumen
+    Resultado final: **{{id:reply}}**
+    {{button: type="back"}}    {{button: type="action": text="Go to page 1": page="page1"}}    {{button: type="ok"}}
+    ~~~
   markdown_reference: |-
     # Referencia de sintaxis Markdown
 
-    | Sintaxis | Salida / Acción |
-    | :--- | :--- |
-    | `# Heading 1` | Encabezado de sección principal |
-    | `## Heading 2` | Encabezado de sección secundaria |
-    | `### Heading 3` | Encabezado de subsección |
-    | `**Bold**` or `__Bold__` | Texto en negrita |
-    | `*Italic*` or `_Italic_` | Texto en cursiva |
-    | `~~Strikethrough~~` | Texto tachado |
-    | `` `code` `` | Fragmento de código en línea |
-    | `> Blockquote` | Bloque de cita |
-    | `- Item` or `* Item` | Elemento de lista sin ordenar |
-    | `1. Item` | Elemento de lista numerada |
-    | `- [ ] Todo` / `- [x] Done` | Casillas de lista de tareas |
-    | `[Title](url)` | Enlace de hipervínculo |
-    | `![Alt](path/to/img)` | Referencia de imagen incrustada |
-    | `---` or `***` | Línea divisoria horizontal |
-    | ```` ```bash ```` | Bloque de código delimitado con resaltado de sintaxis |
-    | `{{placeholder}}` | Literal escapado `{placeholder}` (sin expansión de macro) |
-
-    ## Frontmatter YAML para modales personalizados (`{info:<path>}`)
-
-    | Clave Frontmatter | Descripción |
-    | :--- | :--- |
-    | `--- ... ---` | Bloque YAML frontmatter opcional al inicio de un archivo `.md` |
-    | `title: <text>` | Título de ventana (admite marcadores; por defecto el archivo) |
-    | `width: <1..100>[%]` | Ancho en % de la terminal (ej. `80`, `"80"`, `"80%"`) |
-    | `height: <1..100>[%]` | Alto en % de la terminal (ej. `70`, `"70"`, `"70%"`) |
+    | Sintaxis | Salida / Acción | Ejemplo renderizado |
+    | :--- | :--- | :--- |
+    | `# Heading 1` | Encabezado de sección principal | [b][color=cyan]Heading 1[/color][/b] |
+    | `## Heading 2` | Encabezado de sección secundaria | [b][color=yellow]Heading 2[/color][/b] |
+    | `### Heading 3` | Encabezado de subsección | [b][color=magenta]Heading 3[/color][/b] |
+    | `**Bold**` or `__Bold__` | Texto en negrita | [b]Bold[/b] |
+    | `*Italic*` or `_Italic_` | Texto en cursiva | [i]Italic[/i] |
+    | `~~Strikethrough~~` | Texto tachado | [s]Strikethrough[/s] |
+    | `` `code` `` | Fragmento de código en línea | [color=green]code[/color] |
+    | `> Blockquote` | Bloque de cita | [dim]│ Blockquote[/dim] |
+    | `- Item` or `* Item` | Elemento de lista sin ordenar | • Item |
+    | `1. Item` | Elemento de lista numerada | 1. Item |
+    | `- [ ] Todo` / `- [x] Done` | Casillas de lista de tareas | ☐ Todo / ☑ Done |
+    | `[Title](url)` | Enlace de hipervínculo | [u][color=blue]Title[/color][/u] |
+    | `![Alt](path/to/img)` | Referencia de imagen incrustada | [dim]\[Image: Alt][/dim] |
+    | `---` or `***` | Línea divisoria horizontal | [dim]────────────[/dim] |
+    | ```` ```bash ```` | Bloque de código delimitado | [color=yellow]echo "hi"[/color] |
+    | `\| Col 1 \| Col 2 \|` | Tabla Markdown delimitada por barras | ┌─┬─┐ │A│B│ └─┴─┘ |
   bashedit_controls: |-
     # Atajos y controles de BashEdit
 
@@ -541,9 +616,13 @@ help:
     | `F7` / `Alt+N` | Alternar números de línea |
     | `F8` | Mostrar referencia rápida de sintaxis Markdown |
     | `F9` / `Alt+W` | Alternar ajuste de línea (Soft-Wrap) |
+    | `Alt+I` | Alternar sangría automática al pulsar Enter (activa por defecto) |
+    | `Alt+H` | Alternar resaltado de sintaxis (detectado por archivo/shebang) |
+    | `Shift+Tab` | Reducir sangría de la línea actual o selección |
     | `^O` / `^R` | Abrir selector de archivos |
     | `^S` | Guardar archivo |
-    | `^A` | Guardar archivo como (nuevo nombre) |
+    | `Ctrl+Shift+S` | Guardar archivo como (nuevo nombre) |
+    | `^A` | Seleccionar todo |
     | `^N` / `^E` / `[ + ]` | Nueva pestaña / Nuevo archivo |
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cambiar pestaña (Anterior / Siguiente) |
     | `Ctrl+Left` / `Ctrl+Right` | Mover palabra izquierda / derecha |
@@ -590,6 +669,9 @@ cli:
     show_whitespace: "Mostrar glifos visibles para espacios y tabulaciones"
     wrap: "Ajustar líneas largas al ancho de la ventana de terminal"
     tab_to_spaces: "Convertir pulsaciones de Tab en espacios en lugar de caracteres de tabulación"
+    no_auto_indent: "Desactivar la sangría automática al pulsar Enter"
+    syntax: "Lenguaje explícito de resaltado de sintaxis (ej. \"rust\", \"markdown\", \"bash\", \"plain\")"
+    no_syntax: "Desactivar el resaltado de sintaxis"
     line: "Número de línea inicial al que saltar"
     theme: "Nombre del tema a sobrescribir"
     local: "Cargar y guardar archivos de configuración en el directorio actual"
@@ -644,12 +726,16 @@ cli:
         -m, --markdown    Renderizar la entrada formateada como Markdown.
         -w, --wrap        Ajustar líneas de texto plano al ancho de la ventana.
         --remote-images   Descargar y almacenar en caché imágenes Markdown http(s) (opcional).
+        --syntax=LANG     Forzar lenguaje de resaltado de sintaxis (ej. rust, md, bash, plain).
+        --no-syntax       Desactivar el resaltado de sintaxis en código y bloques Markdown.
+        --theme=NOMBRE    Sobrescribir la paleta de sintaxis activa de bashmenu.themes.
         +N                Comenzar en la línea N arriba de la ventana.
         +/PATRÓN          Comenzar en la primera línea que contenga PATRÓN.
         -c, --no-color    Descartar secuencias ANSI en lugar de renderizarlas.
         --no-help         Omitir las pistas de atajos en la barra inferior.
         --no-file         No mostrar nombre de archivo ni permitir editarlo.
-        --editor=MODO     Modo editor: 'default' ($EDITOR) o 'builtin' (BashEdit).
+        --editor=MODO     Modo editor ('default', 'builtin'), comando o plantilla
+                          con {file}, {line_number}/{line}, {dir}, {filename}.
         --builtin-editor  Usar editor integrado (bashedit).
         --system-editor   Usar editor del sistema ($EDITOR / $VISUAL).
         --max-lines=N     Almacenar como máximo N líneas (predeterminado 1000000).
