@@ -3,7 +3,7 @@
 use super::frame::render_modal_frame;
 use super::note_viewer::wrap_footer_tokens;
 use crate::style::ResolvedThemeStyles;
-use bashmenu_core::t;
+use bashmenu_core::{t, SyntaxToken};
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -972,19 +972,44 @@ impl NoteEditorModal {
             let line_start_x = inner.x + 2 + vline.indent_margin as u16;
             let raw_line = &self.lines[vline.logical_row];
 
-            let mut line_style = if raw_line.starts_with("- [x]") || raw_line.starts_with("- [X]") {
-                Style::default()
-                    .fg(Color::DarkGray)
-                    .add_modifier(Modifier::DIM)
-            } else if raw_line.contains("- [ ]") {
-                Style::default().fg(Color::Yellow)
-            } else if raw_line.starts_with('#') {
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                styles.text
-            };
+            let trimmed_raw = raw_line.trim_start();
+            let mut line_style =
+                if trimmed_raw.starts_with("- [x]") || trimmed_raw.starts_with("- [X]") {
+                    styles
+                        .syntax
+                        .style_for_token(SyntaxToken::Comment)
+                        .add_modifier(Modifier::DIM)
+                } else if raw_line.contains("- [ ]") {
+                    styles.syntax.style_for_token(SyntaxToken::Keyword)
+                } else if trimmed_raw.starts_with("### ")
+                    || trimmed_raw.starts_with("#### ")
+                    || trimmed_raw.starts_with("##### ")
+                    || trimmed_raw.starts_with("###### ")
+                {
+                    styles
+                        .syntax
+                        .style_for_token(SyntaxToken::Heading3)
+                        .add_modifier(Modifier::BOLD)
+                } else if trimmed_raw.starts_with("## ") {
+                    styles
+                        .syntax
+                        .style_for_token(SyntaxToken::Heading2)
+                        .add_modifier(Modifier::BOLD)
+                } else if trimmed_raw.starts_with('#') {
+                    styles
+                        .syntax
+                        .style_for_token(SyntaxToken::Heading)
+                        .add_modifier(Modifier::BOLD)
+                } else if trimmed_raw.starts_with('>') {
+                    styles
+                        .syntax
+                        .style_for_token(SyntaxToken::Quote)
+                        .add_modifier(Modifier::ITALIC)
+                } else if trimmed_raw.starts_with("```") || trimmed_raw.starts_with("~~~") {
+                    styles.syntax.style_for_token(SyntaxToken::Code)
+                } else {
+                    styles.text
+                };
             if line_style.bg.is_none() || line_style.bg == Some(Color::Reset) {
                 line_style = line_style.bg(styles.background);
             }

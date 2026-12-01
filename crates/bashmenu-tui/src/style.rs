@@ -527,6 +527,7 @@ impl ResolvedThemeStyles {
                 .bg(Color::White)
                 .add_modifier(Modifier::BOLD),
             unselected_tab: Style::default().fg(Color::Gray),
+            syntax: ResolvedSyntaxPalette::monochrome(),
             ..Self::default()
         }
     }
@@ -1220,6 +1221,8 @@ pub struct ResolvedSyntaxPalette {
     pub operator: Style,
     pub attribute: Style,
     pub heading: Style,
+    pub heading_2: Style,
+    pub heading_3: Style,
     pub emphasis: Style,
     pub code: Style,
     pub link: Style,
@@ -1242,6 +1245,8 @@ impl Default for ResolvedSyntaxPalette {
             operator: Style::default().fg(Color::Cyan),
             attribute: Style::default().fg(Color::LightYellow),
             heading: Style::default().fg(Color::Cyan),
+            heading_2: Style::default().fg(Color::Cyan),
+            heading_3: Style::default().fg(Color::LightYellow),
             emphasis: Style::default().fg(Color::LightYellow),
             code: Style::default().fg(Color::Green),
             link: Style::default().fg(Color::LightBlue),
@@ -1253,6 +1258,38 @@ impl Default for ResolvedSyntaxPalette {
 }
 
 impl ResolvedSyntaxPalette {
+    /// Returns a crisp monochrome syntax palette (white/gray/dark-gray only).
+    pub fn monochrome() -> Self {
+        Self {
+            comment: Style::default().fg(Color::DarkGray),
+            keyword: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            type_name: Style::default().fg(Color::White),
+            function: Style::default().fg(Color::White),
+            string: Style::default().fg(Color::Gray),
+            number: Style::default().fg(Color::White),
+            constant: Style::default().fg(Color::White),
+            variable: Style::default().fg(Color::White),
+            operator: Style::default().fg(Color::Gray),
+            attribute: Style::default().fg(Color::Gray),
+            heading: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            heading_2: Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+            heading_3: Style::default()
+                .fg(Color::Gray)
+                .add_modifier(Modifier::BOLD),
+            emphasis: Style::default().fg(Color::White),
+            code: Style::default().fg(Color::Gray),
+            link: Style::default().fg(Color::White),
+            quote: Style::default().fg(Color::DarkGray),
+            punctuation: Style::default().fg(Color::DarkGray),
+            plain: Style::default().fg(Color::White),
+        }
+    }
     /// Resolves syntax token colors from an already-resolved base style plus `theme`'s `syntax:` overrides.
     pub fn from_base_and_theme(base: &ResolvedThemeStyles, theme: &Theme, tier: ColorTier) -> Self {
         let ds = |c: Color| downsample_color_to_tier(c, tier);
@@ -1273,6 +1310,12 @@ impl ResolvedSyntaxPalette {
                 .fg
                 .or(base.accent.fg)
                 .unwrap_or_else(|| ds(Color::Cyan))),
+            heading_2: Style::default().fg(base
+                .title
+                .fg
+                .or(base.accent.fg)
+                .unwrap_or_else(|| ds(Color::Cyan))),
+            heading_3: Style::default().fg(ds(Color::LightYellow)),
             emphasis: Style::default().fg(ds(Color::LightYellow)),
             code: Style::default().fg(ds(Color::Green)),
             link: Style::default().fg(base.shortcut_key.fg.unwrap_or_else(|| ds(Color::LightBlue))),
@@ -1299,19 +1342,36 @@ impl ResolvedSyntaxPalette {
             ],
         };
 
+        // Fallback: if a legacy top-level `heading` key exists on the tier map, honor it
+        // before applying `syntax:` overrides (which take precedence).
+        if let Some(legacy_heading) = palette_candidates
+            .iter()
+            .flatten()
+            .find_map(|p| p.get("heading"))
+        {
+            if !is_inherited_color_value(legacy_heading) {
+                if let Some(st) = parse_style_pair_with_tier(Some(legacy_heading), tier) {
+                    pal.heading = merge_style_pair(pal.heading, st, None);
+                    pal.heading_2 = pal.heading;
+                }
+            }
+        }
+
         if let Some(sub) = palette_candidates
             .into_iter()
             .flatten()
             .find_map(|p| find_activity_map(p, ThemeActivity::Syntax))
         {
-            let apply_tok = |target: &mut Style, key: &str| {
+            let apply_tok = |target: &mut Style, key: &str| -> bool {
                 if let Some(val) = sub.get(key) {
                     if !is_inherited_color_value(val) {
                         if let Some(st) = parse_style_pair_with_tier(Some(val), tier) {
                             *target = merge_style_pair(*target, st, None);
+                            return true;
                         }
                     }
                 }
+                false
             };
             apply_tok(&mut pal.plain, "text");
             apply_tok(&mut pal.comment, "comment");
@@ -1323,8 +1383,14 @@ impl ResolvedSyntaxPalette {
             apply_tok(&mut pal.constant, "constant");
             apply_tok(&mut pal.variable, "variable");
             apply_tok(&mut pal.operator, "operator");
-            apply_tok(&mut pal.attribute, "attribute");
+            let has_attr = apply_tok(&mut pal.attribute, "attribute");
             apply_tok(&mut pal.heading, "heading");
+            if !apply_tok(&mut pal.heading_2, "heading_2") {
+                pal.heading_2 = pal.heading;
+            }
+            if !apply_tok(&mut pal.heading_3, "heading_3") && has_attr {
+                pal.heading_3 = pal.attribute;
+            }
             apply_tok(&mut pal.emphasis, "emphasis");
             apply_tok(&mut pal.code, "code");
             apply_tok(&mut pal.link, "link");
@@ -1361,6 +1427,8 @@ impl ResolvedSyntaxPalette {
             SyntaxToken::Operator => self.operator,
             SyntaxToken::Attribute => self.attribute,
             SyntaxToken::Heading => self.heading,
+            SyntaxToken::Heading2 => self.heading_2,
+            SyntaxToken::Heading3 => self.heading_3,
             SyntaxToken::Emphasis => self.emphasis,
             SyntaxToken::Code => self.code,
             SyntaxToken::Link => self.link,

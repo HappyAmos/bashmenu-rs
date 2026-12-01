@@ -2138,10 +2138,19 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 "Pick Line Numbers Color"
             } else if key == "key_color" {
                 "Pick Key Color"
+            } else if key == "heading" {
+                "Pick Heading 1 (MD) Color"
+            } else if key == "heading_2" {
+                "Pick Heading 2 (MD) Color"
+            } else if key == "heading_3" {
+                "Pick Heading 3 (MD) Color"
             } else {
                 "Pick Theme Color"
             };
-            let show_base_opt = state.preview_mode != PreviewMode::Menu;
+            let show_base_opt = state.preview_mode != PreviewMode::Menu
+                && ThemeActivity::MainMenu
+                    .supported_tokens()
+                    .contains(&key.as_str());
             let mut picker = ColorPickerModal::new(title, initial_color)
                 .with_apply_to_base_option(show_base_opt);
             if let Some(resolved_wp) = state

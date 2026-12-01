@@ -42,8 +42,12 @@ pub enum SyntaxToken {
     Operator,
     /// Attributes, decorators, macros, HTML/XML tags.
     Attribute,
-    /// Markdown / markup headings.
+    /// Markdown / markup level-1 headings (and generic headings).
     Heading,
+    /// Markdown / markup level-2 headings.
+    Heading2,
+    /// Markdown / markup level-3+ headings.
+    Heading3,
     /// Markdown bold/italic emphasis.
     Emphasis,
     /// Markdown inline code / fenced code.
@@ -72,6 +76,8 @@ impl SyntaxToken {
             Self::Operator => Some("operator"),
             Self::Attribute => Some("attribute"),
             Self::Heading => Some("heading"),
+            Self::Heading2 => Some("heading_2"),
+            Self::Heading3 => Some("heading_3"),
             Self::Emphasis => Some("emphasis"),
             Self::Code => Some("code"),
             Self::Link => Some("link"),
@@ -565,10 +571,15 @@ fn highlight_markdown_line(
         if (1..=6).contains(&hashes)
             && (trimmed.len() == hashes || trimmed.as_bytes()[hashes] == b' ')
         {
+            let token = match hashes {
+                1 => SyntaxToken::Heading,
+                2 => SyntaxToken::Heading2,
+                _ => SyntaxToken::Heading3,
+            };
             return vec![SyntaxSpan {
                 start: 0,
                 end: line_len,
-                token: SyntaxToken::Heading,
+                token,
                 bold: true,
                 italic: false,
                 underline: false,

@@ -3945,53 +3945,61 @@ fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
         Some("string")
     );
 
-    // Row 11: `## Heading 2  ### Heading 3`
+    // Row 10: `# Markdown Heading 1`
     assert_eq!(
-        hit_test_syntax_preview(x0 + 2, y0 + 11, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 2, y0 + 10, x0, y0, w).map(|(k, ..)| k),
         Some("heading")
     );
+    // Row 11: `## Heading 2`
     assert_eq!(
-        hit_test_syntax_preview(x0 + 16, y0 + 11, x0, y0, w).map(|(k, ..)| k),
-        Some("attribute")
+        hit_test_syntax_preview(x0 + 2, y0 + 11, x0, y0, w).map(|(k, ..)| k),
+        Some("heading_2")
     );
-
-    // Row 12: `Plain text, **Bold**, *Italic*, `inline_code()``
+    // Clicking past the end of `## Heading 2` does not swallow another token
+    assert_eq!(hit_test_syntax_preview(x0 + 20, y0 + 11, x0, y0, w), None);
+    // Row 12: `### Heading 3`
     assert_eq!(
         hit_test_syntax_preview(x0 + 2, y0 + 12, x0, y0, w).map(|(k, ..)| k),
+        Some("heading_3")
+    );
+
+    // Row 13: `Plain text, **Bold**, *Italic*, `inline_code()``
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 13, x0, y0, w).map(|(k, ..)| k),
         Some("text")
     );
     assert_eq!(
-        hit_test_syntax_preview(x0 + 14, y0 + 12, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 14, y0 + 13, x0, y0, w).map(|(k, ..)| k),
         Some("emphasis")
     );
     assert_eq!(
-        hit_test_syntax_preview(x0 + 34, y0 + 12, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 34, y0 + 13, x0, y0, w).map(|(k, ..)| k),
         Some("code")
     );
 
-    // Row 14: `> Quoted note  [BashMenu](https://github.com/HappyAmos/bashmenu-rs)`
+    // Row 15: `> Quoted note  [BashMenu](https://github.com/HappyAmos/bashmenu-rs)`
     assert_eq!(
-        hit_test_syntax_preview(x0 + 3, y0 + 14, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 3, y0 + 15, x0, y0, w).map(|(k, ..)| k),
         Some("quote")
     );
     assert_eq!(
-        hit_test_syntax_preview(x0 + 20, y0 + 14, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 20, y0 + 15, x0, y0, w).map(|(k, ..)| k),
         Some("link")
     );
 
-    // Row 15: `| Header A | Header B |`
+    // Row 16: `| Header A | Header B |`
     assert_eq!(
-        hit_test_syntax_preview(x0 + 3, y0 + 15, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 3, y0 + 16, x0, y0, w).map(|(k, ..)| k),
         Some("heading")
     );
 
-    // Row 19: `echo "Hello from fenced code"` (inside ```sh block)
+    // Row 20: `echo "Hello from fenced code"` (inside ```sh block)
     assert_eq!(
-        hit_test_syntax_preview(x0 + 1, y0 + 19, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 1, y0 + 20, x0, y0, w).map(|(k, ..)| k),
         Some("function")
     );
     assert_eq!(
-        hit_test_syntax_preview(x0 + 8, y0 + 19, x0, y0, w).map(|(k, ..)| k),
+        hit_test_syntax_preview(x0 + 8, y0 + 20, x0, y0, w).map(|(k, ..)| k),
         Some("string")
     );
 
@@ -4027,4 +4035,63 @@ fn test_empty_themes_file_defaults_to_monochrome() {
     assert_eq!(chrome_styles.highlight.fg, Some(Color::Indexed(0)));
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_syntax_heading_1_2_3_assignment_and_apply_to_base_guard() {
+    use bashmenu_tui::{ColorTier, ResolvedThemeStyles, ThemeActivity};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Color;
+    use themeedit_cli::{render_preview_pane, PreviewMode};
+
+    let themes_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("defaults/bashmenu.themes");
+    let mut state = ThemeEditorState::new(themes_path, Some("dracula".to_string()));
+    state.preview_mode = PreviewMode::Syntax;
+
+    // 1. Assigning heading via set_color_token_value_for_base must NOT wipe syntax.heading
+    //    to -1; it must write into `syntax:` and immediately reflect in preview styles.
+    let h1_color = Color::Indexed(196);
+    let h2_color = Color::Indexed(208);
+    let h3_color = Color::Indexed(118);
+
+    state.set_color_token_value_for_base("heading", h1_color);
+    state.set_color_token_value("heading_2", h2_color);
+    state.set_color_token_value("heading_3", h3_color);
+
+    let preview_styles = ResolvedThemeStyles::from_theme_with_tier_for_activity(
+        &state.current_theme,
+        true,
+        ColorTier::Color256,
+        ThemeActivity::Syntax,
+    );
+    assert_eq!(preview_styles.syntax.heading.fg, Some(h1_color));
+    assert_eq!(preview_styles.syntax.heading_2.fg, Some(h2_color));
+    assert_eq!(preview_styles.syntax.heading_3.fg, Some(h3_color));
+
+    // 2. Render 8:Syntax preview and verify the three separate heading rows reflect all 3 colors
+    let right_area = Rect::new(0, 0, 70, 26);
+    let mut buf = Buffer::empty(right_area);
+    let mut wp = None;
+    render_preview_pane(
+        right_area,
+        &mut buf,
+        PreviewMode::Syntax,
+        &preview_styles,
+        &mut wp,
+    );
+
+    let p_inner_x = right_area.x + 2;
+    let p_inner_y = right_area.y + 2;
+    assert_eq!(buf[(p_inner_x, p_inner_y + 10)].symbol(), "#");
+    assert_eq!(buf[(p_inner_x, p_inner_y + 10)].fg, h1_color);
+    assert_eq!(buf[(p_inner_x, p_inner_y + 11)].symbol(), "#");
+    assert_eq!(buf[(p_inner_x, p_inner_y + 11)].fg, h2_color);
+    assert_eq!(buf[(p_inner_x, p_inner_y + 12)].symbol(), "#");
+    assert_eq!(buf[(p_inner_x, p_inner_y + 12)].fg, h3_color);
 }

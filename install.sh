@@ -10,8 +10,12 @@ set -e
 
 UPDATE_MENU=false
 MERGE_MENU=false
+BUILD_DEBUG=false
 for arg in "$@"; do
     case "$arg" in
+        -d|--debug)
+            BUILD_DEBUG=true
+            ;;
         --merge|--merge-menu)
             MERGE_MENU=true
             ;;
@@ -22,6 +26,7 @@ for arg in "$@"; do
             echo "Usage: ./install.sh [OPTIONS]"
             echo ""
             echo "Options:"
+            echo "  -d, --debug             Build and install debug binaries (faster compile times)"
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
             echo "  -h, --help              Display this help message and exit"
@@ -38,14 +43,19 @@ echo "              Installing BashMenu-RS System                        "
 echo "==================================================================="
 
 # Check for pre-built release bundle binaries in bin/
-# (Never skip cargo build just because target/release/ exists from a prior build)
+# (Never skip cargo build just because target/release/ exists from a prior build,
+#  and always compile from source when --debug is requested)
 HAS_PREBUILT=true
-for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
-    if [ ! -f "$SCRIPT_DIR/bin/$bin" ]; then
-        HAS_PREBUILT=false
-        break
-    fi
-done
+if [ "$BUILD_DEBUG" = "true" ]; then
+    HAS_PREBUILT=false
+else
+    for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+        if [ ! -f "$SCRIPT_DIR/bin/$bin" ]; then
+            HAS_PREBUILT=false
+            break
+        fi
+    done
+fi
 
 # If pre-built binaries are not present, verify Cargo toolchain
 if [ "$HAS_PREBUILT" = "false" ]; then
@@ -144,8 +154,17 @@ elif [ "$(id -u)" = "0" ]; then
 fi
 mkdir -p "$BIN_DIR"
 
+if [ "$BUILD_DEBUG" = "true" ]; then
+    TARGET_PROFILE_DIR="target/debug"
+else
+    TARGET_PROFILE_DIR="target/release"
+fi
+
 if [ "$HAS_PREBUILT" = "true" ]; then
     echo "==> Using pre-built binaries (skipping compilation)..."
+elif [ "$BUILD_DEBUG" = "true" ]; then
+    echo "==> Building all debug binaries (workspace)..."
+    (cd "$SCRIPT_DIR" && cargo build --workspace)
 else
     echo "==> Building all release binaries (workspace)..."
     (cd "$SCRIPT_DIR" && cargo build --release --workspace)
@@ -153,10 +172,10 @@ fi
 
 echo "==> Installing binaries to $BIN_DIR..."
 for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
-    if [ -f "$SCRIPT_DIR/bin/$bin" ]; then
+    if [ "$HAS_PREBUILT" = "true" ] && [ -f "$SCRIPT_DIR/bin/$bin" ]; then
         src="$SCRIPT_DIR/bin/$bin"
     else
-        src="$SCRIPT_DIR/target/release/$bin"
+        src="$SCRIPT_DIR/$TARGET_PROFILE_DIR/$bin"
     fi
     if [ -f "$src" ]; then
         rm -f "$BIN_DIR/$bin"
@@ -164,7 +183,7 @@ for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager ch
         chmod +x "$BIN_DIR/$bin"
         echo "  [+] Installed $bin -> $BIN_DIR/$bin"
     else
-        echo "  [!] Warning: Binary $bin not found in bin/ or target/release/" >&2
+        echo "  [!] Warning: Binary $bin not found in bin/ or $TARGET_PROFILE_DIR/" >&2
     fi
 done
 
@@ -177,8 +196,8 @@ resolve_tool_bin() {
     tool="$1"
     if [ -x "$BIN_DIR/$tool" ]; then
         echo "$BIN_DIR/$tool"
-    elif [ -x "$SCRIPT_DIR/target/release/$tool" ]; then
-        echo "$SCRIPT_DIR/target/release/$tool"
+    elif [ -x "$SCRIPT_DIR/$TARGET_PROFILE_DIR/$tool" ]; then
+        echo "$SCRIPT_DIR/$TARGET_PROFILE_DIR/$tool"
     elif [ -x "$SCRIPT_DIR/bin/$tool" ]; then
         echo "$SCRIPT_DIR/bin/$tool"
     elif command -v "$tool" >/dev/null 2>&1; then

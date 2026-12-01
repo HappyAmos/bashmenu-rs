@@ -1039,11 +1039,8 @@ pub const SYNTAX_PREVIEW_ROWS: &[&[(&str, Option<&str>)]] = &[
     &[("}", Some("punctuation"))],
     &[],
     &[("# Markdown Heading 1", Some("heading"))],
-    &[
-        ("## Heading 2", Some("heading")),
-        ("  ", None),
-        ("### Heading 3", Some("attribute")),
-    ],
+    &[("## Heading 2", Some("heading_2"))],
+    &[("### Heading 3", Some("heading_3"))],
     &[
         ("Plain text", Some("text")),
         (", ", Some("punctuation")),
@@ -1186,6 +1183,8 @@ fn render_syntax_preview(right_area: Rect, buf: &mut Buffer, preview_styles: &Re
         Some("operator") => with_bg(syn.operator),
         Some("attribute") => with_bg(syn.attribute),
         Some("heading") => with_bg(syn.heading).add_modifier(Modifier::BOLD),
+        Some("heading_2") => with_bg(syn.heading_2).add_modifier(Modifier::BOLD),
+        Some("heading_3") => with_bg(syn.heading_3).add_modifier(Modifier::BOLD),
         Some("emphasis") => with_bg(syn.emphasis).add_modifier(Modifier::BOLD),
         Some("code") => with_bg(syn.code),
         Some("link") => with_bg(syn.link).add_modifier(Modifier::UNDERLINED),

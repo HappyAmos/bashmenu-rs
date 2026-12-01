@@ -765,10 +765,12 @@ impl MarkdownRenderer {
         let h1_esc =
             self.palette
                 .ansi_escape_for_token(SyntaxToken::Heading, true, false, false, false);
-        let h2_esc = h1_esc.clone();
+        let h2_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Heading2, true, false, false, false);
         let h3_esc =
             self.palette
-                .ansi_escape_for_token(SyntaxToken::Attribute, true, false, false, false);
+                .ansi_escape_for_token(SyntaxToken::Heading3, true, false, false, false);
         match level {
             HeadingLevel::H1 => {
                 // Match rich.sh heavy box panel:

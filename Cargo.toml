@@ -49,3 +49,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 resvg = { version = "0.50", default-features = false, features = ["svgz", "text", "system-fonts"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
+# Optimize third-party dependencies in debug builds for fast runtime performance
+# while keeping workspace crates unoptimized for rapid incremental compiles.
+[profile.dev.package."*"]
+opt-level = 2
+
