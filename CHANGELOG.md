@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-11-30
+
+### Added
+- feat(tui,bmpager,ci): box-drawn GFM tables across notes/imarkdown, themed bmpager tables, and fix release.yml paths (#136)
+- feat(themeedit,notes,radar,docs): add heading_2/heading_3 syntax tokens, fix Apply to Base, theme-driven notes, fast radar, --debug install, and README gallery (#135)
+- feat(core,suite): standardize placeholder hierarchy, --local/--repo inheritance, bmpager perf, and monochrome fallbacks (#134)
+- feat(bashedit,notes): permanent Option 2 status bar with toasts and non-conflicting Notes shortcuts (#133)
+- feat(syntax): syntect syntax highlighting, per-theme syntax palette, themeedit 8:Syntax tab, and bmpager theming (#132)
+- feat(bashedit): add auto-indent, Shift+Tab unindent, Ctrl+A/Ctrl+Shift+S, and 3-col MD ref (#131)
+- feat(imarkdown): add {run}, {page}, {concat}, args, clipboard-copy, and fix #128, #127, #114 (#129)
+
+### Fixed
+- fix(tui): parse BBCode formatting and visible width in menu title bar (#130)
+
+### Changed
+- chore(deps): bump vt100 from 0.15.2 to 0.18.1 (#101)
+- chore(deps): bump the cargo-minor-and-patch group across 1 directory with 3 updates (#126)
+
 ## [0.1.11] - 2026-11-28
 
 ### Added
@@ -138,7 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.8...v0.1.9
