@@ -1,15 +1,14 @@
-//! Interactive Markdown (`interactive: true`) block parsing, UI-RPC protocol,
-//! and `bashmenu-bash` macro transpilation.
+//! Interactive Markdown (`interactive: true`) block parsing and UI-RPC protocol.
 
-use crate::macro_engine::{
-    expand_concat_macros, find_message_macro_span, parse_inline_macro_fields, posix_shell_quote,
-    scan_balanced_macro_end,
-};
+use crate::macro_engine::{expand_concat_macros, scan_balanced_macro_end};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// Environment variable carrying the Unix domain socket path for live UI-RPC.
 pub const UI_RPC_SOCKET_ENV: &str = "BASHMENU_IPC_SOCK";
+
+/// Environment variable carrying the path to the running `bashmenu` executable
+/// so any `bashmenu-<lang>` script can invoke `--ui-rpc-*` commands.
+pub const UI_RPC_BIN_ENV: &str = "BASHMENU_BIN";
 
 /// Specification for an embedded `{input:...}` form widget inside an
 /// interactive Markdown document.
@@ -1513,234 +1512,6 @@ pub fn has_markdown_form_inputs(body: &str) -> bool {
         .any(|b| matches!(b, MarkdownFormBlock::Input { .. }))
 }
 
-/// Escapes `s` for inclusion inside a Bash double-quoted string while keeping
-/// `$` unescaped so runtime Bash variables (`$GUESS`, `${VAR}`) still expand.
-fn escape_for_bash_double_quotes(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '`' => out.push_str("\\`"),
-            '\n' => out.push_str("\\n"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-/// Transpiles a single non-comment Bash line by rewriting `{param:...}`,
-/// `{prompt:...}`, and `{message:...}` macros into live `__bm_*` IPC calls.
-fn transpile_bash_line(line: &str) -> String {
-    if line.trim_start().starts_with('#') {
-        return line.to_string();
-    }
-
-    let mut out = line.to_string();
-
-    // 1. Rewrite `{param...}` and `{prompt...}` into `$(__bm_param ...)`
-    let mut search_from = 0usize;
-    while search_from < out.len() {
-        let mut earliest: Option<(usize, usize, String)> = None;
-        for prefix in ["{param", "{prompt"] {
-            let mut pos = search_from;
-            while let Some(rel) = out[pos..].find(prefix) {
-                let start = pos + rel;
-                if start > 0 && out.as_bytes()[start - 1] == b'{' {
-                    pos = start + prefix.len();
-                    continue;
-                }
-                let after = &out[start + prefix.len()..];
-                if let Some(first_ch) = after.chars().next() {
-                    if first_ch == '}' || first_ch == ':' {
-                        if let Some(end) = scan_balanced_macro_end(&out, start) {
-                            let inner = if first_ch == ':' {
-                                out[start + prefix.len() + 1..end - 1].to_string()
-                            } else {
-                                String::new()
-                            };
-                            if earliest.as_ref().map(|e| start < e.0).unwrap_or(true) {
-                                earliest = Some((start, end, inner));
-                            }
-                            break;
-                        }
-                    }
-                }
-                pos = start + prefix.len();
-            }
-        }
-        let Some((start, end, inner)) = earliest else {
-            break;
-        };
-        let fields = parse_inline_macro_fields(&inner);
-        let title = escape_for_bash_double_quotes(fields.title.as_deref().unwrap_or(""));
-        let text = escape_for_bash_double_quotes(fields.text.as_deref().unwrap_or(""));
-        let def = escape_for_bash_double_quotes(fields.default_value.as_deref().unwrap_or(""));
-        let masked = if fields.masked { "1" } else { "0" };
-        let replacement = format!("$(__bm_param \"{title}\" \"{text}\" \"{def}\" \"{masked}\")");
-        out.replace_range(start..end, &replacement);
-        search_from = start + replacement.len();
-    }
-
-    // 2. Rewrite `{message:...}` into `__bm_message "<title>" "<text>"`
-    search_from = 0;
-    while search_from < out.len() {
-        let Some((rel_start, rel_end, data)) = find_message_macro_span(&out[search_from..]) else {
-            break;
-        };
-        let start = search_from + rel_start;
-        let end = search_from + rel_end;
-        let title = escape_for_bash_double_quotes(data.title.as_deref().unwrap_or(""));
-        let text = escape_for_bash_double_quotes(&data.text);
-        let replacement = format!("__bm_message \"{title}\" \"{text}\"");
-        out.replace_range(start..end, &replacement);
-        search_from = start + replacement.len();
-    }
-
-    // 3. Rewrite `{id:<VAR> = <VALUE>}` assignments into `__bm_set "<VAR>" <VALUE>`
-    //    so scripts can write computed values back to the Markdown document's `{id:...}`.
-    search_from = 0;
-    while search_from < out.len() {
-        let Some(rel_start) = out[search_from..].find("{id:") else {
-            break;
-        };
-        let start = search_from + rel_start;
-        if start > 0 && out.as_bytes()[start - 1] == b'{' {
-            search_from = start + 4;
-            continue;
-        }
-        let Some(end) = scan_balanced_macro_end(&out, start) else {
-            search_from = start + 4;
-            continue;
-        };
-        let inner = out[start + 4..end - 1].trim();
-        if let Some(eq_idx) = inner.find('=') {
-            let var_name = inner[..eq_idx].trim();
-            if is_valid_bash_identifier(var_name) {
-                let raw_val = inner[eq_idx + 1..].trim();
-                let bash_val = if ((raw_val.starts_with('\'') && raw_val.ends_with('\''))
-                    || (raw_val.starts_with('"') && raw_val.ends_with('"')))
-                    && raw_val.len() >= 2
-                {
-                    raw_val.to_string()
-                } else if raw_val.starts_with('`') && raw_val.ends_with('`') && raw_val.len() >= 2 {
-                    let inner_q = escape_for_bash_double_quotes(&raw_val[1..raw_val.len() - 1]);
-                    format!("\"{inner_q}\"")
-                } else {
-                    let inner_q = escape_for_bash_double_quotes(raw_val);
-                    format!("\"{inner_q}\"")
-                };
-                let replacement = format!("__bm_set \"{var_name}\" {bash_val}");
-                out.replace_range(start..end, &replacement);
-                search_from = start + replacement.len();
-                continue;
-            }
-        }
-        search_from = start + 4;
-    }
-
-    // 3b. Rewrite `{clipboard-copy:...}` / `{clipboard:...}` into `__bm_clipboard <VALUE>`
-    for prefix in ["{clipboard-copy:", "{clipboard:"] {
-        search_from = 0;
-        while search_from < out.len() {
-            let Some(rel_start) = out[search_from..].find(prefix) else {
-                break;
-            };
-            let start = search_from + rel_start;
-            if start > 0 && out.as_bytes()[start - 1] == b'{' {
-                search_from = start + prefix.len();
-                continue;
-            }
-            let Some(end) = scan_balanced_macro_end(&out, start) else {
-                search_from = start + prefix.len();
-                continue;
-            };
-            let raw_val = out[start + prefix.len()..end - 1].trim();
-            let bash_val = if ((raw_val.starts_with('\'') && raw_val.ends_with('\''))
-                || (raw_val.starts_with('"') && raw_val.ends_with('"')))
-                && raw_val.len() >= 2
-            {
-                raw_val.to_string()
-            } else if raw_val.starts_with('`') && raw_val.ends_with('`') && raw_val.len() >= 2 {
-                let inner_q = escape_for_bash_double_quotes(&raw_val[1..raw_val.len() - 1]);
-                format!("\"{inner_q}\"")
-            } else {
-                let inner_q = escape_for_bash_double_quotes(raw_val);
-                format!("\"{inner_q}\"")
-            };
-            let replacement = format!("__bm_clipboard {bash_val}");
-            out.replace_range(start..end, &replacement);
-            search_from = start + replacement.len();
-        }
-    }
-
-    // 4. Rewrite `{id:<VAR>}` reads into `${<VAR>:-}` so form input variables expand
-    //    both inside `{param:...}` / `{message:...}` strings and regular Bash lines.
-    search_from = 0;
-    while search_from < out.len() {
-        let Some(rel_start) = out[search_from..].find("{id:") else {
-            break;
-        };
-        let start = search_from + rel_start;
-        if start > 0 && out.as_bytes()[start - 1] == b'{' {
-            search_from = start + 4;
-            continue;
-        }
-        let after_prefix = &out[start + 4..];
-        if let Some(rel_close) = after_prefix.find('}') {
-            let var_name = after_prefix[..rel_close].trim();
-            if is_valid_bash_identifier(var_name) {
-                let end = start + 4 + rel_close + 1;
-                let replacement = format!("${{{var_name}:-}}");
-                out.replace_range(start..end, &replacement);
-                search_from = start + replacement.len();
-                continue;
-            }
-        }
-        search_from = start + 4;
-    }
-
-    out
-}
-
-/// Transpiles a `bashmenu-bash` code block into a runnable Bash script wired to
-/// `bashmenu`'s UI-RPC socket via `self_bin`.
-pub fn transpile_bashmenu_bash(raw_code: &str, self_bin: &Path) -> String {
-    let bin_quoted = posix_shell_quote(&self_bin.to_string_lossy());
-    let mut script = String::new();
-    script.push_str("#!/usr/bin/env bash\n");
-    script.push_str(&format!("__BM_BIN={bin_quoted}\n"));
-    script.push_str("__bm_param() { \"$__BM_BIN\" --ui-rpc-param \"$1\" \"$2\" \"$3\" \"$4\"; }\n");
-    script.push_str("__bm_message() { \"$__BM_BIN\" --ui-rpc-message \"$1\" \"$2\"; }\n");
-    script.push_str("__bm_toast() { \"$__BM_BIN\" --ui-rpc-toast \"$1\" \"$2\"; }\n");
-    script.push_str("__bm_placeholder() { \"$__BM_BIN\" --ui-rpc-placeholder \"$1\"; }\n");
-    script.push_str("__bm_set() { \"$__BM_BIN\" --ui-rpc-set-var \"$1\" \"$2\"; }\n");
-    script.push_str("__bm_clipboard() { \"$__BM_BIN\" --ui-rpc-clipboard-copy \"$1\"; }\n");
-    script.push_str("bm_param() { __bm_param \"${1:-}\" \"${2:-}\" \"${3:-}\" \"${4:-0}\"; }\n");
-    script.push_str("bm_message() { __bm_message \"${1:-}\" \"${2:-}\"; }\n");
-    script.push_str("bm_toast() { __bm_toast \"${1:-}\" \"${2:-}\"; }\n");
-    script.push_str("bm_set() { __bm_set \"${1:-}\" \"${2:-}\"; }\n");
-    script.push_str("bm_placeholder() { __bm_placeholder \"${1:-}\"; }\n");
-    script.push_str("bm_clipboard() { __bm_clipboard \"${1:-}\"; }\n");
-
-    let mut first_line = true;
-    for line in raw_code.split_inclusive('\n') {
-        if first_line && line.starts_with("#!") {
-            first_line = false;
-            continue;
-        }
-        first_line = false;
-        let has_nl = line.ends_with('\n');
-        let core = line.trim_end_matches(['\r', '\n']);
-        script.push_str(&transpile_bash_line(core));
-        if has_nl {
-            script.push('\n');
-        }
-    }
-
-    script
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1781,38 +1552,6 @@ You are user: {user}
             }
             other => panic!("expected Markdown segment, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn test_transpile_bashmenu_bash_preserves_runtime_vars() {
-        let code = r#"#!/usr/bin/env bash
-# comment with {param:'ignored'}
-while true; do
-    GUESS="{param:'Guess a number {id:guestName} (q to quit):'}"
-    case "$GUESS" in
-        [Qq]*) echo "Aborted."; exit 1;;
-        *) {message:"You entered $GUESS. Age: {id: guestAge} (escaped: {{id:guestName}})"} ;;
-    esac
-    {id:api_result="$GUESS"}
-    {id:summary="Hi {id:guestName}, last guess: ${GUESS:-none}"}
-    {id:raw_note='Keep $literal'}
-done
-"#;
-        let out = transpile_bashmenu_bash(code, Path::new("/usr/local/bin/bashmenu"));
-        assert!(out.contains("__BM_BIN='/usr/local/bin/bashmenu'"));
-        assert!(out.contains("__bm_set()"));
-        assert!(out.contains("# comment with {param:'ignored'}"));
-        assert!(out.contains(
-            "GUESS=\"$(__bm_param \"\" \"Guess a number ${guestName:-} (q to quit):\" \"\" \"0\")\""
-        ));
-        assert!(out.contains(
-            "*) __bm_message \"\" \"You entered $GUESS. Age: ${guestAge:-} (escaped: {{id:guestName}})\" ;;"
-        ));
-        assert!(out.contains("__bm_set \"api_result\" \"$GUESS\""));
-        assert!(
-            out.contains("__bm_set \"summary\" \"Hi ${guestName:-}, last guess: ${GUESS:-none}\"")
-        );
-        assert!(out.contains("__bm_set \"raw_note\" 'Keep $literal'"));
     }
 
     #[test]
@@ -2124,7 +1863,7 @@ Legacy page 3
     }
 
     #[test]
-    fn test_clipboard_copy_button_and_bash_transpilation() {
+    fn test_clipboard_copy_button_parsing() {
         let (_, _, btn) = find_button_macro_span(
             r#"{button: type="clipboard-copy": text="Copy Report": data="OS: {id:guestOS}\nUser: {user}"}"#,
         )
@@ -2138,15 +1877,5 @@ Legacy page 3
             find_button_macro_span(r#"{button: type="clipboard-copy": data="hello"}"#)
                 .expect("parse default clipboard-copy button");
         assert_eq!(def_btn.display_label(), "Copy");
-
-        // Transpiling `{clipboard-copy:...}` / `{clipboard:...}` in bashmenu-bash
-        let transpiled = transpile_bashmenu_bash(
-            r#"{clipboard-copy:"Report for {id:guestOS}"}"#,
-            Path::new("/usr/local/bin/bashmenu"),
-        );
-        assert!(transpiled.contains("__bm_clipboard()"));
-        assert!(transpiled.contains("bm_clipboard()"));
-        assert!(transpiled.contains("bm_placeholder()"));
-        assert!(transpiled.contains("__bm_clipboard \"Report for ${guestOS:-}\""));
     }
 }

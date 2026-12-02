@@ -2967,16 +2967,28 @@ impl FormRow {
                 buf.set_string(inner.x + 2, y, &clipped_chk, style);
             }
             FormRow::PreviewBox(preview) => {
-                let border_style = Style::default().fg(Color::Cyan);
-                let text_style = Style::default()
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD);
+                let b = &styles.borders;
+                let border_style = Style::default().fg(styles.border).bg(styles.background);
+                let mut text_style = styles.text.add_modifier(Modifier::BOLD);
+                if text_style.bg.is_none() || text_style.bg == Some(Color::Reset) {
+                    text_style = text_style.bg(styles.background);
+                }
                 let target_w = avail_w.saturating_sub(4);
                 let clipped_preview: String = preview.chars().take(target_w).collect();
-                let box_str = format!("┌─{}─┐", "─".repeat(target_w));
-                let content_str = format!("│ {:<width$} │", clipped_preview, width = target_w);
-                buf.set_string(inner.x + 2, y, &content_str, text_style);
-                buf.set_string(inner.x + 2, y.saturating_sub(1), &box_str, border_style);
+                let top_str = format!(
+                    "{}{}{}",
+                    b.border_top_left,
+                    b.border_horizontal_top.repeat(target_w + 2),
+                    b.border_top_right
+                );
+                let inner_content = format!(" {:<width$} ", clipped_preview, width = target_w);
+                let content_line = ratatui::text::Line::from(vec![
+                    ratatui::text::Span::styled(b.border_vertical_left.clone(), border_style),
+                    ratatui::text::Span::styled(inner_content, text_style),
+                    ratatui::text::Span::styled(b.border_vertical_right.clone(), border_style),
+                ]);
+                buf.set_string(inner.x + 2, y.saturating_sub(1), &top_str, border_style);
+                buf.set_line(inner.x + 2, y, &content_line, avail_w as u16);
             }
         }
     }

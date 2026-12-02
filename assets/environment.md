@@ -38,10 +38,10 @@ BMCOLORMODE=$(printf '%s' "${COLORTERM:-$TERM}")
 BMRUSTVERSION=$(printf '%s' "$(rustc --version)")
 
 # Export our variables to the markdown document
-{id:guestOS="$BMOS"}
-{id:guestTerm="$BMTERM"}
-{id:guestColorMode="$BMCOLORMODE"}
-{id:guestRustVersion="$BMRUSTVERSION"}
+"$BASHMENU_BIN" --ui-rpc-set-var "guestOS" "$BMOS"
+"$BASHMENU_BIN" --ui-rpc-set-var "guestTerm" "$BMTERM"
+"$BASHMENU_BIN" --ui-rpc-set-var "guestColorMode" "$BMCOLORMODE"
+"$BASHMENU_BIN" --ui-rpc-set-var "guestRustVersion" "$BMRUSTVERSION"
 ````
 {run: init}
 
@@ -69,20 +69,20 @@ Welcome, {user}{concat: {concat: ", on a ": {id:guestOS}}: " machine"}!
 #!/usr/bin/env bash
 
 
-IFS='' read -r -d '' BMSUMMARY << EOF
+IFS='' read -r -d '' BMSUMMARY << EOF || true
 - **OS:** (e.g. Ubuntu 24.04, Arch Linux, macOS Sonoma, WSL2)
-  Operating System: {id:guestOS}
+  Operating System: ${guestOS:-}
 - **Terminal Emulator:** (e.g. Alacritty, Kitty, WezTerm, iTerm2, tmux)
-  Terminal: {id:guestTerm}
+  Terminal: ${guestTerm:-}
 - **\$TERM / \$COLORTERM:** (e.g. xterm-256color / truecolor)
-  Color Mode: {id: guestColorMode}
+  Color Mode: ${guestColorMode:-}
 - **Rust Version:** (if building from source: \`rustc --version\`)
-  Rust Version: {id:guestRustVersion}
+  Rust Version: ${guestRustVersion:-}
 - **BashMenu Version:** (e.g. from \`bashmenu --version\` or git commit)
-  Bashmenu Version: {id:guestBashmenuVersion}
+  Bashmenu Version: ${guestBashmenuVersion:-}
 EOF
 
-{id:guestSummary="$BMSUMMARY"}
+"$BASHMENU_BIN" --ui-rpc-set-var "guestSummary" "$BMSUMMARY"
 ````
 
 {run:summary}

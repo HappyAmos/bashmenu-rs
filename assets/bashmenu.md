@@ -1319,21 +1319,49 @@ When a Markdown file includes `interactive: true` in its YAML frontmatter, BashM
 2. **Standalone from the terminal** via `bashmenu --imarkdown <file>` (or directly as an executable script with `#!/usr/bin/env -S bashmenu --imarkdown` on line 1 and `chmod +x`). Standalone mode renders the themed popup over your terminal's native default background (`Color::Reset`), restores the pre-launch terminal cleanly on exit, and returns exit code `0` on `Submit`/`OK` or `1` on `Cancel`/`Esc`.
 
 #### How Execution Works
-- **Reserved Bash Code Blocks (`bashmenu-bash:id="..."`):**
-  Fenced blocks starting with ```` ```bashmenu-bash: id="<name>" ```` are **held in reserve**—they are never rendered into visible Markdown and never auto-executed when the file opens. Instead, they act like Bash functions invoked on demand by `{button: ...: action="<name>"}`. Any non-`bashmenu-*` fence (such as ```` ```bash ```` or ```` ```xbashmenu-bash ````) renders as a normal visible Markdown code block.
-- **Form-to-Bash Data Binding:**
-  Every `{input}`, `{radio}`, and `{checkbox}` widget with an `id` exports its committed value as a Bash environment variable (`$VAR`) when an action runs. Inside `bashmenu-bash` blocks, `{id:VAR}` also expands to `${VAR:-}`.
-- **Live UI-RPC & Script-to-Page Write-Back (`{id:VAR="VALUE"}`):**
-  Running `bashmenu-bash` blocks communicate with the live BashMenu TUI over a private `0600` Unix domain socket:
-  - `{param:...}` / `{message:...}` / `{toast:...}` inside Bash open real TUI modals/toasts mid-script (also callable as `bm_param`, `bm_message`, `bm_toast`, `bm_clipboard`).
-  - `bm_placeholder '{version}'` expands any static BashMenu placeholder (such as `{user}`, `{host}`, `{version}`) from inside a `bashmenu-bash` block via UI-RPC.
-  - `{id:VAR="VALUE"}` (or `bm_set VAR "VALUE"`) writes a computed value from Bash back into the document's live `{id:VAR}` map (and updates any matching form widget on screen).
+- **Reserved Multi-Language Script Blocks (`bashmenu-<lang>: id="..."`):**
+  Fenced blocks starting with ```` ```bashmenu-<lang>: id="<name>" ```` (such as `bashmenu-bash`, `bashmenu-python`, `bashmenu-javascript`, `bashmenu-perl`, `bashmenu-php`, `bashmenu-ruby`, `bashmenu-lua`, `bashmenu-sh`, or any installed interpreter on `$PATH`) are **held in reserve**—they are never rendered into visible Markdown and never auto-executed when the file opens. Instead, they act like on-demand handlers invoked by `{button: ...: action="<name>"}` or `{run: <name>}`. Any non-`bashmenu-*` fence (such as ```` ```bash ```` or ```` ```python ````) renders as a normal visible Markdown code block.
+- **Form-to-Script Data Binding & Arguments:**
+  Every `{input}`, `{radio}`, and `{checkbox}` widget with an `id` exports its committed value as an **environment variable** (`$VAR` in shell, `os.environ["VAR"]` in Python, `process.env.VAR` in Node.js, `$ENV{VAR}` in Perl, `getenv("VAR")` in PHP) when an action runs. Optional `args="..."` on `{button:...}` or `{run:...}` are passed as standard positional CLI arguments (`argv` / `$1`, `$2`, ...).
+- **Live UI-RPC & Script-to-Page Write-Back (Universal `BASHMENU_BIN` Interface):**
+  Every running `bashmenu-<lang>` block receives two special environment variables:
+  - `BASHMENU_BIN`: Absolute path to the currently running `bashmenu` binary.
+  - `BASHMENU_IPC_SOCK`: Path to the private `0600` Unix domain socket wired to the live BashMenu TUI.
+
+  Any language can trigger live TUI modals, toasts, clipboard copies, placeholder expansion, or `{id:...}` write-backs by invoking `$BASHMENU_BIN` with one of the `--ui-rpc-*` flags:
+
+  | Command | Behavior | Exit Code / Stdout |
+  | :--- | :--- | :--- |
+  | `$BASHMENU_BIN --ui-rpc-param "<title>" "<prompt>" "<default>" "<masked:0\|1>"` | Opens a live text input modal. | Stdout: user input; Exit `0` on submit, `1` on Esc/Cancel. |
+  | `$BASHMENU_BIN --ui-rpc-message "<title>" "<text>"` | Opens a centered popup message modal with `OK`. | Exit `0` on OK, `1` on Esc/`[X]`. |
+  | `$BASHMENU_BIN --ui-rpc-toast "<seconds>" "<text>"` | Displays a non-blocking toast notification (empty `""` uses default duration). | Exit `0`. |
+  | `$BASHMENU_BIN --ui-rpc-set-var "<id>" "<value>"` | Writes `<value>` into the document's live `{id:<id>}` map and updates any matching widget on screen. | Exit `0`. |
+  | `$BASHMENU_BIN --ui-rpc-placeholder "<template>"` | Expands static BashMenu placeholders (`{user}`, `{host}`, `{version}`, etc.). | Stdout: expanded string; Exit `0`. |
+  | `$BASHMENU_BIN --ui-rpc-clipboard-copy "<text>"` | Copies `<text>` to the system clipboard and shows a confirmation toast. | Exit `0`. |
+
+  Script blocks are executed verbatim by their target interpreter with zero macro pre-processing, so native `{ ... }` syntax (objects, dicts, hashes, code blocks, Bash parameter expansion) is 100% preserved and error line numbers match your fence line-for-line.
+
+- **Interpreter Resolution (`bashmenu-<lang>`):**
+  - Built-in language aliases automatically select the right interpreter and temp-file extension:
+    - `bash` / `sh` / `zsh` / `fish` → `bash` / `sh` / `zsh` / `fish` (`.sh` / `.zsh` / `.fish`)
+    - `js` / `javascript` / `node` / `mjs` / `cjs` → `node` / `nodejs` (`.js` / `.mjs` / `.cjs`)
+    - `ts` / `typescript` → first found of `tsx`, `ts-node`, `bun`, `node` (`.ts`)
+    - `py` / `python` / `python3` → `python3` / `python` (`.py`)
+    - `pl` / `perl` → `perl` (`.pl`)
+    - `php` → `php` (`.php`; automatically prepends `<?php` if omitted)
+    - `rb` / `ruby` → `ruby` (`.rb`)
+    - `lua` → `lua` / `luajit` (`.lua`)
+    - `awk` → `awk -f` (`.awk`)
+    - `pwsh` / `powershell` → `pwsh` / `powershell` (`.ps1`)
+    - `r` / `rscript` → `Rscript` (`.R`)
+  - **Custom / Generic Interpreters:** Any other valid token (`^[a-zA-Z0-9_.+-]+$`, no path separators) either executes directly via `chmod 0700` if line 1 begins with a `#!` shebang, or resolves `<lang>` on `$PATH`. If the interpreter is missing, BashMenu reports a clear error banner and toast (`Interpreter for 'bashmenu-<lang>' not found in PATH`).
+  - See [IMARKDOWN.md](IMARKDOWN.md) for a complete guide with full multi-language examples and widget schemas.
 - **Soft-Refresh, Buttons, `{run}`, `{page}` & `{clear}`:**
   - Pressing `Enter`, `Tab`, or `Shift+Tab` in an `{input}` field (or changing a `{radio}` / `{checkbox}`) triggers a soft-refresh that updates all `{id:...}` placeholders live on the page.
   - `{run: blockId}` (or `{run: blockId: args="--init"}`) executes a reserved `bashmenu-bash` block **once** before its page loads (using `{id:VAR="VALUE"}` write-back). On non-zero exit, BashMenu displays both an error toast and a warning-colored error banner at the top of the page.
   - `{page}` / `{page: id="page1": title="Step 1"}` separates multi-page flows with optional page IDs and title overrides while preserving all committed `{id:...}` values (`{clear}` is kept as a backwards-compatible alias).
   - `{button: type="action": text="Compute": action="...": args="--flag val"}` runs its Bash block **in-place** and stays on the current view so `{id:VAR="VALUE"}` updates appear immediately. Optional `args="..."` on `{button:...}` or `{run:...}` are shell-tokenized into positional `$1`, `$2`, `"$@"` with per-token `{id:...}` expansion (spaces inside variable values stay single arguments).
-  - `{button: type="clipboard-copy": text="Copy": data="OS: {id:guestOS}"}` copies the expanded `data` payload to the system clipboard (OSC 52, `pbcopy`, `wl-copy`, `xclip`/`xsel`, `clip.exe`, `termux-clipboard-set`) and displays a `"Copied to clipboard"` toast. Inside `bashmenu-bash` blocks, `{clipboard-copy:"$TEXT"}` / `bm_clipboard "$TEXT"` performs the same copy + toast via UI-RPC.
+  - `{button: type="clipboard-copy": text="Copy": data="OS: {id:guestOS}"}` copies the expanded `data` payload to the system clipboard (OSC 52, `pbcopy`, `wl-copy`, `xclip`/`xsel`, `clip.exe`, `termux-clipboard-set`) and displays a `"Copied to clipboard"` toast. Inside `bashmenu-<lang>` blocks, `"$BASHMENU_BIN" --ui-rpc-clipboard-copy "$TEXT"` performs the same copy + toast via UI-RPC.
   - `{button: type="back"}` / `{button: type="forward"}` (or `action="{back}"` / `action="{forward}"`) navigate to the previous/next page; `{button: type="action": text="Go to page 1": page="page1"}` jumps directly to `{page: id="page1"}` (optionally running `action="..."` first).
   - `{button: type="submit": action="..."}` and `{button: type="ok": action="..."}` run their optional Bash block, then advance to the next `{page}` / `{clear}` (if present) or close the modal.
   - `{button: type="cancel": action="..."}` runs its optional cleanup block and closes the modal immediately.
@@ -1386,15 +1414,15 @@ else
 fi
 
 # Write computed values back to the live Markdown document:
-{id:lastRun="$NOW"}
-{id:computedSummary="$SUMMARY"}
+"$BASHMENU_BIN" --ui-rpc-set-var "lastRun" "$NOW"
+"$BASHMENU_BIN" --ui-rpc-set-var "computedSummary" "$SUMMARY"
 ````
 
 ````bashmenu-bash: id="runConfirm"
 #!/usr/bin/env bash
-NOTE="{param:title='Quick Note':text='Add an optional note for {id:guestName}:'}"
-{id:userNote="${NOTE:-None}"}
-{message:"Saved settings for {id:guestName} ({id:favTheme})!"}
+NOTE=$("$BASHMENU_BIN" --ui-rpc-param "Quick Note" "Add an optional note for $guestName:" "" "0") || NOTE=""
+"$BASHMENU_BIN" --ui-rpc-set-var "userNote" "${NOTE:-None}"
+"$BASHMENU_BIN" --ui-rpc-message "" "Saved settings for $guestName ($favTheme)!"
 ````
 
 # Interactive Markdown Demo

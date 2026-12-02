@@ -1213,6 +1213,229 @@ fn render_syntax_preview(right_area: Rect, buf: &mut Buffer, preview_styles: &Re
     }
 }
 
+/// Sample theme name rendered in the miniature `6:ThemeEdit` faux preview.
+pub const THEME_EDITOR_SAMPLE_NAME: &str = "dayscape";
+
+/// Screen coordinates `(x_start, x_end)` of a faux tab rendered inside the
+/// `6:ThemeEdit` miniature preview pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FauxTabSpan {
+    /// Tab label rendered in the faux tab bar (e.g. `"1:Menu"`).
+    pub label: &'static str,
+    /// Whether this faux tab is styled as the active/selected tab.
+    pub is_selected: bool,
+    /// Inclusive starting terminal column (`x`).
+    pub x_start: u16,
+    /// Exclusive ending terminal column (`x`).
+    pub x_end: u16,
+}
+
+/// Shared geometry for the miniature `6:ThemeEdit` faux preview so rendering,
+/// mouse click hit-testing, and sidebar token flash spans stay 100% aligned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeEditorPreviewLayout {
+    /// Outer miniature ThemeEdit window frame (`┌─[ ThemeEdit: dayscape ]─...─[X]┐`).
+    pub faux_win: Rect,
+    /// Inclusive start X of `[ ThemeEdit: dayscape ]` on `faux_win.y`.
+    pub faux_title_x: u16,
+    /// Exclusive end X of `[ ThemeEdit: dayscape ]` on `faux_win.y`.
+    pub faux_title_end: u16,
+    /// Inclusive start X of `[X]` on `faux_win.y` (width 3), if space permits.
+    pub close_x: Option<u16>,
+    /// Whether there is enough space to render the split left/right panes.
+    pub has_split: bool,
+    /// Row containing `Theme: [ dayscape ... ]`.
+    pub input_row_y: u16,
+    /// Inclusive start X of `"Theme: "` label.
+    pub theme_label_x: u16,
+    /// Exclusive end X of `"Theme: "` label.
+    pub theme_label_end: u16,
+    /// Inclusive start X of `[ dayscape ... ]` input box.
+    pub input_box_x: u16,
+    /// Exclusive end X of `[ dayscape ... ]` input box.
+    pub input_box_end: u16,
+    /// Inclusive start X of `"dayscape"` text inside the input box.
+    pub input_text_x: u16,
+    /// Exclusive end X of `"dayscape"` text inside the input box.
+    pub input_text_end: u16,
+    /// Left `[ Tokens ]` box rectangle.
+    pub tree_rect: Rect,
+    /// Inclusive start X of `[ Tokens ]` on `tree_rect.y`.
+    pub tree_title_x: u16,
+    /// Exclusive end X of `[ Tokens ]` on `tree_rect.y`.
+    pub tree_title_end: u16,
+    /// Right faux preview container carrying the `[ 1:Menu | 2:Editor | 3:Modals ]` tab bar.
+    pub tabs_rect: Rect,
+    /// Rendered faux tabs on `tabs_rect.y`.
+    pub faux_tabs: Vec<FauxTabSpan>,
+    /// Inclusive start X of the `[ ... ]` faux tab bar bracket span on `tabs_rect.y`.
+    pub tabs_bracket_x: u16,
+    /// Exclusive end X of the `[ ... ]` faux tab bar bracket span on `tabs_rect.y`.
+    pub tabs_bracket_end: u16,
+    /// Whether there is enough space inside `tabs_rect` for the miniature `[ Main Menu ]` pane.
+    pub has_sample: bool,
+    /// Miniature `[ Main Menu ]` box nested inside `tabs_rect`.
+    pub sample_rect: Rect,
+    /// Inclusive start X of `[ Main Menu ]` on `sample_rect.y`.
+    pub sample_title_x: u16,
+    /// Exclusive end X of `[ Main Menu ]` on `sample_rect.y`.
+    pub sample_title_end: u16,
+    /// Whether the miniature Main Menu has room for its bottom help/status gutter.
+    pub has_sample_gutter: bool,
+    /// Row of the miniature Main Menu's bottom gutter (`F1 Help` | `12:00`).
+    pub sample_gutter_y: u16,
+    /// Row of the miniature Main Menu's gutter top divider.
+    pub sample_div_y: u16,
+    /// Exclusive bottom Y for miniature Main Menu item rows.
+    pub sample_menu_max_y: u16,
+    /// Column of the vertical gutter separator inside the miniature Main Menu.
+    pub sample_sep_col: u16,
+    /// Bottom divider row above the preview footer.
+    pub div_y: u16,
+    /// Bottom help footer row of the preview pane.
+    pub footer_y: u16,
+}
+
+/// Computes the exact geometry for the `6:ThemeEdit` faux preview within `right_area`.
+pub fn theme_editor_preview_layout(right_area: Rect) -> ThemeEditorPreviewLayout {
+    let p_inner_x = right_area.x + 2;
+    let p_inner_y = right_area.y + 2;
+    let p_avail_w = right_area.width.saturating_sub(4);
+
+    let bot_y = right_area.y + right_area.height.saturating_sub(1);
+    let footer_y = bot_y.saturating_sub(1);
+    let div_y = footer_y.saturating_sub(1);
+    let body_h = div_y.saturating_sub(p_inner_y);
+
+    let faux_win = Rect::new(p_inner_x, p_inner_y, p_avail_w, body_h);
+    let close_x = if faux_win.width >= 8 {
+        Some(faux_win.right().saturating_sub(4))
+    } else {
+        None
+    };
+    let faux_title_x = faux_win.x + 2;
+    let title_limit = close_x
+        .map(|cx| cx.saturating_sub(1))
+        .unwrap_or_else(|| faux_win.right().saturating_sub(1));
+    let faux_title_len = format!("[ ThemeEdit: {} ]", THEME_EDITOR_SAMPLE_NAME).width() as u16;
+    let faux_title_end = (faux_title_x + faux_title_len).min(title_limit);
+
+    let inner_x = faux_win.x + 1;
+    let inner_y = faux_win.y + 1;
+    let inner_w = faux_win.width.saturating_sub(2);
+    let inner_h = faux_win.height.saturating_sub(2);
+
+    let left_w = ((inner_w as usize * 48) / 100).max(16) as u16;
+    let right_w = inner_w.saturating_sub(left_w + 1);
+    let has_split = faux_win.height >= 6 && inner_h >= 4 && right_w >= 12;
+
+    let input_row_y = inner_y;
+    let theme_label_x = inner_x;
+    let theme_label_end = (inner_x + 7).min(inner_x + left_w); // "Theme: "
+    let input_box_x = theme_label_end;
+    let input_box_w = left_w.saturating_sub(7);
+    let input_box_end = input_box_x + input_box_w;
+    let input_text_x = input_box_x.saturating_add(2).min(input_box_end);
+    let input_text_limit = input_box_end.saturating_sub(2).max(input_text_x);
+    let input_text_end =
+        (input_text_x + THEME_EDITOR_SAMPLE_NAME.len() as u16).min(input_text_limit);
+
+    let tree_rect = Rect::new(inner_x, inner_y + 1, left_w, inner_h.saturating_sub(1));
+    let tree_title_x = tree_rect.x + 2;
+    let tree_title_end = (tree_title_x + 10).min(tree_rect.right().saturating_sub(1)); // "[ Tokens ]"
+
+    let tabs_rect = Rect::new(inner_x + left_w + 1, inner_y, right_w, inner_h);
+    let tabs_bracket_x = tabs_rect.x + 2;
+    let tab_defs: [(&'static str, bool); 3] = if tabs_rect.width >= 36 {
+        [("1:Menu", true), ("2:Editor", false), ("3:Modals", false)]
+    } else {
+        [("1:Mnu", true), ("2:Edt", false), ("3:Mdl", false)]
+    };
+    let tab_max_x = tabs_rect.right().saturating_sub(3); // Leave room for " ]┐"
+    let mut faux_tabs = Vec::with_capacity(tab_defs.len());
+    let mut cur_x = tabs_rect.x + 4; // After "┌─[ "
+    for (idx, &(label, is_selected)) in tab_defs.iter().enumerate() {
+        let sep_w: u16 = if idx > 0 { 3 } else { 0 }; // " | "
+        let lbl_w = label.width() as u16;
+        let tab_start = cur_x.saturating_add(sep_w);
+        let tab_end = tab_start.saturating_add(lbl_w);
+        if tab_end > tab_max_x {
+            break;
+        }
+        faux_tabs.push(FauxTabSpan {
+            label,
+            is_selected,
+            x_start: tab_start,
+            x_end: tab_end,
+        });
+        cur_x = tab_end;
+    }
+    let tabs_bracket_end = if faux_tabs.is_empty() {
+        tabs_bracket_x
+    } else {
+        cur_x
+            .saturating_add(2)
+            .min(tabs_rect.right().saturating_sub(1))
+    };
+
+    let sample_rect = Rect::new(
+        tabs_rect.x + 1,
+        tabs_rect.y + 1,
+        tabs_rect.width.saturating_sub(2),
+        tabs_rect.height.saturating_sub(2),
+    );
+    let has_sample = has_split && sample_rect.width >= 8 && sample_rect.height >= 4;
+    let sample_title_x = sample_rect.x + 2;
+    let sample_title_end = (sample_title_x + 13).min(sample_rect.right().saturating_sub(1)); // "[ Main Menu ]"
+
+    let sx = sample_rect.x + 1;
+    let sw = sample_rect.width.saturating_sub(2);
+    let sy = sample_rect.y + 1;
+    let smax = sample_rect.bottom().saturating_sub(1);
+    let has_sample_gutter = has_sample && smax >= sy + 3 && sw >= 6;
+    let sample_gutter_y = smax.saturating_sub(1);
+    let sample_div_y = sample_gutter_y.saturating_sub(1);
+    let sample_menu_max_y = if has_sample_gutter {
+        sample_div_y
+    } else {
+        smax
+    };
+    let sample_sep_col = sx + sw / 2;
+
+    ThemeEditorPreviewLayout {
+        faux_win,
+        faux_title_x,
+        faux_title_end,
+        close_x,
+        has_split,
+        input_row_y,
+        theme_label_x,
+        theme_label_end,
+        input_box_x,
+        input_box_end,
+        input_text_x,
+        input_text_end,
+        tree_rect,
+        tree_title_x,
+        tree_title_end,
+        tabs_rect,
+        faux_tabs,
+        tabs_bracket_x,
+        tabs_bracket_end,
+        has_sample,
+        sample_rect,
+        sample_title_x,
+        sample_title_end,
+        has_sample_gutter,
+        sample_gutter_y,
+        sample_div_y,
+        sample_menu_max_y,
+        sample_sep_col,
+        div_y,
+        footer_y,
+    }
+}
+
 /// Renders a miniature Theme Editor split-pane mockup showcasing ThemeEdit tokens.
 fn render_theme_editor_preview(
     right_area: Rect,
@@ -1221,198 +1444,260 @@ fn render_theme_editor_preview(
     wp_compositor: &mut Option<WallpaperCompositor>,
 ) {
     let p_inner_x = right_area.x + 2;
-    let p_inner_y = right_area.y + 2;
     let p_avail_w = right_area.width.saturating_sub(4);
     let b = &preview_styles.borders;
     let border_style = Style::default().fg(preview_styles.border);
+    let layout = theme_editor_preview_layout(right_area);
 
-    let bot_y = right_area.y + right_area.height.saturating_sub(1);
-    let footer_y = bot_y.saturating_sub(1);
-    let div_y = footer_y.saturating_sub(1);
-
-    let body_h = div_y.saturating_sub(p_inner_y);
-    let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-    let right_w = p_avail_w.saturating_sub(left_w + 1);
-
-    // Top miniature close button
-    let close_x = right_area.x + right_area.width.saturating_sub(4);
-    let mut close_st = preview_styles.window_close_button;
-    if close_st.bg.is_none() || close_st.bg == Some(Color::Reset) {
-        close_st = close_st.bg(preview_styles.background);
-    }
-    buf.set_string(close_x, right_area.y, "[X]", close_st);
-
-    if body_h >= 4 && right_w >= 10 {
-        let tree_rect = Rect::new(p_inner_x, p_inner_y, left_w, body_h);
-        let sample_rect = Rect::new(p_inner_x + left_w + 1, p_inner_y, right_w, body_h);
-
+    if layout.faux_win.width >= 8 && layout.faux_win.height >= 3 {
+        let faux_title = format!("[ ThemeEdit: {} ]", THEME_EDITOR_SAMPLE_NAME);
         Block::default()
             .borders(Borders::ALL)
             .title(Line::from(vec![
                 Span::styled("─", border_style),
-                Span::styled("[ Tokens ]", preview_styles.title),
+                Span::styled(faux_title, preview_styles.title),
             ]))
             .border_style(border_style)
             .style(Style::default().bg(preview_styles.background))
-            .render(tree_rect, buf);
+            .render(layout.faux_win, buf);
 
-        let sample_border_style =
-            Style::default().fg(preview_styles.accent.fg.unwrap_or(preview_styles.border));
+        if let Some(close_x) = layout.close_x {
+            let mut close_st = preview_styles.window_close_button;
+            if close_st.bg.is_none() || close_st.bg == Some(Color::Reset) {
+                close_st = close_st.bg(preview_styles.background);
+            }
+            buf.set_string(close_x, layout.faux_win.y, "[X]", close_st);
+        }
+    }
+
+    if layout.has_split {
+        // 1. Left panel top row: Theme name label + faux input box
+        buf.set_string(
+            layout.theme_label_x,
+            layout.input_row_y,
+            "Theme: ",
+            preview_styles.title.add_modifier(Modifier::BOLD),
+        );
+        let input_box_w = layout.input_box_end.saturating_sub(layout.input_box_x);
+        if input_box_w >= 4 {
+            let inner_text_w = input_box_w.saturating_sub(4) as usize;
+            let clipped_name: String = THEME_EDITOR_SAMPLE_NAME
+                .chars()
+                .take(inner_text_w)
+                .collect();
+            let padded = format!("[ {:<w$} ]", clipped_name, w = inner_text_w);
+            buf.set_string(
+                layout.input_box_x,
+                layout.input_row_y,
+                &padded,
+                preview_styles.input_box,
+            );
+        }
+
+        // 2. Left panel token tree box
+        let tree_rect = layout.tree_rect;
+        if tree_rect.height >= 3 {
+            Block::default()
+                .borders(Borders::ALL)
+                .title(Line::from(vec![
+                    Span::styled("─", border_style),
+                    Span::styled("[ Tokens ]", preview_styles.title),
+                ]))
+                .border_style(border_style)
+                .style(Style::default().bg(preview_styles.background))
+                .render(tree_rect, buf);
+
+            // Tree rows matching real ThemeEdit collapsible category dropdowns
+            let cat_style = preview_styles.accent.add_modifier(Modifier::BOLD);
+            let rows: [(&str, Style); 7] = [
+                ("▾ Theme:", cat_style),
+                ("▾ Colors:", cat_style),
+                ("  Background    Color 234", preview_styles.text),
+                ("▶ Text Color    Color 255", preview_styles.highlight),
+                ("  Help Text     Inherit", preview_styles.text),
+                ("  Divider       Color 81", preview_styles.text),
+                ("▸ Borders:", cat_style),
+            ];
+            for (idx, (txt, st)) in rows.iter().enumerate() {
+                let y = tree_rect.y + 1 + idx as u16;
+                if y >= tree_rect.bottom().saturating_sub(1) {
+                    break;
+                }
+                let inner_w = tree_rect.width.saturating_sub(2) as usize;
+                let clipped = format!(
+                    "{:<w$}",
+                    txt.chars().take(inner_w).collect::<String>(),
+                    w = inner_w
+                );
+                buf.set_string(tree_rect.x + 1, y, &clipped, *st);
+            }
+
+            // Scrollbar thumb inside tree right border
+            if tree_rect.height > 4 {
+                buf[(tree_rect.right() - 1, tree_rect.y + 2)]
+                    .set_char('█')
+                    .set_style(preview_styles.scrollbar);
+            }
+        }
+
+        // 3. Right panel faux preview frame with miniature tab bar
+        let tabs_rect = layout.tabs_rect;
+        let mut tab_title_spans = Vec::with_capacity(layout.faux_tabs.len() * 2 + 3);
+        tab_title_spans.push(Span::styled("─", border_style));
+        if !layout.faux_tabs.is_empty() {
+            tab_title_spans.push(Span::styled("[ ", preview_styles.title));
+            for (idx, tab) in layout.faux_tabs.iter().enumerate() {
+                if idx > 0 {
+                    tab_title_spans.push(Span::styled(" | ", preview_styles.title));
+                }
+                let tab_style = if tab.is_selected {
+                    preview_styles.selected_tab.add_modifier(Modifier::BOLD)
+                } else {
+                    preview_styles.unselected_tab
+                };
+                tab_title_spans.push(Span::styled(tab.label, tab_style));
+            }
+            tab_title_spans.push(Span::styled(" ]", preview_styles.title));
+        }
         Block::default()
             .borders(Borders::ALL)
-            .title(Line::from(vec![
-                Span::styled("─", sample_border_style),
-                Span::styled("[ Main Menu ]", preview_styles.title),
-            ]))
-            .border_style(sample_border_style)
+            .title(Line::from(tab_title_spans))
+            .border_style(border_style)
             .style(Style::default().bg(preview_styles.background))
-            .render(sample_rect, buf);
+            .render(tabs_rect, buf);
 
-        // Tree rows matching real ThemeEdit collapsible category dropdowns
-        let cat_style = preview_styles.accent.add_modifier(Modifier::BOLD);
-        let rows: [(&str, Style); 7] = [
-            ("▾ Theme:", cat_style),
-            ("▾ Colors:", cat_style),
-            ("  Background    Color 234", preview_styles.text),
-            ("▶ Text Color    Color 255", preview_styles.highlight),
-            ("  Help Text     Inherit", preview_styles.text),
-            ("  Divider       Color 81", preview_styles.text),
-            ("▸ Borders:", cat_style),
-        ];
-        for (idx, (txt, st)) in rows.iter().enumerate() {
-            let y = tree_rect.y + 1 + idx as u16;
-            if y >= tree_rect.bottom().saturating_sub(1) {
-                break;
+        // 4. Nested miniature Main Menu inside the faux preview pane
+        if layout.has_sample {
+            let sample_rect = layout.sample_rect;
+            let sample_border_style =
+                Style::default().fg(preview_styles.accent.fg.unwrap_or(preview_styles.border));
+            Block::default()
+                .borders(Borders::ALL)
+                .title(Line::from(vec![
+                    Span::styled("─", sample_border_style),
+                    Span::styled("[ Main Menu ]", preview_styles.title),
+                ]))
+                .border_style(sample_border_style)
+                .style(Style::default().bg(preview_styles.background))
+                .render(sample_rect, buf);
+
+            let sx = sample_rect.x + 1;
+            let sw = sample_rect.width.saturating_sub(2) as usize;
+            let sy = sample_rect.y + 1;
+            let menu_max_y = layout.sample_menu_max_y;
+
+            if sy < menu_max_y && sw > 0 {
+                let active_row = format!(
+                    "{:<w$}",
+                    "► 1. Terminal".chars().take(sw).collect::<String>(),
+                    w = sw
+                );
+                buf.set_string(sx, sy, &active_row, preview_styles.highlight);
             }
-            let inner_w = tree_rect.width.saturating_sub(2) as usize;
-            let clipped = format!(
-                "{:<w$}",
-                txt.chars().take(inner_w).collect::<String>(),
-                w = inner_w
-            );
-            buf.set_string(tree_rect.x + 1, y, &clipped, *st);
-        }
-
-        // Scrollbar thumb inside tree right border
-        if tree_rect.height > 4 {
-            buf[(tree_rect.right() - 1, tree_rect.y + 2)]
-                .set_char('█')
-                .set_style(preview_styles.scrollbar);
-        }
-
-        // Right sample preview content: miniature Main Menu
-        let sx = sample_rect.x + 1;
-        let sw = sample_rect.width.saturating_sub(2) as usize;
-        let sy = sample_rect.y + 1;
-        let smax = sample_rect.bottom().saturating_sub(1);
-        let has_bottom_gutter = smax >= sy + 3 && sw >= 6;
-        let s_gutter_y = smax.saturating_sub(1);
-        let s_div_y = s_gutter_y.saturating_sub(1);
-        let menu_max_y = if has_bottom_gutter { s_div_y } else { smax };
-
-        if sy < menu_max_y && sw > 0 {
-            let active_row = format!(
-                "{:<w$}",
-                "► 1. Terminal".chars().take(sw).collect::<String>(),
-                w = sw
-            );
-            buf.set_string(sx, sy, &active_row, preview_styles.highlight);
-        }
-        if sy + 1 < menu_max_y && sw > 0 {
-            let line = Line::from(vec![
-                Span::styled("  ", preview_styles.text),
-                Span::styled("2.", preview_styles.shortcut_key),
-                Span::styled(" Files ", preview_styles.text),
-                Span::styled("»", preview_styles.accent),
-            ]);
-            buf.set_line(sx, sy + 1, &line, sw as u16);
-        }
-        if sy + 2 < menu_max_y && sw > 0 {
-            buf.set_string(sx, sy + 2, "─".repeat(sw), preview_styles.divider);
-        }
-        if sy + 3 < menu_max_y && sw > 0 {
-            let line = Line::from(vec![
-                Span::styled("  ", preview_styles.text),
-                Span::styled("3.", preview_styles.shortcut_key),
-                Span::styled(" Settings", preview_styles.text),
-            ]);
-            buf.set_line(sx, sy + 3, &line, sw as u16);
-        }
-        if has_bottom_gutter {
-            let sep_offset = sw / 2;
-            let sep_col = sx + sep_offset as u16;
-            buf.set_string(
-                sample_rect.x,
-                s_div_y,
-                &b.gutter_left_tee,
-                sample_border_style,
-            );
-            buf.set_string(
-                sample_rect.right() - 1,
-                s_div_y,
-                &b.gutter_right_tee,
-                sample_border_style,
-            );
-            buf.set_string(sx, s_div_y, "─".repeat(sw), sample_border_style);
-            buf.set_string(sep_col, s_div_y, &b.gutter_top_tee, sample_border_style);
-            buf.set_string(
-                sep_col,
-                s_gutter_y,
-                &b.gutter_separator,
-                sample_border_style,
-            );
-            buf.set_string(
-                sep_col,
-                sample_rect.bottom() - 1,
-                &b.gutter_bottom_tee,
-                sample_border_style,
-            );
-
-            // Bottom-left help gutter
-            let left_clip: String = "F1 Help".chars().take(sep_offset).collect();
-            buf.set_string(sx, s_gutter_y, &left_clip, preview_styles.help_text);
-
-            // Bottom-right status gutter (right-aligned)
-            let right_w_avail = sw.saturating_sub(sep_offset + 1);
-            if right_w_avail > 0 {
-                let status_str = "12:00";
-                let right_clip: String = status_str.chars().take(right_w_avail).collect();
-                let right_x = sep_col + 1 + right_w_avail.saturating_sub(right_clip.len()) as u16;
-                buf.set_string(right_x, s_gutter_y, &right_clip, preview_styles.gutter);
+            if sy + 1 < menu_max_y && sw > 0 {
+                let line = Line::from(vec![
+                    Span::styled("  ", preview_styles.text),
+                    Span::styled("2.", preview_styles.shortcut_key),
+                    Span::styled(" Files ", preview_styles.text),
+                    Span::styled("»", preview_styles.accent),
+                ]);
+                buf.set_line(sx, sy + 1, &line, sw as u16);
             }
-        }
+            if sy + 2 < menu_max_y && sw > 0 {
+                buf.set_string(sx, sy + 2, "─".repeat(sw), preview_styles.divider);
+            }
+            if sy + 3 < menu_max_y && sw > 0 {
+                let line = Line::from(vec![
+                    Span::styled("  ", preview_styles.text),
+                    Span::styled("3.", preview_styles.shortcut_key),
+                    Span::styled(" Settings", preview_styles.text),
+                ]);
+                buf.set_line(sx, sy + 3, &line, sw as u16);
+            }
+            if layout.has_sample_gutter {
+                let s_div_y = layout.sample_div_y;
+                let s_gutter_y = layout.sample_gutter_y;
+                let sep_col = layout.sample_sep_col;
+                let sep_offset = sep_col.saturating_sub(sx) as usize;
+                buf.set_string(
+                    sample_rect.x,
+                    s_div_y,
+                    &b.gutter_left_tee,
+                    sample_border_style,
+                );
+                buf.set_string(
+                    sample_rect.right() - 1,
+                    s_div_y,
+                    &b.gutter_right_tee,
+                    sample_border_style,
+                );
+                buf.set_string(sx, s_div_y, "─".repeat(sw), sample_border_style);
+                buf.set_string(sep_col, s_div_y, &b.gutter_top_tee, sample_border_style);
+                buf.set_string(
+                    sep_col,
+                    s_gutter_y,
+                    &b.gutter_separator,
+                    sample_border_style,
+                );
+                buf.set_string(
+                    sep_col,
+                    sample_rect.bottom() - 1,
+                    &b.gutter_bottom_tee,
+                    sample_border_style,
+                );
 
-        // Composite background wallpaper scaled to fit inside the miniature Main Menu pane
-        if let Some(comp) = wp_compositor {
-            let inner_sample = Rect::new(
-                sample_rect.x + 1,
-                sample_rect.y + 1,
-                sample_rect.width.saturating_sub(2),
-                sample_rect.height.saturating_sub(2),
-            );
-            if inner_sample.width > 0 && inner_sample.height > 0 {
-                if let Some(grid) = comp.get_grid(
-                    inner_sample.width as usize,
-                    inner_sample.height as usize,
-                    preview_styles.background,
-                ) {
-                    composite_buffer(inner_sample, buf, grid, preview_styles.background);
+                // Bottom-left help gutter
+                let left_clip: String = "F1 Help".chars().take(sep_offset).collect();
+                buf.set_string(sx, s_gutter_y, &left_clip, preview_styles.help_text);
+
+                // Bottom-right status gutter (right-aligned)
+                let right_w_avail = sw.saturating_sub(sep_offset + 1);
+                if right_w_avail > 0 {
+                    let status_str = "12:00";
+                    let right_clip: String = status_str.chars().take(right_w_avail).collect();
+                    let right_x =
+                        sep_col + 1 + right_w_avail.saturating_sub(right_clip.len()) as u16;
+                    buf.set_string(right_x, s_gutter_y, &right_clip, preview_styles.gutter);
+                }
+            }
+
+            // Composite background wallpaper scaled to fit inside the miniature Main Menu pane
+            if let Some(comp) = wp_compositor {
+                let inner_sample = Rect::new(
+                    sample_rect.x + 1,
+                    sample_rect.y + 1,
+                    sample_rect.width.saturating_sub(2),
+                    sample_rect.height.saturating_sub(2),
+                );
+                if inner_sample.width > 0 && inner_sample.height > 0 {
+                    if let Some(grid) = comp.get_grid(
+                        inner_sample.width as usize,
+                        inner_sample.height as usize,
+                        preview_styles.background,
+                    ) {
+                        composite_buffer(inner_sample, buf, grid, preview_styles.background);
+                    }
                 }
             }
         }
     }
 
     // Divider & Footer bar
-    buf.set_string(right_area.x, div_y, &b.border_vertical_left, border_style);
+    buf.set_string(
+        right_area.x,
+        layout.div_y,
+        &b.border_vertical_left,
+        border_style,
+    );
     buf.set_string(
         right_area.x + right_area.width - 1,
-        div_y,
+        layout.div_y,
         &b.border_vertical_right,
         border_style,
     );
     buf.set_string(
         p_inner_x,
-        div_y,
+        layout.div_y,
         "─".repeat(p_avail_w as usize),
         preview_styles.divider,
     );
@@ -1425,7 +1710,7 @@ fn render_theme_editor_preview(
         Span::styled("[Ctrl+S] ", preview_styles.shortcut_key),
         Span::styled("Save", preview_styles.help_text),
     ]);
-    buf.set_line(p_inner_x, footer_y, &footer_line, p_avail_w);
+    buf.set_line(p_inner_x, layout.footer_y, &footer_line, p_avail_w);
 }
 
 /// Renders a miniature Shortcuts Editor mockup showcasing `shortcutedit` tokens.

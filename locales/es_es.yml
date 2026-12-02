@@ -313,7 +313,81 @@ themeedit:
 bmpager:
   search_prompt: "Buscar: "
   match_count: "[{current} de {total}]"
-  help_title: "Ayuda del visor"
+  help_title: "Ayuda y manual del visor"
+  help_footer: "▲▼/RePág/AvPág: desplazar • q/ESC: cerrar"
+  help_markdown: |-
+    # BashMenu Pager — Ayuda y Manual
+
+    Visor interactivo de texto a pantalla completa para salida de terminal y archivos. Compatible con colores ANSI, ajuste de línea, resaltado de sintaxis, renderizado CommonMark, hipervínculos interactivos con historial local e integración con editores externos.
+
+    ## Uso
+
+    ```text
+    comando | bmpager [opciones]
+    bmpager [opciones] <archivo> [archivo...]
+    ```
+
+    ## Atajos de teclado
+
+    ### Navegación y desplazamiento
+
+    | Teclas | Acción |
+    | :--- | :--- |
+    | `j`, `ABAJO`, `ENTER` | Desplazar una línea hacia abajo |
+    | `k`, `ARRIBA` | Desplazar una línea hacia arriba |
+    | `ESPACIO`, `f`, `AvPág` | Desplazar una página completa hacia abajo |
+    | `b`, `RePág` | Desplazar una página completa hacia arriba |
+    | `Ctrl-D` / `Ctrl-U` | Desplazar media página hacia abajo / arriba |
+    | `g`, `INICIO` | Ir al principio del documento (línea 1) |
+    | `G`, `FIN` | Ir al final del documento |
+
+    ### Búsqueda
+
+    | Teclas | Acción |
+    | :--- | :--- |
+    | `/` | Buscar patrón de texto hacia adelante |
+    | `n` / `N` | Repetir búsqueda hacia adelante / atrás |
+
+    ### Hipervínculos y anclas
+
+    | Teclas | Acción |
+    | :--- | :--- |
+    | `l`, `o` | Abrir selector de enlaces (OSC 8, Markdown, URLs, `#ancla`, archivos locales) |
+    | `RETROCESO` | Volver al documento o posición de ancla anterior |
+
+    ### Editor, vista y salida
+
+    | Teclas | Acción |
+    | :--- | :--- |
+    | `r`, `R` | Alternar entre vista renderizada (Markdown) y código fuente sin formato |
+    | `w`, `W` | Alternar ajuste de línea (texto plano/ANSI/sin formato) |
+    | `e`, `E` | Abrir archivo en el editor (`$EDITOR` o `bashedit`); recarga al guardar |
+    | `h`, `?`, `F1` | Abrir / cerrar esta ventana de ayuda |
+    | `q`, `Q`, `ESC` | Cerrar ayuda / salir del visor |
+
+    ## Opciones de línea de comandos
+
+    | Opción | Descripción |
+    | :--- | :--- |
+    | `-h`, `--help` | Mostrar ayuda CLI y salir |
+    | `-V`, `--version` | Mostrar versión del visor |
+    | `-m`, `--markdown` | Renderizar entrada con formato Markdown |
+    | `-w`, `--wrap` | Ajustar líneas de texto plano al ancho de la ventana |
+    | `--remote-images` | Descargar y almacenar en caché imágenes remotas `http(s)://` (opcional) |
+    | `--syntax=LANG` | Forzar lenguaje de resaltado (p. ej. `rust`, `md`, `bash`, `plain`) |
+    | `--no-syntax` | Desactivar resaltado de sintaxis en código y bloques Markdown |
+    | `--theme=NAME` | Usar paleta de sintaxis de `bashmenu.themes` |
+    | `+N` / `+/PATRÓN` | Iniciar en la línea `N` o primera coincidencia con `PATRÓN` |
+    | `-c`, `--no-color` | Eliminar todos los códigos de escape ANSI |
+    | `--no-help` | Omitir sugerencias de atajos en la barra inferior |
+    | `--no-file` | Desactivar apertura en editor y etiqueta de archivo |
+    | `--editor=MODO` | Modo (`default`, `builtin`), comando (`vim`) o plantilla con `{file}`, `{line_number}`/`{line}`, `{dir}`, `{filename}` |
+    | `--builtin-editor` | Usar el editor integrado (`bashedit`) |
+    | `--system-editor` | Usar el editor del sistema (`$EDITOR` / `$VISUAL`) |
+    | `--max-lines=N` | Máximo de líneas en memoria (por defecto: 1,000,000) |
+    | `--file=RUTA` | Archivo asociado para entrada redirigida |
+    | `--reload-cmd=CMD` | Comando para recargar tras editar |
+    | `-l`, `--locale=LOC` | Establecer código de idioma activo |
   line_indicator: "Línea {line}/{total}"
   pattern_not_found: "patrón no encontrado: {pattern}"
   no_previous_search: "no hay patrón de búsqueda anterior"
@@ -329,11 +403,44 @@ bmpager:
   raw_already: "Ya está en vista de texto sin formato"
   opened: "abierto {target}"
   viewed: "visualizado {target}"
+  back_to: "volver a {target}"
+  back_line: "volver a la línea {line}"
+  no_history: "no hay página anterior en el historial"
   file_not_found: "archivo no encontrado: {target}"
   no_such_file: "no existe el archivo: {path}"
   cannot_read: "no se puede leer: {path}: {err}"
   error_stdin: "error al leer entrada estándar: {err}"
   input_truncated: "entrada truncada a {count} líneas"
+  status_empty: "VACÍO"
+  status_top: "INICIO"
+  status_bot: "FIN"
+  status_all: "Todo"
+  status_top_short: "Inicio"
+  status_bot_short: "Fin"
+  badge_stdin: "[ <entrada> ]"
+  badge_raw: "[ SIN FORMATO ]"
+  badge_raw_suffix: "[SIN FORMATO]"
+  hints_full_edit: "j/k lín  ESPACIO avPág  b rePág  / buscar  l enlace  e editar  h/? ayuda  q salir"
+  hints_full_view: "j/k lín  ESPACIO avPág  b rePág  / buscar  l enlace  h/? ayuda  q salir"
+  hints_medium: "ESPACIO avPág  b rePág  / buscar  q salir"
+  hints_compact: "ESPACIO avPág  / buscar  q"
+  hints_tiny: "h ayuda  q salir"
+  hints_minimal: "q salir"
+  no_links: "no se encontraron enlaces en el documento"
+  follow_link_header: "── Abrir enlace ({count} encontrados, j/k/flechas, 1-9/Enter elegir, ESC cancelar) ──"
+  follow_link_prompt: "Elija enlace [1-{count}] o ENTER en la selección (ESC para cancelar): "
+  editing_disabled: "edición desactivada"
+  cannot_edit_piped: "no se puede editar entrada redirigida"
+  reloaded: "recargado"
+  editor_builtin_missing: "editor integrado no encontrado: bashedit"
+  editor_not_found: "no se encontró editor (configure $EDITOR o $VISUAL)"
+  editor_launch_error: "error al iniciar {program}: {err}"
+  arg_needs_value: "{flag} requiere un valor"
+  arg_invalid_line_limit: "límite de líneas inválido: {value}"
+  arg_invalid_plus: "argumento inválido: +"
+  arg_invalid_line_number: "número de línea inválido: +{value}"
+  arg_unknown_option: "opción desconocida: {option}"
+  image_badge: "[Imagen: {label}]"
 
 cheat:
   search_prompt: "Buscar hojas de trucos..."
@@ -366,8 +473,8 @@ help:
     | {{run:blockId:args="..."}} | Ejecuta ```bashmenu-bash:id="blockId"``` una vez antes de cargar la página (args opcional como $1/$2; error muestra toast y aviso superior) |
     | {{page:id="page1":title="..."}} | Inicia una nueva página de Markdown interactivo con id opcional (para saltos page="page1") y título |
     | {{clear}} | Alias compatible de salto de página en Markdown interactivo (conserva valores {{id:...}}) |
-    | {{clipboard-copy:"TEXT"}} / bm_clipboard | Dentro de bashmenu-bash, copia texto al portapapeles del sistema y muestra un toast de confirmación |
-    | bm_placeholder '{{version}}' | Dentro de bashmenu-bash, expande cualquier marcador estático de BashMenu (ej. {{user}}, {{version}}, {{host}}) vía UI-RPC |
+    | $BASHMENU_BIN --ui-rpc-clipboard-copy "TEXT" | Dentro de cualquier bloque bashmenu-<lang>, copia texto al portapapeles del sistema y muestra un toast de confirmación |
+    | $BASHMENU_BIN --ui-rpc-placeholder '{{version}}' | Dentro de cualquier bloque bashmenu-<lang>, expande cualquier marcador estático de BashMenu (ej. {{user}}, {{version}}, {{host}}) vía UI-RPC |
     | {{file_picker}} | Abre el selector visual de archivos |
     | {{file_picker:path:<dir>}} | Selector de archivos en el directorio especificado |
     | {{file_picker:stem}} | Ruta sin extensión de archivo (/ruta/a/img) |

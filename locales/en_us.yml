@@ -315,7 +315,81 @@ themeedit:
 bmpager:
   search_prompt: "Search: "
   match_count: "[{current} of {total}]"
-  help_title: "Pager Help"
+  help_title: "Pager Help & Manual"
+  help_footer: "▲▼/PgUp/PgDn: scroll • q/ESC: close"
+  help_markdown: |-
+    # BashMenu Pager — Help & Manual
+
+    Interactive full-screen text pager for terminal output and files. Supports ANSI color preservation, soft line wrapping, syntax highlighting, CommonMark rendering, interactive hyperlinks with in-place history, and external editor integration.
+
+    ## Usage
+
+    ```text
+    command | bmpager [options]
+    bmpager [options] <file> [file...]
+    ```
+
+    ## Keyboard Shortcuts
+
+    ### Navigation & Scrolling
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `j`, `DOWN`, `ENTER` | Scroll down one line |
+    | `k`, `UP` | Scroll up one line |
+    | `SPACE`, `f`, `PGDN` | Scroll down one full page |
+    | `b`, `PGUP` | Scroll up one full page |
+    | `Ctrl-D` / `Ctrl-U` | Scroll down / up half a page |
+    | `g`, `HOME` | Jump to top of document (line 1) |
+    | `G`, `END` | Jump to bottom of document |
+
+    ### Searching
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `/` | Search forward for text pattern |
+    | `n` / `N` | Repeat search forward / backward |
+
+    ### Hyperlinks & Anchors
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `l`, `o` | Open link selector (OSC 8, Markdown, URLs, `#anchor` headings, local files) |
+    | `BACKSPACE` | Go back to previous document or anchor position |
+
+    ### Editor, Display & Exit
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `r`, `R` | Toggle between rendered view (Markdown) and raw source |
+    | `w`, `W` | Toggle soft line wrapping (plain/ANSI/raw text) |
+    | `e`, `E` | Open file in editor (system `$EDITOR` or built-in `bashedit`); reloads on save |
+    | `h`, `?`, `F1` | Open / close this help modal |
+    | `q`, `Q`, `ESC` | Close help modal / exit pager |
+
+    ## Command Line Options
+
+    | Option | Description |
+    | :--- | :--- |
+    | `-h`, `--help` | Print CLI help screen and exit |
+    | `-V`, `--version` | Display pager version |
+    | `-m`, `--markdown` | Render input formatted as Markdown |
+    | `-w`, `--wrap` | Soft-wrap non-markdown text lines to window width |
+    | `--remote-images` | Download and cache remote `http(s)://` Markdown images (opt-in) |
+    | `--syntax=LANG` | Force syntax highlighting language (e.g. `rust`, `md`, `bash`, `plain`) |
+    | `--no-syntax` | Disable syntax highlighting for code and Markdown fences |
+    | `--theme=NAME` | Override active `bashmenu.themes` syntax palette |
+    | `+N` / `+/PATTERN` | Start at line `N` or first line matching `PATTERN` |
+    | `-c`, `--no-color` | Strip all ANSI escape codes from display |
+    | `--no-help` | Omit shortcut hints from the command bar |
+    | `--no-file` | Disable editor launch and filename badge |
+    | `--editor=MODE` | Editor mode (`default`, `builtin`), command (`vim`), or template using `{file}`, `{line_number}`/`{line}`, `{dir}`, `{filename}` |
+    | `--builtin-editor` | Use built-in editor (`bashedit`) |
+    | `--system-editor` | Use system default editor (`$EDITOR` / `$VISUAL`) |
+    | `--max-lines=N` | Maximum lines to buffer (default: 1,000,000) |
+    | `--file=PATH` | Target file to associate with piped input |
+    | `--reload-cmd=CMD` | Command to refresh spool after editing |
+    | `-l`, `--locale=LOC` | Override active localization language code |
   line_indicator: "Line {line}/{total}"
   pattern_not_found: "pattern not found: {pattern}"
   no_previous_search: "no previous search pattern"
@@ -331,11 +405,44 @@ bmpager:
   raw_already: "Already in raw text view"
   opened: "opened {target}"
   viewed: "viewed {target}"
+  back_to: "back to {target}"
+  back_line: "back to line {line}"
+  no_history: "no previous page in history"
   file_not_found: "file not found: {target}"
   no_such_file: "no such file: {path}"
   cannot_read: "cannot read: {path}: {err}"
   error_stdin: "error reading stdin: {err}"
   input_truncated: "input truncated at {count} lines"
+  status_empty: "EMPTY"
+  status_top: "TOP"
+  status_bot: "BOT"
+  status_all: "All"
+  status_top_short: "Top"
+  status_bot_short: "Bot"
+  badge_stdin: "[ <stdin> ]"
+  badge_raw: "[ RAW ]"
+  badge_raw_suffix: "[RAW]"
+  hints_full_edit: "j/k line  SPACE pgDn  b pgUp  / search  l link  e edit  h/? help  q quit"
+  hints_full_view: "j/k line  SPACE pgDn  b pgUp  / search  l link  h/? help  q quit"
+  hints_medium: "SPACE pgDn  b pgUp  / find  q quit"
+  hints_compact: "SPACE pgDn  / find  q"
+  hints_tiny: "h help  q quit"
+  hints_minimal: "q quit"
+  no_links: "no links found in document"
+  follow_link_header: "── Follow Link ({count} found, j/k/arrows, 1-9/Enter to select, ESC to cancel) ──"
+  follow_link_prompt: "Select link [1-{count}] or ENTER on selection (ESC to cancel): "
+  editing_disabled: "editing disabled"
+  cannot_edit_piped: "cannot edit piped input"
+  reloaded: "reloaded"
+  editor_builtin_missing: "built-in editor not found: bashedit"
+  editor_not_found: "no editor found (set $EDITOR or $VISUAL)"
+  editor_launch_error: "error launching {program}: {err}"
+  arg_needs_value: "{flag} needs a value"
+  arg_invalid_line_limit: "invalid line limit: {value}"
+  arg_invalid_plus: "invalid argument: +"
+  arg_invalid_line_number: "invalid line number: +{value}"
+  arg_unknown_option: "unknown option: {option}"
+  image_badge: "[Image: {label}]"
 
 cheat:
   search_prompt: "Search cheatsheets..."
@@ -368,8 +475,8 @@ help:
     | {{run:blockId:args="..."}} | Executes reserved ```bashmenu-bash:id="blockId"``` once before page load (optional args as $1/$2; non-zero exit shows error toast + warning banner) |
     | {{page:id="page1":title="..."}} | Starts a new interactive Markdown page with optional id (for page="page1" jumps) and title override |
     | {{clear}} | Backwards-compatible interactive Markdown page break alias (preserves {{id:...}} values) |
-    | {{clipboard-copy:"TEXT"}} / bm_clipboard | Inside bashmenu-bash, copies text to the system clipboard and displays a confirmation toast |
-    | bm_placeholder '{{version}}' | Inside bashmenu-bash, expands any static BashMenu placeholder (e.g. {{user}}, {{version}}, {{host}}) via UI-RPC |
+    | $BASHMENU_BIN --ui-rpc-clipboard-copy "TEXT" | Inside any bashmenu-<lang> block, copies text to the system clipboard and displays a confirmation toast |
+    | $BASHMENU_BIN --ui-rpc-placeholder '{{version}}' | Inside any bashmenu-<lang> block, expands any static BashMenu placeholder (e.g. {{user}}, {{version}}, {{host}}) via UI-RPC |
     | {{file_picker}} | Launches visual file chooser dialog |
     | {{file_picker:path:<dir>}} | File chooser opening in specified default directory |
     | {{file_picker:stem}} | Path without file extension (/path/to/img) |

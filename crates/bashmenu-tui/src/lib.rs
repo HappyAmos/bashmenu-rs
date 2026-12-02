@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod fb_font;
 pub mod framebuffer;
 pub mod gutter;
+pub mod markdown;
 pub mod marquee;
 pub mod menu_view;
 pub mod modals;

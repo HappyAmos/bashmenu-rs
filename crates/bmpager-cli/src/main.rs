@@ -71,14 +71,8 @@ fn main() {
         }
     }
 
-    // 4. Check Markdown flag or auto-detection
-    let is_markdown = args.markdown
-        || (args.files.len() == 1
-            && args.files[0]
-                .extension()
-                .map(|ext| ext == "md")
-                .unwrap_or(false)
-            && args.markdown);
+    // 4. Markdown rendering is strictly opt-in via `--markdown` / `-m`
+    let is_markdown = args.markdown;
 
     // 5. Resolve active BashMenu theme syntax palette only when colors/syntax are active
     let syntax_palette = if args.strip_colors || (!is_markdown && args.no_syntax) {
@@ -131,6 +125,8 @@ fn main() {
                 raw_content.lines().next(),
                 args.syntax.as_deref(),
             )
+            // Never auto-format Markdown files unless `--markdown` (or explicit `--syntax`) was passed
+            .filter(|syn| args.syntax.is_some() || !syn.name.eq_ignore_ascii_case("markdown"))
         } else {
             None
         };
@@ -214,6 +210,7 @@ fn main() {
 
     // 7. Interactive full-screen Pager
     let mut pager = Pager::new_with_raw(lines, raw_content, args)
+        .with_initial_cols(term_width)
         .with_syntax_palette(syntax_palette)
         .with_lazy_syntax(lazy_syntax)
         .with_animations(md_animations);

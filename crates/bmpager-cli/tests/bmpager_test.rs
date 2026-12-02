@@ -499,3 +499,28 @@ fn test_bmpager_syntax_highlighting_and_no_syntax_override() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_bmpager_markdown_file_renders_plain_text_without_markdown_flag() {
+    let dir = std::env::temp_dir().join(format!("bmpager_plain_md_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let md_path = dir.join("notes.md");
+    let raw_md = "# Heading 1\n\n**Bold** and `inline_code`\n";
+    std::fs::write(&md_path, raw_md).expect("write notes.md");
+
+    // Without --markdown (and without --syntax), .md files must render as plain text (no ANSI formatting)
+    let out_plain = bmpager_cmd()
+        .arg(md_path.to_str().unwrap())
+        .output()
+        .expect("run bmpager on notes.md without flags");
+    assert!(out_plain.status.success());
+    let stdout_plain = String::from_utf8_lossy(&out_plain.stdout);
+    assert!(
+        !stdout_plain.contains("\x1b["),
+        "bmpager must not format Markdown without --markdown flag:\n{stdout_plain}"
+    );
+    assert!(stdout_plain.contains("# Heading 1"));
+    assert!(stdout_plain.contains("**Bold** and `inline_code`"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

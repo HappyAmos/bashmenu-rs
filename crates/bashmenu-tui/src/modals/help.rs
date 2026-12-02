@@ -178,17 +178,16 @@ impl HelpModal {
             let trimmed = line.trim();
 
             // 1. Fenced code block delimiters (CommonMark fence char + length matching)
+            let fence_style = styles
+                .syntax
+                .punctuation
+                .bg(styles.background)
+                .add_modifier(Modifier::DIM);
             if let Some((open_ch, open_len)) = in_code_block {
                 if trimmed.len() >= open_len && trimmed.chars().all(|c| c == open_ch) {
                     in_code_block = None;
                     wrapped_lines.push(ratatui::text::Line::from(vec![
-                        ratatui::text::Span::styled(
-                            line.to_string(),
-                            Style::default()
-                                .fg(Color::DarkGray)
-                                .bg(styles.background)
-                                .add_modifier(Modifier::DIM),
-                        ),
+                        ratatui::text::Span::styled(line.to_string(), fence_style),
                     ]));
                     line_idx += 1;
                     continue;
@@ -198,13 +197,7 @@ impl HelpModal {
                 let fence_len = trimmed.chars().take_while(|&c| c == fence_ch).count();
                 in_code_block = Some((fence_ch, fence_len));
                 wrapped_lines.push(ratatui::text::Line::from(vec![
-                    ratatui::text::Span::styled(
-                        line.to_string(),
-                        Style::default()
-                            .fg(Color::DarkGray)
-                            .bg(styles.background)
-                            .add_modifier(Modifier::DIM),
-                    ),
+                    ratatui::text::Span::styled(line.to_string(), fence_style),
                 ]));
                 line_idx += 1;
                 continue;
@@ -212,13 +205,11 @@ impl HelpModal {
 
             // 2. Lines inside code block
             if in_code_block.is_some() {
+                let code_style = styles.syntax.code.bg(styles.background);
                 let wrapped = wrap_help_text(line, avail_w);
                 for wl in wrapped {
                     wrapped_lines.push(ratatui::text::Line::from(vec![
-                        ratatui::text::Span::styled(
-                            wl,
-                            Style::default().fg(Color::Yellow).bg(styles.background),
-                        ),
+                        ratatui::text::Span::styled(wl, code_style),
                     ]));
                 }
                 line_idx += 1;
@@ -251,39 +242,66 @@ impl HelpModal {
                 continue;
             }
 
-            // 4. Section Headings & List Items
+            // 4. Section Headings, Horizontal Rules, Blockquotes & Markdown Body Lines
             if trimmed.starts_with("# ") {
+                let heading_style = styles
+                    .syntax
+                    .heading
+                    .bg(styles.background)
+                    .add_modifier(Modifier::BOLD);
                 let wrapped = wrap_help_text(line, avail_w);
                 for wl in wrapped {
                     wrapped_lines.push(ratatui::text::Line::from(vec![
-                        ratatui::text::Span::styled(
-                            wl,
-                            Style::default()
-                                .fg(Color::Cyan)
-                                .bg(styles.background)
-                                .add_modifier(Modifier::BOLD),
-                        ),
+                        ratatui::text::Span::styled(wl, heading_style),
                     ]));
                 }
-            } else if trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+            } else if trimmed.starts_with("## ") {
+                let heading_style = styles
+                    .syntax
+                    .heading_2
+                    .bg(styles.background)
+                    .add_modifier(Modifier::BOLD);
                 let wrapped = wrap_help_text(line, avail_w);
                 for wl in wrapped {
                     wrapped_lines.push(ratatui::text::Line::from(vec![
-                        ratatui::text::Span::styled(
-                            wl,
-                            styles
-                                .accent
-                                .bg(styles.background)
-                                .add_modifier(Modifier::BOLD),
-                        ),
+                        ratatui::text::Span::styled(wl, heading_style),
+                    ]));
+                }
+            } else if trimmed.starts_with("### ") {
+                let heading_style = styles
+                    .syntax
+                    .heading_3
+                    .bg(styles.background)
+                    .add_modifier(Modifier::BOLD);
+                let wrapped = wrap_help_text(line, avail_w);
+                for wl in wrapped {
+                    wrapped_lines.push(ratatui::text::Line::from(vec![
+                        ratatui::text::Span::styled(wl, heading_style),
+                    ]));
+                }
+            } else if trimmed == "---" || trimmed == "***" {
+                let div_ch = styles.divider_char.as_str();
+                let rule = div_ch.repeat(avail_w.max(1));
+                wrapped_lines.push(ratatui::text::Line::from(vec![
+                    ratatui::text::Span::styled(rule, styles.divider.bg(styles.background)),
+                ]));
+            } else if let Some(quoted) = trimmed.strip_prefix("> ") {
+                let quote_style = styles
+                    .syntax
+                    .quote
+                    .bg(styles.background)
+                    .add_modifier(Modifier::ITALIC);
+                let wrapped = wrap_help_text(&format!("│ {}", quoted), avail_w);
+                for wl in wrapped {
+                    wrapped_lines.push(ratatui::text::Line::from(vec![
+                        ratatui::text::Span::styled(wl, quote_style),
                     ]));
                 }
             } else {
                 let wrapped = wrap_help_text(line, avail_w);
                 for wl in wrapped {
-                    wrapped_lines.push(ratatui::text::Line::from(vec![
-                        ratatui::text::Span::styled(wl, styles.text.bg(styles.background)),
-                    ]));
+                    let spans = parse_inline_markdown_spans(&wl, styles);
+                    wrapped_lines.push(ratatui::text::Line::from(spans));
                 }
             }
 
@@ -454,9 +472,9 @@ fn render_table(
 
     let use_last_col_marquee = marquee_last_col && cols >= 3;
 
-    let border_style = Style::default().fg(Color::DarkGray).bg(styles.background);
-    let header_style = Style::default()
-        .fg(Color::Cyan)
+    let border_style = Style::default().fg(styles.border).bg(styles.background);
+    let header_style = styles
+        .title
         .bg(styles.background)
         .add_modifier(Modifier::BOLD);
     let code_col_style = styles
@@ -550,8 +568,11 @@ fn render_table(
                 if bbcode_last_col && c == cols - 1 {
                     let cell_vis = crate::bbcode::visible_text_len(line_text);
                     let pad = col_widths[c].saturating_sub(cell_vis);
+                    let syntax_col = r.first().map(|s| s.as_str()).unwrap_or("");
                     row_spans.push(ratatui::text::Span::styled(" ", cell_style));
-                    row_spans.extend(crate::bbcode::parse_bbcode_spans(line_text, cell_style));
+                    row_spans.extend(render_themed_example_spans(
+                        line_text, syntax_col, styles, cell_style,
+                    ));
                     row_spans.push(ratatui::text::Span::styled(
                         format!("{} ", " ".repeat(pad)),
                         cell_style,
@@ -599,6 +620,167 @@ fn render_table(
     }
     bot_spans.push(ratatui::text::Span::styled("┘", border_style));
     wrapped_lines.push(ratatui::text::Line::from(bot_spans));
+}
+
+/// Renders a Markdown Reference `Rendered Example` cell using the active theme's
+/// syntax palette (falling back to BBCode spans for inline emphasis/formatting).
+fn render_themed_example_spans(
+    line_text: &str,
+    syntax_col: &str,
+    styles: &ResolvedThemeStyles,
+    base_style: Style,
+) -> Vec<ratatui::text::Span<'static>> {
+    let syntax_trim = syntax_col.trim();
+    let themed_override = if syntax_trim.starts_with("`# ") {
+        Some(
+            styles
+                .syntax
+                .heading
+                .bg(styles.background)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else if syntax_trim.starts_with("`## ") {
+        Some(
+            styles
+                .syntax
+                .heading_2
+                .bg(styles.background)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else if syntax_trim.starts_with("`### ") {
+        Some(
+            styles
+                .syntax
+                .heading_3
+                .bg(styles.background)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else if syntax_trim.contains("`code`") || syntax_trim.contains("```") {
+        Some(styles.syntax.code.bg(styles.background))
+    } else if syntax_trim.starts_with("`> ") {
+        Some(
+            styles
+                .syntax
+                .quote
+                .bg(styles.background)
+                .add_modifier(Modifier::ITALIC),
+        )
+    } else if syntax_trim.starts_with("`[") {
+        Some(
+            styles
+                .syntax
+                .link
+                .bg(styles.background)
+                .add_modifier(Modifier::UNDERLINED),
+        )
+    } else if syntax_trim.starts_with("`---`") {
+        Some(styles.divider.bg(styles.background))
+    } else {
+        None
+    };
+
+    if let Some(st) = themed_override {
+        let plain = crate::bbcode::strip_bbcode(line_text);
+        vec![ratatui::text::Span::styled(plain, st)]
+    } else {
+        crate::bbcode::parse_bbcode_spans(line_text, base_style)
+    }
+}
+
+/// Parses lightweight inline Markdown (`**bold**`, `*italic*`, `` `code` ``,
+/// `~~strike~~`) on body lines using the active theme's `styles`.
+fn parse_inline_markdown_spans(
+    text: &str,
+    styles: &ResolvedThemeStyles,
+) -> Vec<ratatui::text::Span<'static>> {
+    let base_style = styles.text.bg(styles.background);
+    let code_style = styles.syntax.code.bg(styles.background);
+    let bold_style = styles
+        .syntax
+        .emphasis
+        .bg(styles.background)
+        .add_modifier(Modifier::BOLD);
+    let italic_style = styles
+        .syntax
+        .emphasis
+        .bg(styles.background)
+        .add_modifier(Modifier::ITALIC);
+    let strike_style = base_style.add_modifier(Modifier::CROSSED_OUT);
+
+    let mut spans = Vec::new();
+    let mut rest = text;
+    let mut plain = String::new();
+
+    let flush_plain = |plain: &mut String, spans: &mut Vec<ratatui::text::Span<'static>>| {
+        if !plain.is_empty() {
+            spans.push(ratatui::text::Span::styled(
+                std::mem::take(plain),
+                base_style,
+            ));
+        }
+    };
+
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('`') {
+            if let Some(end) = after.find('`') {
+                if end > 0 {
+                    flush_plain(&mut plain, &mut spans);
+                    spans.push(ratatui::text::Span::styled(
+                        after[..end].to_string(),
+                        code_style,
+                    ));
+                    rest = &after[end + 1..];
+                    continue;
+                }
+            }
+        } else if let Some(after) = rest.strip_prefix("**") {
+            if let Some(end) = after.find("**") {
+                if end > 0 {
+                    flush_plain(&mut plain, &mut spans);
+                    spans.push(ratatui::text::Span::styled(
+                        after[..end].to_string(),
+                        bold_style,
+                    ));
+                    rest = &after[end + 2..];
+                    continue;
+                }
+            }
+        } else if let Some(after) = rest.strip_prefix("~~") {
+            if let Some(end) = after.find("~~") {
+                if end > 0 {
+                    flush_plain(&mut plain, &mut spans);
+                    spans.push(ratatui::text::Span::styled(
+                        after[..end].to_string(),
+                        strike_style,
+                    ));
+                    rest = &after[end + 2..];
+                    continue;
+                }
+            }
+        } else if let Some(after) = rest.strip_prefix('*') {
+            if !after.starts_with('*') && !after.starts_with(' ') {
+                if let Some(end) = after.find('*') {
+                    if end > 0 {
+                        flush_plain(&mut plain, &mut spans);
+                        spans.push(ratatui::text::Span::styled(
+                            after[..end].to_string(),
+                            italic_style,
+                        ));
+                        rest = &after[end + 1..];
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = rest.chars().next().unwrap_or(' ');
+        plain.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    flush_plain(&mut plain, &mut spans);
+    if spans.is_empty() {
+        spans.push(ratatui::text::Span::styled(String::new(), base_style));
+    }
+    spans
 }
 
 #[cfg(test)]
@@ -670,7 +852,8 @@ Outside text
         let mut buf = Buffer::empty(area);
         let inner = modal.render(area, &styles, &mut buf);
 
-        // Find the row containing "After inner fence" — it must still be Yellow (inside outer ~~~)
+        // Find the row containing "After inner fence" — it must still use syntax.code (inside outer ~~~)
+        let code_fg = styles.syntax.code.fg.unwrap_or(Color::Green);
         let mut found_after = false;
         let mut found_outside = false;
         for y in inner.y..inner.y + inner.height {
@@ -681,7 +864,7 @@ Outside text
                 found_after = true;
                 assert_eq!(
                     buf[(inner.x + col as u16, y)].fg,
-                    Color::Yellow,
+                    code_fg,
                     "Line after inner backtick fence must remain inside outer tilde code block"
                 );
             }
@@ -689,7 +872,7 @@ Outside text
                 found_outside = true;
                 assert_ne!(
                     buf[(inner.x + col as u16, y)].fg,
-                    Color::Yellow,
+                    code_fg,
                     "Line after closing tilde fence must be normal text"
                 );
             }
@@ -805,6 +988,97 @@ Outside text
                 && !all_text.contains("[/b]")
                 && !all_text.contains("[color="),
             "Raw BBCode tags must not leak into the rendered table"
+        );
+    }
+
+    #[test]
+    fn test_help_modal_follows_theme_for_tables_headings_code_and_md_ref() {
+        let mut styles = ResolvedThemeStyles {
+            background: Color::Indexed(234),
+            border: Color::Indexed(208),
+            title: Style::default().fg(Color::Indexed(214)),
+            text: Style::default().fg(Color::Indexed(250)),
+            accent: Style::default().fg(Color::Indexed(45)),
+            ..Default::default()
+        };
+        styles.syntax.heading = Style::default().fg(Color::Indexed(51));
+        styles.syntax.heading_2 = Style::default().fg(Color::Indexed(118));
+        styles.syntax.code = Style::default().fg(Color::Indexed(226));
+
+        let md = "\
+# Top Heading
+## Sub Heading
+```sh
+echo hi
+```
+| Macro | Description |
+| :--- | :--- |
+| {user} | Username |
+";
+        let modal = HelpModal::new("Theme Test", md);
+        let area = Rect::new(0, 0, 90, 30);
+        let mut buf = Buffer::empty(area);
+        let inner = modal.render(area, &styles, &mut buf);
+
+        let mut checked_h1 = false;
+        let mut checked_h2 = false;
+        let mut checked_code = false;
+        let mut checked_table_border = false;
+        let mut checked_table_hdr = false;
+
+        for y in (inner.y + 1)..inner.y + inner.height.saturating_sub(2) {
+            let row: String = (inner.x + 2..inner.x + inner.width.saturating_sub(2))
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            if let Some(pos) = row.find("Top Heading") {
+                assert_eq!(buf[(inner.x + 2 + pos as u16, y)].fg, Color::Indexed(51));
+                checked_h1 = true;
+            }
+            if let Some(pos) = row.find("Sub Heading") {
+                assert_eq!(buf[(inner.x + 2 + pos as u16, y)].fg, Color::Indexed(118));
+                checked_h2 = true;
+            }
+            if let Some(pos) = row.find("echo hi") {
+                assert_eq!(buf[(inner.x + 2 + pos as u16, y)].fg, Color::Indexed(226));
+                checked_code = true;
+            }
+            if let Some(pos) = row.find('┌') {
+                let col = row[..pos].chars().count() as u16;
+                assert_eq!(buf[(inner.x + 2 + col, y)].fg, Color::Indexed(208));
+                checked_table_border = true;
+            }
+            if let Some(pos) = row.find("Description") {
+                let col = row[..pos].chars().count() as u16;
+                assert_eq!(buf[(inner.x + 2 + col, y)].fg, Color::Indexed(214));
+                checked_table_hdr = true;
+            }
+        }
+        assert!(
+            checked_h1 && checked_h2 && checked_code && checked_table_border && checked_table_hdr
+        );
+
+        // Markdown Reference Rendered Example column follows theme syntax colors
+        let md_ref = bashmenu_core::markdown_reference_text();
+        let ref_modal = HelpModal::new("Markdown Reference", &md_ref).with_last_col_bbcode(true);
+        let ref_area = Rect::new(0, 0, 100, 80);
+        let mut ref_buf = Buffer::empty(ref_area);
+        let ref_inner = ref_modal.render(ref_area, &styles, &mut ref_buf);
+        let mut checked_ref_h1 = false;
+        for y in ref_inner.y..ref_inner.y + ref_inner.height {
+            let row: String = (ref_inner.x..ref_inner.x + ref_inner.width)
+                .map(|x| ref_buf[(x, y)].symbol())
+                .collect();
+            if row.contains("# Heading 1") {
+                if let Some(byte_idx) = row.rfind("Heading 1") {
+                    let col = row[..byte_idx].chars().count() as u16;
+                    assert_eq!(ref_buf[(ref_inner.x + col, y)].fg, Color::Indexed(51));
+                    checked_ref_h1 = true;
+                }
+            }
+        }
+        assert!(
+            checked_ref_h1,
+            "Markdown Reference Heading 1 must use theme syntax.heading"
         );
     }
 }

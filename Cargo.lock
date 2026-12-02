@@ -198,6 +198,7 @@ dependencies = [
  "crossterm",
  "image",
  "libc",
+ "pulldown-cmark",
  "ratatui",
  "serde-saphyr",
  "serde_json",

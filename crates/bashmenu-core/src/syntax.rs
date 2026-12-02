@@ -203,17 +203,21 @@ pub fn detect_syntax(
 }
 
 fn find_by_token_or_alias<'a>(ss: &'a SyntaxSet, lower: &str) -> Option<&'a SyntaxReference> {
+    let lower = lower.strip_prefix("bashmenu-").unwrap_or(lower);
     let ext = match lower {
         "md" | "markdown" | "imarkdown" => "md",
         "rs" | "rust" => "rs",
-        "js" | "javascript" | "mjs" | "cjs" => "js",
+        "js" | "javascript" | "node" | "mjs" | "cjs" => "js",
         "ts" | "typescript" | "tsx" => "js",
-        "sh" | "bash" | "zsh" | "shell" | "bashmenu-bash" => "sh",
+        "sh" | "bash" | "zsh" | "fish" | "shell" => "sh",
         "yml" | "yaml" | "mnu" | "themes" => "yml",
         "json" | "jsonc" => "json",
         "toml" => "toml",
         "py" | "python" | "python3" => "py",
+        "pl" | "perl" => "pl",
+        "php" => "php",
         "rb" | "ruby" => "rb",
+        "lua" => "lua",
         "go" | "golang" => "go",
         "c" | "h" => "c",
         "cpp" | "cc" | "cxx" | "hpp" | "c++" => "cpp",
