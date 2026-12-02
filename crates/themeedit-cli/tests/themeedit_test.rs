@@ -1815,10 +1815,10 @@ fn test_themeedit_title_window_close_button_footer_tokens() {
 
     assert_eq!(
         state.get_color_token_color("window_close_button"),
-        Color::Indexed(203)
+        Color::Indexed(5)
     );
-    assert_eq!(state.get_color_token_u8("window_close_button"), 203);
-    assert_eq!(state.get_token_value_display(&close_tok), "Color 203");
+    assert_eq!(state.get_color_token_u8("window_close_button"), 5);
+    assert_eq!(state.get_token_value_display(&close_tok), "Color 5");
 
     assert_eq!(state.get_color_token_color("footer"), Color::Indexed(61));
     assert_eq!(state.get_color_token_u8("footer"), 61);
