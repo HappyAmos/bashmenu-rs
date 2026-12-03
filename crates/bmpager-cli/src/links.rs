@@ -98,6 +98,27 @@ pub fn normalize_for_anchor(s: &str) -> String {
     result.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Resolves an internal anchor link `#target` using an exact anchor map first
+/// (`<a id="...">`, `<a name="...">`, `{#short-id}`, and heading slugs),
+/// falling back to fuzzy heading-text matching via [`resolve_anchor`].
+pub fn resolve_anchor_with_map(
+    lines: &[String],
+    anchors: &std::collections::HashMap<String, usize>,
+    anchor: &str,
+    chosen_text: &str,
+    source_line: usize,
+) -> Option<usize> {
+    let key = anchor.trim().trim_start_matches('#').to_ascii_lowercase();
+    if !key.is_empty() {
+        if let Some(&line_no) = anchors.get(&key) {
+            if line_no >= 1 && line_no <= lines.len() {
+                return Some(line_no);
+            }
+        }
+    }
+    resolve_anchor(lines, anchor, chosen_text, source_line)
+}
+
 /// Resolves an internal anchor link `#target` or label `chosen_text` to a 1-indexed line number in the document.
 pub fn resolve_anchor(
     lines: &[String],

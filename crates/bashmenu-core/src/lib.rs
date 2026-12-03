@@ -4,6 +4,7 @@ pub mod config;
 pub mod constants;
 pub mod error;
 pub mod glyph;
+pub mod html;
 pub mod i18n;
 pub mod interactive_md;
 pub mod macro_engine;
@@ -25,6 +26,11 @@ pub use error::{BashMenuError, Result};
 pub use glyph::{
     cp437_to_char, format_icon_slot, normalize_variation_selectors, parse_ascii_val, resolve_glyph,
     resolve_script_path, run_glyphs_search, CP437_TABLE,
+};
+pub use html::{
+    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id, html_attr,
+    is_void_html_tag, parse_align_value, resolve_align, slugify_heading, tokenize_html, Align,
+    HtmlToken, ResolvedAlign, TextDir,
 };
 pub use i18n::{
     current_locale, discover_locales, extract_locale_from_args, init_locale_from_env,
