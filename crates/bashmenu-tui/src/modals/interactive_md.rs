@@ -730,6 +730,37 @@ impl InteractiveMarkdownModal {
         }
     }
 
+    /// Navigates to the page matching `target` by `PageMeta.id` (case-insensitive)
+    /// or 1-based page number, returning `true` if a matching page was found.
+    pub fn goto_page_by_id(&mut self, target: &str) -> bool {
+        let trimmed = target.trim().trim_start_matches('#');
+        if trimmed.is_empty() {
+            return false;
+        }
+        let target_idx = self
+            .page_meta
+            .iter()
+            .position(|m| {
+                m.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(trimmed))
+            })
+            .or_else(|| {
+                trimmed
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .filter(|&idx| idx < self.pages.len())
+            });
+        if let Some(idx) = target_idx {
+            self.soft_refresh();
+            self.current_page = idx;
+            self.load_current_page();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Returns the display label for a [`ButtonSpec`].
     fn button_label(spec: &ButtonSpec) -> String {
         if let Some(ref lbl) = spec.label {
@@ -2769,5 +2800,18 @@ OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
             opt_row > db_row,
             "Narrow terminal must stack Options below Database (db={db_row}, opt={opt_row})"
         );
+
+        // Verify goto_page_by_id navigates across <section> pages
+        let multi = bashmenu_core::parse_interactive_markdown_doc(
+            "<section id=\"p1\" title=\"P1\">\nHello\n</section>\n<section id=\"p2\" title=\"P2\">\nWorld\n</section>\n",
+        );
+        let mut m2 =
+            InteractiveMarkdownModal::from_pages("P1", multi.pages).with_page_meta(multi.page_meta);
+        assert_eq!(m2.current_page, 0);
+        assert!(m2.goto_page_by_id("p2"));
+        assert_eq!(m2.current_page, 1);
+        assert!(m2.goto_page_by_id("#p1"));
+        assert_eq!(m2.current_page, 0);
+        assert!(!m2.goto_page_by_id("nonexistent"));
     }
 }

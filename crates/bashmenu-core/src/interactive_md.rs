@@ -335,6 +335,23 @@ pub enum UiRpcRequest {
         #[serde(default)]
         text: String,
     },
+    /// Navigates the active `[IMH]` modal to a named `<section id="...">` /
+    /// `{page: id="..."}` page (`--ui-rpc-goto <page_id>`).
+    GotoPage {
+        /// Target page identifier (or 1-based page index).
+        #[serde(default)]
+        page: String,
+    },
+    /// Updates a named dynamic output region (`{id:<target>}`) with new
+    /// Markdown/HTML content live in the TUI (`--ui-rpc-set-content <id> <content>`).
+    SetContent {
+        /// Target region identifier (`^[a-zA-Z_][a-zA-Z0-9_]*$`).
+        #[serde(default)]
+        id: String,
+        /// Replacement Markdown/text content rendered in place of `{id:<id>}`.
+        #[serde(default)]
+        content: String,
+    },
 }
 
 /// Response returned from the BashMenu TUI back to the blocked script.

@@ -1,0 +1,68 @@
+#!/usr/bin/env -S bashmenu --imh
+---
+title: "IMH Interactive Markdown/HTML Demo"
+interactive: true
+width: 85%
+height: 80%
+---
+<section id="setup" title="Server Setup [IMH Demo]">
+<center>Interactive Markdown/HTML (IMH) Demo</center>
+
+Blend **Markdown**, **HTML `<form>` controls**, **responsive `<row>`/`<col>` grids**, **`<fieldset>` boxes**, and **polyglot `<script>` blocks** in a single file.
+
+<row gap="2" stack-below="65">
+<col width="50%">
+<fieldset>
+<legend>Connection</legend>
+<form action="#save_python">
+<label>Host:</label> <input type="text" name="host" value="127.0.0.1" width="20" />
+<label>Token:</label> <input type="password" name="token" width="20" />
+</fieldset>
+</col>
+<col width="50%">
+<fieldset>
+<legend>Options</legend>
+<input type="checkbox" name="use_tls" checked /> Enable TLS
+<input type="radio" name="env" value="dev" checked /> Dev
+<input type="radio" name="env" value="prod" /> Prod
+</fieldset>
+</col>
+</row>
+
+**Live Output:** {id:status_output}
+
+<button type="submit">Save (Python)</button> <button type="button" action="#check_bash">Ping (Bash)</button> <a href="#summary">Summary →</a>
+</form>
+</section>
+
+<section id="summary" title="Configuration Summary">
+# Summary
+
+- **Host:** `{id:host}`
+- **Environment:** `{id:env}`
+- **TLS Enabled:** `{id:use_tls}`
+- **Last Result:** {id:status_output}
+
+<a href="#setup">← Back to Setup</a> <button type="cancel">Close</button>
+</section>
+
+<script id="save_python" lang="python3">
+import json, os, subprocess
+
+form = json.loads(os.environ.get("BASHMENU_FORM_JSON", "{}"))
+host = form.get("host", "127.0.0.1")
+env = form.get("env", "dev")
+tls = form.get("use_tls", "false")
+msg = f"Saved {host} ({env}, tls={tls}) via Python!"
+
+bm = os.environ["BASHMENU_BIN"]
+subprocess.run([bm, "--ui-rpc-set-content", "status_output", msg], check=False)
+subprocess.run([bm, "--ui-rpc-toast", "2.5", msg], check=False)
+subprocess.run([bm, "--ui-rpc-goto", "summary"], check=False)
+</script>
+
+<script id="check_bash" lang="bash">
+msg="Bash checked host=${host:-127.0.0.1} env=${env:-dev} at $(date +%H:%M:%S)"
+"$BASHMENU_BIN" --ui-rpc-set-content status_output "$msg"
+"$BASHMENU_BIN" --ui-rpc-toast 2 "$msg"
+</script>

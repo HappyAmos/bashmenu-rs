@@ -74,6 +74,13 @@ pub fn maybe_run_ui_rpc_client(args: &[String]) -> Option<i32> {
         "--ui-rpc-clipboard-copy" => UiRpcRequest::ClipboardCopy {
             text: args.get(2).cloned().unwrap_or_default(),
         },
+        "--ui-rpc-goto" => UiRpcRequest::GotoPage {
+            page: args.get(2).cloned().unwrap_or_default(),
+        },
+        "--ui-rpc-set-content" => UiRpcRequest::SetContent {
+            id: args.get(2).cloned().unwrap_or_default(),
+            content: args.get(3).cloned().unwrap_or_default(),
+        },
         _ => return None,
     };
 
