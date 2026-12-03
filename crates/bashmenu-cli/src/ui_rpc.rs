@@ -440,6 +440,9 @@ pub fn spawn_interactive_markdown_with_args(
                                     cmd.args(&script_args)
                                         .env(UI_RPC_SOCKET_ENV, &sock_path)
                                         .env(UI_RPC_BIN_ENV, &self_bin);
+                                    if let Ok(form_json) = serde_json::to_string(&initial_vars) {
+                                        cmd.env(bashmenu_core::UI_RPC_FORM_JSON_ENV, form_json);
+                                    }
                                     for (k, v) in &initial_vars {
                                         if is_valid_bash_identifier(k) {
                                             cmd.env(k, v);

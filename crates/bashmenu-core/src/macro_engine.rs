@@ -649,7 +649,7 @@ pub fn parse_markdown_frontmatter(raw: &str) -> (Option<String>, &str) {
 /// placeholders inside `<path>` and skipping double-brace escapes.
 pub fn find_info_macro_span(text: &str) -> Option<(usize, usize, String)> {
     let mut best: Option<(usize, usize)> = None;
-    for prefix in ["{info:", "{imarkdown:"] {
+    for prefix in ["{info:", "{imarkdown:", "{imh:", "{ihtml:"] {
         let mut search = 0usize;
         while let Some(rel) = text[search..].find(prefix) {
             let start = search + rel;
