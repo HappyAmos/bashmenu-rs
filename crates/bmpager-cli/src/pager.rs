@@ -4,7 +4,7 @@ use crate::ansi::clip_ansi_line;
 use crate::args::PagerArgs;
 use crate::editor::open_editor;
 use crate::help::show_help_modal;
-use crate::links::{extract_links, open_external_url, resolve_anchor};
+use crate::links::{extract_links, open_external_url, resolve_anchor_with_map};
 use bashmenu_core::t;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
@@ -204,6 +204,8 @@ pub struct Pager {
     pub raw_content: String,
     /// Multi-frame animated GIFs anchored to line offsets in `lines`
     pub animations: Vec<crate::markdown::AnimatedImage>,
+    /// Exact anchor map (lowercased anchor ID -> 1-indexed rendered line)
+    pub anchors: std::collections::HashMap<String, usize>,
     /// Active theme syntax palette used when rendering syntax-highlighted lines or Markdown
     pub syntax_palette: bashmenu_tui::ResolvedSyntaxPalette,
     /// Optional viewport-lazy syntax highlighter for non-Markdown / raw-mode documents
@@ -286,6 +288,7 @@ impl Pager {
             lines,
             raw_content,
             animations: Vec::new(),
+            anchors: std::collections::HashMap::new(),
             syntax_palette: bashmenu_tui::ResolvedSyntaxPalette::default(),
             lazy_syntax: None,
             raw_mode: false,
@@ -340,6 +343,12 @@ impl Pager {
     /// Attaches decoded animated GIF metadata for viewport-aware playback.
     pub fn with_animations(mut self, animations: Vec<crate::markdown::AnimatedImage>) -> Self {
         self.animations = animations;
+        self
+    }
+
+    /// Attaches exact rendered anchor targets (`<a id>`, `{#short-id}`, slugs).
+    pub fn with_anchors(mut self, anchors: std::collections::HashMap<String, usize>) -> Self {
+        self.anchors = anchors;
         self
     }
 
@@ -440,6 +449,7 @@ impl Pager {
                 crate::markdown::GifDecodeMode::BackgroundStream,
             );
             self.animations = rendered.animations;
+            self.anchors = rendered.anchors;
             let mut rebuilt: Vec<String> = rendered.text.lines().map(|s| s.to_string()).collect();
             if rebuilt.len() > self.args.max_lines {
                 rebuilt.truncate(self.args.max_lines);
@@ -447,6 +457,7 @@ impl Pager {
             self.lines = rebuilt;
         } else {
             self.animations.clear();
+            self.anchors.clear();
             let can_highlight = !self.args.no_syntax
                 && !self.args.strip_colors
                 && (self.args.syntax.is_some() || !self.raw_content.contains('\x1b'));
@@ -1403,6 +1414,7 @@ impl Pager {
             anim.cancel_pending();
         }
         self.animations.clear();
+        self.anchors.clear();
         self.lazy_syntax = None;
         self.lines.clear();
         self.lines.shrink_to_fit();
@@ -1506,7 +1518,9 @@ impl Pager {
     /// Jumps to an internal `#anchor` heading in the current document, pushing
     /// the prior `top_line` onto the navigation history stack.
     pub fn follow_anchor(&mut self, anchor: &str, label: &str, source_line: usize) -> bool {
-        if let Some(target_line) = resolve_anchor(&self.lines, anchor, label, source_line) {
+        if let Some(target_line) =
+            resolve_anchor_with_map(&self.lines, &self.anchors, anchor, label, source_line)
+        {
             if target_line != self.top_line {
                 self.push_history(HistoryEntry::Anchor {
                     top_line: self.top_line,
@@ -1577,7 +1591,9 @@ impl Pager {
         self.rebuild_lines();
 
         if let Some(frag) = anchor {
-            if let Some(target_line) = resolve_anchor(&self.lines, frag, anchor_label, 0) {
+            if let Some(target_line) =
+                resolve_anchor_with_map(&self.lines, &self.anchors, frag, anchor_label, 0)
+            {
                 self.top_line = target_line;
                 self.clamp_top();
             }
@@ -2192,5 +2208,50 @@ mod tests {
         // Actual column-width change triggers rebuild_lines
         assert!(pager.handle_resize_to(60, 30));
         assert_eq!(pager.cols, 60);
+    }
+
+    #[test]
+    fn test_pager_exact_anchor_and_cross_file_short_id_jump() {
+        let dir =
+            std::env::temp_dir().join(format!("bmpager_exact_anchors_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let target_md = dir.join("setup.md");
+        let mut content = String::from("# Setup\n\n");
+        for i in 1..=25 {
+            content.push_str(&format!("Filler line {i}.\n\n"));
+        }
+        content.push_str("<a id=\"custom-target\"></a>\nReached custom target!\n\n");
+        content.push_str("## Deep Section Title {#short-id}\n\nDetails here.\n");
+        std::fs::write(&target_md, &content).unwrap();
+
+        let args = PagerArgs {
+            markdown: true,
+            ..PagerArgs::default()
+        };
+        let mut pager = Pager::new_with_raw(vec!["# Home".to_string()], "# Home".to_string(), args);
+        pager.cols = 80;
+        pager.rows = 12;
+        pager.page_rows = 11;
+
+        assert!(pager.open_local_file(target_md, Some("#short-id"), "Text For Link"));
+        let expected_short = *pager.anchors.get("short-id").expect("short-id anchor");
+        assert!(
+            pager.top_line == expected_short
+                || pager.top_line == pager.total.saturating_sub(pager.page_rows) + 1,
+            "expected jump to short-id line {}, got top_line={}",
+            expected_short,
+            pager.top_line
+        );
+
+        assert!(pager.follow_anchor("#custom-target", "Jump", 1));
+        let expected_custom = *pager
+            .anchors
+            .get("custom-target")
+            .expect("custom-target anchor");
+        assert_eq!(pager.top_line, expected_custom);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

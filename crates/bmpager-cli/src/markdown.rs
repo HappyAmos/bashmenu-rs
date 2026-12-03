@@ -117,13 +117,16 @@ impl AnimatedImage {
     }
 }
 
-/// Rendered Markdown output paired with any embedded animated GIFs.
+/// Rendered Markdown output paired with any embedded animated GIFs and
+/// exact anchor targets (`<a id="...">`, `{#short-id}`, heading slugs).
 #[derive(Debug, Clone)]
 pub struct RenderedMarkdown {
     /// Full ANSI-formatted Markdown document (with frame 0 embedded for GIFs).
     pub text: String,
     /// Multi-frame animated GIFs present in the document.
     pub animations: Vec<AnimatedImage>,
+    /// Exact anchor ID (lowercased, without leading `#`) → 1-indexed rendered line.
+    pub anchors: HashMap<String, usize>,
 }
 
 /// Render Markdown string into terminal ANSI text wrapped to `terminal_width`.
@@ -283,8 +286,12 @@ struct MarkdownRenderer {
     current_line_vis: usize,
     /// Active heading level being processed
     heading_level: Option<HeadingLevel>,
+    /// Optional explicit heading ID from `{#short-id}` or `<h2 id="...">`
+    heading_id: Option<String>,
     /// Accumulated heading text
     heading_text: String,
+    /// Exact anchor map: lowercased anchor ID -> 1-indexed rendered line number
+    anchors: HashMap<String, usize>,
     /// Whether parser is currently inside a fenced code block
     in_code_block: bool,
     /// Accumulated code block text
@@ -338,8 +345,20 @@ struct MarkdownRenderer {
     bold: bool,
     /// Italic text modifier state
     italic: bool,
+    /// Underline text modifier state (e.g. `<u>`)
+    underline: bool,
     /// Strikethrough text modifier state
     strikethrough: bool,
+    /// Inline HTML `<code>` / `<kbd>` state
+    in_html_code: bool,
+    /// Whether parser is currently inside an HTML `<pre>` block
+    in_html_pre: bool,
+    /// Accumulated HTML `<pre>` block text
+    html_pre_text: String,
+    /// Active HTML horizontal alignment stack
+    align_stack: Vec<bashmenu_core::Align>,
+    /// Active HTML reading direction stack (`ltr` / `rtl`)
+    dir_stack: Vec<bashmenu_core::TextDir>,
     /// Blockquote nesting depth (`0` = outside blockquote)
     blockquote_depth: usize,
 }
@@ -370,7 +389,9 @@ impl MarkdownRenderer {
             current_line: String::new(),
             current_line_vis: 0,
             heading_level: None,
+            heading_id: None,
             heading_text: String::new(),
+            anchors: HashMap::new(),
             in_code_block: false,
             code_block_text: String::new(),
             code_block_lang: None,
@@ -397,9 +418,44 @@ impl MarkdownRenderer {
             current_cell: String::new(),
             bold: false,
             italic: false,
+            underline: false,
             strikethrough: false,
+            in_html_code: false,
+            in_html_pre: false,
+            html_pre_text: String::new(),
+            align_stack: Vec::new(),
+            dir_stack: Vec::new(),
             blockquote_depth: 0,
         }
+    }
+
+    /// Returns the 1-indexed line number where the next emitted output line will land.
+    fn current_output_line_no(&self) -> usize {
+        self.output.bytes().filter(|&b| b == b'\n').count() + 1
+    }
+
+    /// Records an exact anchor identifier (first occurrence wins).
+    fn record_anchor(&mut self, raw_id: &str) {
+        let norm = raw_id.trim().trim_start_matches('#').to_ascii_lowercase();
+        if !norm.is_empty() {
+            let line_no = self.current_output_line_no();
+            self.anchors.entry(norm).or_insert(line_no);
+        }
+    }
+
+    /// Returns the active resolved physical alignment from the HTML align/dir stacks.
+    fn active_resolved_align(&self) -> bashmenu_core::ResolvedAlign {
+        let align = self
+            .align_stack
+            .last()
+            .copied()
+            .unwrap_or(bashmenu_core::Align::Start);
+        let dir = self
+            .dir_stack
+            .last()
+            .copied()
+            .unwrap_or(bashmenu_core::TextDir::Ltr);
+        bashmenu_core::resolve_align(align, dir)
     }
 
     /// Flushes any accumulated 3-row Option B SVG badges horizontally side-by-side,
@@ -450,6 +506,20 @@ impl MarkdownRenderer {
     fn flush_line(&mut self) {
         if !self.current_line.is_empty() {
             self.flush_badges();
+            let pad_left = match self.active_resolved_align() {
+                bashmenu_core::ResolvedAlign::Left => 0,
+                bashmenu_core::ResolvedAlign::Center => {
+                    self.width.saturating_sub(self.current_line_vis) / 2
+                }
+                bashmenu_core::ResolvedAlign::Right => {
+                    self.width.saturating_sub(self.current_line_vis)
+                }
+            };
+            if pad_left > 0 {
+                for _ in 0..pad_left {
+                    self.output.push(' ');
+                }
+            }
             self.output.push_str(&self.current_line);
             self.output.push('\n');
             self.current_line.clear();
@@ -545,9 +615,10 @@ impl MarkdownRenderer {
     fn run<'a>(&mut self, parser: impl Iterator<Item = Event<'a>>) {
         for event in parser {
             match event {
-                Event::Start(Tag::Heading { level, .. }) => {
+                Event::Start(Tag::Heading { level, id, .. }) => {
                     self.ensure_blank_line();
                     self.heading_level = Some(level);
+                    self.heading_id = id.map(|s| s.to_string());
                     self.heading_text.clear();
                 }
                 Event::End(TagEnd::Heading(_)) => {
@@ -733,6 +804,19 @@ impl MarkdownRenderer {
                             formatted.push_str("\x1b[0m");
                         }
                         self.current_cell.push_str(&formatted);
+                    } else if self.in_html_code {
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let styled = format!("{code_esc}`{trimmed}`\x1b[0m");
+                            self.emit_word(&styled);
+                        }
                     } else {
                         self.handle_styled_text(&text);
                     }
@@ -803,45 +887,269 @@ impl MarkdownRenderer {
         }
     }
 
-    /// Handles raw inline/block HTML gracefully in terminal output:
-    /// converts `<br>` tags to line breaks, ignores HTML comments, and strips
-    /// markup tags while preserving any visible inner text.
+    /// Handles raw inline/block HTML using `bashmenu_core::tokenize_html`:
+    /// records anchor IDs (`id="..."`, `name="..."`), converts semantic tags
+    /// (`<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<kbd>`, `<br>`, `<hr>`, `<p>`,
+    /// `<div>`, `<center>`, `<h1>`..`<h6>`, `<ul>`/`<ol>`/`<li>`, `<table>`,
+    /// `<a href>`, `<img src>`, `<blockquote>`, `<pre>`, `<details>`/`<summary>`)
+    /// into terminal ANSI output, and ignores HTML comments.
     fn handle_html(&mut self, html: &str) {
-        let trimmed = html.trim();
-        if trimmed.is_empty() || (trimmed.starts_with("<!--") && trimmed.ends_with("-->")) {
-            return;
-        }
-        let lower = trimmed.to_ascii_lowercase();
-        if lower == "<br>" || lower == "<br/>" || lower == "<br />" {
-            if self.in_table {
-                self.current_cell.push(' ');
-            } else if self.heading_level.is_some() {
-                self.heading_text.push(' ');
-            } else {
-                self.flush_line();
-            }
-            return;
-        }
-        // Strip `<...>` tags; if plain text remains (e.g. `<summary>Details</summary>`),
-        // emit it so block HTML content is not silently lost.
-        let mut stripped = String::with_capacity(trimmed.len());
-        let mut in_tag = false;
-        for ch in trimmed.chars() {
-            match ch {
-                '<' => in_tag = true,
-                '>' => in_tag = false,
-                _ if !in_tag => stripped.push(ch),
-                _ => {}
-            }
-        }
-        let clean = stripped.trim();
-        if !clean.is_empty() {
-            if self.in_table {
-                self.current_cell.push_str(clean);
-            } else if self.heading_level.is_some() {
-                self.heading_text.push_str(clean);
-            } else {
-                self.handle_styled_text(clean);
+        use bashmenu_core::{
+            extract_html_align, extract_html_dir, extract_html_id, html_attr, tokenize_html, Align,
+            HtmlToken,
+        };
+
+        for token in tokenize_html(html) {
+            match token {
+                HtmlToken::Comment(_) => {}
+                HtmlToken::Text(text) => {
+                    if self.in_html_pre {
+                        self.html_pre_text.push_str(&text);
+                    } else if self.in_table {
+                        self.current_cell.push_str(&text);
+                    } else if self.heading_level.is_some() {
+                        self.heading_text.push_str(&text);
+                    } else if self.in_html_code {
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let styled = format!("{code_esc}`{trimmed}`\x1b[0m");
+                            self.emit_word(&styled);
+                        }
+                    } else {
+                        self.handle_styled_text(&text);
+                    }
+                }
+                HtmlToken::StartTag {
+                    name,
+                    attrs,
+                    self_closing,
+                } => {
+                    if let Some(id) = extract_html_id(&attrs) {
+                        self.record_anchor(id);
+                    }
+                    match name.as_str() {
+                        "br" => {
+                            if self.in_table {
+                                self.current_cell.push(' ');
+                            } else if self.heading_level.is_some() {
+                                self.heading_text.push(' ');
+                            } else {
+                                self.flush_line();
+                            }
+                        }
+                        "hr" => {
+                            self.ensure_blank_line();
+                            let rule_color = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Punctuation,
+                                false,
+                                false,
+                                false,
+                                true,
+                            );
+                            let rule = "─".repeat(self.width);
+                            self.output
+                                .push_str(&format!("{rule_color}{rule}\x1b[0m\n"));
+                        }
+                        "b" | "strong" => self.bold = true,
+                        "i" | "em" => self.italic = true,
+                        "u" => self.underline = true,
+                        "s" | "del" | "strike" => self.strikethrough = true,
+                        "code" | "kbd" => {
+                            if !self_closing {
+                                self.in_html_code = true;
+                            }
+                        }
+                        "a" => {
+                            if let Some(href) = html_attr(&attrs, "href") {
+                                if !self_closing {
+                                    self.link_url = Some(href.to_string());
+                                }
+                            }
+                        }
+                        "img" => {
+                            if let Some(src) = html_attr(&attrs, "src") {
+                                let alt = html_attr(&attrs, "alt").unwrap_or("");
+                                self.emit_image(src, alt);
+                            }
+                        }
+                        "p" | "div" | "section" => {
+                            if self.list_stack.is_empty() || !self.pending_list_marker {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            if let Some(a) = extract_html_align(&attrs) {
+                                self.align_stack.push(a);
+                            }
+                            if let Some(d) = extract_html_dir(&attrs) {
+                                self.dir_stack.push(d);
+                            }
+                        }
+                        "center" => {
+                            self.ensure_blank_line();
+                            self.align_stack.push(Align::Center);
+                        }
+                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                            self.ensure_blank_line();
+                            self.heading_level = Some(match name.as_str() {
+                                "h1" => HeadingLevel::H1,
+                                "h2" => HeadingLevel::H2,
+                                "h3" => HeadingLevel::H3,
+                                "h4" => HeadingLevel::H4,
+                                "h5" => HeadingLevel::H5,
+                                _ => HeadingLevel::H6,
+                            });
+                            self.heading_id = extract_html_id(&attrs).map(ToOwned::to_owned);
+                            self.heading_text.clear();
+                        }
+                        "blockquote" => {
+                            if self.blockquote_depth == 0 {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            self.blockquote_depth += 1;
+                        }
+                        "pre" => {
+                            self.ensure_blank_line();
+                            self.in_html_pre = true;
+                            self.html_pre_text.clear();
+                        }
+                        "ul" => {
+                            if self.list_stack.is_empty() {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            self.list_stack.push(ListState::Unordered);
+                        }
+                        "ol" => {
+                            if self.list_stack.is_empty() {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            let start = html_attr(&attrs, "start")
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(1);
+                            self.list_stack.push(ListState::Ordered(start));
+                        }
+                        "li" => {
+                            self.flush_line();
+                            self.pending_list_marker = true;
+                            self.pending_task_marker = None;
+                        }
+                        "table" => {
+                            self.ensure_blank_line();
+                            self.in_table = true;
+                            self.table_head = false;
+                            self.table_alignments.clear();
+                            self.table_rows.clear();
+                            self.current_row.clear();
+                            self.current_cell.clear();
+                        }
+                        "tr" => {
+                            self.current_row.clear();
+                        }
+                        "th" | "td" => {
+                            self.current_cell.clear();
+                            if name == "th" {
+                                self.table_head = true;
+                            }
+                            let col_idx = self.current_row.len();
+                            if let Some(a) = extract_html_align(&attrs) {
+                                while self.table_alignments.len() <= col_idx {
+                                    self.table_alignments.push(pulldown_cmark::Alignment::None);
+                                }
+                                self.table_alignments[col_idx] = match a {
+                                    Align::Left | Align::Start => pulldown_cmark::Alignment::Left,
+                                    Align::Center => pulldown_cmark::Alignment::Center,
+                                    Align::Right | Align::End => pulldown_cmark::Alignment::Right,
+                                };
+                            }
+                        }
+                        "details" => {
+                            self.ensure_blank_line();
+                        }
+                        "summary" => {
+                            self.flush_line();
+                            self.bold = true;
+                            self.handle_styled_text("▸ ");
+                        }
+                        _ => {}
+                    }
+                }
+                HtmlToken::EndTag { name } => match name.as_str() {
+                    "b" | "strong" => self.bold = false,
+                    "i" | "em" => self.italic = false,
+                    "u" => self.underline = false,
+                    "s" | "del" | "strike" => self.strikethrough = false,
+                    "code" | "kbd" => self.in_html_code = false,
+                    "a" => self.link_url = None,
+                    "p" | "div" | "section" => {
+                        self.flush_line();
+                        self.align_stack.pop();
+                        self.dir_stack.pop();
+                    }
+                    "center" => {
+                        self.flush_line();
+                        self.align_stack.pop();
+                    }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                        if let Some(level) = self.heading_level.take() {
+                            self.render_heading(level);
+                        }
+                    }
+                    "blockquote" => {
+                        self.flush_line();
+                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+                    }
+                    "pre" => {
+                        if self.in_html_pre {
+                            self.in_html_pre = false;
+                            self.code_block_text = std::mem::take(&mut self.html_pre_text);
+                            self.code_block_lang = None;
+                            self.render_code_block();
+                        }
+                    }
+                    "ul" | "ol" => {
+                        self.flush_line();
+                        self.list_stack.pop();
+                        self.pending_list_marker = false;
+                    }
+                    "li" => {
+                        self.flush_line();
+                        self.pending_list_marker = false;
+                    }
+                    "th" | "td" => {
+                        let cell = std::mem::take(&mut self.current_cell);
+                        self.current_row.push(cell.trim().to_string());
+                    }
+                    "tr" => {
+                        if !self.current_row.is_empty() {
+                            let row = std::mem::take(&mut self.current_row);
+                            self.table_rows.push(row);
+                        }
+                    }
+                    "table" => {
+                        if self.in_table {
+                            self.in_table = false;
+                            self.render_table();
+                        }
+                    }
+                    "summary" => {
+                        self.bold = false;
+                        self.flush_line();
+                    }
+                    _ => {}
+                },
             }
         }
     }
@@ -870,6 +1178,9 @@ impl MarkdownRenderer {
             if self.italic {
                 word.push_str("\x1b[3m");
             }
+            if self.underline {
+                word.push_str("\x1b[4m");
+            }
             if self.strikethrough {
                 word.push_str("\x1b[9m");
             }
@@ -889,7 +1200,7 @@ impl MarkdownRenderer {
                 ));
             } else {
                 word.push_str(raw_word);
-                if self.bold || self.italic || self.strikethrough {
+                if self.bold || self.italic || self.underline || self.strikethrough {
                     word.push_str("\x1b[0m");
                 }
             }
@@ -906,10 +1217,22 @@ impl MarkdownRenderer {
     /// Renders heading levels H1..H6 with rich box borders and colored markers.
     fn render_heading(&mut self, level: HeadingLevel) {
         self.flush_badges();
-        let text = self.heading_text.trim();
+        let explicit_id = self.heading_id.take();
+        let text = self.heading_text.trim().to_string();
         if text.is_empty() {
             return;
         }
+        if matches!(level, HeadingLevel::H2 | HeadingLevel::H3) {
+            self.output.push('\n');
+        }
+        if let Some(ref id) = explicit_id {
+            self.record_anchor(id);
+        }
+        let slug = bashmenu_core::slugify_heading(&text);
+        if !slug.is_empty() {
+            self.record_anchor(&slug);
+        }
+        let text = text.as_str();
         let h1_esc =
             self.palette
                 .ansi_escape_for_token(SyntaxToken::Heading, true, false, false, false);
@@ -945,12 +1268,10 @@ impl MarkdownRenderer {
                     .push_str(&format!("{}{}\x1b[0m\n", h1_esc, bot_border));
             }
             HeadingLevel::H2 => {
-                self.output.push('\n');
                 self.output
                     .push_str(&format!("{}## {}\x1b[0m\n", h2_esc, text));
             }
             HeadingLevel::H3 => {
-                self.output.push('\n');
                 self.output
                     .push_str(&format!("{}### {}\x1b[0m\n", h3_esc, text));
             }
@@ -1351,12 +1672,13 @@ impl MarkdownRenderer {
     }
 
     /// Finalizes rendering, flushing any trailing text line, and returns formatted ANSI text
-    /// alongside any decoded animated GIFs.
+    /// alongside any decoded animated GIFs and exact anchor map.
     fn finish_full(mut self) -> RenderedMarkdown {
         self.flush_line();
         RenderedMarkdown {
             text: self.output,
             animations: self.animations,
+            anchors: self.anchors,
         }
     }
 }
@@ -1423,6 +1745,28 @@ fn predecode_markdown_images(
                 }
                 if seen.insert(dest.to_string()) {
                     targets.push(dest.to_string());
+                }
+            }
+            Event::Html(html) | Event::InlineHtml(html) if !in_table => {
+                for tok in bashmenu_core::tokenize_html(&html) {
+                    if let bashmenu_core::HtmlToken::StartTag { name, attrs, .. } = tok {
+                        if name == "img" {
+                            if let Some(src) = bashmenu_core::html_attr(&attrs, "src") {
+                                let dest = src.trim();
+                                if dest.is_empty() || dest.starts_with("data:") {
+                                    continue;
+                                }
+                                let is_http =
+                                    dest.starts_with("http://") || dest.starts_with("https://");
+                                if is_http && !allow_remote_images {
+                                    continue;
+                                }
+                                if seen.insert(dest.to_string()) {
+                                    targets.push(dest.to_string());
+                                }
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -2412,6 +2756,88 @@ Line one<br>Line two
         assert!(
             plain.contains("[Image: Alt code (missing.png)]"),
             "got:\n{plain}"
+        );
+    }
+
+    #[test]
+    fn test_exact_anchors_and_semantic_html_rendering() {
+        let doc = r#"# Guide
+
+Intro text.
+
+<a id="custom-target"></a>
+Custom target paragraph with <b>bold</b>, <i>italic</i>, <u>under</u>, and <kbd>Ctrl+S</kbd>.
+
+## Setup Instructions {#short-id}
+
+<ul>
+  <li>First bullet</li>
+  <li>Second bullet</li>
+</ul>
+
+<table>
+  <tr><th align="left">Key</th><th align="right">Val</th></tr>
+  <tr><td>Alpha</td><td>42</td></tr>
+</table>
+
+<p align="right">Right aligned</p>
+<div dir="rtl">RTL line</div>
+"#;
+        let rendered = render_markdown_full(doc, 60, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+        let lines: Vec<&str> = plain.lines().collect();
+
+        // Exact anchors recorded for <a id>, {#short-id}, and slugified heading
+        let custom_line = *rendered
+            .anchors
+            .get("custom-target")
+            .expect("custom-target anchor must be recorded");
+        assert!(custom_line >= 1 && custom_line <= lines.len());
+
+        let short_line = *rendered
+            .anchors
+            .get("short-id")
+            .expect("{#short-id} heading attribute anchor must be recorded");
+        assert!(
+            lines[short_line - 1].contains("## Setup Instructions"),
+            "short-id should point to Setup Instructions heading, got line {}: {:?}",
+            short_line,
+            lines[short_line - 1]
+        );
+        assert_eq!(
+            rendered.anchors.get("setup-instructions"),
+            Some(&short_line)
+        );
+
+        // Semantic HTML formatting present
+        assert!(rendered.text.contains("\x1b[1mbold\x1b[0m"), "bold HTML");
+        assert!(
+            rendered.text.contains("\x1b[3mitalic\x1b[0m"),
+            "italic HTML"
+        );
+        assert!(
+            rendered.text.contains("\x1b[4munder\x1b[0m"),
+            "underline HTML"
+        );
+        assert!(plain.contains("`Ctrl+S`"), "kbd HTML:\n{plain}");
+
+        // HTML list and table rendered structurally
+        assert!(plain.contains("• First bullet"), "HTML ul/li:\n{plain}");
+        assert!(plain.contains("• Second bullet"), "HTML ul/li:\n{plain}");
+        assert!(plain.contains("┌"), "HTML table top border:\n{plain}");
+        assert!(plain.contains("Alpha"), "HTML table cell:\n{plain}");
+        assert!(plain.contains("42"), "HTML table cell:\n{plain}");
+
+        // Right alignment & dir="rtl" pad on the left
+        let right_line = lines.iter().find(|l| l.contains("Right aligned")).unwrap();
+        assert!(
+            right_line.starts_with("   "),
+            "expected right-aligned padding, got: {right_line:?}"
+        );
+        let rtl_line = lines.iter().find(|l| l.contains("RTL line")).unwrap();
+        assert!(
+            rtl_line.starts_with("   "),
+            "expected RTL right-aligned padding, got: {rtl_line:?}"
         );
     }
 }
