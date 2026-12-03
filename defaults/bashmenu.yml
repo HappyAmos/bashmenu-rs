@@ -7,9 +7,9 @@
 version: "0.0.1"
 theme: dracula
 user:
-  postal_code: ""
-  example_string: A string of text
   example_filepath: "{config_dir}"
+  example_string: A string of text
+  postal_code: ""
   example_boolean: true
 settings:
   cache_dir: "{home}/.cache/bashmenu"

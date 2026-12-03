@@ -74,13 +74,13 @@ items:
           quiet: true
           alt_buffer: true
           tabstop: 4
-          masked: false
-          stream: false
+          no_formatting: false
           exec_mode: console
+          stream: false
+          masked: false
           refresh: false
           external: false
           show_whitespace: false
-          no_formatting: false
       - "Interactive Markdown Demo [{dev_dir}/assets/playground.md]":
           type: imarkdown
           icon: "{nf:>:#f035c}"
@@ -89,12 +89,12 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
+          masked: false
+          refresh: false
           stream: false
           show_whitespace: false
           external: false
           exec_mode: console
-          refresh: false
-          masked: false
           no_formatting: false
       - "Edit Interactive Markdown Demo [{dev_dir}/assets/playground.md]":
           type: editor
@@ -105,13 +105,13 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
-          external: false
-          refresh: false
-          no_formatting: false
-          stream: false
           exec_mode: console
+          no_formatting: false
           masked: false
           show_whitespace: false
+          refresh: false
+          external: false
+          stream: false
       - "Environment Info (for GitHub Issues) [{dev_dir}/assets/environment.md]":
           type: imarkdown
           icon: "{nf:>:#f035c}"
@@ -120,13 +120,13 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
+          no_formatting: false
+          masked: false
+          stream: false
           show_whitespace: false
           exec_mode: console
-          no_formatting: false
-          stream: false
           refresh: false
           external: false
-          masked: false
       - "Edit Environment Info File [{dev_dir}/assets/environment.md]":
           type: editor
           icon: "{nf:>:#f035c}"
@@ -136,13 +136,13 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
-          exec_mode: console
-          masked: false
-          no_formatting: false
-          show_whitespace: false
-          external: false
           stream: false
           refresh: false
+          masked: false
+          show_whitespace: false
+          external: false
+          no_formatting: false
+          exec_mode: console
       - "{divider}": null
       - Back to Main Menu:
           type: back
@@ -151,21 +151,21 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
-          stream: false
-          external: false
           masked: false
           no_formatting: false
-          exec_mode: console
+          stream: false
           show_whitespace: false
+          exec_mode: console
+          external: false
           refresh: false
       - "{divider}": null
-    external: false
-    exec_mode: console
     refresh: false
-    no_formatting: false
     masked: false
     stream: false
+    no_formatting: false
     show_whitespace: false
+    exec_mode: console
+    external: false
 - Files:
     type: submenu
     icon: "{nf:>:#eaf0}"
@@ -201,13 +201,13 @@ items:
           quiet: true
           alt_buffer: true
           tabstop: 4
+          show_whitespace: false
           masked: false
-          stream: false
           exec_mode: console
+          stream: false
           external: false
           no_formatting: false
           refresh: false
-          show_whitespace: false
       - "Edit Scripts [{scripts_dir}]":
           type: editor
           icon: "{nf::#eae9}"
@@ -237,14 +237,14 @@ items:
           interactive: false
           quiet: true
           tabstop: 4
-          stream: true
-          show_whitespace: false
-          refresh: false
-          masked: false
-          no_formatting: false
-          external: false
           window_percent: 65
+          stream: true
+          refresh: false
+          no_formatting: false
+          masked: false
+          external: false
           exec_mode: streaming
+          show_whitespace: false
       - "{divider}": null
       - Back to Main Menu (Copy):
           type: back
@@ -253,13 +253,13 @@ items:
           quiet: false
           alt_buffer: true
       - "{divider}": null
-    no_formatting: false
-    masked: false
-    show_whitespace: false
     refresh: false
     exec_mode: console
     external: false
     stream: false
+    show_whitespace: false
+    masked: false
+    no_formatting: false
 - Games:
     type: submenu
     icon: "{nf::#f003b:}"
@@ -309,18 +309,18 @@ items:
       - Install bash_aliases From Template:
           type: inject_block
           icon: "{nf::#eeb6}"
+          block_id: bash_aliases
           target: ~/.bash_aliases
           template: "{templates_dir}/bash_aliases.tmpl"
-          block_id: bash_aliases
       - "Install Basics [vim mc htop glow gum curl wget git shellcheck shfmt jq yq sc cmatrix]":
           type: script
           icon: "{nf::#ed5b}"
           action: "{scripts_dir}/install_basics.sh"
           interactive: false
           quiet: true
-          window_percent: 65
-          exec_mode: streaming
           stream: true
+          exec_mode: streaming
+          window_percent: 65
       - "Install Games [{scripts_dir}/install_games.sh]":
           type: script
           icon: "{nf::#f11b:}"
@@ -336,13 +336,13 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
+          external: false
+          stream: false
+          masked: false
           exec_mode: console
           show_whitespace: false
-          masked: false
           no_formatting: false
-          external: false
           refresh: false
-          stream: false
       - "Install Nerd Fonts [curl https://raw.githubusercontent.com/officialrajdeepsingh/nerd-fonts-installer/main/install.sh]":
           type: command
           icon: "{nf::#eb54:}"
@@ -406,13 +406,13 @@ items:
                 quiet: true
                 alt_buffer: true
                 tabstop: 4
-                no_formatting: false
-                external: true
-                masked: false
                 exec_mode: console
                 stream: false
                 refresh: false
                 show_whitespace: false
+                no_formatting: false
+                masked: false
+                external: true
             - "{divider}": null
             - Back:
                 type: back
@@ -421,13 +421,13 @@ items:
                 quiet: false
                 alt_buffer: true
                 tabstop: 4
-                masked: false
-                external: false
-                show_whitespace: false
                 refresh: false
+                show_whitespace: false
                 stream: false
+                masked: false
                 exec_mode: console
                 no_formatting: false
+                external: false
             - "{divider}": null
       - "Launch GUI Web Browser [{scripts_dir}/webopen.sh --gui]":
           type: command
@@ -469,13 +469,13 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
-          no_formatting: false
-          external: false
-          masked: false
-          show_whitespace: false
-          refresh: false
           exec_mode: console
+          masked: false
           stream: false
+          external: false
+          refresh: false
+          show_whitespace: false
+          no_formatting: false
       - "{divider}": null
       - Back To Main Menu:
           type: back
@@ -484,21 +484,21 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
-          refresh: false
-          masked: false
-          no_formatting: false
-          external: false
           stream: false
+          external: false
+          no_formatting: false
+          masked: false
           exec_mode: console
+          refresh: false
           show_whitespace: false
       - "{divider}": null
+    show_whitespace: false
+    external: false
     no_formatting: false
     masked: false
-    show_whitespace: false
+    exec_mode: console
     stream: false
     refresh: false
-    external: false
-    exec_mode: console
 - Network Utilities:
     type: submenu
     icon: "{nf::#ef09:}"
@@ -509,11 +509,6 @@ items:
       title: Network Utilities Options
       items:
       - "{divider}": null
-      - "Configure DNS servers [dnsconfig.sh]":
-          type: script
-          icon: "{nf::#f0b8c}"
-          action: "{scripts_dir}/dnsconfig.sh {settings.dns.ipv4.primary} {settings.dns.ipv4.secondary} {settings.dns.ipv6.primary} {settings.dns.ipv6.secondary}"
-          stream: true
       - "Configure Ping Target [{settings.ping_target}]":
           type: config
           icon: "{nf::#f11ab}"
@@ -528,15 +523,15 @@ items:
           interactive: false
           quiet: true
           tabstop: 4
-          window_percent: 65
+          show_whitespace: false
           masked: false
+          window_percent: 65
+          stream: true
+          refresh: false
+          no_formatting: false
+          external: false
           exec_mode: streaming
           show_command: false
-          no_formatting: false
-          refresh: false
-          stream: true
-          show_whitespace: false
-          external: false
       - "Ping Target [{settings.ping_target}]":
           type: confirm
           icon: "{nf::#f11ab}"
@@ -547,21 +542,16 @@ items:
           tabstop: 4
           on_yes: "{scripts_dir}/ping.sh {settings.ping_target}"
           on_no: Ping request was cancelled by user.
+          exec_mode: streaming
           external: false
+          window_percent: 65
+          show_whitespace: false
+          no_formatting: false
+          refresh: false
+          message: Start pinging target host {settings.ping_target}?
+          title: Confirm Ping Task
           stream: true
           masked: false
-          exec_mode: streaming
-          refresh: false
-          title: Confirm Ping Task
-          no_formatting: false
-          window_percent: 65
-          message: Start pinging target host {settings.ping_target}?
-          show_whitespace: false
-      - "Show Configured DNS [getdns.py]":
-          type: script
-          icon: "{nf::#f01d6}"
-          action: "{scripts_dir}/getdns.py"
-          stream: true
       - "Show Hostname Information [{scripts_dir}/hostname.sh]":
           type: script
           icon: "{nf::#f08ad}"
@@ -599,15 +589,15 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
-          refresh: false
-          exec_mode: console
-          show_whitespace: false
-          external: false
           no_formatting: false
-          key: settings.status_gutter
-          masked: false
-          stream: false
           title: Configure Status Gutter
+          refresh: false
+          stream: false
+          show_whitespace: false
+          exec_mode: console
+          external: false
+          masked: false
+          key: settings.status_gutter
       - "Edit Configuration File [{bashmenu_yml}]":
           type: editor
           icon: "{nf::#f1de}"
@@ -645,8 +635,8 @@ items:
           alt_buffer: true
           tabstop: 4
           masked: false
-          show_whitespace: false
           refresh: false
+          show_whitespace: false
           exec_mode: console
           no_formatting: false
           external: false
@@ -667,13 +657,13 @@ items:
           type: toggle
           icon: "{nf::#ea77}"
           message: Enable automatic updates?
-          key: settings.check_for_updates
           title: Toggle Auto Update
+          key: settings.check_for_updates
       - "Enable Nerd Fonts [{settings.use_nerd_fonts}]":
           type: toggle
           icon: "{nf::#f031}"
-          message: Enable colorful menu emojis and Nerd Fonts?
           key: settings.use_nerd_fonts
+          message: Enable colorful menu emojis and Nerd Fonts?
           title: Toggle Nerd Fonts
       - "Help Gutter Hover Delay [[{app.settings.help_gutter_delay}] seconds]":
           type: config
@@ -688,8 +678,8 @@ items:
           type: config
           icon: "{nf::#f07e}"
           prompt: "Enter Nerd Font character width mode (auto, 1, 2):"
-          key: settings.nerd_font_width
           title: Configure Nerd Font Glyph Width
+          key: settings.nerd_font_width
       - "Language / Locale [{settings.locale}]":
           type: radio
           icon: "{nf::#f0ac}"
@@ -699,7 +689,6 @@ items:
           quiet: false
           alt_buffer: true
           key: settings.locale
-          title: Language / Locale [{settings.locale}]
           options:
           - label: Auto (System Default)
             value: auto
@@ -707,6 +696,7 @@ items:
             value: en_US
           - label: Español (España) [es_ES]
             value: es_ES
+          title: Language / Locale [{settings.locale}]
       - "Linux Framebuffer Support [{settings.framebuffer}]":
           type: radio
           icon: "{nf::#f2db}"
@@ -751,8 +741,6 @@ items:
           interactive: true
           quiet: false
           alt_buffer: true
-          key: settings.transition_speed
-          title: Screen Transition Speed [{settings.transition_speed}]
           options:
           - label: Fast (~60-75ms, snappy 15ms/step)
             value: fast
@@ -760,6 +748,8 @@ items:
             value: normal
           - label: Slow (Deliberate, ~200-250ms, 50ms/step)
             value: slow
+          key: settings.transition_speed
+          title: Screen Transition Speed [{settings.transition_speed}]
       - "Menu Transition Effect [{settings.transition}]":
           type: radio
           icon: "{nf::#f0d0}"
@@ -768,8 +758,8 @@ items:
           interactive: true
           quiet: false
           alt_buffer: true
-          title: Return Transition Effect [{settings.transition}]
           key: settings.transition
+          title: Return Transition Effect [{settings.transition}]
           options:
           - label: Instant (Synchronized DEC Mode 2026 buffered redraw)
             value: instant
@@ -801,7 +791,6 @@ items:
           interactive: true
           quiet: false
           alt_buffer: true
-          key: settings.modal_animation_speed
           options:
           - label: Fast (~36ms, snappy 12ms/step)
             value: fast
@@ -810,6 +799,7 @@ items:
           - label: Slow (~120ms, deliberate 40ms/step)
             value: slow
           title: Modal Animation Speed [{settings.modal_animation_speed}]
+          key: settings.modal_animation_speed
       - "Modal Animation Effect [{settings.modal_animation}]":
           type: radio
           icon: "{nf::#f065}"
@@ -818,8 +808,8 @@ items:
           interactive: true
           quiet: false
           alt_buffer: true
-          key: settings.modal_animation
           title: Modal Animation Effect [{settings.modal_animation}]
+          key: settings.modal_animation
           options:
           - label: Zoom (Animated grow from launch point and shrink on close)
             value: zoom
@@ -834,9 +824,8 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
+          no_formatting: false
           title: Pager Text Editor [{settings.pager_editor}]
-          key: settings.pager_editor
-          exec_mode: console
           options:
           - label: code
             value: code --wait -g {file} = {line_number}
@@ -850,10 +839,11 @@ items:
             value: nano +{line_number} {file}
           - label: Vim
             value: vim +{line_number} {file}
-          stream: false
           show_whitespace: false
-          no_formatting: false
+          key: settings.pager_editor
           refresh: false
+          exec_mode: console
+          stream: false
           external: false
           masked: false
       - "Screensaver Program [{app.settings.inactivity_timeout.command}]":
@@ -864,14 +854,14 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
-          show_whitespace: false
-          key: app.settings.inactivity_timeout.command
-          external: false
-          no_formatting: false
-          refresh: false
-          masked: false
           stream: false
           exec_mode: console
+          external: false
+          no_formatting: false
+          key: app.settings.inactivity_timeout.command
+          refresh: false
+          masked: false
+          show_whitespace: false
       - "Screensaver Delay [{app.settings.inactivity_timeout.milliseconds}]":
           type: config
           icon: "{nf::#f093a}"
@@ -881,13 +871,13 @@ items:
           quiet: false
           alt_buffer: true
           tabstop: 4
+          masked: false
+          exec_mode: console
+          refresh: false
+          show_whitespace: false
+          external: false
           no_formatting: false
           stream: false
-          refresh: false
-          masked: false
-          external: false
-          show_whitespace: false
-          exec_mode: console
           key: app.settings.inactivity_timeout.milliseconds
       - "Screen Saver Test [{app.settings.inactivity_timeout.command}]":
           type: command
@@ -898,11 +888,11 @@ items:
           quiet: true
           alt_buffer: true
           tabstop: 4
-          stream: false
+          exec_mode: console
           show_whitespace: false
           external: false
+          stream: false
           masked: false
-          exec_mode: console
           refresh: false
           no_formatting: false
       - "Status Gutter Refresh Rate [[{app.settings.refresh_interval}] seconds]":
@@ -928,12 +918,12 @@ items:
           icon: "{nf::#f048}"
       - "{divider}": null
     exec_mode: console
-    stream: false
-    external: false
-    show_whitespace: false
     no_formatting: false
     refresh: false
+    external: false
+    show_whitespace: false
     masked: false
+    stream: false
 - System Information:
     type: submenu
     icon: "{nf::#e66a:}"
@@ -1020,10 +1010,10 @@ items:
           prompt: "Enter your postal code/zip code:"
           interactive: false
           quiet: true
+          key: user.postal_code
+          picker: none
           stream: true
           title: Weather Location [{user.postal_code}]
-          picker: none
-          key: user.postal_code
       - "Weather -> 3 Day [curl wttr.in/{user.postal_code}]":
           type: command
           icon: "{nf::#eef0:}"
@@ -1048,13 +1038,13 @@ items:
           quiet: true
           alt_buffer: true
           tabstop: 4
-          no_formatting: false
-          stream: false
-          show_whitespace: false
           refresh: true
           external: false
           exec_mode: console
           masked: false
+          no_formatting: false
+          stream: false
+          show_whitespace: false
       - "{divider}": null
       - Back to Main Menu:
           type: back
@@ -1070,12 +1060,12 @@ items:
     quiet: true
     alt_buffer: true
     tabstop: 4
-    exec_mode: console
+    show_whitespace: false
     external: false
     no_formatting: false
-    stream: false
-    show_whitespace: false
     refresh: false
+    exec_mode: console
+    stream: false
     masked: false
 - Exit Menu:
     type: exit
