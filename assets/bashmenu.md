@@ -84,7 +84,7 @@ HA Bash Menu is comprised of modular scripts and configuration files:
 | `--repo` | `-r` | Load configuration files (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `cheat.yml`, `notes.yml`) from repository `defaults/` directory. |
 | `--image` | `-i` | Render full-resolution TrueColor background images directly via the Linux framebuffer (`/dev/fb0`) instead of character-block translation. |
 | `--local` | | Load and save configuration files in current working directory (prompts `<Yes>/<No>/<Cancel>` to seed defaults from `{defaults_dir}` or a minimalist monochrome workspace when no configs exist; missing files inherit from `{defaults_dir}`). |
-| `--imarkdown <FILE>` | | Run an interactive (or static) Markdown document directly as a standalone TUI without launching the main menu (supports `#!/usr/bin/env -S bashmenu --imarkdown` shebangs; exits `0` on submit/OK and `1` on cancel). |
+| `--imarkdown <FILE>`, `--imh <FILE>` | | Run an interactive Markdown/HTML (`[IMH]`) document directly as a standalone TUI without launching the main menu (supports `#!/usr/bin/env -S bashmenu --imh` / `--imarkdown` shebangs, HTML `<section>`/`<form>`/`<fieldset>`/`<row>`/`<col>`/`<script lang="...">`, `BASHMENU_FORM_JSON`, and `--ui-rpc-goto` / `--ui-rpc-set-content`; exits `0` on submit/OK and `1` on cancel). |
 
 ---
 

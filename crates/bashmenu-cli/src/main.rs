@@ -1234,6 +1234,33 @@ fn main() -> Result<()> {
                             });
                             need_redraw = true;
                         }
+                        bashmenu_core::UiRpcRequest::GotoPage { page } => {
+                            let ok = if let Some(ref mut suspended) = suspended_interactive_form {
+                                suspended.modal.goto_page_by_id(&page)
+                            } else {
+                                false
+                            };
+                            let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                ok,
+                                value: String::new(),
+                                cancelled: false,
+                            });
+                            need_redraw = true;
+                        }
+                        bashmenu_core::UiRpcRequest::SetContent { id, content } => {
+                            let ok = bashmenu_core::is_valid_bash_identifier(&id);
+                            if ok {
+                                if let Some(ref mut suspended) = suspended_interactive_form {
+                                    suspended.modal.set_var(id, content);
+                                }
+                            }
+                            let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                ok,
+                                value: String::new(),
+                                cancelled: false,
+                            });
+                            need_redraw = true;
+                        }
                     }
                 }
             }

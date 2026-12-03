@@ -1162,14 +1162,18 @@ lines and the active menu layout.
 .B Automatic Restoration:
 When the screensaver command terminates, the menu interface is restored
 and the inactivity timer is automatically re-armed.
-.SS Interactive Markdown Applications (interactive: true & --imarkdown)
-Markdown files containing \fBinteractive: true\fR in their YAML frontmatter
-(\fB--- ... ---\fR) render as interactive TUI forms with embedded widgets and
-on-demand Bash execution. Launch them either inside BashMenu via
-\fB{imarkdown:<path>}\fR or \fB{info:<path>}\fR (or \fBtype: imarkdown\fR /
-\fBtype: info\fR in \fBmenuedit\fR) or directly from the terminal with
-\fBbashmenu --imarkdown <FILE>\fR (or make the file executable with a
-\fB#!/usr/bin/env -S bashmenu --imarkdown\fR shebang line). Standalone mode
+.SS Interactive Markdown/HTML Applications ([IMH], interactive: true & --imarkdown / --imh)
+Markdown and HTML files containing \fBinteractive: true\fR in their YAML frontmatter
+(\fB--- ... ---\fR) render as interactive TUI apps blending Markdown, semantic HTML
+(\fB<section>\fR, \fB<form>\fR, \fB<fieldset>\fR, \fB<row>\fR/\fB<col>\fR,
+\fB<script lang="...">\fR, \fBalign\fR, \fBdir="rtl"\fR), and polyglot script
+execution. Launch them either inside BashMenu via \fB{imarkdown:<path>}\fR,
+\fB{imh:<path>}\fR, or \fB{info:<path>}\fR (or \fBtype: imarkdown\fR /
+\fBtype: imh\fR in \fBmenuedit\fR) or directly from the terminal with
+\fBbashmenu --imh <FILE>\fR / \fBbashmenu --imarkdown <FILE>\fR (or with a
+\fB#!/usr/bin/env -S bashmenu --imh\fR shebang line). Scripts receive
+\fBBASHMENU_FORM_JSON\fR and can drive live SPA updates via \fB--ui-rpc-goto\fR
+and \fB--ui-rpc-set-content\fR. Standalone mode
 preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
 \fB1\fR on Cancel/Esc.
