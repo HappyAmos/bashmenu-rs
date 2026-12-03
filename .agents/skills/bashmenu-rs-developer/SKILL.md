@@ -119,9 +119,13 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
   - Users may delete all custom themes from `bashmenu.themes`; deleting the active theme falls back safely to the built-in `[ default ]` theme and updates `bashmenu.yml`.
 - **Built-in `[ default ]` Theme Invariant:**
   - A hardcoded, non-deletable built-in theme (config key `"[ default ]"`, so user-created or manually edited themes named `"default"` in `bashmenu.themes` never collide) always exists, emits no color codes (inheriting terminal default foreground/background), uses terminal reverse video (`Modifier::REVERSED`) for selection/focus, and renders `[` `]` brackets around unfocused text fields.
-  - Always appears first in `bashmenu` and `themeedit` theme pickers labeled `[ default ]`.
+  - Always appears first in `bashmenu` and `themeedit` theme pickers labeled `[ default ]` (index 0), with `[ random ]` (lowercase `RANDOM_THEME_LABEL`, case-insensitive matching) pinned at index 1.
   - Cannot be edited in place; modifying `[ default ]` in `themeedit` and pressing <kbd>Ctrl+S</kbd> automatically opens "Save As" to save a custom theme to `bashmenu.themes`.
   - New installs use whichever active theme is configured in `defaults/bashmenu.yml`. Minimal `--local` setups (when default configs are declined) fall back to the built-in `[ default ]` theme.
+- **`themeedit` Title Input Focus, `F2`, and `Tab` Invariants:**
+  - Pressing `Enter` on the theme title input when a rename fails (e.g., on built-in `[ default ]`) must always clear `is_editing_name = false` and restore `state.name_input` so keyboard focus is never trapped.
+  - `F2` (theme picker) and global shortcuts (`Ctrl+S`, `Ctrl+Q`, `Ctrl+C`) must remain active even while `is_editing_name` is true.
+  - `Tab` / `Shift+Tab` consistently cycles preview pane tabs from both the title input and the token list; `Down` exits the title input into the token list.
 
 ---
 
@@ -158,7 +162,10 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
 - **Tab Stop Traversal:** Strictly top-to-bottom, left-to-right visual order. <kbd>Tab</kbd> advances, <kbd>Shift+Tab</kbd> reverses.
 - **Modal Help Footers:** All modal help/shortcut footers (e.g., `HelpModal`, `NoteViewerModal`, `NoteEditorModal`, `ThemePickerModal`) must use `styles.help_text` (inheriting `styles.background` when `bg` is unset/`Reset`), never `styles.gutter`.
 - **HelpModal Live BBCode Column:** Only enable `HelpModal::with_last_col_bbcode(true)` on tables whose final column intentionally contains BBCode preview markup (e.g., `F8 MD Ref`); keep it disabled on `Placeholders & Macros` so literal `[...]` brackets are never parsed as tags.
-- **BashEdit Desktop Keybinding Conventions:** `Ctrl+A` = Select All, `Ctrl+Shift+S` = Save As, `Shift+Tab` = Unindent, `Alt+I` = Auto-indent toggle (`--no-auto-indent`), `Alt+H` = Syntax highlighting toggle (`--syntax` / `--no-syntax`).
+- **BashEdit Desktop Keybinding Conventions & Single Save Toast:** `Ctrl+A` = Select All, `Ctrl+Shift+S` = Save As, `Shift+Tab` = Unindent, `Alt+I` = Auto-indent toggle (`--no-auto-indent`), `Alt+H` = Syntax highlighting toggle (`--syntax` / `--no-syntax`). `tab.save_to_disk()` / `tab.save_as()` populates `tab.status_message`, which the main loop drains into a toast; `show_save_toast` must consume `std::mem::take(&mut tab.status_message)` so saving displays a single toast instead of two.
+- **`[IMH]` Interactive Markdown/HTML (`InteractiveMarkdownModal`):**
+  - Replaces `[IMD] Interactive Markdown` while keeping `imarkdown` backward-compatible alongside `imh` / `ihtml` / `--imh`.
+  - Shares zero-dependency `bashmenu-core::html` across `bmpager` and `InteractiveMarkdownModal` for SPA `<section>` navigation, `<form>`/`<input>`/`<textarea>`/`<button>`/`<fieldset>`/`<legend>`, responsive `<row>`/`<col>` auto-stacking, `align`, `dir="rtl"`, `BASHMENU_FORM_JSON` export, and HTMX-style `--ui-rpc-goto` / `--ui-rpc-set-content`.
 - **Interactive Floating Consoles (`StreamOutputModal`, PTY + VT100):**
   - `ExecutionMode::Interactive` allocates a real POSIX PTY on Unix (`posix_openpt`/`setsid`/`TIOCSCTTY`/`TIOCSWINSZ`) and embeds `Box<vt100::Parser>`, rendering a visible block cursor when live and forwarding full terminal keys, `Event::Paste`, and `Event::Resize`.
   - `process_vt_bytes` must answer standard terminal queries (`CSI 6n`/`?6n` DSR/CPR at exact stream offset, `CSI 5n`, `DA1`/`DA2`, `OSC 10;?`/`11;?`) with chunk-boundary carry-over (`vt_query_tail`) and normalize ECMA-48 HVP (`CSI <digits/;> f`) to CUP (`CSI <digits/;> H`) so CLIs like `gh` (`termenv`/`survey`) never block or hide the cursor.
@@ -202,15 +209,16 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
   - `--config` / `-c`: validates `bashmenu.yml`.
   - `--menu` / `-m`: validates `bashmenu.mnu`.
   - `--shortcuts` / `-s`: validates `shortcuts.yml`.
-- **Localized CLI `--help` (`preinit_locale_from_args`):** All workspace CLI binaries must call `bashmenu_core::preinit_locale_from_args(...)` before `clap` parses arguments, apply `t!("cli.<tool>.*")` to `about`, `help_template`, every arg, and `-h`/`-V`, and maintain 100% key parity between `locales/en_us.yml` and `locales/es_es.yml` (`ymlcheck -l locales/es_es.yml`).
-- **`bmpager` Rendering Invariants:** Never auto-format Markdown unless `--markdown` / `-m` is explicitly passed (render plain text by default). Ensure `--wrap` / `-w` reflows both formatted and plain-text content, and always expand literal `\t` characters to 8-column tab stops in `clip_ansi_line` so scrolling tab-indented files never leaves ghosting artifacts.
+- **Localized CLI `--help` (`preinit_locale_from_args`) & Explicit Flag Listing:** All workspace CLI binaries must call `bashmenu_core::preinit_locale_from_args(...)` before `clap` parses arguments, apply `t!("cli.<tool>.*")` to `about`, `help_template`, every arg, and `-h`/`-V`, and maintain 100% key parity between `locales/en_us.yml` and `locales/es_es.yml` (`ymlcheck -l locales/es_es.yml`). Note that `clap`'s `#[arg(visible_alias = "...")]` only appends `[alias: --foo]` to the description, not to the `Options:` flags column; when an alias must appear as its own flag in `--help` (e.g., `bashmenu --imh <FILE>`), define a separate `#[arg(long = "...", conflicts_with = "...")]` field with matching locale keys and coalesce them after parsing.
+- **CLI `--help` & Fixed-Column Alignment Invariant:** Never allow a column's content (such as long flag/alias lists in `Options:`) to bleed into the adjacent description column. When content exceeds its column width, either **(A)** widen the column uniformly across all rows (when descriptions still fit cleanly within 80 columns), or **(B)** wrap the overflow onto continuation line(s) flush with the column's left edge (no extra indent needed when the description column on the continuation line is blank or continues the same item's description), keeping all descriptions strictly aligned.
+- **`bmpager` Rendering Invariants:** Never auto-format Markdown/HTML unless `-i` / `--imh` / `--markdown` / `--html` (or hidden legacy `-m`) is explicitly passed (render plain text by default). Formatted mode uses `bashmenu-core::html` for semantic HTML rendering and exact anchor resolution (`<a id>`, `<a name>`, `{#short-id}`, heading slugs). Ensure `--wrap` / `-w` reflows both formatted and plain-text content, and always expand literal `\t` characters to 8-column tab stops in `clip_ansi_line` so scrolling tab-indented files never leaves ghosting artifacts.
 - **`cheat` Web & TTY Modes:** `-w` / `--web [QUERY]` fetches cheatsheets from `https://cheat.sh` via `curl` (omitting `QUERY` fetches the standard `https://cheat.sh` document) and must attribute `https://cheat.sh` in CLI help and docs. `-t` / `--tty` prints output directly to stdout instead of launching `bmpager`.
 
 ---
 
 ## 10. Documentation Standards & 6-Tier Parity
 - **Code Comments:** Every crate, module, struct, enum, and public function must have `///` doc comments wrapped strictly under 80 columns in a professional, dry tone.
-  - Wrap URLs in `///` doc comments with angle brackets (`<https://...>`) to satisfy `-D rustdoc::bare_urls` in CI; on `clap` fields, set an explicit `help = "..."` attribute when plain URLs are desired in `--help`.
+  - Wrap URLs in `///` doc comments with angle brackets (`<https://...>`) to satisfy `-D rustdoc::bare_urls` in CI; on `clap` fields, set an explicit `help = "..."` attribute when plain URLs are desired in `--help`. Wrap bracketed tokens like `` `[IMH]` `` or `` `[ default ]` `` in backticks (or escape them) inside `///` doc comments to satisfy `-D rustdoc::broken_intra_doc_links`.
 - **Universal 6-Tier Parity Invariant:** Every placeholder, macro, directive, and attribute must be 100% synchronized across all six documentation tiers:
   1. `crates/bashmenu-tui`: Placeholders and Macros reference modal.
   2. `crates/menuedit-cli`: Inspector guide help modal.

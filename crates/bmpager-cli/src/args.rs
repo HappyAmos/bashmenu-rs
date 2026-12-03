@@ -93,7 +93,12 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
         } else if arg == "-V" || arg == "--version" {
             println!("bmpager {}", env!("CARGO_PKG_VERSION"));
             std::process::exit(0);
-        } else if arg == "-m" || arg == "--markdown" || arg == "--html" || arg == "--imh" {
+        } else if arg == "-i"
+            || arg == "--imh"
+            || arg == "--markdown"
+            || arg == "--html"
+            || arg == "-m"
+        {
             args.markdown = true;
         } else if arg == "-w" || arg == "--wrap" || arg == "--wrap-text" {
             args.wrap_text = true;

@@ -15,7 +15,8 @@ fn test_bmpager_help_and_version() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Usage: command | bmpager [options]"));
-    assert!(stdout.contains("-m, --markdown"));
+    assert!(stdout.contains("-i, --imh,"));
+    assert!(stdout.contains("--markdown, --html"));
     assert!(stdout.contains("-w, --wrap"));
     assert!(stdout.contains("+N"));
     assert!(stdout.contains("+/PATTERN"));
@@ -521,6 +522,50 @@ fn test_bmpager_markdown_file_renders_plain_text_without_markdown_flag() {
     );
     assert!(stdout_plain.contains("# Heading 1"));
     assert!(stdout_plain.contains("**Bold** and `inline_code`"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bmpager_help_alignment_and_imh_shorthand() {
+    // 1. Verify `--help` lists `-i, --imh,` before `--markdown, --html` and
+    //    keeps every Options description strictly aligned at column 20.
+    let help = bmpager_cmd()
+        .arg("--help")
+        .env("BASHMENU_LOCALE", "en_US")
+        .output()
+        .expect("run bmpager --help");
+    assert!(help.status.success());
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        stdout.contains(
+            "  -i, --imh,        Render input formatted as Markdown/HTML.\n  --markdown, --html\n"
+        ),
+        "expected aligned -i, --imh, entry in bmpager --help:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("  -m,"),
+        "legacy -m shorthand should remain hidden from bmpager --help:\n{stdout}"
+    );
+
+    // 2. Verify `-i`, `--imh`, and hidden legacy `-m` all enable formatted output.
+    let dir = std::env::temp_dir().join(format!("bmpager_imh_flags_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let md_path = dir.join("sample.md");
+    std::fs::write(&md_path, "# Title\n\n**Bold**\n").unwrap();
+
+    for flag in ["-i", "--imh", "-m"] {
+        let out = bmpager_cmd()
+            .args([flag, md_path.to_str().unwrap()])
+            .output()
+            .expect("run bmpager with formatted flag");
+        assert!(out.status.success(), "flag {flag} should succeed");
+        let rendered = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            rendered.contains("\x1b["),
+            "flag {flag} should emit ANSI formatted Markdown:\n{rendered}"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

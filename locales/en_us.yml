@@ -373,7 +373,7 @@ bmpager:
     | :--- | :--- |
     | `-h`, `--help` | Print CLI help screen and exit |
     | `-V`, `--version` | Display pager version |
-    | `-m`, `--markdown`, `--html`, `--imh` | Render input formatted as Markdown/HTML |
+    | `-i`, `--imh`, `--markdown`, `--html` | Render input formatted as Markdown/HTML |
     | `-w`, `--wrap` | Soft-wrap non-markdown text lines to window width |
     | `--remote-images` | Download and cache remote `http(s)://` Markdown images (opt-in) |
     | `--syntax=LANG` | Force syntax highlighting language (e.g. `rust`, `md`, `bash`, `plain`) |
@@ -839,7 +839,8 @@ cli:
       Options:
         -h, --help        Show this help and exit.
         -V, --version     Print the version and exit.
-        -m, --markdown, --html, --imh  Render input formatted as Markdown/HTML.
+        -i, --imh,        Render input formatted as Markdown/HTML.
+        --markdown, --html
         -w, --wrap        Soft-wrap non-markdown text lines to window width.
         --remote-images   Download and cache remote http(s) Markdown images (opt-in).
         --syntax=LANG     Force syntax highlighting language (e.g. rust, md, bash, plain).

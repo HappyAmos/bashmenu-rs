@@ -371,7 +371,7 @@ bmpager:
     | :--- | :--- |
     | `-h`, `--help` | Mostrar ayuda CLI y salir |
     | `-V`, `--version` | Mostrar versión del visor |
-    | `-m`, `--markdown`, `--html`, `--imh` | Renderizar entrada con formato Markdown/HTML |
+    | `-i`, `--imh`, `--markdown`, `--html` | Renderizar entrada con formato Markdown/HTML |
     | `-w`, `--wrap` | Ajustar líneas de texto plano al ancho de la ventana |
     | `--remote-images` | Descargar y almacenar en caché imágenes remotas `http(s)://` (opcional) |
     | `--syntax=LANG` | Forzar lenguaje de resaltado (p. ej. `rust`, `md`, `bash`, `plain`) |
@@ -837,7 +837,8 @@ cli:
       Opciones:
         -h, --help        Mostrar esta ayuda y salir.
         -V, --version     Mostrar la versión y salir.
-        -m, --markdown, --html, --imh  Renderizar la entrada formateada como Markdown/HTML.
+        -i, --imh,        Renderizar la entrada formateada como Markdown/HTML.
+        --markdown, --html
         -w, --wrap        Ajustar líneas de texto plano al ancho de la ventana.
         --remote-images   Descargar y almacenar en caché imágenes Markdown http(s) (opcional).
         --syntax=LANG     Forzar lenguaje de resaltado de sintaxis (ej. rust, md, bash, plain).

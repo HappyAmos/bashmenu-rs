@@ -65,11 +65,11 @@ items:
       title: Demo
       items:
       - "{divider}": null
-      - "BMPager Image Demo [bmpager -m image_demo.md]":
+      - "BMPager Image Demo [bmpager -i image_demo.md]":
           type: command
           icon: "{nf:>:#f035c}"
-          command: bmpager -m {dev_dir}/assets/image_demo.md
-          action: bmpager -m {dev_dir}/assets/image_demo.md
+          command: bmpager -i {dev_dir}/assets/image_demo.md
+          action: bmpager -i {dev_dir}/assets/image_demo.md
           interactive: true
           quiet: true
           alt_buffer: true
@@ -1067,11 +1067,11 @@ items:
           icon: "{nf::#f048:}"
       - "{divider}": null
 - "{divider}": null
-- "[b]Help[/b] [bmpager -m assets/bashmenu.md]":
+- "[b]Help[/b] [bmpager -i assets/bashmenu.md]":
     type: command
     icon: "{nf::#f02d6:}"
-    command: bmpager -m {dev_dir}/assets/bashmenu.md
-    action: bmpager -m {dev_dir}/assets/bashmenu.md
+    command: bmpager -i {dev_dir}/assets/bashmenu.md
+    action: bmpager -i {dev_dir}/assets/bashmenu.md
     interactive: true
     quiet: true
     alt_buffer: true
