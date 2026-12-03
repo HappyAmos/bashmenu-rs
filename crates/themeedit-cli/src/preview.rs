@@ -635,14 +635,23 @@ pub fn render_preview_pane_with_chrome(
 
             // Unfocused faux text input box ("Unfocused field" + trailing empty input background)
             let unfocused_demo = "Unfocused field";
-            let padded_unfocused = format!(
-                " {:<width$}",
-                unfocused_demo
-                    .chars()
-                    .take(inp_w.saturating_sub(1))
-                    .collect::<String>(),
-                width = inp_w.saturating_sub(1)
-            );
+            let padded_unfocused = if preview_styles.use_unfocused_input_brackets && inp_w >= 2 {
+                let inner_w = inp_w - 2;
+                format!(
+                    "[{:<width$}]",
+                    unfocused_demo.chars().take(inner_w).collect::<String>(),
+                    width = inner_w
+                )
+            } else {
+                format!(
+                    " {:<width$}",
+                    unfocused_demo
+                        .chars()
+                        .take(inp_w.saturating_sub(1))
+                        .collect::<String>(),
+                    width = inp_w.saturating_sub(1)
+                )
+            };
             buf.set_string(
                 inp_x,
                 mod_y + 5,

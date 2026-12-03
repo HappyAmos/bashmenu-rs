@@ -398,17 +398,21 @@ fn main() -> Result<()> {
     let use_nerd = config.settings.use_nerd_fonts.unwrap_or(false);
 
     let active_theme_name = cli.theme.as_deref().unwrap_or(&config.theme);
-    let active_theme = themes.get(active_theme_name);
+    let active_theme = if bashmenu_core::is_default_theme_spec(active_theme_name) {
+        None
+    } else {
+        themes.get(active_theme_name)
+    };
 
     let styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::BashEdit))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
 
     // Initialize document tabs
     let mut tabs: Vec<EditorBuffer> = Vec::new();
@@ -2078,9 +2082,11 @@ fn render_modal(
     }
 }
 
-/// Dispatches a transient toast notification reflecting save file
-/// success or failure.
-fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &EditorBuffer) {
+/// Dispatches a single transient toast notification reflecting save file
+/// success or failure, consuming `tab.status_message` so the main loop does
+/// not emit a duplicate toast on the next frame.
+fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &mut EditorBuffer) {
+    let status_msg = std::mem::take(&mut tab.status_message);
     let name = tab
         .file_path
         .as_ref()
@@ -2089,9 +2095,14 @@ fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &EditorBuff
         .unwrap_or_else(|| "file".to_string());
     match res {
         Ok(_) => {
+            let message = if !status_msg.is_empty() {
+                status_msg
+            } else {
+                t!("bashedit.saved_file", file => &name)
+            };
             toast_rack.add(ToastNotification {
                 title: Some(t!("common.dialogs.info_title")),
-                message: t!("bashedit.saved_file", file => &name),
+                message,
                 severity: ToastSeverity::Information,
                 timeout_secs: 2.0,
             });

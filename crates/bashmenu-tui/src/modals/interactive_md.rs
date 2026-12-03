@@ -1466,11 +1466,30 @@ impl InteractiveMarkdownModal {
                         && f.spec.scrollbar
                         && f.lines.len() > f.visible_rows()
                         && box_w >= 4;
+                    let bracket_unfocused =
+                        !is_focused && styles.use_unfocused_input_brackets && box_w >= 3;
+                    let text_x = if bracket_unfocused {
+                        input_x + 1
+                    } else {
+                        input_x
+                    };
                     let text_w = if show_sb {
-                        box_w.saturating_sub(1) as usize
+                        box_w.saturating_sub(if bracket_unfocused { 3 } else { 1 }) as usize
+                    } else if bracket_unfocused {
+                        box_w.saturating_sub(2) as usize
                     } else {
                         box_w as usize
                     };
+
+                    if bracket_unfocused {
+                        buf[(input_x, y)].set_char('[').set_style(box_style);
+                        let right_x = if show_sb {
+                            input_x + box_w.saturating_sub(2)
+                        } else {
+                            input_x + box_w.saturating_sub(1)
+                        };
+                        buf[(right_x, y)].set_char(']').set_style(box_style);
+                    }
 
                     let line_idx = f.scroll_y + *row_in_field;
                     if let Some(line_str) = f.lines.get(line_idx) {
@@ -1486,12 +1505,12 @@ impl InteractiveMarkdownModal {
                         } else {
                             chars.iter().skip(h_scroll).take(text_w).collect()
                         };
-                        buf.set_string(input_x, y, &visible, box_style);
+                        buf.set_string(text_x, y, &visible, box_style);
 
                         if is_focused && line_idx == f.cursor_row {
                             let cur_vis_x = f.cursor_col.saturating_sub(h_scroll);
                             if cur_vis_x < text_w {
-                                let cx = input_x + cur_vis_x as u16;
+                                let cx = text_x + cur_vis_x as u16;
                                 let cur_ch = if f.spec.masked && f.cursor_col < chars.len() {
                                     '*'
                                 } else {
@@ -1499,7 +1518,7 @@ impl InteractiveMarkdownModal {
                                 };
                                 buf[(cx, y)]
                                     .set_char(cur_ch)
-                                    .set_style(box_style.add_modifier(Modifier::REVERSED));
+                                    .set_style(ResolvedThemeStyles::cursor_style_for(box_style));
                             }
                         }
                     }

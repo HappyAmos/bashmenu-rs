@@ -378,16 +378,22 @@ fn main() -> Result<()> {
         .as_ref()
         .and_then(|c| c.settings.use_nerd_fonts)
         .unwrap_or(true);
-    let active_theme = cfg.as_ref().and_then(|c| themes.as_ref()?.get(&c.theme));
+    let active_theme = cfg.as_ref().and_then(|c| {
+        if bashmenu_core::is_default_theme_spec(&c.theme) {
+            None
+        } else {
+            themes.as_ref()?.get(&c.theme)
+        }
+    });
     let styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::MenuEdit))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let mut guard = TerminalGuard::init()?;
 
     let mut toast_rack = ToastRack::new();

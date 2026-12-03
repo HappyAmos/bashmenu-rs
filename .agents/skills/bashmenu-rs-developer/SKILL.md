@@ -33,11 +33,13 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
   ```bash
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
   cargo test --workspace
   cargo audit
   shellcheck *.sh defaults/scripts/*.sh
   wc -c .agents/rules/invariants.md  # Must be <= 24,000 bytes
   ```
+- **Staging Hygiene:** Inspect `git status` and `git diff --cached` and stage specific files rather than running blind `git add -A`; local `--repo` runs mutate `defaults/bashmenu.yml` and can break roundtrip tests if committed accidentally.
 - **Dependency Hygiene:** Prefer pure Rust crates (`image`, `serde-saphyr`, `serde_json` with `preserve_order`, `crossterm`, `ratatui`, `unicode-width`, `thiserror`). Avoid unmaintained or C-FFI/C2Rust crates (never reintroduce `serde_yml` or `libyml`). Keep external dependencies lean and guard Unix-only `libc` calls with `#[cfg(unix)]` / `#[cfg(target_os = "linux")]` so Linux, macOS, and Windows CI all stay green.
 - **GitHub Community & CI Standards:** Maintain `ACCESSIBILITY.md`, SHA-pinned GitHub Actions with `concurrency:` auto-cancellation on PRs, Dependabot `groups:` in `.github/dependabot.yml`, and automated weekly Friday evening release PRs (`.github/workflows/weekly-release.yml` calling `release.yml` via `workflow_call` on merge; never move published `v*.*.*` tags).
 - **Directory Invariants:** All agent rules, skills, and tasks reside strictly in `.agents/`. Do not create root `AGENTS.md`.
@@ -114,7 +116,12 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
   - Divider keys: `divider: { char: "...", length: "{window_width}" | "{screen_width}" }`. In `bashmenu.mnu`, menu items declare `type: "{divider}"`.
 - **Theme Editor Save & Deletion:**
   - <kbd>Ctrl+S</kbd> saves directly to disk if `theme_name` is set; only untitled themes open "Save As". <kbd>Ctrl+A</kbd> opens "Save As".
-  - Never allow deleting the sole remaining theme; deleting active theme safely falls back to another theme and updates `bashmenu.yml`.
+  - Users may delete all custom themes from `bashmenu.themes`; deleting the active theme falls back safely to the built-in `[ default ]` theme and updates `bashmenu.yml`.
+- **Built-in `[ default ]` Theme Invariant:**
+  - A hardcoded, non-deletable built-in theme (config key `"[ default ]"`, so user-created or manually edited themes named `"default"` in `bashmenu.themes` never collide) always exists, emits no color codes (inheriting terminal default foreground/background), uses terminal reverse video (`Modifier::REVERSED`) for selection/focus, and renders `[` `]` brackets around unfocused text fields.
+  - Always appears first in `bashmenu` and `themeedit` theme pickers labeled `[ default ]`.
+  - Cannot be edited in place; modifying `[ default ]` in `themeedit` and pressing <kbd>Ctrl+S</kbd> automatically opens "Save As" to save a custom theme to `bashmenu.themes`.
+  - New installs use whichever active theme is configured in `defaults/bashmenu.yml`. Minimal `--local` setups (when default configs are declined) fall back to the built-in `[ default ]` theme.
 
 ---
 
@@ -196,11 +203,14 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
   - `--menu` / `-m`: validates `bashmenu.mnu`.
   - `--shortcuts` / `-s`: validates `shortcuts.yml`.
 - **Localized CLI `--help` (`preinit_locale_from_args`):** All workspace CLI binaries must call `bashmenu_core::preinit_locale_from_args(...)` before `clap` parses arguments, apply `t!("cli.<tool>.*")` to `about`, `help_template`, every arg, and `-h`/`-V`, and maintain 100% key parity between `locales/en_us.yml` and `locales/es_es.yml` (`ymlcheck -l locales/es_es.yml`).
+- **`bmpager` Rendering Invariants:** Never auto-format Markdown unless `--markdown` / `-m` is explicitly passed (render plain text by default). Ensure `--wrap` / `-w` reflows both formatted and plain-text content, and always expand literal `\t` characters to 8-column tab stops in `clip_ansi_line` so scrolling tab-indented files never leaves ghosting artifacts.
+- **`cheat` Web & TTY Modes:** `-w` / `--web [QUERY]` fetches cheatsheets from `https://cheat.sh` via `curl` (omitting `QUERY` fetches the standard `https://cheat.sh` document) and must attribute `https://cheat.sh` in CLI help and docs. `-t` / `--tty` prints output directly to stdout instead of launching `bmpager`.
 
 ---
 
 ## 10. Documentation Standards & 6-Tier Parity
 - **Code Comments:** Every crate, module, struct, enum, and public function must have `///` doc comments wrapped strictly under 80 columns in a professional, dry tone.
+  - Wrap URLs in `///` doc comments with angle brackets (`<https://...>`) to satisfy `-D rustdoc::bare_urls` in CI; on `clap` fields, set an explicit `help = "..."` attribute when plain URLs are desired in `--help`.
 - **Universal 6-Tier Parity Invariant:** Every placeholder, macro, directive, and attribute must be 100% synchronized across all six documentation tiers:
   1. `crates/bashmenu-tui`: Placeholders and Macros reference modal.
   2. `crates/menuedit-cli`: Inspector guide help modal.
