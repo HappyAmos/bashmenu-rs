@@ -85,6 +85,8 @@ fn build_locale_radio_options() -> Vec<(String, String)> {
 }
 
 /// Resolves `MainMenu`, `Modals`, and `Toasts` styles from an optional theme.
+/// When `theme` is `None` (e.g., built-in `[ default ]` or no themes loaded),
+/// uses the no-color built-in `[ default ]` theme styles.
 fn resolve_bashmenu_styles(
     theme: Option<&bashmenu_core::Theme>,
     use_nerd: bool,
@@ -105,10 +107,29 @@ fn resolve_bashmenu_styles(
         )
     } else {
         (
-            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
-            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
-            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::builtin_default().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::builtin_default().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::builtin_default().with_toast_timeout(toast_timeout),
         )
+    }
+}
+
+/// Resolves a configured theme name against `themes`, honoring the built-in
+/// `[ default ]` and `[ Random ]` specs.
+fn resolve_configured_theme<'a>(
+    themes: &'a bashmenu_core::ThemeCollection,
+    configured: &str,
+) -> (String, Option<&'a bashmenu_core::Theme>) {
+    if bashmenu_core::is_default_theme_spec(configured) {
+        (bashmenu_core::DEFAULT_THEME_LABEL.to_string(), None)
+    } else if bashmenu_core::is_random_theme_spec(configured) {
+        if let Some((name, t)) = pick_random_theme(themes) {
+            (name.to_string(), Some(t))
+        } else {
+            (bashmenu_core::DEFAULT_THEME_LABEL.to_string(), None)
+        }
+    } else {
+        (configured.to_string(), themes.get(configured))
     }
 }
 
@@ -121,7 +142,7 @@ fn prompt_local_workspace_init(local_dir: &Path) -> Result<ConfirmChoice> {
     }
 
     let mut guard = TerminalGuard::init()?;
-    let styles = ResolvedThemeStyles::monochrome();
+    let styles = ResolvedThemeStyles::builtin_default();
     let dir_str = local_dir.display().to_string();
     let title = t!("bashmenu.local_init_title");
     let message = t!("bashmenu.local_init_message", dir => &dir_str);
@@ -819,16 +840,7 @@ fn main() -> Result<()> {
 
     let mut use_nerd =
         config.settings.use_nerd_fonts.unwrap_or(true) && !on_linux_console && fb_device.is_none();
-    let (mut active_theme_name, active_theme) =
-        if bashmenu_core::is_random_theme_spec(&config.theme) {
-            if let Some((name, t)) = pick_random_theme(&themes) {
-                (name.to_string(), Some(t))
-            } else {
-                (config.theme.clone(), None)
-            }
-        } else {
-            (config.theme.clone(), themes.get(&config.theme))
-        };
+    let (mut active_theme_name, active_theme) = resolve_configured_theme(&themes, &config.theme);
     let (mut styles, mut modal_styles, mut toast_styles) =
         resolve_bashmenu_styles(active_theme, use_nerd, config.settings.toast_timeout);
 
@@ -1645,34 +1657,24 @@ fn main() -> Result<()> {
                             save_config_or_toast(&config_path, &config, &mut toast_rack);
                             menu_view.set_config(config.clone());
                             let (resolved_name, resolved_t) =
-                                if bashmenu_core::is_random_theme_spec(&config.theme) {
-                                    if let Some((name, t)) = pick_random_theme(&themes) {
-                                        (name.to_string(), Some(t))
-                                    } else {
-                                        (config.theme.clone(), None)
-                                    }
-                                } else {
-                                    (config.theme.clone(), themes.get(&config.theme))
-                                };
+                                resolve_configured_theme(&themes, &config.theme);
                             active_theme_name = resolved_name;
-                            if let Some(t) = resolved_t {
-                                (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
-                                    Some(t),
-                                    use_nerd,
-                                    config.settings.toast_timeout,
-                                );
-                                menu_view.set_styles(styles.clone());
-                                guard.set_default_bg(if cli.imarkdown.is_some() {
-                                    ratatui::style::Color::Reset
-                                } else {
-                                    styles.background
-                                });
-                                let wp_config = config.resolve_wallpaper(Some(t));
-                                if let Some(fb) = guard.framebuffer_mut() {
-                                    fb.set_wallpaper(wp_config.as_ref(), styles.background);
-                                }
-                                menu_view.set_wallpaper(wp_config);
+                            (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                resolved_t,
+                                use_nerd,
+                                config.settings.toast_timeout,
+                            );
+                            menu_view.set_styles(styles.clone());
+                            guard.set_default_bg(if cli.imarkdown.is_some() {
+                                ratatui::style::Color::Reset
+                            } else {
+                                styles.background
+                            });
+                            let wp_config = config.resolve_wallpaper(resolved_t);
+                            if let Some(fb) = guard.framebuffer_mut() {
+                                fb.set_wallpaper(wp_config.as_ref(), styles.background);
                             }
+                            menu_view.set_wallpaper(wp_config);
                         }
                         active_modal = ActiveModal::None;
                     }
@@ -2833,15 +2835,18 @@ fn main() -> Result<()> {
                                     && !guard.has_framebuffer();
                                 use_nerd = unf;
                                 menu_view.set_use_nerd_fonts(unf);
-                                let resolved_t = themes.get(&active_theme_name);
-                                if let Some(t) = resolved_t {
-                                    (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
-                                        Some(t),
-                                        use_nerd,
-                                        config.settings.toast_timeout,
-                                    );
-                                    menu_view.set_styles(styles.clone());
-                                }
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                    resolved_t,
+                                    use_nerd,
+                                    config.settings.toast_timeout,
+                                );
+                                menu_view.set_styles(styles.clone());
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -2891,15 +2896,18 @@ fn main() -> Result<()> {
                                 || key_path == "app.settings.toast_timeout"
                                 || key_path == "app.settings.toast.timeout"
                             {
-                                let resolved_t = themes.get(&active_theme_name);
-                                if let Some(t) = resolved_t {
-                                    (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
-                                        Some(t),
-                                        use_nerd,
-                                        config.settings.toast_timeout,
-                                    );
-                                    menu_view.set_styles(styles.clone());
-                                }
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                    resolved_t,
+                                    use_nerd,
+                                    config.settings.toast_timeout,
+                                );
+                                menu_view.set_styles(styles.clone());
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -3538,15 +3546,7 @@ fn main() -> Result<()> {
                                 themes = new_themes;
                             }
                             let (resolved_name, active_theme) =
-                                if bashmenu_core::is_random_theme_spec(&config.theme) {
-                                    if let Some((name, t)) = pick_random_theme(&themes) {
-                                        (name.to_string(), Some(t))
-                                    } else {
-                                        (config.theme.clone(), None)
-                                    }
-                                } else {
-                                    (config.theme.clone(), themes.get(&config.theme))
-                                };
+                                resolve_configured_theme(&themes, &config.theme);
                             active_theme_name = resolved_name;
                             (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
                                 active_theme,

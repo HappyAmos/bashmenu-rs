@@ -235,6 +235,9 @@ fn load_active_syntax_palette(theme_override: Option<&str>) -> bashmenu_tui::Res
         Err(_) => return bashmenu_tui::ResolvedSyntaxPalette::default(),
     };
     let requested = theme_override.unwrap_or(&cfg.theme);
+    if bashmenu_core::is_default_theme_spec(requested) {
+        return bashmenu_tui::ResolvedSyntaxPalette::builtin_default();
+    }
     let active_theme = if bashmenu_core::is_random_theme_spec(requested) {
         bashmenu_core::pick_random_theme(&themes).map(|(_, t)| t)
     } else {
@@ -242,7 +245,7 @@ fn load_active_syntax_palette(theme_override: Option<&str>) -> bashmenu_tui::Res
     };
     active_theme
         .map(bashmenu_tui::ResolvedSyntaxPalette::from_theme)
-        .unwrap_or_default()
+        .unwrap_or_else(bashmenu_tui::ResolvedSyntaxPalette::builtin_default)
 }
 
 /// Highlights a multi-line source document into ANSI-colored text using `syntect`

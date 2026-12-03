@@ -357,7 +357,9 @@ impl ThemeEditorState {
         }
         .or_else(|| {
             let check_cfg = |cfg: &bashmenu_core::BashMenuConfig| -> Option<String> {
-                if bashmenu_core::is_random_theme_spec(&cfg.theme) {
+                if bashmenu_core::is_default_theme_spec(&cfg.theme) {
+                    Some(bashmenu_core::DEFAULT_THEME_LABEL.to_string())
+                } else if bashmenu_core::is_random_theme_spec(&cfg.theme) {
                     bashmenu_core::pick_random_theme(&themes).map(|(n, _)| n.to_string())
                 } else if themes.contains_key(&cfg.theme) {
                     Some(cfg.theme.clone())
@@ -404,12 +406,16 @@ impl ThemeEditorState {
                 sorted.into_iter().next()
             }
         })
-        .unwrap_or_else(|| "default".to_string());
+        .unwrap_or_else(|| bashmenu_core::DEFAULT_THEME_LABEL.to_string());
 
-        let current_theme = themes
-            .get(&initial_name)
-            .cloned()
-            .unwrap_or_else(Self::create_default_theme);
+        let current_theme = if bashmenu_core::is_default_theme_spec(&initial_name) {
+            Theme::builtin_default()
+        } else {
+            themes
+                .get(&initial_name)
+                .cloned()
+                .unwrap_or_else(Theme::builtin_default)
+        };
 
         let tokens = vec![
             // Theme Attributes: Indicator, Wallpaper, Divider, Marquee
@@ -1651,8 +1657,17 @@ impl ThemeEditorState {
         }
     }
 
+    /// Returns `true` when the hardcoded, non-deletable built-in `[ default ]`
+    /// theme is currently selected in the editor.
+    pub fn is_builtin_default(&self) -> bool {
+        bashmenu_core::is_default_theme_spec(&self.current_name)
+    }
+
     /// Saves all loaded themes to `bashmenu.themes` on disk in alphabetical order.
     pub fn save_to_disk(&mut self) -> Result<()> {
+        if self.is_builtin_default() {
+            anyhow::bail!("Cannot overwrite built-in '[ default ]' theme; use Save As");
+        }
         self.themes
             .insert(self.current_name.clone(), self.current_theme.clone());
         save_themes(&self.themes_path, &self.themes)?;
@@ -1675,7 +1690,7 @@ impl ThemeEditorState {
         if self.themes.contains_key(trimmed) {
             return Err(format!("Theme '{}' already exists", trimmed));
         }
-        if self.is_modified {
+        if self.is_modified && !self.is_builtin_default() {
             self.themes
                 .insert(self.current_name.clone(), self.current_theme.clone());
         }
@@ -1693,12 +1708,14 @@ impl ThemeEditorState {
     }
 
     /// Deletes the named theme from the collection and updates disk storage.
+    ///
+    /// Users may delete all custom themes from `bashmenu.themes`; the built-in
+    /// `[ default ]` theme cannot be deleted and serves as the automatic fallback.
     pub fn delete_theme(&mut self, name: &str) -> std::result::Result<(), String> {
-        self.themes.remove(name);
-        if self.themes.is_empty() {
-            self.themes
-                .insert("default".to_string(), Theme::monochrome());
+        if bashmenu_core::is_default_theme_spec(name) {
+            return Err("Cannot delete the built-in '[ default ]' theme".to_string());
         }
+        self.themes.remove(name);
         if self.current_name == name {
             let next_name = if self.themes.contains_key("dracula") {
                 "dracula".to_string()
@@ -1712,14 +1729,17 @@ impl ThemeEditorState {
                 sorted
                     .into_iter()
                     .next()
-                    .unwrap_or_else(|| "default".to_string())
+                    .unwrap_or_else(|| bashmenu_core::DEFAULT_THEME_LABEL.to_string())
             };
             self.current_name = next_name.clone();
-            self.current_theme = self
-                .themes
-                .get(&next_name)
-                .cloned()
-                .unwrap_or_else(Theme::monochrome);
+            self.current_theme = if bashmenu_core::is_default_theme_spec(&next_name) {
+                Theme::builtin_default()
+            } else {
+                self.themes
+                    .get(&next_name)
+                    .cloned()
+                    .unwrap_or_else(Theme::builtin_default)
+            };
             self.name_input.set_text(&self.current_name);
         }
         save_themes(&self.themes_path, &self.themes)
@@ -1731,12 +1751,20 @@ impl ThemeEditorState {
 
     /// Renames the active theme in memory.
     pub fn rename_theme(&mut self, new_name: &str) -> std::result::Result<(), String> {
+        if self.is_builtin_default() {
+            return Err(
+                "Cannot rename the built-in '[ default ]' theme; use Save As instead".to_string(),
+            );
+        }
         let trimmed = new_name.trim();
         if trimmed.is_empty() {
             return Err("Theme name cannot be empty".to_string());
         }
         if bashmenu_core::is_random_theme_spec(trimmed) {
             return Err("Theme name cannot be reserved keyword 'Random'".to_string());
+        }
+        if bashmenu_core::is_default_theme_spec(trimmed) {
+            return Err("Theme name cannot be reserved '[ default ]'".to_string());
         }
         if trimmed == self.current_name {
             self.name_input.set_text(&self.current_name);
@@ -1764,6 +1792,9 @@ impl ThemeEditorState {
         if bashmenu_core::is_random_theme_spec(trimmed) {
             return Err("Theme name cannot be reserved keyword 'Random'".to_string());
         }
+        if bashmenu_core::is_default_theme_spec(trimmed) {
+            return Err("Theme name cannot be reserved '[ default ]'".to_string());
+        }
         self.themes
             .insert(trimmed.to_string(), self.current_theme.clone());
         self.current_name = trimmed.to_string();
@@ -1777,8 +1808,20 @@ impl ThemeEditorState {
 
     /// Switches the active editing target to the specified theme.
     pub fn switch_theme(&mut self, name: &str) -> bool {
+        if bashmenu_core::is_default_theme_spec(name) {
+            if self.is_modified && !self.is_builtin_default() {
+                self.themes
+                    .insert(self.current_name.clone(), self.current_theme.clone());
+            }
+            self.current_name = bashmenu_core::DEFAULT_THEME_LABEL.to_string();
+            self.current_theme = Theme::builtin_default();
+            self.name_input.set_text(&self.current_name);
+            self.is_modified = false;
+            self.status_message = format!("Switched to theme '{}'", self.current_name);
+            return true;
+        }
         if let Some(th) = self.themes.get(name).cloned() {
-            if self.is_modified {
+            if self.is_modified && !self.is_builtin_default() {
                 self.themes
                     .insert(self.current_name.clone(), self.current_theme.clone());
             }
@@ -1793,17 +1836,20 @@ impl ThemeEditorState {
         }
     }
 
-    /// Cycles forward or backward through alphabetically sorted themes.
+    /// Cycles forward or backward through `[ default ]` and alphabetically sorted themes.
     pub fn cycle_theme(&mut self, forward: bool) {
-        if self.themes.is_empty() {
-            return;
-        }
-        let mut sorted: Vec<_> = self.themes.keys().cloned().collect();
+        let mut sorted: Vec<_> = self
+            .themes
+            .keys()
+            .filter(|k| !bashmenu_core::is_default_theme_spec(k))
+            .cloned()
+            .collect();
         sorted.sort_by(|a, b| {
             a.to_ascii_lowercase()
                 .cmp(&b.to_ascii_lowercase())
                 .then_with(|| a.cmp(b))
         });
+        sorted.insert(0, bashmenu_core::DEFAULT_THEME_LABEL.to_string());
         if let Some(pos) = sorted.iter().position(|k| k == &self.current_name) {
             let next_idx = if forward {
                 (pos + 1) % sorted.len()
@@ -3514,8 +3560,14 @@ impl EditorChromeTheme {
     pub fn from_state(state: &ThemeEditorState, configured_name: Option<&str>) -> Self {
         if let Some(name) = configured_name
             .map(str::trim)
-            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("random"))
+            .filter(|n| !n.is_empty() && !bashmenu_core::is_random_theme_spec(n))
         {
+            if bashmenu_core::is_default_theme_spec(name) {
+                return Self {
+                    configured_name: bashmenu_core::DEFAULT_THEME_LABEL.to_string(),
+                    theme: Theme::builtin_default(),
+                };
+            }
             if let Some(theme) = state.themes.get(name) {
                 return Self {
                     configured_name: name.to_string(),

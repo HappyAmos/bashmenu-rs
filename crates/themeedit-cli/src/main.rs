@@ -1606,50 +1606,106 @@ fn main() -> Result<()> {
                         }
                         Event::Key(k) => {
                             if is_editing_name {
-                                match k.code {
-                                    KeyCode::Enter => {
-                                        let new_name = state.name_input.as_string();
-                                        match state.rename_theme(&new_name) {
-                                            Ok(_) => {
-                                                is_editing_name = false;
-                                                toast_rack.add(ToastNotification {
-                                                    title: Some("Theme Editor".to_string()),
-                                                    message: format!(
-                                                        "Renamed theme to '{}'",
-                                                        state.current_name
-                                                    ),
-                                                    severity: ToastSeverity::Information,
-                                                    timeout_secs: 2.0,
-                                                });
-                                            }
-                                            Err(err) => {
-                                                toast_rack.add(ToastNotification {
-                                                    title: Some("Rename Error".to_string()),
-                                                    message: err,
-                                                    severity: ToastSeverity::Error,
-                                                    timeout_secs: 3.0,
-                                                });
-                                            }
-                                        }
-                                        continue;
-                                    }
-                                    KeyCode::Esc => {
+                                // Allow Ctrl+S / Ctrl+Q / Ctrl+C to exit name editing and run normally
+                                if k.modifiers.contains(KeyModifiers::CONTROL)
+                                    && matches!(k.code, KeyCode::Char('s' | 'q' | 'c'))
+                                {
+                                    let new_name = state.name_input.as_string();
+                                    if state.is_builtin_default()
+                                        || state.rename_theme(&new_name).is_err()
+                                    {
                                         state.name_input.set_text(&state.current_name);
-                                        is_editing_name = false;
-                                        continue;
                                     }
-                                    KeyCode::Tab | KeyCode::Down => {
-                                        let new_name = state.name_input.as_string();
-                                        if state.rename_theme(&new_name).is_ok() {
+                                    is_editing_name = false;
+                                } else {
+                                    match k.code {
+                                        KeyCode::F(2) => {
+                                            // F2 opens theme picker even while focused on title input
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
                                             is_editing_name = false;
+                                            active_modal =
+                                                ActiveModal::ThemePicker(open_theme_picker(&state));
+                                            continue;
                                         }
-                                        continue;
-                                    }
-                                    _ => {
-                                        state
-                                            .name_input
-                                            .handle_key_with_modifiers(k.code, k.modifiers);
-                                        continue;
+                                        KeyCode::Enter => {
+                                            let new_name = state.name_input.as_string();
+                                            match state.rename_theme(&new_name) {
+                                                Ok(_) => {
+                                                    is_editing_name = false;
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Renamed theme to '{}'",
+                                                            state.current_name
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 2.0,
+                                                    });
+                                                }
+                                                Err(err) => {
+                                                    // Always release focus and restore valid name so
+                                                    // the user is never trapped in the title input.
+                                                    state.name_input.set_text(&state.current_name);
+                                                    is_editing_name = false;
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Rename Error".to_string()),
+                                                        message: err,
+                                                        severity: ToastSeverity::Error,
+                                                        timeout_secs: 3.0,
+                                                    });
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                        KeyCode::Esc => {
+                                            state.name_input.set_text(&state.current_name);
+                                            is_editing_name = false;
+                                            continue;
+                                        }
+                                        KeyCode::Tab => {
+                                            // Tab consistently cycles preview pane tabs
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
+                                            is_editing_name = false;
+                                            state.preview_mode = state.preview_mode.next();
+                                            continue;
+                                        }
+                                        KeyCode::BackTab => {
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
+                                            is_editing_name = false;
+                                            state.preview_mode = state.preview_mode.prev();
+                                            continue;
+                                        }
+                                        KeyCode::Down => {
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
+                                            is_editing_name = false;
+                                            continue;
+                                        }
+                                        _ => {
+                                            state
+                                                .name_input
+                                                .handle_key_with_modifiers(k.code, k.modifiers);
+                                            continue;
+                                        }
                                     }
                                 }
                             }
@@ -1660,11 +1716,17 @@ fn main() -> Result<()> {
                                     KeyCode::Char('s') => {
                                         if state.current_name.is_empty()
                                             || state.current_name == "untitled"
+                                            || state.is_builtin_default()
                                         {
+                                            let prefill = if state.is_builtin_default() {
+                                                ""
+                                            } else {
+                                                state.current_name.as_str()
+                                            };
                                             active_modal = ActiveModal::SaveAs(InputModal::new(
                                                 t!("themeedit.save_as_title"),
                                                 t!("themeedit.save_as_prompt"),
-                                                &state.current_name,
+                                                prefill,
                                             ));
                                         } else {
                                             match state.save_to_disk() {
@@ -1700,10 +1762,15 @@ fn main() -> Result<()> {
                                     }
                                     KeyCode::Char('a') => {
                                         // Ctrl+A opens Save As dialog
+                                        let prefill = if state.is_builtin_default() {
+                                            ""
+                                        } else {
+                                            state.current_name.as_str()
+                                        };
                                         active_modal = ActiveModal::SaveAs(InputModal::new(
                                             t!("themeedit.save_as_title"),
                                             t!("themeedit.new_theme_prompt"),
-                                            &state.current_name,
+                                            prefill,
                                         ));
                                         continue;
                                     }
@@ -1717,7 +1784,15 @@ fn main() -> Result<()> {
                                         continue;
                                     }
                                     KeyCode::Char('r') => {
-                                        // Ctrl+R renames theme
+                                        // Ctrl+R renames theme (or opens Save As for built-in [ default ])
+                                        if state.is_builtin_default() {
+                                            active_modal = ActiveModal::SaveAs(InputModal::new(
+                                                t!("themeedit.save_as_title"),
+                                                t!("themeedit.save_as_prompt"),
+                                                "",
+                                            ));
+                                            continue;
+                                        }
                                         is_editing_name = true;
                                         state.name_input.set_text(&state.current_name);
                                         state.name_input.select_all();
@@ -1767,28 +1842,48 @@ fn main() -> Result<()> {
                                     ));
                                 }
                                 KeyCode::F(7) => {
-                                    // F7 renames theme
-                                    is_editing_name = true;
-                                    state.name_input.set_text(&state.current_name);
-                                    state.name_input.select_all();
-                                    toast_rack.add(ToastNotification {
-                                        title: Some("Theme Editor".to_string()),
-                                        message:
-                                            "Editing theme name (Enter to apply, Esc to cancel)"
-                                                .to_string(),
-                                        severity: ToastSeverity::Information,
-                                        timeout_secs: 1.5,
-                                    });
+                                    // F7 renames theme (or opens Save As for built-in [ default ])
+                                    if state.is_builtin_default() {
+                                        active_modal = ActiveModal::SaveAs(InputModal::new(
+                                            t!("themeedit.save_as_title"),
+                                            t!("themeedit.save_as_prompt"),
+                                            "",
+                                        ));
+                                    } else {
+                                        is_editing_name = true;
+                                        state.name_input.set_text(&state.current_name);
+                                        state.name_input.select_all();
+                                        toast_rack.add(ToastNotification {
+                                            title: Some("Theme Editor".to_string()),
+                                            message:
+                                                "Editing theme name (Enter to apply, Esc to cancel)"
+                                                    .to_string(),
+                                            severity: ToastSeverity::Information,
+                                            timeout_secs: 1.5,
+                                        });
+                                    }
                                 }
                                 KeyCode::F(8) => {
-                                    // F8 deletes current theme with confirmation
-                                    active_modal = ActiveModal::ConfirmDelete(ConfirmModal::new(
-                                        t!("themeedit.delete_theme_title"),
-                                        t!(
-                                            "themeedit.delete_theme_confirm",
-                                            theme => &state.current_name
-                                        ),
-                                    ));
+                                    // F8 deletes current theme with confirmation (built-in [ default ] cannot be deleted)
+                                    if state.is_builtin_default() {
+                                        toast_rack.add(ToastNotification {
+                                            title: Some(t!("themeedit.title")),
+                                            message:
+                                                "Cannot delete the built-in '[ default ]' theme"
+                                                    .to_string(),
+                                            severity: ToastSeverity::Warning,
+                                            timeout_secs: 2.5,
+                                        });
+                                    } else {
+                                        active_modal =
+                                            ActiveModal::ConfirmDelete(ConfirmModal::new(
+                                                t!("themeedit.delete_theme_title"),
+                                                t!(
+                                                    "themeedit.delete_theme_confirm",
+                                                    theme => &state.current_name
+                                                ),
+                                            ));
+                                    }
                                 }
                                 KeyCode::Char('[') => {
                                     state.cycle_theme(false);

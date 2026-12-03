@@ -408,6 +408,9 @@ pub struct ResolvedThemeStyles {
     pub syntax: ResolvedSyntaxPalette,
     /// Active terminal color capability tier
     pub tier: ColorTier,
+    /// When `true` (built-in `[ default ]` no-color theme), unfocused text
+    /// inputs render with `[` and `]` brackets so field bounds remain visible.
+    pub use_unfocused_input_brackets: bool,
 }
 
 impl Default for ResolvedThemeStyles {
@@ -475,11 +478,72 @@ impl Default for ResolvedThemeStyles {
             whitespace: Style::default().fg(Color::DarkGray),
             syntax: ResolvedSyntaxPalette::default(),
             tier: ColorTier::TrueColor,
+            use_unfocused_input_brackets: false,
         }
     }
 }
 
 impl ResolvedThemeStyles {
+    /// Returns the hardcoded built-in `[ default ]` theme styles with zero
+    /// ANSI color codes, inheriting the terminal's native foreground and
+    /// background colors and using reverse video for selection/focus.
+    pub fn builtin_default() -> Self {
+        Self {
+            background: Color::Reset,
+            border: Color::Reset,
+            title: Style::default().add_modifier(Modifier::BOLD),
+            text: Style::default(),
+            highlight: Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            accent: Style::default(),
+            footer: Style::default().add_modifier(Modifier::DIM),
+            gutter: Style::default().add_modifier(Modifier::DIM),
+            help_text: Style::default(),
+            plugin: Style::default(),
+            selection: Style::default().add_modifier(Modifier::REVERSED),
+            shortcut_key: Style::default().add_modifier(Modifier::BOLD),
+            key_color: Style::default().add_modifier(Modifier::BOLD),
+            divider: Style::default().add_modifier(Modifier::DIM),
+            divider_char: "─".to_string(),
+            divider_is_screen_width: false,
+            marquee_char: "•".to_string(),
+            marquee_gap: 4,
+            window_close_button: Style::default().add_modifier(Modifier::BOLD),
+            indicator_symbol: "> ".to_string(),
+            default_icon: bashmenu_core::DEFAULT_ITEM_ICON.to_string(),
+            borders: ResolvedWindowBorders::default(),
+            toast_style: bashmenu_core::ToastStyle::default(),
+            toast_bar_char: "▌".to_string(),
+            toast_timeout: 2.0,
+            toast_info: Color::Reset,
+            toast_warning: Color::Reset,
+            toast_error: Color::Reset,
+            scrollbar: Style::default(),
+            shadow: Style::default().add_modifier(Modifier::DIM),
+            modal_yes_button: Style::default().add_modifier(Modifier::BOLD),
+            modal_no_button: Style::default(),
+            modal_cancel_button: Style::default().add_modifier(Modifier::DIM),
+            input_box: Style::default().add_modifier(Modifier::REVERSED),
+            input_box_unfocused: Style::default(),
+            selected_tab: Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+            unselected_tab: Style::default().add_modifier(Modifier::DIM),
+            line_numbers: Style::default().add_modifier(Modifier::DIM),
+            whitespace: Style::default().add_modifier(Modifier::DIM),
+            syntax: ResolvedSyntaxPalette::builtin_default(),
+            tier: ColorTier::detect(),
+            use_unfocused_input_brackets: true,
+        }
+    }
+
+    /// Returns a cursor style that contrasts with `base_style` by toggling
+    /// `Modifier::REVERSED` (removing it if already reversed, adding it otherwise).
+    pub fn cursor_style_for(base_style: Style) -> Style {
+        if base_style.add_modifier.contains(Modifier::REVERSED) {
+            base_style.remove_modifier(Modifier::REVERSED)
+        } else {
+            base_style.add_modifier(Modifier::REVERSED)
+        }
+    }
+
     /// Returns a crisp monochrome fallback theme (white/gray/black only) used
     /// when no theme configurations are found.
     pub fn monochrome() -> Self {
@@ -981,21 +1045,29 @@ impl ResolvedThemeStyles {
 
     /// Resolves theme palette from Theme struct using a specific color tier.
     pub fn from_theme_with_tier(theme: &Theme, use_nerd_fonts: bool, tier: ColorTier) -> Self {
-        let mut resolved = Self {
-            tier,
-            ..Default::default()
+        let no_colors = theme.has_no_color_palettes();
+        let mut resolved = if no_colors {
+            let mut d = Self::builtin_default();
+            d.tier = tier;
+            d
+        } else {
+            let mut r = Self {
+                tier,
+                ..Default::default()
+            };
+            if tier == ColorTier::Color8 {
+                r.border = Color::Cyan;
+                r.toast_info = Color::Green;
+                r.toast_warning = Color::Yellow;
+                r.toast_error = Color::Red;
+                r.accent = Style::default().fg(Color::Cyan);
+            } else if tier == ColorTier::Color16 {
+                r.toast_info = Color::LightGreen;
+                r.toast_warning = Color::LightYellow;
+                r.toast_error = Color::LightRed;
+            }
+            r
         };
-        if tier == ColorTier::Color8 {
-            resolved.border = Color::Cyan;
-            resolved.toast_info = Color::Green;
-            resolved.toast_warning = Color::Yellow;
-            resolved.toast_error = Color::Red;
-            resolved.accent = Style::default().fg(Color::Cyan);
-        } else if tier == ColorTier::Color16 {
-            resolved.toast_info = Color::LightGreen;
-            resolved.toast_warning = Color::LightYellow;
-            resolved.toast_error = Color::LightRed;
-        }
 
         // Indicator symbol
         if let Some(ind) = &theme.indicator {
@@ -1075,7 +1147,11 @@ impl ResolvedThemeStyles {
         }
 
         resolved.borders = ResolvedWindowBorders::from_theme_borders(theme.window.as_ref());
-        resolved.syntax = ResolvedSyntaxPalette::from_base_and_theme(&resolved, theme, tier);
+        resolved.syntax = if no_colors {
+            ResolvedSyntaxPalette::builtin_default()
+        } else {
+            ResolvedSyntaxPalette::from_base_and_theme(&resolved, theme, tier)
+        };
 
         resolved
     }
@@ -1258,6 +1334,32 @@ impl Default for ResolvedSyntaxPalette {
 }
 
 impl ResolvedSyntaxPalette {
+    /// Returns a no-color syntax palette for the built-in `[ default ]` theme,
+    /// using only terminal text modifiers (`BOLD`, `DIM`, `ITALIC`, `UNDERLINED`).
+    pub fn builtin_default() -> Self {
+        Self {
+            comment: Style::default().add_modifier(Modifier::DIM),
+            keyword: Style::default().add_modifier(Modifier::BOLD),
+            type_name: Style::default(),
+            function: Style::default(),
+            string: Style::default(),
+            number: Style::default(),
+            constant: Style::default(),
+            variable: Style::default(),
+            operator: Style::default(),
+            attribute: Style::default().add_modifier(Modifier::DIM),
+            heading: Style::default().add_modifier(Modifier::BOLD),
+            heading_2: Style::default().add_modifier(Modifier::BOLD),
+            heading_3: Style::default().add_modifier(Modifier::BOLD),
+            emphasis: Style::default().add_modifier(Modifier::ITALIC),
+            code: Style::default(),
+            link: Style::default().add_modifier(Modifier::UNDERLINED),
+            quote: Style::default().add_modifier(Modifier::DIM),
+            punctuation: Style::default().add_modifier(Modifier::DIM),
+            plain: Style::default(),
+        }
+    }
+
     /// Returns a crisp monochrome syntax palette (white/gray/dark-gray only).
     pub fn monochrome() -> Self {
         Self {

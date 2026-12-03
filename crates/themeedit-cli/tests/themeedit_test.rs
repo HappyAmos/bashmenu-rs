@@ -4334,29 +4334,51 @@ fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
 }
 
 #[test]
-fn test_empty_themes_file_defaults_to_monochrome() {
-    use ratatui::style::Color;
+fn test_empty_themes_file_defaults_to_builtin_default() {
+    use ratatui::style::{Color, Modifier};
     use themeedit_cli::EditorChromeTheme;
 
     let tmp_dir =
-        std::env::temp_dir().join(format!("themeedit_empty_monochrome_{}", std::process::id()));
+        std::env::temp_dir().join(format!("themeedit_empty_default_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_dir);
     std::fs::create_dir_all(&tmp_dir).unwrap();
     let themes_path = tmp_dir.join("bashmenu.themes");
     std::fs::write(&themes_path, "# BashMenu Themes\n{}\n").unwrap();
 
-    let state = ThemeEditorState::new(themes_path, None);
-    assert_eq!(state.current_name, "default");
+    let mut state = ThemeEditorState::new(themes_path.clone(), None);
+    assert_eq!(state.current_name, "[ default ]");
+    assert!(state.is_builtin_default());
 
     let chrome = EditorChromeTheme::from_state(&state, Some(""));
-    assert_eq!(chrome.configured_name, "default");
+    assert_eq!(chrome.configured_name, "[ default ]");
 
     let chrome_styles = chrome.resolve_styles(true);
-    // Must be monochrome (grayscale / white / black), never Dracula magenta (201) or purple (61)
-    assert_eq!(chrome_styles.title.fg, Some(Color::Indexed(255)));
-    assert_eq!(chrome_styles.border, Color::Indexed(250));
-    assert_eq!(chrome_styles.highlight.bg, Some(Color::Indexed(255)));
-    assert_eq!(chrome_styles.highlight.fg, Some(Color::Indexed(0)));
+    // Built-in [ default ] emits no color codes and uses reverse video for selection/focus
+    assert_eq!(chrome_styles.background, Color::Reset);
+    assert_eq!(chrome_styles.border, Color::Reset);
+    assert_eq!(chrome_styles.title.fg, None);
+    assert_eq!(chrome_styles.text.fg, None);
+    assert!(chrome_styles
+        .highlight
+        .add_modifier
+        .contains(Modifier::REVERSED));
+    assert!(chrome_styles.use_unfocused_input_brackets);
+
+    // Built-in [ default ] cannot be deleted or overwritten in place
+    assert!(state.delete_theme("[ default ]").is_err());
+    assert!(state.save_to_disk().is_err());
+
+    // Saving as a custom theme named "default" works with zero collision
+    state.save_as_theme("default").unwrap();
+    assert_eq!(state.current_name, "default");
+    assert!(!state.is_builtin_default());
+    assert!(state.themes.contains_key("default"));
+
+    // Deleting the sole custom theme leaves bashmenu.themes empty and falls back to [ default ]
+    state.delete_theme("default").unwrap();
+    assert!(state.themes.is_empty());
+    assert_eq!(state.current_name, "[ default ]");
+    assert!(state.is_builtin_default());
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

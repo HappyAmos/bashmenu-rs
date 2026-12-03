@@ -1697,6 +1697,7 @@ fn test_theme_picker_alphabetical_order() {
     assert_eq!(
         picker.themes,
         vec![
+            "[ default ]",
             "alaska-mountain",
             "Cyberpunk",
             "dracula",
@@ -1707,7 +1708,7 @@ fn test_theme_picker_alphabetical_order() {
             "tokyo_night",
         ]
     );
-    assert_eq!(picker.selected_idx, 2);
+    assert_eq!(picker.selected_idx, 3);
 }
 
 #[test]

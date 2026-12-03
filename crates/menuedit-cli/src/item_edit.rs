@@ -2727,7 +2727,11 @@ impl FormRow {
                     display_chars.push(' ');
                 }
                 let display_str: String = display_chars.into_iter().collect();
-                let full_display = format!(" {} ", display_str);
+                let full_display = if !is_active && styles.use_unfocused_input_brackets {
+                    format!("[{}]", display_str)
+                } else {
+                    format!(" {} ", display_str)
+                };
                 buf.set_string(inner.x + 2, y, &full_display, box_style);
 
                 if is_active {
@@ -2896,7 +2900,11 @@ impl FormRow {
                     display_chars.push(' ');
                 }
                 let display_str: String = display_chars.into_iter().collect();
-                let full_display = format!(" {} ", display_str);
+                let full_display = if !is_inp_active && styles.use_unfocused_input_brackets {
+                    format!("[{}]", display_str)
+                } else {
+                    format!(" {} ", display_str)
+                };
                 buf.set_string(inner.x + 2, y, &full_display, inp_style);
 
                 if is_inp_active {
