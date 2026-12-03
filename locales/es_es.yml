@@ -371,7 +371,7 @@ bmpager:
     | :--- | :--- |
     | `-h`, `--help` | Mostrar ayuda CLI y salir |
     | `-V`, `--version` | Mostrar versión del visor |
-    | `-m`, `--markdown` | Renderizar entrada con formato Markdown |
+    | `-m`, `--markdown`, `--html`, `--imh` | Renderizar entrada con formato Markdown/HTML |
     | `-w`, `--wrap` | Ajustar líneas de texto plano al ancho de la ventana |
     | `--remote-images` | Descargar y almacenar en caché imágenes remotas `http(s)://` (opcional) |
     | `--syntax=LANG` | Forzar lenguaje de resaltado (p. ej. `rust`, `md`, `bash`, `plain`) |
@@ -774,6 +774,7 @@ cli:
     image: "Renderizar imágenes de fondo TrueColor directamente mediante framebuffer"
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
     imarkdown: "Ejecutar un documento Markdown/HTML interactivo ([IMH]) directamente como TUI independiente"
+    imh: "Alias de --imarkdown (ejecutar un documento Markdown/HTML interactivo)"
   bashedit:
     about: "Editor de texto de terminal con recuperación de fallos, pestañas y archivos swap locales"
     file: "Archivo a editar (dejar vacío para un búfer nuevo sin guardar)"
@@ -836,7 +837,7 @@ cli:
       Opciones:
         -h, --help        Mostrar esta ayuda y salir.
         -V, --version     Mostrar la versión y salir.
-        -m, --markdown    Renderizar la entrada formateada como Markdown.
+        -m, --markdown, --html, --imh  Renderizar la entrada formateada como Markdown/HTML.
         -w, --wrap        Ajustar líneas de texto plano al ancho de la ventana.
         --remote-images   Descargar y almacenar en caché imágenes Markdown http(s) (opcional).
         --syntax=LANG     Forzar lenguaje de resaltado de sintaxis (ej. rust, md, bash, plain).
