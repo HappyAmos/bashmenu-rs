@@ -907,8 +907,8 @@ fn test_render_placeholder_help_text_tables_and_values() {
     assert!(rendered.contains("## Markdown Modal Frontmatter ({info:<path>} / {imarkdown:<path>})"));
     assert!(rendered.contains("| {run:blockId:args=\"...\"} |"));
     assert!(rendered.contains("| {page:id=\"page1\":title=\"...\"} |"));
-    assert!(rendered.contains("| {clipboard-copy:\"TEXT\"} / bm_clipboard |"));
-    assert!(rendered.contains("| bm_placeholder '{version}' |"));
+    assert!(rendered.contains("| $BASHMENU_BIN --ui-rpc-clipboard-copy \"TEXT\" |"));
+    assert!(rendered.contains("| $BASHMENU_BIN --ui-rpc-placeholder '{version}' |"));
     assert!(rendered.contains("| {concat: <s1>: <s2>} |"));
     assert!(rendered.contains("| title: <text> |"));
     assert!(rendered.contains("| width: <1..100>[%] |"));

@@ -1173,20 +1173,39 @@ preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
 \fB1\fR on Cancel/Esc.
 .IP \(bu 2
-.B Reserved Script Blocks (bashmenu-bash:id="..."):
-Fenced blocks starting with \fBbashmenu-bash: id="NAME"\fR are held in reserve
-(omitted from visible Markdown and never auto-executed on load) and invoked by
-\fB{button: ...: action="NAME"}\fR. Standard fences (\fB```bash\fR) render
-normally.
+.B Reserved Multi-Language Script Blocks (bashmenu-<lang>: id="..."):
+Fenced blocks starting with \fBbashmenu-<lang>: id="NAME"\fR (such as
+\fBbashmenu-bash\fR, \fBbashmenu-python\fR, \fBbashmenu-javascript\fR,
+\fBbashmenu-perl\fR, \fBbashmenu-php\fR, \fBbashmenu-ruby\fR,
+\fBbashmenu-lua\fR, \fBbashmenu-sh\fR, or any interpreter on \fB$PATH\fR)
+are held in reserve (omitted from visible Markdown and never auto-executed on
+load) and invoked by \fB{button: ...: action="NAME"}\fR or
+\fB{run: NAME}\fR. Standard fences (\fB```bash\fR, \fB```python\fR) render
+normally. Built-in aliases map common languages to their interpreter and
+file extension (e.g., \fBjs\fR/\fBjavascript\fR/\fBnode\fR -> \fBnode\fR,
+\fBpy\fR/\fBpython\fR -> \fBpython3\fR, \fBpl\fR/\fBperl\fR -> \fBperl\fR,
+\fBphp\fR -> \fBphp\fR with automatic \fB<?php\fR prefix if omitted,
+\fBrb\fR/\fBruby\fR -> \fBruby\fR, \fBawk\fR -> \fBawk -f\fR). Any other
+valid language identifier either executes directly (\fBchmod 0700\fR) when
+line 1 starts with \fB#!\fR or resolves \fB<lang>\fR in \fB$PATH\fR.
 .IP \(bu 2
-.B Live UI-RPC & Bidirectional Data Binding:
+.B Live UI-RPC & Bidirectional Data Binding (BASHMENU_BIN):
 Every \fB{input}\fR, \fB{radio}\fR, and \fB{checkbox}\fR exports its \fBid\fR
-as a Bash environment variable (\fB$VAR\fR) and expands \fB{id:VAR}\fR inside
-both Markdown text and \fBbashmenu-bash\fR blocks. Scripts can open live
-\fB{param:...}\fR, \fB{message:...}\fR, and \fB{toast:...}\fR popups, expand
-static placeholders with \fBbm_placeholder '{version}'\fR, and write
-computed values back to the document via \fB{id:VAR="VALUE"}\fR (or
-\fBbm_set\fR).
+as an environment variable (\fB$VAR\fR, \fBos.environ["VAR"]\fR,
+\fBprocess.env.VAR\fR, etc.) and optional \fBargs="..."\fR are passed as
+standard CLI \fBargv\fR. Every \fBbashmenu-<lang>\fR script receives
+\fBBASHMENU_BIN\fR (path to the running \fBbashmenu\fR executable) and
+\fBBASHMENU_IPC_SOCK\fR (private \fB0600\fR Unix socket). Any language can
+interact with the live TUI by invoking \fBBASHMENU_BIN\fR with:
+\fB--ui-rpc-param "<title>" "<prompt>" "<default>" "<masked:0|1>"\fR,
+\fB--ui-rpc-message "<title>" "<text>"\fR,
+\fB--ui-rpc-toast "<secs>" "<text>"\fR,
+\fB--ui-rpc-set-var "<id>" "<value>"\fR,
+\fB--ui-rpc-placeholder "<template>"\fR, or
+\fB--ui-rpc-clipboard-copy "<text>"\fR.
+Script blocks are never macro-transpiled so native \fB{ ... }\fR syntax and
+stack-trace line numbers are preserved verbatim across every language.
+See \fBassets/IMARKDOWN.md\fR for a complete guide and widget schema reference.
 .IP \(bu 2
 .B Soft-Refresh, Auto-Run & Page Controls:
 Pressing \fBEnter\fR, \fBTab\fR, or \fBShift+Tab\fR in an input (or toggling a
@@ -1199,7 +1218,7 @@ expansion. \fB{page}\fR / \fB{page: id="page1": title="..."}\fR defines pages
 (\fB{clear}\fR is kept for backwards compatibility). \fBtype="action"\fR runs
 scripts in-place; \fBtype="clipboard-copy"\fR copies \fBdata="..."\fR to the
 system clipboard and displays a confirmation toast (also available in scripts
-via \fB{clipboard-copy:"..."}\fR / \fBbm_clipboard\fR); \fBtype="back"\fR,
+via \fB$BASHMENU_BIN --ui-rpc-clipboard-copy "..."\fR); \fBtype="back"\fR,
 \fBtype="forward"\fR (or
 \fBaction="{back}"\fR/\fB"{forward}"\fR), and \fBpage="page1"\fR navigate
 between pages; \fBtype="submit"\fR/\fB"ok"\fR advance or close;
@@ -1256,7 +1275,7 @@ height: 70%
 interactive: true
 ---
 ````bashmenu-bash: id="lookup"
-{id:result="Hello $guestName ($(date '+%H:%M:%S'))"}
+"$BASHMENU_BIN" --ui-rpc-set-var "result" "Hello $guestName ($(date '+%H:%M:%S'))"
 ````
 Name: {input: default="{user}": id="guestName"}
 Result: {id:result}

@@ -2404,3 +2404,58 @@ fn test_submenu_rename_updates_submenu_title_issue_114() {
         Some("GitHub Tools")
     );
 }
+
+#[test]
+fn test_item_edit_modal_preview_box_uses_theme_border_color() {
+    use bashmenu_tui::ResolvedThemeStyles;
+    use menuedit_cli::ItemEditModal;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::{Color, Style};
+
+    let item = MenuItem {
+        label: "Terminal".to_string(),
+        r#type: MenuItemType::Command,
+        command: Some("bash".to_string()),
+        ..Default::default()
+    };
+    let mut modal = ItemEditModal::new(&item);
+    let styles = ResolvedThemeStyles {
+        background: Color::Indexed(234),
+        border: Color::Indexed(208),
+        text: Style::default().fg(Color::Indexed(252)),
+        ..Default::default()
+    };
+
+    let area = Rect::new(0, 0, 90, 32);
+    let mut buf = Buffer::empty(area);
+    let inner = modal.render(area, &styles, &mut buf);
+
+    let mut checked_top_corners = false;
+    let mut checked_side_bars = false;
+    for y in (inner.y + 1)..inner.y + inner.height.saturating_sub(2) {
+        let row: String = (inner.x..inner.x + inner.width)
+            .map(|x| buf[(x, y)].symbol())
+            .collect();
+        if let (Some(tl), Some(tr)) = (row.find('┌'), row.rfind('┐')) {
+            let tl_col = row[..tl].chars().count() as u16;
+            let tr_col = row[..tr].chars().count() as u16;
+            assert_eq!(buf[(inner.x + tl_col, y)].fg, Color::Indexed(208));
+            assert_eq!(buf[(inner.x + tr_col, y)].fg, Color::Indexed(208));
+            checked_top_corners = true;
+        }
+        if row.contains("Terminal") && row.contains('│') {
+            if let (Some(lb), Some(rb)) = (row.find('│'), row.rfind('│')) {
+                let lb_col = row[..lb].chars().count() as u16;
+                let rb_col = row[..rb].chars().count() as u16;
+                assert_eq!(buf[(inner.x + lb_col, y)].fg, Color::Indexed(208));
+                assert_eq!(buf[(inner.x + rb_col, y)].fg, Color::Indexed(208));
+                checked_side_bars = true;
+            }
+        }
+    }
+    assert!(
+        checked_top_corners && checked_side_bars,
+        "Preview box top corners and side bars must use theme border color"
+    );
+}

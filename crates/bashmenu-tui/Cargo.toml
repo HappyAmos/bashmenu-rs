@@ -18,3 +18,4 @@ serde_json = { workspace = true }
 image = { workspace = true }
 libc = { workspace = true }
 vt100 = { workspace = true }
+pulldown-cmark = { workspace = true }

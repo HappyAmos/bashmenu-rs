@@ -5,7 +5,8 @@ pub use preview::{
     extract_preview_cell_color, extract_preview_color_at, format_color_code,
     hit_test_syntax_preview, preview_tab_bar_layout, render_preview_pane,
     render_preview_pane_with_base, render_preview_pane_with_chrome, syntax_preview_token_spans,
-    toast_preview_boxes, PreviewTabSpan, SYNTAX_PREVIEW_ROWS,
+    theme_editor_preview_layout, toast_preview_boxes, FauxTabSpan, PreviewTabSpan,
+    ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
 use anyhow::Result;
@@ -992,6 +993,166 @@ impl ThemeEditorState {
             self.preview_mode.title()
         );
         true
+    }
+
+    /// Resets the currently selected sidebar token when the user presses `Delete`.
+    ///
+    /// - If a category header row (`TreeRow::Category`) is currently selected,
+    ///   does nothing and returns `None` for safety.
+    /// - On non-`1:Menu` tabs (`BashEdit`, `Modals`, `MenuEdit`, `Toasts`,
+    ///   `ThemeEdit`, `ShortcutEdit`, `Syntax`), resets color tokens to Inherit
+    ///   (`-1`) if an override is set.
+    /// - On the main `1:Menu` tab, resets color tokens to their default
+    ///   monochrome values from `Self::create_default_theme()`.
+    /// - Non-color tokens (borders, indicator, default icon, divider, marquee,
+    ///   toast style/char, wallpaper) reset to their monochrome defaults.
+    pub fn reset_selected_token_to_default(&mut self) -> Option<String> {
+        let rows = self.visible_rows();
+        let tok_idx = match rows.get(self.selected_row).copied() {
+            Some(TreeRow::Token(idx)) => idx,
+            _ => return None,
+        };
+        let token = self.tokens.get(tok_idx)?.clone();
+        match token.kind {
+            TokenKind::Color(ref key) => {
+                if self.active_activity() != ThemeActivity::MainMenu {
+                    if self.reset_color_token_to_inherit(key) {
+                        return Some(format!("Reset '{}' to Inherit (-1)", token.label));
+                    }
+                    None
+                } else {
+                    let mono = Self::create_default_theme();
+                    let default_color = resolve_activity_color(&mono, ThemeActivity::MainMenu, key);
+                    self.set_color_token_value(key, default_color);
+                    Some(format!("Reset '{}' to monochrome default", token.label))
+                }
+            }
+            TokenKind::WallpaperImage
+            | TokenKind::WallpaperOpacity
+            | TokenKind::WallpaperScaling
+            | TokenKind::WallpaperMode
+            | TokenKind::WallpaperClustering
+            | TokenKind::WallpaperQuantization => {
+                self.set_wallpaper_config(None);
+                Some("Wallpaper removed".to_string())
+            }
+            TokenKind::Indicator => {
+                let default_ind = Self::create_default_theme()
+                    .indicator
+                    .unwrap_or_else(|| "> ".to_string());
+                self.set_indicator(default_ind.clone());
+                Some(format!("Indicator reset to default '{}'", default_ind))
+            }
+            TokenKind::DefaultIcon => {
+                self.set_default_icon(bashmenu_core::DEFAULT_ITEM_ICON.to_string());
+                Some(format!(
+                    "Default icon reset to '{}'",
+                    bashmenu_core::DEFAULT_ITEM_ICON
+                ))
+            }
+            TokenKind::Border(ref key) => {
+                let mono = Self::create_default_theme();
+                let default_str = mono.window.as_ref().and_then(|win| match key.as_str() {
+                    "border_horizontal" => win.border_horizontal.as_deref(),
+                    "border_vertical" => win.border_vertical.as_deref(),
+                    "border_top_left" => win.border_top_left.as_deref(),
+                    "border_top_right" => win.border_top_right.as_deref(),
+                    "border_bottom_left" => win.border_bottom_left.as_deref(),
+                    "border_bottom_right" => win.border_bottom_right.as_deref(),
+                    "left_tee" => win.left_tee.as_deref(),
+                    "right_tee" => win.right_tee.as_deref(),
+                    "top_tee" => win.top_tee.as_deref(),
+                    "bottom_tee" => win.bottom_tee.as_deref(),
+                    "gutter_border" => win.gutter_border.as_deref(),
+                    "gutter_separator" => win.gutter_separator.as_deref(),
+                    "gutter_left_tee" => win.gutter_left_tee.as_deref(),
+                    "gutter_right_tee" => win.gutter_right_tee.as_deref(),
+                    "gutter_top_tee" => win.gutter_top_tee.as_deref(),
+                    "gutter_bottom_tee" => win.gutter_bottom_tee.as_deref(),
+                    _ => None,
+                });
+                if let Some(ch) = default_str.and_then(|s| s.chars().next()) {
+                    self.set_border_token(key, ch);
+                } else if let Some(win) = &mut self.current_theme.window {
+                    match key.as_str() {
+                        "border_horizontal" => win.border_horizontal = None,
+                        "border_vertical" => win.border_vertical = None,
+                        "border_top_left" => win.border_top_left = None,
+                        "border_top_right" => win.border_top_right = None,
+                        "border_bottom_left" => win.border_bottom_left = None,
+                        "border_bottom_right" => win.border_bottom_right = None,
+                        "left_tee" => win.left_tee = None,
+                        "right_tee" => win.right_tee = None,
+                        "top_tee" => win.top_tee = None,
+                        "bottom_tee" => win.bottom_tee = None,
+                        "gutter_border" => win.gutter_border = None,
+                        "gutter_separator" => win.gutter_separator = None,
+                        "gutter_left_tee" => win.gutter_left_tee = None,
+                        "gutter_right_tee" => win.gutter_right_tee = None,
+                        "gutter_top_tee" => win.gutter_top_tee = None,
+                        "gutter_bottom_tee" => win.gutter_bottom_tee = None,
+                        _ => {}
+                    }
+                    self.is_modified = true;
+                }
+                Some(format!("Reset '{}' to monochrome default", token.label))
+            }
+            TokenKind::DividerChar => {
+                let default_ch = Self::create_default_theme()
+                    .divider
+                    .and_then(|d| d.char)
+                    .and_then(|s| s.chars().next())
+                    .unwrap_or('─');
+                self.set_divider_char(default_ch);
+                Some(format!("Divider char reset to '{}'", default_ch))
+            }
+            TokenKind::DividerLength => {
+                let default_len = Self::create_default_theme()
+                    .divider
+                    .and_then(|d| d.length)
+                    .unwrap_or_else(|| "{window_width}".to_string());
+                if self.current_theme.divider.is_none() {
+                    self.current_theme.divider = Some(DividerConfig::default());
+                }
+                if let Some(div) = &mut self.current_theme.divider {
+                    div.length = Some(default_len.clone());
+                    self.is_modified = true;
+                    self.status_message = format!("Updated divider length to {}", default_len);
+                }
+                Some(format!("Divider length reset to '{}'", default_len))
+            }
+            TokenKind::MarqueeChar => {
+                let default_ch = Self::create_default_theme()
+                    .marquee
+                    .and_then(|m| m.char.chars().next())
+                    .unwrap_or('•');
+                self.set_marquee_char(default_ch);
+                Some(format!("Marquee char reset to '{}'", default_ch))
+            }
+            TokenKind::MarqueeGap => {
+                let default_gap = Self::create_default_theme()
+                    .marquee
+                    .map(|m| m.gap)
+                    .unwrap_or(5);
+                if self.current_theme.marquee.is_none() {
+                    self.current_theme.marquee = Some(MarqueeConfig::default());
+                }
+                if let Some(marq) = &mut self.current_theme.marquee {
+                    marq.gap = default_gap;
+                    self.is_modified = true;
+                    self.status_message = format!("Updated marquee gap to {}", default_gap);
+                }
+                Some(format!("Marquee gap reset to {}", default_gap))
+            }
+            TokenKind::ToastStyle => {
+                self.set_toast_style(ToastStyle::Bar);
+                Some("Toast style reset to 'Bar'".to_string())
+            }
+            TokenKind::ToastChar => {
+                self.set_toast_char('▌');
+                Some("Toast bar char reset to '▌'".to_string())
+            }
+        }
     }
 
     /// Updates a color token entry with a specified Ratatui Color (Indexed, RGB, or named).
@@ -2466,25 +2627,36 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 1, p_inner_x + 1, p_inner_x + left_w - 1));
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                let right_w = p_avail_w.saturating_sub(left_w + 1);
-                let sample_x = p_inner_x + left_w + 1;
-                spans.push((
-                    content_start_y,
-                    p_inner_x + 2,
-                    (p_inner_x + 12).min(p_inner_x + left_w - 1),
-                ));
-                if right_w >= 10 {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.faux_title_end > layout.faux_title_x {
                     spans.push((
-                        content_start_y,
-                        sample_x + 2,
-                        (sample_x + 18).min(sample_x + right_w - 1),
+                        layout.faux_win.y,
+                        layout.faux_title_x,
+                        layout.faux_title_end,
                     ));
-                    spans.push((
-                        content_start_y + 1,
-                        sample_x + 2,
-                        (sample_x + 15).min(sample_x + right_w - 1),
-                    ));
+                }
+                if layout.has_split {
+                    if layout.theme_label_end > layout.theme_label_x {
+                        spans.push((
+                            layout.input_row_y,
+                            layout.theme_label_x,
+                            layout.theme_label_end,
+                        ));
+                    }
+                    if layout.tree_rect.height >= 3 && layout.tree_title_end > layout.tree_title_x {
+                        spans.push((
+                            layout.tree_rect.y,
+                            layout.tree_title_x,
+                            layout.tree_title_end,
+                        ));
+                    }
+                    if layout.has_sample && layout.sample_title_end > layout.sample_title_x {
+                        spans.push((
+                            layout.sample_rect.y,
+                            layout.sample_title_x,
+                            layout.sample_title_end,
+                        ));
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2528,21 +2700,34 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 3, p_inner_x + 1, p_inner_x + left_w - 1));
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                let right_w = p_avail_w.saturating_sub(left_w + 1);
-                let sample_x = p_inner_x + left_w + 1;
-                let tree_inner_end = p_inner_x + left_w - 1;
-                if key == "highlight_text" {
-                    let token_text_end = (p_inner_x + 1 + 25).min(tree_inner_end);
-                    spans.push((content_start_y + 4, p_inner_x + 1, token_text_end));
-                    if right_w >= 10 {
-                        let sample_text_end = (sample_x + 1 + 13).min(sample_x + right_w - 1);
-                        spans.push((content_start_y + 1, sample_x + 1, sample_text_end));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    let tree_rect = layout.tree_rect;
+                    let tree_hl_y = tree_rect.y + 4;
+                    if tree_hl_y < tree_rect.bottom().saturating_sub(1) {
+                        let tree_inner_start = tree_rect.x + 1;
+                        let tree_inner_end = tree_rect.right().saturating_sub(1);
+                        if key == "highlight_text" {
+                            let token_text_end = (tree_inner_start + 25).min(tree_inner_end);
+                            spans.push((tree_hl_y, tree_inner_start, token_text_end));
+                        } else {
+                            spans.push((tree_hl_y, tree_inner_start, tree_inner_end));
+                        }
                     }
-                } else {
-                    spans.push((content_start_y + 4, p_inner_x + 1, tree_inner_end));
-                    if right_w >= 10 {
-                        spans.push((content_start_y + 1, sample_x + 1, sample_x + right_w - 1));
+                    if layout.has_sample {
+                        let sample_rect = layout.sample_rect;
+                        let sample_hl_y = sample_rect.y + 1;
+                        if sample_hl_y < layout.sample_menu_max_y {
+                            let sample_inner_start = sample_rect.x + 1;
+                            let sample_inner_end = sample_rect.right().saturating_sub(1);
+                            if key == "highlight_text" {
+                                let sample_text_end =
+                                    (sample_inner_start + 13).min(sample_inner_end);
+                                spans.push((sample_hl_y, sample_inner_start, sample_text_end));
+                            } else {
+                                spans.push((sample_hl_y, sample_inner_start, sample_inner_end));
+                            }
+                        }
                     }
                 }
             }
@@ -2602,6 +2787,28 @@ pub fn get_token_preview_spans(
                         spans.push((mod_y + 5, inp_x, inp_end));
                     }
                 }
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split && layout.input_box_end > layout.input_box_x {
+                    match key.as_str() {
+                        "input_box_text" | "input_box_unfocused_text" => {
+                            if layout.input_text_end > layout.input_text_x {
+                                spans.push((
+                                    layout.input_row_y,
+                                    layout.input_text_x,
+                                    layout.input_text_end,
+                                ));
+                            }
+                        }
+                        _ => {
+                            spans.push((
+                                layout.input_row_y,
+                                layout.input_box_x,
+                                layout.input_box_end,
+                            ));
+                        }
+                    }
+                }
             }
         }
         TokenKind::Color(key) if key == "selected_tab" || key == "selected_tab_text" => {
@@ -2613,6 +2820,15 @@ pub fn get_token_preview_spans(
             }
             if mode == PreviewMode::TextEditor {
                 spans.push((content_start_y, p_inner_x, p_inner_x + 17));
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    for tab in &layout.faux_tabs {
+                        if tab.is_selected {
+                            spans.push((layout.tabs_rect.y, tab.x_start, tab.x_end));
+                        }
+                    }
+                }
             }
         }
         TokenKind::Color(key) if key == "unselected_tab" => {
@@ -2623,6 +2839,15 @@ pub fn get_token_preview_spans(
             }
             if mode == PreviewMode::TextEditor {
                 spans.push((content_start_y, p_inner_x + 17, p_inner_x + 30));
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    for tab in &layout.faux_tabs {
+                        if !tab.is_selected {
+                            spans.push((layout.tabs_rect.y, tab.x_start, tab.x_end));
+                        }
+                    }
+                }
             }
         }
         TokenKind::Color(key) if key == "line_numbers" => {
@@ -2704,9 +2929,29 @@ pub fn get_token_preview_spans(
                 }
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                for r in [3_u16, 5, 6] {
-                    spans.push((content_start_y + r, p_inner_x + 1, p_inner_x + left_w - 1));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    let tree_rect = layout.tree_rect;
+                    let tree_max_y = tree_rect.bottom().saturating_sub(1);
+                    for r in [3_u16, 5, 6] {
+                        let y = tree_rect.y + r;
+                        if y < tree_max_y {
+                            spans.push((y, tree_rect.x + 1, tree_rect.right().saturating_sub(1)));
+                        }
+                    }
+                    if layout.has_sample {
+                        let sample_rect = layout.sample_rect;
+                        for r in [2_u16, 4] {
+                            let y = sample_rect.y + r;
+                            if y < layout.sample_menu_max_y {
+                                spans.push((
+                                    y,
+                                    sample_rect.x + 1,
+                                    sample_rect.right().saturating_sub(1),
+                                ));
+                            }
+                        }
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2783,9 +3028,25 @@ pub fn get_token_preview_spans(
                 }
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                for r in [1_u16, 2, 7] {
-                    spans.push((content_start_y + r, p_inner_x + 1, p_inner_x + left_w - 1));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    let tree_rect = layout.tree_rect;
+                    let tree_max_y = tree_rect.bottom().saturating_sub(1);
+                    for r in [1_u16, 2, 7] {
+                        let y = tree_rect.y + r;
+                        if y < tree_max_y {
+                            spans.push((y, tree_rect.x + 1, tree_rect.right().saturating_sub(1)));
+                        }
+                    }
+                    if layout.has_sample {
+                        let chev_y = layout.sample_rect.y + 2;
+                        let chev_x = layout.sample_rect.x + 12; // "  2. Files »"
+                        if chev_y < layout.sample_menu_max_y
+                            && chev_x < layout.sample_rect.right().saturating_sub(1)
+                        {
+                            spans.push((chev_y, chev_x, chev_x + 1));
+                        }
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2830,6 +3091,29 @@ pub fn get_token_preview_spans(
                     spans.push((content_start_y + 3, insp_x + 1, insp_x + right_w - 1));
                 }
             }
+            PreviewMode::ThemeEditor => {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                let max_x = p_inner_x + p_avail_w;
+                for (off, w) in [(0_u16, 5_u16), (12, 5), (28, 8)] {
+                    let x0 = p_inner_x + off;
+                    let x1 = (x0 + w).min(max_x);
+                    if x1 > x0 {
+                        spans.push((layout.footer_y, x0, x1));
+                    }
+                }
+                if layout.has_sample {
+                    let sx = layout.sample_rect.x + 3; // "  2." / "  3."
+                    let s_end = (sx + 2).min(layout.sample_rect.right().saturating_sub(1));
+                    if s_end > sx {
+                        for r in [2_u16, 4] {
+                            let y = layout.sample_rect.y + r;
+                            if y < layout.sample_menu_max_y {
+                                spans.push((y, sx, s_end));
+                            }
+                        }
+                    }
+                }
+            }
             _ => {
                 // Shortcut keys in inactive menu items (active item shortcut adopts highlight_text)
                 spans.push((content_start_y + 1, p_inner_x + 6, p_inner_x + 9));
@@ -2861,13 +3145,17 @@ pub fn get_token_preview_spans(
                 ));
             }
             PreviewMode::ThemeEditor => {
-                let div_y = bot_y.saturating_sub(2);
-                spans.push((div_y, p_inner_x, p_inner_x + p_avail_w));
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                let right_w = p_avail_w.saturating_sub(left_w + 1);
-                if right_w >= 10 {
-                    let sx = p_inner_x + left_w + 3;
-                    spans.push((content_start_y + 3, sx, (sx + 8).min(p_inner_x + p_avail_w)));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                spans.push((layout.div_y, p_inner_x, p_inner_x + p_avail_w));
+                if layout.has_sample {
+                    let s_div = layout.sample_rect.y + 3;
+                    if s_div < layout.sample_menu_max_y {
+                        spans.push((
+                            s_div,
+                            layout.sample_rect.x + 1,
+                            layout.sample_rect.right().saturating_sub(1),
+                        ));
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2905,10 +3193,17 @@ pub fn get_token_preview_spans(
                     mod_x + mod_w.saturating_sub(12),
                 ));
             }
-            PreviewMode::TextEditor
-            | PreviewMode::MenuEditor
-            | PreviewMode::ThemeEditor
-            | PreviewMode::ShortcutEditor => {
+            PreviewMode::ThemeEditor => {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                spans.push((layout.footer_y, p_inner_x, p_inner_x + p_avail_w));
+                if layout.has_sample_gutter {
+                    let sx = layout.sample_rect.x + 1;
+                    if layout.sample_sep_col > sx {
+                        spans.push((layout.sample_gutter_y, sx, layout.sample_sep_col));
+                    }
+                }
+            }
+            PreviewMode::TextEditor | PreviewMode::MenuEditor | PreviewMode::ShortcutEditor => {
                 let footer_y = bot_y.saturating_sub(1);
                 spans.push((footer_y, p_inner_x, p_inner_x + p_avail_w));
             }
@@ -2937,6 +3232,16 @@ pub fn get_token_preview_spans(
                     mod_x + mod_w - 1,
                 ));
             }
+            PreviewMode::ThemeEditor => {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_sample_gutter {
+                    let start_x = layout.sample_sep_col + 1;
+                    let end_x = layout.sample_rect.right().saturating_sub(1);
+                    if end_x > start_x {
+                        spans.push((layout.sample_gutter_y, start_x, end_x));
+                    }
+                }
+            }
             _ => {
                 spans.push((
                     gt_y + 1,
@@ -2961,6 +3266,11 @@ pub fn get_token_preview_spans(
                 let mod_y = content_start_y + (p_avail_h.saturating_sub(mod_h)) / 2;
                 let close_x = mod_x + mod_w.saturating_sub(4);
                 spans.push((mod_y, close_x, close_x + 3));
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if let Some(close_x) = layout.close_x {
+                    spans.push((layout.faux_win.y, close_x, close_x + 3));
+                }
             } else {
                 let close_x = right_area.x + right_area.width.saturating_sub(4);
                 spans.push((right_area.y, close_x, close_x + 3));
@@ -2978,12 +3288,14 @@ pub fn get_token_preview_spans(
                 }
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                spans.push((
-                    content_start_y + 2,
-                    p_inner_x + left_w - 1,
-                    p_inner_x + left_w,
-                ));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split && layout.tree_rect.height > 4 {
+                    spans.push((
+                        layout.tree_rect.y + 2,
+                        layout.tree_rect.right().saturating_sub(1),
+                        layout.tree_rect.right(),
+                    ));
+                }
             }
             PreviewMode::ShortcutEditor => {
                 let left_w = p_avail_w / 2;
@@ -3278,4 +3590,111 @@ pub fn render_root_frame(
         .border_style(border_style)
         .style(Style::default().bg(styles.background));
     root_block.render(area, buf);
+}
+
+/// Normalizes named ANSI `Color::Black..=Color::White` variants to canonical
+/// `Color::Indexed(0..=15)` so theme swatches match `ColorPickerModal` indices.
+fn normalize_swatch_color(color: Color) -> Option<Color> {
+    match color {
+        Color::Reset => None,
+        Color::Indexed(c) => Some(Color::Indexed(c)),
+        Color::Rgb(r, g, b) => Some(Color::Rgb(r, g, b)),
+        Color::Black => Some(Color::Indexed(0)),
+        Color::Red => Some(Color::Indexed(1)),
+        Color::Green => Some(Color::Indexed(2)),
+        Color::Yellow => Some(Color::Indexed(3)),
+        Color::Blue => Some(Color::Indexed(4)),
+        Color::Magenta => Some(Color::Indexed(5)),
+        Color::Cyan => Some(Color::Indexed(6)),
+        Color::Gray => Some(Color::Indexed(7)),
+        Color::DarkGray => Some(Color::Indexed(8)),
+        Color::LightRed => Some(Color::Indexed(9)),
+        Color::LightGreen => Some(Color::Indexed(10)),
+        Color::LightYellow => Some(Color::Indexed(11)),
+        Color::LightBlue => Some(Color::Indexed(12)),
+        Color::LightMagenta => Some(Color::Indexed(13)),
+        Color::LightCyan => Some(Color::Indexed(14)),
+        Color::White => Some(Color::Indexed(15)),
+    }
+}
+
+/// Recursively collects concrete (non-inherit) colors from a JSON theme value.
+fn collect_colors_from_json(
+    val: &serde_json::Value,
+    seen: &mut HashSet<Color>,
+    out: &mut Vec<Color>,
+) {
+    match val {
+        serde_json::Value::Object(map) => {
+            for v in map.values() {
+                collect_colors_from_json(v, seen, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_colors_from_json(item, seen, out);
+            }
+        }
+        _ => {
+            if let Some(raw) =
+                bashmenu_tui::parse_color_value_with_tier(val, bashmenu_tui::ColorTier::TrueColor)
+            {
+                if let Some(norm) = normalize_swatch_color(raw) {
+                    if seen.insert(norm) {
+                        out.push(norm);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Collects all unique concrete colors utilized in `theme` across the base
+/// palette, all activity override sub-maps, and every resolved token across all
+/// `ThemeActivity` tabs (including `8:Syntax`), skipping `-1` / inherit values
+/// and sorting visually (grayscale dark-to-light, then chromatic by hue bucket
+/// and luminance).
+pub fn collect_theme_colors(theme: &Theme) -> Vec<Color> {
+    let mut seen = HashSet::new();
+    let mut colors = Vec::new();
+
+    // 1. Explicit non-inherit colors stored in the theme's palette & activity maps
+    let palette_map = theme
+        .colors_256
+        .as_ref()
+        .or(theme.colors_16.as_ref())
+        .or(theme.colors_8.as_ref());
+    if let Some(map) = palette_map {
+        for v in map.values() {
+            collect_colors_from_json(v, &mut seen, &mut colors);
+        }
+    }
+
+    // 2. Every actively resolved token color across all ThemeActivity tabs
+    //    (MainMenu, BashEdit, Modals, MenuEdit, Toasts, ThemeEdit, ShortcutEdit, Syntax)
+    for mode in PreviewMode::ALL {
+        let activity = mode.activity();
+        for &tok in activity.supported_tokens() {
+            if let Some(norm) = normalize_swatch_color(resolve_activity_color(theme, activity, tok))
+            {
+                if seen.insert(norm) {
+                    colors.push(norm);
+                }
+            }
+        }
+    }
+
+    colors.sort_by_key(|&c| {
+        let (r, g, b) = bashmenu_tui::color_to_rgb(c);
+        let (h, s, _v) = bashmenu_tui::modals::color_picker::rgb_to_hsv(r, g, b);
+        let lum = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
+        let is_chromatic = u8::from(s >= 0.08);
+        let hue_bucket = if is_chromatic == 1 {
+            ((h / 15.0).floor() as u16) % 24
+        } else {
+            0
+        };
+        (is_chromatic, hue_bucket, lum, r, g, b)
+    });
+    colors
 }

@@ -8,8 +8,8 @@ interactive: true
 ````bashmenu-bash: id="runLookup"
 #!/usr/bin/env bash
 # Compute values in Bash and write them back to the Markdown document
-# using {id:varName="value"} — stays on the same page when triggered by
-# {button: type="action": ...}!
+# using "$BASHMENU_BIN" --ui-rpc-set-var — stays on the same page when
+# triggered by {button: type="action": ...}!
 NOW=$(date '+%H:%M:%S')
 UPPER_NAME=$(printf '%s' "$guestName" | tr '[:lower:]' '[:upper:]')
 SECRET_LEN=${#secretPin}
@@ -20,8 +20,8 @@ else
     SUMMARY="Hello $UPPER_NAME ($favTheme) | PIN length: $SECRET_LEN"
 fi
 
-{id:lastRun="$NOW"}
-{id:computedSummary="$SUMMARY"}
+"$BASHMENU_BIN" --ui-rpc-set-var "lastRun" "$NOW"
+"$BASHMENU_BIN" --ui-rpc-set-var "computedSummary" "$SUMMARY"
 ````
 
 ````bashmenu-bash: id="getGuess"
@@ -33,17 +33,17 @@ fi
 # -------------------------------------------------
 COUNT=0
 while true; do
-    GUESS="{param:'Guess a number {id:guestName} (q to quit):'}"
+    GUESS=$("$BASHMENU_BIN" --ui-rpc-param "" "Guess a number $guestName (q to quit):" "" "0") || exit 0
     case "$GUESS" in
         [Qq]*)
-            {id:guessCount="$COUNT"}
-            {id:lastGuess="${LAST_GUESS:-none}"}
+            "$BASHMENU_BIN" --ui-rpc-set-var "guessCount" "$COUNT"
+            "$BASHMENU_BIN" --ui-rpc-set-var "lastGuess" "${LAST_GUESS:-none}"
             exit 0
             ;;
         *)
             COUNT=$((COUNT + 1))
             LAST_GUESS="$GUESS"
-            {message:"You entered $GUESS (attempt #$COUNT). My turn, I'm guessing your age is {id:guestAge}!"}
+            "$BASHMENU_BIN" --ui-rpc-message "" "You entered $GUESS (attempt #$COUNT). My turn, I'm guessing your age is $guestAge!"
             ;;
     esac
 done
@@ -51,8 +51,8 @@ done
 
 ````bashmenu-bash:id=fnLsla
 #!/usr/bin/env bash
-RESULT=$((ls -la))
-{id:lsla="$RESULT"}
+RESULT=$(ls -la)
+"$BASHMENU_BIN" --ui-rpc-set-var "lsla" "$RESULT"
 ````
 
 {run: fnLsla}
