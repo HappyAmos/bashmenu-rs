@@ -34,13 +34,14 @@ pub struct CliArgs {
     #[arg(short = 'd', long = "directory")]
     pub directory: bool,
 
-    /// Fetch a cheatsheet from https://cheat.sh via curl (omit query for the standard https://cheat.sh document).
+    /// Fetch a cheatsheet from <https://cheat.sh> via curl (omit query for the standard <https://cheat.sh> document).
     #[arg(
         short = 'w',
         long = "web",
         value_name = "QUERY",
         num_args = 0..=1,
-        default_missing_value = ""
+        default_missing_value = "",
+        help = "Fetch a cheatsheet from https://cheat.sh via curl (omit query for the standard https://cheat.sh document)."
     )]
     pub web: Option<String>,
 
