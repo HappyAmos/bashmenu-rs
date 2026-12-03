@@ -1078,6 +1078,26 @@ impl MarkdownRenderer {
                         "details" => {
                             self.ensure_blank_line();
                         }
+                        "fieldset" => {
+                            self.ensure_blank_line();
+                            let rule_color = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Punctuation,
+                                false,
+                                false,
+                                false,
+                                true,
+                            );
+                            let inner_w = self.width.saturating_sub(2);
+                            self.output.push_str(&format!(
+                                "{rule_color}┌{}┐\x1b[0m\n",
+                                "─".repeat(inner_w)
+                            ));
+                            self.blockquote_depth += 1;
+                        }
+                        "legend" => {
+                            self.flush_line();
+                            self.bold = true;
+                        }
                         "summary" => {
                             self.flush_line();
                             self.bold = true;
@@ -1143,6 +1163,24 @@ impl MarkdownRenderer {
                             self.in_table = false;
                             self.render_table();
                         }
+                    }
+                    "fieldset" => {
+                        self.flush_line();
+                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+                        let rule_color = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Punctuation,
+                            false,
+                            false,
+                            false,
+                            true,
+                        );
+                        let inner_w = self.width.saturating_sub(2);
+                        self.output
+                            .push_str(&format!("{rule_color}└{}┘\x1b[0m\n", "─".repeat(inner_w)));
+                    }
+                    "legend" => {
+                        self.bold = false;
+                        self.flush_line();
                     }
                     "summary" => {
                         self.bold = false;

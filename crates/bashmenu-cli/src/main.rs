@@ -278,68 +278,113 @@ fn build_interactive_form_modal(
         .map(|t| interpolate_placeholders(t, safe_ctx))
         .unwrap_or_else(|| fallback_title.to_string());
     let doc = bashmenu_core::parse_interactive_markdown_doc(body);
+    fn interpolate_form_block(
+        b: bashmenu_core::MarkdownFormBlock,
+        safe_ctx: &MacroContext<'_>,
+    ) -> bashmenu_core::MarkdownFormBlock {
+        match b {
+            bashmenu_core::MarkdownFormBlock::Text(t) => {
+                bashmenu_core::MarkdownFormBlock::Text(interpolate_placeholders(&t, safe_ctx))
+            }
+            bashmenu_core::MarkdownFormBlock::AlignedText { text, align, dir } => {
+                bashmenu_core::MarkdownFormBlock::AlignedText {
+                    text: interpolate_placeholders(&text, safe_ctx),
+                    align,
+                    dir,
+                }
+            }
+            bashmenu_core::MarkdownFormBlock::Input { prefix, mut spec } => {
+                let prefix = prefix.map(|p| interpolate_placeholders(&p, safe_ctx));
+                if spec.default_value.contains('{') {
+                    spec.default_value = interpolate_placeholders(&spec.default_value, safe_ctx);
+                }
+                bashmenu_core::MarkdownFormBlock::Input { prefix, spec }
+            }
+            bashmenu_core::MarkdownFormBlock::Radio(mut spec) => {
+                for opt in &mut spec.options {
+                    if opt.contains('{') {
+                        *opt = interpolate_placeholders(opt, safe_ctx);
+                    }
+                }
+                bashmenu_core::MarkdownFormBlock::Radio(spec)
+            }
+            bashmenu_core::MarkdownFormBlock::Checkbox(mut spec) => {
+                if spec.label.contains('{') {
+                    spec.label = interpolate_placeholders(&spec.label, safe_ctx);
+                }
+                bashmenu_core::MarkdownFormBlock::Checkbox(spec)
+            }
+            bashmenu_core::MarkdownFormBlock::Buttons(mut btns) => {
+                for btn in &mut btns {
+                    if let Some(ref mut lbl) = btn.label {
+                        if lbl.contains('{') {
+                            *lbl = interpolate_placeholders(lbl, safe_ctx);
+                        }
+                    }
+                    if let Some(ref mut raw_args) = btn.args {
+                        if raw_args.contains('{') {
+                            *raw_args = interpolate_placeholders(raw_args, safe_ctx);
+                        }
+                    }
+                    if let Some(ref mut raw_data) = btn.data {
+                        if raw_data.contains('{') {
+                            *raw_data = interpolate_placeholders(raw_data, safe_ctx);
+                        }
+                    }
+                }
+                bashmenu_core::MarkdownFormBlock::Buttons(btns)
+            }
+            bashmenu_core::MarkdownFormBlock::Run { id, mut args } => {
+                if let Some(ref mut raw_args) = args {
+                    if raw_args.contains('{') {
+                        *raw_args = interpolate_placeholders(raw_args, safe_ctx);
+                    }
+                }
+                bashmenu_core::MarkdownFormBlock::Run { id, args }
+            }
+            bashmenu_core::MarkdownFormBlock::Fieldset {
+                legend,
+                align,
+                dir,
+                children,
+            } => bashmenu_core::MarkdownFormBlock::Fieldset {
+                legend: legend.map(|l| interpolate_placeholders(&l, safe_ctx)),
+                align,
+                dir,
+                children: children
+                    .into_iter()
+                    .map(|c| interpolate_form_block(c, safe_ctx))
+                    .collect(),
+            },
+            bashmenu_core::MarkdownFormBlock::Row {
+                gap,
+                stack_below,
+                dir,
+                cols,
+            } => bashmenu_core::MarkdownFormBlock::Row {
+                gap,
+                stack_below,
+                dir,
+                cols: cols
+                    .into_iter()
+                    .map(|col| bashmenu_core::ColumnBlock {
+                        width: col.width,
+                        children: col
+                            .children
+                            .into_iter()
+                            .map(|c| interpolate_form_block(c, safe_ctx))
+                            .collect(),
+                    })
+                    .collect(),
+            },
+        }
+    }
     let interpolated_pages: Vec<Vec<bashmenu_core::MarkdownFormBlock>> = doc
         .pages
         .into_iter()
         .map(|page| {
             page.into_iter()
-                .map(|b| match b {
-                    bashmenu_core::MarkdownFormBlock::Text(t) => {
-                        bashmenu_core::MarkdownFormBlock::Text(interpolate_placeholders(
-                            &t, safe_ctx,
-                        ))
-                    }
-                    bashmenu_core::MarkdownFormBlock::Input { prefix, mut spec } => {
-                        let prefix = prefix.map(|p| interpolate_placeholders(&p, safe_ctx));
-                        if spec.default_value.contains('{') {
-                            spec.default_value =
-                                interpolate_placeholders(&spec.default_value, safe_ctx);
-                        }
-                        bashmenu_core::MarkdownFormBlock::Input { prefix, spec }
-                    }
-                    bashmenu_core::MarkdownFormBlock::Radio(mut spec) => {
-                        for opt in &mut spec.options {
-                            if opt.contains('{') {
-                                *opt = interpolate_placeholders(opt, safe_ctx);
-                            }
-                        }
-                        bashmenu_core::MarkdownFormBlock::Radio(spec)
-                    }
-                    bashmenu_core::MarkdownFormBlock::Checkbox(mut spec) => {
-                        if spec.label.contains('{') {
-                            spec.label = interpolate_placeholders(&spec.label, safe_ctx);
-                        }
-                        bashmenu_core::MarkdownFormBlock::Checkbox(spec)
-                    }
-                    bashmenu_core::MarkdownFormBlock::Buttons(mut btns) => {
-                        for btn in &mut btns {
-                            if let Some(ref mut lbl) = btn.label {
-                                if lbl.contains('{') {
-                                    *lbl = interpolate_placeholders(lbl, safe_ctx);
-                                }
-                            }
-                            if let Some(ref mut raw_args) = btn.args {
-                                if raw_args.contains('{') {
-                                    *raw_args = interpolate_placeholders(raw_args, safe_ctx);
-                                }
-                            }
-                            if let Some(ref mut raw_data) = btn.data {
-                                if raw_data.contains('{') {
-                                    *raw_data = interpolate_placeholders(raw_data, safe_ctx);
-                                }
-                            }
-                        }
-                        bashmenu_core::MarkdownFormBlock::Buttons(btns)
-                    }
-                    bashmenu_core::MarkdownFormBlock::Run { id, mut args } => {
-                        if let Some(ref mut raw_args) = args {
-                            if raw_args.contains('{') {
-                                *raw_args = interpolate_placeholders(raw_args, safe_ctx);
-                            }
-                        }
-                        bashmenu_core::MarkdownFormBlock::Run { id, args }
-                    }
-                })
+                .map(|b| interpolate_form_block(b, safe_ctx))
                 .collect()
         })
         .collect();

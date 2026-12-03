@@ -170,11 +170,41 @@ pub struct PageMeta {
     pub dir: Option<crate::html::TextDir>,
 }
 
-/// A rendered element inside an interactive Markdown form document.
+/// Column width specification for a `<col width="...">` inside a `<row>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnWidth {
+    /// Shares remaining horizontal space equally among `Auto` sibling columns.
+    #[default]
+    Auto,
+    /// Proportional share (`1..=100`) of available row width (excluding gaps).
+    Percent(u8),
+    /// Fixed terminal column count.
+    Fixed(u16),
+}
+
+/// A single column inside a responsive `<row>` layout container.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ColumnBlock {
+    /// Requested column width (`auto`, `50%`, or fixed columns).
+    pub width: ColumnWidth,
+    /// Child blocks rendered inside this column.
+    pub children: Vec<MarkdownFormBlock>,
+}
+
+/// A rendered element inside an interactive Markdown/HTML form document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownFormBlock {
     /// Standard static Markdown text (may contain live `{id:<name>}` placeholders).
     Text(String),
+    /// Explicitly aligned or directional text block (`<p align="...">`, `<center>`, `<div dir="rtl">`).
+    AlignedText {
+        /// Markdown/text body (may contain live `{id:<name>}` placeholders).
+        text: String,
+        /// Requested horizontal alignment.
+        align: crate::html::Align,
+        /// Optional reading direction override (`ltr` / `rtl`).
+        dir: Option<crate::html::TextDir>,
+    },
     /// Embedded interactive `{input:...}` widget with optional same-line label prefix.
     Input {
         /// Preceding text on the same line for single-line inline inputs
@@ -195,6 +225,28 @@ pub enum MarkdownFormBlock {
         id: String,
         /// Optional raw argument string (`args="..."`) passed as `$1`, `$2`, ...
         args: Option<String>,
+    },
+    /// Bordered group box (`<fieldset><legend>...</legend>...</fieldset>`).
+    Fieldset {
+        /// Optional `<legend>` title rendered on the top border.
+        legend: Option<String>,
+        /// Alignment for the legend and default inner text.
+        align: crate::html::Align,
+        /// Optional reading direction override (`ltr` / `rtl`).
+        dir: Option<crate::html::TextDir>,
+        /// Nested child blocks rendered inside the box.
+        children: Vec<MarkdownFormBlock>,
+    },
+    /// Responsive multi-column grid (`<row gap="2" stack-below="70"><col>...</col></row>`).
+    Row {
+        /// Column gap in terminal cells (default `2`).
+        gap: u16,
+        /// Terminal width threshold below which columns stack vertically (default `60`).
+        stack_below: u16,
+        /// Optional reading direction override (`ltr` / `rtl`, mirrors column order).
+        dir: Option<crate::html::TextDir>,
+        /// Ordered columns.
+        cols: Vec<ColumnBlock>,
     },
 }
 
@@ -1202,6 +1254,120 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
             continue;
         }
 
+        // Check for HTML `<fieldset ...>` / `</fieldset>` bordered group box
+        if let Some((fs_align, fs_dir)) = parse_html_fieldset_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let mut inner_lines = String::new();
+            let mut depth = 1usize;
+            let mut legend: Option<String> = None;
+            for inner_line in lines.by_ref() {
+                let t = inner_line.trim();
+                let tl = t.to_ascii_lowercase();
+                if tl.starts_with("<fieldset") && t.ends_with('>') {
+                    depth += 1;
+                } else if tl == "</fieldset>" {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                } else if depth == 1 && legend.is_none() {
+                    if let Some(leg) = parse_html_legend_line(t) {
+                        legend = Some(leg);
+                        continue;
+                    }
+                }
+                inner_lines.push_str(inner_line);
+            }
+            let sub_doc = parse_interactive_markdown_doc(&inner_lines);
+            reserved_scripts.extend(sub_doc.reserved_scripts);
+            let children: Vec<MarkdownFormBlock> = sub_doc.pages.into_iter().flatten().collect();
+            current_page.push(MarkdownFormBlock::Fieldset {
+                legend,
+                align: fs_align,
+                dir: fs_dir,
+                children,
+            });
+            continue;
+        }
+
+        // Check for HTML `<row gap="2" stack-below="70">` multi-column grid
+        if let Some((gap, stack_below, row_dir)) = parse_html_row_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let mut cols: Vec<ColumnBlock> = Vec::new();
+            let mut active_col_width: Option<ColumnWidth> = None;
+            let mut col_buf = String::new();
+            let mut row_depth = 1usize;
+            for inner_line in lines.by_ref() {
+                let t = inner_line.trim();
+                let tl = t.to_ascii_lowercase();
+                if tl.starts_with("<row") && t.ends_with('>') {
+                    row_depth += 1;
+                } else if tl == "</row>" {
+                    row_depth -= 1;
+                    if row_depth == 0 {
+                        if let Some(w) = active_col_width.take() {
+                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            reserved_scripts.extend(sub.reserved_scripts);
+                            cols.push(ColumnBlock {
+                                width: w,
+                                children: sub.pages.into_iter().flatten().collect(),
+                            });
+                            col_buf.clear();
+                        }
+                        break;
+                    }
+                } else if row_depth == 1 {
+                    if let Some(w) = parse_html_col_open(t) {
+                        if let Some(prev_w) = active_col_width.take() {
+                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            reserved_scripts.extend(sub.reserved_scripts);
+                            cols.push(ColumnBlock {
+                                width: prev_w,
+                                children: sub.pages.into_iter().flatten().collect(),
+                            });
+                            col_buf.clear();
+                        }
+                        active_col_width = Some(w);
+                        continue;
+                    } else if tl == "</col>" {
+                        if let Some(w) = active_col_width.take() {
+                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            reserved_scripts.extend(sub.reserved_scripts);
+                            cols.push(ColumnBlock {
+                                width: w,
+                                children: sub.pages.into_iter().flatten().collect(),
+                            });
+                            col_buf.clear();
+                        }
+                        continue;
+                    }
+                }
+                if active_col_width.is_some() {
+                    col_buf.push_str(inner_line);
+                }
+            }
+            if !cols.is_empty() {
+                current_page.push(MarkdownFormBlock::Row {
+                    gap,
+                    stack_below,
+                    dir: row_dir,
+                    cols,
+                });
+            }
+            continue;
+        }
+
+        // Check for single-line aligned / directional HTML text (`<center>`, `<p align="...">`, `<div dir="rtl">`)
+        if let Some((aligned_text, align, dir)) = parse_html_aligned_text_line(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            current_page.push(MarkdownFormBlock::AlignedText {
+                text: aligned_text,
+                align,
+                dir,
+            });
+            continue;
+        }
+
         // Check for HTML `<form action="#handler">` / `</form>`
         if let Some(action_opt) = parse_html_form_open(line) {
             flush_text(&mut text_buf, &mut current_page);
@@ -1778,6 +1944,242 @@ fn try_parse_html_form_line(
         current_page.push(MarkdownFormBlock::Buttons(buttons_row));
     }
     true
+}
+
+/// Parses an opening `<fieldset align="..." dir="...">` tag line.
+fn parse_html_fieldset_open(
+    line: &str,
+) -> Option<(crate::html::Align, Option<crate::html::TextDir>)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<fieldset") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "fieldset" {
+        return None;
+    }
+    let align = crate::html::extract_html_align(attrs).unwrap_or(crate::html::Align::Start);
+    let dir = crate::html::extract_html_dir(attrs);
+    Some((align, dir))
+}
+
+/// Parses a `<legend>Title</legend>` line inside a `<fieldset>`.
+fn parse_html_legend_line(trimmed: &str) -> Option<String> {
+    if !trimmed.to_ascii_lowercase().starts_with("<legend") {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    let mut in_legend = false;
+    let mut text = String::new();
+    for tok in tokens {
+        match tok {
+            crate::html::HtmlToken::StartTag { name, .. } if name == "legend" => {
+                in_legend = true;
+            }
+            crate::html::HtmlToken::EndTag { name } if name == "legend" => {
+                return Some(text.trim().to_string());
+            }
+            crate::html::HtmlToken::Text(t) if in_legend => text.push_str(&t),
+            _ => {}
+        }
+    }
+    if in_legend && !text.trim().is_empty() {
+        Some(text.trim().to_string())
+    } else {
+        None
+    }
+}
+
+/// Parses an opening `<row gap="2" stack-below="70" dir="ltr|rtl">` tag line.
+fn parse_html_row_open(line: &str) -> Option<(u16, u16, Option<crate::html::TextDir>)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<row") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "row" {
+        return None;
+    }
+    let gap = crate::html::html_attr(attrs, "gap")
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(2);
+    let stack_below = crate::html::html_attr(attrs, "stack-below")
+        .or_else(|| crate::html::html_attr(attrs, "stack_below"))
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(60);
+    let dir = crate::html::extract_html_dir(attrs);
+    Some((gap, stack_below, dir))
+}
+
+/// Parses an opening `<col width="50%">` tag line.
+fn parse_html_col_open(trimmed: &str) -> Option<ColumnWidth> {
+    if !trimmed.to_ascii_lowercase().starts_with("<col") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "col" {
+        return None;
+    }
+    let width = match crate::html::html_attr(attrs, "width").map(str::trim) {
+        None | Some("") | Some("auto") => ColumnWidth::Auto,
+        Some(s) if s.ends_with('%') => s
+            .trim_end_matches('%')
+            .trim()
+            .parse::<u8>()
+            .ok()
+            .map(|p| ColumnWidth::Percent(p.clamp(1, 100)))
+            .unwrap_or(ColumnWidth::Auto),
+        Some(s) => s
+            .parse::<u16>()
+            .ok()
+            .filter(|&n| n > 0)
+            .map(ColumnWidth::Fixed)
+            .unwrap_or(ColumnWidth::Auto),
+    };
+    Some(width)
+}
+
+/// Parses a single-line aligned or directional HTML text element such as
+/// `<center>Title</center>`, `<p align="right">Text</p>`, or `<div dir="rtl">Text</div>`.
+fn parse_html_aligned_text_line(
+    line: &str,
+) -> Option<(String, crate::html::Align, Option<crate::html::TextDir>)> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('<') || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() < 3 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = tokens.first()? else {
+        return None;
+    };
+    let crate::html::HtmlToken::EndTag { name: end_name } = tokens.last()? else {
+        return None;
+    };
+    if name != end_name {
+        return None;
+    }
+    let align = if name == "center" {
+        Some(crate::html::Align::Center)
+    } else if matches!(
+        name.as_str(),
+        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+    ) {
+        crate::html::extract_html_align(attrs)
+    } else {
+        return None;
+    };
+    let dir = crate::html::extract_html_dir(attrs);
+    if align.is_none() && dir.is_none() {
+        return None;
+    }
+    // Only capture pure text/inline content (not lines containing interactive form controls)
+    let mut inner = String::new();
+    for tok in &tokens[1..tokens.len() - 1] {
+        match tok {
+            crate::html::HtmlToken::Text(t) => inner.push_str(t),
+            crate::html::HtmlToken::StartTag { name: tn, .. }
+                if matches!(tn.as_str(), "input" | "button" | "textarea" | "select") =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    let clean = inner.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    Some((
+        clean.to_string(),
+        align.unwrap_or(crate::html::Align::Start),
+        dir,
+    ))
+}
+
+/// Computes concrete terminal column widths for a `<row>` given `avail_w` and `gap`.
+/// Returns `None` if `avail_w < stack_below` or any column would shrink below 16 cells
+/// (indicating the row should stack vertically).
+pub fn compute_row_column_widths(
+    cols: &[ColumnBlock],
+    avail_w: usize,
+    gap: u16,
+    stack_below: u16,
+) -> Option<Vec<usize>> {
+    if cols.is_empty() || avail_w < stack_below as usize {
+        return None;
+    }
+    let n = cols.len();
+    if n == 1 {
+        return Some(vec![avail_w]);
+    }
+    let total_gap = (gap as usize).saturating_mul(n - 1);
+    if avail_w <= total_gap {
+        return None;
+    }
+    let usable = avail_w - total_gap;
+    let mut widths = vec![0usize; n];
+    let mut used = 0usize;
+    let mut auto_indices = Vec::new();
+
+    for (idx, col) in cols.iter().enumerate() {
+        match col.width {
+            ColumnWidth::Fixed(w) => {
+                let cw = (w as usize).min(usable.saturating_sub(used));
+                widths[idx] = cw;
+                used += cw;
+            }
+            ColumnWidth::Percent(pct) => {
+                let cw = (usable * pct as usize) / 100;
+                widths[idx] = cw;
+                used += cw;
+            }
+            ColumnWidth::Auto => {
+                auto_indices.push(idx);
+            }
+        }
+    }
+
+    if !auto_indices.is_empty() {
+        let rem = usable.saturating_sub(used);
+        let each = rem / auto_indices.len();
+        let mut extra = rem % auto_indices.len();
+        for idx in auto_indices {
+            widths[idx] = each
+                + if extra > 0 {
+                    extra -= 1;
+                    1
+                } else {
+                    0
+                };
+        }
+    }
+
+    // Auto-stack if any column would become too narrow to be readable
+    if widths.iter().any(|&w| w < 16) {
+        return None;
+    }
+    Some(widths)
 }
 
 /// Splits colon-separated arguments inside `{radio:...}` or `{checkbox:...}`,

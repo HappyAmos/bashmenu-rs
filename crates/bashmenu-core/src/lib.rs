@@ -38,14 +38,14 @@ pub use i18n::{
     set_locale, translate, translate_with, LocaleCatalog, LocaleInfo, DEFAULT_EN_US_YAML,
 };
 pub use interactive_md::{
-    expand_script_args, find_button_macro_span, find_checkbox_macro_span, find_input_macro_span,
-    find_radio_macro_span, find_run_macro_span, has_interactive_markdown_form,
-    has_markdown_form_inputs, is_valid_bash_identifier, parse_interactive_markdown,
-    parse_interactive_markdown_doc, parse_markdown_form_blocks, parse_page_directive,
-    split_shell_args, substitute_id_placeholders, ButtonSpec, ButtonType, CheckboxSpec,
-    InputFieldSpec, InteractiveMarkdownDoc, MarkdownFormBlock, MarkdownSegment, PageMeta,
-    RadioLayout, RadioSpec, ScriptBlock, UiRpcRequest, UiRpcResponse, UI_RPC_BIN_ENV,
-    UI_RPC_FORM_JSON_ENV, UI_RPC_SOCKET_ENV,
+    compute_row_column_widths, expand_script_args, find_button_macro_span,
+    find_checkbox_macro_span, find_input_macro_span, find_radio_macro_span, find_run_macro_span,
+    has_interactive_markdown_form, has_markdown_form_inputs, is_valid_bash_identifier,
+    parse_interactive_markdown, parse_interactive_markdown_doc, parse_markdown_form_blocks,
+    parse_page_directive, split_shell_args, substitute_id_placeholders, ButtonSpec, ButtonType,
+    CheckboxSpec, ColumnBlock, ColumnWidth, InputFieldSpec, InteractiveMarkdownDoc,
+    MarkdownFormBlock, MarkdownSegment, PageMeta, RadioLayout, RadioSpec, ScriptBlock,
+    UiRpcRequest, UiRpcResponse, UI_RPC_BIN_ENV, UI_RPC_FORM_JSON_ENV, UI_RPC_SOCKET_ENV,
 };
 pub use macro_engine::{
     apply_dir_picker_macros, apply_dir_picker_macros_raw, apply_file_picker_macros,
