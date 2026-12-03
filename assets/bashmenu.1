@@ -683,8 +683,9 @@ Prompts for a single-line text value using a modal input box. Supports inline
 key-value tokens \fBtitle="..."\fR (modal header; omitted when unassigned),
 \fBtext="..."\fR / \fBprompt="..."\fR (body prompt text),
 \fBdefault="..."\fR (pre-populated input text),
-\fBmasked\fR (mask input with asterisks for secrets/passwords), and
-\fB:raw\fR (opt out of POSIX shell quoting). Accepts \fB"\fR, \fB'\fR, or
+\fBmasked\fR (mask typed input with asterisks for secrets/passwords), and
+\fB:raw\fR (opt out of POSIX single-quote shell escaping so space-separated
+flags/arguments split normally, e.g. \fBcheat {param:raw}\fR). Accepts \fB"\fR, \fB'\fR, or
 \fB`\fR delimiters with optional spaces around \fB:\fR and \fB=\fR.
 .TP
 .B {message:"..."}, {message:title="...":text="..."}
