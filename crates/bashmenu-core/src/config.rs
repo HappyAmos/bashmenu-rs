@@ -194,9 +194,9 @@ fn default_version() -> String {
     "0.0.1".to_string()
 }
 
-/// Default active theme name (`"alaska-mountain"`).
+/// Default active theme name (`"dracula"`).
 fn default_theme() -> String {
-    "alaska-mountain".to_string()
+    "dracula".to_string()
 }
 
 impl Default for BashMenuConfig {
@@ -1109,7 +1109,7 @@ mod tests {
         if fixture_path.exists() {
             let config = load_config(fixture_path).expect("Failed to load bashmenu.yml");
             assert!(!config.version.is_empty());
-            assert_eq!(config.theme, "alaska-train");
+            assert_eq!(config.theme, "dracula");
             assert_eq!(config.settings.tabstop, Some(4));
             assert_eq!(config.settings.use_nerd_fonts, Some(true));
 
@@ -1403,6 +1403,8 @@ mod tests {
             full_dir.join("notebooks/notes.yml").is_file()
                 && !full_dir.join("notebooks").is_symlink()
         );
+        let full_cfg = load_config(full_dir.join("bashmenu.yml")).unwrap();
+        assert_eq!(full_cfg.theme, "dracula");
         let _ = fs::remove_dir_all(&full_dir);
 
         // 2. Minimal seeding (<No> choice)
