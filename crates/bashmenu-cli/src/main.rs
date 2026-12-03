@@ -225,9 +225,13 @@ struct Cli {
     #[arg(short, long)]
     locale: Option<String>,
 
-    /// Run an interactive Markdown document directly as a standalone TUI
-    #[arg(long = "imarkdown", visible_alias = "imh", value_name = "FILE")]
+    /// Run an interactive Markdown/HTML (`[IMH]`) document directly as a standalone TUI
+    #[arg(long = "imarkdown", value_name = "FILE", conflicts_with = "imh")]
     imarkdown: Option<PathBuf>,
+
+    /// Alias for --imarkdown (run an interactive Markdown/HTML document)
+    #[arg(long = "imh", value_name = "FILE", conflicts_with = "imarkdown")]
+    imh: Option<PathBuf>,
 }
 
 /// Navigation action executed once a suspended interactive Markdown script completes.
@@ -633,6 +637,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("image", |a| a.help(t!("cli.bashmenu.image")))
         .mut_arg("locale", |a| a.help(t!("cli.bashmenu.locale")))
         .mut_arg("imarkdown", |a| a.help(t!("cli.bashmenu.imarkdown")))
+        .mut_arg("imh", |a| a.help(t!("cli.bashmenu.imh")))
         .arg(
             clap::Arg::new("help")
                 .short('h')
@@ -662,8 +667,11 @@ fn main() -> Result<()> {
 
     bashmenu_core::preinit_locale_from_args(true);
     let matches = build_cli_command().get_matches();
-    let cli =
+    let mut cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    if cli.imarkdown.is_none() {
+        cli.imarkdown = cli.imh.take();
+    }
 
     let home = std::env::var("HOME")
         .map(PathBuf::from)
