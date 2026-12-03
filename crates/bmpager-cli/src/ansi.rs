@@ -121,6 +121,9 @@ pub fn visual_width(text: &str) -> usize {
 /// Otherwise, ANSI codes are passed through without counting towards width,
 /// and `\x1b[0m` is appended if truncated or formatted.
 pub fn clip_ansi_line(line: &str, max_cols: usize, strip_colors: bool) -> String {
+    let expanded = expand_tabs(line);
+    let line = expanded.as_ref();
+
     if strip_colors {
         let clean = strip_ansi(line);
         let mut out = String::new();
@@ -550,5 +553,24 @@ mod tests {
                 "Wrapped row exceeds 24 cols: {row:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_clip_ansi_line_expands_tabs_and_clips_width() {
+        // Plain tabbed line: \t expands to 8 spaces so no literal \t leaks to terminal
+        let plain = clip_ansi_line("\treturn z", 12, false);
+        assert!(
+            !plain.contains('\t'),
+            "clip_ansi_line must not emit raw tabs"
+        );
+        assert_eq!(plain, "        retu");
+
+        // ANSI-colored tabbed line (e.g. cheat.sh/go/:learn) preserves ANSI while expanding tabs
+        let ansi = clip_ansi_line("\x1b[32m\t\tfmt.Println()\x1b[0m", 20, false);
+        assert!(
+            !ansi.contains('\t'),
+            "ANSI clip_ansi_line must not emit raw tabs"
+        );
+        assert_eq!(strip_ansi(&ansi), "                fmt.");
     }
 }

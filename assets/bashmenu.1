@@ -489,10 +489,10 @@ Open scrollable pager help modal.
 .B q, Q, ESC, Ctrl+C
 Close modal or exit pager.
 .SS Cheatsheet Manager (cheat)
-Searches, lists, and displays Markdown cheatsheets from ~/.config/bashmenu/cheat.yml (dir: ~/cheat, overridable via CHEAT_CONFIG). Renders via bmpager --markdown with raw standard output fallback.
+Searches, lists, and displays Markdown cheatsheets from ~/.config/bashmenu/cheat.yml (dir: ~/cheat, overridable via CHEAT_CONFIG). Renders local files via bmpager --markdown with raw standard output fallback. Also supports online lookups via the https://cheat.sh web service using curl.
 .TP
-.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory
-View matching cheatsheet, list or search cheatsheets with frontmatter tags, or print configured directory path.
+.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory, -w/--web [query], -t/--tty
+View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document), or print output directly to stdout instead of opening in bmpager.
 .SS Custom Keyboard Shortcuts Editor (shortcutedit)
 Split-screen visual editor for shortcuts.yml. Launch via shortcutedit [-f|--file FILE] [--local], menuedit --shortcuts, or F9 from the main menu.
 .TP

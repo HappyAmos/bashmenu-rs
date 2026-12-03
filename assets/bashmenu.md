@@ -323,9 +323,11 @@ The `cheat` standalone CLI tool searches, lists, and displays Markdown cheatshee
 | `-l`, `--list [query]` | List all cheatsheet files with tags, or list matching files for an optional query. |
 | `-s`, `--search [query]` | Search cheatsheets and list matching files with tags. |
 | `-d`, `--directory` | Print the configured cheatsheets directory path. |
+| `-w`, `--web [query]` | Fetch cheatsheet from `https://cheat.sh` via `curl` instead of searching local files (omitting `query` returns the standard document from `https://cheat.sh`). |
+| `-t`, `--tty` | Print output directly to stdout instead of opening in `bmpager`. |
 | `-h`, `--help` | Print help information. |
 
-Configuration is stored in `~/.config/bashmenu/cheat.yml` (pointing to `dir: ~/cheat`, overridable via `CHEAT_CONFIG`). Cheatsheets are rendered via `bmpager --markdown` with raw standard output fallback.
+Configuration is stored in `~/.config/bashmenu/cheat.yml` (pointing to `dir: ~/cheat`, overridable via `CHEAT_CONFIG`). Local cheatsheets are rendered via `bmpager --markdown` with raw standard output fallback; `-w`/`--web` fetches online results from the `https://cheat.sh` web service via `curl` and displays them through `bmpager` (or stdout when piped).
 
 ### 3.7 Custom Keyboard Shortcuts Editor (`shortcutedit` / `menuedit --shortcuts`)
 `shortcutedit` (also accessible via `menuedit --shortcuts`, `shortcutedit [-f|--file <FILE>] [--local]`, or `F9` / `<leader> s` from the main menu) is a split-screen visual editor for `shortcuts.yml` (`{config_dir}/shortcuts.yml`).

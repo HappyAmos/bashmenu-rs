@@ -449,6 +449,8 @@ cheat:
   no_files_found: "No se encontraron archivos markdown bajo {dir}"
   no_match_query: "Ningún archivo markdown coincide con '{query}' bajo {dir}"
   error_reading: "Error al leer {path}: {err}"
+  curl_not_found: "Error al ejecutar 'curl' para consultar https://cheat.sh: {err}"
+  web_fetch_failed: "Error al obtener la hoja de trucos desde {url} (código {code}): {err}"
 
 ymlcheck:
   valid_config: "La configuración es válida."
@@ -756,6 +758,8 @@ cli:
     list: "Listar todos los archivos con etiquetas, o filtrar por una consulta opcional."
     search: "Buscar hojas de trucos y listar los archivos coincidentes con etiquetas."
     directory: "Mostrar la ruta del directorio de hojas de trucos configurado."
+    web: "Obtener hoja de trucos desde https://cheat.sh usando curl (omita la consulta para el documento estándar de https://cheat.sh)."
+    tty: "Imprimir la salida directamente en stdout en lugar de abrirla en bmpager."
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
   bashmenu:
     about: "Sistema moderno de menús de terminal de alto rendimiento en Rust"

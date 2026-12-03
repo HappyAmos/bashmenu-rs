@@ -34,6 +34,20 @@ pub struct CliArgs {
     #[arg(short = 'd', long = "directory")]
     pub directory: bool,
 
+    /// Fetch a cheatsheet from https://cheat.sh via curl (omit query for the standard https://cheat.sh document).
+    #[arg(
+        short = 'w',
+        long = "web",
+        value_name = "QUERY",
+        num_args = 0..=1,
+        default_missing_value = ""
+    )]
+    pub web: Option<String>,
+
+    /// Print output directly to stdout instead of opening in bmpager.
+    #[arg(short = 't', long = "tty")]
+    pub tty: bool,
+
     /// Load cheat.yml from the current working directory.
     #[arg(long)]
     pub local: bool,
@@ -51,6 +65,30 @@ impl CliArgs {
     /// Determines whether the user requested list or search mode.
     pub fn is_list_mode(&self) -> bool {
         self.list.is_some() || self.search.is_some()
+    }
+
+    /// Determines whether the user requested web lookup mode (`-w` / `--web`).
+    pub fn is_web_mode(&self) -> bool {
+        self.web.is_some()
+    }
+
+    /// Resolves the optional web query for `https://cheat.sh`.
+    ///
+    /// Returns `None` when `-w`/`--web` was passed without a query (requesting
+    /// the standard document from `https://cheat.sh`).
+    pub fn resolve_web_query(&self) -> Option<String> {
+        let raw = if let Some(ref w) = self.web {
+            if !w.trim().is_empty() {
+                Some(w.as_str())
+            } else {
+                self.query.as_deref()
+            }
+        } else {
+            None
+        };
+        raw.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
     }
 
     /// Resolves the optional search/filter query for list mode.
@@ -84,5 +122,40 @@ impl CliArgs {
                 lower
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_web_flag_parsing_with_and_without_query() {
+        let bare = CliArgs::try_parse_from(["cheat", "--web"]).expect("parse --web");
+        assert!(bare.is_web_mode());
+        assert_eq!(bare.resolve_web_query(), None);
+
+        let short_bare = CliArgs::try_parse_from(["cheat", "-w"]).expect("parse -w");
+        assert!(short_bare.is_web_mode());
+        assert_eq!(short_bare.resolve_web_query(), None);
+
+        let with_arg =
+            CliArgs::try_parse_from(["cheat", "--web", "curl"]).expect("parse --web curl");
+        assert!(with_arg.is_web_mode());
+        assert_eq!(with_arg.resolve_web_query().as_deref(), Some("curl"));
+
+        let short_with_arg =
+            CliArgs::try_parse_from(["cheat", "-w", "python/list"]).expect("parse -w python/list");
+        assert!(short_with_arg.is_web_mode());
+        assert_eq!(
+            short_with_arg.resolve_web_query().as_deref(),
+            Some("python/list")
+        );
+
+        let tty_flag =
+            CliArgs::try_parse_from(["cheat", "-t", "--web", "curl"]).expect("parse -t --web curl");
+        assert!(tty_flag.tty);
+        assert!(tty_flag.is_web_mode());
+        assert_eq!(tty_flag.resolve_web_query().as_deref(), Some("curl"));
     }
 }

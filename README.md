@@ -206,7 +206,9 @@ edit the currently loaded file.
 ![Cheat](assets/images/cheat-pager.png)
 
 Cheat is basically a wrapper for `bmpager`. It's a command-line tool for searching
-your cheatsheets directory by filename or by YAML frontmatter tag.
+your cheatsheets directory by filename or by YAML frontmatter tag, or querying
+the online `https://cheat.sh` web service via `curl` with `-w` / `--web` (e.g.,
+`cheat --web curl`, or `cheat --web` for the standard `https://cheat.sh` document).
 
 ---
 
