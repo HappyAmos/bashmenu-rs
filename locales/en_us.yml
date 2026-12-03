@@ -467,7 +467,9 @@ help:
     ## Interactive Input Directives
     | Macro / Placeholder | Description |
     | :--- | :--- |
-    | {{param}} | Prompts for text input modal (supports title="...", text="...", default="...", masked, raw) |
+    | {{param}} | Prompts for text input modal (POSIX shell-quoted by default; supports title="...", text="...", default="...") |
+    | {{param:masked}} | Masks typed input with asterisks (*) for passwords/secrets (combinable with title/text/default/raw) |
+    | {{param:raw}} | Opts out of POSIX shell quoting so space-separated flags/args split normally (e.g. cheat {{param:raw}}) |
     | {{message:"TEXT"}} | Centered popup modal with OK button (no title; or title="...":text="...", supports ", ', `) |
     | {{input:id=VAR:default="":...}} | Embedded form text field in interactive Markdown (width, multiline, scrollbar, height=5, masked) |
     | {{radio:VAR:"Option 1":"Option 2"}} | Single-choice radio list in interactive Markdown (supports id=, default=, layout="horizontal") |
