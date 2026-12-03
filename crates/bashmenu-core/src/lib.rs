@@ -45,7 +45,7 @@ pub use interactive_md::{
     split_shell_args, substitute_id_placeholders, ButtonSpec, ButtonType, CheckboxSpec,
     InputFieldSpec, InteractiveMarkdownDoc, MarkdownFormBlock, MarkdownSegment, PageMeta,
     RadioLayout, RadioSpec, ScriptBlock, UiRpcRequest, UiRpcResponse, UI_RPC_BIN_ENV,
-    UI_RPC_SOCKET_ENV,
+    UI_RPC_FORM_JSON_ENV, UI_RPC_SOCKET_ENV,
 };
 pub use macro_engine::{
     apply_dir_picker_macros, apply_dir_picker_macros_raw, apply_file_picker_macros,

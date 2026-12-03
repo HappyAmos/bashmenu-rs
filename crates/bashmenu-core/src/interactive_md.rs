@@ -10,6 +10,10 @@ pub const UI_RPC_SOCKET_ENV: &str = "BASHMENU_IPC_SOCK";
 /// so any `bashmenu-<lang>` script can invoke `--ui-rpc-*` commands.
 pub const UI_RPC_BIN_ENV: &str = "BASHMENU_BIN";
 
+/// Environment variable carrying a JSON object of all current `[IMH]` form
+/// field values (`{"field_id": "value", ...}`) for polyglot script handlers.
+pub const UI_RPC_FORM_JSON_ENV: &str = "BASHMENU_FORM_JSON";
+
 /// Specification for an embedded `{input:...}` form widget inside an
 /// interactive Markdown document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,13 +158,16 @@ pub struct CheckboxSpec {
     pub default_checked: bool,
 }
 
-/// Optional metadata for a page in an interactive Markdown document (`{page:...}`).
+/// Optional metadata for a page in an interactive Markdown/HTML document
+/// (`{page:...}` or `<section id="..." title="..." dir="...">`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PageMeta {
-    /// Optional page identifier (`{page: id="step2"}` or `{page: step2}`).
+    /// Optional page identifier (`{page: id="step2"}` or `<section id="step2">`).
     pub id: Option<String>,
     /// Optional per-page modal title override (`{page: title="Summary"}`).
     pub title: Option<String>,
+    /// Optional reading direction (`dir="ltr"` / `dir="rtl"`).
+    pub dir: Option<crate::html::TextDir>,
 }
 
 /// A rendered element inside an interactive Markdown form document.
@@ -1066,6 +1073,7 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
     let mut current_meta = PageMeta::default();
     let mut text_buf = String::new();
     let mut in_std_fence: Option<usize> = None;
+    let mut active_form_action: Option<String> = None;
 
     let flush_text = |text_buf: &mut String, page: &mut Vec<MarkdownFormBlock>| {
         if !text_buf.is_empty() {
@@ -1143,6 +1151,93 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
             flush_text(&mut text_buf, &mut current_page);
             pages.push(std::mem::take(&mut current_page));
             page_meta.push(std::mem::take(&mut current_meta));
+            continue;
+        }
+
+        // Check for HTML `<script id="..." lang="...">...</script>` callable block
+        if let Some((script_id, script_lang, inline_code, closed_on_same_line)) =
+            parse_html_script_open(line)
+        {
+            let mut code_buf = inline_code;
+            if !closed_on_same_line {
+                for inner_line in lines.by_ref() {
+                    if let Some(end_idx) = find_ascii_case_insensitive(inner_line, "</script>") {
+                        code_buf.push_str(&inner_line[..end_idx]);
+                        break;
+                    }
+                    code_buf.push_str(inner_line);
+                }
+            }
+            if !script_id.is_empty() {
+                reserved_scripts.insert(
+                    script_id.clone(),
+                    ScriptBlock {
+                        language: script_lang,
+                        id: script_id,
+                        code: code_buf,
+                    },
+                );
+            }
+            continue;
+        }
+
+        // Check for HTML `<section ...>` page break or `</section>` close
+        if let Some(sec_meta) = parse_html_section_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            if pages.is_empty()
+                && current_page.is_empty()
+                && current_meta.id.is_none()
+                && current_meta.title.is_none()
+            {
+                current_meta = sec_meta;
+            } else {
+                pages.push(std::mem::take(&mut current_page));
+                page_meta.push(std::mem::take(&mut current_meta));
+                current_meta = sec_meta;
+            }
+            continue;
+        }
+        if line.trim().eq_ignore_ascii_case("</section>") {
+            flush_text(&mut text_buf, &mut current_page);
+            continue;
+        }
+
+        // Check for HTML `<form action="#handler">` / `</form>`
+        if let Some(action_opt) = parse_html_form_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            active_form_action = action_opt;
+            continue;
+        }
+        if line.trim().eq_ignore_ascii_case("</form>") {
+            flush_text(&mut text_buf, &mut current_page);
+            active_form_action = None;
+            continue;
+        }
+
+        // Check for HTML `<textarea ...>...</textarea>`
+        if let Some((mut spec, closed_on_same_line)) = parse_html_textarea_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            if !closed_on_same_line {
+                for inner_line in lines.by_ref() {
+                    if let Some(end_idx) = find_ascii_case_insensitive(inner_line, "</textarea>") {
+                        spec.default_value.push_str(&inner_line[..end_idx]);
+                        break;
+                    }
+                    spec.default_value.push_str(inner_line);
+                }
+            }
+            spec.default_value = spec.default_value.trim_matches(['\r', '\n']).to_string();
+            current_page.push(MarkdownFormBlock::Input { prefix: None, spec });
+            continue;
+        }
+
+        // Check for HTML `<input ...>` / `<button ...>` / `<a href="#...">` form line
+        if try_parse_html_form_line(
+            line,
+            active_form_action.as_deref(),
+            &mut text_buf,
+            &mut current_page,
+        ) {
             continue;
         }
 
@@ -1266,6 +1361,423 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
         pages,
         page_meta,
     }
+}
+
+/// Finds the byte offset of `needle` inside `haystack` ASCII case-insensitively.
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    let h_bytes = haystack.as_bytes();
+    let n_bytes = needle.as_bytes();
+    h_bytes
+        .windows(n_bytes.len())
+        .position(|w| w.eq_ignore_ascii_case(n_bytes))
+}
+
+/// Parses an opening `<script id="..." lang="...">` line.
+/// Returns `(id, language, inline_code_before_close, closed_on_same_line)`.
+fn parse_html_script_open(line: &str) -> Option<(String, String, String, bool)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<script") {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = tokens.first()? else {
+        return None;
+    };
+    if name != "script" {
+        return None;
+    }
+    let id = crate::html::extract_html_id(attrs)
+        .unwrap_or("")
+        .to_string();
+    let raw_lang = crate::html::html_attr(attrs, "lang")
+        .or_else(|| crate::html::html_attr(attrs, "type"))
+        .unwrap_or("bash");
+    let lang = normalize_script_language(raw_lang);
+
+    let after_open = trimmed.find('>').map(|i| &trimmed[i + 1..]).unwrap_or("");
+    if let Some(end_idx) = find_ascii_case_insensitive(after_open, "</script>") {
+        Some((id, lang, after_open[..end_idx].to_string(), true))
+    } else {
+        let mut init = after_open.to_string();
+        if !init.is_empty() {
+            init.push('\n');
+        }
+        Some((id, lang, init, false))
+    }
+}
+
+/// Normalizes `<script lang="...">` / `type="text/x-python"` into an interpreter name.
+fn normalize_script_language(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    let stripped = lower
+        .strip_prefix("text/x-")
+        .or_else(|| lower.strip_prefix("application/x-"))
+        .or_else(|| lower.strip_prefix("text/"))
+        .unwrap_or(&lower);
+    match stripped {
+        "" | "sh" => "sh".to_string(),
+        "shell" | "bash" => "bash".to_string(),
+        "py" | "python" => "python3".to_string(),
+        "js" | "javascript" => "node".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Parses a standalone `<section id="..." title="..." dir="ltr|rtl">` line.
+fn parse_html_section_open(line: &str) -> Option<PageMeta> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<section") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "section" {
+        return None;
+    }
+    Some(PageMeta {
+        id: crate::html::extract_html_id(attrs).map(ToOwned::to_owned),
+        title: crate::html::html_attr(attrs, "title")
+            .or_else(|| crate::html::html_attr(attrs, "data-title"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+        dir: crate::html::extract_html_dir(attrs),
+    })
+}
+
+/// Parses a standalone `<form action="#handler">` line.
+fn parse_html_form_open(line: &str) -> Option<Option<String>> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<form") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "form" {
+        return None;
+    }
+    let action = crate::html::html_attr(attrs, "action")
+        .map(|s| s.trim().trim_start_matches('#'))
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    Some(action)
+}
+
+/// Parses a `<textarea name="..." rows="5" width="40">` opening line.
+fn parse_html_textarea_open(line: &str) -> Option<(InputFieldSpec, bool)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<textarea") {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = tokens.first()? else {
+        return None;
+    };
+    if name != "textarea" {
+        return None;
+    }
+    let id = crate::html::extract_html_id(attrs)
+        .unwrap_or("")
+        .to_string();
+    let height = crate::html::html_attr(attrs, "rows")
+        .or_else(|| crate::html::html_attr(attrs, "height"))
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .map(|h| h.clamp(2, 40))
+        .unwrap_or(5);
+    let width = crate::html::html_attr(attrs, "cols")
+        .or_else(|| crate::html::html_attr(attrs, "width"))
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|&w| w > 0);
+    let after_open = trimmed.find('>').map(|i| &trimmed[i + 1..]).unwrap_or("");
+    let (default_value, closed) =
+        if let Some(end_idx) = find_ascii_case_insensitive(after_open, "</textarea>") {
+            (after_open[..end_idx].to_string(), true)
+        } else {
+            let mut init = after_open.to_string();
+            if !init.is_empty() {
+                init.push('\n');
+            }
+            (init, false)
+        };
+    Some((
+        InputFieldSpec {
+            id,
+            default_value,
+            width,
+            multiline: true,
+            scrollbar: true,
+            height,
+            masked: false,
+        },
+        closed,
+    ))
+}
+
+/// Attempts to parse a single line containing HTML form controls (`<input>`,
+/// `<button>`, or `<a href="#page">`) into [`MarkdownFormBlock`]s.
+fn try_parse_html_form_line(
+    line: &str,
+    active_form_action: Option<&str>,
+    text_buf: &mut String,
+    current_page: &mut Vec<MarkdownFormBlock>,
+) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let has_control =
+        lower.contains("<input") || lower.contains("<button") || lower.contains("<a ");
+    if !has_control {
+        return false;
+    }
+
+    let tokens = crate::html::tokenize_html(line);
+    let has_form_tag = tokens.iter().any(|t| match t {
+        crate::html::HtmlToken::StartTag { name, attrs, .. } => {
+            name == "input"
+                || name == "button"
+                || (name == "a"
+                    && crate::html::html_attr(attrs, "href")
+                        .is_some_and(|h| h.trim().starts_with('#')))
+        }
+        _ => false,
+    });
+    if !has_form_tag {
+        return false;
+    }
+
+    // Flush any preceding text buffer
+    if !text_buf.is_empty() {
+        let flushed = text_buf.trim_matches(['\r', '\n']);
+        if !flushed.trim().is_empty() {
+            current_page.push(MarkdownFormBlock::Text(flushed.to_string()));
+        }
+        text_buf.clear();
+    }
+
+    let mut prefix_buf = String::new();
+    let mut buttons_row: Vec<ButtonSpec> = Vec::new();
+    let mut i = 0;
+
+    while i < tokens.len() {
+        match &tokens[i] {
+            crate::html::HtmlToken::Text(t) => {
+                prefix_buf.push_str(t);
+            }
+            crate::html::HtmlToken::StartTag { name, attrs, .. } if name == "input" => {
+                let input_type = crate::html::html_attr(attrs, "type")
+                    .unwrap_or("text")
+                    .trim()
+                    .to_ascii_lowercase();
+                let id = crate::html::extract_html_id(attrs)
+                    .unwrap_or("")
+                    .to_string();
+                let value = crate::html::html_attr(attrs, "value")
+                    .unwrap_or("")
+                    .to_string();
+                let checked = attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("checked"));
+
+                match input_type.as_str() {
+                    "checkbox" => {
+                        let mut label = crate::html::html_attr(attrs, "label")
+                            .unwrap_or("")
+                            .to_string();
+                        if label.is_empty() {
+                            // Consume immediately following plain text as checkbox label
+                            if let Some(crate::html::HtmlToken::Text(next_t)) = tokens.get(i + 1) {
+                                label = next_t.trim().to_string();
+                                i += 1;
+                            }
+                        }
+                        if !prefix_buf.trim().is_empty() {
+                            current_page
+                                .push(MarkdownFormBlock::Text(prefix_buf.trim().to_string()));
+                            prefix_buf.clear();
+                        }
+                        current_page.push(MarkdownFormBlock::Checkbox(CheckboxSpec {
+                            id,
+                            label,
+                            default_checked: checked,
+                        }));
+                    }
+                    "radio" => {
+                        let mut opt_label = if !value.is_empty() {
+                            value
+                        } else {
+                            String::new()
+                        };
+                        if let Some(crate::html::HtmlToken::Text(next_t)) = tokens.get(i + 1) {
+                            let trimmed = next_t.trim();
+                            if !trimmed.is_empty() && opt_label.is_empty() {
+                                opt_label = trimmed.to_string();
+                            }
+                            i += 1;
+                        }
+                        if !prefix_buf.trim().is_empty() {
+                            current_page
+                                .push(MarkdownFormBlock::Text(prefix_buf.trim().to_string()));
+                            prefix_buf.clear();
+                        }
+                        // Coalesce consecutive radio buttons sharing the same `name`
+                        let coalesced =
+                            if let Some(MarkdownFormBlock::Radio(prev)) = current_page.last_mut() {
+                                if prev.id == id && !id.is_empty() {
+                                    let new_idx = prev.options.len();
+                                    prev.options.push(opt_label.clone());
+                                    if checked {
+                                        prev.default_index = new_idx;
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                        if !coalesced {
+                            current_page.push(MarkdownFormBlock::Radio(RadioSpec {
+                                id,
+                                options: vec![opt_label],
+                                default_index: 0,
+                                layout: RadioLayout::Vertical,
+                            }));
+                        }
+                    }
+                    _ => {
+                        let width = crate::html::html_attr(attrs, "width")
+                            .or_else(|| crate::html::html_attr(attrs, "size"))
+                            .and_then(|s| s.trim().parse::<u16>().ok())
+                            .filter(|&w| w > 0);
+                        let masked = input_type == "password"
+                            || attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("masked"));
+                        let prefix = if !prefix_buf.trim().is_empty() {
+                            let mut p = std::mem::take(&mut prefix_buf);
+                            if !p.ends_with(' ') {
+                                p.push(' ');
+                            }
+                            Some(p.trim_start().to_string())
+                        } else {
+                            prefix_buf.clear();
+                            None
+                        };
+                        current_page.push(MarkdownFormBlock::Input {
+                            prefix,
+                            spec: InputFieldSpec {
+                                id,
+                                default_value: value,
+                                width,
+                                multiline: false,
+                                scrollbar: true,
+                                height: 5,
+                                masked,
+                            },
+                        });
+                    }
+                }
+            }
+            crate::html::HtmlToken::StartTag { name, attrs, .. } if name == "button" => {
+                let raw_type = crate::html::html_attr(attrs, "type")
+                    .unwrap_or("submit")
+                    .trim()
+                    .to_ascii_lowercase();
+                let button_type = match raw_type.as_str() {
+                    "ok" => ButtonType::Ok,
+                    "action" | "button" => ButtonType::Action,
+                    "back" => ButtonType::Back,
+                    "forward" | "next" => ButtonType::Forward,
+                    "clipboard-copy" | "copy" => ButtonType::ClipboardCopy,
+                    "cancel" | "reset" => ButtonType::Cancel,
+                    _ => ButtonType::Submit,
+                };
+                let explicit_action = crate::html::html_attr(attrs, "action")
+                    .or_else(|| crate::html::html_attr(attrs, "onclick"))
+                    .map(|s| s.trim().trim_start_matches('#'))
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let action = explicit_action.or_else(|| {
+                    if button_type == ButtonType::Submit {
+                        active_form_action.map(ToOwned::to_owned)
+                    } else {
+                        None
+                    }
+                });
+                let page = crate::html::html_attr(attrs, "page")
+                    .map(|s| s.trim().trim_start_matches('#'))
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let args = crate::html::html_attr(attrs, "args").map(ToOwned::to_owned);
+                let data = crate::html::html_attr(attrs, "data").map(ToOwned::to_owned);
+
+                // Collect inner label text until </button>
+                let mut label = String::new();
+                while i + 1 < tokens.len() {
+                    i += 1;
+                    match &tokens[i] {
+                        crate::html::HtmlToken::EndTag { name: end_n } if end_n == "button" => {
+                            break;
+                        }
+                        crate::html::HtmlToken::Text(t) => label.push_str(t),
+                        _ => {}
+                    }
+                }
+                let label_opt = Some(label.trim().to_string()).filter(|s| !s.is_empty());
+                buttons_row.push(ButtonSpec {
+                    button_type,
+                    action,
+                    args,
+                    data,
+                    page,
+                    label: label_opt,
+                });
+            }
+            crate::html::HtmlToken::StartTag { name, attrs, .. } if name == "a" => {
+                if let Some(href) = crate::html::html_attr(attrs, "href") {
+                    let target = href.trim().trim_start_matches('#').to_string();
+                    let mut label = String::new();
+                    while i + 1 < tokens.len() {
+                        i += 1;
+                        match &tokens[i] {
+                            crate::html::HtmlToken::EndTag { name: end_n } if end_n == "a" => {
+                                break;
+                            }
+                            crate::html::HtmlToken::Text(t) => label.push_str(t),
+                            _ => {}
+                        }
+                    }
+                    if !target.is_empty() {
+                        buttons_row.push(ButtonSpec {
+                            button_type: ButtonType::Action,
+                            action: None,
+                            args: None,
+                            data: None,
+                            page: Some(target),
+                            label: Some(label.trim().to_string()).filter(|s| !s.is_empty()),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    if !prefix_buf.trim().is_empty() {
+        current_page.push(MarkdownFormBlock::Text(prefix_buf.trim().to_string()));
+    }
+    if !buttons_row.is_empty() {
+        current_page.push(MarkdownFormBlock::Buttons(buttons_row));
+    }
+    true
 }
 
 /// Splits colon-separated arguments inside `{radio:...}` or `{checkbox:...}`,
@@ -1877,5 +2389,97 @@ Legacy page 3
             find_button_macro_span(r#"{button: type="clipboard-copy": data="hello"}"#)
                 .expect("parse default clipboard-copy button");
         assert_eq!(def_btn.display_label(), "Copy");
+    }
+
+    #[test]
+    fn test_parse_html_spa_sections_forms_and_polyglot_scripts() {
+        let doc_src = r##"<section id="setup" title="Server Setup" dir="rtl">
+# Welcome
+
+<form action="#save_cfg">
+<label>Host:</label> <input type="text" name="host" value="localhost" width="24" />
+<label>Token:</label> <input type="password" name="token" width="20" />
+<input type="checkbox" name="tls" checked /> Enable TLS
+<input type="radio" name="env" value="dev" /> Dev
+<input type="radio" name="env" value="prod" checked /> Prod
+<textarea name="notes" rows="4">
+Line A
+Line B
+</textarea>
+<button type="submit">Save</button> <button type="button" action="#ping">Ping</button> <a href="#logs">Logs</a>
+</form>
+</section>
+
+<section id="logs" title="Logs">
+All good!
+</section>
+
+<script id="save_cfg" lang="python">
+import os
+print(os.environ.get("BASHMENU_FORM_JSON"))
+</script>
+<script id="ping" lang="bash">
+echo "pong"
+</script>
+"##;
+        let doc = parse_interactive_markdown_doc(doc_src);
+
+        // Two SPA pages parsed from <section>
+        assert_eq!(doc.pages.len(), 2);
+        assert_eq!(doc.page_meta[0].id.as_deref(), Some("setup"));
+        assert_eq!(doc.page_meta[0].title.as_deref(), Some("Server Setup"));
+        assert_eq!(doc.page_meta[0].dir, Some(crate::html::TextDir::Rtl));
+        assert_eq!(doc.page_meta[1].id.as_deref(), Some("logs"));
+        assert_eq!(doc.page_meta[1].title.as_deref(), Some("Logs"));
+
+        // Polyglot <script> blocks held in reserve
+        let save_script = doc
+            .reserved_scripts
+            .get("save_cfg")
+            .expect("save_cfg python script");
+        assert_eq!(save_script.language, "python3");
+        assert!(save_script.code.contains("BASHMENU_FORM_JSON"));
+        let ping_script = doc.reserved_scripts.get("ping").expect("ping bash script");
+        assert_eq!(ping_script.language, "bash");
+
+        // Form controls lowered to MarkdownFormBlock
+        let p0 = &doc.pages[0];
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Input { prefix: Some(p), spec }
+                if p.contains("Host:") && spec.id == "host" && spec.default_value == "localhost" && spec.width == Some(24) && !spec.masked
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Input { spec, .. } if spec.id == "token" && spec.masked
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Checkbox(c) if c.id == "tls" && c.default_checked && c.label == "Enable TLS"
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Radio(r) if r.id == "env" && r.options == vec!["dev", "prod"] && r.default_index == 1
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Input { spec, .. } if spec.id == "notes" && spec.multiline && spec.height == 4 && spec.default_value == "Line A\nLine B"
+        )));
+        // Buttons row inherits form action "#save_cfg" for submit, explicit "#ping" for button, page="logs" for <a>
+        let btns = p0
+            .iter()
+            .find_map(|b| match b {
+                MarkdownFormBlock::Buttons(v) => Some(v),
+                _ => None,
+            })
+            .expect("buttons row");
+        assert_eq!(btns.len(), 3);
+        assert_eq!(btns[0].button_type, ButtonType::Submit);
+        assert_eq!(btns[0].action.as_deref(), Some("save_cfg"));
+        assert_eq!(btns[0].display_label(), "Save");
+        assert_eq!(btns[1].button_type, ButtonType::Action);
+        assert_eq!(btns[1].action.as_deref(), Some("ping"));
+        assert_eq!(btns[2].page.as_deref(), Some("logs"));
+        assert_eq!(btns[2].display_label(), "Logs");
     }
 }

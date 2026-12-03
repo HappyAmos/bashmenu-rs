@@ -129,6 +129,8 @@ const VALID_OPTION_TYPES: &[&str] = &[
     "popup",
     "info",
     "imarkdown",
+    "imh",
+    "ihtml",
     "python",
     "inject_block",
     "theme_selector",

@@ -226,7 +226,7 @@ struct Cli {
     locale: Option<String>,
 
     /// Run an interactive Markdown document directly as a standalone TUI
-    #[arg(long = "imarkdown", value_name = "FILE")]
+    #[arg(long = "imarkdown", visible_alias = "imh", value_name = "FILE")]
     imarkdown: Option<PathBuf>,
 }
 
@@ -3837,7 +3837,10 @@ fn main() -> Result<()> {
                                     if matches!(
                                         item.r#type,
                                         MenuItemType::Other(ref s)
-                                            if s == "imarkdown" || s == "info"
+                                            if s == "imarkdown"
+                                                || s == "imh"
+                                                || s == "ihtml"
+                                                || s == "info"
                                     ) {
                                         item.action
                                             .as_deref()
@@ -4031,6 +4034,8 @@ fn main() -> Result<()> {
                                         || s == "popup"
                                         || s == "info"
                                         || s == "imarkdown"
+                                        || s == "imh"
+                                        || s == "ihtml"
                             ) {
                                 let raw_title = item.title().unwrap_or("Message");
                                 let raw_msg = item

@@ -1012,6 +1012,8 @@ impl ItemEditModal {
                 | "message"
                 | "info"
                 | "imarkdown"
+                | "imh"
+                | "ihtml"
                 | "python"
         )
     }
@@ -1211,7 +1213,7 @@ impl ItemEditModal {
             "confirm" => "[CNF]",
             "message" => "[MSG]",
             "info" => "[INF]",
-            "imarkdown" => "[IMD]",
+            "imarkdown" | "imh" | "ihtml" => "[IMH]",
             "python" => "[PY ]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
@@ -1232,7 +1234,7 @@ impl ItemEditModal {
             "confirm" => "Confirm Dialog",
             "message" => "Message Popup",
             "info" => "Info Modal",
-            "imarkdown" => "Interactive Markdown",
+            "imarkdown" | "imh" | "ihtml" => "Interactive Markdown/HTML",
             "python" => "Python Routine",
             "inject_block" => "Inject Block",
             "theme_selector" => "Theme Selector",
