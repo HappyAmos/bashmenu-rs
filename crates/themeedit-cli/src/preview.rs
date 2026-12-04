@@ -16,8 +16,8 @@ use unicode_width::UnicodeWidthStr;
 
 /// Shared layout-driven geometry for the `1:Menu` faux preview pane, keeping
 /// rendering, mouse click hit-testing, and sidebar flash spans 100% in sync
-/// across any HTML layout (`menu`, `menu_rtl`, `menu_compact`,
-/// `menu_centered`, or custom user layouts).
+/// across any HTML layout (`menu`, `menu-rtl`, `menu-compact`,
+/// `menu-centered`, or custom user layouts).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuPreviewGeometry {
     /// Outer faux menu window frame inside `right_area`.
@@ -62,7 +62,7 @@ impl MenuPreviewGeometry {
         let dir = layout.effective_dir(TextDir::Ltr);
         let ind_w = indicator_w.max(2);
 
-        // If layout defines a centered/constrained card (e.g. menu_centered.html),
+        // If layout defines a centered/constrained card (e.g. menu-centered.html),
         // inset it visibly inside `right_area` so the card effect is clear even
         // on narrower split-screen terminals.
         let is_inset_card =
@@ -428,7 +428,7 @@ pub fn render_preview_pane_with_layout(
             let gy = geom.gy;
             let gt_y = geom.gt_y;
 
-            // If rendering an inset floating card (e.g. menu_centered.html), draw
+            // If rendering an inset floating card (e.g. menu-centered.html), draw
             // its own outer frame and optional drop shadow inside right_area.
             if geom.is_inset_card {
                 let top_line = format!(

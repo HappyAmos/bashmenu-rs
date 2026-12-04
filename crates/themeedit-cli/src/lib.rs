@@ -70,7 +70,7 @@ pub enum TokenKind {
     Color(String),
     /// Border glyph field name (e.g., "border_horizontal", "border_top_left")
     Border(String),
-    /// HTML layout template name associated with this theme (e.g., `"menu"`, `"menu_centered"`)
+    /// HTML layout template name associated with this theme (e.g., `"menu"`, `"menu-centered"`)
     Layout,
     /// Active selection indicator symbol
     Indicator,

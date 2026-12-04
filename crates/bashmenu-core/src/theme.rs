@@ -485,7 +485,7 @@ pub struct Theme {
     pub marquee: Option<MarqueeConfig>,
 
     /// Optional HTML layout template name associated with this theme (e.g.
-    /// `"menu"`, `"menu_rtl"`, `"menu_compact"`, `"menu_centered"`).
+    /// `"menu"`, `"menu-rtl"`, `"menu-compact"`, `"menu-centered"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
 

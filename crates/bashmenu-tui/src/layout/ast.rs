@@ -216,7 +216,7 @@ pub struct BodyDef {
 /// Compiled, immutable HTML TUI layout template ready for per-frame binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutTemplate {
-    /// Logical template name (e.g. `"menu"`, `"menu_rtl"`).
+    /// Logical template name (e.g. `"menu"`, `"menu-rtl"`).
     pub name: String,
     /// Optional `<html lang="...">` attribute.
     pub lang: Option<String>,

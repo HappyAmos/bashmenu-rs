@@ -2448,7 +2448,7 @@ fn hit_test_preview_with_layout(
                 m_gt_y.saturating_sub(1)
             };
 
-            // If clicking outside an inset floating card (e.g. menu_centered.html),
+            // If clicking outside an inset floating card (e.g. menu-centered.html),
             // treat outer canvas clicks as background.
             if geom.is_inset_card
                 && (col < win.x
@@ -4045,7 +4045,7 @@ mod tests {
 
         // 1. RTL layout: indicator and help gutter mirror to the right side
         let (rtl, warn) =
-            load_named_menu_layout(Some("menu_rtl"), Some(defaults_dir.as_path()), None);
+            load_named_menu_layout(Some("menu-rtl"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
         let mut rtl_buf = Buffer::empty(area);
         render_preview_pane_with_layout(
@@ -4105,7 +4105,7 @@ mod tests {
 
         // 2. Centered layout: inset card hits background outside, indicator inside
         let (centered, warn) =
-            load_named_menu_layout(Some("menu_centered"), Some(defaults_dir.as_path()), None);
+            load_named_menu_layout(Some("menu-centered"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
         let c_geom = MenuPreviewGeometry::compute(area, &centered, 2);
         assert!(c_geom.is_inset_card);
@@ -4138,7 +4138,7 @@ mod tests {
 
         // 3. Compact layout: 0 top padding puts active item at area.y + 1
         let (compact, warn) =
-            load_named_menu_layout(Some("menu_compact"), Some(defaults_dir.as_path()), None);
+            load_named_menu_layout(Some("menu-compact"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
         let cmp_geom = MenuPreviewGeometry::compute(area, &compact, 2);
         assert_eq!(cmp_geom.content_start_y, area.y + 1);

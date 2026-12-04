@@ -251,7 +251,7 @@ fn test_menu_view_renders_rtl_compact_and_centered_presets_with_hit_map() {
 
     // 1. Centered layout preset: window is centered inside 120x30 and HitMap dispatches clicks
     let (centered, warn) =
-        load_named_menu_layout(Some("menu_centered"), None, Some(defaults_dir.as_path()));
+        load_named_menu_layout(Some("menu-centered"), None, Some(defaults_dir.as_path()));
     assert!(warn.is_none(), "unexpected warning: {warn:?}");
     let mut view = MenuView::new(
         make_menu(),
@@ -282,7 +282,7 @@ fn test_menu_view_renders_rtl_compact_and_centered_presets_with_hit_map() {
     ));
 
     // 2. RTL layout preset: renders submenu arrow mirrored as "«"
-    let (rtl, warn) = load_named_menu_layout(Some("menu_rtl"), None, Some(defaults_dir.as_path()));
+    let (rtl, warn) = load_named_menu_layout(Some("menu-rtl"), None, Some(defaults_dir.as_path()));
     assert!(warn.is_none(), "unexpected warning: {warn:?}");
     let mut rtl_view = MenuView::new(
         make_menu(),
@@ -301,7 +301,7 @@ fn test_menu_view_renders_rtl_compact_and_centered_presets_with_hit_map() {
 
     // 3. Compact layout preset: single-line top-left border '┌' and 0 top padding
     let (compact, warn) =
-        load_named_menu_layout(Some("menu_compact"), None, Some(defaults_dir.as_path()));
+        load_named_menu_layout(Some("menu-compact"), None, Some(defaults_dir.as_path()));
     assert!(warn.is_none(), "unexpected warning: {warn:?}");
     let mut compact_view = MenuView::new(
         make_menu(),
@@ -352,9 +352,9 @@ fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
     let defaults_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults");
     let found = discover_valid_menu_layouts(Some(tmp_root.as_path()), Some(defaults_dir.as_path()));
     assert!(found.contains(&"menu".to_string()));
-    assert!(found.contains(&"menu_centered".to_string()));
-    assert!(found.contains(&"menu_compact".to_string()));
-    assert!(found.contains(&"menu_rtl".to_string()));
+    assert!(found.contains(&"menu-centered".to_string()));
+    assert!(found.contains(&"menu-compact".to_string()));
+    assert!(found.contains(&"menu-rtl".to_string()));
     assert!(found.contains(&"custom_valid".to_string()));
     assert!(
         !found.contains(&"not_a_layout".to_string()),

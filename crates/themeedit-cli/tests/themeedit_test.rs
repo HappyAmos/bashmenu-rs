@@ -4458,12 +4458,12 @@ fn test_theme_layout_token_in_theme_category_and_update() {
     assert_eq!(layout_token.category(), TokenCategory::Theme);
     assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
 
-    state.set_layout(Some("menu_centered".to_string()));
+    state.set_layout(Some("menu-centered".to_string()));
     assert!(state.is_modified);
-    assert_eq!(state.current_theme.layout.as_deref(), Some("menu_centered"));
+    assert_eq!(state.current_theme.layout.as_deref(), Some("menu-centered"));
     assert_eq!(
         state.get_token_value_display(&layout_token),
-        "menu_centered"
+        "menu-centered"
     );
 
     state.set_layout(None);

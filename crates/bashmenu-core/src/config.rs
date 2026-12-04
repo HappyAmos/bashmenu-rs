@@ -71,8 +71,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_menu_shortcuts: Option<bool>,
 
-    /// Optional HTML layout template name (e.g. `"menu"`, `"menu_rtl"`,
-    /// `"menu_compact"`, `"menu_centered"`, or a custom file in `layouts/`).
+    /// Optional HTML layout template name (e.g. `"menu"`, `"menu-rtl"`,
+    /// `"menu-compact"`, `"menu-centered"`, or a custom file in `layouts/`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
 
