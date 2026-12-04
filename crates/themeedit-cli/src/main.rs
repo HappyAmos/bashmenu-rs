@@ -2295,19 +2295,12 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             );
         }
         TokenKind::Layout => {
-            let user_cfg_dir = bashmenu_core::get_user_config_dir();
-            let defaults_dir = state
-                .themes_path
-                .parent()
-                .filter(|p| p.join("layouts").is_dir())
-                .map(Path::to_path_buf)
-                .or_else(|| {
-                    std::env::current_dir()
-                        .ok()
-                        .map(|d| d.join("defaults"))
-                        .filter(|d| d.join("layouts").is_dir())
-                });
-            let layouts = discover_valid_menu_layouts(Some(&user_cfg_dir), defaults_dir.as_deref());
+            let layouts_base = match bashmenu_core::get_runtime_path_mode() {
+                bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
+                bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
+                _ => Some(bashmenu_core::get_user_config_dir()),
+            };
+            let layouts = discover_valid_menu_layouts(layouts_base.as_deref(), None);
             let mut options = Vec::with_capacity(layouts.len() + 1);
             options.push((String::new(), "[ default ] (inherit)".to_string()));
             for name in layouts {

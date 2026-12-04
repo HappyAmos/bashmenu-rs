@@ -958,16 +958,15 @@ fn main() -> Result<()> {
     if let Some(ref mut fb) = fb_device {
         fb.set_image_mode(use_fb_image_mode);
     }
-    let defaults_dir = repo_dir.as_deref().map(|r| r.join("defaults"));
     let resolve_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
         let layout_name = theme
             .and_then(|t| t.layout.as_deref())
             .or(cfg.settings.layout.as_deref());
-        bashmenu_tui::load_named_menu_layout(
-            layout_name,
-            Some(active_config_dir.as_path()),
-            defaults_dir.as_deref(),
-        )
+        // Strict mode isolation:
+        // - Normal mode: ~/.config/bashmenu/layouts/
+        // - --repo mode: <repo>/defaults/layouts/
+        // - --local mode: <cwd>/layouts/ (falls back to compiled-in default if absent)
+        bashmenu_tui::load_named_menu_layout(layout_name, Some(active_config_dir.as_path()), None)
     };
     let (initial_layout, initial_layout_warn) = resolve_layout(&config, active_theme);
 
