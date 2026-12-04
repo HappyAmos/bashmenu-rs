@@ -9,6 +9,7 @@
 meta:
   locale: "en_US"
   name: "English (US)"
+  dir: "ltr"
   version: "1.0"
 
 common:
@@ -39,6 +40,7 @@ common:
   gutters:
     help: "Help"
     themes: "Themes"
+    layout: "Layout"
     editor: "Editor"
     edit: "Edit"
     refresh: "Refresh"
@@ -94,6 +96,9 @@ bashmenu:
   screensaver_hint: "Press any key to resume"
   env_title: "Environment Overview"
   theme_picker_title: "Theme Selector"
+  layout_picker_title: "Select Menu Layout"
+  layout_picker_prompt: "Choose an HTML layout template (or inherit from theme):"
+  layout_updated: "Layout set to {layout}"
   theme_applied: "Theme '{theme}' applied"
   command_running: "Running command..."
   unnamed_menu: "Main Menu"
@@ -460,6 +465,9 @@ ymlcheck:
   valid_menu: "Menu definition is valid."
   valid_shortcuts: "Shortcuts configuration is valid."
   valid_locale: "Locale string table is valid."
+  valid_notebook: "Notebook file is valid."
+  valid_cheat: "Cheat configuration is valid."
+  valid_layout: "Menu layout HTML is valid."
   error_prefix: "Validation error:"
 
 help:
@@ -554,6 +562,8 @@ help:
     | {{user-mode}} | Privilege level (User or Root) | {user-mode} |
     | {{version}} | Application release version | {version} |
     | {{theme}} | Active color theme name | {theme} |
+    | {{layout}} | Active live HTML layout name (without `.html`) | {layout} |
+    | {{layout_file}} | Full path to active live HTML layout file | {layout_file} |
     | {{locale}} | Active interface locale | {locale} |
     | {{color_mode}} | Current terminal color mode | {color_mode} |
     | {{tty_mode}} | Current TTY mode | {tty_mode} |
@@ -594,6 +604,7 @@ help:
     | {{concat: <s1>: <s2>}} | Concatenates two or more strings/macros (supports nesting, e.g. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Built-in action: opens BashMenu documentation manual |
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |
+    | {{layout_picker}} | Built-in action: opens interactive HTML layout picker modal |
     | {{text_editor}} | Built-in action: launches bashedit text editor |
     | {{menu_editor}} | Built-in action: launches menuedit focused on active menu item |
     | {{refresh}} | Built-in action: reloads config, menu, themes, plugins, and gutters |
@@ -734,7 +745,7 @@ help:
     | `Shift+Tab` | Unindent Current Line or Active Selection |
     | `^O` / `^R` | Open File Picker |
     | `^S` | Save File |
-    | `Ctrl+Shift+S` | Save File As (Save Under New Name) |
+    | `Ctrl+Shift+S` / `Alt+S` | Save File As (Save Under New Name) |
     | `^A` | Select All |
     | `^N` / `^E` / `[ + ]` | New Tab / New File |
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch Tabs (Prev / Next) |
@@ -819,12 +830,15 @@ cli:
     local: "Load and save theme files in current working directory"
     locale: "Override interface display locale"
   ymlcheck:
-    about: "YAML validator and schema linter for BashMenu"
-    files: "Path to one or more YAML files to validate"
+    about: "YAML and layout validator / schema linter for BashMenu"
+    files: "Path to one or more YAML or layout HTML files to validate"
     themes: "Validate as a theme palette file (bashmenu.themes)"
     config: "Validate as a settings configuration file (bashmenu.yml)"
     menu: "Validate as a menu structure file (bashmenu.mnu)"
     shortcuts: "Validate as a custom keyboard shortcuts file (shortcuts.yml)"
+    notebook: "Validate as a notebook file (notes.yml)"
+    cheat: "Validate as a cheat configuration file (cheat.yml)"
+    layout: "Validate as a menu layout HTML template (layouts/*.html)"
     locale: "Validate as a translation locale string table (e.g. locales/es_es.yml)"
     yaml: "Validate YAML syntax only with no schema enforcement (default)"
   bmpager:

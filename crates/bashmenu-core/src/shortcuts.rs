@@ -131,6 +131,7 @@ impl Default for ShortcutsConfig {
 pub const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("{help}", "common.gutters.help"),
     ("{theme_picker}", "common.gutters.themes"),
+    ("{layout_picker}", "common.gutters.layout"),
     ("{text_editor}", "common.gutters.editor"),
     ("{menu_editor}", "common.gutters.edit"),
     ("{refresh}", "common.gutters.refresh"),
@@ -260,6 +261,9 @@ impl ShortcutEntry {
         if self.r#type == MenuItemType::ThemeSelector {
             return Some("{theme_picker}");
         }
+        if self.r#type == MenuItemType::LayoutPicker {
+            return Some("{layout_picker}");
+        }
         let raw = self
             .action
             .as_deref()
@@ -386,6 +390,7 @@ impl ShortcutEntry {
             MenuItemType::Confirm => "[CFM]",
             MenuItemType::Notebook => "[NBK]",
             MenuItemType::ThemeSelector => "[THM]",
+            MenuItemType::LayoutPicker => "[LAY]",
             MenuItemType::Other(s) if s == "toast" => "[TST]",
             _ => match self.execution_mode.unwrap_or(ExecutionMode::Console) {
                 ExecutionMode::Streaming => "[STR]",

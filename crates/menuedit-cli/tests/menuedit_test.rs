@@ -1652,10 +1652,11 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    // Verify all 18 items exist (including info & imarkdown) and {divider} is at the end
-    assert_eq!(ITEM_TYPES.len(), 18);
+    // Verify all 19 items exist (including info, imarkdown & layout_picker) and {divider} is at the end
+    assert_eq!(ITEM_TYPES.len(), 19);
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "info"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "imarkdown"));
+    assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "layout_picker"));
     assert_eq!(ITEM_TYPES.last().unwrap().0, "{divider}");
 
     let mut picker = ItemTypePickerModal::new("command");

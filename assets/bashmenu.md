@@ -230,7 +230,7 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `Ctrl+Q` / `ESC` | Exit editor (prompts save if modified). |
 | `Ctrl+O` / `Ctrl+R` | Open file via file picker modal. |
 | `Ctrl+S` | Save active file. |
-| `Ctrl+Shift+S` | Save As (prompt destination path). |
+| `Ctrl+Shift+S` / `Alt+S` | Save As (prompt destination path; `Alt+S` is the universal fallback). |
 | `Ctrl+A` | Select all text in the active buffer. |
 | `Ctrl+N` / `Ctrl+E` / `[ + ]` | Create new empty tab document. |
 | `Alt+Left` / `Alt+Right` | Switch to previous / next tab. |
@@ -595,6 +595,9 @@ settings:
 | `auto` (Default) | Automatically detects system locale from environment (`LC_ALL`, `LC_MESSAGES`, `LANG`), falling back to English (`en_US`). |
 | `<locale_code>` | Explicitly loads a locale file (e.g. `es_ES`, `fr_FR`, `de_DE`, `ja_JP`) from discovered locale directories. |
 
+#### HTML Menu Layout & Precedence (`settings.layout`):
+Menu templates live as validated `.html` files in `{config_dir}/layouts/` (or `{defaults_dir}/layouts/`). User `settings.layout` in `bashmenu.yml` overrides `theme.layout` in `bashmenu.themes`. Selecting `"[ default ] (inherit)"` in the shared HTML layout picker (opened via `type: layout_picker` or `{layout_picker}`) unsets `settings.layout` so the active theme's `theme.layout` is inherited, falling back to `menu.html` when neither is set. The `{layout}` placeholder macro resolves to the active live HTML layout name without the `.html` extension (e.g., `menu`, `menu-minimal`, `top-status`), and `{layout_file}` resolves to the full file path of the active live HTML layout file (e.g., `~/.config/bashmenu/layouts/menu-minimal.html`).
+
 *Disabling Transitions for Specific Commands:* Any command or script menu item
 can disable transitions by specifying `transition: false` in `bashmenu.mnu`:
 ```yaml
@@ -922,7 +925,7 @@ Keyboard shortcuts are stored in `{config_dir}/shortcuts.yml` (canonical default
 | :--- | :--- | :--- | :--- |
 | `key` | String | **Required** | Direct key combo (`"F1"`, `"F10"`, `"F12"`, `"ctrl+g"`, `"alt+t"`, `"esc"`, `"enter"`) or leader chord (`"<leader> t"`). Note: `F11` is reserved for OS fullscreen; unmodified single characters cannot be bound directly. |
 | `description` | String | Optional (`""`) | Label shown in `shortcutedit`, the help gutter, and the leader popup. When omitted on `type: builtin`, auto-derives from the active locale. |
-| `type` | String | `"command"` | Action type: `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`. |
+| `type` | String | `"command"` | Action type: `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`, `layout_picker`. |
 | `action` | String | Optional | Primary target command, built-in macro, script, or file path. Supports all 6-tier placeholders (`{config_dir}`, `{dev_dir}`, `{scripts_dir}`, `{param:...}`, `{file_picker:...}`, `{dir_picker}`, `{toast:...}`). |
 | `command` | String | Optional | Explicit command alias for `type: command`. |
 | `script` | String | Optional | Explicit script path for `type: script`. |
@@ -942,7 +945,7 @@ Keyboard shortcuts are stored in `{config_dir}/shortcuts.yml` (canonical default
 
 #### Built-In Action Macros (`type: builtin`)
 
-`{help}`, `{theme_picker}`, `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, `{toggle_gutter}`.
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, `{toggle_gutter}`.
 
 #### Complete Example (`shortcuts.yml`)
 
@@ -997,6 +1000,7 @@ shortcuts:
 | `python` | Executes Python script or expression | `action`, `script` |
 | `inject_block` | Installs/removes modular code segments | `template`, `target`, `block_id` |
 | `theme_selector`| Launches list of registered themes | *(automatic)* |
+| `layout_picker` | Opens shared HTML layout picker and saves to `settings.layout` | *(automatic)* |
 | `{divider}` | Renders an aesthetic horizontal line separator styled by the theme | *(automatic)* |
 | `back` | Navigates back to the preceding menu level| *(automatic)* |
 | `exit` | Shuts down the menu interface completely | *(automatic)* |
@@ -1196,6 +1200,8 @@ These variables are dynamically resolved using active configuration and environm
 | `{battery}` | Current battery percentage (e.g., `84%`, or `N/A` if no battery is detected). Performance-optimized with a 5-second cache to prevent rendering lag. |
 | `{battery_stat}` / `{battery_status}` | Current battery charging status (e.g., `Charging`, `Discharging`, `Full`, `Not charging`, or `N/A`). Performance-optimized with a 5-second cache. |
 | `{theme}` | Active color theme name from `bashmenu.yml` (e.g., `tokyo_night`, `dracula`). |
+| `{layout}` | Name of the currently active live HTML layout without the `.html` extension (e.g., `menu`, `menu-minimal`, `top-status`). |
+| `{layout_file}` | Full file path of the currently active live HTML layout file (e.g., `~/.config/bashmenu/layouts/menu-minimal.html`). |
 | `{localip}` | Primary outbound IPv4 address (e.g., `192.168.1.50`). Evaluated on demand via UDP socket probe with TTL cache. |
 | `{version}` | Application release version string resolved from workspace root `Cargo.toml` (`workspace.package.version`) or compile-time package version. |
 | `{utc_seconds}` | Current UTC time in seconds since epoch. |
@@ -1211,6 +1217,7 @@ These variables are dynamically resolved using active configuration and environm
 | `{{<placeholder>}}` | Double-brace escaping: renders literal `{<placeholder>}` without expanding its value (e.g., `{{user}}` → `{user}`, `{{{user}}}` → `{alice}`). Works across `{info:<path>}` Markdown files, `about.md`, labels, titles, and messages. |
 | `{help}` | Built-in action macro: opens BashMenu documentation (`assets/bashmenu.md`) via `bmpager --markdown` (with built-in Help modal fallback). |
 | `{theme_picker}` | Built-in action macro: opens the interactive theme selector modal. |
+| `{layout_picker}` | Built-in action macro (usable anywhere macros/shortcuts are supported): opens the shared HTML layout picker and saves to `settings.layout` in `bashmenu.yml`. |
 | `{text_editor}` | Built-in action macro: launches `bashedit` text editor. |
 | `{menu_editor}` | Built-in action macro: launches `menuedit` focused on the active menu item and reloads on exit. |
 | `{refresh}` | Built-in action macro: reloads `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, plugins, and gutters. |

@@ -119,12 +119,40 @@ pub fn translate_with(key: &str, vars: &[(&str, &str)]) -> String {
     catalog.get_with(key, vars)
 }
 
-/// Get the active locale code (e.g. "en_US", "es_ES").
+/// Get the active locale code (e.g. "en_US", "es_ES", "ar_SA").
 pub fn current_locale() -> String {
     let catalog = GLOBAL_CATALOG
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     catalog.active_locale().to_string()
+}
+
+/// Returns the reading direction ([`crate::TextDir`]) for the currently active
+/// locale.
+///
+/// Checks `meta.dir` in the loaded locale YAML first (`"rtl"` / `"ltr"`), then
+/// falls back to standard RTL language prefixes (`ar`, `he`, `iw`, `fa`, `ur`,
+/// `ps`, `yi`).
+pub fn active_locale_dir() -> crate::TextDir {
+    let catalog = GLOBAL_CATALOG
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(dir_val) = catalog.active_strings().get("meta.dir") {
+        let trimmed = dir_val.trim();
+        if trimmed.eq_ignore_ascii_case("rtl") {
+            return crate::TextDir::Rtl;
+        }
+        if trimmed.eq_ignore_ascii_case("ltr") {
+            return crate::TextDir::Ltr;
+        }
+    }
+    let locale = catalog.active_locale().to_ascii_lowercase();
+    let lang = locale.split(['_', '-']).next().unwrap_or("");
+    if matches!(lang, "ar" | "he" | "iw" | "fa" | "ur" | "ps" | "yi") {
+        crate::TextDir::Rtl
+    } else {
+        crate::TextDir::Ltr
+    }
 }
 
 /// Initializes the global locale from CLI flag, config setting, or environment
@@ -626,22 +654,47 @@ bashedit:
     }
 
     #[test]
-    fn test_es_es_locale_completeness() {
+    fn test_all_locales_completeness() {
         let en_map = parse_and_flatten_yaml(DEFAULT_EN_US_YAML).unwrap();
-        let es_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../locales/es_es.yml");
-        assert!(es_path.is_file(), "locales/es_es.yml must exist");
-        let es_content = std::fs::read_to_string(&es_path).unwrap();
-        let es_map = parse_and_flatten_yaml(&es_content).unwrap();
+        let locales_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+        let mut locale_files: Vec<PathBuf> = std::fs::read_dir(&locales_dir)
+            .expect("locales/ directory must exist")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("yml"))
+            })
+            .collect();
+        locale_files.sort();
+        assert!(
+            locale_files.len() >= 3,
+            "Expected at least en_us.yml, es_es.yml, and ar_sa.yml in locales/"
+        );
 
-        for key in en_map.keys() {
-            if key == "meta.locale" || key == "meta.name" {
-                continue;
+        for path in &locale_files {
+            let content = std::fs::read_to_string(path).unwrap();
+            let map = parse_and_flatten_yaml(&content).unwrap();
+
+            for key in en_map.keys() {
+                if key == "meta.locale" || key == "meta.name" {
+                    continue;
+                }
+                assert!(
+                    map.contains_key(key),
+                    "Missing key in {}: {}",
+                    path.display(),
+                    key
+                );
             }
-            assert!(
-                es_map.contains_key(key),
-                "Missing key in locales/es_es.yml: {}",
-                key
-            );
+            for key in map.keys() {
+                assert!(
+                    en_map.contains_key(key),
+                    "Unknown key in {} not in canonical en_us.yml: {}",
+                    path.display(),
+                    key
+                );
+            }
         }
     }
 

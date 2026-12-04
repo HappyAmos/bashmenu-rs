@@ -4441,3 +4441,32 @@ fn test_syntax_heading_1_2_3_assignment_and_apply_to_base_guard() {
     assert_eq!(buf[(p_inner_x, p_inner_y + 12)].symbol(), "#");
     assert_eq!(buf[(p_inner_x, p_inner_y + 12)].fg, h3_color);
 }
+
+#[test]
+fn test_theme_layout_token_in_theme_category_and_update() {
+    use themeedit_cli::{TokenCategory, TokenKind};
+
+    let fixture_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(fixture_path, Some("dracula".to_string()));
+
+    let layout_token = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::Layout)
+        .expect("Layout token must exist in themeedit sidebar")
+        .clone();
+    assert_eq!(layout_token.category(), TokenCategory::Theme);
+    assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
+
+    state.set_layout(Some("menu-centered".to_string()));
+    assert!(state.is_modified);
+    assert_eq!(state.current_theme.layout.as_deref(), Some("menu-centered"));
+    assert_eq!(
+        state.get_token_value_display(&layout_token),
+        "menu-centered"
+    );
+
+    state.set_layout(None);
+    assert_eq!(state.current_theme.layout, None);
+    assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
+}

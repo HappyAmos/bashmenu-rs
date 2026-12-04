@@ -71,6 +71,11 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_menu_shortcuts: Option<bool>,
 
+    /// Optional HTML layout template name (e.g. `"menu"`, `"menu-rtl"`,
+    /// `"menu-compact"`, `"menu-centered"`, or a custom file in `layouts/`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,

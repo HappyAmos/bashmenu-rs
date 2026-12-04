@@ -101,6 +101,7 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
         MenuItemType::Exit => "[EXT]",
         MenuItemType::Back => "[BCK]",
         MenuItemType::ThemeSelector => "[THM]",
+        MenuItemType::LayoutPicker => "[LAY]",
         MenuItemType::Confirm => "[CNF]",
         MenuItemType::Python => "[PY ]",
         MenuItemType::Other(s) => match s.as_str() {
@@ -110,6 +111,7 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
             "imarkdown" | "imh" | "ihtml" => "[IMH]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
+            "layout_picker" => "[LAY]",
             "notebook" => "[NBK]",
             "back" => "[BCK]",
             "exit" => "[EXT]",

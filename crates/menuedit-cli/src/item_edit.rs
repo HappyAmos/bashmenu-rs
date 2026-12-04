@@ -942,6 +942,7 @@ impl ItemEditModal {
             MenuItemType::Exit => "exit".to_string(),
             MenuItemType::Back => "back".to_string(),
             MenuItemType::ThemeSelector => "theme_selector".to_string(),
+            MenuItemType::LayoutPicker => "layout_picker".to_string(),
             MenuItemType::Other(s) => s.clone(),
             _ => {
                 if item.submenu.is_some() {
@@ -982,7 +983,7 @@ impl ItemEditModal {
     pub fn is_nav_type(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "submenu" | "notebook" | "theme_selector" | "back" | "exit"
+            "submenu" | "notebook" | "theme_selector" | "layout_picker" | "back" | "exit"
         )
     }
 
@@ -1025,7 +1026,7 @@ impl ItemEditModal {
             && self.current_type != "inject_block"
             && !matches!(
                 self.current_type.as_str(),
-                "submenu" | "theme_selector" | "back" | "exit"
+                "submenu" | "theme_selector" | "layout_picker" | "back" | "exit"
             )
     }
 
@@ -1158,6 +1159,7 @@ impl ItemEditModal {
                 "exit" => MenuItemType::Exit,
                 "back" => MenuItemType::Back,
                 "theme_selector" => MenuItemType::ThemeSelector,
+                "layout_picker" => MenuItemType::LayoutPicker,
                 other => MenuItemType::Other(other.to_string()),
             };
         }
@@ -1217,6 +1219,7 @@ impl ItemEditModal {
             "python" => "[PY ]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
+            "layout_picker" => "[LAY]",
             "back" => "[BCK]",
             "exit" => "[EXT]",
             _ => "[???]",
@@ -1238,6 +1241,7 @@ impl ItemEditModal {
             "python" => "Python Routine",
             "inject_block" => "Inject Block",
             "theme_selector" => "Theme Selector",
+            "layout_picker" => "Layout Picker",
             "back" => "Back Button",
             "exit" => "Exit Button",
             other => other,

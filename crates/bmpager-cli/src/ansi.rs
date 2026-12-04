@@ -295,7 +295,7 @@ pub fn split_ansi_line(line: &str, max_cols: usize) -> (String, String) {
 
 /// Expands ASCII tab characters (`\t`) to spaces on 8-column tab stops while
 /// preserving ANSI escape sequences verbatim.
-fn expand_tabs(line: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn expand_tabs(line: &str) -> std::borrow::Cow<'_, str> {
     if !line.contains('\t') {
         return std::borrow::Cow::Borrowed(line);
     }

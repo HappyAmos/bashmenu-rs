@@ -3,6 +3,7 @@
 use regex::Regex;
 use std::process::Command;
 use std::sync::LazyLock;
+use unicode_width::UnicodeWidthChar;
 
 /// Regular expression matching OSC 8 terminal hyperlink sequences.
 static OSC8_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -82,6 +83,164 @@ pub fn extract_links(lines: &[String]) -> Vec<DocumentLink> {
     }
 
     consolidated
+}
+
+/// Parses an OSC 8 sequence starting at `bytes[start..]` (`\x1b]8;...`) and
+/// returns `(end_byte_idx, url)` if valid. An empty `url` closes an active link.
+fn parse_osc8_at(line: &str, start: usize) -> Option<(usize, &str)> {
+    let rest = line.get(start..)?;
+    let after_prefix = rest.strip_prefix("\x1b]8;")?;
+    let bytes = after_prefix.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x07 {
+            let payload = &after_prefix[..i];
+            let url = payload.split_once(';').map(|(_, u)| u).unwrap_or("");
+            return Some((start + 4 + i + 1, url));
+        }
+        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+            let payload = &after_prefix[..i];
+            let url = payload.split_once(';').map(|(_, u)| u).unwrap_or("");
+            return Some((start + 4 + i + 2, url));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Finds a hyperlink occupying visual column `col` (0-based) on `line`.
+///
+/// Checks OSC 8 terminal hyperlinks first, then falls back to inline Markdown
+/// `[text](url)` links and bare `http(s)://` URLs for plain/raw text lines.
+pub fn find_link_at_column(line: &str, line_no: usize, col: usize) -> Option<DocumentLink> {
+    let expanded = crate::ansi::expand_tabs(line);
+    let expanded = expanded.as_ref();
+
+    // 1. Scan OSC 8 hyperlink spans with exact visual column tracking
+    if expanded.contains("\x1b]8;") {
+        let bytes = expanded.as_bytes();
+        let mut i = 0usize;
+        let mut vis_col = 0usize;
+        let mut active: Option<(String, usize, String)> = None;
+
+        while i < bytes.len() {
+            if bytes[i] == 0x1b {
+                if let Some((end, url)) = parse_osc8_at(expanded, i) {
+                    let url_trimmed = url.trim();
+                    if url_trimmed.is_empty() {
+                        if let Some((open_url, start_col, text)) = active.take() {
+                            if col >= start_col && col < vis_col {
+                                let clean = text.trim().to_string();
+                                let label = if clean.is_empty() {
+                                    open_url.clone()
+                                } else {
+                                    clean
+                                };
+                                return Some(DocumentLink {
+                                    url: open_url,
+                                    text: label,
+                                    line_no,
+                                });
+                            }
+                        }
+                    } else {
+                        active = Some((url_trimmed.to_string(), vis_col, String::new()));
+                    }
+                    i = end;
+                    continue;
+                }
+                // Skip other CSI sequences (\x1b[...<alpha>)
+                if i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+                    i += 2;
+                    while i < bytes.len() {
+                        let b = bytes[i];
+                        i += 1;
+                        if b.is_ascii_alphabetic() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                // Skip other OSC sequences (\x1b]...(\x07|\x1b\\))
+                if i + 1 < bytes.len() && bytes[i + 1] == b']' {
+                    i += 2;
+                    while i < bytes.len() {
+                        if bytes[i] == 0x07 {
+                            i += 1;
+                            break;
+                        }
+                        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+
+            if let Some(ch) = expanded[i..].chars().next() {
+                let w = UnicodeWidthChar::width(ch).unwrap_or(0);
+                if let Some((_, _, ref mut text)) = active {
+                    text.push(ch);
+                }
+                vis_col += w;
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+
+        if let Some((open_url, start_col, text)) = active {
+            if col >= start_col && col < vis_col {
+                let clean = text.trim().to_string();
+                let label = if clean.is_empty() {
+                    open_url.clone()
+                } else {
+                    clean
+                };
+                return Some(DocumentLink {
+                    url: open_url,
+                    text: label,
+                    line_no,
+                });
+            }
+        }
+    }
+
+    // 2. Fallback for plain / raw text: inline Markdown links and bare URLs
+    let clean = crate::ansi::strip_ansi(expanded);
+    for cap in MD_LINK_RE.captures_iter(&clean) {
+        if let Some(m) = cap.get(0) {
+            let start_col = crate::ansi::visual_width(&clean[..m.start()]);
+            let end_col = crate::ansi::visual_width(&clean[..m.end()]);
+            if col >= start_col && col < end_col {
+                return Some(DocumentLink {
+                    url: cap[2].trim().to_string(),
+                    text: cap[1].trim().to_string(),
+                    line_no,
+                });
+            }
+        }
+    }
+    for cap in BARE_URL_RE.captures_iter(&clean) {
+        if let Some(m) = cap.get(0) {
+            let start_col = crate::ansi::visual_width(&clean[..m.start()]);
+            let end_col = crate::ansi::visual_width(&clean[..m.end()]);
+            if col >= start_col && col < end_col {
+                let url = m.as_str().trim().to_string();
+                return Some(DocumentLink {
+                    url: url.clone(),
+                    text: url,
+                    line_no,
+                });
+            }
+        }
+    }
+
+    None
 }
 
 /// Normalizes text for fuzzy heading/anchor matching.
@@ -301,5 +460,29 @@ mod tests {
         assert!(resolve_local_file("missing.md", Some(&dir)).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_find_link_at_column_osc8_markdown_and_bare_url() {
+        let osc8_line = "  • \x1b]8;;#overview\x1b\\\x1b[4;36mOverview\x1b[0m\x1b]8;;\x1b\\ rest";
+        assert!(find_link_at_column(osc8_line, 3, 2).is_none());
+        let hit = find_link_at_column(osc8_line, 3, 4).expect("should hit start of Overview");
+        assert_eq!(hit.url, "#overview");
+        assert_eq!(hit.text, "Overview");
+        assert_eq!(hit.line_no, 3);
+        let hit_end = find_link_at_column(osc8_line, 3, 11).expect("should hit end of Overview");
+        assert_eq!(hit_end.url, "#overview");
+        assert!(find_link_at_column(osc8_line, 3, 12).is_none());
+
+        let md_line = "See [Guide](schema.md#intro) now";
+        assert!(find_link_at_column(md_line, 7, 3).is_none());
+        let md_hit = find_link_at_column(md_line, 7, 6).expect("should hit markdown link");
+        assert_eq!(md_hit.url, "schema.md#intro");
+        assert_eq!(md_hit.text, "Guide");
+
+        let bare_line = "\thttps://cheat.sh/tar";
+        assert!(find_link_at_column(bare_line, 2, 7).is_none());
+        let bare_hit = find_link_at_column(bare_line, 2, 8).expect("should hit tabbed bare URL");
+        assert_eq!(bare_hit.url, "https://cheat.sh/tar");
     }
 }

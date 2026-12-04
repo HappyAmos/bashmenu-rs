@@ -484,6 +484,8 @@ enum ActiveModal {
     Help(HelpModal),
     /// Interactive theme selection dialog.
     ThemePicker(ThemePickerModal),
+    /// Interactive HTML layout selection dialog.
+    LayoutPicker(RadioModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -566,6 +568,7 @@ impl ActiveModal {
             ActiveModal::None => return None,
             ActiveModal::Help(m) => m.dialog_dimensions(area),
             ActiveModal::ThemePicker(m) => m.dialog_dimensions(area),
+            ActiveModal::LayoutPicker(m) => m.dialog_dimensions(area),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -590,6 +593,26 @@ impl ActiveModal {
         };
         Some(bashmenu_tui::compute_modal_rect(area, w, h))
     }
+}
+
+/// Resolves the effective HTML layout name with precedence:
+/// user `settings.layout` (when non-empty) > active `theme.layout` > `None`
+/// (which falls back to the built-in `"menu"` layout).
+fn resolve_layout_name<'a>(
+    cfg: &'a BashMenuConfig,
+    theme: Option<&'a bashmenu_core::Theme>,
+) -> Option<&'a str> {
+    cfg.settings
+        .layout
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            theme
+                .and_then(|t| t.layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
 }
 
 /// Resolves a configuration or asset file path, choosing between local
@@ -918,6 +941,17 @@ fn main() -> Result<()> {
         bashmenu_core::get_user_config_dir()
     };
 
+    let resolve_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
+        let layout_name = resolve_layout_name(cfg, theme);
+        // Strict mode isolation:
+        // - Normal mode: ~/.config/bashmenu/layouts/
+        // - --repo mode: <repo>/defaults/layouts/
+        // - --local mode: <cwd>/layouts/ (falls back to compiled-in default if absent)
+        bashmenu_tui::load_named_menu_layout(layout_name, Some(active_config_dir.as_path()), None)
+    };
+    let (initial_layout, initial_layout_warn) = resolve_layout(&config, active_theme);
+    let mut active_layout_name = initial_layout.name.clone();
+
     macro_rules! make_macro_ctx {
         ($cfg:expr) => {{
             let mut ctx = MacroContext::new($cfg)
@@ -932,7 +966,8 @@ fn main() -> Result<()> {
                     cheat_path.clone(),
                 )
                 .with_color_mode(active_color_mode)
-                .with_tty_mode(active_tty_mode.clone());
+                .with_tty_mode(active_tty_mode.clone())
+                .with_layout(active_layout_name.clone());
             if let Some(ref rdir) = repo_dir {
                 ctx = ctx.with_dev_dir(rdir.clone());
             }
@@ -958,8 +993,10 @@ fn main() -> Result<()> {
     if let Some(ref mut fb) = fb_device {
         fb.set_image_mode(use_fb_image_mode);
     }
+
     let mut guard = TerminalGuard::init_with_framebuffer(fb_device)?;
     let mut menu_view = MenuView::new(menu, styles.clone(), use_nerd, status_gutter)
+        .with_layout(initial_layout)
         .with_config(config.clone())
         .with_shortcuts(shortcuts_cfg.shortcuts.clone())
         .with_leader_key(shortcuts_cfg.leader_key.clone())
@@ -981,6 +1018,9 @@ fn main() -> Result<()> {
         let title = t!("bashmenu.toast_config_syntax_title");
         let msg = t!("bashmenu.toast_config_syntax_msg", err => &err_msg);
         push_error_toast(&mut toast_rack, &title, msg, 8.0);
+    }
+    if let Some(warn_msg) = initial_layout_warn {
+        push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
     }
 
     if let Some(fb) = guard.framebuffer_mut() {
@@ -1507,6 +1547,9 @@ fn main() -> Result<()> {
                     ActiveModal::ThemePicker(modal) => {
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
+                    ActiveModal::LayoutPicker(modal) => {
+                        modal.render(f.area(), &modal_styles, f.buffer_mut());
+                    }
                     ActiveModal::Input(modal) => {
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
@@ -1745,6 +1788,19 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            active_layout_name = new_layout.name.clone();
+                            menu_view.set_layout(new_layout);
+                            if let Some(ref tmpl) = config.settings.status_gutter {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                menu_view.set_status_gutter(interpolate_placeholders(tmpl, &ctx));
+                            }
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            }
                             guard.set_default_bg(if cli.imarkdown.is_some() {
                                 ratatui::style::Color::Reset
                             } else {
@@ -1755,6 +1811,53 @@ fn main() -> Result<()> {
                                 fb.set_wallpaper(wp_config.as_ref(), styles.background);
                             }
                             menu_view.set_wallpaper(wp_config);
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::LayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => None,
+                    };
+                    if let Some(opt_layout) = chosen {
+                        if let Some(selected) = opt_layout {
+                            let trimmed = selected.trim();
+                            config.settings.layout = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed.to_string())
+                            };
+                            save_config_or_toast(&config_path, &config, &mut toast_rack);
+                            menu_view.set_config(config.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            active_layout_name = new_layout.name.clone();
+                            menu_view.set_layout(new_layout);
+                            if let Some(ref tmpl) = config.settings.status_gutter {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                menu_view.set_status_gutter(interpolate_placeholders(tmpl, &ctx));
+                            }
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            } else {
+                                let display_name = if trimmed.is_empty() {
+                                    format!("[ default ] ({active_layout_name}.html)")
+                                } else {
+                                    format!("{active_layout_name}.html")
+                                };
+                                toast_rack.add(ToastNotification::new(
+                                    t!(
+                                        "bashmenu.layout_updated",
+                                        layout => display_name
+                                    ),
+                                    Some(t!("bashmenu.layout_picker_title")),
+                                    config.settings.toast_timeout.unwrap_or(3.0),
+                                ));
+                            }
                         }
                         active_modal = ActiveModal::None;
                     }
@@ -2927,6 +3030,13 @@ fn main() -> Result<()> {
                                     config.settings.toast_timeout,
                                 );
                                 menu_view.set_styles(styles.clone());
+                                let (new_layout, layout_warn) =
+                                    resolve_layout(&config, themes.get(&active_theme_name));
+                                active_layout_name = new_layout.name.clone();
+                                menu_view.set_layout(new_layout);
+                                if let Some(warn_msg) = layout_warn {
+                                    push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                                }
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -2988,6 +3098,13 @@ fn main() -> Result<()> {
                                     config.settings.toast_timeout,
                                 );
                                 menu_view.set_styles(styles.clone());
+                                let (new_layout, layout_warn) =
+                                    resolve_layout(&config, themes.get(&active_theme_name));
+                                active_layout_name = new_layout.name.clone();
+                                menu_view.set_layout(new_layout);
+                                if let Some(warn_msg) = layout_warn {
+                                    push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                                }
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -3530,6 +3647,16 @@ fn main() -> Result<()> {
                                     .with_random_option(),
                             );
                         }
+                        MenuAction::LayoutPicker => {
+                            active_modal =
+                                ActiveModal::LayoutPicker(bashmenu_tui::build_layout_picker_modal(
+                                    t!("bashmenu.layout_picker_title"),
+                                    t!("bashmenu.layout_picker_prompt"),
+                                    config.settings.layout.as_deref(),
+                                    Some(active_config_dir.as_path()),
+                                    None,
+                                ));
+                        }
                         MenuAction::LaunchEditor => {
                             let editor_bin = locate_tool("bashedit");
                             let eff =
@@ -3634,6 +3761,13 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            active_layout_name = new_layout.name.clone();
+                            menu_view.set_layout(new_layout);
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            }
                             guard.set_default_bg(if cli.imarkdown.is_some() {
                                 ratatui::style::Color::Reset
                             } else {
@@ -4094,6 +4228,18 @@ fn main() -> Result<()> {
                                 active_modal = ActiveModal::ThemePicker(
                                     ThemePickerModal::new(theme_names, &config.theme)
                                         .with_random_option(),
+                                );
+                            } else if item.r#type == MenuItemType::LayoutPicker
+                                || matches!(item.r#type, MenuItemType::Other(ref s) if s == "layout_picker")
+                            {
+                                active_modal = ActiveModal::LayoutPicker(
+                                    bashmenu_tui::build_layout_picker_modal(
+                                        t!("bashmenu.layout_picker_title"),
+                                        t!("bashmenu.layout_picker_prompt"),
+                                        config.settings.layout.as_deref(),
+                                        Some(active_config_dir.as_path()),
+                                        None,
+                                    ),
                                 );
                             } else if item.r#type == MenuItemType::Confirm
                                 || matches!(item.r#type, MenuItemType::Other(ref s) if s == "confirm")
@@ -4795,5 +4941,40 @@ mod tests {
             compute_idle_poll_timeout(Duration::ZERO, None, None, None, None, false, false,),
             Duration::from_millis(10)
         );
+    }
+
+    #[test]
+    fn test_resolve_layout_name_user_overrides_theme_and_inherits_when_default() {
+        let mut cfg = BashMenuConfig::default();
+        let mut theme = bashmenu_core::Theme {
+            layout: Some("menu-centered".to_string()),
+            ..bashmenu_core::Theme::default()
+        };
+
+        // 1. User settings.layout takes precedence over theme.layout
+        cfg.settings.layout = Some("menu-minimal".to_string());
+        assert_eq!(
+            resolve_layout_name(&cfg, Some(&theme)),
+            Some("menu-minimal")
+        );
+
+        // 2. User unset (None = "[ default ] (inherit)") inherits theme.layout
+        cfg.settings.layout = None;
+        assert_eq!(
+            resolve_layout_name(&cfg, Some(&theme)),
+            Some("menu-centered")
+        );
+
+        // 3. User empty/whitespace string inherits theme.layout
+        cfg.settings.layout = Some("   ".to_string());
+        assert_eq!(
+            resolve_layout_name(&cfg, Some(&theme)),
+            Some("menu-centered")
+        );
+
+        // 4. Both unset -> None (falls back to built-in "menu")
+        theme.layout = None;
+        cfg.settings.layout = None;
+        assert_eq!(resolve_layout_name(&cfg, Some(&theme)), None);
     }
 }

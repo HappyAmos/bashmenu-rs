@@ -326,8 +326,8 @@ Open file via file picker modal into current or new tab.
 .B Ctrl+S
 Save active file buffer.
 .TP
-.B Ctrl+Shift+S
-Save As (prompts for destination file path).
+.B Ctrl+Shift+S, Alt+S
+Save As (prompts for destination file path; Alt+S is the universal fallback).
 .TP
 .B Ctrl+A
 Select all text in the active buffer.
@@ -568,6 +568,17 @@ Interface language and locale are configured via
 .IR ~/.config/bashmenu/locales/ ,
 .IR /usr/share/bashmenu/locales/ ,
 and the repository or working directory.
+The active HTML menu layout template is configured via
+.I settings.layout
+(for example, menu, menu-minimal, or any validated .html template in layouts/). User
+.I settings.layout
+in bashmenu.yml overrides
+.I theme.layout
+in bashmenu.themes; choosing "[ default ] (inherit)" in the layout picker unsets
+.I settings.layout
+so
+.I theme.layout
+is inherited, falling back to menu.html when neither is set.
 Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 .I settings.framebuffer
 (auto, image, true, false) or at launch via the
@@ -612,10 +623,10 @@ Stored in {config_dir}/shortcuts.yml (default: {defaults_dir}/shortcuts.yml) and
 Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true).
 .TP
 .B shortcuts[]
-Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, theme_selector), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
+Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, theme_selector, layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
 .TP
 .B Built-in action macros (type: builtin)
-{help}, {theme_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}.
+{help}, {theme_picker}, {layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}.
 .SH SECTION TYPES
 .TP
 .B submenu
@@ -657,6 +668,9 @@ Installs or uninstalls template blocks inside profiles.
 .TP
 .B theme_selector
 Launches list of registered color themes.
+.TP
+.B layout_picker
+Opens the shared HTML layout picker and saves the selection (or unsets settings.layout when "[ default ] (inherit)" is chosen) in bashmenu.yml.
 .TP
 .B toast
 Triggers a non-blocking, self-dismissing toast notification docked in the bottom-right corner above the status gutter (supports message, title, and seconds/timeout).
@@ -872,6 +886,12 @@ performance cache.
 .B {theme}
 Active color theme name from bashmenu.yml (e.g. tokyo_night, dracula).
 .TP
+.B {layout}
+Name of the currently active live HTML layout without the .html extension (e.g. menu, menu-minimal, top-status).
+.TP
+.B {layout_file}
+Full file path of the currently active live HTML layout file (e.g. ~/.config/bashmenu/layouts/menu-minimal.html).
+.TP
 .B {localip}
 Primary outbound IPv4 address (e.g. 192.168.1.50). Evaluated on demand
 via UDP socket probe with TTL cache.
@@ -914,8 +934,8 @@ Double-brace escaping: renders literal {<placeholder>} without expanding its val
 .B {bashmenu_yml}, {bashmenu_mnu}, {bashmenu_themes}, {shortcuts_yml}, {cheat_yml}
 Full canonical paths to the currently loaded configuration, menu, theme, shortcuts, and cheatsheet YAML files.
 .TP
-.B {help}, {theme_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}
-Built-in action macros usable in shortcuts.yml (type: builtin, with optional show_in_gutter: true|false) and bashmenu.mnu to invoke core BashMenu actions, modals, and companion editors. When description is omitted on a built-in shortcut, its label is automatically localized from locales/*.yml.
+.B {help}, {theme_picker}, {layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}
+Built-in action macros usable anywhere macros or shortcuts are supported (including shortcuts.yml with type: builtin and bashmenu.mnu) to invoke core BashMenu actions, modals, and companion editors. {layout_picker} opens the shared HTML layout picker and saves the choice to settings.layout in bashmenu.yml. When description is omitted on a built-in shortcut, its label is automatically localized from locales/*.yml.
 .TP
 .B {color_mode}
 Current terminal color depth mode (e.g., 3-bit (8 color), 16 color, 256 color, truecolor).

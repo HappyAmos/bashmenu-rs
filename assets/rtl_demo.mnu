@@ -1,0 +1,45 @@
+version: "1.0"
+title: "القائمة الرئيسية - BashMenu"
+items:
+  - "التطبيقات [برامج وأدوات]":
+      type: submenu
+      icon: "{nf:>:#f003b}"
+      submenu:
+        title: "التطبيقات"
+        items:
+          - "عرض معلومات النظام [uname]":
+              type: command
+              icon: "{nf:>:#f109}"
+              command: "uname -a"
+              stream: true
+          - "عرض التاريخ والوقت [date]":
+              type: command
+              icon: "{nf:>:#f017}"
+              command: "date"
+              stream: true
+          - "{divider}": null
+          - "رجوع":
+              type: back
+              icon: "{nf:<:#f060}"
+  - "محرر النصوص [bashedit]":
+      type: command
+      icon: "{nf:>:#f044}"
+      command: "bashedit"
+      interactive: true
+      alt_buffer: true
+  - "محرر السمات [themeedit]":
+      type: command
+      icon: "{nf:>:#f53f}"
+      command: "themeedit"
+      interactive: true
+      alt_buffer: true
+  - "{divider}": null
+  - "عرض الدليل [bmpager]":
+      type: command
+      icon: "{nf:>:#f02d}"
+      command: "bmpager -i {dev_dir}/assets/bashmenu.md"
+      interactive: true
+      alt_buffer: true
+  - "خروج إلى الطرفية":
+      type: exit
+      icon: "{nf:>:#f08b}"

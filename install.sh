@@ -296,6 +296,16 @@ if [ -d "$TEMPLATES_SRC" ]; then
     echo "  [+] Installed templates -> $CONFIG_DIR/templates"
 fi
 
+LAYOUTS_SRC="$SCRIPT_DIR/defaults/layouts"
+if [ -d "$LAYOUTS_SRC" ]; then
+    if [ -L "$CONFIG_DIR/layouts" ]; then
+        rm -f "$CONFIG_DIR/layouts"
+    fi
+    mkdir -p "$CONFIG_DIR/layouts"
+    cp -Rf "$LAYOUTS_SRC"/. "$CONFIG_DIR/layouts/"
+    echo "  [+] Installed layouts -> $CONFIG_DIR/layouts"
+fi
+
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then
     rm -f "$CONFIG_DIR/notebooks"
