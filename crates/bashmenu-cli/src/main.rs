@@ -958,8 +958,22 @@ fn main() -> Result<()> {
     if let Some(ref mut fb) = fb_device {
         fb.set_image_mode(use_fb_image_mode);
     }
+    let defaults_dir = repo_dir.as_deref().map(|r| r.join("defaults"));
+    let resolve_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
+        let layout_name = theme
+            .and_then(|t| t.layout.as_deref())
+            .or(cfg.settings.layout.as_deref());
+        bashmenu_tui::load_named_menu_layout(
+            layout_name,
+            Some(active_config_dir.as_path()),
+            defaults_dir.as_deref(),
+        )
+    };
+    let (initial_layout, initial_layout_warn) = resolve_layout(&config, active_theme);
+
     let mut guard = TerminalGuard::init_with_framebuffer(fb_device)?;
     let mut menu_view = MenuView::new(menu, styles.clone(), use_nerd, status_gutter)
+        .with_layout(initial_layout)
         .with_config(config.clone())
         .with_shortcuts(shortcuts_cfg.shortcuts.clone())
         .with_leader_key(shortcuts_cfg.leader_key.clone())
@@ -981,6 +995,9 @@ fn main() -> Result<()> {
         let title = t!("bashmenu.toast_config_syntax_title");
         let msg = t!("bashmenu.toast_config_syntax_msg", err => &err_msg);
         push_error_toast(&mut toast_rack, &title, msg, 8.0);
+    }
+    if let Some(warn_msg) = initial_layout_warn {
+        push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
     }
 
     if let Some(fb) = guard.framebuffer_mut() {
@@ -1745,6 +1762,12 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            menu_view.set_layout(new_layout);
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            }
                             guard.set_default_bg(if cli.imarkdown.is_some() {
                                 ratatui::style::Color::Reset
                             } else {
@@ -2927,6 +2950,12 @@ fn main() -> Result<()> {
                                     config.settings.toast_timeout,
                                 );
                                 menu_view.set_styles(styles.clone());
+                                let (new_layout, layout_warn) =
+                                    resolve_layout(&config, themes.get(&active_theme_name));
+                                menu_view.set_layout(new_layout);
+                                if let Some(warn_msg) = layout_warn {
+                                    push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                                }
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -2988,6 +3017,12 @@ fn main() -> Result<()> {
                                     config.settings.toast_timeout,
                                 );
                                 menu_view.set_styles(styles.clone());
+                                let (new_layout, layout_warn) =
+                                    resolve_layout(&config, themes.get(&active_theme_name));
+                                menu_view.set_layout(new_layout);
+                                if let Some(warn_msg) = layout_warn {
+                                    push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                                }
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -3634,6 +3669,12 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            menu_view.set_layout(new_layout);
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            }
                             guard.set_default_bg(if cli.imarkdown.is_some() {
                                 ratatui::style::Color::Reset
                             } else {

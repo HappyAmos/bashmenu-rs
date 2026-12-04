@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod fb_font;
 pub mod framebuffer;
 pub mod gutter;
+pub mod layout;
 pub mod markdown;
 pub mod marquee;
 pub mod menu_view;
@@ -36,6 +37,13 @@ pub use gutter::{
     format_spread_gutter_line, gutter_text_width, has_hidden_gutter_text, parse_help_tokens,
     spread_gutter_line_layout, truncate_gutter_text, wrap_spread_help_gutter,
     wrap_spread_help_gutter_layout, HelpGutterHover,
+};
+pub use layout::{
+    load_default_menu_layout, load_layout_with_fallback, load_named_menu_layout,
+    parse_layout_template, resolve_layout_token, solve_inner_rect, solve_row_cells,
+    solve_vertical_sections, solve_window_rect, BodyDef, BorderSpec, CellDef, CellEval, HitMap,
+    HitTarget, HrDef, LayoutParseError, LayoutTemplate, OverflowMode, Padding, RowTemplate,
+    ScrollMode, SectionDef, SectionEval, SectionKind, SizeSpec, BUILTIN_DEFAULT_MENU_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};

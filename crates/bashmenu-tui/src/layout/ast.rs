@@ -1,0 +1,245 @@
+//! Compiled AST types for declarative HTML TUI layout templates.
+
+use bashmenu_core::{Align, TextDir};
+
+/// Dimension specification parsed from HTML `width`, `height`, or `flex`
+/// attributes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SizeSpec {
+    /// Automatically size based on content.
+    #[default]
+    Auto,
+    /// Exact column or row count (e.g. `width="4"`).
+    Fixed(u16),
+    /// Percentage of parent container dimension (`0..=100`, e.g. `"50%"`).
+    Percent(u8),
+    /// Proportional share of remaining space (e.g. `flex="1"`).
+    Flex(u16),
+}
+
+/// Four-sided inner padding in terminal cells (`top right bottom left`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Padding {
+    /// Top padding rows.
+    pub top: u16,
+    /// Right padding columns.
+    pub right: u16,
+    /// Bottom padding rows.
+    pub bottom: u16,
+    /// Left padding columns.
+    pub left: u16,
+}
+
+impl Padding {
+    /// Parses 1, 2, or 4 space-separated unsigned integers (`top [right
+    /// [bottom left]]`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        let vals: Vec<u16> = raw
+            .split_whitespace()
+            .map(|tok| tok.parse::<u16>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        match vals.as_slice() {
+            [all] => Some(Self {
+                top: *all,
+                right: *all,
+                bottom: *all,
+                left: *all,
+            }),
+            [v, h] => Some(Self {
+                top: *v,
+                right: *h,
+                bottom: *v,
+                left: *h,
+            }),
+            [t, r, b, l] => Some(Self {
+                top: *t,
+                right: *r,
+                bottom: *b,
+                left: *l,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Border rendering mode for the root window container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderSpec {
+    /// Use the active theme's configured window borders.
+    #[default]
+    Theme,
+    /// Render a lightweight single-line Unicode box border.
+    Single,
+    /// Omit outer window borders.
+    None,
+}
+
+/// Overflow handling behavior for text cells exceeding their solved width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverflowMode {
+    /// Truncate overflowing text with an ellipsis (`…`).
+    #[default]
+    Truncate,
+    /// Scroll overflowing text horizontally via `MarqueeTracker`.
+    Marquee,
+    /// Wrap overflowing text across multiple rows within the cell.
+    Wrap,
+}
+
+/// Vertical scrolling mode for dynamic container sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollMode {
+    /// Non-scrolling section.
+    #[default]
+    None,
+    /// Vertically scrollable viewport (e.g. menu item list).
+    Vertical,
+}
+
+/// Horizontal rule definition (`<hr char="..." length="..." />`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HrDef {
+    /// Optional fill character or macro expression (e.g.
+    /// `"{theme.divider.char}"`).
+    pub char_expr: Option<String>,
+    /// Optional length expression (e.g. `"{theme.divider.length}"`).
+    pub length_expr: Option<String>,
+}
+
+/// Single cell definition (`<td>`) within a template row (`<tr>`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CellDef {
+    /// Optional DOM identifier (`id="..."`).
+    pub id: Option<String>,
+    /// Named data slot bound at render time (`data-slot="..."`).
+    pub slot: Option<String>,
+    /// Number of logical columns spanned (`colspan="..."`, default `1`).
+    pub colspan: u16,
+    /// Requested horizontal width constraint.
+    pub width: SizeSpec,
+    /// Optional maximum width cap (`max-width="..."`).
+    pub max_width: Option<SizeSpec>,
+    /// Logical or physical horizontal text alignment.
+    pub align: Align,
+    /// Overflow behavior when content exceeds solved width.
+    pub overflow: OverflowMode,
+    /// High-priority cells reserve width before lower-priority flex siblings
+    /// in narrow terminals (`priority="high"`).
+    pub priority_high: bool,
+    /// Conditional visibility predicate (`data-if="has_tag"`).
+    pub data_if: Option<String>,
+    /// Theme color token name (`token="help_text"`).
+    pub token: Option<String>,
+    /// Optional embedded `<hr />` divider definition.
+    pub hr: Option<HrDef>,
+    /// Literal static text inside `<td>...</td>` when no slot or `<hr>` is set.
+    pub static_text: Option<String>,
+}
+
+/// Row template (`<tr>`) inside a `<tbody>` or standalone `<row>`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RowTemplate {
+    /// Optional DOM identifier (`id="..."`).
+    pub id: Option<String>,
+    /// Iteration binding name (`data-for="item"` or `data-for="plugin"`).
+    pub data_for: Option<String>,
+    /// Item-kind discriminator (`data-when="item"` or `data-when="divider"`).
+    pub data_when: Option<String>,
+    /// Conditional visibility predicate (`data-if="..."`).
+    pub data_if: Option<String>,
+    /// Default theme color token for cells in this row.
+    pub token: Option<String>,
+    /// Active/selected theme color token when this row is highlighted.
+    pub active_token: Option<String>,
+    /// Ordered cell definitions (in logical LTR order; mirrored in RTL).
+    pub cells: Vec<CellDef>,
+}
+
+/// Kind of vertical section inside a layout `<body>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionKind {
+    /// Tabular band containing one or more row templates (`<tbody>`).
+    TableBody(Vec<RowTemplate>),
+    /// Named native interactive widget mount point (`<widget id="..." />`).
+    Widget {
+        /// Unique widget mount identifier (e.g. `"editor"`, `"color_grid"`).
+        id: String,
+    },
+}
+
+/// Vertical band within the root layout container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionDef {
+    /// Optional DOM identifier (`id="menu"`, `id="plugins"`, `id="gutter"`).
+    pub id: Option<String>,
+    /// Structural section kind.
+    pub kind: SectionKind,
+    /// Primary vertical height constraint (`height` or `flex`).
+    pub height: SizeSpec,
+    /// Optional minimum height in rows (`min-height="..."`).
+    pub min_height: Option<u16>,
+    /// Optional maximum height cap in normal state (`max-height="..."`).
+    pub max_height: Option<SizeSpec>,
+    /// Optional maximum height cap when expanded (`expanded-max-height="..."`).
+    pub expanded_max_height: Option<SizeSpec>,
+    /// Vertical scrolling mode.
+    pub scroll: ScrollMode,
+    /// Conditional visibility predicate (`data-if="has_plugins"`).
+    pub data_if: Option<String>,
+    /// Optional section-level theme color token.
+    pub token: Option<String>,
+}
+
+/// Root `<body>` container configuration and ordered vertical sections.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BodyDef {
+    /// Optional explicit reading direction override (`dir="ltr"` / `"rtl"`).
+    pub dir: Option<TextDir>,
+    /// Outer window border mode (`border="theme|single|none"`).
+    pub border: BorderSpec,
+    /// Whether to draw the theme drop shadow (`shadow="theme|true|false"`).
+    pub shadow: bool,
+    /// Inner content padding inside the window border.
+    pub padding: Padding,
+    /// Optional maximum outer window width (`max-width="..."`).
+    pub max_width: Option<u16>,
+    /// Optional maximum outer window height (`max-height="..."`).
+    pub max_height: Option<u16>,
+    /// Horizontal placement when `max-width` is smaller than terminal width.
+    pub align: Align,
+    /// Optional title override (`title="{menu.title}"`).
+    pub title: Option<String>,
+    /// Ordered vertical layout sections.
+    pub sections: Vec<SectionDef>,
+}
+
+/// Compiled, immutable HTML TUI layout template ready for per-frame binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutTemplate {
+    /// Logical template name (e.g. `"menu"`, `"menu_rtl"`).
+    pub name: String,
+    /// Optional `<html lang="...">` attribute.
+    pub lang: Option<String>,
+    /// Optional `<html dir="...">` reading direction override.
+    pub dir: Option<TextDir>,
+    /// Optional `<title>...</title>` expression.
+    pub title: Option<String>,
+    /// Root `<body>` definition and vertical sections.
+    pub body: BodyDef,
+}
+
+impl LayoutTemplate {
+    /// Resolves the effective reading direction (`body.dir` > `html.dir` >
+    /// `locale_dir`).
+    pub fn effective_dir(&self, locale_dir: TextDir) -> TextDir {
+        self.body.dir.or(self.dir).unwrap_or(locale_dir)
+    }
+
+    /// Finds a section by its `id` attribute (case-insensitive).
+    pub fn section_by_id(&self, id: &str) -> Option<&SectionDef> {
+        self.body.sections.iter().find(|s| {
+            s.id.as_deref()
+                .is_some_and(|sid| sid.eq_ignore_ascii_case(id))
+        })
+    }
+}

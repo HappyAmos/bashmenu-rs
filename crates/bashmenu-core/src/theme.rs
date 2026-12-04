@@ -484,6 +484,11 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marquee: Option<MarqueeConfig>,
 
+    /// Optional HTML layout template name associated with this theme (e.g.
+    /// `"menu"`, `"menu_rtl"`, `"menu_compact"`, `"menu_centered"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+
     /// Selection indicator symbol
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator: Option<String>,

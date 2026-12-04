@@ -1,0 +1,112 @@
+//! Declarative HTML-template TUI layout engine.
+//!
+//! Compiles lightweight semantic HTML layout documents (using
+//! `bashmenu_core::tokenize_html`, with no CSS engine or external crates) into
+//! reusable [`LayoutTemplate`] ASTs, solves 2D Ratatui `Rect` constraints with
+//! LTR/RTL mirroring, and records screen-space [`HitMap`] targets for mouse
+//! interaction.
+
+pub mod ast;
+pub mod hit_map;
+pub mod parser;
+pub mod solver;
+
+pub use ast::{
+    BodyDef, BorderSpec, CellDef, HrDef, LayoutTemplate, OverflowMode, Padding, RowTemplate,
+    ScrollMode, SectionDef, SectionKind, SizeSpec,
+};
+pub use hit_map::{HitMap, HitTarget};
+pub use parser::{
+    load_default_menu_layout, load_layout_with_fallback, parse_layout_template, LayoutParseError,
+    BUILTIN_DEFAULT_MENU_LAYOUT,
+};
+pub use solver::{
+    solve_inner_rect, solve_row_cells, solve_vertical_sections, solve_window_rect, CellEval,
+    SectionEval,
+};
+
+use crate::style::ResolvedThemeStyles;
+use ratatui::style::Style;
+use std::path::{Path, PathBuf};
+
+/// Resolves a named layout theme token (e.g. `"text"`, `"highlight"`,
+/// `"help_text"`, `"gutter"`, `"divider"`, `"plugin"`) against
+/// [`ResolvedThemeStyles`].
+pub fn resolve_layout_token(styles: &ResolvedThemeStyles, token: Option<&str>) -> Style {
+    match token.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("highlight") | Some("highlight_text") | Some("selected") => styles.highlight,
+        Some("title") => styles.title,
+        Some("border") => Style::default().fg(styles.border).bg(styles.background),
+        Some("divider") => styles.divider,
+        Some("accent") => styles.accent,
+        Some("shortcut_key") => styles.shortcut_key,
+        Some("help_text") => styles.help_text,
+        Some("plugin") => styles.plugin,
+        Some("gutter") | Some("status_text") => styles.gutter,
+        Some("footer") => styles.footer,
+        Some("background") => Style::default().bg(styles.background),
+        _ => styles.text,
+    }
+}
+
+/// Discovers and loads a named `.html` layout file from user or repository
+/// `layouts/` directories, falling back to the compiled-in default menu layout
+/// on missing files or parse errors.
+///
+/// Search order:
+/// 1. `<user_config_dir>/layouts/<name>.html` (or `<name>` if it already ends
+///    with `.html`)
+/// 2. `<defaults_dir>/layouts/<name>.html`
+/// 3. Compiled-in `defaults/layouts/menu.html`
+pub fn load_named_menu_layout(
+    layout_name: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> (LayoutTemplate, Option<String>) {
+    let raw_name = layout_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("menu");
+
+    let file_name = if raw_name.ends_with(".html") {
+        raw_name.to_string()
+    } else {
+        format!("{raw_name}.html")
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(user_dir) = user_config_dir {
+        candidates.push(user_dir.join("layouts").join(&file_name));
+    }
+    if let Some(def_dir) = defaults_dir {
+        candidates.push(def_dir.join("layouts").join(&file_name));
+    }
+
+    for path in candidates {
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(src) => return load_layout_with_fallback(raw_name, Some(&src)),
+                Err(err) => {
+                    return (
+                        load_default_menu_layout(),
+                        Some(format!(
+                            "Could not read layout '{}': {err}; fell back to built-in default",
+                            path.display()
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
+    if raw_name.eq_ignore_ascii_case("menu") || raw_name.eq_ignore_ascii_case("menu.html") {
+        (load_default_menu_layout(), None)
+    } else {
+        (
+            load_default_menu_layout(),
+            Some(format!(
+                "Layout '{raw_name}' not found; fell back to built-in default"
+            )),
+        )
+    }
+}
