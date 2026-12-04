@@ -319,3 +319,47 @@ fn test_menu_view_renders_rtl_compact_and_centered_presets_with_hit_map() {
         Some(&HitTarget::MenuItem(0))
     );
 }
+
+#[test]
+fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
+    use bashmenu_tui::{discover_valid_menu_layouts, validate_menu_layout_html};
+    use std::path::Path;
+
+    // Cursory linter accepts valid menu layouts and rejects non-layout HTML
+    assert!(
+        validate_menu_layout_html("doc", "<html><body><p>Not a layout</p></body></html>").is_err()
+    );
+    assert!(validate_menu_layout_html(
+        "plain_table",
+        "<html><body><table><tbody><tr><td>static</td></tr></tbody></table></body></html>"
+    )
+    .is_err());
+
+    let tmp_root = std::env::temp_dir().join(format!("bm_layout_disc_{}", std::process::id()));
+    let user_layouts = tmp_root.join("layouts");
+    let _ = std::fs::create_dir_all(&user_layouts);
+    std::fs::write(
+        user_layouts.join("not_a_layout.html"),
+        "<html><body><h1>Just a web page</h1></body></html>",
+    )
+    .unwrap();
+    std::fs::write(
+        user_layouts.join("custom_valid.html"),
+        r#"<html><body><table><tbody id="menu"><tr data-for="item"><td data-slot="label" flex="1"></td></tr></tbody></table></body></html>"#,
+    )
+    .unwrap();
+
+    let defaults_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults");
+    let found = discover_valid_menu_layouts(Some(tmp_root.as_path()), Some(defaults_dir.as_path()));
+    assert!(found.contains(&"menu".to_string()));
+    assert!(found.contains(&"menu_centered".to_string()));
+    assert!(found.contains(&"menu_compact".to_string()));
+    assert!(found.contains(&"menu_rtl".to_string()));
+    assert!(found.contains(&"custom_valid".to_string()));
+    assert!(
+        !found.contains(&"not_a_layout".to_string()),
+        "cursory linter must exclude non-layout HTML files: {found:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_root);
+}

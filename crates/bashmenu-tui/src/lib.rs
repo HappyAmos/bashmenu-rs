@@ -39,11 +39,12 @@ pub use gutter::{
     wrap_spread_help_gutter_layout, HelpGutterHover,
 };
 pub use layout::{
-    load_default_menu_layout, load_layout_with_fallback, load_named_menu_layout,
-    parse_layout_template, resolve_layout_token, solve_inner_rect, solve_row_cells,
-    solve_vertical_sections, solve_window_rect, BodyDef, BorderSpec, CellDef, CellEval, HitMap,
-    HitTarget, HrDef, LayoutParseError, LayoutTemplate, OverflowMode, Padding, RowTemplate,
-    ScrollMode, SectionDef, SectionEval, SectionKind, SizeSpec, BUILTIN_DEFAULT_MENU_LAYOUT,
+    discover_valid_menu_layouts, load_default_menu_layout, load_layout_with_fallback,
+    load_named_menu_layout, parse_layout_template, resolve_layout_token, solve_inner_rect,
+    solve_row_cells, solve_vertical_sections, solve_window_rect, validate_menu_layout_html,
+    BodyDef, BorderSpec, CellDef, CellEval, HitMap, HitTarget, HrDef, LayoutParseError,
+    LayoutTemplate, OverflowMode, Padding, RowTemplate, ScrollMode, SectionDef, SectionEval,
+    SectionKind, SizeSpec, BUILTIN_DEFAULT_MENU_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};

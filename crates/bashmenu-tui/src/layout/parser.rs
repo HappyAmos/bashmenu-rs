@@ -407,6 +407,42 @@ pub fn parse_layout_template(
     })
 }
 
+/// Performs a cursory structural lint verifying that `html` is a valid
+/// BashMenu layout template (not an arbitrary HTML document).
+///
+/// Requires a parseable `<body>` containing either a `menu` section
+/// (`<tbody id="menu">` with at least one row defining `data-for` or a
+/// `data-slot` cell) or at least one `<widget id="..." />` mount point.
+pub fn validate_menu_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    let has_menu_section = tpl
+        .section_by_id("menu")
+        .is_some_and(|sec| match &sec.kind {
+            SectionKind::TableBody(rows) => rows.iter().any(|r| {
+                r.data_for.is_some() || r.cells.iter().any(|c| c.slot.is_some() || c.hr.is_some())
+            }),
+            SectionKind::Widget { .. } => true,
+        });
+    let has_widget_section = tpl
+        .body
+        .sections
+        .iter()
+        .any(|sec| matches!(sec.kind, SectionKind::Widget { .. }));
+
+    if !has_menu_section && !has_widget_section {
+        return Err(LayoutParseError::new(format!(
+            "layout '{}' must define a <tbody id=\"menu\"> section with data-for/data-slot rows or a <widget> mount",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
 /// Loads the compiled-in default menu layout template.
 pub fn load_default_menu_layout() -> LayoutTemplate {
     parse_layout_template("menu", BUILTIN_DEFAULT_MENU_LAYOUT)

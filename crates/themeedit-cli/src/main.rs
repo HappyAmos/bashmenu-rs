@@ -7,10 +7,10 @@
 use anyhow::Result;
 use bashmenu_core::{run_glyphs_search, t, ToastNotification, ToastSeverity, ToastStyle};
 use bashmenu_tui::{
-    get_marquee_slice, install_panic_hook, AsciiGridModal, BackgroundConfigAction,
-    BackgroundConfigModal, BackgroundFocus, ColorPickerModal, ConfirmModal, FilePickerModal,
-    HelpModal, InputModal, MarqueeTracker, ResolvedThemeStyles, TerminalGuard, ThemeActivity,
-    ThemePickerModal, ToastRack, WallpaperCompositor,
+    discover_valid_menu_layouts, get_marquee_slice, install_panic_hook, AsciiGridModal,
+    BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, ColorPickerModal, ConfirmModal,
+    FilePickerModal, HelpModal, InputModal, MarqueeTracker, RadioModal, ResolvedThemeStyles,
+    TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, WallpaperCompositor,
 };
 use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
@@ -69,6 +69,8 @@ enum ActiveModal {
     ColorPicker(String, ColorPickerModal),
     /// ASCII symbol picker grid dialog.
     AsciiPicker(String, AsciiGridModal),
+    /// Interactive HTML layout template picker dialog.
+    LayoutPicker(RadioModal),
     /// Selection indicator configuration dialog.
     IndicatorInput(InputModal),
     /// Default menu item icon configuration dialog.
@@ -624,6 +626,9 @@ fn main() -> Result<()> {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
                     }
+                    ActiveModal::LayoutPicker(modal) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
                     ActiveModal::IndicatorInput(modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
@@ -778,6 +783,49 @@ fn main() -> Result<()> {
                                 } else {
                                     state.set_border_token(key, ch);
                                 }
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
+                ActiveModal::LayoutPicker(modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(val) = res {
+                                let opt = if val.is_empty() { None } else { Some(val) };
+                                state.set_layout(opt);
+                                let display = state
+                                    .current_theme
+                                    .layout
+                                    .as_deref()
+                                    .unwrap_or("[ default ]");
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: format!("Layout set to '{}'", display),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                let opt = if val.is_empty() { None } else { Some(val) };
+                                state.set_layout(opt);
+                                let display = state
+                                    .current_theme
+                                    .layout
+                                    .as_deref()
+                                    .unwrap_or("[ default ]");
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: format!("Layout set to '{}'", display),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
                             }
                             active_modal = ActiveModal::None;
                         }
@@ -2245,6 +2293,33 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 key,
                 AsciiGridModal::new(t!("themeedit.border_char_title"), 196),
             );
+        }
+        TokenKind::Layout => {
+            let user_cfg_dir = bashmenu_core::get_user_config_dir();
+            let defaults_dir = state
+                .themes_path
+                .parent()
+                .filter(|p| p.join("layouts").is_dir())
+                .map(Path::to_path_buf)
+                .or_else(|| {
+                    std::env::current_dir()
+                        .ok()
+                        .map(|d| d.join("defaults"))
+                        .filter(|d| d.join("layouts").is_dir())
+                });
+            let layouts = discover_valid_menu_layouts(Some(&user_cfg_dir), defaults_dir.as_deref());
+            let mut options = Vec::with_capacity(layouts.len() + 1);
+            options.push((String::new(), "[ default ] (inherit)".to_string()));
+            for name in layouts {
+                options.push((name.clone(), name));
+            }
+            let current_val = state.current_theme.layout.as_deref().unwrap_or("");
+            *active_modal = ActiveModal::LayoutPicker(RadioModal::new(
+                "Select Theme Layout",
+                "Choose an HTML layout template for this theme:",
+                options,
+                current_val,
+            ));
         }
         TokenKind::Indicator => {
             let current_val = state.current_theme.indicator.as_deref().unwrap_or("> ");

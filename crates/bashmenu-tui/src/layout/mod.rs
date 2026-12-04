@@ -17,8 +17,8 @@ pub use ast::{
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
-    load_default_menu_layout, load_layout_with_fallback, parse_layout_template, LayoutParseError,
-    BUILTIN_DEFAULT_MENU_LAYOUT,
+    load_default_menu_layout, load_layout_with_fallback, parse_layout_template,
+    validate_menu_layout_html, LayoutParseError, BUILTIN_DEFAULT_MENU_LAYOUT,
 };
 pub use solver::{
     solve_inner_rect, solve_row_cells, solve_vertical_sections, solve_window_rect, CellEval,
@@ -109,4 +109,58 @@ pub fn load_named_menu_layout(
             )),
         )
     }
+}
+
+/// Scans `layouts/` directories for `.html` files, runs the cursory layout
+/// linter ([`validate_menu_layout_html`]) on each candidate, and returns a
+/// deduplicated, alphabetically sorted list of valid layout names (without the
+/// `.html` extension).
+///
+/// Any non-layout or malformed `.html` file is silently excluded. Always
+/// includes `"menu"` (the compiled-in default layout).
+pub fn discover_valid_menu_layouts(
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    found.insert("menu".to_string());
+
+    let dirs: Vec<PathBuf> = [user_config_dir, defaults_dir]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("layouts"))
+        .collect();
+
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_html = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+            if !is_html {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let trimmed = stem.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(src) = std::fs::read_to_string(&path) {
+                if validate_menu_layout_html(trimmed, &src).is_ok() {
+                    found.insert(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    found.into_iter().collect()
 }

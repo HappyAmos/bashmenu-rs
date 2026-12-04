@@ -69,6 +69,8 @@ pub enum TokenKind {
     Color(String),
     /// Border glyph field name (e.g., "border_horizontal", "border_top_left")
     Border(String),
+    /// HTML layout template name associated with this theme (e.g., `"menu"`, `"menu_centered"`)
+    Layout,
     /// Active selection indicator symbol
     Indicator,
     /// Default menu item icon glyph definition (e.g., "{nf:>:#f105}")
@@ -120,6 +122,7 @@ impl TokenItem {
             | TokenKind::WallpaperMode
             | TokenKind::WallpaperClustering
             | TokenKind::WallpaperQuantization
+            | TokenKind::Layout
             | TokenKind::Indicator
             | TokenKind::DefaultIcon
             | TokenKind::DividerChar
@@ -418,7 +421,11 @@ impl ThemeEditorState {
         };
 
         let tokens = vec![
-            // Theme Attributes: Indicator, Wallpaper, Divider, Marquee
+            // Theme Attributes: Layout, Indicator, Wallpaper, Divider, Marquee
+            TokenItem {
+                label: "Layout".to_string(),
+                kind: TokenKind::Layout,
+            },
             TokenItem {
                 label: "Indicator".to_string(),
                 kind: TokenKind::Indicator,
@@ -818,6 +825,13 @@ impl ThemeEditorState {
                 }
                 "Default".to_string()
             }
+            TokenKind::Layout => self
+                .current_theme
+                .layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
             TokenKind::Indicator => {
                 let raw = self.current_theme.indicator.as_deref().unwrap_or("> ");
                 let resolved = bashmenu_core::resolve_glyph(raw, true);
@@ -1041,6 +1055,10 @@ impl ThemeEditorState {
             | TokenKind::WallpaperQuantization => {
                 self.set_wallpaper_config(None);
                 Some("Wallpaper removed".to_string())
+            }
+            TokenKind::Layout => {
+                self.set_layout(None);
+                Some("Layout reset to default".to_string())
             }
             TokenKind::Indicator => {
                 let default_ind = Self::create_default_theme()
@@ -1400,6 +1418,20 @@ impl ThemeEditorState {
             self.is_modified = true;
             self.status_message = format!("Updated {} to '{}'", key, ch);
         }
+    }
+
+    /// Updates the HTML layout template associated with this theme (`None` clears
+    /// the override so the theme inherits the default/configured layout).
+    pub fn set_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated layout to '{}'", name),
+            None => "Reset layout to [ default ]".to_string(),
+        };
     }
 
     /// Updates the selection indicator string (e.g., `"> "`, `"▶ "`, `"{ascii:240}"`, `"{nf:...}"`).
@@ -1874,6 +1906,7 @@ impl ThemeEditorState {
             .position(|t| match &t.kind {
                 TokenKind::Color(k) => k == key,
                 TokenKind::Border(k) => k == key,
+                TokenKind::Layout => key == "layout",
                 TokenKind::Indicator => {
                     key == "indicator" || key == "selection_indicator" || key == "cursor_indicator"
                 }
