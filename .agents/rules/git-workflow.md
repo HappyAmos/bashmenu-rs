@@ -1,11 +1,14 @@
 # BashMenu-RS Git, PR & CI Workflow
 
-## 1. PR-Only `dev` → `main` Two-Branch Model (`GH013`)
+## 1. `exp` → `dev` → `main` Three-Branch Model (`GH013`)
 - **Branch Roles:**
   - `main` is the **stable release branch** (strictly tracks published `v*.*.*` releases; default branch for `git clone`).
-  - `dev` is the **active integration branch** where all feature, fix, docs, and dependency PRs merge.
-  - `exp` (and `exp/<topic>`) is the **experimental sandbox branch** for prototypes that may never land in `dev`/`main` (lightweight protection: blocks deletion and force-push; Dependabot does not target `exp`).
-- **No Direct Pushes to `main` or `dev`:** GitHub repository rules block direct pushes to both `main` and `dev`. Every completed task, bug fix, feature, docs update, or refactor must be pushed on a dedicated branch and merged via pull request into `dev` (only release PRs merge into `main`).
+  - `dev` is the **protected integration branch** where batches from `exp` (and Dependabot updates) merge via PR with full Linux/macOS/Windows CI before weekly release PRs to `main`.
+  - `exp` is the **active day-to-day development target** (lightweight protection: blocks deletion and force-push; no GitHub Actions CI wait; Dependabot does not target `exp`). Direct pushes to `exp` are allowed after running fast local checks (`cargo fmt`, `cargo clippy`, `cargo doc`, fast tests, `ymlcheck`, `shellcheck`), and local release builds (`make release` / `./install.sh`) can be tested directly from `exp`.
+- **Default Target (`exp`) vs. Promoting to `dev`:**
+  - **Day-to-day work targets `exp` directly** so iteration is fast without waiting on GitHub macOS/Windows runner queues.
+  - **Promote `exp` → `dev` only when the user is satisfied with the base in `exp`** (by opening a PR `exp` → `dev` or a clean branch from `exp` targeting `dev`, watching all required CI checks pass, and merging).
+- **No Direct Pushes to `main` or `dev`:** GitHub repository rules block direct pushes to both `main` and `dev`. Any merge into `dev` or `main` must go through a PR with green CI checks.
 - **Standard PR Lifecycle:**
   1. Create a descriptive branch (e.g., `feat/...`, `fix/...`, `docs/...`) from up-to-date `origin/dev`.
   2. Commit changes (`git commit -m "..."`) and push (`git push -u origin <branch>`).
