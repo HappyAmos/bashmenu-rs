@@ -201,7 +201,9 @@ impl MenuView {
     }
 
     fn solved_window_rect(&self, area: Rect) -> Rect {
-        let dir = self.layout.effective_dir(TextDir::Ltr);
+        let dir = self
+            .layout
+            .effective_dir(bashmenu_core::active_locale_dir());
         solve_window_rect(area, &self.layout.body, dir)
     }
 
@@ -1402,7 +1404,9 @@ impl MenuView {
         }
 
         self.hit_map.clear();
-        let dir = self.layout.effective_dir(TextDir::Ltr);
+        let dir = self
+            .layout
+            .effective_dir(bashmenu_core::active_locale_dir());
         let win = self.solved_window_rect(area);
         if win.width < 10 || win.height < 5 {
             return;

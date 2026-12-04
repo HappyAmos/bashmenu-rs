@@ -119,12 +119,40 @@ pub fn translate_with(key: &str, vars: &[(&str, &str)]) -> String {
     catalog.get_with(key, vars)
 }
 
-/// Get the active locale code (e.g. "en_US", "es_ES").
+/// Get the active locale code (e.g. "en_US", "es_ES", "ar_SA").
 pub fn current_locale() -> String {
     let catalog = GLOBAL_CATALOG
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     catalog.active_locale().to_string()
+}
+
+/// Returns the reading direction ([`crate::TextDir`]) for the currently active
+/// locale.
+///
+/// Checks `meta.dir` in the loaded locale YAML first (`"rtl"` / `"ltr"`), then
+/// falls back to standard RTL language prefixes (`ar`, `he`, `iw`, `fa`, `ur`,
+/// `ps`, `yi`).
+pub fn active_locale_dir() -> crate::TextDir {
+    let catalog = GLOBAL_CATALOG
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(dir_val) = catalog.active_strings().get("meta.dir") {
+        let trimmed = dir_val.trim();
+        if trimmed.eq_ignore_ascii_case("rtl") {
+            return crate::TextDir::Rtl;
+        }
+        if trimmed.eq_ignore_ascii_case("ltr") {
+            return crate::TextDir::Ltr;
+        }
+    }
+    let locale = catalog.active_locale().to_ascii_lowercase();
+    let lang = locale.split(['_', '-']).next().unwrap_or("");
+    if matches!(lang, "ar" | "he" | "iw" | "fa" | "ur" | "ps" | "yi") {
+        crate::TextDir::Rtl
+    } else {
+        crate::TextDir::Ltr
+    }
 }
 
 /// Initializes the global locale from CLI flag, config setting, or environment

@@ -33,9 +33,10 @@ pub use html::{
     HtmlToken, ResolvedAlign, TextDir,
 };
 pub use i18n::{
-    current_locale, discover_locales, extract_locale_from_args, init_locale_from_env,
-    interpolate_string, parse_and_flatten_yaml, preinit_locale_from_args, resolve_locale_path,
-    set_locale, translate, translate_with, LocaleCatalog, LocaleInfo, DEFAULT_EN_US_YAML,
+    active_locale_dir, current_locale, discover_locales, extract_locale_from_args,
+    init_locale_from_env, interpolate_string, parse_and_flatten_yaml, preinit_locale_from_args,
+    resolve_locale_path, set_locale, translate, translate_with, LocaleCatalog, LocaleInfo,
+    DEFAULT_EN_US_YAML,
 };
 pub use interactive_md::{
     compute_row_column_widths, expand_script_args, find_button_macro_span,
