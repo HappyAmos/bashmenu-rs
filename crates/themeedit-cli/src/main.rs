@@ -2488,10 +2488,28 @@ fn hit_test_preview_with_layout(
                 if col == win.x + win.width - 1 {
                     return Some(("border_bottom_right", row, col, col + 1));
                 }
-                if col == win.x + sep_x as u16 {
+                if !geom.top_status_mode && col == win.x + sep_x as u16 {
                     return Some(("gutter_bottom_tee", row, col, col + 1));
                 }
                 return Some(("border_horizontal", row, win.x + 1, win.x + win.width - 1));
+            }
+            // 2b. Optional full-width Top Status bar & divider (top-status.html)
+            if geom.top_status_mode {
+                if Some(row) == geom.top_status_y {
+                    if col == win.x || col == win.x + win.width - 1 {
+                        return Some(("border_vertical", row, col, col + 1));
+                    }
+                    return Some(("gutter", row, win.x + 2, win.x + win.width - 2));
+                }
+                if Some(row) == geom.top_status_div_y {
+                    if col == win.x {
+                        return Some(("gutter_left_tee", row, col, col + 1));
+                    }
+                    if col == win.x + win.width - 1 {
+                        return Some(("gutter_right_tee", row, col, col + 1));
+                    }
+                    return Some(("gutter_border", row, win.x + 1, win.x + win.width - 1));
+                }
             }
             // 3. Left border
             if col == win.x {
@@ -2521,7 +2539,7 @@ fn hit_test_preview_with_layout(
             }
             // 5. Gutter top border
             if row == m_gt_y {
-                if col == win.x + sep_x as u16 {
+                if !geom.top_status_mode && col == win.x + sep_x as u16 {
                     return Some(("gutter_top_tee", row, col, col + 1));
                 }
                 if col == win.x {
@@ -2532,8 +2550,11 @@ fn hit_test_preview_with_layout(
                 }
                 return Some(("gutter_border", row, win.x + 1, win.x + win.width - 1));
             }
-            // 6. Gutter content row (LTR: help left / status right; RTL: mirrored)
+            // 6. Gutter content row (top-status: full-width help; split: LTR/RTL)
             if row > m_gt_y && row < m_bot_y {
+                if geom.top_status_mode {
+                    return Some(("help_text", row, win.x + 2, win.x + win.width - 2));
+                }
                 if col == win.x + sep_x as u16 {
                     return Some(("gutter_separator", row, col, col + 1));
                 }
@@ -4154,6 +4175,53 @@ mod tests {
             )
             .map(|(k, ..)| k),
             Some("indicator")
+        );
+
+        // 4. Top-status layout: full-width status on top, full-width help on bottom
+        let (top_status, warn) =
+            load_named_menu_layout(Some("top-status"), Some(defaults_dir.as_path()), None);
+        assert!(warn.is_none());
+        let ts_geom = MenuPreviewGeometry::compute(area, &top_status, 2);
+        assert!(ts_geom.top_status_mode);
+        assert_eq!(ts_geom.top_status_y, Some(area.y + 1));
+        assert_eq!(
+            hit_test_preview_with_layout(
+                area.x + 10,
+                area.y + 1,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &top_status,
+            )
+            .map(|(k, ..)| k),
+            Some("gutter")
+        );
+        assert_eq!(
+            hit_test_preview_with_layout(
+                ts_geom.indicator_x.0,
+                ts_geom.content_start_y,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &top_status,
+            )
+            .map(|(k, ..)| k),
+            Some("indicator")
+        );
+        assert_eq!(
+            hit_test_preview_with_layout(
+                area.x + area.width - 5,
+                ts_geom.gy,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &top_status,
+            )
+            .map(|(k, ..)| k),
+            Some("help_text")
         );
     }
 }

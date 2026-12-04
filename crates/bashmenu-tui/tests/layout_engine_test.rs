@@ -355,10 +355,63 @@ fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
     assert!(found.contains(&"menu-centered".to_string()));
     assert!(found.contains(&"menu-compact".to_string()));
     assert!(found.contains(&"menu-rtl".to_string()));
+    assert!(found.contains(&"top-status".to_string()));
     assert!(found.contains(&"custom_valid".to_string()));
     assert!(
         !found.contains(&"not_a_layout".to_string()),
         "cursory linter must exclude non-layout HTML files: {found:?}"
+    );
+
+    // Verify top-status layout renders full-width status on top and full-width help on bottom
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema};
+    use bashmenu_tui::{GutterLayoutMode, MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    let (top_status, warn) =
+        load_named_menu_layout(Some("top-status"), Some(defaults_dir.as_path()), None);
+    assert!(warn.is_none(), "unexpected warning: {warn:?}");
+    assert_eq!(
+        top_status.gutter_mode(),
+        GutterLayoutMode::TopStatusBottomHelp
+    );
+    let mut view = MenuView::new(
+        MenuSchema {
+            title: "Top Status".to_string(),
+            items: vec![MenuItem {
+                label: "Alpha".to_string(),
+                r#type: MenuItemType::Command,
+                command: Some("echo alpha".to_string()),
+                ..MenuItem::default()
+            }],
+            ..MenuSchema::default()
+        },
+        ResolvedThemeStyles::default(),
+        false,
+        "HOST: demo | UP".to_string(),
+    )
+    .with_layout(top_status);
+    let area = Rect::new(0, 0, 80, 20);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    let status_row: String = (0..80).map(|x| buf[(x, 1)].symbol()).collect();
+    assert!(
+        status_row.contains("HOST: demo | UP"),
+        "expected status gutter on top row (y=1): {status_row}"
+    );
+    assert_eq!(
+        view.hit_map().hit_test(10, 1),
+        Some(&HitTarget::StatusGutter)
+    );
+    // Menu starts at y = 3 (after top border + status + status divider) + pad_top (1) = y 4
+    assert_eq!(
+        view.hit_map().hit_test(10, 4),
+        Some(&HitTarget::MenuItem(0))
+    );
+    // Bottom help gutter spans full width at y = 18
+    assert_eq!(
+        view.hit_map().hit_test(70, 18),
+        Some(&HitTarget::HelpGutter)
     );
 
     let _ = std::fs::remove_dir_all(&tmp_root);

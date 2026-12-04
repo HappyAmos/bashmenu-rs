@@ -4,8 +4,8 @@ use crate::PreviewMode;
 use bashmenu_core::{Align, TextDir};
 use bashmenu_tui::{
     composite_buffer, draw_box_drop_shadow, format_spread_gutter_line, load_default_menu_layout,
-    parse_bbcode_spans, rgb_to_xterm256, visible_text_len, BorderSpec, LayoutTemplate,
-    ResolvedThemeStyles, ResolvedWindowBorders, WallpaperCompositor,
+    parse_bbcode_spans, rgb_to_xterm256, visible_text_len, BorderSpec, GutterLayoutMode,
+    LayoutTemplate, ResolvedThemeStyles, ResolvedWindowBorders, WallpaperCompositor,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -26,6 +26,13 @@ pub struct MenuPreviewGeometry {
     pub is_inset_card: bool,
     /// Effective reading direction (`Ltr` or `Rtl`).
     pub dir: TextDir,
+    /// Whether this layout uses a full-width top status gutter and full-width
+    /// bottom help gutter (`top-status.html`).
+    pub top_status_mode: bool,
+    /// Y coordinate of the top status row when `top_status_mode` is true.
+    pub top_status_y: Option<u16>,
+    /// Y coordinate of the top status bottom divider when `top_status_mode` is true.
+    pub top_status_div_y: Option<u16>,
     /// Left X of inner content rows.
     pub inner_x: u16,
     /// Starting Y of menu item rows (row 0 = active item).
@@ -100,10 +107,24 @@ impl MenuPreviewGeometry {
             layout.body.padding.right
         };
         let inner_x = win.x.saturating_add(pad_left);
-        let content_start_y = win
-            .y
-            .saturating_add(1)
-            .saturating_add(layout.body.padding.top);
+        let top_status_mode = layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+        let (top_status_y, top_status_div_y, content_start_y) = if top_status_mode {
+            (
+                Some(win.y.saturating_add(1)),
+                Some(win.y.saturating_add(2)),
+                win.y
+                    .saturating_add(3)
+                    .saturating_add(layout.body.padding.top),
+            )
+        } else {
+            (
+                None,
+                None,
+                win.y
+                    .saturating_add(1)
+                    .saturating_add(layout.body.padding.top),
+            )
+        };
         let avail_w = win.width.saturating_sub(pad_left.saturating_add(pad_right));
 
         let w = win.width as usize;
@@ -155,6 +176,9 @@ impl MenuPreviewGeometry {
             win,
             is_inset_card,
             dir,
+            top_status_mode,
+            top_status_y,
+            top_status_div_y,
             inner_x,
             content_start_y,
             avail_w,
@@ -463,32 +487,7 @@ pub fn render_preview_pane_with_layout(
                 }
             }
 
-            // 2. Window Bottom Border with gutter bottom tee
-            let bot_line = format!(
-                "{}{}{}{}{}",
-                b.border_bottom_left,
-                b.border_horizontal_bottom.repeat(left_seg_len),
-                b.gutter_bottom_tee,
-                b.border_horizontal_bottom.repeat(right_seg_len),
-                b.border_bottom_right,
-            );
-            buf.set_string(win.x, bot_y, &bot_line, border_style);
-
-            // 3. Gutter Content Row (LTR: Help left / Status right; RTL: mirrored)
-            buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
-            buf.set_string(
-                win.x + geom.sep_x as u16,
-                gy,
-                &b.gutter_separator,
-                border_style,
-            );
-            buf.set_string(
-                win.x + win.width - 1,
-                gy,
-                &b.border_vertical_right,
-                border_style,
-            );
-
+            // 2. Window Bottom Border & Gutter Rendering
             let help_items = [
                 "[ENTER]: Select",
                 "[F1]: Help",
@@ -502,49 +501,133 @@ pub fn render_preview_pane_with_layout(
                 "[F9]: ShortcutEdit",
             ];
             let status_text = "16:56:00 | 49079 | Host: desktop";
-            let left_cell_w = geom.sep_x.saturating_sub(3);
-            let right_cell_w = right_seg_len.saturating_sub(2);
 
-            if geom.dir == TextDir::Rtl {
-                // Status on left, Help on right
-                let status_spans = parse_bbcode_spans(status_text, preview_styles.gutter);
-                buf.set_line(win.x + 2, gy, &Line::from(status_spans), left_cell_w as u16);
+            if geom.top_status_mode {
+                // Top full-width status bar + divider
+                if let (Some(sy), Some(sdiv_y)) = (geom.top_status_y, geom.top_status_div_y) {
+                    buf.set_string(win.x, sy, &b.border_vertical_left, border_style);
+                    buf.set_string(
+                        win.x + win.width - 1,
+                        sy,
+                        &b.border_vertical_right,
+                        border_style,
+                    );
+                    let s_avail = w.saturating_sub(4);
+                    let s_vis = visible_text_len(status_text);
+                    let s_pad = s_avail.saturating_sub(s_vis) / 2;
+                    let mut s_spans = vec![Span::styled(" ".repeat(s_pad), preview_styles.gutter)];
+                    s_spans.append(&mut parse_bbcode_spans(status_text, preview_styles.gutter));
+                    buf.set_line(win.x + 2, sy, &Line::from(s_spans), s_avail as u16);
 
-                let help_spread = format_spread_gutter_line(&help_items, right_cell_w);
-                let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
-                buf.set_line(
-                    win.x + geom.sep_x as u16 + 2,
-                    gy,
-                    &Line::from(help_spans),
-                    right_cell_w as u16,
+                    let top_div = format!(
+                        "{}{}{}",
+                        b.gutter_left_tee,
+                        b.gutter_border.repeat(w.saturating_sub(2)),
+                        b.gutter_right_tee,
+                    );
+                    buf.set_string(win.x, sdiv_y, &top_div, border_style);
+                }
+
+                // Solid bottom window border (no vertical gutter tee)
+                let bot_line = format!(
+                    "{}{}{}",
+                    b.border_bottom_left,
+                    b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
+                    b.border_bottom_right,
                 );
+                buf.set_string(win.x, bot_y, &bot_line, border_style);
+
+                // Full-width bottom help divider & content row
+                let gt_line = format!(
+                    "{}{}{}",
+                    b.gutter_left_tee,
+                    b.gutter_border.repeat(w.saturating_sub(2)),
+                    b.gutter_right_tee,
+                );
+                buf.set_string(win.x, gt_y, &gt_line, border_style);
+
+                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
+                buf.set_string(
+                    win.x + win.width - 1,
+                    gy,
+                    &b.border_vertical_right,
+                    border_style,
+                );
+                let full_help_w = w.saturating_sub(4);
+                let help_spread = format_spread_gutter_line(&help_items, full_help_w);
+                let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
+                buf.set_line(win.x + 2, gy, &Line::from(help_spans), full_help_w as u16);
             } else {
-                let help_spread = format_spread_gutter_line(&help_items, left_cell_w);
-                let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
-                buf.set_line(win.x + 2, gy, &Line::from(help_spans), left_cell_w as u16);
-
-                let status_vis = visible_text_len(status_text);
-                let status_pad = right_cell_w.saturating_sub(status_vis);
-                let mut s_spans = vec![Span::styled(" ".repeat(status_pad), preview_styles.gutter)];
-                s_spans.append(&mut parse_bbcode_spans(status_text, preview_styles.gutter));
-                buf.set_line(
-                    win.x + geom.sep_x as u16 + 2,
-                    gy,
-                    &Line::from(s_spans),
-                    right_cell_w as u16,
+                let bot_line = format!(
+                    "{}{}{}{}{}",
+                    b.border_bottom_left,
+                    b.border_horizontal_bottom.repeat(left_seg_len),
+                    b.gutter_bottom_tee,
+                    b.border_horizontal_bottom.repeat(right_seg_len),
+                    b.border_bottom_right,
                 );
-            }
+                buf.set_string(win.x, bot_y, &bot_line, border_style);
 
-            // 4. Gutter Top Border
-            let gt_line = format!(
-                "{}{}{}{}{}",
-                b.gutter_left_tee,
-                b.gutter_border.repeat(left_seg_len),
-                b.gutter_top_tee,
-                b.gutter_border.repeat(right_seg_len),
-                b.gutter_right_tee,
-            );
-            buf.set_string(win.x, gt_y, &gt_line, border_style);
+                // 3. Gutter Content Row (LTR: Help left / Status right; RTL: mirrored)
+                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
+                buf.set_string(
+                    win.x + geom.sep_x as u16,
+                    gy,
+                    &b.gutter_separator,
+                    border_style,
+                );
+                buf.set_string(
+                    win.x + win.width - 1,
+                    gy,
+                    &b.border_vertical_right,
+                    border_style,
+                );
+
+                let left_cell_w = geom.sep_x.saturating_sub(3);
+                let right_cell_w = right_seg_len.saturating_sub(2);
+
+                if geom.dir == TextDir::Rtl {
+                    // Status on left, Help on right
+                    let status_spans = parse_bbcode_spans(status_text, preview_styles.gutter);
+                    buf.set_line(win.x + 2, gy, &Line::from(status_spans), left_cell_w as u16);
+
+                    let help_spread = format_spread_gutter_line(&help_items, right_cell_w);
+                    let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
+                    buf.set_line(
+                        win.x + geom.sep_x as u16 + 2,
+                        gy,
+                        &Line::from(help_spans),
+                        right_cell_w as u16,
+                    );
+                } else {
+                    let help_spread = format_spread_gutter_line(&help_items, left_cell_w);
+                    let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
+                    buf.set_line(win.x + 2, gy, &Line::from(help_spans), left_cell_w as u16);
+
+                    let status_vis = visible_text_len(status_text);
+                    let status_pad = right_cell_w.saturating_sub(status_vis);
+                    let mut s_spans =
+                        vec![Span::styled(" ".repeat(status_pad), preview_styles.gutter)];
+                    s_spans.append(&mut parse_bbcode_spans(status_text, preview_styles.gutter));
+                    buf.set_line(
+                        win.x + geom.sep_x as u16 + 2,
+                        gy,
+                        &Line::from(s_spans),
+                        right_cell_w as u16,
+                    );
+                }
+
+                // 4. Gutter Top Border
+                let gt_line = format!(
+                    "{}{}{}{}{}",
+                    b.gutter_left_tee,
+                    b.gutter_border.repeat(left_seg_len),
+                    b.gutter_top_tee,
+                    b.gutter_border.repeat(right_seg_len),
+                    b.gutter_right_tee,
+                );
+                buf.set_string(win.x, gt_y, &gt_line, border_style);
+            }
 
             // 5. Menu Items
             let content_start_y = geom.content_start_y;

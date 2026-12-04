@@ -228,6 +228,19 @@ pub struct LayoutTemplate {
     pub body: BodyDef,
 }
 
+/// Gutter arrangement derived from the HTML template's `<tbody>` sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GutterLayoutMode {
+    /// Traditional split bottom gutter (`<tbody id="gutter">` sharing help and
+    /// status side-by-side).
+    #[default]
+    SplitBottom,
+    /// Full-width status gutter on top (`<tbody id="status">` before `#menu`)
+    /// and full-width help gutter on bottom (`<tbody id="help">` after
+    /// `#menu`).
+    TopStatusBottomHelp,
+}
+
 impl LayoutTemplate {
     /// Resolves the effective reading direction (`body.dir` > `html.dir` >
     /// `locale_dir`).
@@ -241,5 +254,25 @@ impl LayoutTemplate {
             s.id.as_deref()
                 .is_some_and(|sid| sid.eq_ignore_ascii_case(id))
         })
+    }
+
+    /// Returns the index of a section by its `id` attribute (case-insensitive).
+    pub fn section_index_by_id(&self, id: &str) -> Option<usize> {
+        self.body.sections.iter().position(|s| {
+            s.id.as_deref()
+                .is_some_and(|sid| sid.eq_ignore_ascii_case(id))
+        })
+    }
+
+    /// Determines the gutter arrangement declared by this template.
+    pub fn gutter_mode(&self) -> GutterLayoutMode {
+        let status_idx = self.section_index_by_id("status");
+        let menu_idx = self.section_index_by_id("menu");
+        if let (Some(s_idx), Some(m_idx)) = (status_idx, menu_idx) {
+            if s_idx < m_idx {
+                return GutterLayoutMode::TopStatusBottomHelp;
+            }
+        }
+        GutterLayoutMode::SplitBottom
     }
 }

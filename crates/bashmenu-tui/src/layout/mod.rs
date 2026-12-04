@@ -12,8 +12,8 @@ pub mod parser;
 pub mod solver;
 
 pub use ast::{
-    BodyDef, BorderSpec, CellDef, HrDef, LayoutTemplate, OverflowMode, Padding, RowTemplate,
-    ScrollMode, SectionDef, SectionKind, SizeSpec,
+    BodyDef, BorderSpec, CellDef, GutterLayoutMode, HrDef, LayoutTemplate, OverflowMode, Padding,
+    RowTemplate, ScrollMode, SectionDef, SectionKind, SizeSpec,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{

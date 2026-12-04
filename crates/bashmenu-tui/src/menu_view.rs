@@ -9,8 +9,8 @@ use crate::gutter::{
     HelpGutterHover,
 };
 use crate::layout::{
-    load_default_menu_layout, solve_window_rect, BorderSpec, HitMap, HitTarget, LayoutTemplate,
-    SizeSpec,
+    load_default_menu_layout, solve_window_rect, BorderSpec, GutterLayoutMode, HitMap, HitTarget,
+    LayoutTemplate, SizeSpec,
 };
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::modals::draw_box_drop_shadow;
@@ -207,7 +207,8 @@ impl MenuView {
 
     fn gutter_max_rows(&self) -> usize {
         self.layout
-            .section_by_id("gutter")
+            .section_by_id("help")
+            .or_else(|| self.layout.section_by_id("gutter"))
             .and_then(|s| s.max_height)
             .and_then(|spec| match spec {
                 SizeSpec::Fixed(n) if n > 0 => Some(n as usize),
@@ -1128,6 +1129,8 @@ impl MenuView {
                     && row < win.y + win.height.saturating_sub(1)
                 {
                     let w = win.width as usize;
+                    let top_status_mode =
+                        self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
                     let status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
                         Vec::new()
                     } else {
@@ -1137,8 +1140,12 @@ impl MenuView {
                             .filter(|s| !s.is_empty())
                             .collect()
                     };
-                    let (left_gutter_w, right_gutter_w, sep_x) =
-                        calculate_gutter_dimensions(w, &status_tokens);
+                    let (left_gutter_w, right_gutter_w, sep_x) = if top_status_mode {
+                        let full_w = w.saturating_sub(6);
+                        (full_w, full_w, w.saturating_sub(1))
+                    } else {
+                        calculate_gutter_dimensions(w, &status_tokens)
+                    };
 
                     let help_tokens = self.get_help_tokens();
                     let help_token_refs: Vec<&str> =
@@ -1151,8 +1158,11 @@ impl MenuView {
 
                     let status_lines =
                         wrap_gutter_tokens(&status_tokens, right_gutter_w, max_gutter_rows);
-                    let normal_rows =
-                        (normal_help.len().max(status_lines.len())).clamp(1, max_gutter_rows);
+                    let normal_rows = if top_status_mode {
+                        normal_help.len().clamp(1, max_gutter_rows)
+                    } else {
+                        (normal_help.len().max(status_lines.len())).clamp(1, max_gutter_rows)
+                    };
 
                     let (help_rows, help_layouts) = self.calculate_help_layout(
                         win,
@@ -1188,7 +1198,14 @@ impl MenuView {
                     }
 
                     // 2. Check if click is on status gutter rows
-                    if row > normal_gutter_border_y && row < bot_y && col >= win.x + sep_x as u16 {
+                    if top_status_mode && row <= win.y + 2 {
+                        return MenuAction::None;
+                    }
+                    if !top_status_mode
+                        && row > normal_gutter_border_y
+                        && row < bot_y
+                        && col >= win.x + sep_x as u16
+                    {
                         return MenuAction::None;
                     }
 
@@ -1203,7 +1220,8 @@ impl MenuView {
                     }
 
                     // 4. Fallback geometry calculation when handle_mouse is invoked prior to render()
-                    let item_start_y = win.y + 1 + self.layout.body.padding.top;
+                    let top_header_rows = if top_status_mode { 3 } else { 1 };
+                    let item_start_y = win.y + top_header_rows + self.layout.body.padding.top;
                     let content_avail_h =
                         normal_gutter_border_y.saturating_sub(item_start_y) as usize;
                     let level = self.current_level();
@@ -1395,6 +1413,7 @@ impl MenuView {
         let pad_right = self.layout.body.padding.right;
 
         let w = win.width as usize;
+        let top_status_mode = self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
         let b = self.effective_borders();
         let border_style = ratatui::style::Style::default().fg(self.styles.border);
 
@@ -1408,7 +1427,12 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
-        let (left_gutter_w, right_gutter_w, sep_x) = calculate_gutter_dimensions(w, &status_tokens);
+        let (left_gutter_w, right_gutter_w, sep_x) = if top_status_mode {
+            let full_w = w.saturating_sub(6);
+            (full_w, full_w, w.saturating_sub(1))
+        } else {
+            calculate_gutter_dimensions(w, &status_tokens)
+        };
         let left_seg_len = sep_x.saturating_sub(1);
         let right_seg_len = w.saturating_sub(2 + sep_x);
 
@@ -1419,7 +1443,11 @@ impl MenuView {
 
         let status_lines = wrap_gutter_tokens(&status_tokens, right_gutter_w, max_gutter_rows);
 
-        let normal_rows = (normal_lines.len().max(status_lines.len())).clamp(1, max_gutter_rows);
+        let normal_rows = if top_status_mode {
+            normal_lines.len().clamp(1, max_gutter_rows)
+        } else {
+            (normal_lines.len().max(status_lines.len())).clamp(1, max_gutter_rows)
+        };
         let normal_gutter_border_y = win.y + win.height.saturating_sub(2 + normal_rows as u16);
         let (help_rows, help_layouts) =
             self.calculate_help_layout(win, left_gutter_w, normal_rows, &help_token_refs);
@@ -1488,9 +1516,43 @@ impl MenuView {
             title_body_vis as u16,
         );
 
-        // 3. Render Top Padding rows (win.y + 1 .. win.y + 1 + pad_top)
+        // 3. Optional Full-Width Top Status Gutter + Top Padding rows
+        let mut content_origin_y = win.y + 1;
+        if top_status_mode && win.y + 2 < gutter_border_y {
+            let status_y = win.y + 1;
+            let status_div_y = win.y + 2;
+            buf.set_string(win.x, status_y, &b.border_vertical_left, border_style);
+            buf.set_string(
+                win.x + win.width - 1,
+                status_y,
+                &b.border_vertical_right,
+                border_style,
+            );
+            let s_joined = if status_tokens.is_empty() {
+                String::new()
+            } else {
+                status_tokens.join(" | ")
+            };
+            let s_avail = w.saturating_sub(6);
+            let s_text = truncate_to_width(&s_joined, s_avail);
+            let s_vis = visible_text_len(&s_text);
+            let s_pad_left = s_avail.saturating_sub(s_vis) / 2;
+            let mut s_spans = vec![Span::styled(" ".repeat(s_pad_left), self.styles.gutter)];
+            s_spans.append(&mut parse_bbcode_spans(&s_text, self.styles.gutter));
+            buf.set_line(win.x + 3, status_y, &Line::from(s_spans), s_avail as u16);
+
+            let top_div_line = format!(
+                "{}{}{}",
+                b.gutter_left_tee,
+                b.gutter_border.repeat(w.saturating_sub(2)),
+                b.gutter_right_tee
+            );
+            buf.set_string(win.x, status_div_y, &top_div_line, border_style);
+            content_origin_y = win.y + 3;
+        }
+
         for py_off in 0..pad_top {
-            let margin_y = win.y + 1 + py_off;
+            let margin_y = content_origin_y + py_off;
             if margin_y < gutter_border_y {
                 buf.set_string(win.x, margin_y, &b.border_vertical_left, border_style);
                 buf.set_string(
@@ -1503,7 +1565,7 @@ impl MenuView {
         }
 
         // 4. Content Area: menu items and plugins
-        let content_start_y = win.y + 1 + pad_top;
+        let content_start_y = content_origin_y + pad_top;
         let content_avail_h = gutter_border_y.saturating_sub(content_start_y) as usize;
 
         // Render side borders for all rows in content area
@@ -1852,27 +1914,73 @@ impl MenuView {
         self.has_marquee_overflow = marquee_overflow;
 
         // Record gutter hit regions
-        self.hit_map.push(
-            Rect::new(
-                win.x + 1,
-                help_border_y + 1,
-                sep_x.saturating_sub(1) as u16,
-                help_rows as u16,
-            ),
-            HitTarget::HelpGutter,
-        );
-        self.hit_map.push(
-            Rect::new(
-                win.x + sep_x as u16 + 1,
-                normal_gutter_border_y + 1,
-                right_seg_len as u16,
-                normal_rows as u16,
-            ),
-            HitTarget::StatusGutter,
-        );
+        if top_status_mode {
+            self.hit_map.push(
+                Rect::new(win.x + 1, win.y + 1, win.width.saturating_sub(2), 1),
+                HitTarget::StatusGutter,
+            );
+            self.hit_map.push(
+                Rect::new(
+                    win.x + 1,
+                    help_border_y + 1,
+                    win.width.saturating_sub(2),
+                    help_rows as u16,
+                ),
+                HitTarget::HelpGutter,
+            );
+        } else {
+            self.hit_map.push(
+                Rect::new(
+                    win.x + 1,
+                    help_border_y + 1,
+                    sep_x.saturating_sub(1) as u16,
+                    help_rows as u16,
+                ),
+                HitTarget::HelpGutter,
+            );
+            self.hit_map.push(
+                Rect::new(
+                    win.x + sep_x as u16 + 1,
+                    normal_gutter_border_y + 1,
+                    right_seg_len as u16,
+                    normal_rows as u16,
+                ),
+                HitTarget::StatusGutter,
+            );
+        }
 
         // 5. Render Gutter Borders and Content
-        if help_rows > normal_rows {
+        if top_status_mode {
+            // Full-width bottom help gutter (supports vertical expansion cleanly)
+            let full_bar = format!(
+                "{}{}{}",
+                b.gutter_left_tee,
+                b.gutter_border.repeat(w.saturating_sub(2)),
+                b.gutter_right_tee
+            );
+            buf.set_string(win.x, help_border_y, &full_bar, border_style);
+
+            let help_top_content_y = help_border_y + 1;
+            for r in 0..help_rows {
+                let gy = help_top_content_y + r as u16;
+                if gy >= bot_y {
+                    break;
+                }
+                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
+                for x in (win.x + 1)..(win.x + win.width - 1) {
+                    buf[(x, gy)].set_char(' ').set_style(self.styles.text);
+                }
+                let h_text = help_lines.get(r).map(|s| s.as_str()).unwrap_or("");
+                let h_spans = parse_bbcode_spans(h_text, self.styles.help_text);
+                buf.set_line(win.x + 3, gy, &Line::from(h_spans), left_gutter_w as u16);
+                buf.set_string(
+                    win.x + win.width - 1,
+                    gy,
+                    &b.border_vertical_right,
+                    border_style,
+                );
+            }
+        } else if help_rows > normal_rows {
             // 5a. Render help gutter top border at help_border_y
             buf.set_string(win.x, help_border_y, &b.gutter_left_tee, border_style);
             buf.set_string(
@@ -2041,14 +2149,23 @@ impl MenuView {
 
         // 7. Render Window Bottom Border at win.y + win.height - 1
         let bot_y = win.y + win.height - 1;
-        let bot_line = format!(
-            "{}{}{}{}{}",
-            b.border_bottom_left,
-            b.border_horizontal_bottom.repeat(left_seg_len),
-            b.gutter_bottom_tee,
-            b.border_horizontal_bottom.repeat(right_seg_len),
-            b.border_bottom_right
-        );
+        let bot_line = if top_status_mode {
+            format!(
+                "{}{}{}",
+                b.border_bottom_left,
+                b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
+                b.border_bottom_right
+            )
+        } else {
+            format!(
+                "{}{}{}{}{}",
+                b.border_bottom_left,
+                b.border_horizontal_bottom.repeat(left_seg_len),
+                b.gutter_bottom_tee,
+                b.border_horizontal_bottom.repeat(right_seg_len),
+                b.border_bottom_right
+            )
+        };
         buf.set_string(win.x, bot_y, &bot_line, border_style);
 
         // Draw optional drop shadow when layout window is inset inside terminal area
@@ -2099,7 +2216,13 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
-        let (left_gutter_w, _, _) = calculate_gutter_dimensions(w, &status_tokens);
+        let (left_gutter_w, _, _) =
+            if self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp {
+                let full_w = w.saturating_sub(6);
+                (full_w, full_w, w.saturating_sub(1))
+            } else {
+                calculate_gutter_dimensions(w, &status_tokens)
+            };
         let help_tokens = self.get_help_tokens();
         let help_token_refs: Vec<&str> = help_tokens.iter().map(|s| s.as_str()).collect();
         has_hidden_gutter_text(&help_token_refs, left_gutter_w, max_gutter_rows)
