@@ -4,8 +4,9 @@ pub mod preview;
 pub use preview::{
     extract_preview_cell_color, extract_preview_color_at, format_color_code,
     hit_test_syntax_preview, preview_tab_bar_layout, render_preview_pane,
-    render_preview_pane_with_base, render_preview_pane_with_chrome, syntax_preview_token_spans,
-    theme_editor_preview_layout, toast_preview_boxes, FauxTabSpan, PreviewTabSpan,
+    render_preview_pane_with_base, render_preview_pane_with_chrome,
+    render_preview_pane_with_layout, syntax_preview_token_spans, theme_editor_preview_layout,
+    toast_preview_boxes, FauxTabSpan, MenuPreviewGeometry, PreviewTabSpan,
     ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
