@@ -15,6 +15,9 @@
   what makes the program work—or break—in plain, simple English.
 - **Root-Cause Approval Gate:** Report cause and proposed fix first; wait for
   approval before editing.
+- **Desktop Notifications:** After any merge—or anytime the user asks to be
+  notified when a task finishes—run `notify-send "<title>" "<message>"`
+  (best-effort).
 
 ## 1. Git, PR & CI Workflow
 - **PR Workflow:** `main` is protected (`GH013`). Follow
@@ -77,7 +80,7 @@
   - `bashedit`: colocated `.<filename>.swp` (never `/tmp`), dead PID recovers,
     live PID warns + read-only; desktop keys (`Ctrl+A`, `Ctrl+Shift+S`,
     `Shift+Tab`, `Alt+I`, `Alt+H`); single save toast (`std::mem::take`);
-    `<F6>` delegates to `bmpager --markdown --no-file <tmp>`; undo cap 100.
+    `<F6>` delegates to `bmpager --markdown --no-file --remote-images --base-dir <dir> <tmp>`; undo cap 100.
 
 ## 3. Terminal Safety, UI & Performance
 - **Terminal & Child TUIs:** Call `install_panic_hook()` before raw mode. Use

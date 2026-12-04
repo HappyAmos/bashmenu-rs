@@ -280,15 +280,24 @@ fn create_secure_preview_file(md_text: &str) -> std::io::Result<PathBuf> {
 fn launch_markdown_preview(guard: &mut TerminalGuard, tab: &EditorBuffer) {
     let pager_bin = bashmenu_core::locate_companion_tool("bmpager");
     let md_text = tab.lines.join("\n");
+    let base_dir = tab
+        .file_path
+        .as_ref()
+        .and_then(|p| p.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
     if let Ok(temp_file) = create_secure_preview_file(&md_text) {
         let _ = guard.suspend_keep_alt(|| {
             let mut cmd = Command::new(&pager_bin);
             bashmenu_core::apply_runtime_mode_args(&mut cmd);
-            let _ = cmd
-                .arg("--markdown")
+            cmd.arg("--markdown")
                 .arg("--no-file")
-                .arg(&temp_file)
-                .status();
+                .arg("--remote-images");
+            if let Some(ref dir) = base_dir {
+                cmd.arg("--base-dir").arg(dir);
+            }
+            let _ = cmd.arg(&temp_file).status();
             Ok(())
         });
         let _ = std::fs::remove_file(&temp_file);

@@ -381,6 +381,7 @@ bmpager:
     | `-i`, `--imh`, `--markdown`, `--html` | Render input formatted as Markdown/HTML |
     | `-w`, `--wrap` | Soft-wrap non-markdown text lines to window width |
     | `--remote-images` | Download and cache remote `http(s)://` Markdown images (opt-in) |
+    | `--base-dir=DIR` | Base directory for resolving relative Markdown images and links |
     | `--syntax=LANG` | Force syntax highlighting language (e.g. `rust`, `md`, `bash`, `plain`) |
     | `--no-syntax` | Disable syntax highlighting for code and Markdown fences |
     | `--theme=NAME` | Override active `bashmenu.themes` syntax palette |
@@ -857,6 +858,7 @@ cli:
         --markdown, --html
         -w, --wrap        Soft-wrap non-markdown text lines to window width.
         --remote-images   Download and cache remote http(s) Markdown images (opt-in).
+        --base-dir=DIR    Base directory for resolving relative Markdown images/links.
         --syntax=LANG     Force syntax highlighting language (e.g. rust, md, bash, plain).
         --no-syntax       Disable syntax highlighting for code and Markdown fences.
         --theme=NAME      Override active bashmenu.themes syntax palette.

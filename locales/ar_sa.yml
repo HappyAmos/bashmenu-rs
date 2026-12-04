@@ -380,6 +380,7 @@ bmpager:
     | `-i`, `--imh`, `--markdown`, `--html` | تصيير الإدخال منسّقاً بصيغة Markdown/HTML |
     | `-w`, `--wrap` | التفاف الأسطر غير المنسّقة لتناسب عرض النافذة |
     | `--remote-images` | تنزيل وتخزين صور Markdown البعيدة عبر `http(s)://` (اختياري) |
+    | `--base-dir=DIR` | الدليل الأساسي لحل مسارات الصور والروابط النسبية في Markdown |
     | `--syntax=LANG` | فرض لغة تمييز الصيغة (مثل `rust`, `md`, `bash`, `plain`) |
     | `--no-syntax` | تعطيل تمييز الصيغة للكود وكتل Markdown |
     | `--theme=NAME` | تجاوز لوحة ألوان الصيغة النشطة من `bashmenu.themes` |
@@ -856,6 +857,7 @@ cli:
         --markdown, --html
         -w, --wrap        التفاف الأسطر غير المنسّقة لتناسب عرض النافذة.
         --remote-images   تنزيل وتخزين صور Markdown البعيدة عبر http(s) (اختياري).
+        --base-dir=DIR    الدليل الأساسي لحل الصور والروابط النسبية في Markdown.
         --syntax=LANG     فرض لغة تمييز الصيغة (مثل rust, md, bash, plain).
         --no-syntax       تعطيل تمييز الصيغة للكود وكتل Markdown.
         --theme=NAME      تجاوز لوحة ألوان الصيغة النشطة في bashmenu.themes.

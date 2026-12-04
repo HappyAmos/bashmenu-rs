@@ -569,3 +569,54 @@ fn test_bmpager_help_alignment_and_imh_shorthand() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_bmpager_base_dir_resolves_relative_image_from_temp_markdown() {
+    let base_dir =
+        std::env::temp_dir().join(format!("bmpager_basedir_assets_{}", std::process::id()));
+    let assets_dir = base_dir.join("assets");
+    let md_dir = std::env::temp_dir().join(format!("bmpager_basedir_tmp_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&assets_dir);
+    let _ = std::fs::create_dir_all(&md_dir);
+
+    // Create a minimal valid 2x2 PNG image inside base_dir/assets/sample.png
+    let img_path = assets_dir.join("sample.png");
+    let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+    img.save(&img_path).expect("write test png");
+
+    // Write Markdown referencing `assets/sample.png` into a DIFFERENT temp dir
+    let md_path = md_dir.join("preview.md");
+    std::fs::write(&md_path, "![Local Sample](assets/sample.png)\n").unwrap();
+
+    // Without --base-dir, bmpager looks in md_dir/assets/sample.png and falls back to alt text
+    let out_without = bmpager_cmd()
+        .args(["--markdown", md_path.to_str().unwrap()])
+        .output()
+        .expect("run bmpager without --base-dir");
+    assert!(out_without.status.success());
+    let stdout_without = String::from_utf8_lossy(&out_without.stdout);
+    assert!(
+        !stdout_without.contains('▀') && !stdout_without.contains('▄'),
+        "without --base-dir, missing image must not render half-blocks:\n{stdout_without}"
+    );
+
+    // With --base-dir pointing to base_dir, relative image resolves and renders half-blocks
+    let out_with = bmpager_cmd()
+        .args([
+            "--markdown",
+            "--base-dir",
+            base_dir.to_str().unwrap(),
+            md_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run bmpager with --base-dir");
+    assert!(out_with.status.success());
+    let stdout_with = String::from_utf8_lossy(&out_with.stdout);
+    assert!(
+        stdout_with.contains('▀') || stdout_with.contains('▄'),
+        "with --base-dir, local image should render Unicode half-blocks:\n{stdout_with}"
+    );
+
+    let _ = std::fs::remove_dir_all(&base_dir);
+    let _ = std::fs::remove_dir_all(&md_dir);
+}

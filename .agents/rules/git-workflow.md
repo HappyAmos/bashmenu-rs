@@ -15,6 +15,7 @@
   3. Open a PR targeting `dev` (`gh pr create --base dev --head <branch> ...`).
   4. Watch CI checks (`gh pr checks <PR> --watch --interval 15`) until both `Build, Test & Lint` (`rust-app.yml`) and `ShellCheck Lint` (`shellcheck-app.yml`) pass.
   5. Squash-merge (`gh pr merge <PR> --squash`), delete the remote/local feature branch, and fast-forward local `dev` (`git checkout dev && git pull --ff-only origin dev`).
+  6. **Desktop Notification:** After completing any PR/branch merge (and anytime the user asks to be notified when a task finishes), notify the user via `notify-send "Title here" "Your message here"` (best-effort; ignore if `notify-send` is unavailable on headless/non-Linux hosts).
 - **Base Branch Drift:** If `origin/dev` advances while a PR is open, rebase the PR branch onto `origin/dev` (preserving any unrelated unstaged local edits), force-push with `--force-with-lease`, and re-verify checks before merging.
 - **Issue Closure Timing:** Do not manually close GitHub issues when merging feature/fix PRs into `dev`. Keep issues open until the weekly Friday release PR merges `dev` → `main` so issue state reflects published releases.
 

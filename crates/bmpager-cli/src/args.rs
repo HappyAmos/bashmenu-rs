@@ -31,6 +31,8 @@ pub struct PagerArgs {
     pub wrap_text: bool,
     /// Whether to download and cache remote `http(s)://` Markdown images (opt-in)
     pub remote_images: bool,
+    /// Optional base directory for resolving relative Markdown images and links
+    pub base_dir: Option<PathBuf>,
     /// Explicit syntax highlighting language (e.g. "rust", "markdown", "bash", "plain")
     pub syntax: Option<String>,
     /// Disable syntax highlighting for code files and Markdown fenced code blocks
@@ -62,6 +64,7 @@ impl Default for PagerArgs {
             markdown: false,
             wrap_text: false,
             remote_images: false,
+            base_dir: None,
             syntax: None,
             no_syntax: false,
             theme: None,
@@ -104,6 +107,14 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             args.wrap_text = true;
         } else if arg == "--remote-images" {
             args.remote_images = true;
+        } else if let Some(val) = arg.strip_prefix("--base-dir=") {
+            args.base_dir = Some(PathBuf::from(val));
+        } else if arg == "--base-dir" {
+            i += 1;
+            if i >= raw_args.len() {
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--base-dir"));
+            }
+            args.base_dir = Some(PathBuf::from(&raw_args[i]));
         } else if arg == "--no-syntax" {
             args.no_syntax = true;
         } else if let Some(val) = arg.strip_prefix("--syntax=") {

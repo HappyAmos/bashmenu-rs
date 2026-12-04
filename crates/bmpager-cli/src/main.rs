@@ -92,9 +92,12 @@ fn main() {
         .as_ref()
         .or_else(|| args.files.first())
         .map(std::path::PathBuf::as_path);
-    let md_base_dir = source_path
-        .and_then(|p| p.parent())
-        .map(std::path::Path::to_path_buf);
+    let md_base_dir = args.base_dir.clone().or_else(|| {
+        source_path
+            .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf)
+    });
     let mut md_animations = Vec::new();
     let mut md_anchors = std::collections::HashMap::new();
     let mut lazy_syntax: Option<pager::LazySyntaxHighlighter> = None;
