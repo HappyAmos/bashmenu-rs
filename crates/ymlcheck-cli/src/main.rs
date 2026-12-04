@@ -3,8 +3,8 @@
 //! Validates YAML files for syntax or specific schema rules (themes, config, menu).
 
 use bashmenu_core::{
-    activity_override_tokens, load_config, load_menu, load_shortcuts, load_themes,
-    parse_and_flatten_yaml, validate_key_spec, LocaleCatalog, ACTIVITY_OVERRIDE_KEYS,
+    activity_override_tokens, get_notes, load_config, load_menu, load_notebook, load_shortcuts,
+    load_themes, parse_and_flatten_yaml, validate_key_spec, LocaleCatalog, ACTIVITY_OVERRIDE_KEYS,
 };
 use clap::{ArgGroup, Parser};
 use std::collections::HashSet;
@@ -134,27 +134,83 @@ const VALID_OPTION_TYPES: &[&str] = &[
     "python",
     "inject_block",
     "theme_selector",
+    "layout_picker",
     "notebook",
     "toast",
+    "builtin",
     "{divider}",
     "back",
     "exit",
     "action",
 ];
 
+/// Valid `settings.transition` effect identifiers in `bashmenu.yml`.
+const VALID_TRANSITIONS: &[&str] = &[
+    "fade",
+    "curtain",
+    "dissolve",
+    "dither",
+    "pixel",
+    "matrix",
+    "rain",
+    "cyber",
+    "slide_left",
+    "slideleft",
+    "slide",
+    "slide_right",
+    "slideright",
+    "blinds",
+    "venetian",
+    "slats",
+    "iris",
+    "zoom",
+    "box",
+    "wipedown",
+    "wipe_down",
+    "blind",
+    "roll",
+    "instant",
+    "none",
+    "disabled",
+    "off",
+    "0",
+    "false",
+];
+
+/// Valid `settings.modal_animation` identifiers in `bashmenu.yml`.
+const VALID_MODAL_ANIMATIONS: &[&str] = &[
+    "zoom", "shrink", "grow", "scale", "none", "disabled", "off", "false", "0", "instant",
+];
+
+/// Valid wallpaper scaling modes in `WallpaperConfig`.
+const VALID_WALLPAPER_SCALINGS: &[&str] = &["cover", "stretch", "fit", "center", "tile"];
+
+/// Valid wallpaper rendering modes in `WallpaperConfig`.
+const VALID_WALLPAPER_MODES: &[&str] = &["halfblock", "quarterblock", "quadrant", "auto"];
+
 /// Command-line argument configuration for the `ymlcheck` schema linter.
 #[derive(Parser, Debug)]
 #[command(
     name = "ymlcheck",
     version,
-    about = "YAML validator and schema linter for BashMenu"
+    about = "YAML and layout validator / schema linter for BashMenu"
 )]
 #[command(group(
     ArgGroup::new("mode")
-        .args(["themes", "config", "menu", "shortcuts", "locale", "yaml"])
+        .args([
+            "themes",
+            "config",
+            "menu",
+            "shortcuts",
+            "notebook",
+            "cheat",
+            "layout",
+            "locale",
+            "yaml",
+        ])
 ))]
 struct Cli {
-    /// Path to one or more YAML files to validate
+    /// Path to one or more YAML or layout HTML files to validate
     #[arg(required = true)]
     files: Vec<PathBuf>,
 
@@ -173,6 +229,18 @@ struct Cli {
     /// Validate as a custom keyboard shortcuts file (shortcuts.yml)
     #[arg(short = 's', long = "shortcuts", alias = "shortcut")]
     shortcuts: bool,
+
+    /// Validate as a notebook file (notes.yml)
+    #[arg(short = 'n', long = "notebook", alias = "notes")]
+    notebook: bool,
+
+    /// Validate as a cheat configuration file (cheat.yml)
+    #[arg(short = 'C', long = "cheat")]
+    cheat: bool,
+
+    /// Validate as a menu layout HTML template (layouts/*.html)
+    #[arg(short = 'H', long = "layout", alias = "html")]
+    layout: bool,
 
     /// Validate as a translation locale string table (e.g. locales/es_es.yml)
     #[arg(short = 'l', long = "locale")]
@@ -467,7 +535,20 @@ fn validate_theme_file(path: &Path) -> bool {
     true
 }
 
-/// Validates a `bashmenu.yml` configuration file against schema fields and setting bounds.
+/// Returns `true` if `raw` is a valid speed preset or positive millisecond value.
+fn is_valid_speed_setting(raw: &str, allow_extra_presets: bool) -> bool {
+    let norm = raw.trim().to_ascii_lowercase();
+    if matches!(norm.as_str(), "fast" | "normal" | "slow") {
+        return true;
+    }
+    if allow_extra_presets && matches!(norm.as_str(), "quick" | "medium" | "default") {
+        return true;
+    }
+    norm.parse::<u64>().is_ok_and(|ms| ms > 0)
+}
+
+/// Validates a `bashmenu.yml` configuration file against schema fields and
+/// setting bounds.
 fn validate_config_file(path: &Path) -> bool {
     println!("Validating configuration file {}...", path.display());
     let config = match load_config(path) {
@@ -479,16 +560,149 @@ fn validate_config_file(path: &Path) -> bool {
     };
 
     let mut errors = Vec::new();
-    if config.theme.is_empty() {
+    if config.theme.trim().is_empty() {
         errors.push("'theme' cannot be empty".to_string());
     }
 
-    if let Some(tabstop) = config.settings.tabstop {
+    let s = &config.settings;
+    if let Some(tabstop) = s.tabstop {
         if tabstop == 0 || tabstop > 16 {
             errors.push(format!(
                 "'settings.tabstop' must be between 1 and 16, got {}",
                 tabstop
             ));
+        }
+    }
+    if let Some(t) = s.toast_timeout {
+        if !t.is_finite() || t <= 0.0 {
+            errors.push(format!("'settings.toast_timeout' must be > 0.0, got {}", t));
+        }
+    }
+    if let Some(d) = s.help_gutter_delay {
+        if !d.is_finite() || d < 0.0 {
+            errors.push(format!(
+                "'settings.help_gutter_delay' must be >= 0.0, got {}",
+                d
+            ));
+        }
+    }
+    if let Some(ref tr) = s.transition {
+        let norm = tr.trim().to_ascii_lowercase();
+        if !VALID_TRANSITIONS.contains(&norm.as_str()) {
+            errors.push(format!("'settings.transition': unknown effect '{}'", tr));
+        }
+    }
+    if let Some(ref sp) = s.transition_speed {
+        if !is_valid_speed_setting(sp, true) {
+            errors.push(format!(
+                "'settings.transition_speed': invalid speed '{}'",
+                sp
+            ));
+        }
+    }
+    if let Some(ref ma) = s.modal_animation {
+        let norm = ma.trim().to_ascii_lowercase();
+        if !VALID_MODAL_ANIMATIONS.contains(&norm.as_str()) {
+            errors.push(format!(
+                "'settings.modal_animation': unknown animation '{}'",
+                ma
+            ));
+        }
+    }
+    if let Some(ref sp) = s.modal_animation_speed {
+        if !is_valid_speed_setting(sp, true) {
+            errors.push(format!(
+                "'settings.modal_animation_speed': invalid speed '{}'",
+                sp
+            ));
+        }
+    }
+    if let Some(ref ms) = s.marquee_speed {
+        if !is_valid_speed_setting(ms, false) {
+            errors.push(format!(
+                "'settings.marquee_speed': invalid speed '{}' (expected fast|normal|slow or ms)",
+                ms
+            ));
+        }
+    }
+    if let Some(ref fb) = s.framebuffer {
+        let norm = fb.trim().to_ascii_lowercase();
+        if !matches!(
+            norm.as_str(),
+            "auto" | "true" | "false" | "image" | "1" | "0" | "yes" | "no" | "on" | "off"
+        ) {
+            errors.push(format!(
+                "'settings.framebuffer': invalid mode '{}' (expected auto|true|false|image)",
+                fb
+            ));
+        }
+    }
+    if let Some(ref nfw) = s.nerd_font_width {
+        let norm = nfw.trim().to_ascii_lowercase();
+        if !matches!(norm.as_str(), "auto" | "fixed" | "1" | "2") {
+            errors.push(format!(
+                "'settings.nerd_font_width': invalid mode '{}' (expected auto|fixed|1|2)",
+                nfw
+            ));
+        }
+    }
+    if let Some(ref bg) = s.background {
+        let wp = bg.to_config();
+        if !wp.opacity.is_finite() || !(0.0..=1.0).contains(&wp.opacity) {
+            errors.push(format!(
+                "'settings.background.opacity' must be 0.0..=1.0, got {}",
+                wp.opacity
+            ));
+        }
+        let sc = wp.scaling.trim().to_ascii_lowercase();
+        if !VALID_WALLPAPER_SCALINGS.contains(&sc.as_str()) {
+            errors.push(format!(
+                "'settings.background.scaling': unknown scaling '{}'",
+                wp.scaling
+            ));
+        }
+        if wp.clustering > 128 {
+            errors.push(format!(
+                "'settings.background.clustering' must be 0..=128, got {}",
+                wp.clustering
+            ));
+        }
+        if wp.quantization == 0 {
+            errors.push("'settings.background.quantization' must be >= 1".to_string());
+        }
+        if let Some(ref mode) = wp.mode {
+            let m = mode.trim().to_ascii_lowercase();
+            if !VALID_WALLPAPER_MODES.contains(&m.as_str()) {
+                errors.push(format!(
+                    "'settings.background.mode': unknown mode '{}'",
+                    mode
+                ));
+            }
+        }
+    }
+    if let Some(ref plugins) = s.plugins {
+        if let Some(map) = plugins.as_object() {
+            if let Some(t) = map.get("type").and_then(|v| v.as_str()) {
+                let norm = t.trim().to_ascii_lowercase();
+                if !matches!(norm.as_str(), "list" | "table") {
+                    errors.push(format!(
+                        "'settings.plugins.type': expected 'list' or 'table', got '{}'",
+                        t
+                    ));
+                }
+            }
+            for count_key in ["entries", "columns"] {
+                if let Some(val) = map.get(count_key) {
+                    if !val.as_u64().is_some_and(|n| n >= 1) {
+                        errors.push(format!(
+                            "'settings.plugins.{}' must be an integer >= 1",
+                            count_key
+                        ));
+                    }
+                }
+            }
+        } else {
+            errors.push("'settings.plugins' must be a YAML mapping".to_string());
         }
     }
 
@@ -538,7 +752,7 @@ fn validate_menu_file(path: &Path) -> bool {
                 continue;
             }
 
-            // Check item type
+            // Check item type and type-specific required fields
             match &item.r#type {
                 bashmenu_core::MenuItemType::Other(s) => {
                     if !valid_types.contains(s.as_str()) {
@@ -546,6 +760,23 @@ fn validate_menu_file(path: &Path) -> bool {
                             "'{}.{}': Unknown option type '{}'",
                             item_path, item.label, s
                         ));
+                    } else if s == "inject_block" {
+                        let has_tmpl = item
+                            .extra
+                            .get("template")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|v| !v.trim().is_empty());
+                        let has_target = item
+                            .extra
+                            .get("target")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|v| !v.trim().is_empty());
+                        if !has_tmpl || !has_target {
+                            errors.push(format!(
+                                "'{}.{}': inject_block requires non-empty 'template' and 'target'",
+                                item_path, item.label
+                            ));
+                        }
                     }
                 }
                 bashmenu_core::MenuItemType::Radio => {
@@ -564,9 +795,46 @@ fn validate_menu_file(path: &Path) -> bool {
                             valid_types,
                             errors,
                         );
+                    } else {
+                        errors.push(format!(
+                            "'{}.{}': Submenu item is missing a 'submenu' block",
+                            item_path, item.label
+                        ));
                     }
                 }
                 _ => {}
+            }
+
+            if let Some(mode_val) = item.extra.get("execution_mode") {
+                let valid = mode_val.as_str().is_some_and(|m| {
+                    matches!(
+                        m.trim().to_ascii_lowercase().as_str(),
+                        "console" | "streaming" | "interactive"
+                    )
+                });
+                if !valid {
+                    errors.push(format!(
+                        "'{}.{}': Invalid execution_mode (expected console|streaming|interactive)",
+                        item_path, item.label
+                    ));
+                }
+            }
+            if let Some(pct_val) = item.extra.get("window_percent") {
+                let valid = pct_val.as_u64().is_some_and(|p| (20..=100).contains(&p));
+                if !valid {
+                    errors.push(format!(
+                        "'{}.{}': 'window_percent' must be an integer between 20 and 100",
+                        item_path, item.label
+                    ));
+                }
+            }
+            if let Some(ts) = item.tabstop {
+                if ts == 0 || ts > 16 {
+                    errors.push(format!(
+                        "'{}.{}': 'tabstop' must be between 1 and 16, got {}",
+                        item_path, item.label, ts
+                    ));
+                }
             }
         }
     }
@@ -771,6 +1039,135 @@ fn validate_locale_file(path: &Path) -> bool {
     passed
 }
 
+/// Validates a `notes.yml` notebook file against `NotebookSchema`.
+fn validate_notebook_file(path: &Path) -> bool {
+    println!("Validating notebook file {}...", path.display());
+    let nb = match load_notebook(path) {
+        Ok(n) => n,
+        Err(e) => {
+            println!("\n[ERROR] Notebook File is Malformed: {}", e);
+            return false;
+        }
+    };
+
+    let mut errors = Vec::new();
+    if nb.notebook.title.trim().is_empty() {
+        errors.push("'notebook.title' cannot be empty".to_string());
+    }
+    let notes = get_notes(&nb);
+    if notes.len() != nb.notebook.notes.len() {
+        errors.push(format!(
+            "'notebook.notes' contains {} malformed note entry/entries",
+            nb.notebook.notes.len().saturating_sub(notes.len())
+        ));
+    }
+    for (idx, note) in notes.iter().enumerate() {
+        if note.title.trim().is_empty() {
+            errors.push(format!(
+                "'notebook.notes[{}]': note title cannot be empty",
+                idx
+            ));
+        }
+    }
+
+    if !errors.is_empty() {
+        println!(
+            "\n[ERROR] Found {} notebook validation issue(s):\n",
+            errors.len()
+        );
+        for e in &errors {
+            println!("  - {}", e);
+        }
+        return false;
+    }
+
+    println!(
+        "SUCCESS: Notebook file is valid ({} note(s), title: '{}')!",
+        notes.len(),
+        nb.notebook.title
+    );
+    true
+}
+
+/// Validates a `cheat.yml` configuration file for the required `dir:` key.
+fn validate_cheat_file(path: &Path) -> bool {
+    println!("Validating cheat config {}...", path.display());
+    let content = match fs::read_to_string(path) {
+        Ok(c) => c,
+        Err(e) => {
+            println!("\n[ERROR] Could not read file '{}': {}", path.display(), e);
+            return false;
+        }
+    };
+    let val: serde_json::Value = match serde_saphyr::from_str(&content) {
+        Ok(v) => v,
+        Err(e) => {
+            println!(
+                "\n[ERROR] YAML Syntax Error in '{}':\n{}",
+                path.display(),
+                e
+            );
+            return false;
+        }
+    };
+
+    let Some(map) = val.as_object() else {
+        println!(
+            "\n[ERROR] '{}' must be a YAML mapping containing 'dir'",
+            path.display()
+        );
+        return false;
+    };
+    match map.get("dir").and_then(|v| v.as_str()) {
+        Some(dir) if !dir.trim().is_empty() => {
+            println!("SUCCESS: Cheat config is valid (dir: '{}')!", dir.trim());
+            true
+        }
+        _ => {
+            println!(
+                "\n[ERROR] '{}': Missing or empty required string key 'dir'",
+                path.display()
+            );
+            false
+        }
+    }
+}
+
+/// Validates a menu layout HTML template (`layouts/*.html`) via
+/// `bashmenu_tui::validate_menu_layout_html`.
+fn validate_layout_file(path: &Path) -> bool {
+    println!("Validating menu layout HTML {}...", path.display());
+    let content = match fs::read_to_string(path) {
+        Ok(c) => c,
+        Err(e) => {
+            println!("\n[ERROR] Could not read file '{}': {}", path.display(), e);
+            return false;
+        }
+    };
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("layout");
+    match bashmenu_tui::validate_menu_layout_html(name, &content) {
+        Ok(tpl) => {
+            println!(
+                "SUCCESS: Menu layout '{}' is valid ({} section(s))!",
+                tpl.name,
+                tpl.body.sections.len()
+            );
+            true
+        }
+        Err(e) => {
+            println!(
+                "\n[ERROR] Invalid menu layout HTML '{}': {}",
+                path.display(),
+                e
+            );
+            false
+        }
+    }
+}
+
 /// Builds the localized `clap::Command` for `ymlcheck`.
 fn build_cli_command() -> clap::Command {
     use bashmenu_core::t;
@@ -785,6 +1182,9 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("config", |a| a.help(t!("cli.ymlcheck.config")))
         .mut_arg("menu", |a| a.help(t!("cli.ymlcheck.menu")))
         .mut_arg("shortcuts", |a| a.help(t!("cli.ymlcheck.shortcuts")))
+        .mut_arg("notebook", |a| a.help(t!("cli.ymlcheck.notebook")))
+        .mut_arg("cheat", |a| a.help(t!("cli.ymlcheck.cheat")))
+        .mut_arg("layout", |a| a.help(t!("cli.ymlcheck.layout")))
         .mut_arg("locale", |a| a.help(t!("cli.ymlcheck.locale")))
         .mut_arg("yaml", |a| a.help(t!("cli.ymlcheck.yaml")))
         .arg(
@@ -805,6 +1205,7 @@ fn build_cli_command() -> clap::Command {
 
 /// CLI entrypoint for `ymlcheck`.
 fn main() {
+    bashmenu_core::preinit_locale_from_args(false);
     let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
     let cfg_locale = bashmenu_core::load_config(&cfg_path)
         .ok()
@@ -831,6 +1232,12 @@ fn main() {
             validate_menu_file(file)
         } else if cli.shortcuts {
             validate_shortcuts_file(file)
+        } else if cli.notebook {
+            validate_notebook_file(file)
+        } else if cli.cheat {
+            validate_cheat_file(file)
+        } else if cli.layout {
+            validate_layout_file(file)
         } else if cli.locale {
             validate_locale_file(file)
         } else {
@@ -899,5 +1306,62 @@ items:
             "Validation must pass without unknown option type errors: {:?}",
             errors
         );
+    }
+
+    #[test]
+    fn test_validate_config_menu_notebook_cheat_and_layout() {
+        let dir = std::env::temp_dir().join(format!("ymlcheck_ext_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let bad_cfg = dir.join("bad_cfg.yml");
+        fs::write(
+            &bad_cfg,
+            "theme: dracula\nsettings:\n  transition: bogus_fx\n  marquee_speed: warp9\n",
+        )
+        .unwrap();
+        assert!(!validate_config_file(&bad_cfg));
+
+        let good_cfg = dir.join("good_cfg.yml");
+        fs::write(
+            &good_cfg,
+            "theme: dracula\nsettings:\n  transition: blinds\n  marquee_speed: normal\n  framebuffer: auto\n",
+        )
+        .unwrap();
+        assert!(validate_config_file(&good_cfg));
+
+        let bad_mnu = dir.join("bad.mnu");
+        fs::write(
+            &bad_mnu,
+            "title: T\nitems:\n  - Bad:\n      type: command\n      action: ls\n      execution_mode: bogus\n      window_percent: 5\n",
+        )
+        .unwrap();
+        assert!(!validate_menu_file(&bad_mnu));
+
+        let good_nb = dir.join("notes.yml");
+        fs::write(
+            &good_nb,
+            "notebook:\n  title: Notes\n  format: markdown\n  notes:\n    - Hi:\n        type: note\n        content: hello\n",
+        )
+        .unwrap();
+        assert!(validate_notebook_file(&good_nb));
+
+        let bad_cheat = dir.join("bad_cheat.yml");
+        fs::write(&bad_cheat, "dir: \"\"\n").unwrap();
+        assert!(!validate_cheat_file(&bad_cheat));
+
+        let good_cheat = dir.join("good_cheat.yml");
+        fs::write(&good_cheat, "dir: ~/cheat\n").unwrap();
+        assert!(validate_cheat_file(&good_cheat));
+
+        let bad_html = dir.join("bad.html");
+        fs::write(&bad_html, "<html><body><p>Not a layout</p></body></html>").unwrap();
+        assert!(!validate_layout_file(&bad_html));
+
+        let good_html = dir.join("good.html");
+        fs::write(&good_html, bashmenu_tui::BUILTIN_DEFAULT_MENU_LAYOUT).unwrap();
+        assert!(validate_layout_file(&good_html));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

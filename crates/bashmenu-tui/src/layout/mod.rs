@@ -164,3 +164,26 @@ pub fn discover_valid_menu_layouts(
 
     found.into_iter().collect()
 }
+
+/// Builds a shared HTML layout picker [`crate::RadioModal`] populated with
+/// `"[ default ] (inherit)"` at index 0 followed by all valid discovered
+/// layouts under `user_config_dir` / `defaults_dir`.
+pub fn build_layout_picker_modal(
+    title: impl Into<String>,
+    prompt: impl Into<String>,
+    current_layout: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> crate::RadioModal {
+    let layouts = discover_valid_menu_layouts(user_config_dir, defaults_dir);
+    let mut options = Vec::with_capacity(layouts.len() + 1);
+    options.push((String::new(), "[ default ] (inherit)".to_string()));
+    for name in layouts {
+        options.push((name.clone(), name));
+    }
+    let current_val = current_layout
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    crate::RadioModal::new(title, prompt, options, current_val)
+}

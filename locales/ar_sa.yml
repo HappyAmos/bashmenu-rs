@@ -1,7 +1,8 @@
 # ==============================================================================
 # BashMenu-RS Arabic (Saudi Arabia) RTL String Table (ar_SA)
 # ==============================================================================
-# Missing keys automatically fall back to embedded en_US.
+# Translators: Do not alter the key names or interpolation variables
+# (enclosed in {curly_brackets}).
 # ==============================================================================
 
 meta:
@@ -38,6 +39,7 @@ common:
   gutters:
     help: "مساعدة"
     themes: "السمات"
+    layout: "التخطيط"
     editor: "المحرر"
     edit: "تعديل"
     refresh: "تحديث"
@@ -93,6 +95,9 @@ bashmenu:
   screensaver_hint: "اضغط أي مفتاح للمتابعة"
   env_title: "نظرة عامة على البيئة"
   theme_picker_title: "اختيار السمة"
+  layout_picker_title: "اختيار تخطيط القائمة"
+  layout_picker_prompt: "اختر قالب تخطيط HTML (أو وراثة من السمة):"
+  layout_updated: "تم تعيين التخطيط إلى {layout}"
   theme_applied: "تم تطبيق السمة '{theme}'"
   command_running: "جارٍ تنفيذ الأمر..."
   unnamed_menu: "القائمة الرئيسية"
@@ -102,13 +107,778 @@ bashmenu:
   rename_note_prompt: "أدخل العنوان الجديد للملاحظة:"
   delete_note_title: "حذف الملاحظة"
   delete_note_confirm: "هل أنت متأكد من حذف الملاحظة '{title}'؟"
+  local_init_title: "تهيئة مساحة العمل المحلية"
+  local_init_message: "لم يتم العثور على ملفات إعدادات BashMenu في:\n{dir}\n\nهل تريد تحميل الإعدادات الافتراضية لهذا المجلد؟"
+  notes_swap_detected: "تم العثور على ملف تبادل (PID {pid})؛ تم اكتشاف جلسة متزامنة"
+  notes_saved_from_editor: "تم حفظ دفتر الملاحظات من المحرر"
+  notes_merged_conflicts: "تم تمييز تعارضات الدمج باستخدام <<<<<<< و >>>>>>>"
+  notes_merged_clean: "تم دمج التغييرات غير المتعارضة بنجاح"
+  notes_overwritten: "تم استبدال نسخة القرص بالتغييرات المحلية"
+  notes_reloaded: "تم تجاهل التغييرات المحلية وإعادة التحميل من القرص"
+  notes_saved_copy: "تم حفظ التعديلات المحلية باسم '{title}'"
+  note_viewer_hide_done: "[H] إخفاء المكتملة"
+  note_viewer_show_done: "[H] إظهار المكتملة"
+  note_conflict_title: "تعارض: {title}"
+  note_conflict_msg: "تم تعديل هذه الملاحظة خارجياً أثناء تحريرها.\nاختر كيفية حل هذا التغيير المتزامن:"
+  note_edit_title: "تعديل الملاحظة: {title}"
+  toast_config_save_blocked: "تم حظر حفظ الإعدادات"
+  toast_config_syntax_title: "خطأ في صيغة الإعدادات (bashmenu.yml)"
+  toast_config_syntax_msg: "{err}\nتم الحفاظ على الملف على القرص؛ أصلح صيغة YAML قبل حفظ الإعدادات."
+  toast_config_reload_title: "فشل إعادة تحميل الإعدادات (bashmenu.yml)"
+  toast_config_reload_msg: "خطأ في صيغة YAML: {err}"
+  toast_fb_perm_title: "تحذير: صلاحية مخزن الإطارات"
+  toast_fb_perm_msg: "تعذر فتح /dev/fb0 (تم رفض الإذن). شغّل 'sudo usermod -aG video $USER' أو './install.sh' لتمكين رسومات وحدة التحكم TrueColor."
+  toast_fb_desktop_title: "وضع طرفية سطح المكتب"
+  toast_fb_desktop_msg: "يتطلب وضع الصور عالية الدقة (-i) وحدة تحكم Linux (/dev/fb0)؛ يتم استخدام وضع أحرف TrueColor في طرفية سطح المكتب."
+  toast_fb_desktop_guard_title: "حماية طرفية سطح المكتب"
+  toast_fb_desktop_guard_msg: "تم حفظ إعداد مخزن الإطارات لوحدة تحكم Linux (/dev/fb0)؛ تبقى طرفية سطح المكتب في وضع أحرف TrueColor."
+  toast_unbound_leader_title: "اختصار مفتاح القائد"
+  toast_unbound_leader_msg: "مفتاح قائد غير مرتبط: '<leader> {key}'"
+  stream_running: " ● قيد التشغيل...  [ESC]: إنهاء / إغلاق "
+  stream_completed: " ✔ اكتمل (الخروج: 0)  [ESC/ENTER]: إغلاق | [▲/▼/PgUp/PgDn]: تمرير "
+  stream_failed: " ✘ انتهى (الخروج: {code})  [ESC/ENTER]: إغلاق | [▲/▼/PgUp/PgDn]: تمرير "
+  stream_scroll: " [ESC/ENTER]: إغلاق | [▲/▼/PgUp/PgDn]: تمرير "
+  stream_exec_failed: "فشل تنفيذ الأمر: {err}"
+
+bashedit:
+  swap_detected_title: "تم اكتشاف ملف تبادل"
+  swap_detected_msg: "يوجد ملف تبادل لهذا المستند. قد يشير ذلك إلى تعطل سابق أو جلسة تحرير متزامنة."
+  swap_btn_recover: "[R] استعادة"
+  swap_btn_readonly: "[O] فتح للقراءة فقط"
+  swap_btn_edit: "[E] تحرير على أي حال"
+  swap_btn_delete: "[D] حذف ملف التبادل"
+  swap_btn_quit: "[Q] خروج"
+  status_read_only: "[للقراءة فقط]"
+  status_modified: "[+]"
+  status_legend: "سطر {line}، عمود {col} | حرف {char}"
+  search_title: "بحث عن نص"
+  search_prompt: "ابحث عن النص:"
+  open_file_title: "فتح ملف"
+  saved_file: "تم حفظ '{file}' على القرص"
+  line_col_indicator: "سطر {line}/{total}، عمود {col}"
+  swap_collision_title: "تم اكتشاف تعارض في ملف التبادل!"
+  swap_recovery_title: "الاستعادة من التعطل: تم العثور على ملف تبادل!"
+  swap_exists_info: "يوجد ملف تبادل: ./{file}.swp"
+  swap_pid_info: "أنشئ بواسطة PID: {pid} (العملية {status})"
+  swap_options_prompt: "اضغط: [R] استعادة التعديلات  [D] حذف التبادل  [O] فتح للقراءة فقط  [Q] خروج"
+  swap_status_recovered: "تمت استعادة {count} سطر من ملف التبادل"
+  swap_status_deleted: "تم حذف ملف التبادل القديم"
+  swap_status_readonly: "تم الفتح في وضع القراءة فقط"
+  read_only_notice: "الملف مفتوح في وضع القراءة فقط"
+  found_at: "تم العثور على '{query}' في السطر {line}، العمود {col}"
+  not_found: "لم يتم العثور على '{query}'"
+  save_failed: "فشل الحفظ: {err}"
+  save_modified_tab_title: "حفظ التبويب المعدّل؟"
+  save_modified_tab_msg: "التبويب '{tab}' يحتوي على تغييرات غير محفوظة. هل تريد الحفظ قبل الإغلاق؟"
+  status_enabled: "مفعّل"
+  status_disabled: "معطّل"
+  whitespace_display: "عرض المسافات البيضاء {status}"
+  line_numbers_display: "أرقام الأسطر {status}"
+  soft_wrap_display: "التفاف الأسطر {status}"
+  auto_indent_display: "الإزاحة التلقائية {status}"
+  syntax_display: "تمييز الصيغة {status}"
+  selected_all: "تم تحديد الكل"
+  help_manual_title: "دليل BashEdit"
+  placeholders_title: "العناصر النائبة والماكرو المتاحة"
+  markdown_ref_title: "مرجع صيغة Markdown"
+
+menuedit:
+  inspector_title: "فاحص العنصر"
+  no_item_selected: "لم يتم تحديد عنصر"
+  prop_label: "التسمية"
+  prop_action: "الإجراء"
+  prop_type: "النوع"
+  prop_icon: "الأيقونة"
+  prop_shortcut: "الاختصار"
+  prop_desc: "الوصف"
+  add_node_title: "إضافة عنصر قائمة جديد"
+  delete_confirm_msg: "هل أنت متأكد من حذف عنصر القائمة هذا؟"
+  delete_item_title: "حذف عنصر"
+  delete_item_confirm: "هل أنت متأكد من حذف '{label}'؟"
+  delete_shortcut_title: "حذف اختصار"
+  delete_shortcut_confirm: "هل تريد حذف الاختصار '{desc}' ({key})؟"
+  gutter_toggle_all: "تبديل الكل"
+  gutter_ascii: "ASCII"
+  gutter_glyphs: "الرموز"
+  gutter_placeholders: "العناصر النائبة"
+  gutter_add: "إضافة"
+  gutter_duplicate: "تكرار"
+  gutter_type: "النوع"
+  gutter_toggle: "تبديل"
+  gutter_move_down: "تحريك لأسفل"
+  gutter_move_up: "تحريك لأعلى"
+  gutter_indent: "إزاحة للداخل"
+  gutter_outdent: "إزاحة للخارج"
+  type_command: "أمر"
+  type_script: "سكربت"
+  type_submenu: "قائمة فرعية"
+  type_toggle: "تبديل"
+  type_radio: "اختيار أحادي"
+  type_confirm: "تأكيد"
+  type_notebook: "دفتر ملاحظات"
+  type_picker_title: "اختر نوع عنصر القائمة"
+  change_type: "تغيير النوع"
+  edit_properties: "تعديل الخصائص [{type}]"
+  mode_streaming: "وضع البث (interactive=false، نافذة مخرجات مباشرة)"
+  mode_interactive: "الوضع التفاعلي (interactive=true، نافذة عائمة)"
+  mode_console: "وضع وحدة التحكم (interactive=true، طرفية ملء الشاشة)"
+  prop_repeating_char: "الحرف المتكرر (char):"
+  prop_length_directive: "توجيه الطول (length):"
+  prop_preview: "معاينة:"
+  prop_title_label: "العنوان / التسمية:"
+  prop_icon_glyph: "الأيقونة / الرمز ({nf:<char>:<hex>:<emoji>}):"
+  prop_confirm_msg: "رسالة التأكيد / نص المطالبة:"
+  prop_on_yes: "إجراء عند الموافقة (on_yes):"
+  prop_on_no: "إجراء عند الرفض (on_no):"
+  prop_msg_prompt: "الرسالة / نص المطالبة:"
+  prop_prompt_param: "نص المطالبة (لـ {param} أو منتقي الملفات):"
+  prop_prompt_config: "رسالة مطالبة الإعدادات:"
+  prop_prompt_toggle: "مطالبة تأكيد التبديل (اختياري):"
+  prop_prompt_radio: "عنوان / مطالبة حوار الاختيار الأحادي:"
+  prop_radio_options: "خيارات الاختيار الأحادي (واحد في كل سطر، مثل 'التسمية = القيمة' أو 'القيمة'):"
+  prop_template_path: "مسار القالب (inject_block):"
+  prop_target_path: "المسار الهدف (inject_block):"
+  prop_block_id: "معرّف الكتلة (inject_block):"
+  prop_start_dir: "مجلد البداية ({file_picker} / {dir_picker}):"
+  prop_tabstop: "عرض الجدولة:"
+  prop_exec_mode: "وضع التنفيذ:"
+  prop_window_pct: "حجم النافذة % (20-100):"
+  chk_show_command: "إظهار الأمر"
+  chk_alt_buffer: "تشغيل في مخزن الشاشة البديل (alt_buffer=true)"
+  chk_quiet: "الوضع الصامت - إخفاء 'اضغط [ENTER] للعودة إلى القائمة...' (quiet=true)"
+  chk_no_formatting: "تعطيل التنسيق (no_formatting=true)"
+  chk_show_whitespace: "إظهار المسافات البيضاء في المحرر (show_whitespace=true)"
+  chk_masked: "إخفاء الإدخال (masked=true)"
+  chk_refresh: "تحديث البيئة (refresh=true)"
+  chk_external: "تنفيذ خارجي (external=true)"
+  action_lbl_command: "أمر الصدفة (command):"
+  action_lbl_script: "مسار السكربت (script):"
+  action_lbl_file: "الملف للتحرير (file):"
+  action_lbl_config: "مفتاح الإعدادات (key):"
+  action_lbl_python: "تعبير / روتين Python (python):"
+  action_lbl_submenu: "إجراء القائمة الفرعية / عنوان القائمة الفرعية:"
+  action_lbl_generic: "الإجراء / الأمر / السكربت / الملف / المفتاح:"
+
+themeedit:
+  title: "محرر السمات ولوحة الألوان"
+  tab_tokens: "الرموز"
+  tab_preview: "معاينة"
+  f5_derive: "[F5] اشتقاق الألوان"
+  ctrl_p_glyphs: "[Ctrl+P] الرموز"
+  derive_colors_title: "اشتقاق ألوان السمة"
+  derive_colors_confirm: "سيؤدي اشتقاق الألوان من الخلفية '{file}' إلى استبدال إعدادات الألوان الحالية للسمة '{theme}'. هل تريد المتابعة؟"
+  delete_theme_title: "حذف السمة"
+  delete_theme_confirm: "هل أنت متأكد من حذف السمة '{theme}'؟"
+  cannot_delete_last_theme: "لا يمكن حذف السمة الوحيدة المتبقية"
+  gutter_themes: "السمات"
+  gutter_derive: "اشتقاق"
+  gutter_new: "جديد"
+  gutter_rename: "إعادة تسمية"
+  gutter_del: "حذف"
+  gutter_glyphs: "الرموز"
+  gutter_view: "عرض"
+  gutter_dropper: "القطارة"
+  save_as_title: "حفظ السمة باسم"
+  save_as_prompt: "أدخل اسم السمة:"
+  new_theme_title: "إنشاء سمة جديدة"
+  new_theme_prompt: "أدخل اسم السمة الجديدة:"
+  config_indicator_title: "إعداد المؤشر"
+  config_indicator_prompt: "أدخل رمز المؤشر (مثل '> ', '▶ ', '{ascii:240}', '{nf:...}'):"
+  config_icon_title: "إعداد الأيقونة الافتراضية"
+  config_icon_prompt: "أدخل أيقونة عنصر القائمة الافتراضية (مثل '{nf:>:#f105}'):"
+  border_char_title: "اختر حرف حدود CP437"
+  divider_char_title: "اختر حرف فاصل CP437"
+  marquee_char_title: "اختر حرف تمرير CP437"
+  toast_char_title: "اختر حرف إشعار CP437"
+  choose_wallpaper_title: "اختر صورة الخلفية"
+  bg_config_title: "إعداد صورة الخلفية"
+  bg_image_file: "ملف صورة الخلفية:"
+  bg_image_none: "(لا يوجد / معطّل)"
+  bg_btn_browse: "[ تصفح... ]"
+  bg_opacity: "الشفافية (0.0 إلى 1.0):"
+  bg_scaling: "وضع التحجيم:"
+  bg_rendering: "وضع التصيير:"
+  bg_clustering: "التجميع (0=بدون، 16-128):"
+  bg_quantization: "تكميم اللوحة (1=معطّل، 16-256):"
+  bg_btn_apply: "[ تطبيق ]"
+  bg_btn_remove: "[ إزالة الخلفية ]"
+  bg_btn_cancel: "[ إلغاء ]"
+  theme_tokens_title: "رموز السمة"
+  preview_mode_switch: "المعاينة: {mode} (انقر للتبديل)"
+  wallpaper_not_found: "ملف صورة الخلفية غير موجود: {path}"
+  save_failed: "فشل حفظ السمة: {err}"
+  theme_deleted: "تم حذف السمة '{theme}'"
+  theme_selected: "المحدد: {name}"
+  theme_switched: "تم التبديل إلى '{theme}'"
+  theme_saved_as: "تم الحفظ كسمة جديدة '{theme}' على القرص"
+  theme_created: "تم إنشاء سمة جديدة '{theme}' (أساس أحادي اللون)"
+  colors_derived: "تم اشتقاق ألوان السمة من '{file}'"
+  no_wallpaper_configured: "لا توجد صورة خلفية مُعدة لهذه السمة"
+  glyph_search_heading: "رموز Nerd Font والإيموجي: {term}"
+
+bmpager:
+  search_prompt: "بحث: "
+  match_count: "[{current} من {total}]"
+  help_title: "مساعدة ودليل العارض"
+  help_footer: "▲▼/PgUp/PgDn: تمرير • q/ESC: إغلاق"
+  help_markdown: |-
+    # عارض BashMenu — المساعدة والدليل
+
+    عارض نصوص تفاعلي بملء الشاشة لمخرجات الطرفية والملفات. يدعم الحفاظ على ألوان ANSI، التفاف الأسطر، تمييز الصيغة، تصيير CommonMark، الروابط التشعبية التفاعلية مع سجل التنقل، والتكامل مع المحرر الخارجي.
+
+    ## الاستخدام
+
+    ```text
+    command | bmpager [options]
+    bmpager [options] <file> [file...]
+    ```
+
+    ## اختصارات لوحة المفاتيح
+
+    ### التنقل والتمرير
+
+    | المفاتيح | الإجراء |
+    | :--- | :--- |
+    | `j`, `DOWN`, `ENTER` | التمرير سطراً واحداً لأسفل |
+    | `k`, `UP` | التمرير سطراً واحداً لأعلى |
+    | `SPACE`, `f`, `PGDN` | التمرير صفحة كاملة لأسفل |
+    | `b`, `PGUP` | التمرير صفحة كاملة لأعلى |
+    | `Ctrl-D` / `Ctrl-U` | التمرير نصف صفحة لأسفل / لأعلى |
+    | `g`, `HOME` | الانتقال إلى أعلى المستند (السطر 1) |
+    | `G`, `END` | الانتقال إلى أسفل المستند |
+
+    ### البحث
+
+    | المفاتيح | الإجراء |
+    | :--- | :--- |
+    | `/` | البحث للأمام عن نمط نصي |
+    | `n` / `N` | تكرار البحث للأمام / للخلف |
+
+    ### الروابط والمراسي
+
+    | المفاتيح | الإجراء |
+    | :--- | :--- |
+    | `l`, `o` | فتح منتقي الروابط (OSC 8، Markdown، روابط URL، عناوين `#anchor`، ملفات محلية) |
+    | `BACKSPACE` | الرجوع إلى المستند أو موضع المرساة السابق |
+
+    ### المحرر والعرض والخروج
+
+    | المفاتيح | الإجراء |
+    | :--- | :--- |
+    | `r`, `R` | التبديل بين العرض المنسّق (Markdown) والمصدر الخام |
+    | `w`, `W` | تبديل التفاف الأسطر (النص العادي/ANSI/الخام) |
+    | `e`, `E` | فتح الملف في المحرر (`$EDITOR` أو `bashedit` المدمج)؛ يعيد التحميل عند الحفظ |
+    | `h`, `?`, `F1` | فتح / إغلاق نافذة المساعدة هذه |
+    | `q`, `Q`, `ESC` | إغلاق نافذة المساعدة / الخروج من العارض |
+
+    ## خيارات سطر الأوامر
+
+    | الخيار | الوصف |
+    | :--- | :--- |
+    | `-h`, `--help` | طباعة شاشة مساعدة سطر الأوامر والخروج |
+    | `-V`, `--version` | عرض إصدار العارض |
+    | `-i`, `--imh`, `--markdown`, `--html` | تصيير الإدخال منسّقاً بصيغة Markdown/HTML |
+    | `-w`, `--wrap` | التفاف الأسطر غير المنسّقة لتناسب عرض النافذة |
+    | `--remote-images` | تنزيل وتخزين صور Markdown البعيدة عبر `http(s)://` (اختياري) |
+    | `--syntax=LANG` | فرض لغة تمييز الصيغة (مثل `rust`, `md`, `bash`, `plain`) |
+    | `--no-syntax` | تعطيل تمييز الصيغة للكود وكتل Markdown |
+    | `--theme=NAME` | تجاوز لوحة ألوان الصيغة النشطة من `bashmenu.themes` |
+    | `+N` / `+/PATTERN` | البدء عند السطر `N` أو أول سطر يطابق `PATTERN` |
+    | `-c`, `--no-color` | إزالة جميع رموز ألوان ANSI من العرض |
+    | `--no-help` | إخفاء تلميحات الاختصارات من شريط الأوامر |
+    | `--no-file` | تعطيل فتح المحرر وشارة اسم الملف |
+    | `--editor=MODE` | وضع المحرر (`default`, `builtin`) أو أمر (`vim`) أو قالب باستخدام `{file}`, `{line_number}`/`{line}`, `{dir}`, `{filename}` |
+    | `--builtin-editor` | استخدام المحرر المدمج (`bashedit`) |
+    | `--system-editor` | استخدام محرر النظام الافتراضي (`$EDITOR` / `$VISUAL`) |
+    | `--max-lines=N` | الحد الأقصى للأسطر المخزّنة (الافتراضي: 1,000,000) |
+    | `--file=PATH` | ربط ملف هدف بالإدخال الممرّر عبر الأنبوب |
+    | `--reload-cmd=CMD` | أمر لتحديث المخزن المؤقت بعد التحرير |
+    | `-l`, `--locale=LOC` | تجاوز رمز لغة التوطين النشطة |
+  line_indicator: "سطر {line}/{total}"
+  pattern_not_found: "لم يتم العثور على النمط: {pattern}"
+  no_previous_search: "لا يوجد نمط بحث سابق"
+  stored_lines: "تم تخزين أول {count} سطر فقط"
+  unbound_key: "مفتاح غير مرتبط: {key}"
+  jumped_to: "تم الانتقال إلى {target}"
+  anchor_not_found: "المرساة غير موجودة: {target}"
+  wrap_on: "الالتفاف: مفعّل"
+  wrap_off: "الالتفاف: معطّل"
+  wrap_markdown_always: "الالتفاف: مفعّل دائماً في وضع Markdown"
+  raw_on: "العرض: المصدر الخام"
+  raw_off: "العرض: منسّق"
+  raw_already: "أنت بالفعل في عرض النص الخام"
+  opened: "تم فتح {target}"
+  viewed: "تم عرض {target}"
+  back_to: "الرجوع إلى {target}"
+  back_line: "الرجوع إلى السطر {line}"
+  no_history: "لا توجد صفحة سابقة في السجل"
+  file_not_found: "الملف غير موجود: {target}"
+  no_such_file: "لا يوجد ملف بهذا الاسم: {path}"
+  cannot_read: "تعذرت قراءة: {path}: {err}"
+  error_stdin: "خطأ أثناء قراءة الإدخال القياسي: {err}"
+  input_truncated: "تم اقتطاع الإدخال عند {count} سطر"
+  status_empty: "فارغ"
+  status_top: "الأعلى"
+  status_bot: "الأسفل"
+  status_all: "الكل"
+  status_top_short: "أعلى"
+  status_bot_short: "أسفل"
+  badge_stdin: "[ <stdin> ]"
+  badge_raw: "[ خام ]"
+  badge_raw_suffix: "[خام]"
+  hints_full_edit: "j/k سطر  SPACE صفحة↓  b صفحة↑  / بحث  l رابط  e تحرير  h/? مساعدة  q خروج"
+  hints_full_view: "j/k سطر  SPACE صفحة↓  b صفحة↑  / بحث  l رابط  h/? مساعدة  q خروج"
+  hints_medium: "SPACE صفحة↓  b صفحة↑  / بحث  q خروج"
+  hints_compact: "SPACE صفحة↓  / بحث  q"
+  hints_tiny: "h مساعدة  q خروج"
+  hints_minimal: "q خروج"
+  no_links: "لم يتم العثور على روابط في المستند"
+  follow_link_header: "── متابعة رابط ({count} موجود، j/k/الأسهم، 1-9/Enter للاختيار، ESC للإلغاء) ──"
+  follow_link_prompt: "اختر رابطاً [1-{count}] أو ENTER للتحديد (ESC للإلغاء): "
+  editing_disabled: "التحرير معطّل"
+  cannot_edit_piped: "لا يمكن تحرير الإدخال الممرّر عبر الأنبوب"
+  reloaded: "تمت إعادة التحميل"
+  editor_builtin_missing: "لم يتم العثور على المحرر المدمج: bashedit"
+  editor_not_found: "لم يتم العثور على محرر (اضبط $EDITOR أو $VISUAL)"
+  editor_launch_error: "خطأ في تشغيل {program}: {err}"
+  arg_needs_value: "الخيار {flag} يتطلب قيمة"
+  arg_invalid_line_limit: "حد أسطر غير صالح: {value}"
+  arg_invalid_plus: "معامل غير صالح: +"
+  arg_invalid_line_number: "رقم سطر غير صالح: +{value}"
+  arg_unknown_option: "خيار غير معروف: {option}"
+  image_badge: "[صورة: {label}]"
+
+cheat:
+  search_prompt: "البحث في أوراق الغش..."
+  no_cheats_found: "لم يتم العثور على أوراق غش مطابقة"
+  category_label: "الفئة: {category}"
+  no_files_found: "لم يتم العثور على ملفات Markdown ضمن {dir}"
+  no_match_query: "لم يطابق أي ملف Markdown الاستعلام '{query}' ضمن {dir}"
+  error_reading: "خطأ أثناء قراءة {path}: {err}"
+  curl_not_found: "فشل تشغيل 'curl' للاستعلام من https://cheat.sh: {err}"
+  web_fetch_failed: "فشل جلب ورقة الغش من {url} (رمز الخروج {code}): {err}"
+
+ymlcheck:
+  valid_config: "الإعدادات صالحة."
+  valid_theme: "تعريفات السمات صالحة."
+  valid_menu: "تعريف القائمة صالح."
+  valid_shortcuts: "إعدادات الاختصارات صالحة."
+  valid_locale: "جدول سلاسل اللغة صالح."
+  valid_notebook: "ملف الدفتر صالح."
+  valid_cheat: "إعدادات cheat صالحة."
+  valid_layout: "قالب HTML لتخطيط القائمة صالح."
+  error_prefix: "خطأ في التحقق:"
+
+help:
+  placeholders_body: |-
+    ## توجيهات الإدخال التفاعلي
+    | الماكرو / العنصر النائب | الوصف |
+    | :--- | :--- |
+    | {{param}} | يعرض نافذة إدخال نص (مقتبس لصدفة POSIX افتراضياً؛ يدعم title="...", text="...", default="...") |
+    | {{param:masked}} | يخفي النص المدخل بعلامات نجمية (*) لكلمات المرور/الأسرار (قابل للدمج مع title/text/default/raw) |
+    | {{param:raw}} | يعطّل اقتباس صدفة POSIX حتى تنقسم الخيارات المفصولة بمسافات بشكل طبيعي (مثل cheat {{param:raw}}) |
+    | {{message:"TEXT"}} | نافذة منبثقة في الوسط بزر موافق (بدون عنوان؛ أو title="...":text="..."، يدعم ", ', `) |
+    | {{input:id=VAR:default="":...}} | حقل إدخال نص مدمج في Markdown التفاعلي (width, multiline, scrollbar, height=5, masked) |
+    | {{radio:VAR:"Option 1":"Option 2"}} | قائمة اختيار أحادي في Markdown التفاعلي (يدعم id=, default=, layout="horizontal") |
+    | {{checkbox:VAR:"Label":false}} | خانة اختيار منطقية في Markdown التفاعلي (تصدّر "true"/"false") |
+    | {{id:VAR}} | القيمة الحية المستبدلة من {{input}}/{{radio}}/{{checkbox}} المطابق (في Bash: {{id:VAR="VAL"}} يكتب القيمة) |
+    | {{button:type="submit"\|"ok"\|"action"\|"back"\|"forward"\|"clipboard-copy"\|"cancel":action="ID":args="...":data="...":page="pageId"}} | زر تفاعلي (الأنواع: submit, ok, action, back, forward/next, clipboard-copy, cancel؛ الإجراءات: معرّف كتلة، {{back}}، {{forward}}؛ اختيارياً text/args/data/page) |
+    | {{run:blockId:args="..."}} | ينفّذ كتلة ```bashmenu-bash:id="blockId"``` مرة واحدة قبل تحميل الصفحة (معاملات اختيارية كـ $1/$2؛ الخروج غير الصفري يعرض إشعار خطأ وشريط تحذير) |
+    | {{page:id="page1":title="..."}} | يبدأ صفحة Markdown تفاعلية جديدة مع معرّف اختياري (للانتقال عبر page="page1") وتجاوز للعنوان |
+    | {{clear}} | اسم بديل متوافق للإصدارات السابقة لفاصل صفحات Markdown التفاعلي (يحفظ قيم {{id:...}}) |
+    | $BASHMENU_BIN --ui-rpc-clipboard-copy "TEXT" | داخل أي كتلة bashmenu-<lang>، ينسخ النص إلى حافظة النظام ويعرض إشعار تأكيد |
+    | $BASHMENU_BIN --ui-rpc-placeholder '{{version}}' | داخل أي كتلة bashmenu-<lang>، يوسّع أي عنصر نائب ثابت في BashMenu (مثل {{user}}, {{version}}, {{host}}) عبر UI-RPC |
+    | {{file_picker}} | يفتح نافذة اختيار الملفات المرئية |
+    | {{file_picker:path:<dir>}} | منتقي ملفات يفتح في المجلد الافتراضي المحدد |
+    | {{file_picker:stem}} | المسار بدون امتداد الملف (/path/to/img) |
+    | {{file_picker:name}} | اسم الملف مع الامتداد (img.png) |
+    | {{file_picker:base}} | اسم الملف بدون الامتداد (img) |
+    | {{file_picker:dir}} | مسار المجلد الأب (/path/to) |
+    | {{file_picker:ext}} | امتداد الملف مع النقطة البادئة (.png) |
+    | {{file_picker_new}} | منتقي ملفات يسمح بإنشاء ملفات جديدة ('n') |
+    | {{dir_picker}} | يفتح نافذة اختيار المجلدات المرئية |
+    | {{dir_picker:path:<dir>}} | منتقي مجلدات يفتح في المجلد الافتراضي المحدد |
+    | {{dir_picker:name}} | اسم المجلد بدون المسار الأب |
+    | {{dir_picker:dir}} | مسار المجلد الأب للمجلد المختار |
+    | {{dir_picker_new}} | منتقي مجلدات يسمح بإنشاء مجلدات جديدة ('n') |
+
+    ## عناصر النظام والمسارات النائبة
+    | الماكرو | الوصف | القيمة |
+    | :--- | :--- | :--- |
+    | {{user}} | اسم المستخدم الحالي المسجّل دخوله | {user} |
+    | {{username}} | اسم بديل لـ {{user}} | {username} |
+    | {{host}} | اسم مضيف النظام | {host} |
+    | {{hostname}} | اسم بديل لـ {{host}} | {hostname} |
+    | {{home}} | مسار مجلد المستخدم الرئيسي | {home} |
+    | {{dev_dir}} | مسار المجلد الجذري للمستودع | {dev_dir} |
+    | {{dev}} | اسم بديل لـ {{dev_dir}} | {dev} |
+    | {{defaults_dir}} | مجلد الإعدادات الافتراضية للمستودع ({{dev_dir}}/defaults) | {defaults_dir} |
+    | {{defaults}} | اسم بديل لـ {{defaults_dir}} | {defaults} |
+    | {{config_dir}} | مجلد الإعدادات النشط ({{home}}/.config/bashmenu أو {{defaults_dir}} مع --repo أو المجلد الحالي مع --local) | {config_dir} |
+    | {{config}} | اسم بديل لـ {{config_dir}} | {config} |
+    | {{scripts_dir}} | مسار مجلد السكربتات ({{config_dir}}/scripts) | {scripts_dir} |
+    | {{scripts}} | اسم بديل لـ {{scripts_dir}} | {scripts} |
+    | {{templates_dir}} | مسار مجلد القوالب ({{config_dir}}/templates) | {templates_dir} |
+    | {{templates}} | اسم بديل لـ {{templates_dir}} | {templates} |
+    | {{cache_dir}} | مسار مجلد التخزين المؤقت ({{home}}/.cache/bashmenu) | {cache_dir} |
+    | {{cache}} | اسم بديل لـ {{cache_dir}} | {cache} |
+    | {{notebooks_dir}} | مسار مجلد دفاتر الملاحظات ({{config_dir}}/notebooks أو {{config_dir}} مع --repo) | {notebooks_dir} |
+    | {{notebooks}} | اسم بديل لـ {{notebooks_dir}} | {notebooks} |
+    | {{shortcuts_file}} | مسار ملف الاختصارات المخصصة ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
+    | {{shortcuts}} | اسم بديل لـ {{shortcuts_file}} | {shortcuts} |
+    | {{bashmenu_yml}} | ملف bashmenu.yml المحمّل حالياً | {bashmenu_yml} |
+    | {{bashmenu_mnu}} | ملف bashmenu.mnu المحمّل حالياً | {bashmenu_mnu} |
+    | {{bashmenu_themes}} | ملف bashmenu.themes المحمّل حالياً | {bashmenu_themes} |
+    | {{shortcuts_yml}} | ملف shortcuts.yml المحمّل حالياً | {shortcuts_yml} |
+    | {{cheat_yml}} | ملف cheat.yml المحمّل حالياً | {cheat_yml} |
+    | {{bashrc}} | مسار ملف ~/.bashrc | {bashrc} |
+    | {{bash_aliases}} | مسار ملف ~/.bash_aliases | {bash_aliases} |
+    | {{zshrc}} | مسار ملف ~/.zshrc | {zshrc} |
+    | {{profile}} | مسار ملف ~/.profile | {profile} |
+    | {{bash_profile}} | مسار ملف ~/.bash_profile | {bash_profile} |
+    | {{zprofile}} | مسار ملف ~/.zprofile | {zprofile} |
+    | {{shell_profile}} | ملف تعريف تسجيل الدخول النشط للصدفة | {shell_profile} |
+    | {{vimrc}} | مسار ملف إعدادات ~/.vimrc | {vimrc} |
+    | {{nanorc}} | مسار ملف إعدادات ~/.nanorc | {nanorc} |
+
+    ## البيئة متعددة المنصات
+    | الماكرو | الوصف | القيمة |
+    | :--- | :--- | :--- |
+    | {{prefix}} | مسار بادئة Termux / النظام | {prefix} |
+    | {{termux_properties}} | مسار ملف خصائص Termux | {termux_properties} |
+    | {{termux_storage}} | مجلد تخزين Android في Termux | {termux_storage} |
+    | {{powershell_profile}} | مسار سكربت ملف تعريف PowerShell | {powershell_profile} |
+    | {{appdata}} | مجلد Windows AppData المتنقل | {appdata} |
+    | {{userprofile}} | مجلد ملف تعريف المستخدم في Windows | {userprofile} |
+
+    ## حالة النظام والشبكة
+    | الماكرو | الوصف | القيمة |
+    | :--- | :--- | :--- |
+    | {{battery}} | سعة البطارية الحالية | {battery} |
+    | {{battery_stat}} | حالة شحن البطارية الحالية | {battery_stat} |
+    | {{battery_status}} | اسم بديل لـ {{battery_stat}} | {battery_status} |
+    | {{localip}} | عنوان IPv4 الأساسي الصادر | {localip} |
+    | {{user-mode}} | مستوى الصلاحية (User أو Root) | {user-mode} |
+    | {{version}} | إصدار التطبيق | {version} |
+    | {{theme}} | اسم سمة الألوان النشطة | {theme} |
+    | {{layout}} | اسم تخطيط HTML النشط (بدون `.html`) | {layout} |
+    | {{layout_file}} | المسار الكامل لملف تخطيط HTML النشط | {layout_file} |
+    | {{locale}} | لغة الواجهة النشطة | {locale} |
+    | {{color_mode}} | وضع ألوان الطرفية الحالي | {color_mode} |
+    | {{tty_mode}} | وضع TTY الحالي | {tty_mode} |
+
+    ## عناصر التاريخ والوقت النائبة
+    | الماكرو | الوصف | القيمة |
+    | :--- | :--- | :--- |
+    | {{date_time_12}} | الطابع الزمني بصيغة 12 ساعة | {date_time_12} |
+    | {{date_time_12_short}} | الطابع الزمني المختصر بصيغة 12 ساعة | {date_time_12_short} |
+    | {{date_time_24}} | الطابع الزمني بصيغة 24 ساعة | {date_time_24} |
+    | {{date_time_24_short}} | الطابع الزمني المختصر بصيغة 24 ساعة | {date_time_24_short} |
+    | {{date}} | التاريخ الحالي (YYYY-MM-DD) | {date} |
+    | {{time_12}} | الوقت الحالي بصيغة 12 ساعة | {time_12} |
+    | {{time_12_short}} | الوقت الحالي المختصر بصيغة 12 ساعة | {time_12_short} |
+    | {{time_24}} | الوقت الحالي بصيغة 24 ساعة | {time_24} |
+    | {{time_24_short}} | الوقت الحالي المختصر بصيغة 24 ساعة | {time_24_short} |
+    | {{utc_seconds}} | الطابع الزمني Unix UTC | {utc_seconds} |
+
+    ## توجيهات تخطيط الطرفية
+    | الماكرو / العنصر النائب | الوصف |
+    | :--- | :--- |
+    | {{window_width}} | عرض أعمدة نافذة الطرفية الداخلية |
+    | {{window_height}} | ارتفاع أسطر نافذة الطرفية الداخلية |
+    | {{screen_width}} | عرض أعمدة شاشة الطرفية الكاملة |
+    | {{divider}} | شريط فاصل أفقي حسب السمة ({{ascii:196}}) |
+
+    ## الترميزات الخاصة والماكرو الديناميكية
+    | الماكرو / العنصر النائب | الوصف |
+    | :--- | :--- |
+    | {{ascii:<code_num>}} | بايت حرف CP437 ASCII (مثل {{ascii:196}} -> ─) |
+    | {{command:<cmd>}} / {{cmd:<cmd>}} | ينفّذ أمر صدفة (تخزين مؤقت 30 ثانية) ويدرج المخرجات |
+    | {{toast:SECONDS:"MESSAGE"}} | يعرض إشعاراً منبثقاً غير حاجز |
+    | {{nf:<char>:<hex>:<emoji>}} | رمز تكيّفي من Nerd Font / Unicode / Emoji |
+    | {{app.<key.path>}} | مفتاح إعدادات في bashmenu.yml (مثل {{app.theme}}) |
+    | {{env:<var_name>}} | قيمة متغير بيئة (مثل {{env:USER}}) |
+    | {{env}} / {{environment}} | نافذة فحص البيئة / جدول النظرة العامة |
+    | {{info:<path>}} / {{imarkdown:<path>}} | يعرض ملف Markdown / Markdown تفاعلي مع ترويسة YAML أمامية (title, width, height, interactive) |
+    | {{concat: <s1>: <s2>}} | يدمج نصين أو أكثر (يدعم التداخل، مثل {{concat: "wel": "come"}} -> welcome) |
+    | {{help}} | إجراء مدمج: يفتح دليل توثيق BashMenu |
+    | {{theme_picker}} | إجراء مدمج: يفتح منتقي السمات التفاعلي |
+    | {{layout_picker}} | إجراء مدمج: يفتح منتقي تخطيطات HTML التفاعلي |
+    | {{text_editor}} | إجراء مدمج: يشغّل محرر النصوص bashedit |
+    | {{menu_editor}} | إجراء مدمج: يشغّل menuedit مع التركيز على العنصر النشط |
+    | {{refresh}} | إجراء مدمج: يعيد تحميل الإعدادات والقائمة والسمات والإضافات والأشرطة |
+    | {{keys_toggle}} | إجراء مدمج: يبدّل إظهار مفاتيح اختصارات عناصر القائمة |
+    | {{user_gutter}} | إجراء مدمج: يفتح نافذة تعديل شريط الحالة من سطر واحد |
+    | {{theme_editor}} | إجراء مدمج: يشغّل themeedit على السمة النشطة |
+    | {{shortcut_editor}} | إجراء مدمج: يشغّل shortcutedit على ملف shortcuts.yml النشط |
+    | {{back}} | إجراء مدمج: يعود إلى القائمة الأب أو يخرج |
+    | {{select}} | إجراء مدمج: يفعّل عنصر القائمة المحدد حالياً |
+    | {{toggle_gutter}} | إجراء مدمج: يبدّل توسيع شريط المساعدة |
+    | {{<key.path>}} | يشير إلى مفتاح متداخل في bashmenu.yml (مثل {{user.postal_code}}) |
+
+    ## تهريب الأقواس المعقوفة الحرفية
+    | الصيغة | المخرج / السلوك |
+    | :--- | :--- |
+    | {{{{user}}}} | يعرض النص الحرفي {{user}} دون توسيع قيمته |
+    | {{{{{{user}}}}}} | يعرض {{{user}}} (أقواس حرفية خارجية حول القيمة الموسّعة) |
+
+    ## الترويسة الأمامية لنوافذ Markdown ({{info:<path>}} / {{imarkdown:<path>}})
+    | مفتاح الترويسة | الوصف |
+    | :--- | :--- |
+    | #!/usr/bin/env -S bashmenu --imarkdown | سطر shebang اختياري في السطر الأول لملفات .md القابلة للتنفيذ مستقلة |
+    | --- ... --- | كتلة ترويسة YAML أمامية اختيارية في أعلى ملف Markdown |
+    | title: <text> | عنوان النافذة المنبثقة (يدعم العناصر النائبة؛ الافتراضي اسم الملف) |
+    | width: <1..100>[%] | عرض النافذة كنسبة مئوية من عرض الطرفية (يقبل 80 أو "80" أو "80%") |
+    | height: <1..100>[%] | ارتفاع النافذة كنسبة مئوية من ارتفاع الطرفية (يقبل 70 أو "70" أو "70%") |
+    | interactive: true | يفعّل كتل bashmenu-bash المحجوزة و{{input}} و{{radio}} و{{checkbox}} و{{button}} و{{run}} و{{page}}/{{clear}} و{{id:...}} المباشر |
+
+    ### أنواع الأزرار (type="...")
+    | النوع | التسمية الافتراضية | السلوك |
+    | :--- | :--- | :--- |
+    | submit (افتراضي) | Submit | ينفّذ الإجراء الاختياري ثم ينتقل إلى {{page}} / {{clear}} التالي (أو يغلق بخروج 0) |
+    | ok | OK | مثل submit (ينفّذ الإجراء الاختياري، يتقدم أو يغلق بخروج 0) |
+    | action (button / run) | Run | ينفّذ الإجراء في مكانه ويبقى في الصفحة الحالية |
+    | back | Back | ينفّذ الإجراء الاختياري ثم ينتقل إلى الصفحة السابقة |
+    | forward (next) | Next | ينفّذ الإجراء الاختياري ثم ينتقل إلى الصفحة التالية |
+    | clipboard-copy | Copy | ينسخ data="..." إلى حافظة النظام + يعرض إشعار "تم النسخ إلى الحافظة" (مع إجراء اختياري) |
+    | cancel | Cancel | ينفّذ إجراء تنظيف اختياري ويغلق فوراً (خروج 1) |
+
+    ### إجراءات وسمات الأزرار
+    | السمة | السلوك |
+    | :--- | :--- |
+    | action="<blockId>" | ينفّذ كتلة السكربت المحجوزة ```bashmenu-bash: id="<blockId>"``` |
+    | action="{{back}}" | اختصار تنقل مدمج: ينتقل إلى الصفحة السابقة |
+    | action="{{forward}}" / "{{next}}" | اختصار تنقل مدمج: ينتقل إلى الصفحة التالية |
+    | args="--flag 'val'" | معاملات موضعية مقسّمة للصدفة ($1, $2, "$@") تُمرّر للإجراء (مع توسيع {{id:...}} لكل رمز) |
+    | data="text" | حمولة عامة (تدعم {{user}} و{{id:...}} و{{concat:...}})؛ تُستخدم مع type="clipboard-copy" |
+    | page="page1" | ينتقل مباشرة إلى {{page: id="page1"}} (ينفّذ الإجراء الاختياري أولاً) |
+    | text="..." / label="..." | تجاوز تسمية الزر المخصصة (يدعم العناصر النائبة) |
+
+    ### مثال 1: نموذج تفاعلي بسيط
+    ~~~markdown
+    ---
+    title: Quick Profile
+    width: 70%
+    height: 60%
+    interactive: true
+    ---
+
+    Name: {{input: default="{{user}}": id="guest"}}
+    Vibe:
+    {{radio: vibe: "Retro": "Minimal": layout="horizontal"}}
+    {{checkbox: showHost: "Include hostname": true}}
+
+    Preview: **{{id:guest}}** ({{id:vibe}}, host={{id:showHost}})
+
+    {{button: type="ok": text="Done"}}    {{button: type="cancel"}}
+    ~~~
+
+    ### مثال 2: التشغيل التلقائي وإجراء سكربت وتعدد الصفحات ({{page}} / {{run}})
+    ~~~markdown
+    #!/usr/bin/env -S bashmenu --imarkdown
+    ---
+    title: Greeting Demo
+    width: 75%
+    height: 65%
+    interactive: true
+    ---
+
+    ```bashmenu-bash: id="init"
+    {{id:started="$(date '+%H:%M:%S')"}}
+    ```
+
+    ```bashmenu-bash: id="greet"
+    {{id:reply="Hello $guest (started $started)!"}}
+    {{message:"Computed greeting for {{id:guest}}."}}
+    ```
+
+    {{page: id="page1"}}
+    {{run: init}}
+    Name: {{input: default="{{user}}": id="guest"}}
+    Output: {{id:reply}}
+
+    {{button: type="action": text="Run": action="greet"}}    {{button: type="forward"}}    {{button: type="cancel"}}
+
+    {{page: id="summary": title="Summary"}}
+    # Summary
+    Final result: **{{id:reply}}**
+    {{button: type="back"}}    {{button: type="action": text="Go to page 1": page="page1"}}    {{button: type="ok"}}
+    ~~~
+  markdown_reference: |-
+    # مرجع صيغة Markdown
+
+    | الصيغة | المخرج / الإجراء | مثال مصيّر |
+    | :--- | :--- | :--- |
+    | `# Heading 1` | عنوان قسم رئيسي | [b][color=cyan]عنوان 1[/color][/b] |
+    | `## Heading 2` | عنوان قسم ثانوي | [b][color=yellow]عنوان 2[/color][/b] |
+    | `### Heading 3` | عنوان فرعي | [b][color=magenta]عنوان 3[/color][/b] |
+    | `**Bold**` or `__Bold__` | نص عريض | [b]عريض[/b] |
+    | `*Italic*` or `_Italic_` | نص مائل | [i]مائل[/i] |
+    | `~~Strikethrough~~` | نص يتوسطه خط | [s]مشطوب[/s] |
+    | `` `code` `` | مقتطف كود مضمّن أحادي العرض | [color=green]code[/color] |
+    | `> Blockquote` | كتلة اقتباس | [dim]│ اقتباس[/dim] |
+    | `- Item` or `* Item` | عنصر قائمة نقطية غير مرتبة | • عنصر |
+    | `1. Item` | عنصر قائمة مرقّمة | 1. عنصر |
+    | `- [ ] Todo` / `- [x] Done` | خانات اختيار قائمة المهام | ☐ مهمة / ☑ مكتملة |
+    | `[Title](url)` | مرجع رابط تشعبي | [u][color=blue]العنوان[/color][/u] |
+    | `![Alt](path/to/img)` | مرجع تضمين صورة | [dim]\[صورة: نص بديل][/dim] |
+    | `---` or `***` | خط فاصل أفقي | [dim]────────────[/dim] |
+    | ```` ```bash ```` | كتلة كود محاطة | [color=yellow]echo "hi"[/color] |
+    | `\| Col 1 \| Col 2 \|` | جدول Markdown مفصول بعمود | ┌─┬─┐ │A│B│ └─┴─┘ |
+  bashedit_controls: |-
+    # اختصارات وتحكمات BashEdit
+
+    | الاختصار / المفتاح | الوصف / الإجراء |
+    | :--- | :--- |
+    | `F1` | دليل المساعدة |
+    | `F2` | تبديل عرض المسافات البيضاء (المسافات وعلامات الجدولة) |
+    | `F3` | عرض جدول رموز ASCII |
+    | `F4` | عرض ألوان الطرفية |
+    | `F5` | إظهار العناصر النائبة والماكرو المتاحة |
+    | `F6` | معاينة Markdown (عبر bmpager --markdown) |
+    | `F7` / `Alt+N` | تبديل أرقام الأسطر |
+    | `F8` | إظهار مرجع صيغة Markdown السريع |
+    | `F9` / `Alt+W` | تبديل الالتفاف المرن للأسطر |
+    | `Alt+I` | تبديل الإزاحة التلقائية عند Enter (مفعّلة افتراضياً) |
+    | `Alt+H` | تبديل تمييز الصيغة (يُكتشف تلقائياً حسب الملف/shebang) |
+    | `Shift+Tab` | تقليل إزاحة السطر الحالي أو التحديد النشط |
+    | `^O` / `^R` | فتح منتقي الملفات |
+    | `^S` | حفظ الملف |
+    | `Ctrl+Shift+S` / `Alt+S` | حفظ الملف باسم جديد |
+    | `^A` | تحديد الكل |
+    | `^N` / `^E` / `[ + ]` | تبويب جديد / ملف جديد |
+    | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | التبديل بين التبويبات (السابق / التالي) |
+    | `Ctrl+Left` / `Ctrl+Right` | التنقل كلمة لليسار / لليمين |
+    | `Ctrl+Up` / `Ctrl+Down` | التنقل فقرة لأعلى / لأسفل |
+    | `^W` | بحث عن نص |
+    | `^X` | قص التحديد أو السطر الحالي |
+    | `^C` | نسخ التحديد أو السطر الحالي |
+    | `^V` | لصق من الحافظة |
+    | `^Z` / `^Y` | تراجع / إعادة |
+    | `^Q` / `ESC` | الخروج من المحرر |
 
 cli:
+  help_template: |-
+    {about-with-newline}
+    الاستخدام: {usage}
+
+    {all-args}{after-help}
+  common:
+    help: "طباعة المساعدة"
+    version: "طباعة الإصدار"
+  cheat:
+    about: "الاستعلام عن أوراق الغش وعرضها."
+    query: "استعلام البحث لعرض ملف Markdown."
+    list: "سرد جميع الملفات مع الوسوم، أو سرد الملفات المطابقة لاستعلام اختياري."
+    search: "البحث في أوراق الغش وسرد الملفات المطابقة مع الوسوم."
+    directory: "طباعة مسار مجلد أوراق الغش المُعدّ."
+    web: "جلب ورقة غش من https://cheat.sh عبر curl (اترك الاستعلام فارغاً للحصول على مستند https://cheat.sh القياسي)."
+    tty: "طباعة المخرجات مباشرة إلى الإخراج القياسي بدلاً من فتحها في bmpager."
+    locale: "تجاوز اللغة النشطة (مثل \"en_US\" أو \"es_ES\" أو \"ar_SA\" أو مسار ملف YAML للغة)"
   bashmenu:
-    about: "مشغل قوائم طرفية تفاعلي بلغة Rust مع سمات وتخطيطات HTML قابلة للتخصيص"
-    locale: "تجاوز رمز اللغة النشطة (مثل en_US, es_ES, ar_SA)"
-    menu: "مسار ملف القائمة bashmenu.mnu"
-    config: "مسار ملف الإعدادات bashmenu.yml"
-    themes: "مسار ملف السمات bashmenu.themes"
-    local: "تحميل الإعدادات من المجلد الحالي فقط"
-    repo: "تحميل الإعدادات من مجلد المستودع defaults/ فقط"
+    about: "نظام قوائم طرفية حديث وعالي الأداء بلغة Rust"
+    menu: "مسار ملف تعريف القائمة (bashmenu.mnu)"
+    config: "مسار ملف الإعدادات (bashmenu.yml)"
+    theme: "تجاوز السمة النشطة"
+    shortcuts: "مسار ملف اختصارات لوحة المفاتيح المخصصة (shortcuts.yml)"
+    local: "تحميل وحفظ ملفات الإعدادات في المجلد الحالي"
+    repo: "تحميل ملفات الإعدادات من مجلد defaults/ الخاص بالمستودع"
+    image: "عرض صور خلفية TrueColor كاملة الدقة مباشرة عبر مخزن الإطارات"
+    locale: "تجاوز اللغة النشطة (مثل \"en_US\" أو \"es_ES\" أو \"ar_SA\" أو مسار ملف YAML للغة)"
+    imarkdown: "تشغيل مستند Markdown/HTML تفاعلي ([IMH]) مباشرة كواجهة طرفية مستقلة"
+    imh: "اسم بديل لـ --imarkdown (تشغيل مستند Markdown/HTML تفاعلي)"
+  bashedit:
+    about: "محرر نصوص طرفي مع الاستعادة من التعطل والتبويبات وملفات التبادل المحلية"
+    file: "الملف المراد تحريره (اتركه فارغاً لمخزن جديد غير محفوظ)"
+    read_only: "الفتح في وضع القراءة فقط"
+    tabstop: "عرض الجدولة (عدد المسافات لكل علامة جدولة)"
+    show_whitespace: "عرض رموز مرئية للمسافات وعلامات الجدولة"
+    wrap: "التفاف الأسطر الطويلة لتناسب عرض نافذة الطرفية"
+    tab_to_spaces: "تحويل ضغطات Tab إلى مسافات بدلاً من محارف الجدولة الخام"
+    no_auto_indent: "تعطيل الإزاحة التلقائية عند الضغط على Enter"
+    syntax: "لغة تمييز الصيغة الصريحة (مثل \"rust\" أو \"markdown\" أو \"bash\" أو \"plain\")"
+    no_syntax: "تعطيل تمييز الصيغة"
+    line: "رقم السطر الابتدائي للانتقال إليه"
+    theme: "اسم السمة لتجاوز السمة النشطة"
+    local: "تحميل وحفظ ملفات الإعدادات في المجلد الحالي"
+    locale: "تجاوز اللغة النشطة (مثل \"en_US\" أو \"es_ES\" أو \"ar_SA\" أو مسار ملف YAML للغة)"
+  menuedit:
+    about: "محرر قوائم مرئي تفاعلي مع شجرة وفاحص خصائص جنباً إلى جنب"
+    file: "مسار ملف تعريف القائمة"
+    local: "تحميل وحفظ ملفات القائمة في المجلد الحالي"
+    select_path: "مسار العنصر المحدد (فهارس مفصولة بفواصل، مثل \"0,2\")"
+    select_title: "تسمية أو عنوان العنصر المحدد للتركيز عليه"
+    title_chain: "سلسلة العناوين الهرمية لتحديد عقدة متداخلة (مفصولة بفاصلة أو >)"
+    shortcuts: "التشغيل في وضع محرر اختصارات لوحة المفاتيح (shortcuts.yml)"
+    merge: "دمج قائمة المستخدم تفاعلياً مع قالب أصلي من المصدر"
+    user_menu: "ملف قائمة المستخدم لوضع الدمج (الافتراضي bashmenu.mnu الخاص بالمستخدم)"
+    vanilla_menu: "ملف القائمة الأصلي / القالب لوضع الدمج"
+    output_menu: "الملف الهدف للقائمة المدمجة (الافتراضي user_menu)"
+    backup: "إنشاء نسخة احتياطية في هذا المسار قبل كتابة القائمة المدمجة"
+    yes: "قبول الإعدادات الافتراضية تلقائياً في الوضع غير التفاعلي"
+    locale: "تجاوز لغة عرض الواجهة"
+  shortcutedit:
+    about: "محرر اختصارات لوحة مفاتيح مرئي تفاعلي لملف shortcuts.yml"
+    file: "مسار ملف إعدادات shortcuts.yml"
+    local: "تحميل وحفظ shortcuts.yml في المجلد الحالي"
+    locale: "تجاوز لغة عرض الواجهة"
+  themeedit:
+    about: "محرر سمات مرئي تفاعلي مع تحرير الرموز ومعاينات متعددة العروض"
+    file: "مسار ملف تعريف السمات"
+    theme: "اسم سمة محددة لتحريرها"
+    local: "تحميل وحفظ ملفات السمات في المجلد الحالي"
+    locale: "تجاوز لغة عرض الواجهة"
+  ymlcheck:
+    about: "أداة تحقق من صحة YAML/HTML ومدقق مخططات لـ BashMenu"
+    files: "مسار ملف YAML أو HTML واحد أو أكثر للتحقق منه"
+    themes: "التحقق كملف لوحة سمات (bashmenu.themes)"
+    config: "التحقق كملف إعدادات (bashmenu.yml)"
+    menu: "التحقق كملف بنية قائمة (bashmenu.mnu)"
+    shortcuts: "التحقق كملف اختصارات لوحة مفاتيح مخصصة (shortcuts.yml)"
+    notebook: "التحقق كملف دفتر ملاحظات (notes.yml)"
+    cheat: "التحقق كملف إعدادات cheat (cheat.yml)"
+    layout: "التحقق كقالب HTML لتخطيط القائمة (layouts/*.html)"
+    locale: "التحقق كجدول سلاسل لغة وترجمة (مثل locales/ar_sa.yml)"
+    yaml: "التحقق من صيغة YAML فقط دون فرض مخطط (الافتراضي)"
+  bmpager:
+    usage: |-
+      الاستخدام: command | bmpager [options]
+                bmpager [options] <file> [file...]
+
+      عارض نصوص تفاعلي. يُقرأ النص من الإدخال القياسي أو من الملفات المحددة، ثم
+      يُعرض شاشةً تلو الأخرى. اضغط SPACE للصفحة التالية، و b للصفحة السابقة،
+      ومفاتيح الأسهم (أو j/k) للأسطر المفردة، و q للخروج.
+
+      الخيارات:
+        -h, --help        عرض هذه المساعدة والخروج.
+        -V, --version     طباعة الإصدار والخروج.
+        -i, --imh,        تصيير الإدخال منسّقاً بصيغة Markdown/HTML.
+        --markdown, --html
+        -w, --wrap        التفاف الأسطر غير المنسّقة لتناسب عرض النافذة.
+        --remote-images   تنزيل وتخزين صور Markdown البعيدة عبر http(s) (اختياري).
+        --syntax=LANG     فرض لغة تمييز الصيغة (مثل rust, md, bash, plain).
+        --no-syntax       تعطيل تمييز الصيغة للكود وكتل Markdown.
+        --theme=NAME      تجاوز لوحة ألوان الصيغة النشطة في bashmenu.themes.
+        +N                البدء من السطر N في أعلى النافذة.
+        +/PATTERN         البدء من أول سطر يحتوي على PATTERN.
+        -c, --no-color    تجاهل تسلسلات ألوان ANSI بدلاً من تصييرها.
+        --no-help         إخفاء تلميحات الاختصارات من شريط الأوامر.
+        --no-file         عدم إظهار شارة اسم الملف أو السماح بتحرير الملف الحالي.
+        --editor=MODE     وضع المحرر ('default', 'builtin') أو أمر أو قالب
+                          باستخدام {file}, {line_number}/{line}, {dir}, {filename}.
+        --builtin-editor  استخدام المحرر المدمج (bashedit).
+        --system-editor   استخدام محرر النظام الافتراضي ($EDITOR / $VISUAL).
+        --max-lines=N     تخزين ما لا يزيد عن N سطراً (الافتراضي 1000000).
+        --file=PATH       مسار الملف المرتبط لفتحه عند تحرير التدفقات الممرّرة.
+        --reload-cmd=CMD  أمر لتحديث المخزن المؤقت بعد تحرير التدفقات الممرّرة.
+        -l, --locale=LOC  تجاوز رمز لغة التوطين النشطة.
+
+      المفاتيح:
+        DOWN j            السطر التالي         UP k            السطر السابق
+        SPACE f PgDn      الصفحة التالية       b PgUp          الصفحة السابقة
+        Ctrl-D            نصف صفحة لأسفل       Ctrl-U          نصف صفحة لأعلى
+        g Home            الانتقال للأعلى      G End           الانتقال للأسفل
+        /                 بحث للأمام           n / N           المطابقة التالية/السابقة
+        l o               متابعة/فتح رابط      e               فتح في المحرر
+        w W               تبديل الالتفاف       r R             تبديل العرض الخام
+        h ? F1            دليل المساعدة        q Q Ctrl-C Esc  خروج

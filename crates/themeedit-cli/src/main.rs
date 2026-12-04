@@ -7,7 +7,7 @@
 use anyhow::Result;
 use bashmenu_core::{run_glyphs_search, t, ToastNotification, ToastSeverity, ToastStyle};
 use bashmenu_tui::{
-    discover_valid_menu_layouts, get_marquee_slice, install_panic_hook, load_default_menu_layout,
+    build_layout_picker_modal, get_marquee_slice, install_panic_hook, load_default_menu_layout,
     load_named_menu_layout, AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal,
     BackgroundFocus, ColorPickerModal, ConfirmModal, FilePickerModal, HelpModal, InputModal,
     LayoutTemplate, MarqueeTracker, RadioModal, ResolvedThemeStyles, TerminalGuard, ThemeActivity,
@@ -2321,18 +2321,12 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
                 _ => Some(bashmenu_core::get_user_config_dir()),
             };
-            let layouts = discover_valid_menu_layouts(layouts_base.as_deref(), None);
-            let mut options = Vec::with_capacity(layouts.len() + 1);
-            options.push((String::new(), "[ default ] (inherit)".to_string()));
-            for name in layouts {
-                options.push((name.clone(), name));
-            }
-            let current_val = state.current_theme.layout.as_deref().unwrap_or("");
-            *active_modal = ActiveModal::LayoutPicker(RadioModal::new(
+            *active_modal = ActiveModal::LayoutPicker(build_layout_picker_modal(
                 "Select Theme Layout",
                 "Choose an HTML layout template for this theme:",
-                options,
-                current_val,
+                state.current_theme.layout.as_deref(),
+                layouts_base.as_deref(),
+                None,
             ));
         }
         TokenKind::Indicator => {

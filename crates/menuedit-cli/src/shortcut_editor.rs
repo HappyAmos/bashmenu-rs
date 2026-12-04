@@ -204,6 +204,7 @@ pub fn format_shortcut_inspector(
         MenuItemType::Confirm => "confirm",
         MenuItemType::Notebook => "notebook",
         MenuItemType::ThemeSelector => "theme_selector",
+        MenuItemType::LayoutPicker => "layout_picker",
         MenuItemType::Other(s) => s.as_str(),
         _ => "command",
     };
@@ -793,6 +794,7 @@ const SHORTCUT_TYPES: &[(&str, MenuItemType)] = &[
     ("toast", MenuItemType::Other(String::new())), // mapped to Other("toast")
     ("notebook", MenuItemType::Notebook),
     ("theme_selector", MenuItemType::ThemeSelector),
+    ("layout_picker", MenuItemType::LayoutPicker),
 ];
 
 impl ShortcutEditModal {
@@ -813,6 +815,7 @@ impl ShortcutEditModal {
             MenuItemType::Other(s) if s == "toast" => 4,
             MenuItemType::Notebook => 5,
             MenuItemType::ThemeSelector => 6,
+            MenuItemType::LayoutPicker => 7,
             _ => 1,
         };
 
@@ -858,6 +861,7 @@ impl ShortcutEditModal {
             4 => MenuItemType::Other("toast".to_string()),
             5 => MenuItemType::Notebook,
             6 => MenuItemType::ThemeSelector,
+            7 => MenuItemType::LayoutPicker,
             _ => MenuItemType::Command,
         }
     }
@@ -871,7 +875,7 @@ impl ShortcutEditModal {
     pub fn is_parameterless(&self) -> bool {
         matches!(
             self.current_type(),
-            MenuItemType::Builtin | MenuItemType::ThemeSelector
+            MenuItemType::Builtin | MenuItemType::ThemeSelector | MenuItemType::LayoutPicker
         )
     }
 
@@ -879,7 +883,9 @@ impl ShortcutEditModal {
     pub fn visible_focus_indices(&self) -> Vec<usize> {
         match self.current_type() {
             MenuItemType::Builtin => vec![0, 1, 2, 3, 4, 5, 11, 12, 13, 14],
-            MenuItemType::ThemeSelector => vec![0, 1, 2, 3, 4, 11, 12, 13, 14],
+            MenuItemType::ThemeSelector | MenuItemType::LayoutPicker => {
+                vec![0, 1, 2, 3, 4, 11, 12, 13, 14]
+            }
             MenuItemType::Other(ref s) if s == "toast" => vec![0, 1, 2, 3, 4, 5, 11, 12, 13, 14],
             _ => vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
         }
@@ -1002,6 +1008,13 @@ impl ShortcutEditModal {
             }
             MenuItemType::ThemeSelector => {
                 entry.action = Some("{theme_picker}".to_string());
+                entry.execution_mode = None;
+                entry.window_percent = None;
+                entry.quiet = None;
+                entry.alt_buffer = None;
+            }
+            MenuItemType::LayoutPicker => {
+                entry.action = Some("{layout_picker}".to_string());
                 entry.execution_mode = None;
                 entry.window_percent = None;
                 entry.quiet = None;

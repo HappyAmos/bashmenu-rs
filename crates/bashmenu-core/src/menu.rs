@@ -101,6 +101,9 @@ pub enum MenuItemType {
     /// Opens the interactive theme selector modal
     #[serde(rename = "theme_selector")]
     ThemeSelector,
+    /// Opens the interactive HTML layout picker modal
+    #[serde(rename = "layout_picker")]
+    LayoutPicker,
     /// Executes a built-in BashMenu action macro (e.g. `{help}`, `{refresh}`)
     #[serde(rename = "builtin")]
     Builtin,

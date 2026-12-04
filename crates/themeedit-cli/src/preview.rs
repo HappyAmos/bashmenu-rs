@@ -29,6 +29,20 @@ pub struct MenuPreviewGeometry {
     /// Whether this layout uses a full-width top status gutter and full-width
     /// bottom help gutter (`top-status.html`).
     pub top_status_mode: bool,
+    /// Whether this layout declares a help gutter.
+    pub has_help_gutter: bool,
+    /// Whether this layout declares a status gutter.
+    pub has_status_gutter: bool,
+    /// Whether this layout declares a plugins section.
+    pub has_plugins_section: bool,
+    /// Whether the menu item row declares `data-slot="indicator"`.
+    pub show_indicator: bool,
+    /// Whether the menu item row declares `data-slot="icon"`.
+    pub show_icon: bool,
+    /// Whether the menu item row declares `data-slot="shortcut"`.
+    pub show_shortcut: bool,
+    /// Whether the menu item row declares `data-slot="label"`.
+    pub show_label: bool,
     /// Y coordinate of the top status row when `top_status_mode` is true.
     pub top_status_y: Option<u16>,
     /// Y coordinate of the top status bottom divider when `top_status_mode` is true.
@@ -107,7 +121,17 @@ impl MenuPreviewGeometry {
             layout.body.padding.right
         };
         let inner_x = win.x.saturating_add(pad_left);
-        let top_status_mode = layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+        let has_help_gutter = layout.has_help_gutter();
+        let has_status_gutter = layout.has_status_gutter();
+        let has_plugins_section = layout.has_plugins_section();
+        let show_indicator = layout.has_menu_slot("indicator");
+        let show_icon = layout.has_menu_slot("icon");
+        let show_shortcut = layout.has_menu_slot("shortcut");
+        let show_label = layout.has_menu_slot("label");
+        let top_status_mode =
+            has_status_gutter && layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+        let has_bottom_status = has_status_gutter && !top_status_mode;
+        let has_bottom_gutter = has_help_gutter || has_bottom_status;
         let (top_status_y, top_status_div_y, content_start_y) = if top_status_mode {
             (
                 Some(win.y.saturating_add(1)),
@@ -133,8 +157,16 @@ impl MenuPreviewGeometry {
         let sep_x = (left_gutter_w + 2).min(w.saturating_sub(2));
 
         let bot_y = win.y + win.height.saturating_sub(1);
-        let gy = bot_y.saturating_sub(1);
-        let gt_y = gy.saturating_sub(1);
+        let gy = if has_bottom_gutter {
+            bot_y.saturating_sub(1)
+        } else {
+            bot_y
+        };
+        let gt_y = if has_bottom_gutter {
+            gy.saturating_sub(1)
+        } else {
+            bot_y
+        };
         let content_avail_h = gt_y.saturating_sub(content_start_y) as usize;
         let plugin_start_y = gt_y.saturating_sub(3);
 
@@ -177,6 +209,13 @@ impl MenuPreviewGeometry {
             is_inset_card,
             dir,
             top_status_mode,
+            has_help_gutter,
+            has_status_gutter,
+            has_plugins_section,
+            show_indicator,
+            show_icon,
+            show_shortcut,
+            show_label,
             top_status_y,
             top_status_div_y,
             inner_x,
@@ -502,6 +541,10 @@ pub fn render_preview_pane_with_layout(
             ];
             let status_text = "16:56:00 | 49079 | Host: desktop";
 
+            let has_bottom_status = geom.has_status_gutter && !geom.top_status_mode;
+            let has_bottom_gutter = geom.has_help_gutter || has_bottom_status;
+            let split_bottom = geom.has_help_gutter && has_bottom_status;
+
             if geom.top_status_mode {
                 // Top full-width status bar + divider
                 if let (Some(sy), Some(sdiv_y)) = (geom.top_status_y, geom.top_status_div_y) {
@@ -527,7 +570,18 @@ pub fn render_preview_pane_with_layout(
                     );
                     buf.set_string(win.x, sdiv_y, &top_div, border_style);
                 }
+            }
 
+            if !has_bottom_gutter {
+                // Solid bottom window border only (no gutters declared in layout)
+                let bot_line = format!(
+                    "{}{}{}",
+                    b.border_bottom_left,
+                    b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
+                    b.border_bottom_right,
+                );
+                buf.set_string(win.x, bot_y, &bot_line, border_style);
+            } else if !split_bottom && geom.has_help_gutter {
                 // Solid bottom window border (no vertical gutter tee)
                 let bot_line = format!(
                     "{}{}{}",
@@ -557,6 +611,37 @@ pub fn render_preview_pane_with_layout(
                 let help_spread = format_spread_gutter_line(&help_items, full_help_w);
                 let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
                 buf.set_line(win.x + 2, gy, &Line::from(help_spans), full_help_w as u16);
+            } else if !split_bottom && has_bottom_status {
+                // Solid bottom window border + full-width status gutter
+                let bot_line = format!(
+                    "{}{}{}",
+                    b.border_bottom_left,
+                    b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
+                    b.border_bottom_right,
+                );
+                buf.set_string(win.x, bot_y, &bot_line, border_style);
+
+                let gt_line = format!(
+                    "{}{}{}",
+                    b.gutter_left_tee,
+                    b.gutter_border.repeat(w.saturating_sub(2)),
+                    b.gutter_right_tee,
+                );
+                buf.set_string(win.x, gt_y, &gt_line, border_style);
+
+                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
+                buf.set_string(
+                    win.x + win.width - 1,
+                    gy,
+                    &b.border_vertical_right,
+                    border_style,
+                );
+                let s_avail = w.saturating_sub(4);
+                let s_vis = visible_text_len(status_text);
+                let s_pad = s_avail.saturating_sub(s_vis);
+                let mut s_spans = vec![Span::styled(" ".repeat(s_pad), preview_styles.gutter)];
+                s_spans.append(&mut parse_bbcode_spans(status_text, preview_styles.gutter));
+                buf.set_line(win.x + 2, gy, &Line::from(s_spans), s_avail as u16);
             } else {
                 let bot_line = format!(
                     "{}{}{}{}{}",
@@ -663,17 +748,21 @@ pub fn render_preview_pane_with_layout(
             let ind = &preview_styles.indicator_symbol;
             let active_sc_style = preview_styles.highlight.add_modifier(Modifier::BOLD);
             let item1_icon = bashmenu_core::format_icon_slot(Some("\u{f135}"), true);
-            let active_line = align_preview_row(
-                vec![
-                    Span::styled(ind, preview_styles.highlight),
-                    Span::styled(item1_icon, preview_styles.highlight),
-                    Span::styled("1. ", active_sc_style),
-                    Span::styled("Launch Application", preview_styles.highlight),
-                ],
-                preview_styles.highlight,
-                geom.dir,
-                row_w,
-            );
+            let mut active_spans: Vec<Span<'_>> = Vec::new();
+            if geom.show_indicator {
+                active_spans.push(Span::styled(ind, preview_styles.highlight));
+            }
+            if geom.show_icon {
+                active_spans.push(Span::styled(item1_icon, preview_styles.highlight));
+            }
+            if geom.show_shortcut {
+                active_spans.push(Span::styled("1. ", active_sc_style));
+            }
+            if geom.show_label {
+                active_spans.push(Span::styled("Launch Application", preview_styles.highlight));
+            }
+            let active_line =
+                align_preview_row(active_spans, preview_styles.highlight, geom.dir, row_w);
             buf.set_line(row_x, content_start_y, &active_line, row_w);
 
             // Ensure unbroken margin-to-margin highlight bar across all cells
@@ -690,34 +779,41 @@ pub fn render_preview_pane_with_layout(
             } else {
                 "  »"
             };
-            let normal_line = align_preview_row(
-                vec![
-                    Span::raw("  "),
-                    Span::styled(item2_icon, preview_styles.text),
-                    Span::styled("2. ", preview_styles.shortcut_key),
-                    Span::styled("Browse Directory", preview_styles.text),
-                    Span::styled(sub_arrow, preview_styles.accent),
-                ],
-                preview_styles.text,
-                geom.dir,
-                row_w,
-            );
+            let mut normal_spans: Vec<Span<'_>> = Vec::new();
+            if geom.show_indicator {
+                normal_spans.push(Span::raw("  "));
+            }
+            if geom.show_icon {
+                normal_spans.push(Span::styled(item2_icon, preview_styles.text));
+            }
+            if geom.show_shortcut {
+                normal_spans.push(Span::styled("2. ", preview_styles.shortcut_key));
+            }
+            if geom.show_label {
+                normal_spans.push(Span::styled("Browse Directory", preview_styles.text));
+            }
+            normal_spans.push(Span::styled(sub_arrow, preview_styles.accent));
+            let normal_line = align_preview_row(normal_spans, preview_styles.text, geom.dir, row_w);
             buf.set_line(row_x, content_start_y + 1, &normal_line, row_w);
 
             // Inactive item 3: uses theme default icon for items without an explicit icon
             let item3_icon =
                 bashmenu_core::format_icon_slot(Some(&preview_styles.default_icon), true);
-            let normal_line2 = align_preview_row(
-                vec![
-                    Span::raw("  "),
-                    Span::styled(item3_icon, preview_styles.text),
-                    Span::styled("3. ", preview_styles.shortcut_key),
-                    Span::styled("System Configuration", preview_styles.text),
-                ],
-                preview_styles.text,
-                geom.dir,
-                row_w,
-            );
+            let mut normal_spans2: Vec<Span<'_>> = Vec::new();
+            if geom.show_indicator {
+                normal_spans2.push(Span::raw("  "));
+            }
+            if geom.show_icon {
+                normal_spans2.push(Span::styled(item3_icon, preview_styles.text));
+            }
+            if geom.show_shortcut {
+                normal_spans2.push(Span::styled("3. ", preview_styles.shortcut_key));
+            }
+            if geom.show_label {
+                normal_spans2.push(Span::styled("System Configuration", preview_styles.text));
+            }
+            let normal_line2 =
+                align_preview_row(normal_spans2, preview_styles.text, geom.dir, row_w);
             buf.set_line(row_x, content_start_y + 2, &normal_line2, row_w);
 
             // Divider row
@@ -750,21 +846,24 @@ pub fn render_preview_pane_with_layout(
 
             // Exit item
             let exit_icon = bashmenu_core::format_icon_slot(Some("\u{f08b}"), true);
-            let exit_line = align_preview_row(
-                vec![
-                    Span::raw("  "),
-                    Span::styled(exit_icon, preview_styles.text),
-                    Span::styled("4. ", preview_styles.shortcut_key),
-                    Span::styled("Exit to Terminal", preview_styles.text),
-                ],
-                preview_styles.text,
-                geom.dir,
-                row_w,
-            );
+            let mut exit_spans: Vec<Span<'_>> = Vec::new();
+            if geom.show_indicator {
+                exit_spans.push(Span::raw("  "));
+            }
+            if geom.show_icon {
+                exit_spans.push(Span::styled(exit_icon, preview_styles.text));
+            }
+            if geom.show_shortcut {
+                exit_spans.push(Span::styled("4. ", preview_styles.shortcut_key));
+            }
+            if geom.show_label {
+                exit_spans.push(Span::styled("Exit to Terminal", preview_styles.text));
+            }
+            let exit_line = align_preview_row(exit_spans, preview_styles.text, geom.dir, row_w);
             buf.set_line(row_x, content_start_y + 4, &exit_line, row_w);
 
-            // 6. Pseudo Plugins pinned above gutter
-            if content_avail_h >= 8 {
+            // 6. Pseudo Plugins pinned above gutter (only when layout includes plugins)
+            if geom.has_plugins_section && content_avail_h >= 8 {
                 let plugin_start_y = geom.plugin_start_y;
                 if preview_styles.divider_is_screen_width {
                     buf.set_string(win.x, plugin_start_y, &b.left_tee, border_style);
@@ -809,7 +908,7 @@ pub fn render_preview_pane_with_layout(
                     Span::styled("Online", preview_styles.plugin),
                 ]);
                 buf.set_line(row_x, plugin_start_y + 2, &plugin_row2, row_w);
-            } else if content_avail_h >= 6 {
+            } else if geom.has_plugins_section && content_avail_h >= 6 {
                 let plugin_y = gt_y.saturating_sub(1);
                 let plugin_row = Line::from(vec![
                     Span::styled(" ☁️  Weather: ", preview_styles.plugin),

@@ -264,6 +264,73 @@ impl LayoutTemplate {
         })
     }
 
+    /// Returns `true` if any cell across all sections declares `data-slot`
+    /// matching `slot_name` (case-insensitive).
+    pub fn has_slot(&self, slot_name: &str) -> bool {
+        self.body.sections.iter().any(|sec| match &sec.kind {
+            SectionKind::TableBody(rows) => rows.iter().any(|row| {
+                row.cells.iter().any(|cell| {
+                    cell.slot
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(slot_name))
+                })
+            }),
+            SectionKind::Widget { .. } => false,
+        })
+    }
+
+    /// Returns `true` if the template declares a help gutter (`<tbody id="help">`
+    /// or any cell with `data-slot="help"`).
+    pub fn has_help_gutter(&self) -> bool {
+        self.section_by_id("help").is_some() || self.has_slot("help")
+    }
+
+    /// Returns `true` if the template declares a status gutter
+    /// (`<tbody id="status">` or any cell with `data-slot="status"`).
+    pub fn has_status_gutter(&self) -> bool {
+        self.section_by_id("status").is_some() || self.has_slot("status")
+    }
+
+    /// Returns `true` if the template declares a plugins section
+    /// (`<tbody id="plugins">` or any cell with `data-slot="plugin_row"`).
+    pub fn has_plugins_section(&self) -> bool {
+        self.section_by_id("plugins").is_some() || self.has_slot("plugin_row")
+    }
+
+    /// Returns `true` if the `<tbody id="menu">` item template declares a cell
+    /// with `data-slot` matching `slot_name` (e.g. `indicator`, `icon`,
+    /// `shortcut`, `label`, `tag`).
+    ///
+    /// Defaults to `true` when the template has no `<tbody id="menu">` item row
+    /// with explicit `data-slot` cells (such as `<widget>` mount layouts).
+    pub fn has_menu_slot(&self, slot_name: &str) -> bool {
+        let Some(menu_sec) = self.section_by_id("menu") else {
+            return true;
+        };
+        let SectionKind::TableBody(rows) = &menu_sec.kind else {
+            return true;
+        };
+        let item_row = rows.iter().find(|r| {
+            r.data_for
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case("item"))
+                && r.data_when
+                    .as_deref()
+                    .is_none_or(|w| w.eq_ignore_ascii_case("item"))
+        });
+        let Some(row) = item_row else {
+            return true;
+        };
+        if !row.cells.iter().any(|c| c.slot.is_some()) {
+            return true;
+        }
+        row.cells.iter().any(|c| {
+            c.slot
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case(slot_name))
+        })
+    }
+
     /// Determines the gutter arrangement declared by this template.
     pub fn gutter_mode(&self) -> GutterLayoutMode {
         let status_idx = self.section_index_by_id("status");

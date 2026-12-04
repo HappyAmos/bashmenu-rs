@@ -31,6 +31,7 @@ pub const ITEM_TYPES: &[(&str, &str)] = &[
     ("python", "Python Routine (built-in python function)"),
     ("inject_block", "Inject Block (dynamic code block template)"),
     ("theme_selector", "Theme Selector (dynamic theme menu)"),
+    ("layout_picker", "Layout Picker (select HTML layout)"),
     ("back", "Back Button (returns to parent menu)"),
     ("exit", "Exit Button (terminates application)"),
     ("{divider}", "Visual Divider Line (aesthetic separator)"),

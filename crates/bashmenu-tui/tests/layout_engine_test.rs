@@ -416,3 +416,204 @@ fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
 
     let _ = std::fs::remove_dir_all(&tmp_root);
 }
+
+#[test]
+fn test_minimal_html_layout_omits_gutters_indicator_icon_tag_and_plugins() {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema};
+    use bashmenu_tui::{MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    let minimal_html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <title>{menu.title}</title>
+</head>
+<body>
+  <table width="100%" height="100%">
+    <tbody id="menu" flex="1" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="shortcut" width="6"></td>
+        <td data-slot="label" flex="1" overflow="marquee"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+    let layout = parse_layout_template("menu-minimal", minimal_html).expect("parse minimal layout");
+    assert!(!layout.has_help_gutter());
+    assert!(!layout.has_status_gutter());
+    assert!(!layout.has_plugins_section());
+    assert!(!layout.has_menu_slot("indicator"));
+    assert!(!layout.has_menu_slot("icon"));
+    assert!(layout.has_menu_slot("shortcut"));
+    assert!(layout.has_menu_slot("label"));
+    assert!(!layout.has_menu_slot("tag"));
+
+    let styles = ResolvedThemeStyles {
+        indicator_symbol: "▶ ".to_string(),
+        ..ResolvedThemeStyles::default()
+    };
+    let mut view = MenuView::new(
+        MenuSchema {
+            title: "Minimal".to_string(),
+            items: vec![MenuItem {
+                label: "Alpha Entry [SECRET_TAG]".to_string(),
+                icon: Some("@".to_string()),
+                r#type: MenuItemType::Command,
+                command: Some("echo alpha".to_string()),
+                ..MenuItem::default()
+            }],
+            ..MenuSchema::default()
+        },
+        styles,
+        false,
+        "STATUS_SHOULD_HIDE".to_string(),
+    )
+    .with_layout(layout);
+    view.set_plugin_rows(vec![bashmenu_core::PluginDisplayRow {
+        text: "PLUGIN_SHOULD_HIDE".to_string(),
+        is_divider: false,
+    }]);
+
+    let area = Rect::new(0, 0, 80, 14);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    let full_text: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    // Shortcut and label are rendered
+    assert!(
+        full_text.contains("1. Alpha Entry"),
+        "expected shortcut + label without indicator/icon:\n{full_text}"
+    );
+    // Omitted slots and sections are hidden
+    assert!(
+        !full_text.contains("▶"),
+        "indicator must be omitted:\n{full_text}"
+    );
+    assert!(
+        !full_text.contains('@'),
+        "icon must be omitted:\n{full_text}"
+    );
+    assert!(
+        !full_text.contains("[SECRET_TAG]"),
+        "tag must be omitted:\n{full_text}"
+    );
+    assert!(
+        !full_text.contains("STATUS_SHOULD_HIDE"),
+        "status gutter must be omitted:\n{full_text}"
+    );
+    assert!(
+        !full_text.contains("[ENTER]"),
+        "help gutter must be omitted:\n{full_text}"
+    );
+    assert!(
+        !full_text.contains("PLUGIN_SHOULD_HIDE"),
+        "plugins section must be omitted:\n{full_text}"
+    );
+    assert!(view.hit_map().help_gutter_rect().is_none());
+    assert!(!view.has_hidden_help_text(area));
+    assert!(!view.is_over_help_gutter(10, 12, area));
+}
+
+#[test]
+fn test_shared_layout_picker_placeholder_and_builtin_macro() {
+    use bashmenu_core::{interpolate_placeholders, BashMenuConfig, MacroContext, MenuItemType};
+    use bashmenu_tui::{build_layout_picker_modal, MenuAction, MenuView, ResolvedThemeStyles};
+
+    // 1. Shared build_layout_picker_modal places "[ default ] (inherit)" at index 0
+    let picker =
+        build_layout_picker_modal("Select Menu Layout", "Choose a layout:", None, None, None);
+    assert_eq!(picker.options[0].0, "");
+    assert_eq!(picker.options[0].1, "[ default ] (inherit)");
+    assert_eq!(picker.cursor_idx, 0);
+    assert_eq!(picker.selected_val, "");
+    assert!(picker.options.iter().any(|(val, _)| val == "menu"));
+
+    let picker_sel = build_layout_picker_modal(
+        "Select Menu Layout",
+        "Choose a layout:",
+        Some("menu"),
+        None,
+        None,
+    );
+    assert_eq!(picker_sel.options[picker_sel.cursor_idx].0, "menu");
+    assert_eq!(picker_sel.selected_val, "menu");
+
+    // 2. {layout} resolves live layout name (without .html) and {layout_file} resolves full path
+    let mut cfg = BashMenuConfig::default();
+    let fake_cfg_dir = std::env::temp_dir().join("bm_layout_placeholder_test");
+    let ctx_default = MacroContext::new(&cfg)
+        .with_config_dir(fake_cfg_dir.clone())
+        .with_local_mode(true);
+    assert_eq!(interpolate_placeholders("{layout}", &ctx_default), "menu");
+    assert_eq!(
+        interpolate_placeholders("{layout_file}", &ctx_default),
+        fake_cfg_dir
+            .join("layouts")
+            .join("menu.html")
+            .to_string_lossy()
+    );
+
+    cfg.settings.layout = Some("menu-minimal".to_string());
+    let ctx_cfg = MacroContext::new(&cfg)
+        .with_config_dir(fake_cfg_dir.clone())
+        .with_local_mode(true);
+    assert_eq!(
+        interpolate_placeholders("{layout}", &ctx_cfg),
+        "menu-minimal"
+    );
+    assert_eq!(
+        interpolate_placeholders("{layout_file}", &ctx_cfg),
+        fake_cfg_dir
+            .join("layouts")
+            .join("menu-minimal.html")
+            .to_string_lossy()
+    );
+
+    let ctx_live = MacroContext::new(&cfg)
+        .with_config_dir(fake_cfg_dir.clone())
+        .with_local_mode(true)
+        .with_layout("top-status");
+    assert_eq!(
+        interpolate_placeholders("Active: {layout}", &ctx_live),
+        "Active: top-status"
+    );
+    assert!(
+        interpolate_placeholders("{layout_file}", &ctx_live).ends_with("layouts/top-status.html")
+    );
+
+    let ctx_ext = MacroContext::new(&cfg)
+        .with_config_dir(fake_cfg_dir)
+        .with_local_mode(true)
+        .with_layout("custom.html");
+    assert_eq!(interpolate_placeholders("{layout}", &ctx_ext), "custom");
+    assert!(interpolate_placeholders("{layout_file}", &ctx_ext).ends_with("layouts/custom.html"));
+
+    // 3. {layout_picker} built-in macro resolves to MenuAction::LayoutPicker
+    let mut view = MenuView::new(
+        bashmenu_core::MenuSchema::default(),
+        ResolvedThemeStyles::default(),
+        false,
+        String::new(),
+    );
+    assert_eq!(
+        view.action_for_builtin_macro("{layout_picker}"),
+        Some(MenuAction::LayoutPicker)
+    );
+
+    // 4. MenuItemType::LayoutPicker serde round-trip
+    let serialized = serde_json::to_string(&MenuItemType::LayoutPicker).expect("serialize");
+    assert_eq!(serialized, "\"layout_picker\"");
+    let deserialized: MenuItemType = serde_json::from_str(&serialized).expect("deserialize");
+    assert_eq!(deserialized, MenuItemType::LayoutPicker);
+}

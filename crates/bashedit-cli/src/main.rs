@@ -311,6 +311,21 @@ fn resolve_path_tilde(path: &Path) -> PathBuf {
 
 /// Constructs a file picker modal configured for 'Save As' destination
 /// selection.
+/// Returns `true` when the key chord should open the Save As dialog:
+/// `Ctrl+Shift+S` (modern terminals) or `Alt+S` (universal fallback for
+/// terminals/TTYs that cannot distinguish `Ctrl+Shift+S` from `Ctrl+S`).
+fn is_save_as_shortcut(code: KeyCode, modifiers: KeyModifiers) -> bool {
+    let has_ctrl = modifiers.contains(KeyModifiers::CONTROL);
+    let has_shift = modifiers.contains(KeyModifiers::SHIFT);
+    let has_alt = modifiers.contains(KeyModifiers::ALT);
+    match code {
+        KeyCode::Char('S') if has_ctrl => true,
+        KeyCode::Char('s') if has_ctrl && has_shift => true,
+        KeyCode::Char('s') | KeyCode::Char('S') if has_alt && !has_ctrl => true,
+        _ => false,
+    }
+}
+
 fn make_save_as_modal(tab: &EditorBuffer) -> FilePickerModal {
     let home_dir = std::env::var("HOME")
         .map(PathBuf::from)
@@ -1188,19 +1203,18 @@ fn main() -> Result<()> {
                         _ => {}
                     }
 
+                    if is_save_as_shortcut(k.code, k.modifiers) {
+                        active_modal =
+                            ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
+                        continue;
+                    }
+
                     // Ctrl key combinations
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         match k.code {
-                            KeyCode::Char('S') => {
-                                active_modal =
-                                    ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
-                                continue;
-                            }
                             KeyCode::Char('s') => {
                                 let tab = &mut tabs[active_tab_idx];
-                                if k.modifiers.contains(KeyModifiers::SHIFT)
-                                    || tab.file_path.is_none()
-                                {
+                                if tab.file_path.is_none() {
                                     active_modal = ActiveModal::SaveAs(make_save_as_modal(tab));
                                 } else {
                                     let res = tab.save_to_disk();
@@ -2558,5 +2572,43 @@ mod tests {
 
         let _ = std::fs::remove_file(&p1);
         let _ = std::fs::remove_file(&p2);
+    }
+
+    #[test]
+    fn test_is_save_as_shortcut_variants() {
+        // Modern terminals: Kitty CSI u sends lowercase 's' + CONTROL|SHIFT;
+        // xterm modifyOtherKeys / Windows may send uppercase 'S' + CONTROL(|SHIFT).
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('s'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        ));
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        ));
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::CONTROL
+        ));
+
+        // Universal fallback for legacy terminals / Linux TTY
+        assert!(is_save_as_shortcut(KeyCode::Char('s'), KeyModifiers::ALT));
+        assert!(is_save_as_shortcut(KeyCode::Char('S'), KeyModifiers::ALT));
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::ALT | KeyModifiers::SHIFT
+        ));
+
+        // Plain Ctrl+s must remain regular Save (not Save As)
+        assert!(!is_save_as_shortcut(
+            KeyCode::Char('s'),
+            KeyModifiers::CONTROL
+        ));
+        // Plain typing must not trigger Save As
+        assert!(!is_save_as_shortcut(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert!(!is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::SHIFT
+        ));
     }
 }

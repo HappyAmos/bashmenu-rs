@@ -7,6 +7,7 @@
 meta:
   locale: "es_ES"
   name: "Español (España)"
+  dir: "ltr"
   version: "1.0"
 
 common:
@@ -37,6 +38,7 @@ common:
   gutters:
     help: "Ayuda"
     themes: "Temas"
+    layout: "Diseño"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"
@@ -92,6 +94,9 @@ bashmenu:
   screensaver_hint: "Presione cualquier tecla para reanudar"
   env_title: "Información del entorno"
   theme_picker_title: "Selector de temas"
+  layout_picker_title: "Seleccionar diseño del menú"
+  layout_picker_prompt: "Elige una plantilla de diseño HTML (o heredar del tema):"
+  layout_updated: "Diseño cambiado a {layout}"
   theme_applied: "Tema '{theme}' aplicado"
   command_running: "Ejecutando comando..."
   unnamed_menu: "Menú Principal"
@@ -458,6 +463,9 @@ ymlcheck:
   valid_menu: "La definición del menú es válida."
   valid_shortcuts: "La configuración de atajos es válida."
   valid_locale: "La tabla de cadenas de idioma es válida."
+  valid_notebook: "El archivo de cuaderno es válido."
+  valid_cheat: "La configuración de cheat es válida."
+  valid_layout: "La plantilla HTML de diseño de menú es válida."
   error_prefix: "Error de validación:"
 
 help:
@@ -552,6 +560,8 @@ help:
     | {{user-mode}} | Nivel de privilegios (User o Root) | {user-mode} |
     | {{version}} | Versión de lanzamiento de la aplicación | {version} |
     | {{theme}} | Nombre del tema de color activo | {theme} |
+    | {{layout}} | Nombre del diseño HTML activo (sin `.html`) | {layout} |
+    | {{layout_file}} | Ruta completa al archivo de diseño HTML activo | {layout_file} |
     | {{locale}} | Idioma activo de la interfaz | {locale} |
     | {{color_mode}} | Modo de color actual de la terminal | {color_mode} |
     | {{tty_mode}} | Modo TTY actual | {tty_mode} |
@@ -592,6 +602,7 @@ help:
     | {{concat: <s1>: <s2>}} | Concatena dos o más cadenas/macros (admite anidamiento, ej. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Acción integrada: abre el manual de documentación de BashMenu |
     | {{theme_picker}} | Acción integrada: abre el selector interactivo de temas |
+    | {{layout_picker}} | Acción integrada: abre el selector interactivo de diseños HTML |
     | {{text_editor}} | Acción integrada: inicia el editor de texto bashedit |
     | {{menu_editor}} | Acción integrada: inicia menuedit en el elemento activo |
     | {{refresh}} | Acción integrada: recarga configuración, menú, temas y plugins |
@@ -732,7 +743,7 @@ help:
     | `Shift+Tab` | Reducir sangría de la línea actual o selección |
     | `^O` / `^R` | Abrir selector de archivos |
     | `^S` | Guardar archivo |
-    | `Ctrl+Shift+S` | Guardar archivo como (nuevo nombre) |
+    | `Ctrl+Shift+S` / `Alt+S` | Guardar archivo como (nuevo nombre) |
     | `^A` | Seleccionar todo |
     | `^N` / `^E` / `[ + ]` | Nueva pestaña / Nuevo archivo |
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cambiar pestaña (Anterior / Siguiente) |
@@ -817,12 +828,15 @@ cli:
     local: "Cargar y guardar archivos de temas en el directorio actual"
     locale: "Sobrescribir el idioma de la interfaz"
   ymlcheck:
-    about: "Validador YAML y verificador de esquemas para BashMenu"
-    files: "Ruta a uno o más archivos YAML para validar"
+    about: "Validador YAML/HTML y verificador de esquemas para BashMenu"
+    files: "Ruta a uno o más archivos YAML o HTML de diseño para validar"
     themes: "Validar como archivo de paleta de temas (bashmenu.themes)"
     config: "Validar como archivo de configuración (bashmenu.yml)"
     menu: "Validar como archivo de estructura de menú (bashmenu.mnu)"
     shortcuts: "Validar como archivo de atajos de teclado (shortcuts.yml)"
+    notebook: "Validar como archivo de cuaderno (notes.yml)"
+    cheat: "Validar como archivo de configuración de cheat (cheat.yml)"
+    layout: "Validar como plantilla HTML de diseño de menú (layouts/*.html)"
     locale: "Validar como tabla de cadenas de idioma (ej. locales/es_es.yml)"
     yaml: "Validar solo sintaxis YAML sin verificación de esquema (predeterminado)"
   bmpager:

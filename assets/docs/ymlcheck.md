@@ -1,0 +1,108 @@
+# ymlcheck
+
+<a id="index"></a>
+## Index
+
+- [Purpose](#purpose)
+- [Command-Line Options](#cli-options)
+- [Validation Modes](#modes)
+- [Exit Codes](#exit-codes)
+- [Examples](#examples)
+
+---
+
+<a id="purpose"></a>
+## Purpose
+
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and menu
+layout HTML templates from the command line.
+
+It exists to catch typos, missing keys, out-of-range settings and color
+values, unknown menu item types, invalid shortcut bindings, malformed
+notebooks, missing cheat directories, invalid layout templates, and missing
+translation keys before `bashmenu` or its companion tools load those files.
+You can run it manually after editing a file or automatically in scripts and
+continuous integration (CI) checks (for example, `install.sh --merge` runs
+`ymlcheck -m` to verify merged menus).
+
+---
+
+<a id="cli-options"></a>
+## Command-Line Options
+
+| Flag | Alias | Description |
+| :--- | :--- | :--- |
+| `<FILES...>` | — | One or more YAML or layout HTML files to validate. |
+| `-y`, `--yaml` | — | Check YAML syntax only (default). |
+| `-c`, `--config` | — | Validate as `bashmenu.yml`. |
+| `-m`, `--menu` | — | Validate as `bashmenu.mnu`. |
+| `-t`, `--themes` | `--theme` | Validate as `bashmenu.themes`. |
+| `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
+| `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
+| `-C`, `--cheat` | — | Validate as `cheat.yml`. |
+| `-H`, `--layout` | `--html` | Validate as a menu layout HTML template (`layouts/*.html`). |
+| `-l`, `--locale` | — | Validate as a locale YAML file. |
+| `-h`, `--help` | — | Print help information and exit. |
+| `-V`, `--version` | — | Print version information and exit. |
+
+The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-l`) are
+mutually exclusive.
+
+---
+
+<a id="modes"></a>
+## Validation Modes
+
+- **`-y` / `--yaml`:** Parses the file as YAML without applying BashMenu
+  schema rules.
+- **`-c` / `--config`:** Checks `bashmenu.yml` structure, non-empty `theme`,
+  and setting bounds (`tabstop`, `toast_timeout`, `help_gutter_delay`,
+  `transition`, `transition_speed`, `modal_animation`,
+  `modal_animation_speed`, `marquee_speed`, `framebuffer`, `nerd_font_width`,
+  `background` options, and `plugins` fields).
+- **`-m` / `--menu`:** Checks `bashmenu.mnu` hierarchy and verifies every
+  item `type` (including `theme_selector` and `layout_picker`),
+  `execution_mode`, `window_percent`, `tabstop`, `submenu` block, `radio`
+  `key` or `action`, and `inject_block` `template` and `target` fields.
+- **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
+  and `8` color tiers, valid base and activity-override token names, color
+  ranges, `window` border keys, and `toast.style`.
+- **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates key
+  specifications against reserved-key rules, checks for duplicate active key
+  bindings, and verifies `window_percent` bounds.
+- **`-n` / `--notebook`:** Checks `notes.yml` structure, verifies a non-empty
+  `notebook.title`, and checks that every note entry is well-formed with a
+  non-empty title.
+- **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
+  non-empty `dir` string key.
+- **`-H` / `--layout`:** Checks a menu layout HTML template
+  (`layouts/*.html`) for valid layout structure and sections.
+- **`-l` / `--locale`:** Checks a translation file (such as
+  `locales/es_es.yml`) for key parity and placeholder variable parity against
+  the default `en_US` catalog.
+
+---
+
+<a id="exit-codes"></a>
+## Exit Codes
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | All specified files passed validation. |
+| `1` | One or more files failed validation or could not be found. |
+
+---
+
+<a id="examples"></a>
+## Examples
+
+```bash
+ymlcheck -c defaults/bashmenu.yml
+ymlcheck -m defaults/bashmenu.mnu
+ymlcheck -t defaults/bashmenu.themes
+ymlcheck -s defaults/shortcuts.yml
+ymlcheck -n notes.yml
+ymlcheck -C cheat.yml
+ymlcheck -H layouts/default.html
+ymlcheck -l locales/es_es.yml
+```

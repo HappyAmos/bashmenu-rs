@@ -3,6 +3,7 @@
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -29,6 +30,34 @@ use crate::transition::{
 /// Capacity (64 KiB) for buffered stdout writes so full TrueColor frames flush
 /// inside DEC Mode 2026 synchronized output in minimal `write()` syscalls.
 const STDOUT_BUF_CAPACITY: usize = 64 * 1024;
+
+/// Enables modern terminal keyboard reporting (Kitty
+/// `DISAMBIGUATE_ESCAPE_CODES` plus xterm `modifyOtherKeys=1` on Unix) so
+/// modified chords like `Ctrl+Shift+S` and `Ctrl+Tab` are reported distinctly
+/// from their unmodified counterparts.
+///
+/// Returns `true` if `PushKeyboardEnhancementFlags` succeeded and should later
+/// be popped via [`disable_keyboard_enhancement`].
+pub(crate) fn enable_keyboard_enhancement<W: Write>(writer: &mut W) -> bool {
+    let kitty_pushed = execute!(
+        writer,
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+    .is_ok();
+    #[cfg(unix)]
+    let _ = writer.write_all(b"\x1b[>4;1m");
+    kitty_pushed
+}
+
+/// Disables modern terminal keyboard reporting previously enabled by
+/// [`enable_keyboard_enhancement`].
+pub(crate) fn disable_keyboard_enhancement<W: Write>(writer: &mut W, kitty_pushed: bool) {
+    if kitty_pushed {
+        let _ = execute!(writer, PopKeyboardEnhancementFlags);
+    }
+    #[cfg(unix)]
+    let _ = writer.write_all(b"\x1b[>4;0m");
+}
 
 /// Buffered terminal stdout wrapper that can suppress ANSI cell writes when
 /// direct Linux framebuffer (`/dev/fb0`) rendering is active.
@@ -77,6 +106,8 @@ pub struct TerminalGuard {
     default_bg: Color,
     /// When true, drop keeps alternate screen buffer (used for child TUIs)
     keep_alt_on_drop: bool,
+    /// Whether Kitty keyboard enhancement flags were pushed and must be popped
+    keyboard_enhanced: bool,
 }
 
 impl TerminalGuard {
@@ -115,6 +146,7 @@ impl TerminalGuard {
                 Hide
             )?;
         }
+        let keyboard_enhanced = enable_keyboard_enhancement(&mut stdout);
         let _ = stdout.flush();
         let suppress_stdout = Arc::new(AtomicBool::new(false));
         let backend = CrosstermBackend::new(TerminalOutput::new(stdout, suppress_stdout.clone()));
@@ -125,6 +157,7 @@ impl TerminalGuard {
             fb_device: None,
             default_bg: Color::Black,
             keep_alt_on_drop,
+            keyboard_enhanced,
         };
         if keep_alt_on_drop {
             guard.request_clear();
@@ -370,6 +403,8 @@ impl TerminalGuard {
         }
 
         disable_raw_mode()?;
+        disable_keyboard_enhancement(self.terminal.backend_mut(), self.keyboard_enhanced);
+        self.keyboard_enhanced = false;
         execute!(
             self.terminal.backend_mut(),
             DisableBracketedPaste,
@@ -397,6 +432,7 @@ impl TerminalGuard {
             EnableMouseCapture,
             Hide
         )?;
+        self.keyboard_enhanced = enable_keyboard_enhancement(self.terminal.backend_mut());
         if had_fb {
             let _ = self
                 .terminal
@@ -428,6 +464,8 @@ impl TerminalGuard {
 
         // 1. Leave alternate screen and restore normal terminal state
         disable_raw_mode()?;
+        disable_keyboard_enhancement(self.terminal.backend_mut(), self.keyboard_enhanced);
+        self.keyboard_enhanced = false;
         execute!(
             self.terminal.backend_mut(),
             LeaveAlternateScreen,
@@ -450,6 +488,7 @@ impl TerminalGuard {
             EnableMouseCapture,
             Hide
         )?;
+        self.keyboard_enhanced = enable_keyboard_enhancement(self.terminal.backend_mut());
         if had_fb {
             let _ = self
                 .terminal
@@ -922,6 +961,9 @@ impl Drop for TerminalGuard {
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?0c");
         }
 
+        disable_keyboard_enhancement(self.terminal.backend_mut(), self.keyboard_enhanced);
+        self.keyboard_enhanced = false;
+
         if self.keep_alt_on_drop {
             let _ = execute!(
                 self.terminal.backend_mut(),
@@ -985,7 +1027,7 @@ pub fn ensure_terminal_sane() {
             }
         }
     }
-    let _ = io::stdout().write_all(b"\x1b[?2004l");
+    let _ = io::stdout().write_all(b"\x1b[?2004l\x1b[<1u\x1b[>4;0m");
     let _ = io::stdout().flush();
 }
 
@@ -1010,6 +1052,39 @@ mod tests {
         assert_eq!(snapshot.area, Rect::new(0, 0, 20, 6));
         assert_eq!(snapshot[(2, 1)].symbol(), "X");
         assert_eq!(snapshot[(2, 1)].fg, Color::Rgb(120, 180, 240));
+    }
+
+    #[test]
+    fn test_keyboard_enhancement_push_and_pop_sequences() {
+        let mut buf: Vec<u8> = Vec::new();
+        let pushed = enable_keyboard_enhancement(&mut buf);
+        let enabled = String::from_utf8_lossy(&buf).into_owned();
+        if pushed {
+            assert!(
+                enabled.contains("\x1b[>1u"),
+                "expected Kitty DISAMBIGUATE_ESCAPE_CODES sequence, got {enabled:?}"
+            );
+        }
+        #[cfg(unix)]
+        assert!(
+            enabled.contains("\x1b[>4;1m"),
+            "expected xterm modifyOtherKeys=1 sequence, got {enabled:?}"
+        );
+
+        buf.clear();
+        disable_keyboard_enhancement(&mut buf, pushed);
+        let disabled = String::from_utf8_lossy(&buf).into_owned();
+        if pushed {
+            assert!(
+                disabled.contains("\x1b[<1u"),
+                "expected Kitty PopKeyboardEnhancementFlags sequence, got {disabled:?}"
+            );
+        }
+        #[cfg(unix)]
+        assert!(
+            disabled.contains("\x1b[>4;0m"),
+            "expected xterm modifyOtherKeys=0 reset sequence, got {disabled:?}"
+        );
     }
 
     #[test]

@@ -39,6 +39,8 @@ pub enum MenuAction {
     Help,
     /// Open theme selector modal (F2)
     ThemeSelector,
+    /// Open HTML layout picker modal (`{layout_picker}`)
+    LayoutPicker,
     /// Launch text editor (F3)
     LaunchEditor,
     /// Launch menu editor (F4)
@@ -932,6 +934,7 @@ impl MenuView {
         match macro_str.trim().to_ascii_lowercase().as_str() {
             "{help}" => Some(MenuAction::Help),
             "{theme_picker}" => Some(MenuAction::ThemeSelector),
+            "{layout_picker}" => Some(MenuAction::LayoutPicker),
             "{text_editor}" => Some(MenuAction::LaunchEditor),
             "{menu_editor}" => Some(MenuAction::EditMenu),
             "{refresh}" => Some(MenuAction::Reload),
@@ -1131,8 +1134,14 @@ impl MenuView {
                     && row < win.y + win.height.saturating_sub(1)
                 {
                     let w = win.width as usize;
-                    let top_status_mode =
-                        self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+                    let has_help = self.layout.has_help_gutter();
+                    let has_status = self.layout.has_status_gutter();
+                    let status_on_top = has_status
+                        && self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+                    let has_bottom_status = has_status && !status_on_top;
+                    let has_bottom_gutter = has_help || has_bottom_status;
+                    let split_bottom = has_help && has_bottom_status;
+                    let has_plugins = self.layout.has_plugins_section();
                     let status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
                         Vec::new()
                     } else {
@@ -1142,43 +1151,66 @@ impl MenuView {
                             .filter(|s| !s.is_empty())
                             .collect()
                     };
-                    let (left_gutter_w, right_gutter_w, sep_x) = if top_status_mode {
+                    let (left_gutter_w, right_gutter_w, sep_x) = if split_bottom {
+                        calculate_gutter_dimensions(w, &status_tokens)
+                    } else {
                         let full_w = w.saturating_sub(6);
                         (full_w, full_w, w.saturating_sub(1))
-                    } else {
-                        calculate_gutter_dimensions(w, &status_tokens)
                     };
 
                     let help_tokens = self.get_help_tokens();
                     let help_token_refs: Vec<&str> =
                         help_tokens.iter().map(|s| s.as_str()).collect();
-                    let normal_help = wrap_spread_help_gutter_layout(
-                        &help_token_refs,
-                        left_gutter_w,
-                        max_gutter_rows,
-                    );
-
-                    let status_lines =
-                        wrap_gutter_tokens(&status_tokens, right_gutter_w, max_gutter_rows);
-                    let normal_rows = if top_status_mode {
-                        normal_help.len().clamp(1, max_gutter_rows)
+                    let normal_help = if has_help {
+                        wrap_spread_help_gutter_layout(
+                            &help_token_refs,
+                            left_gutter_w,
+                            max_gutter_rows,
+                        )
                     } else {
-                        (normal_help.len().max(status_lines.len())).clamp(1, max_gutter_rows)
+                        Vec::new()
                     };
 
-                    let (help_rows, help_layouts) = self.calculate_help_layout(
-                        win,
-                        left_gutter_w,
-                        normal_rows,
-                        &help_token_refs,
-                    );
+                    let status_lines = if has_bottom_status {
+                        wrap_gutter_tokens(&status_tokens, right_gutter_w, max_gutter_rows)
+                    } else {
+                        Vec::new()
+                    };
+                    let normal_rows = if !has_bottom_gutter {
+                        0
+                    } else if split_bottom {
+                        (normal_help.len().max(status_lines.len())).clamp(1, max_gutter_rows)
+                    } else if has_help {
+                        normal_help.len().clamp(1, max_gutter_rows)
+                    } else {
+                        status_lines.len().clamp(1, max_gutter_rows)
+                    };
+
+                    let (help_rows, help_layouts) = if has_help {
+                        self.calculate_help_layout(
+                            win,
+                            left_gutter_w,
+                            normal_rows,
+                            &help_token_refs,
+                        )
+                    } else {
+                        (0, Vec::new())
+                    };
                     let bot_y = win.y + win.height.saturating_sub(1);
-                    let help_border_y = bot_y.saturating_sub(help_rows as u16 + 1);
-                    let normal_gutter_border_y =
-                        win.y + win.height.saturating_sub(2 + normal_rows as u16);
+                    let help_border_y = if has_help {
+                        bot_y.saturating_sub(help_rows as u16 + 1)
+                    } else {
+                        bot_y
+                    };
+                    let normal_gutter_border_y = if has_bottom_gutter {
+                        win.y + win.height.saturating_sub(2 + normal_rows as u16)
+                    } else {
+                        bot_y
+                    };
 
                     // 1. Check if click is on help gutter rows
-                    if row > help_border_y
+                    if has_help
+                        && row > help_border_y
                         && row < bot_y
                         && col >= win.x + 3
                         && col < win.x + sep_x as u16
@@ -1200,13 +1232,13 @@ impl MenuView {
                     }
 
                     // 2. Check if click is on status gutter rows
-                    if top_status_mode && row <= win.y + 2 {
+                    if status_on_top && row <= win.y + 2 {
                         return MenuAction::None;
                     }
-                    if !top_status_mode
+                    if has_bottom_status
                         && row > normal_gutter_border_y
                         && row < bot_y
-                        && col >= win.x + sep_x as u16
+                        && (!split_bottom || col >= win.x + sep_x as u16)
                     {
                         return MenuAction::None;
                     }
@@ -1222,7 +1254,7 @@ impl MenuView {
                     }
 
                     // 4. Fallback geometry calculation when handle_mouse is invoked prior to render()
-                    let top_header_rows = if top_status_mode { 3 } else { 1 };
+                    let top_header_rows = if status_on_top { 3 } else { 1 };
                     let item_start_y = win.y + top_header_rows + self.layout.body.padding.top;
                     let content_avail_h =
                         normal_gutter_border_y.saturating_sub(item_start_y) as usize;
@@ -1234,11 +1266,12 @@ impl MenuView {
                         .saturating_sub(offset)
                         .min(content_avail_h);
                     let remaining_h = content_avail_h.saturating_sub(menu_needed_h);
-                    let active_plugin_rows = if remaining_h > 0 && !self.plugin_rows.is_empty() {
-                        remaining_h.min(self.plugin_rows.len())
-                    } else {
-                        0
-                    };
+                    let active_plugin_rows =
+                        if has_plugins && remaining_h > 0 && !self.plugin_rows.is_empty() {
+                            remaining_h.min(self.plugin_rows.len())
+                        } else {
+                            0
+                        };
                     let menu_display_h = content_avail_h.saturating_sub(active_plugin_rows);
                     let menu_bottom_y = item_start_y + menu_display_h as u16;
 
@@ -1417,7 +1450,20 @@ impl MenuView {
         let pad_right = self.layout.body.padding.right;
 
         let w = win.width as usize;
-        let top_status_mode = self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+        let has_help = self.layout.has_help_gutter();
+        let has_status = self.layout.has_status_gutter();
+        let status_on_top =
+            has_status && self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+        let has_bottom_status = has_status && !status_on_top;
+        let has_bottom_gutter = has_help || has_bottom_status;
+        let split_bottom = has_help && has_bottom_status;
+        let has_plugins = self.layout.has_plugins_section();
+        let show_indicator = self.layout.has_menu_slot("indicator");
+        let show_icon = self.layout.has_menu_slot("icon");
+        let show_shortcut_slot = self.layout.has_menu_slot("shortcut");
+        let show_label = self.layout.has_menu_slot("label");
+        let show_tag = self.layout.has_menu_slot("tag");
+
         let b = self.effective_borders();
         let border_style = ratatui::style::Style::default().fg(self.styles.border);
 
@@ -1431,39 +1477,62 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
-        let (left_gutter_w, right_gutter_w, sep_x) = if top_status_mode {
+        let (left_gutter_w, right_gutter_w, sep_x) = if split_bottom {
+            calculate_gutter_dimensions(w, &status_tokens)
+        } else {
             let full_w = w.saturating_sub(6);
             (full_w, full_w, w.saturating_sub(1))
-        } else {
-            calculate_gutter_dimensions(w, &status_tokens)
         };
         let left_seg_len = sep_x.saturating_sub(1);
         let right_seg_len = w.saturating_sub(2 + sep_x);
 
         let help_tokens = self.get_help_tokens();
         let help_token_refs: Vec<&str> = help_tokens.iter().map(|s| s.as_str()).collect();
-        let normal_lines =
-            wrap_spread_help_gutter(&help_token_refs, left_gutter_w, max_gutter_rows);
+        let normal_lines = if has_help {
+            wrap_spread_help_gutter(&help_token_refs, left_gutter_w, max_gutter_rows)
+        } else {
+            Vec::new()
+        };
 
-        let status_lines = wrap_gutter_tokens(&status_tokens, right_gutter_w, max_gutter_rows);
+        let status_lines = if has_bottom_status {
+            wrap_gutter_tokens(&status_tokens, right_gutter_w, max_gutter_rows)
+        } else {
+            Vec::new()
+        };
 
-        let normal_rows = if top_status_mode {
+        let normal_rows = if !has_bottom_gutter {
+            0
+        } else if split_bottom {
+            (normal_lines.len().max(status_lines.len())).clamp(1, max_gutter_rows)
+        } else if has_help {
             normal_lines.len().clamp(1, max_gutter_rows)
         } else {
-            (normal_lines.len().max(status_lines.len())).clamp(1, max_gutter_rows)
+            status_lines.len().clamp(1, max_gutter_rows)
         };
-        let normal_gutter_border_y = win.y + win.height.saturating_sub(2 + normal_rows as u16);
-        let (help_rows, help_layouts) =
-            self.calculate_help_layout(win, left_gutter_w, normal_rows, &help_token_refs);
-        let help_lines: Vec<String> = help_layouts.into_iter().map(|(s, _)| s).collect();
         let bot_y = win.y + win.height.saturating_sub(1);
-        let help_border_y = bot_y.saturating_sub(help_rows as u16 + 1);
+        let normal_gutter_border_y = if has_bottom_gutter {
+            win.y + win.height.saturating_sub(2 + normal_rows as u16)
+        } else {
+            bot_y
+        };
+        let (help_rows, help_layouts) = if has_help {
+            self.calculate_help_layout(win, left_gutter_w, normal_rows, &help_token_refs)
+        } else {
+            (0, Vec::new())
+        };
+        let help_lines: Vec<String> = help_layouts.into_iter().map(|(s, _)| s).collect();
+        let help_border_y = if has_help {
+            bot_y.saturating_sub(help_rows as u16 + 1)
+        } else {
+            bot_y
+        };
         let gutter_border_y = normal_gutter_border_y;
 
         // 2. Render Header (Top Border) at win.y
         let cfg = self.config.clone();
-        let mut macro_ctx =
-            MacroContext::new(&cfg).with_allow_command_macros(self.allow_command_macros);
+        let mut macro_ctx = MacroContext::new(&cfg)
+            .with_allow_command_macros(self.allow_command_macros)
+            .with_layout(self.layout.name.clone());
         macro_ctx.window_width = w;
         macro_ctx.screen_width = area.width as usize;
         macro_ctx.window_height = win.height as usize;
@@ -1522,7 +1591,7 @@ impl MenuView {
 
         // 3. Optional Full-Width Top Status Gutter + Top Padding rows
         let mut content_origin_y = win.y + 1;
-        if top_status_mode && win.y + 2 < gutter_border_y {
+        if status_on_top && win.y + 2 < gutter_border_y {
             let status_y = win.y + 1;
             let status_div_y = win.y + 2;
             buf.set_string(win.x, status_y, &b.border_vertical_left, border_style);
@@ -1607,7 +1676,7 @@ impl MenuView {
             .saturating_sub(offset)
             .min(content_avail_h);
         let remaining_h = content_avail_h.saturating_sub(menu_needed_h);
-        let active_plugin_rows = if remaining_h > 0 && !self.plugin_rows.is_empty() {
+        let active_plugin_rows = if has_plugins && remaining_h > 0 && !self.plugin_rows.is_empty() {
             remaining_h.min(self.plugin_rows.len())
         } else {
             0
@@ -1657,34 +1726,60 @@ impl MenuView {
             selectable_num += 1;
             let is_active = idx == level.selected_idx;
 
-            let indicator = if is_active {
-                &self.styles.indicator_symbol
-            } else {
-                "  "
-            };
-
-            let raw_icon = item
-                .icon
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(self.styles.default_icon.as_str());
-            let resolved_icon = Some(interpolate_placeholders(raw_icon, &macro_ctx));
-            let icon_slot = format_icon_slot(resolved_icon.as_deref(), self.use_nerd_fonts);
-
-            let shortcut = if self.show_shortcuts {
-                if selectable_num <= 9 {
-                    format!("{}. ", selectable_num)
-                } else if selectable_num <= 35 {
-                    let ch = (b'a' + (selectable_num - 10) as u8) as char;
-                    format!("{}. ", ch)
-                } else if selectable_num <= 61 {
-                    let ch = (b'A' + (selectable_num - 36) as u8) as char;
-                    format!("{}. ", ch)
+            let indicator_owned = if !show_indicator {
+                String::new()
+            } else if is_active {
+                if dir == TextDir::Rtl {
+                    let sym = &self.styles.indicator_symbol;
+                    let trimmed = sym.trim_end();
+                    let pad = sym.len().saturating_sub(trimmed.len());
+                    format!("{}{}", " ".repeat(pad), trimmed)
                 } else {
-                    String::new()
+                    self.styles.indicator_symbol.clone()
                 }
             } else {
+                "  ".to_string()
+            };
+            let indicator = indicator_owned.as_str();
+
+            let icon_slot = if !show_icon {
                 String::new()
+            } else {
+                let raw_icon = item
+                    .icon
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(self.styles.default_icon.as_str());
+                let resolved_icon = Some(interpolate_placeholders(raw_icon, &macro_ctx));
+                let ltr_icon_slot = format_icon_slot(resolved_icon.as_deref(), self.use_nerd_fonts);
+                if dir == TextDir::Rtl {
+                    let trimmed = ltr_icon_slot.trim_end();
+                    let pad = ltr_icon_slot.len().saturating_sub(trimmed.len());
+                    format!("{}{}", " ".repeat(pad), trimmed)
+                } else {
+                    ltr_icon_slot
+                }
+            };
+
+            let shortcut_key = if self.show_shortcuts && show_shortcut_slot {
+                if selectable_num <= 9 {
+                    Some(selectable_num.to_string())
+                } else if selectable_num <= 35 {
+                    let ch = (b'a' + (selectable_num - 10) as u8) as char;
+                    Some(ch.to_string())
+                } else if selectable_num <= 61 {
+                    let ch = (b'A' + (selectable_num - 36) as u8) as char;
+                    Some(ch.to_string())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let shortcut = match shortcut_key {
+                Some(key) if dir == TextDir::Rtl => format!(" {}.", key),
+                Some(key) => format!("{}. ", key),
+                None => String::new(),
             };
 
             let item_style = if is_active {
@@ -1693,29 +1788,39 @@ impl MenuView {
                 self.styles.text
             };
 
-            let mut spans = vec![
-                Span::styled(
-                    indicator,
+            let indicator_span = if show_indicator {
+                Some(Span::styled(
+                    indicator_owned.clone(),
                     if is_active {
                         self.styles.highlight
                     } else {
                         self.styles.text
                     },
-                ),
-                Span::styled(icon_slot.clone(), item_style),
-            ];
-            if !shortcut.is_empty() {
+                ))
+            } else {
+                None
+            };
+            let icon_span = if show_icon {
+                Some(Span::styled(icon_slot.clone(), item_style))
+            } else {
+                None
+            };
+            let shortcut_span = if !shortcut.is_empty() {
                 let sc_style = if is_active {
                     self.styles.highlight.add_modifier(Modifier::BOLD)
                 } else {
                     self.styles.shortcut_key
                 };
-                spans.push(Span::styled(shortcut.clone(), sc_style));
-            }
+                Some(Span::styled(shortcut.clone(), sc_style))
+            } else {
+                None
+            };
 
             // Expand placeholders in item label
             let raw_label = interpolate_placeholders(&item.label, &macro_ctx);
-            let (left_label, right_bracket) = split_label_brackets(&raw_label);
+            let (raw_left_label, raw_right_bracket) = split_label_brackets(&raw_label);
+            let left_label = if show_label { raw_left_label } else { "" };
+            let right_bracket = if show_tag { raw_right_bracket } else { "" };
             let prefix_w = visible_text_len(indicator)
                 + visible_text_len(&icon_slot)
                 + visible_text_len(&shortcut);
@@ -1726,6 +1831,7 @@ impl MenuView {
             let mq_char = &self.styles.marquee_char;
             let mq_gap = self.styles.marquee_gap;
 
+            let mut content_spans: Vec<Span<'static>> = Vec::new();
             if right_bracket.is_empty() {
                 let left_vis = visible_text_len(left_label);
                 let text_to_parse = if is_active {
@@ -1747,7 +1853,7 @@ impl MenuView {
                     left_label.to_string()
                 };
                 let mut parsed_spans = parse_bbcode_spans(&text_to_parse, item_style);
-                spans.append(&mut parsed_spans);
+                content_spans.append(&mut parsed_spans);
             } else {
                 let left_vis = visible_text_len(left_label);
                 let right_vis = visible_text_len(right_bracket);
@@ -1755,10 +1861,16 @@ impl MenuView {
                 if left_vis + right_vis < avail_for_content {
                     let spacer_len = avail_for_content.saturating_sub(left_vis + right_vis);
                     let mut parsed_left = parse_bbcode_spans(left_label, item_style);
-                    spans.append(&mut parsed_left);
-                    spans.push(Span::styled(" ".repeat(spacer_len), item_style));
                     let mut parsed_right = parse_bbcode_spans(right_bracket, item_style);
-                    spans.append(&mut parsed_right);
+                    if dir == TextDir::Rtl {
+                        content_spans.append(&mut parsed_right);
+                        content_spans.push(Span::styled(" ".repeat(spacer_len), item_style));
+                        content_spans.append(&mut parsed_left);
+                    } else {
+                        content_spans.append(&mut parsed_left);
+                        content_spans.push(Span::styled(" ".repeat(spacer_len), item_style));
+                        content_spans.append(&mut parsed_right);
+                    }
                 } else {
                     let half = avail_for_content / 2;
                     let max_left = left_vis.min(half).max(1);
@@ -1804,32 +1916,67 @@ impl MenuView {
                         .max(1);
 
                     let mut parsed_left = parse_bbcode_spans(&left_str, item_style);
-                    spans.append(&mut parsed_left);
-                    spans.push(Span::styled(" ".repeat(spacer_len), item_style));
                     let mut parsed_right = parse_bbcode_spans(&right_str, item_style);
-                    spans.append(&mut parsed_right);
+                    if dir == TextDir::Rtl {
+                        content_spans.append(&mut parsed_right);
+                        content_spans.push(Span::styled(" ".repeat(spacer_len), item_style));
+                        content_spans.append(&mut parsed_left);
+                    } else {
+                        content_spans.append(&mut parsed_left);
+                        content_spans.push(Span::styled(" ".repeat(spacer_len), item_style));
+                        content_spans.append(&mut parsed_right);
+                    }
                 }
             }
 
-            if is_submenu {
+            let submenu_span = if is_submenu {
                 let submenu_style = if is_active {
                     item_style
                 } else {
                     self.styles.accent
                 };
                 let arrow = if dir == TextDir::Rtl { "«  " } else { "  »" };
-                spans.push(Span::styled(arrow, submenu_style));
-            }
+                Some(Span::styled(arrow, submenu_style))
+            } else {
+                None
+            };
 
-            // Mirror span order and align flush-right when layout specifies dir="rtl"
+            let mut spans: Vec<Span<'static>> = Vec::new();
             if dir == TextDir::Rtl {
-                spans.reverse();
+                // Mirror slot order (submenu -> content -> shortcut -> icon -> indicator)
+                // while keeping internal BBCode spans in reading order and aligned flush-right
+                if let Some(sub) = submenu_span {
+                    spans.push(sub);
+                }
+                spans.append(&mut content_spans);
+                if let Some(sc) = shortcut_span {
+                    spans.push(sc);
+                }
+                if let Some(ic) = icon_span {
+                    spans.push(ic);
+                }
+                if let Some(ind) = indicator_span {
+                    spans.push(ind);
+                }
                 let used_w: usize = spans.iter().map(|s| visible_text_len(&s.content)).sum();
                 let pad_start = avail_w.saturating_sub(used_w);
                 if pad_start > 0 {
                     spans.insert(0, Span::styled(" ".repeat(pad_start), item_style));
                 }
             } else {
+                if let Some(ind) = indicator_span {
+                    spans.push(ind);
+                }
+                if let Some(ic) = icon_span {
+                    spans.push(ic);
+                }
+                if let Some(sc) = shortcut_span {
+                    spans.push(sc);
+                }
+                spans.append(&mut content_spans);
+                if let Some(sub) = submenu_span {
+                    spans.push(sub);
+                }
                 // Pad remaining row width with item_style spaces so highlight extends entirely across avail_w
                 let used_w: usize = spans.iter().map(|s| visible_text_len(&s.content)).sum();
                 let pad_end = avail_w.saturating_sub(used_w);
@@ -1909,7 +2056,16 @@ impl MenuView {
                     } else {
                         prow.text.clone()
                     };
-                    let spans = parse_bbcode_spans(&text_to_render, self.styles.plugin);
+                    let mut spans = parse_bbcode_spans(&text_to_render, self.styles.plugin);
+                    if dir == TextDir::Rtl {
+                        let used_w: usize =
+                            spans.iter().map(|s| visible_text_len(&s.content)).sum();
+                        let pad_start = avail_w.saturating_sub(used_w);
+                        if pad_start > 0 {
+                            spans
+                                .insert(0, Span::styled(" ".repeat(pad_start), self.styles.plugin));
+                        }
+                    }
                     buf.set_line(inner_x, py, &Line::from(spans), avail_w as u16);
                 }
             }
@@ -1918,21 +2074,13 @@ impl MenuView {
         self.has_marquee_overflow = marquee_overflow;
 
         // Record gutter hit regions
-        if top_status_mode {
+        if status_on_top {
             self.hit_map.push(
                 Rect::new(win.x + 1, win.y + 1, win.width.saturating_sub(2), 1),
                 HitTarget::StatusGutter,
             );
-            self.hit_map.push(
-                Rect::new(
-                    win.x + 1,
-                    help_border_y + 1,
-                    win.width.saturating_sub(2),
-                    help_rows as u16,
-                ),
-                HitTarget::HelpGutter,
-            );
-        } else {
+        }
+        if split_bottom {
             self.hit_map.push(
                 Rect::new(
                     win.x + 1,
@@ -1951,10 +2099,32 @@ impl MenuView {
                 ),
                 HitTarget::StatusGutter,
             );
+        } else if has_help {
+            self.hit_map.push(
+                Rect::new(
+                    win.x + 1,
+                    help_border_y + 1,
+                    win.width.saturating_sub(2),
+                    help_rows as u16,
+                ),
+                HitTarget::HelpGutter,
+            );
+        } else if has_bottom_status {
+            self.hit_map.push(
+                Rect::new(
+                    win.x + 1,
+                    normal_gutter_border_y + 1,
+                    win.width.saturating_sub(2),
+                    normal_rows as u16,
+                ),
+                HitTarget::StatusGutter,
+            );
         }
 
         // 5. Render Gutter Borders and Content
-        if top_status_mode {
+        if !has_bottom_gutter {
+            // Template omits both bottom gutters; menu content extends down to bot_y
+        } else if !split_bottom && has_help {
             // Full-width bottom help gutter (supports vertical expansion cleanly)
             let full_bar = format!(
                 "{}{}{}",
@@ -1977,6 +2147,44 @@ impl MenuView {
                 let h_text = help_lines.get(r).map(|s| s.as_str()).unwrap_or("");
                 let h_spans = parse_bbcode_spans(h_text, self.styles.help_text);
                 buf.set_line(win.x + 3, gy, &Line::from(h_spans), left_gutter_w as u16);
+                buf.set_string(
+                    win.x + win.width - 1,
+                    gy,
+                    &b.border_vertical_right,
+                    border_style,
+                );
+            }
+        } else if !split_bottom && has_bottom_status {
+            // Full-width bottom status gutter (no help gutter in template)
+            let full_bar = format!(
+                "{}{}{}",
+                b.gutter_left_tee,
+                b.gutter_border.repeat(w.saturating_sub(2)),
+                b.gutter_right_tee
+            );
+            buf.set_string(win.x, normal_gutter_border_y, &full_bar, border_style);
+
+            let status_offset = normal_rows.saturating_sub(status_lines.len());
+            for r in 0..normal_rows {
+                let gy = normal_gutter_border_y + 1 + r as u16;
+                if gy >= bot_y {
+                    break;
+                }
+                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
+                let s_idx = r as isize - status_offset as isize;
+                let s_text = if s_idx >= 0 {
+                    status_lines
+                        .get(s_idx as usize)
+                        .map(|s| s.as_str())
+                        .unwrap_or("")
+                } else {
+                    ""
+                };
+                let s_vis = visible_text_len(s_text);
+                let s_pad = right_gutter_w.saturating_sub(s_vis);
+                let mut s_spans = vec![Span::styled(" ".repeat(s_pad), self.styles.gutter)];
+                s_spans.append(&mut parse_bbcode_spans(s_text, self.styles.gutter));
+                buf.set_line(win.x + 3, gy, &Line::from(s_spans), right_gutter_w as u16);
                 buf.set_string(
                     win.x + win.width - 1,
                     gy,
@@ -2153,20 +2361,20 @@ impl MenuView {
 
         // 7. Render Window Bottom Border at win.y + win.height - 1
         let bot_y = win.y + win.height - 1;
-        let bot_line = if top_status_mode {
-            format!(
-                "{}{}{}",
-                b.border_bottom_left,
-                b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
-                b.border_bottom_right
-            )
-        } else {
+        let bot_line = if split_bottom {
             format!(
                 "{}{}{}{}{}",
                 b.border_bottom_left,
                 b.border_horizontal_bottom.repeat(left_seg_len),
                 b.gutter_bottom_tee,
                 b.border_horizontal_bottom.repeat(right_seg_len),
+                b.border_bottom_right
+            )
+        } else {
+            format!(
+                "{}{}{}",
+                b.border_bottom_left,
+                b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
                 b.border_bottom_right
             )
         };
@@ -2208,6 +2416,9 @@ impl MenuView {
 
     /// Returns whether the help gutter has hidden items due to width/height constraints.
     pub fn has_hidden_help_text(&self, area: Rect) -> bool {
+        if !self.layout.has_help_gutter() {
+            return false;
+        }
         let win = self.solved_window_rect(area);
         let w = win.width as usize;
         let max_gutter_rows = self.gutter_max_rows();
@@ -2220,13 +2431,14 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
-        let (left_gutter_w, _, _) =
-            if self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp {
-                let full_w = w.saturating_sub(6);
-                (full_w, full_w, w.saturating_sub(1))
-            } else {
-                calculate_gutter_dimensions(w, &status_tokens)
-            };
+        let split_bottom = self.layout.has_status_gutter()
+            && self.layout.gutter_mode() != GutterLayoutMode::TopStatusBottomHelp;
+        let (left_gutter_w, _, _) = if split_bottom {
+            calculate_gutter_dimensions(w, &status_tokens)
+        } else {
+            let full_w = w.saturating_sub(6);
+            (full_w, full_w, w.saturating_sub(1))
+        };
         let help_tokens = self.get_help_tokens();
         let help_token_refs: Vec<&str> = help_tokens.iter().map(|s| s.as_str()).collect();
         has_hidden_gutter_text(&help_token_refs, left_gutter_w, max_gutter_rows)
@@ -2234,6 +2446,9 @@ impl MenuView {
 
     /// Checks if screen coordinates (col, row) fall inside the help gutter.
     pub fn is_over_help_gutter(&self, col: u16, row: u16, area: Rect) -> bool {
+        if !self.layout.has_help_gutter() {
+            return false;
+        }
         if let Some(rect) = self.hit_map.help_gutter_rect() {
             return col >= rect.x
                 && col < rect.x.saturating_add(rect.width)
@@ -2662,5 +2877,62 @@ mod tests {
             view.handle_key_with_modifiers(KeyCode::Char('n'), KeyModifiers::NONE),
             MenuAction::ViewNote { note_title, .. } if note_title == "Note 23"
         ));
+    }
+
+    #[test]
+    fn test_rtl_plugin_rows_and_shortcut_spacing() {
+        let schema = MenuSchema {
+            title: "Main".to_string(),
+            items: vec![MenuItem {
+                label: "Applications".to_string(),
+                r#type: MenuItemType::Command,
+                action: Some("echo hi".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let rtl_html = include_str!("../../../defaults/layouts/menu-rtl.html");
+        let rtl_layout =
+            crate::layout::parse_layout_template("menu-rtl", rtl_html).expect("valid menu-rtl");
+
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), true, String::new());
+        view.set_layout(rtl_layout);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "OTD: 1969".to_string(),
+            is_divider: false,
+        }]);
+
+        let area = Rect::new(0, 0, 60, 14);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let mut item_line = None;
+        let mut plugin_line = None;
+        for y in 0..area.height {
+            let row: String = (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect();
+            if row.contains("Applications") {
+                item_line = Some(row.clone());
+            }
+            if row.contains("OTD: 1969") {
+                plugin_line = Some(row);
+            }
+        }
+        let item_row = item_line.expect("menu item row must be rendered");
+        assert!(
+            item_row.contains("Applications 1."),
+            "Expected at least a single space margin between menu text and shortcut in RTL, got: {:?}",
+            item_row
+        );
+
+        let line = plugin_line.expect("plugin row must be rendered");
+        let otd_pos = line.find("OTD: 1969").unwrap();
+        assert!(
+            otd_pos > (area.width as usize) / 2,
+            "Expected RTL plugin row to be right-aligned, got: {:?}",
+            line
+        );
     }
 }

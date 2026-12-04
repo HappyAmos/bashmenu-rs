@@ -4,12 +4,14 @@ use crate::ansi::clip_ansi_line;
 use crate::args::PagerArgs;
 use crate::editor::open_editor;
 use crate::help::show_help_modal;
-use crate::links::{extract_links, open_external_url, resolve_anchor_with_map};
+use crate::links::{
+    extract_links, find_link_at_column, open_external_url, resolve_anchor_with_map, DocumentLink,
+};
 use bashmenu_core::t;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers, MouseEvent,
-    MouseEventKind,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers, MouseButton,
+    MouseEvent, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -617,21 +619,44 @@ impl Pager {
         }
     }
 
-    /// Handles mouse wheel scrolling. Returns `true` if the viewport moved.
+    /// Handles mouse wheel scrolling and left-clicking hyperlinks.
+    /// Returns `true` if the viewport or status message changed.
     pub fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
         const WHEEL_STEP: usize = 3;
-        let before = self.top_line;
         match mouse.kind {
             MouseEventKind::ScrollUp => {
+                let before = self.top_line;
                 self.top_line = self.top_line.saturating_sub(WHEEL_STEP);
+                self.clamp_top();
+                self.top_line != before
             }
             MouseEventKind::ScrollDown => {
+                let before = self.top_line;
                 self.top_line = self.top_line.saturating_add(WHEEL_STEP);
+                self.clamp_top();
+                self.top_line != before
             }
-            _ => return false,
+            MouseEventKind::Down(MouseButton::Left) => {
+                let row = mouse.row as usize;
+                if row >= self.page_rows {
+                    return false;
+                }
+                let line_no = self.top_line.saturating_add(row);
+                if line_no == 0 || line_no > self.total {
+                    return false;
+                }
+                let clicked_link = self
+                    .lines
+                    .get(line_no - 1)
+                    .and_then(|line| find_link_at_column(line, line_no, mouse.column as usize));
+                if let Some(link) = clicked_link {
+                    self.follow_link(&link);
+                    return true;
+                }
+                false
+            }
+            _ => false,
         }
-        self.clamp_top();
-        self.top_line != before
     }
 
     /// Handles a terminal resize, skipping expensive Markdown/wrap reflows when
@@ -1317,6 +1342,14 @@ impl Pager {
         out.flush()?;
 
         let chosen = &links[sel];
+        self.follow_link(chosen);
+
+        Ok(())
+    }
+
+    /// Follows a resolved hyperlink (internal `#anchor`, external `http(s)://`
+    /// URL, or local file path with optional `#fragment`).
+    pub fn follow_link(&mut self, chosen: &DocumentLink) {
         if chosen.url.starts_with('#') {
             self.follow_anchor(&chosen.url, &chosen.text, chosen.line_no);
         } else if chosen.url.starts_with("http://") || chosen.url.starts_with("https://") {
@@ -1332,8 +1365,6 @@ impl Pager {
                 self.message = t!("bmpager.file_not_found", target => &chosen.url);
             }
         }
-
-        Ok(())
     }
 
     /// Returns `true` if `path` has a Markdown file extension (`.md` or
@@ -2251,6 +2282,94 @@ mod tests {
             .get("custom-target")
             .expect("custom-target anchor");
         assert_eq!(pager.top_line, expected_custom);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_left_click_follows_anchor_and_local_file_links() {
+        let dir = std::env::temp_dir().join(format!("bmpager_click_link_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let other_md = dir.join("other.md");
+        let mut other_content = String::from("# Other\n\n");
+        for i in 1..=20 {
+            other_content.push_str(&format!("Other filler {i}.\n\n"));
+        }
+        other_content.push_str("<a id=\"target\"></a>\n## Target Section\n\nArrived!\n");
+        std::fs::write(&other_md, &other_content).unwrap();
+
+        let index_md = dir.join("index.md");
+        let mut index_content =
+            String::from("# Index\n\n- [Jump Down](#bottom)\n- [Open Other](other.md#target)\n\n");
+        for i in 1..=25 {
+            index_content.push_str(&format!("Padding line {i}.\n\n"));
+        }
+        index_content.push_str("<a id=\"bottom\"></a>\n## Bottom\n\nEnd of file.\n");
+        std::fs::write(&index_md, &index_content).unwrap();
+
+        let args = PagerArgs {
+            files: vec![index_md.clone()],
+            markdown: true,
+            ..PagerArgs::default()
+        };
+        let mut pager = Pager::new_with_raw(Vec::new(), index_content, args);
+        pager.cols = 80;
+        pager.rows = 15;
+        pager.page_rows = 14;
+        pager.rebuild_lines();
+
+        // Find the rendered row containing the #bottom OSC 8 link
+        let jump_row = pager
+            .lines
+            .iter()
+            .position(|l| l.contains("#bottom"))
+            .expect("rendered #bottom link");
+        let jump_col = crate::ansi::strip_ansi(&pager.lines[jump_row])
+            .find("Jump Down")
+            .expect("Jump Down text");
+
+        // Clicking empty space on status bar does nothing
+        assert!(!pager.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 14,
+            modifiers: KeyModifiers::NONE,
+        }));
+
+        // Left-clicking "Jump Down" jumps to #bottom anchor
+        assert!(pager.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: jump_col as u16 + 1,
+            row: jump_row as u16,
+            modifiers: KeyModifiers::NONE,
+        }));
+        let expected_bottom = *pager.anchors.get("bottom").expect("bottom anchor");
+        assert_eq!(pager.top_line, expected_bottom);
+
+        // Backspace returns to top_line = 1
+        pager.go_back();
+        assert_eq!(pager.top_line, 1);
+
+        // Left-clicking "Open Other" opens other.md and jumps to #target
+        let other_row = pager
+            .lines
+            .iter()
+            .position(|l| l.contains("other.md#target"))
+            .expect("rendered other.md#target link");
+        let other_col = crate::ansi::strip_ansi(&pager.lines[other_row])
+            .find("Open Other")
+            .expect("Open Other text");
+        assert!(pager.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: other_col as u16 + 1,
+            row: other_row as u16,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(pager.target_file.as_deref(), Some(other_md.as_path()));
+        let expected_target = *pager.anchors.get("target").expect("target anchor");
+        assert_eq!(pager.top_line, expected_target);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

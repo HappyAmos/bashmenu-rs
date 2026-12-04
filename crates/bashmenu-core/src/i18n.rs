@@ -654,22 +654,47 @@ bashedit:
     }
 
     #[test]
-    fn test_es_es_locale_completeness() {
+    fn test_all_locales_completeness() {
         let en_map = parse_and_flatten_yaml(DEFAULT_EN_US_YAML).unwrap();
-        let es_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../locales/es_es.yml");
-        assert!(es_path.is_file(), "locales/es_es.yml must exist");
-        let es_content = std::fs::read_to_string(&es_path).unwrap();
-        let es_map = parse_and_flatten_yaml(&es_content).unwrap();
+        let locales_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+        let mut locale_files: Vec<PathBuf> = std::fs::read_dir(&locales_dir)
+            .expect("locales/ directory must exist")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("yml"))
+            })
+            .collect();
+        locale_files.sort();
+        assert!(
+            locale_files.len() >= 3,
+            "Expected at least en_us.yml, es_es.yml, and ar_sa.yml in locales/"
+        );
 
-        for key in en_map.keys() {
-            if key == "meta.locale" || key == "meta.name" {
-                continue;
+        for path in &locale_files {
+            let content = std::fs::read_to_string(path).unwrap();
+            let map = parse_and_flatten_yaml(&content).unwrap();
+
+            for key in en_map.keys() {
+                if key == "meta.locale" || key == "meta.name" {
+                    continue;
+                }
+                assert!(
+                    map.contains_key(key),
+                    "Missing key in {}: {}",
+                    path.display(),
+                    key
+                );
             }
-            assert!(
-                es_map.contains_key(key),
-                "Missing key in locales/es_es.yml: {}",
-                key
-            );
+            for key in map.keys() {
+                assert!(
+                    en_map.contains_key(key),
+                    "Unknown key in {} not in canonical en_us.yml: {}",
+                    path.display(),
+                    key
+                );
+            }
         }
     }
 
