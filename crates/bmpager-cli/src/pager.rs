@@ -436,7 +436,12 @@ impl Pager {
             .associated_file
             .as_deref()
             .or_else(|| self.args.files.first().map(PathBuf::as_path));
-        let md_base_dir = source_path.and_then(|p| p.parent()).map(Path::to_path_buf);
+        let md_base_dir = self.args.base_dir.clone().or_else(|| {
+            source_path
+                .and_then(|p| p.parent())
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+        });
 
         if self.args.markdown && !self.raw_mode {
             self.lazy_syntax = None;
@@ -1376,13 +1381,20 @@ impl Pager {
             .unwrap_or(false)
     }
 
-    /// Returns the parent directory of the currently displayed file, if any.
+    /// Returns the base directory for resolving relative links/images in the
+    /// currently displayed document.
     fn current_base_dir(&self) -> Option<PathBuf> {
+        if let Some(ref base) = self.args.base_dir {
+            if self.history.is_empty() {
+                return Some(base.clone());
+            }
+        }
         self.target_file
             .as_deref()
             .or(self.args.associated_file.as_deref())
             .or_else(|| self.args.files.first().map(PathBuf::as_path))
             .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf)
     }
 

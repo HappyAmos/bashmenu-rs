@@ -379,6 +379,7 @@ bmpager:
     | `-i`, `--imh`, `--markdown`, `--html` | Renderizar entrada con formato Markdown/HTML |
     | `-w`, `--wrap` | Ajustar líneas de texto plano al ancho de la ventana |
     | `--remote-images` | Descargar y almacenar en caché imágenes remotas `http(s)://` (opcional) |
+    | `--base-dir=DIR` | Directorio base para resolver imágenes y enlaces relativos de Markdown |
     | `--syntax=LANG` | Forzar lenguaje de resaltado (p. ej. `rust`, `md`, `bash`, `plain`) |
     | `--no-syntax` | Desactivar resaltado de sintaxis en código y bloques Markdown |
     | `--theme=NAME` | Usar paleta de sintaxis de `bashmenu.themes` |
@@ -855,6 +856,7 @@ cli:
         --markdown, --html
         -w, --wrap        Ajustar líneas de texto plano al ancho de la ventana.
         --remote-images   Descargar y almacenar en caché imágenes Markdown http(s) (opcional).
+        --base-dir=DIR    Directorio base para resolver imágenes y enlaces relativos.
         --syntax=LANG     Forzar lenguaje de resaltado de sintaxis (ej. rust, md, bash, plain).
         --no-syntax       Desactivar el resaltado de sintaxis en código y bloques Markdown.
         --theme=NOMBRE    Sobrescribir la paleta de sintaxis activa de bashmenu.themes.
