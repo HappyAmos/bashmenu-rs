@@ -1697,6 +1697,7 @@ fn test_theme_picker_alphabetical_order() {
     assert_eq!(
         picker.themes,
         vec![
+            "[ default ]",
             "alaska-mountain",
             "Cyberpunk",
             "dracula",
@@ -1707,7 +1708,7 @@ fn test_theme_picker_alphabetical_order() {
             "tokyo_night",
         ]
     );
-    assert_eq!(picker.selected_idx, 2);
+    assert_eq!(picker.selected_idx, 3);
 }
 
 #[test]
@@ -1720,11 +1721,13 @@ fn test_color_picker_modal_truecolor_and_tabs() {
     assert_eq!(modal256.tab, ColorPickerTab::Palette256);
     assert_eq!(modal256.selected_256, 145);
 
-    // Tab key cycles through Palette256 -> TrueColorHsv -> HexInput -> Palette256
+    // Tab key cycles through Palette256 -> TrueColorHsv -> HexInput -> ThemePalette -> Palette256
     modal256.handle_key(KeyCode::Tab);
     assert_eq!(modal256.tab, ColorPickerTab::TrueColorHsv);
     modal256.handle_key(KeyCode::Tab);
     assert_eq!(modal256.tab, ColorPickerTab::HexInput);
+    modal256.handle_key(KeyCode::Tab);
+    assert_eq!(modal256.tab, ColorPickerTab::ThemePalette);
     modal256.handle_key(KeyCode::Tab);
     assert_eq!(modal256.tab, ColorPickerTab::Palette256);
 
@@ -1832,17 +1835,55 @@ fn test_color_picker_modal_truecolor_and_tabs() {
         Some(Some(Color::Reset))
     );
 
-    // Mouse click on [Del: Inherit] header tab (col: inner_area.x + 55, row: inner_area.y)
-    let mouse_inherit_tab = MouseEvent {
+    // Mouse click on [4: Theme] header tab (col: inner_area.x + 54, row: inner_area.y) switches to ThemePalette
+    let mouse_theme_tab = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: inner_area.x + 55,
+        column: inner_area.x + 54,
         row: inner_area.y,
         modifiers: crossterm::event::KeyModifiers::empty(),
     };
-    let mut modal_inherit3 = ColorPickerModal::new("Inherit Test 3", Color::Indexed(42));
+    let mut modal_theme_tab = ColorPickerModal::new("Theme Tab Test", Color::Indexed(42))
+        .with_theme_palette(vec![
+            Color::Indexed(0),
+            Color::Indexed(15),
+            Color::Rgb(255, 85, 0),
+        ]);
+    assert_eq!(modal_theme_tab.handle_mouse(mouse_theme_tab, area), None);
+    assert_eq!(modal_theme_tab.tab, ColorPickerTab::ThemePalette);
+
+    // Tab header bar renders [4: Theme] and omits [Del: Inherit]
+    let mut tbuf = Buffer::empty(area);
+    let (tinner, _) = modal_theme_tab.render(area, &styles, &mut tbuf);
+    let header_row: String = (tinner.x..tinner.x + tinner.width)
+        .map(|x| tbuf[(x, tinner.y)].symbol())
+        .collect();
+    assert!(
+        header_row.contains("[4: Theme]"),
+        "Expected [4: Theme] in tab header: {header_row}"
+    );
+    assert!(
+        !header_row.contains("Del: Inherit"),
+        "Header bar must not contain [Del: Inherit]: {header_row}"
+    );
+
+    // Keyboard navigation and mouse click on 4: Theme swatches
+    modal_theme_tab.handle_key(KeyCode::Home);
+    assert_eq!(modal_theme_tab.current_color, Color::Indexed(0));
+    modal_theme_tab.handle_key(KeyCode::Right);
+    assert_eq!(modal_theme_tab.current_color, Color::Indexed(15));
+    modal_theme_tab.handle_key(KeyCode::Right);
+    assert_eq!(modal_theme_tab.current_color, Color::Rgb(255, 85, 0));
+
+    // Click swatch index 1 (col = inner.x + 2 + 3, row = inner.y + 2) commits Color::Indexed(15)
+    let click_swatch1 = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: tinner.x + 5,
+        row: tinner.y + 2,
+        modifiers: crossterm::event::KeyModifiers::empty(),
+    };
     assert_eq!(
-        modal_inherit3.handle_mouse(mouse_inherit_tab, area),
-        Some(Some(Color::Reset))
+        modal_theme_tab.handle_mouse(click_swatch1, area),
+        Some(Some(Color::Indexed(15)))
     );
 
     // Mouse click on [ Inherit (-1) ] palette button (col: inner_area.x + 54, row: inner_area.y + 12)
@@ -2611,7 +2652,7 @@ fn test_notebook_viewer_and_editor_ui_bugfixes() {
     // 3. Scrollbar visible -> right margin increased by 1 (code block right corner shifts left by 1)
     let long_md = format!(
         "```rust\nlet y = 1;\n```\n{}",
-        (0..40).map(|i| format!("Line {i}\n")).collect::<String>()
+        (0..40).map(|i| format!("- Line {i}\n")).collect::<String>()
     );
     let mut long_viewer = NoteViewerModal::new("Long Note", "notes.yml", &long_md);
     let mut lbuf = Buffer::empty(area);
@@ -3059,6 +3100,20 @@ fn test_color_picker_derive_from_background_image_swatches() {
         cb_row_hex
     );
 
+    // Switch to 4: Theme tab -> Derive checkbox must also be hidden
+    picker.handle_key(KeyCode::Tab);
+    assert_eq!(picker.tab, ColorPickerTab::ThemePalette);
+    let mut buf_theme = Buffer::empty(area);
+    picker.render(area, &styles, &mut buf_theme);
+    let cb_row_theme: String = (inner1.x..inner1.x + inner1.width)
+        .map(|x| buf_theme[(x, cb_y)].symbol())
+        .collect();
+    assert!(
+        !cb_row_theme.contains("Derive From Background Image"),
+        "Derive checkbox must be hidden on Theme tab (got: {:?})",
+        cb_row_theme
+    );
+
     // Switch back to 256 tab and toggle Derive OFF via mouse click on checkbox
     picker.handle_key(KeyCode::Tab);
     assert_eq!(picker.tab, ColorPickerTab::Palette256);
@@ -3101,4 +3156,136 @@ fn test_issue_88_theme_picker_footer_uses_help_text_color() {
         has_help_color,
         "ThemePickerModal help footer must use styles.help_text foreground and styles.background"
     );
+}
+
+#[test]
+fn test_note_viewer_and_editor_use_theme_syntax_palette() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::{Color, Modifier, Style};
+
+    let custom_heading = Color::Indexed(199);
+    let custom_attr = Color::Indexed(208);
+    let custom_code = Color::Indexed(118);
+    let custom_emph = Color::Indexed(220);
+    let custom_link = Color::Indexed(81);
+    let custom_quote = Color::Indexed(147);
+    let custom_punct = Color::Indexed(244);
+
+    let mut styles = ResolvedThemeStyles::default();
+    styles.syntax.heading = Style::default().fg(custom_heading);
+    styles.syntax.heading_2 = Style::default().fg(custom_heading);
+    styles.syntax.heading_3 = Style::default().fg(custom_attr);
+    styles.syntax.attribute = Style::default().fg(custom_attr);
+    styles.syntax.code = Style::default().fg(custom_code);
+    styles.syntax.emphasis = Style::default().fg(custom_emph);
+    styles.syntax.link = Style::default().fg(custom_link);
+    styles.syntax.quote = Style::default().fg(custom_quote);
+    styles.syntax.punctuation = Style::default().fg(custom_punct);
+
+    let md = "\
+# Main Title
+### Sub Title
+**Bold** *Italic* ~~Old~~ `inline()` [Docs](https://example.com)
+> Quoted note
+1. Ordered item
+
+| Col A | Col B |
+| --- | --- |
+| val1 | val2 |
+";
+
+    let mut viewer = NoteViewerModal::new("Theme Test", "notes.yml", md);
+    // Select last line so heading/inline lines are rendered without REVERSED
+    viewer.selected_line = 8;
+    viewer.follow_selection = false;
+    let area = Rect::new(0, 0, 78, 24);
+    let mut buf = Buffer::empty(area);
+    let inner = viewer.render(area, &styles, &mut buf);
+
+    let find_cell_fg = |row_offset: u16, ch: &str| -> Option<(Color, Modifier)> {
+        let y = inner.y + 1 + row_offset;
+        (inner.x..inner.x + inner.width).find_map(|x| {
+            let cell = &buf[(x, y)];
+            if cell.symbol() == ch {
+                Some((cell.fg, cell.modifier))
+            } else {
+                None
+            }
+        })
+    };
+
+    // Row 0: `# Main Title` uses syntax.heading + BOLD
+    let (h1_fg, h1_mod) = find_cell_fg(0, "#").expect("H1 '#' rendered");
+    assert_eq!(h1_fg, custom_heading);
+    assert!(h1_mod.contains(Modifier::BOLD));
+
+    // Row 1: `### Sub Title` uses syntax.attribute + BOLD (same as bmpager)
+    let (h3_fg, h3_mod) = find_cell_fg(1, "#").expect("H3 '#' rendered");
+    assert_eq!(h3_fg, custom_attr);
+    assert!(h3_mod.contains(Modifier::BOLD));
+
+    // Row 2: bold, italic, strikethrough, inline code, link
+    let (b_fg, b_mod) = find_cell_fg(2, "B").expect("Bold 'B' rendered");
+    assert_eq!(b_fg, custom_emph);
+    assert!(b_mod.contains(Modifier::BOLD));
+    let (i_fg, i_mod) = find_cell_fg(2, "I").expect("Italic 'I' rendered");
+    assert_eq!(i_fg, custom_emph);
+    assert!(i_mod.contains(Modifier::ITALIC));
+    let (c_fg, _) = find_cell_fg(2, "(").expect("Inline code '(' rendered");
+    assert_eq!(c_fg, custom_code);
+    let (l_fg, l_mod) = find_cell_fg(2, "D").expect("Link 'D' rendered");
+    assert_eq!(l_fg, custom_link);
+    assert!(l_mod.contains(Modifier::UNDERLINED));
+
+    // Row 3: blockquote bar uses syntax.quote
+    let (q_fg, _) = find_cell_fg(3, "│").expect("Blockquote bar rendered");
+    assert_eq!(q_fg, custom_quote);
+
+    // Row 6..10: GFM table renders with box borders (syntax.punctuation) and header (syntax.heading)
+    let (top_fg, _) = find_cell_fg(6, "┌").expect("Table top-left box border rendered");
+    assert_eq!(top_fg, custom_punct);
+    let (p_fg, _) = find_cell_fg(7, "│").expect("Table header vertical border rendered");
+    assert_eq!(p_fg, custom_punct);
+    let (th_fg, _) = find_cell_fg(7, "C").expect("Table header 'C' rendered");
+    assert_eq!(th_fg, custom_heading);
+    let (mid_fg, _) = find_cell_fg(8, "├").expect("Table header divider rendered");
+    assert_eq!(mid_fg, custom_punct);
+    let (bot_fg, _) = find_cell_fg(10, "└").expect("Table bottom-left box border rendered");
+    assert_eq!(bot_fg, custom_punct);
+
+    // InteractiveMarkdownModal renders GFM tables with box borders and theme syntax colors
+    let imd_doc = bashmenu_core::parse_interactive_markdown_doc(
+        "# Test Table\n\n| Col 1 | Col 2 |\n| :--- | ---: |\n| alpha | 42 |\n\n{button: type=\"ok\"}\n",
+    );
+    let imd_modal = bashmenu_tui::InteractiveMarkdownModal::from_pages("Table Form", imd_doc.pages);
+    let mut ibuf = Buffer::empty(area);
+    let iinner = imd_modal.render(area, &styles, &mut ibuf);
+    let imd_text: String = (iinner.y..iinner.y + iinner.height)
+        .map(|y| {
+            (iinner.x..iinner.x + iinner.width)
+                .map(|x| ibuf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(imd_text.contains('┌') && imd_text.contains('┬') && imd_text.contains('┐'));
+    assert!(imd_text.contains("Col 1") && imd_text.contains("Col 2"));
+    assert!(imd_text.contains('├') && imd_text.contains('┼') && imd_text.contains('┤'));
+    assert!(imd_text.contains("alpha") && imd_text.contains("42"));
+    assert!(imd_text.contains('└') && imd_text.contains('┴') && imd_text.contains('┘'));
+
+    // Monochrome styles must keep monochrome syntax palette
+    let mono = ResolvedThemeStyles::monochrome();
+    assert_eq!(mono.syntax.heading.fg, Some(Color::White));
+    assert_eq!(mono.syntax.code.fg, Some(Color::Gray));
+
+    // NoteEditorModal heading must use syntax.heading instead of hardcoded Cyan
+    let mut editor = NoteEditorModal::new("Edit Test", "notes.yml", "# Heading\nBody");
+    editor.cursor_row = 1;
+    let mut ebuf = Buffer::empty(area);
+    let einner = editor.render(area, &styles, &mut ebuf);
+    let head_cell = &ebuf[(einner.x + 2, einner.y + 1)];
+    assert_eq!(head_cell.symbol(), "#");
+    assert_eq!(head_cell.fg, custom_heading);
 }

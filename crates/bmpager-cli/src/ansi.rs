@@ -1,30 +1,118 @@
 //! ANSI escape sequence utilities for terminal text clipping and formatting.
 
-use regex::Regex;
-use std::sync::LazyLock;
 use unicode_width::UnicodeWidthChar;
 
-/// Regular expression matching ANSI CSI control sequences (`\x1b[...]`).
-static ANSI_CSI_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[a-zA-Z]").unwrap());
-
-/// Regular expression matching ANSI OSC operating system command sequences (`\x1b]...`).
-static ANSI_OSC_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)").unwrap());
-
-/// Strips all ANSI escape codes (CSI and OSC) from a string.
-pub fn strip_ansi(text: &str) -> String {
-    let no_csi = ANSI_CSI_RE.replace_all(text, "");
-    ANSI_OSC_RE.replace_all(&no_csi, "").to_string()
+/// If `bytes[i..]` starts with an ANSI CSI (`\x1b\[[0-9;?]*[a-zA-Z]`) or OSC
+/// (`\x1b\][^\x07\x1b]*(\x07|\x1b\\)`) escape sequence, returns the byte index
+/// immediately following that sequence.
+#[inline]
+fn ansi_escape_end(bytes: &[u8], i: usize) -> Option<usize> {
+    if i + 1 >= bytes.len() || bytes[i] != 0x1b {
+        return None;
+    }
+    match bytes[i + 1] {
+        b'[' => {
+            let mut j = i + 2;
+            while j < bytes.len() && matches!(bytes[j], b'0'..=b'9' | b';' | b'?') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                Some(j + 1)
+            } else {
+                None
+            }
+        }
+        b']' => {
+            let mut j = i + 2;
+            while j < bytes.len() {
+                if bytes[j] == 0x07 {
+                    return Some(j + 1);
+                }
+                if bytes[j] == 0x1b {
+                    return if j + 1 < bytes.len() && bytes[j + 1] == b'\\' {
+                        Some(j + 2)
+                    } else {
+                        None
+                    };
+                }
+                j += 1;
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
-/// Computes the visual display width of a string in terminal cells, ignoring ANSI codes.
+/// Strips all ANSI escape codes (CSI and OSC) from a string in a single pass.
+pub fn strip_ansi(text: &str) -> String {
+    if !text.as_bytes().contains(&0x1b) {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut chunk_start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if let Some(end) = ansi_escape_end(bytes, i) {
+                if chunk_start < i {
+                    out.push_str(&text[chunk_start..i]);
+                }
+                i = end;
+                chunk_start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if chunk_start < bytes.len() {
+        out.push_str(&text[chunk_start..]);
+    }
+    out
+}
+
+/// Computes the visual display width of a string in terminal cells, ignoring ANSI codes,
+/// with zero heap allocations.
 pub fn visual_width(text: &str) -> usize {
-    let clean = strip_ansi(text);
-    clean
-        .chars()
-        .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
-        .sum()
+    let bytes = text.as_bytes();
+    if !bytes.contains(&0x1b) {
+        if text.is_ascii() {
+            return bytes
+                .iter()
+                .filter(|&&b| (0x20..=0x7e).contains(&b))
+                .count();
+        }
+        return text
+            .chars()
+            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
+            .sum();
+    }
+
+    let mut width = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if let Some(end) = ansi_escape_end(bytes, i) {
+                i = end;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        let b = bytes[i];
+        if b < 0x80 {
+            if (0x20..=0x7e).contains(&b) {
+                width += 1;
+            }
+            i += 1;
+        } else if let Some(ch) = text[i..].chars().next() {
+            width += UnicodeWidthChar::width(ch).unwrap_or(0);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    width
 }
 
 /// Clips an ANSI string to fit within `max_cols` terminal columns.
@@ -33,6 +121,9 @@ pub fn visual_width(text: &str) -> usize {
 /// Otherwise, ANSI codes are passed through without counting towards width,
 /// and `\x1b[0m` is appended if truncated or formatted.
 pub fn clip_ansi_line(line: &str, max_cols: usize, strip_colors: bool) -> String {
+    let expanded = expand_tabs(line);
+    let line = expanded.as_ref();
+
     if strip_colors {
         let clean = strip_ansi(line);
         let mut out = String::new();
@@ -202,6 +293,49 @@ pub fn split_ansi_line(line: &str, max_cols: usize) -> (String, String) {
     (out, remainder)
 }
 
+/// Expands ASCII tab characters (`\t`) to spaces on 8-column tab stops while
+/// preserving ANSI escape sequences verbatim.
+fn expand_tabs(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('\t') {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut col = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if let Some(end) = ansi_escape_end(bytes, i) {
+                out.push_str(&line[i..end]);
+                i = end;
+                continue;
+            }
+        }
+        if bytes[i] == b'\t' {
+            let spaces = 8 - (col % 8);
+            for _ in 0..spaces {
+                out.push(' ');
+            }
+            col += spaces;
+            i += 1;
+        } else if bytes[i] < 0x80 {
+            let ch = bytes[i] as char;
+            out.push(ch);
+            if (0x20..=0x7e).contains(&bytes[i]) {
+                col += 1;
+            }
+            i += 1;
+        } else if let Some(ch) = line[i..].chars().next() {
+            out.push(ch);
+            col += UnicodeWidthChar::width(ch).unwrap_or(0);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Soft word-wraps a single ANSI or plain text line to fit within `max_width` visual columns.
 ///
 /// Leading whitespace / indentation is preserved on the first line. Continuation lines
@@ -211,6 +345,9 @@ pub fn wrap_text_line(line: &str, max_width: usize) -> Vec<String> {
     if max_width == 0 {
         return vec![String::new()];
     }
+
+    let expanded = expand_tabs(line);
+    let line = expanded.as_ref();
 
     if visual_width(line) <= max_width {
         return vec![line.to_string()];
@@ -400,5 +537,40 @@ mod tests {
                 "uvwxyz".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn test_wrap_text_line_expands_tabs() {
+        let line = "\t\tabcdefghij klmnopqrst";
+        let wrapped = wrap_text_line(line, 24);
+        assert!(
+            wrapped.len() >= 2,
+            "Tabbed line must wrap at width 24: {wrapped:?}"
+        );
+        for row in &wrapped {
+            assert!(
+                visual_width(row) <= 24,
+                "Wrapped row exceeds 24 cols: {row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_clip_ansi_line_expands_tabs_and_clips_width() {
+        // Plain tabbed line: \t expands to 8 spaces so no literal \t leaks to terminal
+        let plain = clip_ansi_line("\treturn z", 12, false);
+        assert!(
+            !plain.contains('\t'),
+            "clip_ansi_line must not emit raw tabs"
+        );
+        assert_eq!(plain, "        retu");
+
+        // ANSI-colored tabbed line (e.g. cheat.sh/go/:learn) preserves ANSI while expanding tabs
+        let ansi = clip_ansi_line("\x1b[32m\t\tfmt.Println()\x1b[0m", 20, false);
+        assert!(
+            !ansi.contains('\t'),
+            "ANSI clip_ansi_line must not emit raw tabs"
+        );
+        assert_eq!(strip_ansi(&ansi), "                fmt.");
     }
 }

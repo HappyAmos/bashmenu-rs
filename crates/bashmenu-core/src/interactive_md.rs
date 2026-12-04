@@ -1,14 +1,18 @@
-//! Interactive Markdown (`interactive: true`) block parsing, UI-RPC protocol,
-//! and `bashmenu-bash` macro transpilation.
+//! Interactive Markdown (`interactive: true`) block parsing and UI-RPC protocol.
 
-use crate::macro_engine::{
-    find_message_macro_span, parse_inline_macro_fields, posix_shell_quote, scan_balanced_macro_end,
-};
+use crate::macro_engine::{expand_concat_macros, scan_balanced_macro_end};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// Environment variable carrying the Unix domain socket path for live UI-RPC.
 pub const UI_RPC_SOCKET_ENV: &str = "BASHMENU_IPC_SOCK";
+
+/// Environment variable carrying the path to the running `bashmenu` executable
+/// so any `bashmenu-<lang>` script can invoke `--ui-rpc-*` commands.
+pub const UI_RPC_BIN_ENV: &str = "BASHMENU_BIN";
+
+/// Environment variable carrying a JSON object of all current `[IMH]` form
+/// field values (`{"field_id": "value", ...}`) for polyglot script handlers.
+pub const UI_RPC_FORM_JSON_ENV: &str = "BASHMENU_FORM_JSON";
 
 /// Specification for an embedded `{input:...}` form widget inside an
 /// interactive Markdown document.
@@ -55,6 +59,12 @@ pub enum ButtonType {
     Ok,
     /// Runs an action in-place without closing or advancing (`type="action"` / `"button"`, default label `"Run"`).
     Action,
+    /// Navigates to the previous page (`type="back"`, default label `"Back"`).
+    Back,
+    /// Navigates to the next page (`type="forward"` / `"next"`, default label `"Next"`).
+    Forward,
+    /// Copies `data="..."` to the system clipboard (`type="clipboard-copy"`, default label `"Copy"`).
+    ClipboardCopy,
     /// Exits/cancels the interactive document (`type="cancel"`, default label `"Cancel"`).
     Cancel,
 }
@@ -62,10 +72,16 @@ pub enum ButtonType {
 /// Specification for an interactive `{button:...}` control in Markdown.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ButtonSpec {
-    /// Button role (`submit`, `ok`, `cancel`).
+    /// Button role (`submit`, `ok`, `action`, `back`, `forward`, `clipboard-copy`, `cancel`).
     pub button_type: ButtonType,
     /// Optional reserved code block ID (`action="exampleCodeBlock"`).
     pub action: Option<String>,
+    /// Optional raw argument string (`args="--flag 'my value'"`) passed as `$1`, `$2`, ...
+    pub args: Option<String>,
+    /// Optional generic data payload (`data="..."`, e.g. text for `type="clipboard-copy"`).
+    pub data: Option<String>,
+    /// Optional target page ID (`page="page1"`) to navigate to.
+    pub page: Option<String>,
     /// Optional custom label override (`text="..."` / `label="..."`).
     pub label: Option<String>,
 }
@@ -82,6 +98,9 @@ impl ButtonSpec {
             ButtonType::Submit => "Submit",
             ButtonType::Ok => "OK",
             ButtonType::Action => "Run",
+            ButtonType::Back => "Back",
+            ButtonType::Forward => "Next",
+            ButtonType::ClipboardCopy => "Copy",
             ButtonType::Cancel => "Cancel",
         }
     }
@@ -139,11 +158,53 @@ pub struct CheckboxSpec {
     pub default_checked: bool,
 }
 
-/// A rendered element inside an interactive Markdown form document.
+/// Optional metadata for a page in an interactive Markdown/HTML document
+/// (`{page:...}` or `<section id="..." title="..." dir="...">`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PageMeta {
+    /// Optional page identifier (`{page: id="step2"}` or `<section id="step2">`).
+    pub id: Option<String>,
+    /// Optional per-page modal title override (`{page: title="Summary"}`).
+    pub title: Option<String>,
+    /// Optional reading direction (`dir="ltr"` / `dir="rtl"`).
+    pub dir: Option<crate::html::TextDir>,
+}
+
+/// Column width specification for a `<col width="...">` inside a `<row>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnWidth {
+    /// Shares remaining horizontal space equally among `Auto` sibling columns.
+    #[default]
+    Auto,
+    /// Proportional share (`1..=100`) of available row width (excluding gaps).
+    Percent(u8),
+    /// Fixed terminal column count.
+    Fixed(u16),
+}
+
+/// A single column inside a responsive `<row>` layout container.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ColumnBlock {
+    /// Requested column width (`auto`, `50%`, or fixed columns).
+    pub width: ColumnWidth,
+    /// Child blocks rendered inside this column.
+    pub children: Vec<MarkdownFormBlock>,
+}
+
+/// A rendered element inside an interactive Markdown/HTML form document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownFormBlock {
     /// Standard static Markdown text (may contain live `{id:<name>}` placeholders).
     Text(String),
+    /// Explicitly aligned or directional text block (`<p align="...">`, `<center>`, `<div dir="rtl">`).
+    AlignedText {
+        /// Markdown/text body (may contain live `{id:<name>}` placeholders).
+        text: String,
+        /// Requested horizontal alignment.
+        align: crate::html::Align,
+        /// Optional reading direction override (`ltr` / `rtl`).
+        dir: Option<crate::html::TextDir>,
+    },
     /// Embedded interactive `{input:...}` widget with optional same-line label prefix.
     Input {
         /// Preceding text on the same line for single-line inline inputs
@@ -158,16 +219,47 @@ pub enum MarkdownFormBlock {
     Checkbox(CheckboxSpec),
     /// One or more `{button:...}` controls rendered side-by-side on a single row.
     Buttons(Vec<ButtonSpec>),
+    /// Non-visual `{run:<block_id>}` directive executed once before the page loads.
+    Run {
+        /// Reserved `bashmenu-bash:id="..."` block identifier.
+        id: String,
+        /// Optional raw argument string (`args="..."`) passed as `$1`, `$2`, ...
+        args: Option<String>,
+    },
+    /// Bordered group box (`<fieldset><legend>...</legend>...</fieldset>`).
+    Fieldset {
+        /// Optional `<legend>` title rendered on the top border.
+        legend: Option<String>,
+        /// Alignment for the legend and default inner text.
+        align: crate::html::Align,
+        /// Optional reading direction override (`ltr` / `rtl`).
+        dir: Option<crate::html::TextDir>,
+        /// Nested child blocks rendered inside the box.
+        children: Vec<MarkdownFormBlock>,
+    },
+    /// Responsive multi-column grid (`<row gap="2" stack-below="70"><col>...</col></row>`).
+    Row {
+        /// Column gap in terminal cells (default `2`).
+        gap: u16,
+        /// Terminal width threshold below which columns stack vertically (default `60`).
+        stack_below: u16,
+        /// Optional reading direction override (`ltr` / `rtl`, mirrors column order).
+        dir: Option<crate::html::TextDir>,
+        /// Ordered columns.
+        cols: Vec<ColumnBlock>,
+    },
 }
 
 /// A parsed multi-page interactive Markdown document with reserved named
-/// `bashmenu-<lang>:id="..."` script blocks and `{clear}`-delimited pages.
+/// `bashmenu-<lang>:id="..."` script blocks and `{page}`/`{clear}`-delimited pages.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InteractiveMarkdownDoc {
     /// Named code blocks held in reserve (never rendered into visible Markdown).
     pub reserved_scripts: std::collections::HashMap<String, ScriptBlock>,
-    /// Ordered pages separated by `{clear}` (always at least 1 page if non-empty).
+    /// Ordered pages separated by `{page}` / `{clear}` (always at least 1 page if non-empty).
     pub pages: Vec<Vec<MarkdownFormBlock>>,
+    /// Per-page metadata (`id`, `title`) parallel to [`Self::pages`].
+    pub page_meta: Vec<PageMeta>,
 }
 
 /// A segment of an interactive Markdown document.
@@ -235,6 +327,30 @@ pub enum UiRpcRequest {
         /// Value to store for `{id:<name>}` and subsequent script runs.
         #[serde(default)]
         value: String,
+    },
+    /// Copies text to the system clipboard and displays a confirmation toast
+    /// (`{clipboard:"..."}` / `bm_clipboard`).
+    ClipboardCopy {
+        /// Text payload to copy to the system clipboard.
+        #[serde(default)]
+        text: String,
+    },
+    /// Navigates the active `[IMH]` modal to a named `<section id="...">` /
+    /// `{page: id="..."}` page (`--ui-rpc-goto <page_id>`).
+    GotoPage {
+        /// Target page identifier (or 1-based page index).
+        #[serde(default)]
+        page: String,
+    },
+    /// Updates a named dynamic output region (`{id:<target>}`) with new
+    /// Markdown/HTML content live in the TUI (`--ui-rpc-set-content <id> <content>`).
+    SetContent {
+        /// Target region identifier (`^[a-zA-Z_][a-zA-Z0-9_]*$`).
+        #[serde(default)]
+        id: String,
+        /// Replacement Markdown/text content rendered in place of `{id:<id>}`.
+        #[serde(default)]
+        content: String,
     },
 }
 
@@ -569,14 +685,15 @@ pub fn parse_markdown_form_blocks(body: &str) -> Vec<MarkdownFormBlock> {
     blocks
 }
 
-/// Replaces `{id:<name>}` placeholders in `text` using `vars` (resolving unknown
-/// IDs to `""`), while skipping double-brace escaped `{{id:...}}` and lines
-/// inside fenced code blocks.
+/// Replaces `{id:<name>}` placeholders (and any `{concat:...}` string macros)
+/// in `text` using `vars` (resolving unknown IDs to `""`), while skipping
+/// double-brace escaped `{{id:...}}` / `{{concat:...}}` and lines inside fenced
+/// code blocks.
 pub fn substitute_id_placeholders(
     text: &str,
     vars: &std::collections::HashMap<String, String>,
 ) -> String {
-    if !text.contains("{id:") {
+    if !text.contains("{id:") && !text.contains("{concat:") {
         return text.to_string();
     }
 
@@ -601,19 +718,27 @@ pub fn substitute_id_placeholders(
             continue;
         }
 
+        let work_owned;
+        let work_line: &str = if raw_line.contains("{concat:") {
+            work_owned = expand_concat_macros(raw_line);
+            work_owned.as_str()
+        } else {
+            raw_line
+        };
+
         let mut cursor = 0usize;
-        let bytes = raw_line.as_bytes();
-        while let Some(rel) = raw_line[cursor..].find("{id:") {
+        let bytes = work_line.as_bytes();
+        while let Some(rel) = work_line[cursor..].find("{id:") {
             let start = cursor + rel;
             if start > 0 && bytes[start - 1] == b'{' {
-                out.push_str(&raw_line[cursor..start + 4]);
+                out.push_str(&work_line[cursor..start + 4]);
                 cursor = start + 4;
                 continue;
             }
-            if let Some(end_rel) = raw_line[start + 4..].find('}') {
+            if let Some(end_rel) = work_line[start + 4..].find('}') {
                 let end = start + 4 + end_rel + 1;
-                let var_name = raw_line[start + 4..start + 4 + end_rel].trim();
-                out.push_str(&raw_line[cursor..start]);
+                let var_name = work_line[start + 4..start + 4 + end_rel].trim();
+                out.push_str(&work_line[cursor..start]);
                 if let Some(val) = vars.get(var_name) {
                     out.push_str(val);
                 }
@@ -622,10 +747,94 @@ pub fn substitute_id_placeholders(
                 break;
             }
         }
-        out.push_str(&raw_line[cursor..]);
+        out.push_str(&work_line[cursor..]);
     }
 
     out
+}
+
+/// Splits a shell-style argument string (`--flag "hello world" 'a b'`) into
+/// individual argument tokens without invoking a shell.
+pub fn split_shell_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '\\' {
+                    if let Some(&next) = chars.peek() {
+                        if matches!(next, '"' | '\\' | '$' | '`') {
+                            cur.push(next);
+                            chars.next();
+                        } else {
+                            cur.push('\\');
+                        }
+                    } else {
+                        cur.push('\\');
+                    }
+                } else if ch == '"' {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some(_) => unreachable!(),
+            None => match ch {
+                c if c.is_whitespace() => {
+                    if in_token {
+                        args.push(std::mem::take(&mut cur));
+                        in_token = false;
+                    }
+                }
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_token = true;
+                }
+                '\\' => {
+                    in_token = true;
+                    if let Some(next) = chars.next() {
+                        cur.push(next);
+                    }
+                }
+                _ => {
+                    in_token = true;
+                    cur.push(ch);
+                }
+            },
+        }
+    }
+
+    if in_token {
+        args.push(cur);
+    }
+    args
+}
+
+/// Tokenizes an optional `args="..."` string via [`split_shell_args`] and expands
+/// `{id:...}` / `{concat:...}` placeholders per token so spaces inside `{id:...}`
+/// values stay intact as single positional arguments.
+pub fn expand_script_args(
+    raw: Option<&str>,
+    vars: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    let Some(s) = raw else {
+        return Vec::new();
+    };
+    split_shell_args(s)
+        .into_iter()
+        .map(|tok| substitute_id_placeholders(&tok, vars))
+        .collect()
 }
 
 /// Parses a `{button:...}` macro inner payload into a [`ButtonSpec`].
@@ -644,7 +853,7 @@ fn parse_button_macro_fields(inner: &str) -> ButtonSpec {
         }
 
         let mut matched_key: Option<(&str, &str)> = None;
-        for key in ["type", "action", "text", "label"] {
+        for key in ["type", "action", "args", "data", "page", "text", "label"] {
             if let Some(after) = rest.strip_prefix(key) {
                 let after_ws = after.trim_start();
                 if after_ws.is_empty() || after_ws.starts_with('=') || after_ws.starts_with(':') {
@@ -693,14 +902,40 @@ fn parse_button_macro_fields(inner: &str) -> ButtonSpec {
                     spec.button_type = match lower.as_str() {
                         "ok" => ButtonType::Ok,
                         "action" | "button" | "run" => ButtonType::Action,
+                        "back" => ButtonType::Back,
+                        "forward" | "next" => ButtonType::Forward,
+                        "clipboard-copy" => ButtonType::ClipboardCopy,
                         "cancel" => ButtonType::Cancel,
                         _ => ButtonType::Submit,
                     };
                 }
                 "action" => {
                     let trimmed = val.trim();
-                    if !trimmed.is_empty() {
+                    if trimmed.eq_ignore_ascii_case("{back}") {
+                        spec.button_type = ButtonType::Back;
+                        spec.action = None;
+                    } else if trimmed.eq_ignore_ascii_case("{forward}")
+                        || trimmed.eq_ignore_ascii_case("{next}")
+                    {
+                        spec.button_type = ButtonType::Forward;
+                        spec.action = None;
+                    } else if !trimmed.is_empty() {
                         spec.action = Some(trimmed.to_string());
+                    }
+                }
+                "args" => {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        spec.args = Some(trimmed.to_string());
+                    }
+                }
+                "data" => {
+                    spec.data = Some(val);
+                }
+                "page" => {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        spec.page = Some(trimmed.to_string());
                     }
                 }
                 "text" | "label" => {
@@ -810,15 +1045,104 @@ fn parse_bashmenu_fence_header(after_ticks: &str) -> Option<(String, Option<Stri
     Some((lang, None))
 }
 
+/// Parses a standalone `{page}` or `{page: ...}` line into [`PageMeta`].
+///
+/// Supports `{page}`, `{page: step2}`, `{page: id="step2"}`, and
+/// `{page: id="step2": title="Step 2"}`. Ignores escaped `{{page...}}`.
+pub fn parse_page_directive(line: &str) -> Option<PageMeta> {
+    let trimmed = line.trim();
+    if trimmed.starts_with("{{") || !trimmed.starts_with("{page") || !trimmed.ends_with('}') {
+        return None;
+    }
+    let after = &trimmed[5..trimmed.len() - 1];
+    if after.is_empty() {
+        return Some(PageMeta::default());
+    }
+    let inner = after.strip_prefix(':')?;
+    let mut meta = PageMeta::default();
+    for (seg, quoted) in split_colon_macro_args(inner) {
+        if !quoted {
+            if let Some((k, v)) = parse_kv_arg(&seg, &["id", "title"]) {
+                let v_trim = v.trim().to_string();
+                if !v_trim.is_empty() {
+                    match k.as_str() {
+                        "id" => meta.id = Some(v_trim),
+                        "title" => meta.title = Some(v_trim),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+        }
+        if meta.id.is_none() && !seg.trim().is_empty() {
+            meta.id = Some(seg.trim().to_string());
+        }
+    }
+    Some(meta)
+}
+
+/// Finds the first unescaped `{run:...}` macro span in `s` and returns its
+/// `(start, end, block_id, optional_args)`.
+///
+/// Supports `{run: myBlock}`, `{run: "myBlock"}`, `{run: id="myBlock"}`,
+/// `{run: action="myBlock"}`, and optional `: args="--flag val"`. Skips
+/// double-brace escaped `{{run:...}}`.
+pub fn find_run_macro_span(s: &str) -> Option<(usize, usize, String, Option<String>)> {
+    const PREFIX: &str = "{run:";
+    let bytes = s.as_bytes();
+    let mut search_from = 0usize;
+
+    while let Some(rel) = s[search_from..].find(PREFIX) {
+        let start = search_from + rel;
+        if start > 0 && bytes[start - 1] == b'{' {
+            search_from = start + PREFIX.len();
+            continue;
+        }
+        if let Some(end) = scan_balanced_macro_end(s, start) {
+            let inner = s[start + PREFIX.len()..end - 1].trim();
+            let mut block_id = String::new();
+            let mut args: Option<String> = None;
+            for (seg, quoted) in split_colon_macro_args(inner) {
+                if !quoted {
+                    if let Some((k, v)) = parse_kv_arg(&seg, &["id", "action", "block", "args"]) {
+                        let vt = v.trim();
+                        if !vt.is_empty() {
+                            if k == "args" {
+                                args = Some(vt.to_string());
+                            } else if block_id.is_empty() {
+                                block_id = vt.to_string();
+                            }
+                        }
+                        continue;
+                    }
+                }
+                if block_id.is_empty() && !seg.trim().is_empty() {
+                    block_id = seg.trim().to_string();
+                }
+            }
+            if !block_id.is_empty() {
+                return Some((start, end, block_id, args));
+            }
+            search_from = end;
+            continue;
+        }
+        search_from = start + PREFIX.len();
+    }
+    None
+}
+
 /// Parses an interactive Markdown document into reserved named
-/// `bashmenu-<lang>:id="..."` code blocks and `{clear}`-delimited pages of
-/// [`MarkdownFormBlock`]s (`Text`, `Input`, `Buttons`).
+/// `bashmenu-<lang>:id="..."` code blocks and `{page}`/`{clear}`-delimited pages of
+/// [`MarkdownFormBlock`]s (`Text`, `Input`, `Radio`, `Checkbox`, `Buttons`, `Run`).
 pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
     let mut reserved_scripts = std::collections::HashMap::new();
     let mut pages: Vec<Vec<MarkdownFormBlock>> = Vec::new();
+    let mut page_meta: Vec<PageMeta> = Vec::new();
     let mut current_page: Vec<MarkdownFormBlock> = Vec::new();
+    let mut current_meta = PageMeta::default();
     let mut text_buf = String::new();
     let mut in_std_fence: Option<usize> = None;
+    let mut active_form_action: Option<String> = None;
 
     let flush_text = |text_buf: &mut String, page: &mut Vec<MarkdownFormBlock>| {
         if !text_buf.is_empty() {
@@ -874,10 +1198,245 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
             }
         }
 
-        // Check for standalone `{clear}` page break (not `{{clear}}`)
+        // Check for standalone `{page}` / `{page: ...}` page break (not `{{page...}}`)
+        if let Some(meta) = parse_page_directive(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            if pages.is_empty()
+                && current_page.is_empty()
+                && current_meta.id.is_none()
+                && current_meta.title.is_none()
+            {
+                current_meta = meta;
+            } else {
+                pages.push(std::mem::take(&mut current_page));
+                page_meta.push(std::mem::take(&mut current_meta));
+                current_meta = meta;
+            }
+            continue;
+        }
+
+        // Check for standalone `{clear}` page break (backwards compatibility; not `{{clear}}`)
         if line.trim() == "{clear}" {
             flush_text(&mut text_buf, &mut current_page);
             pages.push(std::mem::take(&mut current_page));
+            page_meta.push(std::mem::take(&mut current_meta));
+            continue;
+        }
+
+        // Check for HTML `<script id="..." lang="...">...</script>` callable block
+        if let Some((script_id, script_lang, inline_code, closed_on_same_line)) =
+            parse_html_script_open(line)
+        {
+            let mut code_buf = inline_code;
+            if !closed_on_same_line {
+                for inner_line in lines.by_ref() {
+                    if let Some(end_idx) = find_ascii_case_insensitive(inner_line, "</script>") {
+                        code_buf.push_str(&inner_line[..end_idx]);
+                        break;
+                    }
+                    code_buf.push_str(inner_line);
+                }
+            }
+            if !script_id.is_empty() {
+                reserved_scripts.insert(
+                    script_id.clone(),
+                    ScriptBlock {
+                        language: script_lang,
+                        id: script_id,
+                        code: code_buf,
+                    },
+                );
+            }
+            continue;
+        }
+
+        // Check for HTML `<section ...>` page break or `</section>` close
+        if let Some(sec_meta) = parse_html_section_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            if pages.is_empty()
+                && current_page.is_empty()
+                && current_meta.id.is_none()
+                && current_meta.title.is_none()
+            {
+                current_meta = sec_meta;
+            } else {
+                pages.push(std::mem::take(&mut current_page));
+                page_meta.push(std::mem::take(&mut current_meta));
+                current_meta = sec_meta;
+            }
+            continue;
+        }
+        if line.trim().eq_ignore_ascii_case("</section>") {
+            flush_text(&mut text_buf, &mut current_page);
+            continue;
+        }
+
+        // Check for HTML `<fieldset ...>` / `</fieldset>` bordered group box
+        if let Some((fs_align, fs_dir)) = parse_html_fieldset_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let mut inner_lines = String::new();
+            let mut depth = 1usize;
+            let mut legend: Option<String> = None;
+            for inner_line in lines.by_ref() {
+                let t = inner_line.trim();
+                let tl = t.to_ascii_lowercase();
+                if tl.starts_with("<fieldset") && t.ends_with('>') {
+                    depth += 1;
+                } else if tl == "</fieldset>" {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                } else if depth == 1 && legend.is_none() {
+                    if let Some(leg) = parse_html_legend_line(t) {
+                        legend = Some(leg);
+                        continue;
+                    }
+                }
+                inner_lines.push_str(inner_line);
+            }
+            let sub_doc = parse_interactive_markdown_doc(&inner_lines);
+            reserved_scripts.extend(sub_doc.reserved_scripts);
+            let children: Vec<MarkdownFormBlock> = sub_doc.pages.into_iter().flatten().collect();
+            current_page.push(MarkdownFormBlock::Fieldset {
+                legend,
+                align: fs_align,
+                dir: fs_dir,
+                children,
+            });
+            continue;
+        }
+
+        // Check for HTML `<row gap="2" stack-below="70">` multi-column grid
+        if let Some((gap, stack_below, row_dir)) = parse_html_row_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let mut cols: Vec<ColumnBlock> = Vec::new();
+            let mut active_col_width: Option<ColumnWidth> = None;
+            let mut col_buf = String::new();
+            let mut row_depth = 1usize;
+            for inner_line in lines.by_ref() {
+                let t = inner_line.trim();
+                let tl = t.to_ascii_lowercase();
+                if tl.starts_with("<row") && t.ends_with('>') {
+                    row_depth += 1;
+                } else if tl == "</row>" {
+                    row_depth -= 1;
+                    if row_depth == 0 {
+                        if let Some(w) = active_col_width.take() {
+                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            reserved_scripts.extend(sub.reserved_scripts);
+                            cols.push(ColumnBlock {
+                                width: w,
+                                children: sub.pages.into_iter().flatten().collect(),
+                            });
+                            col_buf.clear();
+                        }
+                        break;
+                    }
+                } else if row_depth == 1 {
+                    if let Some(w) = parse_html_col_open(t) {
+                        if let Some(prev_w) = active_col_width.take() {
+                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            reserved_scripts.extend(sub.reserved_scripts);
+                            cols.push(ColumnBlock {
+                                width: prev_w,
+                                children: sub.pages.into_iter().flatten().collect(),
+                            });
+                            col_buf.clear();
+                        }
+                        active_col_width = Some(w);
+                        continue;
+                    } else if tl == "</col>" {
+                        if let Some(w) = active_col_width.take() {
+                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            reserved_scripts.extend(sub.reserved_scripts);
+                            cols.push(ColumnBlock {
+                                width: w,
+                                children: sub.pages.into_iter().flatten().collect(),
+                            });
+                            col_buf.clear();
+                        }
+                        continue;
+                    }
+                }
+                if active_col_width.is_some() {
+                    col_buf.push_str(inner_line);
+                }
+            }
+            if !cols.is_empty() {
+                current_page.push(MarkdownFormBlock::Row {
+                    gap,
+                    stack_below,
+                    dir: row_dir,
+                    cols,
+                });
+            }
+            continue;
+        }
+
+        // Check for single-line aligned / directional HTML text (`<center>`, `<p align="...">`, `<div dir="rtl">`)
+        if let Some((aligned_text, align, dir)) = parse_html_aligned_text_line(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            current_page.push(MarkdownFormBlock::AlignedText {
+                text: aligned_text,
+                align,
+                dir,
+            });
+            continue;
+        }
+
+        // Check for HTML `<form action="#handler">` / `</form>`
+        if let Some(action_opt) = parse_html_form_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            active_form_action = action_opt;
+            continue;
+        }
+        if line.trim().eq_ignore_ascii_case("</form>") {
+            flush_text(&mut text_buf, &mut current_page);
+            active_form_action = None;
+            continue;
+        }
+
+        // Check for HTML `<textarea ...>...</textarea>`
+        if let Some((mut spec, closed_on_same_line)) = parse_html_textarea_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            if !closed_on_same_line {
+                for inner_line in lines.by_ref() {
+                    if let Some(end_idx) = find_ascii_case_insensitive(inner_line, "</textarea>") {
+                        spec.default_value.push_str(&inner_line[..end_idx]);
+                        break;
+                    }
+                    spec.default_value.push_str(inner_line);
+                }
+            }
+            spec.default_value = spec.default_value.trim_matches(['\r', '\n']).to_string();
+            current_page.push(MarkdownFormBlock::Input { prefix: None, spec });
+            continue;
+        }
+
+        // Check for HTML `<input ...>` / `<button ...>` / `<a href="#...">` form line
+        if try_parse_html_form_line(
+            line,
+            active_form_action.as_deref(),
+            &mut text_buf,
+            &mut current_page,
+        ) {
+            continue;
+        }
+
+        // Check for `{run:...}` auto-run directive
+        if let Some((start, end, block_id, args)) = find_run_macro_span(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let before = &line[..start];
+            let after = &line[end..];
+            if !before.trim().is_empty() {
+                current_page.push(MarkdownFormBlock::Text(before.trim_end().to_string()));
+            }
+            current_page.push(MarkdownFormBlock::Run { id: block_id, args });
+            if !after.trim().is_empty() {
+                text_buf.push_str(after.trim_start());
+                text_buf.push('\n');
+            }
             continue;
         }
 
@@ -971,14 +1530,673 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
     }
 
     flush_text(&mut text_buf, &mut current_page);
-    if !current_page.is_empty() || pages.is_empty() {
+    if !current_page.is_empty()
+        || pages.is_empty()
+        || current_meta.id.is_some()
+        || current_meta.title.is_some()
+    {
         pages.push(current_page);
+        page_meta.push(current_meta);
     }
 
     InteractiveMarkdownDoc {
         reserved_scripts,
         pages,
+        page_meta,
     }
+}
+
+/// Finds the byte offset of `needle` inside `haystack` ASCII case-insensitively.
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    let h_bytes = haystack.as_bytes();
+    let n_bytes = needle.as_bytes();
+    h_bytes
+        .windows(n_bytes.len())
+        .position(|w| w.eq_ignore_ascii_case(n_bytes))
+}
+
+/// Parses an opening `<script id="..." lang="...">` line.
+/// Returns `(id, language, inline_code_before_close, closed_on_same_line)`.
+fn parse_html_script_open(line: &str) -> Option<(String, String, String, bool)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<script") {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = tokens.first()? else {
+        return None;
+    };
+    if name != "script" {
+        return None;
+    }
+    let id = crate::html::extract_html_id(attrs)
+        .unwrap_or("")
+        .to_string();
+    let raw_lang = crate::html::html_attr(attrs, "lang")
+        .or_else(|| crate::html::html_attr(attrs, "type"))
+        .unwrap_or("bash");
+    let lang = normalize_script_language(raw_lang);
+
+    let after_open = trimmed.find('>').map(|i| &trimmed[i + 1..]).unwrap_or("");
+    if let Some(end_idx) = find_ascii_case_insensitive(after_open, "</script>") {
+        Some((id, lang, after_open[..end_idx].to_string(), true))
+    } else {
+        let mut init = after_open.to_string();
+        if !init.is_empty() {
+            init.push('\n');
+        }
+        Some((id, lang, init, false))
+    }
+}
+
+/// Normalizes `<script lang="...">` / `type="text/x-python"` into an interpreter name.
+fn normalize_script_language(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    let stripped = lower
+        .strip_prefix("text/x-")
+        .or_else(|| lower.strip_prefix("application/x-"))
+        .or_else(|| lower.strip_prefix("text/"))
+        .unwrap_or(&lower);
+    match stripped {
+        "" | "sh" => "sh".to_string(),
+        "shell" | "bash" => "bash".to_string(),
+        "py" | "python" => "python3".to_string(),
+        "js" | "javascript" => "node".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Parses a standalone `<section id="..." title="..." dir="ltr|rtl">` line.
+fn parse_html_section_open(line: &str) -> Option<PageMeta> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<section") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "section" {
+        return None;
+    }
+    Some(PageMeta {
+        id: crate::html::extract_html_id(attrs).map(ToOwned::to_owned),
+        title: crate::html::html_attr(attrs, "title")
+            .or_else(|| crate::html::html_attr(attrs, "data-title"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+        dir: crate::html::extract_html_dir(attrs),
+    })
+}
+
+/// Parses a standalone `<form action="#handler">` line.
+fn parse_html_form_open(line: &str) -> Option<Option<String>> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<form") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "form" {
+        return None;
+    }
+    let action = crate::html::html_attr(attrs, "action")
+        .map(|s| s.trim().trim_start_matches('#'))
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    Some(action)
+}
+
+/// Parses a `<textarea name="..." rows="5" width="40">` opening line.
+fn parse_html_textarea_open(line: &str) -> Option<(InputFieldSpec, bool)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<textarea") {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = tokens.first()? else {
+        return None;
+    };
+    if name != "textarea" {
+        return None;
+    }
+    let id = crate::html::extract_html_id(attrs)
+        .unwrap_or("")
+        .to_string();
+    let height = crate::html::html_attr(attrs, "rows")
+        .or_else(|| crate::html::html_attr(attrs, "height"))
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .map(|h| h.clamp(2, 40))
+        .unwrap_or(5);
+    let width = crate::html::html_attr(attrs, "cols")
+        .or_else(|| crate::html::html_attr(attrs, "width"))
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|&w| w > 0);
+    let after_open = trimmed.find('>').map(|i| &trimmed[i + 1..]).unwrap_or("");
+    let (default_value, closed) =
+        if let Some(end_idx) = find_ascii_case_insensitive(after_open, "</textarea>") {
+            (after_open[..end_idx].to_string(), true)
+        } else {
+            let mut init = after_open.to_string();
+            if !init.is_empty() {
+                init.push('\n');
+            }
+            (init, false)
+        };
+    Some((
+        InputFieldSpec {
+            id,
+            default_value,
+            width,
+            multiline: true,
+            scrollbar: true,
+            height,
+            masked: false,
+        },
+        closed,
+    ))
+}
+
+/// Attempts to parse a single line containing HTML form controls (`<input>`,
+/// `<button>`, or `<a href="#page">`) into [`MarkdownFormBlock`]s.
+fn try_parse_html_form_line(
+    line: &str,
+    active_form_action: Option<&str>,
+    text_buf: &mut String,
+    current_page: &mut Vec<MarkdownFormBlock>,
+) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let has_control =
+        lower.contains("<input") || lower.contains("<button") || lower.contains("<a ");
+    if !has_control {
+        return false;
+    }
+
+    let tokens = crate::html::tokenize_html(line);
+    let has_form_tag = tokens.iter().any(|t| match t {
+        crate::html::HtmlToken::StartTag { name, attrs, .. } => {
+            name == "input"
+                || name == "button"
+                || (name == "a"
+                    && crate::html::html_attr(attrs, "href")
+                        .is_some_and(|h| h.trim().starts_with('#')))
+        }
+        _ => false,
+    });
+    if !has_form_tag {
+        return false;
+    }
+
+    // Flush any preceding text buffer
+    if !text_buf.is_empty() {
+        let flushed = text_buf.trim_matches(['\r', '\n']);
+        if !flushed.trim().is_empty() {
+            current_page.push(MarkdownFormBlock::Text(flushed.to_string()));
+        }
+        text_buf.clear();
+    }
+
+    let mut prefix_buf = String::new();
+    let mut buttons_row: Vec<ButtonSpec> = Vec::new();
+    let mut i = 0;
+
+    while i < tokens.len() {
+        match &tokens[i] {
+            crate::html::HtmlToken::Text(t) => {
+                prefix_buf.push_str(t);
+            }
+            crate::html::HtmlToken::StartTag { name, attrs, .. } if name == "input" => {
+                let input_type = crate::html::html_attr(attrs, "type")
+                    .unwrap_or("text")
+                    .trim()
+                    .to_ascii_lowercase();
+                let id = crate::html::extract_html_id(attrs)
+                    .unwrap_or("")
+                    .to_string();
+                let value = crate::html::html_attr(attrs, "value")
+                    .unwrap_or("")
+                    .to_string();
+                let checked = attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("checked"));
+
+                match input_type.as_str() {
+                    "checkbox" => {
+                        let mut label = crate::html::html_attr(attrs, "label")
+                            .unwrap_or("")
+                            .to_string();
+                        if label.is_empty() {
+                            // Consume immediately following plain text as checkbox label
+                            if let Some(crate::html::HtmlToken::Text(next_t)) = tokens.get(i + 1) {
+                                label = next_t.trim().to_string();
+                                i += 1;
+                            }
+                        }
+                        if !prefix_buf.trim().is_empty() {
+                            current_page
+                                .push(MarkdownFormBlock::Text(prefix_buf.trim().to_string()));
+                            prefix_buf.clear();
+                        }
+                        current_page.push(MarkdownFormBlock::Checkbox(CheckboxSpec {
+                            id,
+                            label,
+                            default_checked: checked,
+                        }));
+                    }
+                    "radio" => {
+                        let mut opt_label = if !value.is_empty() {
+                            value
+                        } else {
+                            String::new()
+                        };
+                        if let Some(crate::html::HtmlToken::Text(next_t)) = tokens.get(i + 1) {
+                            let trimmed = next_t.trim();
+                            if !trimmed.is_empty() && opt_label.is_empty() {
+                                opt_label = trimmed.to_string();
+                            }
+                            i += 1;
+                        }
+                        if !prefix_buf.trim().is_empty() {
+                            current_page
+                                .push(MarkdownFormBlock::Text(prefix_buf.trim().to_string()));
+                            prefix_buf.clear();
+                        }
+                        // Coalesce consecutive radio buttons sharing the same `name`
+                        let coalesced =
+                            if let Some(MarkdownFormBlock::Radio(prev)) = current_page.last_mut() {
+                                if prev.id == id && !id.is_empty() {
+                                    let new_idx = prev.options.len();
+                                    prev.options.push(opt_label.clone());
+                                    if checked {
+                                        prev.default_index = new_idx;
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                        if !coalesced {
+                            current_page.push(MarkdownFormBlock::Radio(RadioSpec {
+                                id,
+                                options: vec![opt_label],
+                                default_index: 0,
+                                layout: RadioLayout::Vertical,
+                            }));
+                        }
+                    }
+                    _ => {
+                        let width = crate::html::html_attr(attrs, "width")
+                            .or_else(|| crate::html::html_attr(attrs, "size"))
+                            .and_then(|s| s.trim().parse::<u16>().ok())
+                            .filter(|&w| w > 0);
+                        let masked = input_type == "password"
+                            || attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("masked"));
+                        let prefix = if !prefix_buf.trim().is_empty() {
+                            let mut p = std::mem::take(&mut prefix_buf);
+                            if !p.ends_with(' ') {
+                                p.push(' ');
+                            }
+                            Some(p.trim_start().to_string())
+                        } else {
+                            prefix_buf.clear();
+                            None
+                        };
+                        current_page.push(MarkdownFormBlock::Input {
+                            prefix,
+                            spec: InputFieldSpec {
+                                id,
+                                default_value: value,
+                                width,
+                                multiline: false,
+                                scrollbar: true,
+                                height: 5,
+                                masked,
+                            },
+                        });
+                    }
+                }
+            }
+            crate::html::HtmlToken::StartTag { name, attrs, .. } if name == "button" => {
+                let raw_type = crate::html::html_attr(attrs, "type")
+                    .unwrap_or("submit")
+                    .trim()
+                    .to_ascii_lowercase();
+                let button_type = match raw_type.as_str() {
+                    "ok" => ButtonType::Ok,
+                    "action" | "button" => ButtonType::Action,
+                    "back" => ButtonType::Back,
+                    "forward" | "next" => ButtonType::Forward,
+                    "clipboard-copy" | "copy" => ButtonType::ClipboardCopy,
+                    "cancel" | "reset" => ButtonType::Cancel,
+                    _ => ButtonType::Submit,
+                };
+                let explicit_action = crate::html::html_attr(attrs, "action")
+                    .or_else(|| crate::html::html_attr(attrs, "onclick"))
+                    .map(|s| s.trim().trim_start_matches('#'))
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let action = explicit_action.or_else(|| {
+                    if button_type == ButtonType::Submit {
+                        active_form_action.map(ToOwned::to_owned)
+                    } else {
+                        None
+                    }
+                });
+                let page = crate::html::html_attr(attrs, "page")
+                    .map(|s| s.trim().trim_start_matches('#'))
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let args = crate::html::html_attr(attrs, "args").map(ToOwned::to_owned);
+                let data = crate::html::html_attr(attrs, "data").map(ToOwned::to_owned);
+
+                // Collect inner label text until </button>
+                let mut label = String::new();
+                while i + 1 < tokens.len() {
+                    i += 1;
+                    match &tokens[i] {
+                        crate::html::HtmlToken::EndTag { name: end_n } if end_n == "button" => {
+                            break;
+                        }
+                        crate::html::HtmlToken::Text(t) => label.push_str(t),
+                        _ => {}
+                    }
+                }
+                let label_opt = Some(label.trim().to_string()).filter(|s| !s.is_empty());
+                buttons_row.push(ButtonSpec {
+                    button_type,
+                    action,
+                    args,
+                    data,
+                    page,
+                    label: label_opt,
+                });
+            }
+            crate::html::HtmlToken::StartTag { name, attrs, .. } if name == "a" => {
+                if let Some(href) = crate::html::html_attr(attrs, "href") {
+                    let target = href.trim().trim_start_matches('#').to_string();
+                    let mut label = String::new();
+                    while i + 1 < tokens.len() {
+                        i += 1;
+                        match &tokens[i] {
+                            crate::html::HtmlToken::EndTag { name: end_n } if end_n == "a" => {
+                                break;
+                            }
+                            crate::html::HtmlToken::Text(t) => label.push_str(t),
+                            _ => {}
+                        }
+                    }
+                    if !target.is_empty() {
+                        buttons_row.push(ButtonSpec {
+                            button_type: ButtonType::Action,
+                            action: None,
+                            args: None,
+                            data: None,
+                            page: Some(target),
+                            label: Some(label.trim().to_string()).filter(|s| !s.is_empty()),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    if !prefix_buf.trim().is_empty() {
+        current_page.push(MarkdownFormBlock::Text(prefix_buf.trim().to_string()));
+    }
+    if !buttons_row.is_empty() {
+        current_page.push(MarkdownFormBlock::Buttons(buttons_row));
+    }
+    true
+}
+
+/// Parses an opening `<fieldset align="..." dir="...">` tag line.
+fn parse_html_fieldset_open(
+    line: &str,
+) -> Option<(crate::html::Align, Option<crate::html::TextDir>)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<fieldset") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "fieldset" {
+        return None;
+    }
+    let align = crate::html::extract_html_align(attrs).unwrap_or(crate::html::Align::Start);
+    let dir = crate::html::extract_html_dir(attrs);
+    Some((align, dir))
+}
+
+/// Parses a `<legend>Title</legend>` line inside a `<fieldset>`.
+fn parse_html_legend_line(trimmed: &str) -> Option<String> {
+    if !trimmed.to_ascii_lowercase().starts_with("<legend") {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    let mut in_legend = false;
+    let mut text = String::new();
+    for tok in tokens {
+        match tok {
+            crate::html::HtmlToken::StartTag { name, .. } if name == "legend" => {
+                in_legend = true;
+            }
+            crate::html::HtmlToken::EndTag { name } if name == "legend" => {
+                return Some(text.trim().to_string());
+            }
+            crate::html::HtmlToken::Text(t) if in_legend => text.push_str(&t),
+            _ => {}
+        }
+    }
+    if in_legend && !text.trim().is_empty() {
+        Some(text.trim().to_string())
+    } else {
+        None
+    }
+}
+
+/// Parses an opening `<row gap="2" stack-below="70" dir="ltr|rtl">` tag line.
+fn parse_html_row_open(line: &str) -> Option<(u16, u16, Option<crate::html::TextDir>)> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<row") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "row" {
+        return None;
+    }
+    let gap = crate::html::html_attr(attrs, "gap")
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(2);
+    let stack_below = crate::html::html_attr(attrs, "stack-below")
+        .or_else(|| crate::html::html_attr(attrs, "stack_below"))
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(60);
+    let dir = crate::html::extract_html_dir(attrs);
+    Some((gap, stack_below, dir))
+}
+
+/// Parses an opening `<col width="50%">` tag line.
+fn parse_html_col_open(trimmed: &str) -> Option<ColumnWidth> {
+    if !trimmed.to_ascii_lowercase().starts_with("<col") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "col" {
+        return None;
+    }
+    let width = match crate::html::html_attr(attrs, "width").map(str::trim) {
+        None | Some("") | Some("auto") => ColumnWidth::Auto,
+        Some(s) if s.ends_with('%') => s
+            .trim_end_matches('%')
+            .trim()
+            .parse::<u8>()
+            .ok()
+            .map(|p| ColumnWidth::Percent(p.clamp(1, 100)))
+            .unwrap_or(ColumnWidth::Auto),
+        Some(s) => s
+            .parse::<u16>()
+            .ok()
+            .filter(|&n| n > 0)
+            .map(ColumnWidth::Fixed)
+            .unwrap_or(ColumnWidth::Auto),
+    };
+    Some(width)
+}
+
+/// Parses a single-line aligned or directional HTML text element such as
+/// `<center>Title</center>`, `<p align="right">Text</p>`, or `<div dir="rtl">Text</div>`.
+fn parse_html_aligned_text_line(
+    line: &str,
+) -> Option<(String, crate::html::Align, Option<crate::html::TextDir>)> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('<') || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() < 3 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = tokens.first()? else {
+        return None;
+    };
+    let crate::html::HtmlToken::EndTag { name: end_name } = tokens.last()? else {
+        return None;
+    };
+    if name != end_name {
+        return None;
+    }
+    let align = if name == "center" {
+        Some(crate::html::Align::Center)
+    } else if matches!(
+        name.as_str(),
+        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+    ) {
+        crate::html::extract_html_align(attrs)
+    } else {
+        return None;
+    };
+    let dir = crate::html::extract_html_dir(attrs);
+    if align.is_none() && dir.is_none() {
+        return None;
+    }
+    // Only capture pure text/inline content (not lines containing interactive form controls)
+    let mut inner = String::new();
+    for tok in &tokens[1..tokens.len() - 1] {
+        match tok {
+            crate::html::HtmlToken::Text(t) => inner.push_str(t),
+            crate::html::HtmlToken::StartTag { name: tn, .. }
+                if matches!(tn.as_str(), "input" | "button" | "textarea" | "select") =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    let clean = inner.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    Some((
+        clean.to_string(),
+        align.unwrap_or(crate::html::Align::Start),
+        dir,
+    ))
+}
+
+/// Computes concrete terminal column widths for a `<row>` given `avail_w` and `gap`.
+/// Returns `None` if `avail_w < stack_below` or any column would shrink below 16 cells
+/// (indicating the row should stack vertically).
+pub fn compute_row_column_widths(
+    cols: &[ColumnBlock],
+    avail_w: usize,
+    gap: u16,
+    stack_below: u16,
+) -> Option<Vec<usize>> {
+    if cols.is_empty() || avail_w < stack_below as usize {
+        return None;
+    }
+    let n = cols.len();
+    if n == 1 {
+        return Some(vec![avail_w]);
+    }
+    let total_gap = (gap as usize).saturating_mul(n - 1);
+    if avail_w <= total_gap {
+        return None;
+    }
+    let usable = avail_w - total_gap;
+    let mut widths = vec![0usize; n];
+    let mut used = 0usize;
+    let mut auto_indices = Vec::new();
+
+    for (idx, col) in cols.iter().enumerate() {
+        match col.width {
+            ColumnWidth::Fixed(w) => {
+                let cw = (w as usize).min(usable.saturating_sub(used));
+                widths[idx] = cw;
+                used += cw;
+            }
+            ColumnWidth::Percent(pct) => {
+                let cw = (usable * pct as usize) / 100;
+                widths[idx] = cw;
+                used += cw;
+            }
+            ColumnWidth::Auto => {
+                auto_indices.push(idx);
+            }
+        }
+    }
+
+    if !auto_indices.is_empty() {
+        let rem = usable.saturating_sub(used);
+        let each = rem / auto_indices.len();
+        let mut extra = rem % auto_indices.len();
+        for idx in auto_indices {
+            widths[idx] = each
+                + if extra > 0 {
+                    extra -= 1;
+                    1
+                } else {
+                    0
+                };
+        }
+    }
+
+    // Auto-stack if any column would become too narrow to be readable
+    if widths.iter().any(|&w| w < 16) {
+        return None;
+    }
+    Some(widths)
 }
 
 /// Splits colon-separated arguments inside `{radio:...}` or `{checkbox:...}`,
@@ -1196,12 +2414,16 @@ pub fn find_checkbox_macro_span(s: &str) -> Option<(usize, usize, CheckboxSpec)>
 }
 
 /// Returns true if the Markdown body uses interactive form features (`{input}`,
-/// `{radio}`, `{checkbox}`, `{button}`, `{clear}`, or reserved
-/// `bashmenu-<lang>:id="..."` blocks).
+/// `{radio}`, `{checkbox}`, `{button}`, `{run}`, `{page}`, `{clear}`, or
+/// reserved `bashmenu-<lang>:id="..."` blocks).
 pub fn has_interactive_markdown_form(body: &str) -> bool {
     let doc = parse_interactive_markdown_doc(body);
     !doc.reserved_scripts.is_empty()
         || doc.pages.len() > 1
+        || doc
+            .page_meta
+            .iter()
+            .any(|m| m.id.is_some() || m.title.is_some())
         || doc.pages.iter().flatten().any(|b| {
             matches!(
                 b,
@@ -1209,6 +2431,7 @@ pub fn has_interactive_markdown_form(body: &str) -> bool {
                     | MarkdownFormBlock::Radio(_)
                     | MarkdownFormBlock::Checkbox(_)
                     | MarkdownFormBlock::Buttons(_)
+                    | MarkdownFormBlock::Run { .. }
             )
         })
 }
@@ -1218,196 +2441,6 @@ pub fn has_markdown_form_inputs(body: &str) -> bool {
     parse_markdown_form_blocks(body)
         .iter()
         .any(|b| matches!(b, MarkdownFormBlock::Input { .. }))
-}
-
-/// Escapes `s` for inclusion inside a Bash double-quoted string while keeping
-/// `$` unescaped so runtime Bash variables (`$GUESS`, `${VAR}`) still expand.
-fn escape_for_bash_double_quotes(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '`' => out.push_str("\\`"),
-            '\n' => out.push_str("\\n"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-/// Transpiles a single non-comment Bash line by rewriting `{param:...}`,
-/// `{prompt:...}`, and `{message:...}` macros into live `__bm_*` IPC calls.
-fn transpile_bash_line(line: &str) -> String {
-    if line.trim_start().starts_with('#') {
-        return line.to_string();
-    }
-
-    let mut out = line.to_string();
-
-    // 1. Rewrite `{param...}` and `{prompt...}` into `$(__bm_param ...)`
-    let mut search_from = 0usize;
-    while search_from < out.len() {
-        let mut earliest: Option<(usize, usize, String)> = None;
-        for prefix in ["{param", "{prompt"] {
-            let mut pos = search_from;
-            while let Some(rel) = out[pos..].find(prefix) {
-                let start = pos + rel;
-                if start > 0 && out.as_bytes()[start - 1] == b'{' {
-                    pos = start + prefix.len();
-                    continue;
-                }
-                let after = &out[start + prefix.len()..];
-                if let Some(first_ch) = after.chars().next() {
-                    if first_ch == '}' || first_ch == ':' {
-                        if let Some(end) = scan_balanced_macro_end(&out, start) {
-                            let inner = if first_ch == ':' {
-                                out[start + prefix.len() + 1..end - 1].to_string()
-                            } else {
-                                String::new()
-                            };
-                            if earliest.as_ref().map(|e| start < e.0).unwrap_or(true) {
-                                earliest = Some((start, end, inner));
-                            }
-                            break;
-                        }
-                    }
-                }
-                pos = start + prefix.len();
-            }
-        }
-        let Some((start, end, inner)) = earliest else {
-            break;
-        };
-        let fields = parse_inline_macro_fields(&inner);
-        let title = escape_for_bash_double_quotes(fields.title.as_deref().unwrap_or(""));
-        let text = escape_for_bash_double_quotes(fields.text.as_deref().unwrap_or(""));
-        let def = escape_for_bash_double_quotes(fields.default_value.as_deref().unwrap_or(""));
-        let masked = if fields.masked { "1" } else { "0" };
-        let replacement = format!("$(__bm_param \"{title}\" \"{text}\" \"{def}\" \"{masked}\")");
-        out.replace_range(start..end, &replacement);
-        search_from = start + replacement.len();
-    }
-
-    // 2. Rewrite `{message:...}` into `__bm_message "<title>" "<text>"`
-    search_from = 0;
-    while search_from < out.len() {
-        let Some((rel_start, rel_end, data)) = find_message_macro_span(&out[search_from..]) else {
-            break;
-        };
-        let start = search_from + rel_start;
-        let end = search_from + rel_end;
-        let title = escape_for_bash_double_quotes(data.title.as_deref().unwrap_or(""));
-        let text = escape_for_bash_double_quotes(&data.text);
-        let replacement = format!("__bm_message \"{title}\" \"{text}\"");
-        out.replace_range(start..end, &replacement);
-        search_from = start + replacement.len();
-    }
-
-    // 3. Rewrite `{id:<VAR> = <VALUE>}` assignments into `__bm_set "<VAR>" <VALUE>`
-    //    so scripts can write computed values back to the Markdown document's `{id:...}`.
-    search_from = 0;
-    while search_from < out.len() {
-        let Some(rel_start) = out[search_from..].find("{id:") else {
-            break;
-        };
-        let start = search_from + rel_start;
-        if start > 0 && out.as_bytes()[start - 1] == b'{' {
-            search_from = start + 4;
-            continue;
-        }
-        let Some(end) = scan_balanced_macro_end(&out, start) else {
-            search_from = start + 4;
-            continue;
-        };
-        let inner = out[start + 4..end - 1].trim();
-        if let Some(eq_idx) = inner.find('=') {
-            let var_name = inner[..eq_idx].trim();
-            if is_valid_bash_identifier(var_name) {
-                let raw_val = inner[eq_idx + 1..].trim();
-                let bash_val = if ((raw_val.starts_with('\'') && raw_val.ends_with('\''))
-                    || (raw_val.starts_with('"') && raw_val.ends_with('"')))
-                    && raw_val.len() >= 2
-                {
-                    raw_val.to_string()
-                } else if raw_val.starts_with('`') && raw_val.ends_with('`') && raw_val.len() >= 2 {
-                    let inner_q = escape_for_bash_double_quotes(&raw_val[1..raw_val.len() - 1]);
-                    format!("\"{inner_q}\"")
-                } else {
-                    let inner_q = escape_for_bash_double_quotes(raw_val);
-                    format!("\"{inner_q}\"")
-                };
-                let replacement = format!("__bm_set \"{var_name}\" {bash_val}");
-                out.replace_range(start..end, &replacement);
-                search_from = start + replacement.len();
-                continue;
-            }
-        }
-        search_from = start + 4;
-    }
-
-    // 4. Rewrite `{id:<VAR>}` reads into `${<VAR>:-}` so form input variables expand
-    //    both inside `{param:...}` / `{message:...}` strings and regular Bash lines.
-    search_from = 0;
-    while search_from < out.len() {
-        let Some(rel_start) = out[search_from..].find("{id:") else {
-            break;
-        };
-        let start = search_from + rel_start;
-        if start > 0 && out.as_bytes()[start - 1] == b'{' {
-            search_from = start + 4;
-            continue;
-        }
-        let after_prefix = &out[start + 4..];
-        if let Some(rel_close) = after_prefix.find('}') {
-            let var_name = after_prefix[..rel_close].trim();
-            if is_valid_bash_identifier(var_name) {
-                let end = start + 4 + rel_close + 1;
-                let replacement = format!("${{{var_name}:-}}");
-                out.replace_range(start..end, &replacement);
-                search_from = start + replacement.len();
-                continue;
-            }
-        }
-        search_from = start + 4;
-    }
-
-    out
-}
-
-/// Transpiles a `bashmenu-bash` code block into a runnable Bash script wired to
-/// `bashmenu`'s UI-RPC socket via `self_bin`.
-pub fn transpile_bashmenu_bash(raw_code: &str, self_bin: &Path) -> String {
-    let bin_quoted = posix_shell_quote(&self_bin.to_string_lossy());
-    let mut script = String::new();
-    script.push_str("#!/usr/bin/env bash\n");
-    script.push_str(&format!("__BM_BIN={bin_quoted}\n"));
-    script.push_str("__bm_param() { \"$__BM_BIN\" --ui-rpc-param \"$1\" \"$2\" \"$3\" \"$4\"; }\n");
-    script.push_str("__bm_message() { \"$__BM_BIN\" --ui-rpc-message \"$1\" \"$2\"; }\n");
-    script.push_str("__bm_toast() { \"$__BM_BIN\" --ui-rpc-toast \"$1\" \"$2\"; }\n");
-    script.push_str("__bm_placeholder() { \"$__BM_BIN\" --ui-rpc-placeholder \"$1\"; }\n");
-    script.push_str("__bm_set() { \"$__BM_BIN\" --ui-rpc-set-var \"$1\" \"$2\"; }\n");
-    script.push_str("bm_param() { __bm_param \"${1:-}\" \"${2:-}\" \"${3:-}\" \"${4:-0}\"; }\n");
-    script.push_str("bm_message() { __bm_message \"${1:-}\" \"${2:-}\"; }\n");
-    script.push_str("bm_toast() { __bm_toast \"${1:-}\" \"${2:-}\"; }\n");
-    script.push_str("bm_set() { __bm_set \"${1:-}\" \"${2:-}\"; }\n");
-
-    let mut first_line = true;
-    for line in raw_code.split_inclusive('\n') {
-        if first_line && line.starts_with("#!") {
-            first_line = false;
-            continue;
-        }
-        first_line = false;
-        let has_nl = line.ends_with('\n');
-        let core = line.trim_end_matches(['\r', '\n']);
-        script.push_str(&transpile_bash_line(core));
-        if has_nl {
-            script.push('\n');
-        }
-    }
-
-    script
 }
 
 #[cfg(test)]
@@ -1450,38 +2483,6 @@ You are user: {user}
             }
             other => panic!("expected Markdown segment, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn test_transpile_bashmenu_bash_preserves_runtime_vars() {
-        let code = r#"#!/usr/bin/env bash
-# comment with {param:'ignored'}
-while true; do
-    GUESS="{param:'Guess a number {id:guestName} (q to quit):'}"
-    case "$GUESS" in
-        [Qq]*) echo "Aborted."; exit 1;;
-        *) {message:"You entered $GUESS. Age: {id: guestAge} (escaped: {{id:guestName}})"} ;;
-    esac
-    {id:api_result="$GUESS"}
-    {id:summary="Hi {id:guestName}, last guess: ${GUESS:-none}"}
-    {id:raw_note='Keep $literal'}
-done
-"#;
-        let out = transpile_bashmenu_bash(code, Path::new("/usr/local/bin/bashmenu"));
-        assert!(out.contains("__BM_BIN='/usr/local/bin/bashmenu'"));
-        assert!(out.contains("__bm_set()"));
-        assert!(out.contains("# comment with {param:'ignored'}"));
-        assert!(out.contains(
-            "GUESS=\"$(__bm_param \"\" \"Guess a number ${guestName:-} (q to quit):\" \"\" \"0\")\""
-        ));
-        assert!(out.contains(
-            "*) __bm_message \"\" \"You entered $GUESS. Age: ${guestAge:-} (escaped: {{id:guestName}})\" ;;"
-        ));
-        assert!(out.contains("__bm_set \"api_result\" \"$GUESS\""));
-        assert!(
-            out.contains("__bm_set \"summary\" \"Hi ${guestName:-}, last guess: ${GUESS:-none}\"")
-        );
-        assert!(out.contains("__bm_set \"raw_note\" 'Keep $literal'"));
     }
 
     #[test]
@@ -1677,5 +2678,227 @@ echo \"shown literally\"
         // Escaped macros are ignored
         assert!(find_radio_macro_span(r#"{{radio: rdoValue: "A": "B"}}"#).is_none());
         assert!(find_checkbox_macro_span(r#"{{checkbox: flag: "Label"}}"#).is_none());
+    }
+
+    #[test]
+    fn test_parse_run_page_and_navigation_buttons() {
+        let md = r#"
+```bashmenu-bash: id="init"
+{id:greeting="hi"}
+```
+
+{page: id="page1": title="Step 1"}
+{run: init}
+Welcome! Escaped: {{run: init}} and {{page}}
+{button: type="forward"} {button: text="Skip": action="{forward}"}
+
+{page: id="page2": title="Step 2"}
+{run: action="init"}
+{button: type="back"} {button: type="action": text="Go to page 1": page="page1"}
+
+{clear}
+Legacy page 3
+{button: text="Back Shorthand": action="{back}"}
+"#;
+        assert!(has_interactive_markdown_form(md));
+        let doc = parse_interactive_markdown_doc(md);
+        assert_eq!(doc.pages.len(), 3);
+        assert_eq!(doc.page_meta.len(), 3);
+        assert_eq!(doc.page_meta[0].id.as_deref(), Some("page1"));
+        assert_eq!(doc.page_meta[0].title.as_deref(), Some("Step 1"));
+        assert_eq!(doc.page_meta[1].id.as_deref(), Some("page2"));
+        assert_eq!(doc.page_meta[1].title.as_deref(), Some("Step 2"));
+        assert_eq!(doc.page_meta[2].id, None);
+        assert_eq!(doc.page_meta[2].title, None);
+
+        assert!(doc.pages[0]
+            .iter()
+            .any(|b| matches!(b, MarkdownFormBlock::Run { id, args: None } if id == "init")));
+        assert!(doc.pages[1]
+            .iter()
+            .any(|b| matches!(b, MarkdownFormBlock::Run { id, args: None } if id == "init")));
+
+        // Page 0 buttons: Forward + action="{forward}" shorthand
+        assert!(doc.pages[0].iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Buttons(btns)
+                if btns.len() == 2
+                    && btns[0].button_type == ButtonType::Forward
+                    && btns[1].button_type == ButtonType::Forward
+                    && btns[1].action.is_none()
+        )));
+
+        // Page 1 buttons: Back + page="page1"
+        assert!(doc.pages[1].iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Buttons(btns)
+                if btns.len() == 2
+                    && btns[0].button_type == ButtonType::Back
+                    && btns[1].button_type == ButtonType::Action
+                    && btns[1].page.as_deref() == Some("page1")
+                    && btns[1].label.as_deref() == Some("Go to page 1")
+        )));
+
+        // Page 2 button: action="{back}" shorthand
+        assert!(doc.pages[2].iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Buttons(btns)
+                if btns.len() == 1
+                    && btns[0].button_type == ButtonType::Back
+                    && btns[0].action.is_none()
+        )));
+
+        // Escaped directives remain untouched
+        assert!(find_run_macro_span("{{run: init}}").is_none());
+        assert!(parse_page_directive("{{page: id=\"x\"}}").is_none());
+    }
+
+    #[test]
+    fn test_button_and_run_args_splitting_and_per_token_id_expansion() {
+        // Shell-style word splitting preserves quoted spaces and colons
+        assert_eq!(
+            split_shell_args("--markdown -test --url 'https://example.com' --msg \"hello world\""),
+            vec![
+                "--markdown",
+                "-test",
+                "--url",
+                "https://example.com",
+                "--msg",
+                "hello world"
+            ]
+        );
+
+        // Per-token {id:...} expansion keeps spaces inside a variable value as a single token
+        let vars = std::collections::HashMap::from([("guest".to_string(), "Jane Doe".to_string())]);
+        assert_eq!(
+            expand_script_args(Some("--user {id:guest} --verbose"), &vars),
+            vec!["--user", "Jane Doe", "--verbose"]
+        );
+
+        // Parsing `{button: ...: args="..."}` and `{run: ...: args="..."}`
+        let (_, _, btn) = find_button_macro_span(
+            r#"{button: type="action": text="Deploy": action="deploy": args="update 'dry run' --user {id:guest}"}"#,
+        )
+        .expect("parse button with args");
+        assert_eq!(btn.action.as_deref(), Some("deploy"));
+        assert_eq!(
+            btn.args.as_deref(),
+            Some("update 'dry run' --user {id:guest}")
+        );
+
+        let (_, _, run_id, run_args) =
+            find_run_macro_span(r#"{run: init: args="--fast --env staging"}"#)
+                .expect("parse run with args");
+        assert_eq!(run_id, "init");
+        assert_eq!(run_args.as_deref(), Some("--fast --env staging"));
+    }
+
+    #[test]
+    fn test_clipboard_copy_button_parsing() {
+        let (_, _, btn) = find_button_macro_span(
+            r#"{button: type="clipboard-copy": text="Copy Report": data="OS: {id:guestOS}\nUser: {user}"}"#,
+        )
+        .expect("parse clipboard-copy button");
+        assert_eq!(btn.button_type, ButtonType::ClipboardCopy);
+        assert_eq!(btn.display_label(), "Copy Report");
+        assert_eq!(btn.data.as_deref(), Some("OS: {id:guestOS}\nUser: {user}"));
+
+        // Default label is "Copy"
+        let (_, _, def_btn) =
+            find_button_macro_span(r#"{button: type="clipboard-copy": data="hello"}"#)
+                .expect("parse default clipboard-copy button");
+        assert_eq!(def_btn.display_label(), "Copy");
+    }
+
+    #[test]
+    fn test_parse_html_spa_sections_forms_and_polyglot_scripts() {
+        let doc_src = r##"<section id="setup" title="Server Setup" dir="rtl">
+# Welcome
+
+<form action="#save_cfg">
+<label>Host:</label> <input type="text" name="host" value="localhost" width="24" />
+<label>Token:</label> <input type="password" name="token" width="20" />
+<input type="checkbox" name="tls" checked /> Enable TLS
+<input type="radio" name="env" value="dev" /> Dev
+<input type="radio" name="env" value="prod" checked /> Prod
+<textarea name="notes" rows="4">
+Line A
+Line B
+</textarea>
+<button type="submit">Save</button> <button type="button" action="#ping">Ping</button> <a href="#logs">Logs</a>
+</form>
+</section>
+
+<section id="logs" title="Logs">
+All good!
+</section>
+
+<script id="save_cfg" lang="python">
+import os
+print(os.environ.get("BASHMENU_FORM_JSON"))
+</script>
+<script id="ping" lang="bash">
+echo "pong"
+</script>
+"##;
+        let doc = parse_interactive_markdown_doc(doc_src);
+
+        // Two SPA pages parsed from <section>
+        assert_eq!(doc.pages.len(), 2);
+        assert_eq!(doc.page_meta[0].id.as_deref(), Some("setup"));
+        assert_eq!(doc.page_meta[0].title.as_deref(), Some("Server Setup"));
+        assert_eq!(doc.page_meta[0].dir, Some(crate::html::TextDir::Rtl));
+        assert_eq!(doc.page_meta[1].id.as_deref(), Some("logs"));
+        assert_eq!(doc.page_meta[1].title.as_deref(), Some("Logs"));
+
+        // Polyglot <script> blocks held in reserve
+        let save_script = doc
+            .reserved_scripts
+            .get("save_cfg")
+            .expect("save_cfg python script");
+        assert_eq!(save_script.language, "python3");
+        assert!(save_script.code.contains("BASHMENU_FORM_JSON"));
+        let ping_script = doc.reserved_scripts.get("ping").expect("ping bash script");
+        assert_eq!(ping_script.language, "bash");
+
+        // Form controls lowered to MarkdownFormBlock
+        let p0 = &doc.pages[0];
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Input { prefix: Some(p), spec }
+                if p.contains("Host:") && spec.id == "host" && spec.default_value == "localhost" && spec.width == Some(24) && !spec.masked
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Input { spec, .. } if spec.id == "token" && spec.masked
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Checkbox(c) if c.id == "tls" && c.default_checked && c.label == "Enable TLS"
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Radio(r) if r.id == "env" && r.options == vec!["dev", "prod"] && r.default_index == 1
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Input { spec, .. } if spec.id == "notes" && spec.multiline && spec.height == 4 && spec.default_value == "Line A\nLine B"
+        )));
+        // Buttons row inherits form action "#save_cfg" for submit, explicit "#ping" for button, page="logs" for <a>
+        let btns = p0
+            .iter()
+            .find_map(|b| match b {
+                MarkdownFormBlock::Buttons(v) => Some(v),
+                _ => None,
+            })
+            .expect("buttons row");
+        assert_eq!(btns.len(), 3);
+        assert_eq!(btns[0].button_type, ButtonType::Submit);
+        assert_eq!(btns[0].action.as_deref(), Some("save_cfg"));
+        assert_eq!(btns[0].display_label(), "Save");
+        assert_eq!(btns[1].button_type, ButtonType::Action);
+        assert_eq!(btns[1].action.as_deref(), Some("ping"));
+        assert_eq!(btns[2].page.as_deref(), Some("logs"));
+        assert_eq!(btns[2].display_label(), "Logs");
     }
 }

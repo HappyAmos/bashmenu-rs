@@ -8,7 +8,6 @@ rustc-ice-*.txt
 # Editors & OS metadata
 .idea/
 .vscode/
-.agents/
 *.swp
 .*.swp
 *~

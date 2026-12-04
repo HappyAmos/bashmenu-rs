@@ -1012,6 +1012,8 @@ impl ItemEditModal {
                 | "message"
                 | "info"
                 | "imarkdown"
+                | "imh"
+                | "ihtml"
                 | "python"
         )
     }
@@ -1211,7 +1213,7 @@ impl ItemEditModal {
             "confirm" => "[CNF]",
             "message" => "[MSG]",
             "info" => "[INF]",
-            "imarkdown" => "[IMD]",
+            "imarkdown" | "imh" | "ihtml" => "[IMH]",
             "python" => "[PY ]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
@@ -1232,7 +1234,7 @@ impl ItemEditModal {
             "confirm" => "Confirm Dialog",
             "message" => "Message Popup",
             "info" => "Info Modal",
-            "imarkdown" => "Interactive Markdown",
+            "imarkdown" | "imh" | "ihtml" => "Interactive Markdown/HTML",
             "python" => "Python Routine",
             "inject_block" => "Inject Block",
             "theme_selector" => "Theme Selector",
@@ -1884,7 +1886,14 @@ impl ItemEditModal {
                     };
                 }
                 "submenu" => {
-                    if item.submenu.is_none() {
+                    if let Some(ref mut sub) = item.submenu {
+                        if sub.title.trim().is_empty()
+                            || sub.title == self.item.label
+                            || sub.title == "New submenu"
+                        {
+                            sub.title = item.label.clone();
+                        }
+                    } else {
                         item.submenu = Some(bashmenu_core::Submenu {
                             title: item.label.clone(),
                             items: Vec::new(),
@@ -2720,7 +2729,11 @@ impl FormRow {
                     display_chars.push(' ');
                 }
                 let display_str: String = display_chars.into_iter().collect();
-                let full_display = format!(" {} ", display_str);
+                let full_display = if !is_active && styles.use_unfocused_input_brackets {
+                    format!("[{}]", display_str)
+                } else {
+                    format!(" {} ", display_str)
+                };
                 buf.set_string(inner.x + 2, y, &full_display, box_style);
 
                 if is_active {
@@ -2889,7 +2902,11 @@ impl FormRow {
                     display_chars.push(' ');
                 }
                 let display_str: String = display_chars.into_iter().collect();
-                let full_display = format!(" {} ", display_str);
+                let full_display = if !is_inp_active && styles.use_unfocused_input_brackets {
+                    format!("[{}]", display_str)
+                } else {
+                    format!(" {} ", display_str)
+                };
                 buf.set_string(inner.x + 2, y, &full_display, inp_style);
 
                 if is_inp_active {
@@ -2960,16 +2977,28 @@ impl FormRow {
                 buf.set_string(inner.x + 2, y, &clipped_chk, style);
             }
             FormRow::PreviewBox(preview) => {
-                let border_style = Style::default().fg(Color::Cyan);
-                let text_style = Style::default()
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD);
+                let b = &styles.borders;
+                let border_style = Style::default().fg(styles.border).bg(styles.background);
+                let mut text_style = styles.text.add_modifier(Modifier::BOLD);
+                if text_style.bg.is_none() || text_style.bg == Some(Color::Reset) {
+                    text_style = text_style.bg(styles.background);
+                }
                 let target_w = avail_w.saturating_sub(4);
                 let clipped_preview: String = preview.chars().take(target_w).collect();
-                let box_str = format!("┌─{}─┐", "─".repeat(target_w));
-                let content_str = format!("│ {:<width$} │", clipped_preview, width = target_w);
-                buf.set_string(inner.x + 2, y, &content_str, text_style);
-                buf.set_string(inner.x + 2, y.saturating_sub(1), &box_str, border_style);
+                let top_str = format!(
+                    "{}{}{}",
+                    b.border_top_left,
+                    b.border_horizontal_top.repeat(target_w + 2),
+                    b.border_top_right
+                );
+                let inner_content = format!(" {:<width$} ", clipped_preview, width = target_w);
+                let content_line = ratatui::text::Line::from(vec![
+                    ratatui::text::Span::styled(b.border_vertical_left.clone(), border_style),
+                    ratatui::text::Span::styled(inner_content, text_style),
+                    ratatui::text::Span::styled(b.border_vertical_right.clone(), border_style),
+                ]);
+                buf.set_string(inner.x + 2, y.saturating_sub(1), &top_str, border_style);
+                buf.set_line(inner.x + 2, y, &content_line, avail_w as u16);
             }
         }
     }

@@ -107,7 +107,7 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
             "confirm" => "[CNF]",
             "message" => "[MSG]",
             "info" => "[INF]",
-            "imarkdown" => "[IMD]",
+            "imarkdown" | "imh" | "ihtml" => "[IMH]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
             "notebook" => "[NBK]",

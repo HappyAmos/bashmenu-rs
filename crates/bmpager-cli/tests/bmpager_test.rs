@@ -15,7 +15,8 @@ fn test_bmpager_help_and_version() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Usage: command | bmpager [options]"));
-    assert!(stdout.contains("-m, --markdown"));
+    assert!(stdout.contains("-i, --imh,"));
+    assert!(stdout.contains("--markdown, --html"));
     assert!(stdout.contains("-w, --wrap"));
     assert!(stdout.contains("+N"));
     assert!(stdout.contains("+/PATTERN"));
@@ -447,6 +448,124 @@ fn test_bmpager_markdown_image_before_setext_rule_no_orphan_heading() {
         !stdout.contains("## \x1b[0m"),
         "must not emit orphan empty `## ` heading:\n{stdout}"
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bmpager_syntax_highlighting_and_no_syntax_override() {
+    let dir = std::env::temp_dir().join(format!("bmpager_syntax_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let rs_path = dir.join("demo.rs");
+    std::fs::write(&rs_path, "fn main() {\n    let x = 42;\n}\n").expect("write demo.rs");
+
+    // 1. Auto-detected Rust file emits ANSI syntax highlighting by default
+    let out = bmpager_cmd()
+        .arg(rs_path.to_str().unwrap())
+        .output()
+        .expect("run bmpager on demo.rs");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("\x1b["),
+        "Expected ANSI syntax highlighting on .rs file:\n{stdout}"
+    );
+    assert!(stdout.contains("main"));
+
+    // 2. `--no-syntax` suppresses syntax highlighting
+    let out_plain = bmpager_cmd()
+        .args(["--no-syntax", rs_path.to_str().unwrap()])
+        .output()
+        .expect("run bmpager --no-syntax on demo.rs");
+    assert!(out_plain.status.success());
+    let stdout_plain = String::from_utf8_lossy(&out_plain.stdout);
+    assert!(
+        !stdout_plain.contains("\x1b["),
+        "Expected no ANSI escapes under --no-syntax:\n{stdout_plain}"
+    );
+
+    // 3. Markdown fenced Rust code block is highlighted inside `--markdown`
+    let md_path = dir.join("code.md");
+    std::fs::write(&md_path, "# Demo\n\n```rust\nfn hi() { let n = 7; }\n```\n")
+        .expect("write code.md");
+    let out_md = bmpager_cmd()
+        .args(["--markdown", md_path.to_str().unwrap()])
+        .output()
+        .expect("run bmpager --markdown on code.md");
+    assert!(out_md.status.success());
+    let stdout_md = String::from_utf8_lossy(&out_md.stdout);
+    assert!(stdout_md.contains("Demo"));
+    assert!(stdout_md.contains("fn"));
+    assert!(stdout_md.contains("\x1b["));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bmpager_markdown_file_renders_plain_text_without_markdown_flag() {
+    let dir = std::env::temp_dir().join(format!("bmpager_plain_md_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let md_path = dir.join("notes.md");
+    let raw_md = "# Heading 1\n\n**Bold** and `inline_code`\n";
+    std::fs::write(&md_path, raw_md).expect("write notes.md");
+
+    // Without --markdown (and without --syntax), .md files must render as plain text (no ANSI formatting)
+    let out_plain = bmpager_cmd()
+        .arg(md_path.to_str().unwrap())
+        .output()
+        .expect("run bmpager on notes.md without flags");
+    assert!(out_plain.status.success());
+    let stdout_plain = String::from_utf8_lossy(&out_plain.stdout);
+    assert!(
+        !stdout_plain.contains("\x1b["),
+        "bmpager must not format Markdown without --markdown flag:\n{stdout_plain}"
+    );
+    assert!(stdout_plain.contains("# Heading 1"));
+    assert!(stdout_plain.contains("**Bold** and `inline_code`"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bmpager_help_alignment_and_imh_shorthand() {
+    // 1. Verify `--help` lists `-i, --imh,` before `--markdown, --html` and
+    //    keeps every Options description strictly aligned at column 20.
+    let help = bmpager_cmd()
+        .arg("--help")
+        .env("BASHMENU_LOCALE", "en_US")
+        .output()
+        .expect("run bmpager --help");
+    assert!(help.status.success());
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        stdout.contains(
+            "  -i, --imh,        Render input formatted as Markdown/HTML.\n  --markdown, --html\n"
+        ),
+        "expected aligned -i, --imh, entry in bmpager --help:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("  -m,"),
+        "legacy -m shorthand should remain hidden from bmpager --help:\n{stdout}"
+    );
+
+    // 2. Verify `-i`, `--imh`, and hidden legacy `-m` all enable formatted output.
+    let dir = std::env::temp_dir().join(format!("bmpager_imh_flags_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let md_path = dir.join("sample.md");
+    std::fs::write(&md_path, "# Title\n\n**Bold**\n").unwrap();
+
+    for flag in ["-i", "--imh", "-m"] {
+        let out = bmpager_cmd()
+            .args([flag, md_path.to_str().unwrap()])
+            .output()
+            .expect("run bmpager with formatted flag");
+        assert!(out.status.success(), "flag {flag} should succeed");
+        let rendered = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            rendered.contains("\x1b["),
+            "flag {flag} should emit ANSI formatted Markdown:\n{rendered}"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

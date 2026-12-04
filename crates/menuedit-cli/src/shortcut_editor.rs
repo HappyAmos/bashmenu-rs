@@ -1639,18 +1639,22 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
     let app_config = load_config(&config_path).unwrap_or_default();
     let use_nerd = app_config.settings.use_nerd_fonts.unwrap_or(false);
     let themes = load_themes(&themes_path).unwrap_or_default();
-    let active_theme = themes.get(&app_config.theme);
+    let active_theme = if bashmenu_core::is_default_theme_spec(&app_config.theme) {
+        None
+    } else {
+        themes.get(&app_config.theme)
+    };
     let styles = active_theme
         .map(|t| {
             ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::ShortcutEdit)
         })
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
 
     let shortcuts_cfg = if shortcuts_path.exists() {
         load_shortcuts(&shortcuts_path).unwrap_or_default()
@@ -2779,17 +2783,25 @@ fn draw_input(
         styles.input_box_unfocused
     };
     let w = rect.width as usize;
+    if !focused && styles.use_unfocused_input_brackets && w >= 2 {
+        let inner_w = w - 2;
+        let visible: String = input.chars.iter().take(inner_w).collect();
+        let padded = format!("[{:<width$}]", visible, width = inner_w);
+        buf.set_string(rect.x, rect.y, &padded, base);
+        return;
+    }
     let start = input.scroll_for_width(w);
     let sel = input.selection_range();
+    let cursor_st = ResolvedThemeStyles::cursor_style_for(base);
     for col in 0..w {
         let idx = start + col;
         let ch = input.chars.get(idx).copied().unwrap_or(' ');
         let mut st = base;
         if sel.is_some_and(|(a, b)| idx >= a && idx < b) {
-            st = st.add_modifier(Modifier::REVERSED);
+            st = cursor_st;
         }
         if focused && idx == input.cursor {
-            st = base.add_modifier(Modifier::REVERSED);
+            st = cursor_st;
         }
         buf[(rect.x + col as u16, rect.y)]
             .set_symbol(&ch.to_string())

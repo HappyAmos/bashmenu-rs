@@ -1,8 +1,9 @@
 //! Formatted note viewer modal with interactive markdown checkboxes and scrolling.
 
 use super::frame::render_modal_frame;
+use crate::markdown::{render_commonmark_lines, CommonMarkRenderOptions};
 use crate::style::ResolvedThemeStyles;
-use bashmenu_core::t;
+use bashmenu_core::{t, SyntaxToken};
 use crossterm::event::{KeyCode, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -517,356 +518,36 @@ impl NoteViewerModal {
         inner
     }
 
-    /// Builds wrapped visual markdown lines for the note body constrained to `avail_w`.
+    /// Builds wrapped CommonMark + GFM visual lines for the note body
+    /// constrained to `avail_w`, preserving raw line indices for interactive
+    /// checkbox toggling and selection.
     fn build_visible_entries(
         &self,
         styles: &ResolvedThemeStyles,
         avail_w: usize,
     ) -> Vec<(usize, Line<'static>)> {
-        let mut visible_entries: Vec<(usize, Line<'static>)> = Vec::new();
+        let syn = &styles.syntax;
 
         if self.content.trim().is_empty() {
             let empty_span = Span::styled(
                 "*(Empty note — press 'e' to edit content)*",
-                Style::default()
-                    .fg(Color::DarkGray)
+                syn.style_for_token(SyntaxToken::Comment)
                     .add_modifier(Modifier::ITALIC),
             );
-            visible_entries.push((0, Line::from(vec![empty_span])));
-            return visible_entries;
+            return vec![(0, Line::from(vec![empty_span]))];
         }
 
-        let raw_lines: Vec<&str> = self.content.lines().collect();
-        let mut in_code_block = false;
-        let code_border_style = Style::default().fg(Color::Cyan).add_modifier(Modifier::DIM);
-        let heading_style = Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD);
-
-        for (idx, line) in raw_lines.iter().enumerate() {
-            let trimmed = line.trim();
-
-            // 1. Fenced Code Block Markers
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                if !in_code_block {
-                    in_code_block = true;
-                    let lang = trimmed.trim_start_matches(['`', '~']).trim();
-                    let label = if lang.is_empty() { "Code" } else { lang };
-                    let prefix = format!("┌─ [{}] ", label);
-                    let prefix_w = unicode_width::UnicodeWidthStr::width(prefix.as_str());
-                    let top_str = if avail_w <= 2 {
-                        "─".repeat(avail_w)
-                    } else if prefix_w + 1 >= avail_w {
-                        let clipped: String =
-                            prefix.chars().take(avail_w.saturating_sub(1)).collect();
-                        format!("{clipped}┐")
-                    } else {
-                        let bar_len = avail_w.saturating_sub(prefix_w + 1);
-                        format!("{prefix}{}┐", "─".repeat(bar_len))
-                    };
-                    visible_entries.push((
-                        idx,
-                        Line::from(vec![Span::styled(top_str, code_border_style)]),
-                    ));
-                } else {
-                    in_code_block = false;
-                    let bot_str = if avail_w >= 2 {
-                        format!("└{}┘", "─".repeat(avail_w.saturating_sub(2)))
-                    } else {
-                        "─".repeat(avail_w)
-                    };
-                    visible_entries.push((
-                        idx,
-                        Line::from(vec![Span::styled(bot_str, code_border_style)]),
-                    ));
-                }
-                continue;
-            }
-
-            // 2. Lines Inside Fenced Code Block
-            if in_code_block {
-                let code_w = avail_w.saturating_sub(4).max(1);
-                let chars: Vec<char> = line.chars().collect();
-                if chars.is_empty() {
-                    visible_entries.push((
-                        idx,
-                        Line::from(vec![
-                            Span::styled("│ ", code_border_style),
-                            Span::styled(" ".repeat(code_w), Style::default().fg(Color::Yellow)),
-                            Span::styled(" │", code_border_style),
-                        ]),
-                    ));
-                } else {
-                    let mut start = 0;
-                    while start < chars.len() {
-                        let mut end = start;
-                        let mut cur_w = 0;
-                        while end < chars.len() {
-                            let cw =
-                                unicode_width::UnicodeWidthChar::width(chars[end]).unwrap_or(1);
-                            if cur_w + cw > code_w && end > start {
-                                break;
-                            }
-                            cur_w += cw;
-                            end += 1;
-                        }
-                        let chunk: String = chars[start..end].iter().collect();
-                        let pad = code_w.saturating_sub(cur_w);
-                        visible_entries.push((
-                            idx,
-                            Line::from(vec![
-                                Span::styled("│ ", code_border_style),
-                                Span::styled(
-                                    format!("{chunk}{}", " ".repeat(pad)),
-                                    Style::default().fg(Color::Yellow),
-                                ),
-                                Span::styled(" │", code_border_style),
-                            ]),
-                        ));
-                        start = end;
-                    }
-                }
-                continue;
-            }
-
-            // 3. Skip completed checkboxes if hide-completed is active
-            if !self.show_completed && is_completed_checkbox(line) {
-                continue;
-            }
-
-            // 4. Horizontal Rules
-            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-                visible_entries.push((
-                    idx,
-                    Line::from(vec![Span::styled("─".repeat(avail_w), styles.divider)]),
-                ));
-                continue;
-            }
-
-            // 5. Headings
-            if let Some(h1) = trimmed.strip_prefix("# ") {
-                for wl in textwrap_simple(h1, avail_w.saturating_sub(2)) {
-                    visible_entries.push((
-                        idx,
-                        Line::from(vec![Span::styled(format!("# {}", wl), heading_style)]),
-                    ));
-                }
-                continue;
-            }
-            if let Some(h2) = trimmed.strip_prefix("## ") {
-                for wl in textwrap_simple(h2, avail_w.saturating_sub(3)) {
-                    visible_entries.push((
-                        idx,
-                        Line::from(vec![Span::styled(format!("## {}", wl), heading_style)]),
-                    ));
-                }
-                continue;
-            }
-            if let Some(h3) = trimmed.strip_prefix("### ") {
-                for wl in textwrap_simple(h3, avail_w.saturating_sub(4)) {
-                    visible_entries.push((
-                        idx,
-                        Line::from(vec![Span::styled(format!("### {}", wl), heading_style)]),
-                    ));
-                }
-                continue;
-            }
-
-            // 6. Blockquotes
-            if let Some(bq) = trimmed.strip_prefix("> ") {
-                for wl in textwrap_simple(bq, avail_w.saturating_sub(3)) {
-                    let bar = Span::styled(
-                        "│ ",
-                        Style::default().fg(Color::Cyan).add_modifier(Modifier::DIM),
-                    );
-                    let mut spans = vec![bar];
-                    spans.extend(parse_markdown_spans(
-                        &wl,
-                        styles.text.add_modifier(Modifier::ITALIC),
-                    ));
-                    visible_entries.push((idx, Line::from(spans)));
-                }
-                continue;
-            }
-
-            // 7. Checkboxes
-            if let Some((indent_len, is_checked, rest)) = parse_checkbox_line(line) {
-                let margin = indent_len + 6;
-                let is_sel = idx == self.selected_line;
-                let (check_box_span, base_st) = if is_checked {
-                    let cb_style = if is_sel {
-                        Style::default()
-                            .fg(Color::DarkGray)
-                            .add_modifier(Modifier::DIM)
-                    } else {
-                        Style::default().fg(Color::Green)
-                    };
-                    (
-                        Span::styled("- [x] ", cb_style),
-                        Style::default()
-                            .fg(Color::DarkGray)
-                            .add_modifier(Modifier::DIM),
-                    )
-                } else {
-                    let cb_style = if is_sel {
-                        styles.text
-                    } else {
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD)
-                    };
-                    (Span::styled("- [ ] ", cb_style), styles.text)
-                };
-
-                let wrapped = textwrap_simple(rest, avail_w.saturating_sub(margin));
-                if wrapped.is_empty() {
-                    let mut spans = Vec::new();
-                    if indent_len > 0 {
-                        spans.push(Span::styled(" ".repeat(indent_len), base_st));
-                    }
-                    spans.push(check_box_span);
-                    visible_entries.push((idx, Line::from(spans)));
-                } else {
-                    for (w_idx, wl) in wrapped.iter().enumerate() {
-                        let mut spans = Vec::new();
-                        if w_idx == 0 {
-                            if indent_len > 0 {
-                                spans.push(Span::styled(" ".repeat(indent_len), base_st));
-                            }
-                            spans.push(check_box_span.clone());
-                        } else {
-                            spans.push(Span::styled(" ".repeat(margin), base_st));
-                        }
-                        spans.extend(parse_markdown_spans(wl, base_st));
-                        visible_entries.push((idx, Line::from(spans)));
-                    }
-                }
-                continue;
-            }
-
-            // 8. Bullet Lists (- , * , + )
-            if let Some((indent_len, bullet_rest)) = parse_bullet_line(line) {
-                let margin = indent_len + 2;
-                let wrapped = textwrap_simple(bullet_rest, avail_w.saturating_sub(margin));
-                if wrapped.is_empty() {
-                    let mut spans = Vec::new();
-                    if indent_len > 0 {
-                        spans.push(Span::styled(" ".repeat(indent_len), styles.text));
-                    }
-                    spans.push(Span::styled("• ", Style::default().fg(Color::Cyan)));
-                    visible_entries.push((idx, Line::from(spans)));
-                } else {
-                    for (w_idx, wl) in wrapped.iter().enumerate() {
-                        let mut spans = Vec::new();
-                        if w_idx == 0 {
-                            if indent_len > 0 {
-                                spans.push(Span::styled(" ".repeat(indent_len), styles.text));
-                            }
-                            spans.push(Span::styled("• ", Style::default().fg(Color::Cyan)));
-                        } else {
-                            spans.push(Span::styled(" ".repeat(margin), styles.text));
-                        }
-                        spans.extend(parse_markdown_spans(wl, styles.text));
-                        visible_entries.push((idx, Line::from(spans)));
-                    }
-                }
-                continue;
-            }
-
-            // 9. Standard Text Lines with Inline Markdown
-            let wrapped = textwrap_simple(line, avail_w);
-            if wrapped.is_empty() {
-                visible_entries.push((idx, Line::from(vec![Span::styled("", styles.text)])));
-            } else {
-                for wl in wrapped {
-                    let spans = parse_markdown_spans(&wl, styles.text);
-                    visible_entries.push((idx, Line::from(spans)));
-                }
-            }
-        }
-
-        visible_entries
+        render_commonmark_lines(
+            &self.content,
+            avail_w,
+            styles,
+            CommonMarkRenderOptions {
+                hide_completed_tasks: !self.show_completed,
+                allow_bbcode: false,
+                fill_background: false,
+            },
+        )
     }
-}
-
-/// Parses inline code backticks (`` `code` ``) and bold markers (`**bold**`) into styled spans
-fn parse_markdown_spans(text: &str, base_style: Style) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let parts: Vec<&str> = text.split('`').collect();
-
-    for (idx, part) in parts.iter().enumerate() {
-        if part.is_empty() {
-            continue;
-        }
-        if idx % 2 == 1 {
-            // Inline code inside backticks
-            spans.push(Span::styled(
-                part.to_string(),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        } else if part.contains("**") {
-            let bold_parts: Vec<&str> = part.split("**").collect();
-            for (b_idx, b_part) in bold_parts.iter().enumerate() {
-                if b_part.is_empty() {
-                    continue;
-                }
-                if b_idx % 2 == 1 {
-                    spans.push(Span::styled(
-                        b_part.to_string(),
-                        base_style.add_modifier(Modifier::BOLD),
-                    ));
-                } else {
-                    spans.push(Span::styled(b_part.to_string(), base_style));
-                }
-            }
-        } else {
-            spans.push(Span::styled(part.to_string(), base_style));
-        }
-    }
-
-    if spans.is_empty() {
-        spans.push(Span::styled(String::new(), base_style));
-    }
-    spans
-}
-
-/// Parses a markdown checkbox line (`- [ ]`, `- [x]`, `* [ ]`, `* [x]`), returning indent, checked status, and body.
-fn parse_checkbox_line(line: &str) -> Option<(usize, bool, &str)> {
-    let indent_len = line.chars().take_while(|c| c.is_whitespace()).count();
-    let trimmed = line.trim_start();
-    if let Some(rest) = trimmed
-        .strip_prefix("- [ ] ")
-        .or_else(|| trimmed.strip_prefix("* [ ] "))
-    {
-        Some((indent_len, false, rest))
-    } else if let Some(rest) = trimmed
-        .strip_prefix("- [x] ")
-        .or_else(|| trimmed.strip_prefix("- [X] "))
-        .or_else(|| trimmed.strip_prefix("* [x] "))
-        .or_else(|| trimmed.strip_prefix("* [X] "))
-    {
-        Some((indent_len, true, rest))
-    } else {
-        None
-    }
-}
-
-/// Parses an unordered markdown bullet list line (`- `, `* `, `+ `), returning indent and text.
-fn parse_bullet_line(line: &str) -> Option<(usize, &str)> {
-    let trimmed = line.trim_start();
-    let indent_len = line.len() - trimmed.len();
-    if let Some(rest) = trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
-        .or_else(|| trimmed.strip_prefix("+ "))
-    {
-        if !rest.starts_with("[ ]") && !rest.starts_with("[x]") && !rest.starts_with("[X]") {
-            return Some((indent_len, rest));
-        }
-    }
-    None
 }
 
 /// Wraps footer tokens across lines with equal spacing, treating "|" as a word.
@@ -900,50 +581,4 @@ fn toggle_checkbox_line(line: &str) -> Option<String> {
     } else {
         None
     }
-}
-
-/// Simple word wrapper for note view lines
-fn textwrap_simple(text: &str, max_w: usize) -> Vec<String> {
-    if max_w == 0 || text.len() <= max_w {
-        return vec![text.to_string()];
-    }
-
-    let mut result = Vec::new();
-    let mut current = String::new();
-
-    let push_word = |result: &mut Vec<String>, current: &mut String, word: &str| {
-        if word.len() <= max_w {
-            current.push_str(word);
-        } else {
-            let chars: Vec<char> = word.chars().collect();
-            let mut start = 0;
-            while start < chars.len() {
-                let end = (start + max_w).min(chars.len());
-                let chunk: String = chars[start..end].iter().collect();
-                if end < chars.len() {
-                    result.push(chunk);
-                } else {
-                    current.push_str(&chunk);
-                }
-                start = end;
-            }
-        }
-    };
-
-    for word in text.split_whitespace() {
-        if current.is_empty() {
-            push_word(&mut result, &mut current, word);
-        } else if current.len() + 1 + word.len() <= max_w {
-            current.push(' ');
-            current.push_str(word);
-        } else {
-            result.push(current);
-            current = String::new();
-            push_word(&mut result, &mut current, word);
-        }
-    }
-    if !current.is_empty() {
-        result.push(current);
-    }
-    result
 }

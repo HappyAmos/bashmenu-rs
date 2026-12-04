@@ -3,8 +3,10 @@
 pub mod preview;
 pub use preview::{
     extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
-    render_preview_pane_with_chrome, toast_preview_boxes, PreviewTabSpan,
+    hit_test_syntax_preview, preview_tab_bar_layout, render_preview_pane,
+    render_preview_pane_with_base, render_preview_pane_with_chrome, syntax_preview_token_spans,
+    theme_editor_preview_layout, toast_preview_boxes, FauxTabSpan, PreviewTabSpan,
+    ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
 use anyhow::Result;
@@ -148,11 +150,13 @@ pub enum PreviewMode {
     ThemeEditor,
     /// Shortcuts editor (`shortcutedit`) preview
     ShortcutEditor,
+    /// Syntax highlighting (`bashedit` & `bmpager`) preview
+    Syntax,
 }
 
 impl PreviewMode {
-    /// Ordered list of all seven preview tabs (`1` through `7`).
-    pub const ALL: [PreviewMode; 7] = [
+    /// Ordered list of all eight preview tabs (`1` through `8`).
+    pub const ALL: [PreviewMode; 8] = [
         PreviewMode::Menu,
         PreviewMode::TextEditor,
         PreviewMode::Modals,
@@ -160,6 +164,7 @@ impl PreviewMode {
         PreviewMode::Toast,
         PreviewMode::ThemeEditor,
         PreviewMode::ShortcutEditor,
+        PreviewMode::Syntax,
     ];
 
     /// Cycles to the next preview mode screen.
@@ -171,20 +176,22 @@ impl PreviewMode {
             PreviewMode::MenuEditor => PreviewMode::Toast,
             PreviewMode::Toast => PreviewMode::ThemeEditor,
             PreviewMode::ThemeEditor => PreviewMode::ShortcutEditor,
-            PreviewMode::ShortcutEditor => PreviewMode::Menu,
+            PreviewMode::ShortcutEditor => PreviewMode::Syntax,
+            PreviewMode::Syntax => PreviewMode::Menu,
         }
     }
 
     /// Cycles to the previous preview mode screen (`Shift+Tab`).
     pub fn prev(self) -> Self {
         match self {
-            PreviewMode::Menu => PreviewMode::ShortcutEditor,
+            PreviewMode::Menu => PreviewMode::Syntax,
             PreviewMode::TextEditor => PreviewMode::Menu,
             PreviewMode::Modals => PreviewMode::TextEditor,
             PreviewMode::MenuEditor => PreviewMode::Modals,
             PreviewMode::Toast => PreviewMode::MenuEditor,
             PreviewMode::ThemeEditor => PreviewMode::Toast,
             PreviewMode::ShortcutEditor => PreviewMode::ThemeEditor,
+            PreviewMode::Syntax => PreviewMode::ShortcutEditor,
         }
     }
 
@@ -198,6 +205,7 @@ impl PreviewMode {
             PreviewMode::Toast => ThemeActivity::Toasts,
             PreviewMode::ThemeEditor => ThemeActivity::ThemeEdit,
             PreviewMode::ShortcutEditor => ThemeActivity::ShortcutEdit,
+            PreviewMode::Syntax => ThemeActivity::Syntax,
         }
     }
 
@@ -211,6 +219,7 @@ impl PreviewMode {
             PreviewMode::Toast => "Toast Notifications",
             PreviewMode::ThemeEditor => "Theme Editor",
             PreviewMode::ShortcutEditor => "Shortcuts Editor",
+            PreviewMode::Syntax => "Syntax Highlighting",
         }
     }
 
@@ -224,6 +233,7 @@ impl PreviewMode {
             PreviewMode::Toast => "5:Toasts",
             PreviewMode::ThemeEditor => "6:ThemeEdit",
             PreviewMode::ShortcutEditor => "7:Shortcuts",
+            PreviewMode::Syntax => "8:Syntax",
         }
     }
 
@@ -237,6 +247,7 @@ impl PreviewMode {
             PreviewMode::Toast => "5:Tst",
             PreviewMode::ThemeEditor => "6:Thm",
             PreviewMode::ShortcutEditor => "7:Keys",
+            PreviewMode::Syntax => "8:Syn",
         }
     }
 }
@@ -346,7 +357,9 @@ impl ThemeEditorState {
         }
         .or_else(|| {
             let check_cfg = |cfg: &bashmenu_core::BashMenuConfig| -> Option<String> {
-                if bashmenu_core::is_random_theme_spec(&cfg.theme) {
+                if bashmenu_core::is_default_theme_spec(&cfg.theme) {
+                    Some(bashmenu_core::DEFAULT_THEME_LABEL.to_string())
+                } else if bashmenu_core::is_random_theme_spec(&cfg.theme) {
                     bashmenu_core::pick_random_theme(&themes).map(|(n, _)| n.to_string())
                 } else if themes.contains_key(&cfg.theme) {
                     Some(cfg.theme.clone())
@@ -355,18 +368,23 @@ impl ThemeEditorState {
                 }
             };
 
-            // Try reading active theme from bashmenu.yml if available
+            // Try reading active theme from bashmenu.yml respecting active RuntimePathMode
             let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
             if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
                 if let Some(name) = check_cfg(&cfg) {
                     return Some(name);
                 }
             }
-            if let Ok(home) = std::env::var("HOME") {
-                let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
-                if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
-                    if let Some(name) = check_cfg(&cfg) {
-                        return Some(name);
+            if matches!(
+                bashmenu_core::get_runtime_path_mode(),
+                bashmenu_core::RuntimePathMode::Standard
+            ) {
+                if let Ok(home) = std::env::var("HOME") {
+                    let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
+                    if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
+                        if let Some(name) = check_cfg(&cfg) {
+                            return Some(name);
+                        }
                     }
                 }
             }
@@ -388,12 +406,16 @@ impl ThemeEditorState {
                 sorted.into_iter().next()
             }
         })
-        .unwrap_or_else(|| "dracula".to_string());
+        .unwrap_or_else(|| bashmenu_core::DEFAULT_THEME_LABEL.to_string());
 
-        let current_theme = themes
-            .get(&initial_name)
-            .cloned()
-            .unwrap_or_else(Self::create_default_theme);
+        let current_theme = if bashmenu_core::is_default_theme_spec(&initial_name) {
+            Theme::builtin_default()
+        } else {
+            themes
+                .get(&initial_name)
+                .cloned()
+                .unwrap_or_else(Theme::builtin_default)
+        };
 
         let tokens = vec![
             // Theme Attributes: Indicator, Wallpaper, Divider, Marquee
@@ -568,6 +590,79 @@ impl ThemeEditorState {
                 label: "Whitespace Color".to_string(),
                 kind: TokenKind::Color("whitespace".to_string()),
             },
+            // Syntax Highlighting Tokens
+            TokenItem {
+                label: "Comment".to_string(),
+                kind: TokenKind::Color("comment".to_string()),
+            },
+            TokenItem {
+                label: "Keyword".to_string(),
+                kind: TokenKind::Color("keyword".to_string()),
+            },
+            TokenItem {
+                label: "Type Name".to_string(),
+                kind: TokenKind::Color("type_name".to_string()),
+            },
+            TokenItem {
+                label: "Function".to_string(),
+                kind: TokenKind::Color("function".to_string()),
+            },
+            TokenItem {
+                label: "String Literal".to_string(),
+                kind: TokenKind::Color("string".to_string()),
+            },
+            TokenItem {
+                label: "Number Literal".to_string(),
+                kind: TokenKind::Color("number".to_string()),
+            },
+            TokenItem {
+                label: "Constant".to_string(),
+                kind: TokenKind::Color("constant".to_string()),
+            },
+            TokenItem {
+                label: "Variable".to_string(),
+                kind: TokenKind::Color("variable".to_string()),
+            },
+            TokenItem {
+                label: "Operator".to_string(),
+                kind: TokenKind::Color("operator".to_string()),
+            },
+            TokenItem {
+                label: "Attribute / Tag".to_string(),
+                kind: TokenKind::Color("attribute".to_string()),
+            },
+            TokenItem {
+                label: "Heading 1 (MD)".to_string(),
+                kind: TokenKind::Color("heading".to_string()),
+            },
+            TokenItem {
+                label: "Heading 2 (MD)".to_string(),
+                kind: TokenKind::Color("heading_2".to_string()),
+            },
+            TokenItem {
+                label: "Heading 3 (MD)".to_string(),
+                kind: TokenKind::Color("heading_3".to_string()),
+            },
+            TokenItem {
+                label: "Emphasis (MD)".to_string(),
+                kind: TokenKind::Color("emphasis".to_string()),
+            },
+            TokenItem {
+                label: "Inline Code (MD)".to_string(),
+                kind: TokenKind::Color("code".to_string()),
+            },
+            TokenItem {
+                label: "Link / URL (MD)".to_string(),
+                kind: TokenKind::Color("link".to_string()),
+            },
+            TokenItem {
+                label: "Quote (MD)".to_string(),
+                kind: TokenKind::Color("quote".to_string()),
+            },
+            TokenItem {
+                label: "Punctuation".to_string(),
+                kind: TokenKind::Color("punctuation".to_string()),
+            },
             // Borders
             TokenItem {
                 label: "Horizontal Border".to_string(),
@@ -675,225 +770,13 @@ impl ThemeEditorState {
         }
     }
 
-    /// Creates a base fallback theme with standard borders and color mappings.
+    /// Creates a base fallback monochrome theme with standard borders and all palette depths.
     pub fn create_default_theme() -> Theme {
-        let mut t = Theme::default();
-        let borders = WindowBorders {
-            border_horizontal: Some("─".to_string()),
-            border_vertical: Some("│".to_string()),
-            border_top_left: Some("┌".to_string()),
-            border_top_right: Some("┐".to_string()),
-            border_bottom_left: Some("└".to_string()),
-            border_bottom_right: Some("┘".to_string()),
-            left_tee: Some("├".to_string()),
-            right_tee: Some("┤".to_string()),
-            top_tee: Some("┬".to_string()),
-            bottom_tee: Some("┴".to_string()),
-            ..Default::default()
-        };
-        t.window = Some(borders);
-        t.indicator = Some("> ".to_string());
-        t.default_icon = Some(bashmenu_core::DEFAULT_ITEM_ICON.to_string());
-
-        let mut colors = HashMap::new();
-        colors.insert(
-            "title".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(201.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "text".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "highlight".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "border".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "divider".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "accent".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "shortcut_key".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(201.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "gutter".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(239.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "plugin".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(212.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "footer".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(61.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "window_close_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(203.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "shadow".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(236.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_yes_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_no_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(203.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "modal_cancel_button".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(245.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "selection".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "key_color".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(226.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "selected_tab".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(201.into()),
-            ]),
-        );
-        colors.insert(
-            "selected_tab_text".to_string(),
-            serde_json::Value::Number(255.into()),
-        );
-        colors.insert(
-            "input_box".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(255.into()),
-                serde_json::Value::Number(236.into()),
-            ]),
-        );
-        colors.insert(
-            "input_box_text".to_string(),
-            serde_json::Value::Number(255.into()),
-        );
-        colors.insert(
-            "input_box_unfocused".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(248.into()),
-                serde_json::Value::Number(234.into()),
-            ]),
-        );
-        colors.insert(
-            "input_box_unfocused_text".to_string(),
-            serde_json::Value::Number(248.into()),
-        );
-        colors.insert(
-            "unselected_tab".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(245.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "line_numbers".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(242.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "whitespace".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(239.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_info".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(117.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_warning".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(214.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.insert(
-            "toast_error".to_string(),
-            serde_json::Value::Array(vec![
-                serde_json::Value::Number(196.into()),
-                serde_json::Value::Number((-1).into()),
-            ]),
-        );
-        colors.extend(default_activity_overrides_map());
-        t.colors_16 = Some(bashmenu_tui::downsample_palette_to_16(&colors));
-        t.colors_8 = Some(bashmenu_tui::downsample_palette_to_8(&colors));
-        t.colors_256 = Some(colors);
+        let mut t = Theme::monochrome();
+        if let Some(ref colors) = t.colors_256 {
+            t.colors_16 = Some(bashmenu_tui::downsample_palette_to_16(colors));
+            t.colors_8 = Some(bashmenu_tui::downsample_palette_to_8(colors));
+        }
         t
     }
 
@@ -1118,6 +1001,166 @@ impl ThemeEditorState {
         true
     }
 
+    /// Resets the currently selected sidebar token when the user presses `Delete`.
+    ///
+    /// - If a category header row (`TreeRow::Category`) is currently selected,
+    ///   does nothing and returns `None` for safety.
+    /// - On non-`1:Menu` tabs (`BashEdit`, `Modals`, `MenuEdit`, `Toasts`,
+    ///   `ThemeEdit`, `ShortcutEdit`, `Syntax`), resets color tokens to Inherit
+    ///   (`-1`) if an override is set.
+    /// - On the main `1:Menu` tab, resets color tokens to their default
+    ///   monochrome values from `Self::create_default_theme()`.
+    /// - Non-color tokens (borders, indicator, default icon, divider, marquee,
+    ///   toast style/char, wallpaper) reset to their monochrome defaults.
+    pub fn reset_selected_token_to_default(&mut self) -> Option<String> {
+        let rows = self.visible_rows();
+        let tok_idx = match rows.get(self.selected_row).copied() {
+            Some(TreeRow::Token(idx)) => idx,
+            _ => return None,
+        };
+        let token = self.tokens.get(tok_idx)?.clone();
+        match token.kind {
+            TokenKind::Color(ref key) => {
+                if self.active_activity() != ThemeActivity::MainMenu {
+                    if self.reset_color_token_to_inherit(key) {
+                        return Some(format!("Reset '{}' to Inherit (-1)", token.label));
+                    }
+                    None
+                } else {
+                    let mono = Self::create_default_theme();
+                    let default_color = resolve_activity_color(&mono, ThemeActivity::MainMenu, key);
+                    self.set_color_token_value(key, default_color);
+                    Some(format!("Reset '{}' to monochrome default", token.label))
+                }
+            }
+            TokenKind::WallpaperImage
+            | TokenKind::WallpaperOpacity
+            | TokenKind::WallpaperScaling
+            | TokenKind::WallpaperMode
+            | TokenKind::WallpaperClustering
+            | TokenKind::WallpaperQuantization => {
+                self.set_wallpaper_config(None);
+                Some("Wallpaper removed".to_string())
+            }
+            TokenKind::Indicator => {
+                let default_ind = Self::create_default_theme()
+                    .indicator
+                    .unwrap_or_else(|| "> ".to_string());
+                self.set_indicator(default_ind.clone());
+                Some(format!("Indicator reset to default '{}'", default_ind))
+            }
+            TokenKind::DefaultIcon => {
+                self.set_default_icon(bashmenu_core::DEFAULT_ITEM_ICON.to_string());
+                Some(format!(
+                    "Default icon reset to '{}'",
+                    bashmenu_core::DEFAULT_ITEM_ICON
+                ))
+            }
+            TokenKind::Border(ref key) => {
+                let mono = Self::create_default_theme();
+                let default_str = mono.window.as_ref().and_then(|win| match key.as_str() {
+                    "border_horizontal" => win.border_horizontal.as_deref(),
+                    "border_vertical" => win.border_vertical.as_deref(),
+                    "border_top_left" => win.border_top_left.as_deref(),
+                    "border_top_right" => win.border_top_right.as_deref(),
+                    "border_bottom_left" => win.border_bottom_left.as_deref(),
+                    "border_bottom_right" => win.border_bottom_right.as_deref(),
+                    "left_tee" => win.left_tee.as_deref(),
+                    "right_tee" => win.right_tee.as_deref(),
+                    "top_tee" => win.top_tee.as_deref(),
+                    "bottom_tee" => win.bottom_tee.as_deref(),
+                    "gutter_border" => win.gutter_border.as_deref(),
+                    "gutter_separator" => win.gutter_separator.as_deref(),
+                    "gutter_left_tee" => win.gutter_left_tee.as_deref(),
+                    "gutter_right_tee" => win.gutter_right_tee.as_deref(),
+                    "gutter_top_tee" => win.gutter_top_tee.as_deref(),
+                    "gutter_bottom_tee" => win.gutter_bottom_tee.as_deref(),
+                    _ => None,
+                });
+                if let Some(ch) = default_str.and_then(|s| s.chars().next()) {
+                    self.set_border_token(key, ch);
+                } else if let Some(win) = &mut self.current_theme.window {
+                    match key.as_str() {
+                        "border_horizontal" => win.border_horizontal = None,
+                        "border_vertical" => win.border_vertical = None,
+                        "border_top_left" => win.border_top_left = None,
+                        "border_top_right" => win.border_top_right = None,
+                        "border_bottom_left" => win.border_bottom_left = None,
+                        "border_bottom_right" => win.border_bottom_right = None,
+                        "left_tee" => win.left_tee = None,
+                        "right_tee" => win.right_tee = None,
+                        "top_tee" => win.top_tee = None,
+                        "bottom_tee" => win.bottom_tee = None,
+                        "gutter_border" => win.gutter_border = None,
+                        "gutter_separator" => win.gutter_separator = None,
+                        "gutter_left_tee" => win.gutter_left_tee = None,
+                        "gutter_right_tee" => win.gutter_right_tee = None,
+                        "gutter_top_tee" => win.gutter_top_tee = None,
+                        "gutter_bottom_tee" => win.gutter_bottom_tee = None,
+                        _ => {}
+                    }
+                    self.is_modified = true;
+                }
+                Some(format!("Reset '{}' to monochrome default", token.label))
+            }
+            TokenKind::DividerChar => {
+                let default_ch = Self::create_default_theme()
+                    .divider
+                    .and_then(|d| d.char)
+                    .and_then(|s| s.chars().next())
+                    .unwrap_or('─');
+                self.set_divider_char(default_ch);
+                Some(format!("Divider char reset to '{}'", default_ch))
+            }
+            TokenKind::DividerLength => {
+                let default_len = Self::create_default_theme()
+                    .divider
+                    .and_then(|d| d.length)
+                    .unwrap_or_else(|| "{window_width}".to_string());
+                if self.current_theme.divider.is_none() {
+                    self.current_theme.divider = Some(DividerConfig::default());
+                }
+                if let Some(div) = &mut self.current_theme.divider {
+                    div.length = Some(default_len.clone());
+                    self.is_modified = true;
+                    self.status_message = format!("Updated divider length to {}", default_len);
+                }
+                Some(format!("Divider length reset to '{}'", default_len))
+            }
+            TokenKind::MarqueeChar => {
+                let default_ch = Self::create_default_theme()
+                    .marquee
+                    .and_then(|m| m.char.chars().next())
+                    .unwrap_or('•');
+                self.set_marquee_char(default_ch);
+                Some(format!("Marquee char reset to '{}'", default_ch))
+            }
+            TokenKind::MarqueeGap => {
+                let default_gap = Self::create_default_theme()
+                    .marquee
+                    .map(|m| m.gap)
+                    .unwrap_or(5);
+                if self.current_theme.marquee.is_none() {
+                    self.current_theme.marquee = Some(MarqueeConfig::default());
+                }
+                if let Some(marq) = &mut self.current_theme.marquee {
+                    marq.gap = default_gap;
+                    self.is_modified = true;
+                    self.status_message = format!("Updated marquee gap to {}", default_gap);
+                }
+                Some(format!("Marquee gap reset to {}", default_gap))
+            }
+            TokenKind::ToastStyle => {
+                self.set_toast_style(ToastStyle::Bar);
+                Some("Toast style reset to 'Bar'".to_string())
+            }
+            TokenKind::ToastChar => {
+                self.set_toast_char('▌');
+                Some("Toast bar char reset to '▌'".to_string())
+            }
+        }
+    }
+
     /// Updates a color token entry with a specified Ratatui Color (Indexed, RGB, or named).
     pub fn set_color_token_value(&mut self, key: &str, color: Color) {
         let activity = self.active_activity();
@@ -1127,7 +1170,14 @@ impl ThemeEditorState {
     /// Writes `color` to the Base (`1:Menu`) palette instead of the active tab,
     /// and resets any local override on the current tab to `Inherit` (`-1`) so
     /// the new base color is immediately visible in the current preview pane.
+    ///
+    /// For activity-only tokens that do not exist on `1:Menu` (such as syntax
+    /// highlighting tokens on `8:Syntax`), writes directly to the active tab.
     pub fn set_color_token_value_for_base(&mut self, key: &str, color: Color) {
+        if !ThemeActivity::MainMenu.supported_tokens().contains(&key) {
+            self.set_color_token_value(key, color);
+            return;
+        }
         self.set_color_token_value_for_activity(key, color, ThemeActivity::MainMenu);
         if self.active_activity() != ThemeActivity::MainMenu {
             self.reset_color_token_to_inherit(key);
@@ -1607,8 +1657,17 @@ impl ThemeEditorState {
         }
     }
 
+    /// Returns `true` when the hardcoded, non-deletable built-in `[ default ]`
+    /// theme is currently selected in the editor.
+    pub fn is_builtin_default(&self) -> bool {
+        bashmenu_core::is_default_theme_spec(&self.current_name)
+    }
+
     /// Saves all loaded themes to `bashmenu.themes` on disk in alphabetical order.
     pub fn save_to_disk(&mut self) -> Result<()> {
+        if self.is_builtin_default() {
+            anyhow::bail!("Cannot overwrite built-in '[ default ]' theme; use Save As");
+        }
         self.themes
             .insert(self.current_name.clone(), self.current_theme.clone());
         save_themes(&self.themes_path, &self.themes)?;
@@ -1631,7 +1690,7 @@ impl ThemeEditorState {
         if self.themes.contains_key(trimmed) {
             return Err(format!("Theme '{}' already exists", trimmed));
         }
-        if self.is_modified {
+        if self.is_modified && !self.is_builtin_default() {
             self.themes
                 .insert(self.current_name.clone(), self.current_theme.clone());
         }
@@ -1649,12 +1708,14 @@ impl ThemeEditorState {
     }
 
     /// Deletes the named theme from the collection and updates disk storage.
+    ///
+    /// Users may delete all custom themes from `bashmenu.themes`; the built-in
+    /// `[ default ]` theme cannot be deleted and serves as the automatic fallback.
     pub fn delete_theme(&mut self, name: &str) -> std::result::Result<(), String> {
-        self.themes.remove(name);
-        if self.themes.is_empty() {
-            self.themes
-                .insert("default".to_string(), Theme::monochrome());
+        if bashmenu_core::is_default_theme_spec(name) {
+            return Err("Cannot delete the built-in '[ default ]' theme".to_string());
         }
+        self.themes.remove(name);
         if self.current_name == name {
             let next_name = if self.themes.contains_key("dracula") {
                 "dracula".to_string()
@@ -1668,14 +1729,17 @@ impl ThemeEditorState {
                 sorted
                     .into_iter()
                     .next()
-                    .unwrap_or_else(|| "default".to_string())
+                    .unwrap_or_else(|| bashmenu_core::DEFAULT_THEME_LABEL.to_string())
             };
             self.current_name = next_name.clone();
-            self.current_theme = self
-                .themes
-                .get(&next_name)
-                .cloned()
-                .unwrap_or_else(Theme::monochrome);
+            self.current_theme = if bashmenu_core::is_default_theme_spec(&next_name) {
+                Theme::builtin_default()
+            } else {
+                self.themes
+                    .get(&next_name)
+                    .cloned()
+                    .unwrap_or_else(Theme::builtin_default)
+            };
             self.name_input.set_text(&self.current_name);
         }
         save_themes(&self.themes_path, &self.themes)
@@ -1687,12 +1751,20 @@ impl ThemeEditorState {
 
     /// Renames the active theme in memory.
     pub fn rename_theme(&mut self, new_name: &str) -> std::result::Result<(), String> {
+        if self.is_builtin_default() {
+            return Err(
+                "Cannot rename the built-in '[ default ]' theme; use Save As instead".to_string(),
+            );
+        }
         let trimmed = new_name.trim();
         if trimmed.is_empty() {
             return Err("Theme name cannot be empty".to_string());
         }
         if bashmenu_core::is_random_theme_spec(trimmed) {
             return Err("Theme name cannot be reserved keyword 'Random'".to_string());
+        }
+        if bashmenu_core::is_default_theme_spec(trimmed) {
+            return Err("Theme name cannot be reserved '[ default ]'".to_string());
         }
         if trimmed == self.current_name {
             self.name_input.set_text(&self.current_name);
@@ -1720,6 +1792,9 @@ impl ThemeEditorState {
         if bashmenu_core::is_random_theme_spec(trimmed) {
             return Err("Theme name cannot be reserved keyword 'Random'".to_string());
         }
+        if bashmenu_core::is_default_theme_spec(trimmed) {
+            return Err("Theme name cannot be reserved '[ default ]'".to_string());
+        }
         self.themes
             .insert(trimmed.to_string(), self.current_theme.clone());
         self.current_name = trimmed.to_string();
@@ -1733,8 +1808,20 @@ impl ThemeEditorState {
 
     /// Switches the active editing target to the specified theme.
     pub fn switch_theme(&mut self, name: &str) -> bool {
+        if bashmenu_core::is_default_theme_spec(name) {
+            if self.is_modified && !self.is_builtin_default() {
+                self.themes
+                    .insert(self.current_name.clone(), self.current_theme.clone());
+            }
+            self.current_name = bashmenu_core::DEFAULT_THEME_LABEL.to_string();
+            self.current_theme = Theme::builtin_default();
+            self.name_input.set_text(&self.current_name);
+            self.is_modified = false;
+            self.status_message = format!("Switched to theme '{}'", self.current_name);
+            return true;
+        }
         if let Some(th) = self.themes.get(name).cloned() {
-            if self.is_modified {
+            if self.is_modified && !self.is_builtin_default() {
                 self.themes
                     .insert(self.current_name.clone(), self.current_theme.clone());
             }
@@ -1749,17 +1836,20 @@ impl ThemeEditorState {
         }
     }
 
-    /// Cycles forward or backward through alphabetically sorted themes.
+    /// Cycles forward or backward through `[ default ]` and alphabetically sorted themes.
     pub fn cycle_theme(&mut self, forward: bool) {
-        if self.themes.is_empty() {
-            return;
-        }
-        let mut sorted: Vec<_> = self.themes.keys().cloned().collect();
+        let mut sorted: Vec<_> = self
+            .themes
+            .keys()
+            .filter(|k| !bashmenu_core::is_default_theme_spec(k))
+            .cloned()
+            .collect();
         sorted.sort_by(|a, b| {
             a.to_ascii_lowercase()
                 .cmp(&b.to_ascii_lowercase())
                 .then_with(|| a.cmp(b))
         });
+        sorted.insert(0, bashmenu_core::DEFAULT_THEME_LABEL.to_string());
         if let Some(pos) = sorted.iter().position(|k| k == &self.current_name) {
             let next_idx = if forward {
                 (pos + 1) % sorted.len()
@@ -2203,6 +2293,24 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
         "toast_info" => styles.toast_info,
         "toast_warning" => styles.toast_warning,
         "toast_error" => styles.toast_error,
+        "comment" => styles.syntax.comment.fg.unwrap_or(Color::DarkGray),
+        "keyword" => styles.syntax.keyword.fg.unwrap_or(Color::Magenta),
+        "type_name" => styles.syntax.type_name.fg.unwrap_or(Color::Yellow),
+        "function" => styles.syntax.function.fg.unwrap_or(Color::LightBlue),
+        "string" => styles.syntax.string.fg.unwrap_or(Color::Green),
+        "number" => styles.syntax.number.fg.unwrap_or(Color::LightRed),
+        "constant" => styles.syntax.constant.fg.unwrap_or(Color::LightMagenta),
+        "variable" => styles.syntax.variable.fg.unwrap_or(Color::White),
+        "operator" => styles.syntax.operator.fg.unwrap_or(Color::Cyan),
+        "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::LightYellow),
+        "heading" => styles.syntax.heading.fg.unwrap_or(Color::Cyan),
+        "heading_2" => styles.syntax.heading_2.fg.unwrap_or(Color::Cyan),
+        "heading_3" => styles.syntax.heading_3.fg.unwrap_or(Color::LightYellow),
+        "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::LightYellow),
+        "code" => styles.syntax.code.fg.unwrap_or(Color::Green),
+        "link" => styles.syntax.link.fg.unwrap_or(Color::LightBlue),
+        "quote" => styles.syntax.quote.fg.unwrap_or(Color::DarkGray),
+        "punctuation" => styles.syntax.punctuation.fg.unwrap_or(Color::Gray),
         _ => Color::White,
     }
 }
@@ -2565,25 +2673,36 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 1, p_inner_x + 1, p_inner_x + left_w - 1));
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                let right_w = p_avail_w.saturating_sub(left_w + 1);
-                let sample_x = p_inner_x + left_w + 1;
-                spans.push((
-                    content_start_y,
-                    p_inner_x + 2,
-                    (p_inner_x + 12).min(p_inner_x + left_w - 1),
-                ));
-                if right_w >= 10 {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.faux_title_end > layout.faux_title_x {
                     spans.push((
-                        content_start_y,
-                        sample_x + 2,
-                        (sample_x + 18).min(sample_x + right_w - 1),
+                        layout.faux_win.y,
+                        layout.faux_title_x,
+                        layout.faux_title_end,
                     ));
-                    spans.push((
-                        content_start_y + 1,
-                        sample_x + 2,
-                        (sample_x + 15).min(sample_x + right_w - 1),
-                    ));
+                }
+                if layout.has_split {
+                    if layout.theme_label_end > layout.theme_label_x {
+                        spans.push((
+                            layout.input_row_y,
+                            layout.theme_label_x,
+                            layout.theme_label_end,
+                        ));
+                    }
+                    if layout.tree_rect.height >= 3 && layout.tree_title_end > layout.tree_title_x {
+                        spans.push((
+                            layout.tree_rect.y,
+                            layout.tree_title_x,
+                            layout.tree_title_end,
+                        ));
+                    }
+                    if layout.has_sample && layout.sample_title_end > layout.sample_title_x {
+                        spans.push((
+                            layout.sample_rect.y,
+                            layout.sample_title_x,
+                            layout.sample_title_end,
+                        ));
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2627,21 +2746,34 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 3, p_inner_x + 1, p_inner_x + left_w - 1));
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                let right_w = p_avail_w.saturating_sub(left_w + 1);
-                let sample_x = p_inner_x + left_w + 1;
-                let tree_inner_end = p_inner_x + left_w - 1;
-                if key == "highlight_text" {
-                    let token_text_end = (p_inner_x + 1 + 25).min(tree_inner_end);
-                    spans.push((content_start_y + 4, p_inner_x + 1, token_text_end));
-                    if right_w >= 10 {
-                        let sample_text_end = (sample_x + 1 + 13).min(sample_x + right_w - 1);
-                        spans.push((content_start_y + 1, sample_x + 1, sample_text_end));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    let tree_rect = layout.tree_rect;
+                    let tree_hl_y = tree_rect.y + 4;
+                    if tree_hl_y < tree_rect.bottom().saturating_sub(1) {
+                        let tree_inner_start = tree_rect.x + 1;
+                        let tree_inner_end = tree_rect.right().saturating_sub(1);
+                        if key == "highlight_text" {
+                            let token_text_end = (tree_inner_start + 25).min(tree_inner_end);
+                            spans.push((tree_hl_y, tree_inner_start, token_text_end));
+                        } else {
+                            spans.push((tree_hl_y, tree_inner_start, tree_inner_end));
+                        }
                     }
-                } else {
-                    spans.push((content_start_y + 4, p_inner_x + 1, tree_inner_end));
-                    if right_w >= 10 {
-                        spans.push((content_start_y + 1, sample_x + 1, sample_x + right_w - 1));
+                    if layout.has_sample {
+                        let sample_rect = layout.sample_rect;
+                        let sample_hl_y = sample_rect.y + 1;
+                        if sample_hl_y < layout.sample_menu_max_y {
+                            let sample_inner_start = sample_rect.x + 1;
+                            let sample_inner_end = sample_rect.right().saturating_sub(1);
+                            if key == "highlight_text" {
+                                let sample_text_end =
+                                    (sample_inner_start + 13).min(sample_inner_end);
+                                spans.push((sample_hl_y, sample_inner_start, sample_text_end));
+                            } else {
+                                spans.push((sample_hl_y, sample_inner_start, sample_inner_end));
+                            }
+                        }
                     }
                 }
             }
@@ -2701,6 +2833,28 @@ pub fn get_token_preview_spans(
                         spans.push((mod_y + 5, inp_x, inp_end));
                     }
                 }
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split && layout.input_box_end > layout.input_box_x {
+                    match key.as_str() {
+                        "input_box_text" | "input_box_unfocused_text" => {
+                            if layout.input_text_end > layout.input_text_x {
+                                spans.push((
+                                    layout.input_row_y,
+                                    layout.input_text_x,
+                                    layout.input_text_end,
+                                ));
+                            }
+                        }
+                        _ => {
+                            spans.push((
+                                layout.input_row_y,
+                                layout.input_box_x,
+                                layout.input_box_end,
+                            ));
+                        }
+                    }
+                }
             }
         }
         TokenKind::Color(key) if key == "selected_tab" || key == "selected_tab_text" => {
@@ -2712,6 +2866,15 @@ pub fn get_token_preview_spans(
             }
             if mode == PreviewMode::TextEditor {
                 spans.push((content_start_y, p_inner_x, p_inner_x + 17));
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    for tab in &layout.faux_tabs {
+                        if tab.is_selected {
+                            spans.push((layout.tabs_rect.y, tab.x_start, tab.x_end));
+                        }
+                    }
+                }
             }
         }
         TokenKind::Color(key) if key == "unselected_tab" => {
@@ -2722,6 +2885,15 @@ pub fn get_token_preview_spans(
             }
             if mode == PreviewMode::TextEditor {
                 spans.push((content_start_y, p_inner_x + 17, p_inner_x + 30));
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    for tab in &layout.faux_tabs {
+                        if !tab.is_selected {
+                            spans.push((layout.tabs_rect.y, tab.x_start, tab.x_end));
+                        }
+                    }
+                }
             }
         }
         TokenKind::Color(key) if key == "line_numbers" => {
@@ -2803,9 +2975,29 @@ pub fn get_token_preview_spans(
                 }
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                for r in [3_u16, 5, 6] {
-                    spans.push((content_start_y + r, p_inner_x + 1, p_inner_x + left_w - 1));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    let tree_rect = layout.tree_rect;
+                    let tree_max_y = tree_rect.bottom().saturating_sub(1);
+                    for r in [3_u16, 5, 6] {
+                        let y = tree_rect.y + r;
+                        if y < tree_max_y {
+                            spans.push((y, tree_rect.x + 1, tree_rect.right().saturating_sub(1)));
+                        }
+                    }
+                    if layout.has_sample {
+                        let sample_rect = layout.sample_rect;
+                        for r in [2_u16, 4] {
+                            let y = sample_rect.y + r;
+                            if y < layout.sample_menu_max_y {
+                                spans.push((
+                                    y,
+                                    sample_rect.x + 1,
+                                    sample_rect.right().saturating_sub(1),
+                                ));
+                            }
+                        }
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2827,7 +3019,46 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 2, p_inner_x + 2, p_inner_x + 28));
                 spans.push((content_start_y + 4, p_inner_x + 2, p_inner_x + 24));
             }
+            PreviewMode::Syntax => {
+                spans.extend(syntax_preview_token_spans(
+                    "text",
+                    p_inner_x,
+                    content_start_y,
+                    p_avail_w,
+                ));
+            }
         },
+        TokenKind::Color(key)
+            if mode == PreviewMode::Syntax
+                && matches!(
+                    key.as_str(),
+                    "comment"
+                        | "keyword"
+                        | "type_name"
+                        | "function"
+                        | "string"
+                        | "number"
+                        | "constant"
+                        | "variable"
+                        | "operator"
+                        | "attribute"
+                        | "heading"
+                        | "heading_2"
+                        | "heading_3"
+                        | "emphasis"
+                        | "code"
+                        | "link"
+                        | "quote"
+                        | "punctuation"
+                ) =>
+        {
+            spans.extend(syntax_preview_token_spans(
+                key.as_str(),
+                p_inner_x,
+                content_start_y,
+                p_avail_w,
+            ));
+        }
         TokenKind::Color(key) if key == "accent" => match mode {
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;
@@ -2843,9 +3074,25 @@ pub fn get_token_preview_spans(
                 }
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                for r in [1_u16, 2, 7] {
-                    spans.push((content_start_y + r, p_inner_x + 1, p_inner_x + left_w - 1));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split {
+                    let tree_rect = layout.tree_rect;
+                    let tree_max_y = tree_rect.bottom().saturating_sub(1);
+                    for r in [1_u16, 2, 7] {
+                        let y = tree_rect.y + r;
+                        if y < tree_max_y {
+                            spans.push((y, tree_rect.x + 1, tree_rect.right().saturating_sub(1)));
+                        }
+                    }
+                    if layout.has_sample {
+                        let chev_y = layout.sample_rect.y + 2;
+                        let chev_x = layout.sample_rect.x + 12; // "  2. Files »"
+                        if chev_y < layout.sample_menu_max_y
+                            && chev_x < layout.sample_rect.right().saturating_sub(1)
+                        {
+                            spans.push((chev_y, chev_x, chev_x + 1));
+                        }
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2890,6 +3137,29 @@ pub fn get_token_preview_spans(
                     spans.push((content_start_y + 3, insp_x + 1, insp_x + right_w - 1));
                 }
             }
+            PreviewMode::ThemeEditor => {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                let max_x = p_inner_x + p_avail_w;
+                for (off, w) in [(0_u16, 5_u16), (12, 5), (28, 8)] {
+                    let x0 = p_inner_x + off;
+                    let x1 = (x0 + w).min(max_x);
+                    if x1 > x0 {
+                        spans.push((layout.footer_y, x0, x1));
+                    }
+                }
+                if layout.has_sample {
+                    let sx = layout.sample_rect.x + 3; // "  2." / "  3."
+                    let s_end = (sx + 2).min(layout.sample_rect.right().saturating_sub(1));
+                    if s_end > sx {
+                        for r in [2_u16, 4] {
+                            let y = layout.sample_rect.y + r;
+                            if y < layout.sample_menu_max_y {
+                                spans.push((y, sx, s_end));
+                            }
+                        }
+                    }
+                }
+            }
             _ => {
                 // Shortcut keys in inactive menu items (active item shortcut adopts highlight_text)
                 spans.push((content_start_y + 1, p_inner_x + 6, p_inner_x + 9));
@@ -2921,13 +3191,17 @@ pub fn get_token_preview_spans(
                 ));
             }
             PreviewMode::ThemeEditor => {
-                let div_y = bot_y.saturating_sub(2);
-                spans.push((div_y, p_inner_x, p_inner_x + p_avail_w));
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                let right_w = p_avail_w.saturating_sub(left_w + 1);
-                if right_w >= 10 {
-                    let sx = p_inner_x + left_w + 3;
-                    spans.push((content_start_y + 3, sx, (sx + 8).min(p_inner_x + p_avail_w)));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                spans.push((layout.div_y, p_inner_x, p_inner_x + p_avail_w));
+                if layout.has_sample {
+                    let s_div = layout.sample_rect.y + 3;
+                    if s_div < layout.sample_menu_max_y {
+                        spans.push((
+                            s_div,
+                            layout.sample_rect.x + 1,
+                            layout.sample_rect.right().saturating_sub(1),
+                        ));
+                    }
                 }
             }
             PreviewMode::ShortcutEditor => {
@@ -2965,10 +3239,17 @@ pub fn get_token_preview_spans(
                     mod_x + mod_w.saturating_sub(12),
                 ));
             }
-            PreviewMode::TextEditor
-            | PreviewMode::MenuEditor
-            | PreviewMode::ThemeEditor
-            | PreviewMode::ShortcutEditor => {
+            PreviewMode::ThemeEditor => {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                spans.push((layout.footer_y, p_inner_x, p_inner_x + p_avail_w));
+                if layout.has_sample_gutter {
+                    let sx = layout.sample_rect.x + 1;
+                    if layout.sample_sep_col > sx {
+                        spans.push((layout.sample_gutter_y, sx, layout.sample_sep_col));
+                    }
+                }
+            }
+            PreviewMode::TextEditor | PreviewMode::MenuEditor | PreviewMode::ShortcutEditor => {
                 let footer_y = bot_y.saturating_sub(1);
                 spans.push((footer_y, p_inner_x, p_inner_x + p_avail_w));
             }
@@ -2997,6 +3278,16 @@ pub fn get_token_preview_spans(
                     mod_x + mod_w - 1,
                 ));
             }
+            PreviewMode::ThemeEditor => {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_sample_gutter {
+                    let start_x = layout.sample_sep_col + 1;
+                    let end_x = layout.sample_rect.right().saturating_sub(1);
+                    if end_x > start_x {
+                        spans.push((layout.sample_gutter_y, start_x, end_x));
+                    }
+                }
+            }
             _ => {
                 spans.push((
                     gt_y + 1,
@@ -3021,6 +3312,11 @@ pub fn get_token_preview_spans(
                 let mod_y = content_start_y + (p_avail_h.saturating_sub(mod_h)) / 2;
                 let close_x = mod_x + mod_w.saturating_sub(4);
                 spans.push((mod_y, close_x, close_x + 3));
+            } else if mode == PreviewMode::ThemeEditor {
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if let Some(close_x) = layout.close_x {
+                    spans.push((layout.faux_win.y, close_x, close_x + 3));
+                }
             } else {
                 let close_x = right_area.x + right_area.width.saturating_sub(4);
                 spans.push((right_area.y, close_x, close_x + 3));
@@ -3038,12 +3334,14 @@ pub fn get_token_preview_spans(
                 }
             }
             PreviewMode::ThemeEditor => {
-                let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-                spans.push((
-                    content_start_y + 2,
-                    p_inner_x + left_w - 1,
-                    p_inner_x + left_w,
-                ));
+                let layout = preview::theme_editor_preview_layout(right_area);
+                if layout.has_split && layout.tree_rect.height > 4 {
+                    spans.push((
+                        layout.tree_rect.y + 2,
+                        layout.tree_rect.right().saturating_sub(1),
+                        layout.tree_rect.right(),
+                    ));
+                }
             }
             PreviewMode::ShortcutEditor => {
                 let left_w = p_avail_w / 2;
@@ -3262,8 +3560,14 @@ impl EditorChromeTheme {
     pub fn from_state(state: &ThemeEditorState, configured_name: Option<&str>) -> Self {
         if let Some(name) = configured_name
             .map(str::trim)
-            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("random"))
+            .filter(|n| !n.is_empty() && !bashmenu_core::is_random_theme_spec(n))
         {
+            if bashmenu_core::is_default_theme_spec(name) {
+                return Self {
+                    configured_name: bashmenu_core::DEFAULT_THEME_LABEL.to_string(),
+                    theme: Theme::builtin_default(),
+                };
+            }
             if let Some(theme) = state.themes.get(name) {
                 return Self {
                     configured_name: name.to_string(),
@@ -3338,4 +3642,111 @@ pub fn render_root_frame(
         .border_style(border_style)
         .style(Style::default().bg(styles.background));
     root_block.render(area, buf);
+}
+
+/// Normalizes named ANSI `Color::Black..=Color::White` variants to canonical
+/// `Color::Indexed(0..=15)` so theme swatches match `ColorPickerModal` indices.
+fn normalize_swatch_color(color: Color) -> Option<Color> {
+    match color {
+        Color::Reset => None,
+        Color::Indexed(c) => Some(Color::Indexed(c)),
+        Color::Rgb(r, g, b) => Some(Color::Rgb(r, g, b)),
+        Color::Black => Some(Color::Indexed(0)),
+        Color::Red => Some(Color::Indexed(1)),
+        Color::Green => Some(Color::Indexed(2)),
+        Color::Yellow => Some(Color::Indexed(3)),
+        Color::Blue => Some(Color::Indexed(4)),
+        Color::Magenta => Some(Color::Indexed(5)),
+        Color::Cyan => Some(Color::Indexed(6)),
+        Color::Gray => Some(Color::Indexed(7)),
+        Color::DarkGray => Some(Color::Indexed(8)),
+        Color::LightRed => Some(Color::Indexed(9)),
+        Color::LightGreen => Some(Color::Indexed(10)),
+        Color::LightYellow => Some(Color::Indexed(11)),
+        Color::LightBlue => Some(Color::Indexed(12)),
+        Color::LightMagenta => Some(Color::Indexed(13)),
+        Color::LightCyan => Some(Color::Indexed(14)),
+        Color::White => Some(Color::Indexed(15)),
+    }
+}
+
+/// Recursively collects concrete (non-inherit) colors from a JSON theme value.
+fn collect_colors_from_json(
+    val: &serde_json::Value,
+    seen: &mut HashSet<Color>,
+    out: &mut Vec<Color>,
+) {
+    match val {
+        serde_json::Value::Object(map) => {
+            for v in map.values() {
+                collect_colors_from_json(v, seen, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_colors_from_json(item, seen, out);
+            }
+        }
+        _ => {
+            if let Some(raw) =
+                bashmenu_tui::parse_color_value_with_tier(val, bashmenu_tui::ColorTier::TrueColor)
+            {
+                if let Some(norm) = normalize_swatch_color(raw) {
+                    if seen.insert(norm) {
+                        out.push(norm);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Collects all unique concrete colors utilized in `theme` across the base
+/// palette, all activity override sub-maps, and every resolved token across all
+/// `ThemeActivity` tabs (including `8:Syntax`), skipping `-1` / inherit values
+/// and sorting visually (grayscale dark-to-light, then chromatic by hue bucket
+/// and luminance).
+pub fn collect_theme_colors(theme: &Theme) -> Vec<Color> {
+    let mut seen = HashSet::new();
+    let mut colors = Vec::new();
+
+    // 1. Explicit non-inherit colors stored in the theme's palette & activity maps
+    let palette_map = theme
+        .colors_256
+        .as_ref()
+        .or(theme.colors_16.as_ref())
+        .or(theme.colors_8.as_ref());
+    if let Some(map) = palette_map {
+        for v in map.values() {
+            collect_colors_from_json(v, &mut seen, &mut colors);
+        }
+    }
+
+    // 2. Every actively resolved token color across all ThemeActivity tabs
+    //    (MainMenu, BashEdit, Modals, MenuEdit, Toasts, ThemeEdit, ShortcutEdit, Syntax)
+    for mode in PreviewMode::ALL {
+        let activity = mode.activity();
+        for &tok in activity.supported_tokens() {
+            if let Some(norm) = normalize_swatch_color(resolve_activity_color(theme, activity, tok))
+            {
+                if seen.insert(norm) {
+                    colors.push(norm);
+                }
+            }
+        }
+    }
+
+    colors.sort_by_key(|&c| {
+        let (r, g, b) = bashmenu_tui::color_to_rgb(c);
+        let (h, s, _v) = bashmenu_tui::modals::color_picker::rgb_to_hsv(r, g, b);
+        let lum = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
+        let is_chromatic = u8::from(s >= 0.08);
+        let hue_bucket = if is_chromatic == 1 {
+            ((h / 15.0).floor() as u16) % 24
+        } else {
+            0
+        };
+        (is_chromatic, hue_bucket, lum, r, g, b)
+    });
+    colors
 }

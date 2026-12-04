@@ -303,7 +303,7 @@ fn test_editor_legend_row_spread() {
         "^N Tab",
         "^O Open",
         "^S Save",
-        "^A SaveAs",
+        "^⇧S SaveAs",
         "^W Search",
         "^Z Undo",
         "Alt+←/→ Tab",
@@ -722,4 +722,208 @@ fn test_bracketed_paste_cr_normalization_and_single_undo() {
         ]
     );
     assert!(buf.lines.iter().all(|l| !l.contains('\r')));
+}
+
+#[test]
+fn test_auto_indent_on_enter_and_disabled_mode() {
+    let mut buf = EditorBuffer::new_empty();
+    buf.lines = vec!["    let x = 1;".to_string()];
+    buf.cursor_row = 0;
+    buf.cursor_col = 14;
+
+    // Default auto-indent preserves 4 leading spaces
+    buf.insert_newline();
+    assert_eq!(buf.lines, vec!["    let x = 1;", "    "]);
+    assert_eq!((buf.cursor_row, buf.cursor_col), (1, 4));
+
+    // Splitting mid-line preserves leading indent before remainder
+    buf.lines = vec!["\tkey: value".to_string()];
+    buf.cursor_row = 0;
+    buf.cursor_col = 6; // right before "value"
+    buf.insert_newline();
+    assert_eq!(buf.lines, vec!["\tkey: ", "\tvalue"]);
+    assert_eq!((buf.cursor_row, buf.cursor_col), (1, 1));
+
+    // Pressing Enter inside leading whitespace only copies up to cursor_col
+    buf.lines = vec!["      code".to_string()];
+    buf.cursor_row = 0;
+    buf.cursor_col = 2;
+    buf.insert_newline();
+    assert_eq!(buf.lines, vec!["  ", "      code"]);
+    assert_eq!((buf.cursor_row, buf.cursor_col), (1, 2));
+
+    // Disabled auto-indent drops to column 0
+    buf.lines = vec!["    indented".to_string()];
+    buf.cursor_row = 0;
+    buf.cursor_col = 12;
+    buf.insert_newline_with_indent(false);
+    assert_eq!(buf.lines, vec!["    indented", ""]);
+    assert_eq!((buf.cursor_row, buf.cursor_col), (1, 0));
+
+    // Bracketed paste bypasses auto-indent (no staircase double-indentation)
+    buf.lines = vec!["    ".to_string()];
+    buf.cursor_row = 0;
+    buf.cursor_col = 4;
+    assert!(buf.paste_text("line1\n    line2\n        line3"));
+    assert_eq!(buf.lines, vec!["    line1", "    line2", "        line3"]);
+}
+
+#[test]
+fn test_unindent_single_line_and_multiline_selection() {
+    let mut buf = EditorBuffer::new_empty();
+    buf.lines = vec![
+        "      alpha".to_string(),
+        "\tbeta".to_string(),
+        "  gamma".to_string(),
+    ];
+    buf.cursor_row = 0;
+    buf.cursor_col = 8;
+
+    // Single-line unindent with tabstop=4 removes 4 spaces and shifts cursor
+    buf.unindent(4);
+    assert_eq!(buf.lines[0], "  alpha");
+    assert_eq!(buf.cursor_col, 4);
+
+    // Multi-line selection unindent removes up to tabstop spaces or 1 tab per line
+    buf.mark_active = true;
+    buf.mark_row = 0;
+    buf.mark_col = 2;
+    buf.cursor_row = 2;
+    buf.cursor_col = 5;
+    buf.unindent(4);
+    assert_eq!(buf.lines, vec!["alpha", "beta", "gamma"]);
+    assert_eq!(buf.mark_col, 0);
+    assert_eq!(buf.cursor_col, 3);
+
+    // Single undo restores all three lines
+    buf.undo();
+    assert_eq!(buf.lines, vec!["  alpha", "\tbeta", "  gamma"]);
+}
+
+#[test]
+fn test_select_all_and_no_auto_indent_flag_and_help() {
+    let mut buf = EditorBuffer::new_empty();
+    buf.lines = vec![
+        "first".to_string(),
+        "second".to_string(),
+        "third".to_string(),
+    ];
+    buf.cursor_row = 1;
+    buf.cursor_col = 2;
+
+    buf.select_all();
+    assert!(buf.mark_active);
+    assert_eq!((buf.mark_row, buf.mark_col), (0, 0));
+    assert_eq!((buf.cursor_row, buf.cursor_col), (2, 5));
+
+    let mut cutbuf = Vec::new();
+    buf.copy_selection(&mut cutbuf);
+    assert_eq!(cutbuf, vec!["first", "second", "third"]);
+
+    // Verify `--no-auto-indent` appears in `bashedit --help`
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_bashedit"))
+        .arg("--help")
+        .output()
+        .expect("Failed to execute bashedit --help");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--no-auto-indent"));
+
+    // Verify F1 help manual documents the new/updated shortcuts
+    let help = bashmenu_core::bashedit_help_text();
+    assert!(help.contains("Alt+I"));
+    assert!(help.contains("Alt+H"));
+    assert!(help.contains("Shift+Tab"));
+    assert!(help.contains("Ctrl+Shift+S"));
+    assert!(help.contains("Select All"));
+}
+
+#[test]
+fn test_bashedit_syntax_detection_highlighting_and_cli_flags() {
+    let dir = std::env::temp_dir().join(format!("bashedit_syntax_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let rs_file = dir.join("sample.rs");
+    std::fs::write(&rs_file, "fn hello() {\n    // greet\n    let n = 42;\n}\n")
+        .expect("write sample.rs");
+
+    let mut buf = EditorBuffer::open(&rs_file).expect("open sample.rs");
+    assert_eq!(buf.syntax_name(), Some("Rust"));
+
+    let spans = buf.highlight_visible_lines(0, buf.lines.len());
+    assert_eq!(spans.len(), 4);
+    assert!(spans[0]
+        .iter()
+        .any(|s| s.token == bashmenu_core::SyntaxToken::Keyword));
+    assert!(spans[1]
+        .iter()
+        .any(|s| s.token == bashmenu_core::SyntaxToken::Comment));
+    assert!(spans[2]
+        .iter()
+        .any(|s| s.token == bashmenu_core::SyntaxToken::Number));
+
+    // Explicit override to plain disables syntax
+    buf.set_syntax_override(Some("plain".to_string()));
+    assert_eq!(buf.syntax_name(), None);
+
+    // Verify `--syntax` and `--no-syntax` appear in `bashedit --help`
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_bashedit"))
+        .arg("--help")
+        .output()
+        .expect("Failed to execute bashedit --help");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--syntax"));
+    assert!(stdout.contains("--no-syntax"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bashedit_permanent_status_badges_option2_and_compact() {
+    use bashedit_cli::{
+        build_bashedit_status_badges, EditorStatusSnapshot, KeyboardLockState, StatusBadgeKind,
+    };
+
+    let snap = EditorStatusSnapshot {
+        show_whitespace: false,
+        auto_indent: true,
+        soft_wrap: true,
+        syntax_enabled: true,
+        syntax_name: Some("Rust"),
+        locks: KeyboardLockState {
+            caps: Some(true),
+            num: Some(false),
+            scroll: Some(false),
+        },
+        is_read_only: false,
+        is_modified: true,
+    };
+
+    let full = build_bashedit_status_badges(snap, false);
+    let full_texts: Vec<&str> = full.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(
+        full_texts,
+        vec![
+            "WS:Off",
+            "AI:On",
+            "Wrap:On",
+            "Syn:Rust",
+            "CAPS",
+            "num",
+            "scrl",
+            "[Modified]"
+        ]
+    );
+    assert_eq!(full[0].kind, StatusBadgeKind::Inactive);
+    assert_eq!(full[1].kind, StatusBadgeKind::Active);
+    assert_eq!(full[4].kind, StatusBadgeKind::Active);
+    assert_eq!(full[5].kind, StatusBadgeKind::Inactive);
+    assert_eq!(full[7].kind, StatusBadgeKind::FileModified);
+
+    let compact = build_bashedit_status_badges(snap, true);
+    let compact_texts: Vec<&str> = compact.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(
+        compact_texts,
+        vec!["ws", "AI", "WRP", "SYN:Rust", "CAPS", "num", "scrl", "[Mod]"]
+    );
 }

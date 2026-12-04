@@ -64,6 +64,10 @@ pub struct EditorBuffer {
     pub mark_row: usize,
     /// Selection mark anchor column index
     pub mark_col: usize,
+    /// Optional explicit syntax override (e.g. `"rust"`, `"markdown"`, `"plain"`)
+    pub syntax_override: Option<String>,
+    /// Incremental `syntect` highlighter for the active language (if detected/enabled)
+    pub syntax_highlighter: Option<bashmenu_core::DocumentHighlighter>,
 }
 
 impl EditorBuffer {
@@ -88,6 +92,8 @@ impl EditorBuffer {
             mark_active: false,
             mark_row: 0,
             mark_col: 0,
+            syntax_override: None,
+            syntax_highlighter: None,
         }
     }
 
@@ -95,7 +101,65 @@ impl EditorBuffer {
     pub fn set_file_path(&mut self, path: PathBuf) {
         self.swap_path = get_swap_path(&path);
         self.file_path = Some(path);
+        self.refresh_syntax();
         self.flush_swap();
+    }
+
+    /// Re-detects and initializes the syntax highlighter from `syntax_override`,
+    /// `file_path`, and the first line (shebang).
+    pub fn refresh_syntax(&mut self) {
+        let first_line = self.lines.first().map(|s| s.as_str());
+        self.syntax_highlighter = bashmenu_core::detect_syntax(
+            self.file_path.as_deref(),
+            first_line,
+            self.syntax_override.as_deref(),
+        )
+        .map(bashmenu_core::DocumentHighlighter::new);
+    }
+
+    /// Sets an explicit syntax override and refreshes the active highlighter.
+    pub fn set_syntax_override(&mut self, syntax: Option<String>) {
+        self.syntax_override = syntax;
+        self.refresh_syntax();
+    }
+
+    /// Returns the active syntax language name (e.g. `"Rust"`, `"Markdown"`), or `None` for plain text.
+    pub fn syntax_name(&self) -> Option<&'static str> {
+        self.syntax_highlighter.as_ref().map(|h| h.syntax_name())
+    }
+
+    /// Invalidates cached syntax checkpoints from `line_idx` onward.
+    pub fn invalidate_syntax_from(&mut self, line_idx: usize) {
+        if let Some(hl) = &mut self.syntax_highlighter {
+            hl.invalidate_from(line_idx);
+        }
+    }
+
+    /// Ensures syntax spans are computed and cached up to `end_row_exclusive` (O(1) on cache hit).
+    pub fn ensure_syntax_highlighted(&mut self, end_row_exclusive: usize) {
+        if let Some(hl) = &mut self.syntax_highlighter {
+            hl.ensure_highlighted(&self.lines, end_row_exclusive);
+        }
+    }
+
+    /// Returns cached syntax spans for `row` without allocating.
+    pub fn cached_syntax_line(&self, row: usize) -> Option<&[bashmenu_core::SyntaxSpan]> {
+        self.syntax_highlighter
+            .as_ref()
+            .and_then(|hl| hl.cached_line(row))
+    }
+
+    /// Computes syntax spans for logical rows `start_row..end_row_exclusive`.
+    pub fn highlight_visible_lines(
+        &mut self,
+        start_row: usize,
+        end_row_exclusive: usize,
+    ) -> Vec<Vec<bashmenu_core::SyntaxSpan>> {
+        if let Some(hl) = &mut self.syntax_highlighter {
+            hl.highlight_lines(&self.lines, start_row, end_row_exclusive)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Opens an existing document from disk or creates a new file at path.
@@ -150,7 +214,10 @@ impl EditorBuffer {
             mark_active: false,
             mark_row: 0,
             mark_col: 0,
+            syntax_override: None,
+            syntax_highlighter: None,
         };
+        buf.refresh_syntax();
 
         // Write initial clean swap file if not read-only
         buf.flush_swap();
@@ -231,6 +298,12 @@ impl EditorBuffer {
             self.undo_stack.remove(0);
         }
         self.redo_stack.clear();
+        let dirty_from = if self.mark_active {
+            self.cursor_row.min(self.mark_row)
+        } else {
+            self.cursor_row
+        };
+        self.invalidate_syntax_from(dirty_from);
     }
 
     /// Reverts buffer state to preceding undo snapshot
@@ -251,6 +324,7 @@ impl EditorBuffer {
             self.mark_row = snap.mark_row;
             self.mark_col = snap.mark_col;
             self.clamp_cursor();
+            self.invalidate_syntax_from(0);
             self.record_edit();
             self.status_message = "Undo".to_string();
             true
@@ -278,6 +352,7 @@ impl EditorBuffer {
             self.mark_row = snap.mark_row;
             self.mark_col = snap.mark_col;
             self.clamp_cursor();
+            self.invalidate_syntax_from(0);
             self.record_edit();
             self.status_message = "Redo".to_string();
             true
@@ -580,8 +655,17 @@ impl EditorBuffer {
         self.record_edit();
     }
 
-    /// Splits current line at cursor position, creating a new line below.
+    /// Splits current line at cursor position, creating a new line below with
+    /// auto-indent enabled.
     pub fn insert_newline(&mut self) {
+        self.insert_newline_with_indent(true);
+    }
+
+    /// Splits current line at cursor position, creating a new line below.
+    ///
+    /// When `auto_indent` is `true`, copies leading spaces/tabs from the
+    /// portion of the current line before the cursor onto the new line.
+    pub fn insert_newline_with_indent(&mut self, auto_indent: bool) {
         if self.is_read_only {
             return;
         }
@@ -605,13 +689,98 @@ impl EditorBuffer {
             .map(|(i, _)| i)
             .unwrap_or(line.len());
 
-        let remainder = line[byte_pos..].to_string();
+        let indent: String = if auto_indent {
+            line[..byte_pos]
+                .chars()
+                .take_while(|&c| c == ' ' || c == '\t')
+                .collect()
+        } else {
+            String::new()
+        };
+        let indent_chars = indent.chars().count();
+
+        let remainder = format!("{}{}", indent, &line[byte_pos..]);
         self.lines[self.cursor_row].truncate(byte_pos);
         self.lines.insert(self.cursor_row + 1, remainder);
 
         self.cursor_row += 1;
-        self.cursor_col = 0;
+        self.cursor_col = indent_chars;
         self.record_edit();
+    }
+
+    /// Removes one indentation level (a single leading `\t` or up to `tabstop`
+    /// leading spaces) from the current line or every line in the active selection.
+    pub fn unindent(&mut self, tabstop: usize) {
+        if self.is_read_only || self.lines.is_empty() {
+            return;
+        }
+        let max_spaces = tabstop.max(1);
+        let indent_to_remove = |line: &str| -> usize {
+            if line.starts_with('\t') {
+                1
+            } else {
+                line.chars()
+                    .take(max_spaces)
+                    .take_while(|&c| c == ' ')
+                    .count()
+            }
+        };
+
+        let (start_row, end_row) = if self.mark_active {
+            if let Some(((sr, _), (er, _))) = self.get_selection_range() {
+                (sr, er)
+            } else {
+                (self.cursor_row, self.cursor_row)
+            }
+        } else {
+            (self.cursor_row, self.cursor_row)
+        };
+
+        let last_idx = self.lines.len().saturating_sub(1);
+        let sr = start_row.min(last_idx);
+        let er = end_row.min(last_idx);
+
+        let any_removable = (sr..=er).any(|r| indent_to_remove(&self.lines[r]) > 0);
+        if !any_removable {
+            return;
+        }
+
+        self.push_undo();
+        for r in sr..=er {
+            let remove_chars = indent_to_remove(&self.lines[r]);
+            if remove_chars > 0 {
+                let byte_end = self.lines[r]
+                    .char_indices()
+                    .nth(remove_chars)
+                    .map(|(i, _)| i)
+                    .unwrap_or(self.lines[r].len());
+                self.lines[r].drain(..byte_end);
+                if r == self.cursor_row {
+                    self.cursor_col = self.cursor_col.saturating_sub(remove_chars);
+                }
+                if self.mark_active && r == self.mark_row {
+                    self.mark_col = self.mark_col.saturating_sub(remove_chars);
+                }
+            }
+        }
+        self.record_edit();
+    }
+
+    /// Selects the entire buffer from `(0, 0)` to the end of the final line.
+    pub fn select_all(&mut self) {
+        if self.lines.is_empty() {
+            self.mark_active = false;
+            self.cursor_row = 0;
+            self.cursor_col = 0;
+            return;
+        }
+        let last_row = self.lines.len().saturating_sub(1);
+        let last_col = self.lines[last_row].chars().count();
+        self.mark_active = true;
+        self.mark_row = 0;
+        self.mark_col = 0;
+        self.cursor_row = last_row;
+        self.cursor_col = last_col;
     }
 
     /// Deletes the character before the cursor (or active selection).
@@ -1107,4 +1276,285 @@ pub fn page_visual_down(
     };
     *cursor_row = target_vl.doc_row;
     *cursor_col = target_vl.start_col + col_offset.min(max_col);
+}
+
+/// Hardware keyboard lock indicator states (Caps Lock, Num Lock, Scroll Lock).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyboardLockState {
+    /// Caps Lock active state (`None` if unavailable on this platform/terminal).
+    pub caps: Option<bool>,
+    /// Num Lock active state (`None` if unavailable on this platform/terminal).
+    pub num: Option<bool>,
+    /// Scroll Lock active state (`None` if unavailable on this platform/terminal).
+    pub scroll: Option<bool>,
+}
+
+impl KeyboardLockState {
+    /// Reads live keyboard lock states from OS LEDs when available (Linux sysfs
+    /// `/sys/class/leds/*::{capslock,numlock,scrolllock}/brightness` or TTY
+    /// `KDGKBLED` ioctl), returning `None` fields when unavailable.
+    pub fn read_system() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            use std::sync::OnceLock;
+
+            struct LedPaths {
+                caps: Vec<PathBuf>,
+                num: Vec<PathBuf>,
+                scroll: Vec<PathBuf>,
+            }
+
+            static LED_PATHS: OnceLock<LedPaths> = OnceLock::new();
+            let paths = LED_PATHS.get_or_init(|| {
+                let mut caps = Vec::new();
+                let mut num = Vec::new();
+                let mut scroll = Vec::new();
+                if let Ok(entries) = fs::read_dir("/sys/class/leds") {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        let brightness = entry.path().join("brightness");
+                        if name.ends_with("::capslock") {
+                            caps.push(brightness);
+                        } else if name.ends_with("::numlock") {
+                            num.push(brightness);
+                        } else if name.ends_with("::scrolllock") {
+                            scroll.push(brightness);
+                        }
+                    }
+                }
+                LedPaths { caps, num, scroll }
+            });
+
+            let read_led = |list: &[PathBuf]| -> Option<bool> {
+                if list.is_empty() {
+                    return None;
+                }
+                let mut any_readable = false;
+                for p in list {
+                    if let Ok(raw) = fs::read_to_string(p) {
+                        any_readable = true;
+                        if raw.trim().parse::<u32>().unwrap_or(0) > 0 {
+                            return Some(true);
+                        }
+                    }
+                }
+                if any_readable {
+                    Some(false)
+                } else {
+                    None
+                }
+            };
+
+            let mut state = Self {
+                caps: read_led(&paths.caps),
+                num: read_led(&paths.num),
+                scroll: read_led(&paths.scroll),
+            };
+
+            if state.caps.is_none() && state.num.is_none() && state.scroll.is_none() {
+                // Fallback for Linux virtual console (/dev/tty*) via KDGKBLED (0x4B64)
+                const KDGKBLED: libc::c_ulong = 0x4B64;
+                let mut flags: libc::c_char = 0;
+                // SAFETY: `KDGKBLED` writes a single byte bitmask into `flags` when fd 0 is a VT.
+                let rc = unsafe { libc::ioctl(0, KDGKBLED as _, &mut flags) };
+                if rc == 0 {
+                    let bits = flags as u8;
+                    state.scroll = Some((bits & 0x01) != 0);
+                    state.num = Some((bits & 0x02) != 0);
+                    state.caps = Some((bits & 0x04) != 0);
+                }
+            }
+            state
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self::default()
+        }
+    }
+}
+
+/// Semantic visual category for a permanent status bar badge in `bashedit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusBadgeKind {
+    /// Enabled mode toggle or active lock key (highlighted/accent).
+    Active,
+    /// Disabled mode toggle or inactive lock key (dimmed/gutter).
+    Inactive,
+    /// Unmodified clean buffer state.
+    FileClean,
+    /// Modified buffer with unsaved edits.
+    FileModified,
+    /// Read-only buffer state.
+    FileReadOnly,
+}
+
+/// A single permanent status badge rendered on `bashedit`'s bottom status bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusBadge {
+    /// Display text for this badge.
+    pub text: String,
+    /// Semantic style category.
+    pub kind: StatusBadgeKind,
+}
+
+/// Input flags used to format `bashedit`'s permanent right-aligned status bar.
+#[derive(Debug, Clone, Copy)]
+pub struct EditorStatusSnapshot<'a> {
+    /// Whether visible whitespace glyphs are enabled.
+    pub show_whitespace: bool,
+    /// Whether auto-indent on Enter is enabled.
+    pub auto_indent: bool,
+    /// Whether soft word-wrap is enabled.
+    pub soft_wrap: bool,
+    /// Whether syntax highlighting is enabled.
+    pub syntax_enabled: bool,
+    /// Active detected syntax name (e.g. `"Rust"`, `"Markdown"`), or `None` for plain text.
+    pub syntax_name: Option<&'a str>,
+    /// Hardware / terminal keyboard lock indicator states.
+    pub locks: KeyboardLockState,
+    /// Whether the active buffer is read-only.
+    pub is_read_only: bool,
+    /// Whether the active buffer has unsaved edits.
+    pub is_modified: bool,
+}
+
+/// Builds the permanent Option 2 status badges for `bashedit`, automatically compacting
+/// labels when `compact` is `true` (narrow terminals `< 96` columns).
+pub fn build_bashedit_status_badges(
+    snap: EditorStatusSnapshot<'_>,
+    compact: bool,
+) -> Vec<StatusBadge> {
+    let mut badges = Vec::with_capacity(8);
+
+    // A: White-Space Visibility
+    badges.push(StatusBadge {
+        text: if compact {
+            if snap.show_whitespace { "WS" } else { "ws" }.to_string()
+        } else if snap.show_whitespace {
+            "WS:On".to_string()
+        } else {
+            "WS:Off".to_string()
+        },
+        kind: if snap.show_whitespace {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // B: Auto-Indent
+    badges.push(StatusBadge {
+        text: if compact {
+            if snap.auto_indent { "AI" } else { "ai" }.to_string()
+        } else if snap.auto_indent {
+            "AI:On".to_string()
+        } else {
+            "AI:Off".to_string()
+        },
+        kind: if snap.auto_indent {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // D: Word Wrap
+    badges.push(StatusBadge {
+        text: if compact {
+            if snap.soft_wrap { "WRP" } else { "wrp" }.to_string()
+        } else if snap.soft_wrap {
+            "Wrap:On".to_string()
+        } else {
+            "Wrap:Off".to_string()
+        },
+        kind: if snap.soft_wrap {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // C: Syntax Highlighting
+    let syn_text = if !snap.syntax_enabled {
+        if compact { "syn" } else { "Syn:Off" }.to_string()
+    } else if let Some(lang) = snap.syntax_name {
+        let short_lang = match lang {
+            "Markdown" => "MD",
+            "Bourne Again Shell (bash)" => "Bash",
+            "JavaScript" => "JS",
+            "TypeScript" => "TS",
+            other => other,
+        };
+        if compact {
+            format!("SYN:{short_lang}")
+        } else {
+            format!("Syn:{short_lang}")
+        }
+    } else if compact {
+        "SYN:Plain".to_string()
+    } else {
+        "Syn:Plain".to_string()
+    };
+    badges.push(StatusBadge {
+        text: syn_text,
+        kind: if snap.syntax_enabled {
+            StatusBadgeKind::Active
+        } else {
+            StatusBadgeKind::Inactive
+        },
+    });
+
+    // E: Caps Lock, Num Lock, Scroll Lock (shown when detected)
+    if let Some(on) = snap.locks.caps {
+        badges.push(StatusBadge {
+            text: if on { "CAPS" } else { "caps" }.to_string(),
+            kind: if on {
+                StatusBadgeKind::Active
+            } else {
+                StatusBadgeKind::Inactive
+            },
+        });
+    }
+    if let Some(on) = snap.locks.num {
+        badges.push(StatusBadge {
+            text: if on { "NUM" } else { "num" }.to_string(),
+            kind: if on {
+                StatusBadgeKind::Active
+            } else {
+                StatusBadgeKind::Inactive
+            },
+        });
+    }
+    if let Some(on) = snap.locks.scroll {
+        badges.push(StatusBadge {
+            text: if on { "SCRL" } else { "scrl" }.to_string(),
+            kind: if on {
+                StatusBadgeKind::Active
+            } else {
+                StatusBadgeKind::Inactive
+            },
+        });
+    }
+
+    // F: File State (Modified / Clean / Read-Only)
+    let (file_text, file_kind) = if snap.is_read_only {
+        (
+            if compact { "[RO]" } else { "[Read-Only]" },
+            StatusBadgeKind::FileReadOnly,
+        )
+    } else if snap.is_modified {
+        (
+            if compact { "[Mod]" } else { "[Modified]" },
+            StatusBadgeKind::FileModified,
+        )
+    } else {
+        ("[Clean]", StatusBadgeKind::FileClean)
+    };
+    badges.push(StatusBadge {
+        text: file_text.to_string(),
+        kind: file_kind,
+    });
+
+    badges
 }

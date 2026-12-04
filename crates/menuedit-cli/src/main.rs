@@ -97,6 +97,10 @@ struct Cli {
     #[arg(long)]
     local: bool,
 
+    /// Load and save menu files strictly in repository defaults directory
+    #[arg(long)]
+    repo: bool,
+
     /// Selected item path (comma-separated indices, e.g. "0,2")
     #[arg(long)]
     select_path: Option<String>,
@@ -263,6 +267,7 @@ fn build_cli_command() -> clap::Command {
         .disable_version_flag(true)
         .mut_arg("file", |a| a.help(t!("cli.menuedit.file")))
         .mut_arg("local", |a| a.help(t!("cli.menuedit.local")))
+        .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("select_path", |a| a.help(t!("cli.menuedit.select_path")))
         .mut_arg("select_title", |a| a.help(t!("cli.menuedit.select_title")))
         .mut_arg("title_chain", |a| a.help(t!("cli.menuedit.title_chain")))
@@ -298,7 +303,8 @@ fn main() -> Result<()> {
     let matches = build_cli_command().get_matches();
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-    let cfg_path = resolve_menu_path(Path::new("bashmenu.yml"), cli.local);
+    bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
     let cfg = load_config(&cfg_path).ok();
 
     bashmenu_core::init_locale_from_env(
@@ -366,22 +372,28 @@ fn main() -> Result<()> {
         }
     };
 
-    let themes_path = resolve_menu_path(Path::new("bashmenu.themes"), cli.local);
+    let themes_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"));
     let themes = bashmenu_core::load_themes(&themes_path).ok();
     let use_nerd = cfg
         .as_ref()
         .and_then(|c| c.settings.use_nerd_fonts)
         .unwrap_or(true);
-    let active_theme = cfg.as_ref().and_then(|c| themes.as_ref()?.get(&c.theme));
+    let active_theme = cfg.as_ref().and_then(|c| {
+        if bashmenu_core::is_default_theme_spec(&c.theme) {
+            None
+        } else {
+            themes.as_ref()?.get(&c.theme)
+        }
+    });
     let styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::MenuEdit))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let mut guard = TerminalGuard::init()?;
 
     let mut toast_rack = ToastRack::new();
@@ -1810,11 +1822,18 @@ fn main() -> Result<()> {
                 ActiveModal::Help(modal) => {
                     modal.tick_marquee();
                 }
-                ActiveModal::ItemEdit(_, _, Some(child)) => {
-                    if let ChildModal::Help(modal) = child.as_mut() {
+                ActiveModal::TypePicker(modal, _) => {
+                    modal.tick_marquee();
+                }
+                ActiveModal::ItemEdit(_, _, Some(child)) => match child.as_mut() {
+                    ChildModal::Help(modal) => {
                         modal.tick_marquee();
                     }
-                }
+                    ChildModal::TypePicker(modal) => {
+                        modal.tick_marquee();
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
             last_marquee_tick = std::time::Instant::now();

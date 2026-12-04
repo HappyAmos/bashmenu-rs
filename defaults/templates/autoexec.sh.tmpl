@@ -1,0 +1,13 @@
+# ==============================================================================
+# TEMPLATE: autoexec.sh.tmpl
+# DESCRIPTION: A bash script template used to generate an autoexec.sh,
+#     to set up environment variables and useful aliases/hints on login. This
+#     is just a way to make minimal changes to your OEM .bashrc
+#     
+# ==============================================================================
+if [ -f "$HOME/autoexec.sh" ]; then
+  . "$HOME/autoexec.sh"
+else
+  touch "$HOME/autoexec.sh"
+  chmod u+x "$HOME/autoexec.sh"
+fi

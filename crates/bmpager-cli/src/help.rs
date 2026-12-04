@@ -1,106 +1,111 @@
-//! Interactive scrollable Help & Manual modal for bmpager.
+//! Interactive scrollable Markdown Help & Manual modal for bmpager.
 
-use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use bashmenu_core::t;
+use bashmenu_tui::ResolvedSyntaxPalette;
+use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseEventKind};
 use std::io::{stdout, Write};
 
-/// Static content lines displayed in the interactive pager help viewer.
-const HELP_LINES: &[&str] = &[
-    "BASHMENU PAGER - HELP & MANUAL",
-    "",
-    "USAGE:",
-    "  command | bmpager [options]",
-    "  bmpager [options] <file> [file...]",
-    "",
-    "DESCRIPTION:",
-    "  Interactive full-screen text pager for terminal output and files.",
-    "  Supports ANSI color preservation, line truncation, piped streams,",
-    "  interactive hyperlinks, and seamless external editor integration.",
-    "",
-    "KEYBOARD SHORTCUTS:",
-    "",
-    "  Navigation & Scrolling",
-    "    j, DOWN, ENTER   Scroll down one line",
-    "    k, UP            Scroll up one line",
-    "    SPACE, f, PGDN   Scroll down one full page (window)",
-    "    b, PGUP          Scroll up one full page (window)",
-    "    Ctrl-D           Scroll down half a page",
-    "    Ctrl-U           Scroll up half a page",
-    "    g, HOME          Jump to top of document (line 1)",
-    "    G, END           Jump to bottom of document",
-    "",
-    "  Searching",
-    "    /                Search forward (pattern or regular expression)",
-    "    n                Repeat search forward for next match",
-    "    N                Repeat search backward for previous match",
-    "",
-    "  Hyperlinks & Anchors",
-    "    l, o             Open interactive link selector menu:",
-    "                     - OSC 8 terminal hyperlinks",
-    "                     - Markdown [label](url) links",
-    "                     - Plain web URLs (http:// or https://)",
-    "                     - Internal section anchors (#anchor)",
-    "",
-    "  Editor & Display",
-    "    r, R             Toggle between rendered view (Markdown) and raw source",
-    "    w, W             Toggle soft line wrapping (plain/ANSI/raw text)",
-    "    e, E             Open file in editor (default system $EDITOR or",
-    "                     BM built-in editor); reloads automatically",
-    "",
-    "  Help & Exit",
-    "    h, ?, F1         Open / close this scrolling help modal",
-    "    q, Q, ESC        Close help modal / exit pager",
-    "",
-    "COMMAND LINE OPTIONS:",
-    "  -h, --help         Print CLI help screen and exit",
-    "  -V, --version      Display pager version",
-    "  -m, --markdown     Render input formatted as Markdown",
-    "  -w, --wrap         Soft-wrap non-markdown text lines to window width",
-    "  +N                 Start viewing at line number N",
-    "  +/PATTERN          Start viewing at first line matching PATTERN",
-    "  -c, --no-color     Strip all ANSI escape codes from display",
-    "  --no-help          Omit shortcut hints from the command bar",
-    "  --no-file          Disable editor launch and filename badge",
-    "  --editor=MODE      Editor: 'default' ($EDITOR) or 'builtin' (BashEdit)",
-    "  --max-lines=N      Maximum lines to buffer (default: 1,000,000)",
-    "  --file=PATH        Target file to associate with piped input",
-    "  --reload-cmd=CMD   Command to refresh spool after editing",
-];
+/// Applies a mouse wheel scroll event to the help modal's `scroll_top` offset.
+pub fn apply_help_mouse_scroll(
+    scroll_top: usize,
+    max_scroll: usize,
+    kind: MouseEventKind,
+) -> usize {
+    const WHEEL_STEP: usize = 3;
+    match kind {
+        MouseEventKind::ScrollUp => scroll_top.saturating_sub(WHEEL_STEP),
+        MouseEventKind::ScrollDown => (scroll_top.saturating_add(WHEEL_STEP)).min(max_scroll),
+        _ => scroll_top,
+    }
+}
 
-/// Displays the interactive scrollable help modal.
-pub fn show_help_modal(strip_colors: bool) -> anyhow::Result<()> {
+/// Computes `(box_w, box_h, inner_w, inner_h)` for the help modal given
+/// terminal dimensions `(cols, rows)`.
+///
+/// Uses up to 86×28 cells on wide/tall terminals while shrinking gracefully to
+/// fit smaller viewports without overflowing borders.
+pub fn compute_help_box_size(cols: usize, rows: usize) -> (usize, usize, usize, usize) {
+    let cols = cols.max(20);
+    let rows = rows.max(8);
+
+    let avail_w = cols.saturating_sub(4).max(cols.min(20));
+    let box_w = avail_w.min(86);
+
+    let avail_h = rows.saturating_sub(4).max(rows.min(8));
+    let box_h = avail_h.min(28);
+
+    let inner_w = box_w.saturating_sub(6).max(10);
+    let inner_h = box_h.saturating_sub(2).max(2);
+    (box_w, box_h, inner_w, inner_h)
+}
+
+/// Renders the localized `bmpager.help_markdown` manual wrapped to `inner_w`
+/// columns using `bmpager`'s theme-aware Markdown renderer.
+pub fn render_help_markdown_lines(
+    inner_w: usize,
+    strip_colors: bool,
+    syntax_palette: &ResolvedSyntaxPalette,
+) -> Vec<String> {
+    let md_source = t!("bmpager.help_markdown");
+    let rendered = crate::markdown::render_markdown_themed_with_gif_mode(
+        &md_source,
+        inner_w,
+        None,
+        !strip_colors,
+        false,
+        syntax_palette,
+        !strip_colors,
+        crate::markdown::GifDecodeMode::StaticFirstFrame,
+    );
+    rendered.text.lines().map(String::from).collect()
+}
+
+/// Displays the interactive scrollable Markdown help modal.
+pub fn show_help_modal(
+    strip_colors: bool,
+    syntax_palette: &ResolvedSyntaxPalette,
+) -> anyhow::Result<()> {
     let mut scroll_top: usize = 0;
-    let total_lines = HELP_LINES.len();
+    let mut cached_width: usize = 0;
+    let mut help_lines: Vec<String> = Vec::new();
 
     loop {
         let (cols_u16, rows_u16) = crossterm::terminal::size().unwrap_or((80, 24));
         let cols = (cols_u16 as usize).max(20);
         let rows = (rows_u16 as usize).max(8);
 
-        let box_w = (cols.saturating_sub(6)).clamp(40.min(cols), 74);
-        let box_h = (rows.saturating_sub(4)).clamp(8.min(rows), 22);
+        let (box_w, box_h, inner_w, inner_h) = compute_help_box_size(cols, rows);
+        if cached_width != inner_w {
+            help_lines = render_help_markdown_lines(inner_w, strip_colors, syntax_palette);
+            cached_width = inner_w;
+        }
+        let total_lines = help_lines.len();
 
         let start_r = ((rows.saturating_sub(box_h)) / 2) + 1;
         let start_c = ((cols.saturating_sub(box_w)) / 2) + 1;
-
-        let inner_w = (box_w.saturating_sub(6)).max(10);
-        let inner_h = (box_h.saturating_sub(2)).max(2);
 
         let max_scroll = total_lines.saturating_sub(inner_h);
         if scroll_top > max_scroll {
             scroll_top = max_scroll;
         }
 
-        let (b_style, t_style, s_style, r_style) = if strip_colors {
-            ("", "", "", "")
+        let (b_style, t_style, r_style) = if strip_colors {
+            ("", "", "")
         } else {
-            ("\x1b[1;36m", "\x1b[1;37;44m", "\x1b[1;33m", "\x1b[0m")
+            ("\x1b[1;36m", "\x1b[1;37;44m", "\x1b[0m")
         };
 
         let mut out = String::from("\x1b[2J");
 
         // Top border
-        let title = "[ Pager Help & Manual ]";
-        let t_len = crate::ansi::visual_width(title);
+        let raw_title = format!("[ {} ]", t!("bmpager.help_title"));
+        let max_title_w = box_w.saturating_sub(4);
+        let title = if crate::ansi::visual_width(&raw_title) > max_title_w {
+            crate::ansi::clip_ansi_line(&raw_title, max_title_w, true)
+        } else {
+            raw_title
+        };
+        let t_len = crate::ansi::visual_width(&title);
         let r_len = box_w.saturating_sub(t_len + 3);
         let top_bar = "─".repeat(r_len);
         out.push_str(&format!(
@@ -111,22 +116,13 @@ pub fn show_help_modal(strip_colors: bool) -> anyhow::Result<()> {
         // Content rows
         for r_idx in 0..inner_h {
             let line_idx = scroll_top + r_idx;
-            let line_content = if line_idx < total_lines {
-                HELP_LINES[line_idx]
-            } else {
-                ""
-            };
-
-            let is_heading = (line_content.ends_with(':')
-                && line_content
-                    .chars()
-                    .all(|c| c.is_ascii_uppercase() || c == ' ' || c == ':' || c == '&'))
-                || line_idx == 0;
-            let l_style = if is_heading { s_style } else { r_style };
+            let line_content = help_lines.get(line_idx).map(String::as_str).unwrap_or("");
 
             let vis = crate::ansi::visual_width(line_content);
             let clipped = if vis > inner_w {
                 crate::ansi::clip_ansi_line(line_content, inner_w, strip_colors)
+            } else if strip_colors {
+                crate::ansi::strip_ansi(line_content)
             } else {
                 line_content.to_string()
             };
@@ -135,12 +131,13 @@ pub fn show_help_modal(strip_colors: bool) -> anyhow::Result<()> {
 
             let cur_r = start_r + 1 + r_idx;
             out.push_str(&format!(
-                "\x1b[{};{}H{}│  {}{}{}{}  │{}",
+                "\x1b[{};{}H{}│  {}{}{}{}{}  │{}",
                 cur_r,
                 start_c,
                 b_style,
-                l_style,
+                r_style,
                 clipped,
+                r_style,
                 " ".repeat(pad),
                 b_style,
                 r_style
@@ -149,17 +146,23 @@ pub fn show_help_modal(strip_colors: bool) -> anyhow::Result<()> {
 
         // Bottom border
         let pct_str = if max_scroll == 0 {
-            "All".to_string()
+            t!("bmpager.status_all")
         } else if scroll_top == 0 {
-            "Top".to_string()
+            t!("bmpager.status_top_short")
         } else if scroll_top >= max_scroll {
-            "Bot".to_string()
+            t!("bmpager.status_bot_short")
         } else {
-            let pct = ((scroll_top + inner_h) * 100) / total_lines;
+            let pct = ((scroll_top + inner_h) * 100) / total_lines.max(1);
             format!("{}%", pct)
         };
 
-        let hint = format!(" [▲▼/PgUp/PgDn: scroll • q/ESC: close] ({}) ", pct_str);
+        let raw_hint = format!(" [{}] ({}) ", t!("bmpager.help_footer"), pct_str);
+        let max_hint_w = box_w.saturating_sub(4);
+        let hint = if crate::ansi::visual_width(&raw_hint) > max_hint_w {
+            crate::ansi::clip_ansi_line(&raw_hint, max_hint_w, true)
+        } else {
+            raw_hint
+        };
         let h_len = crate::ansi::visual_width(&hint);
         let b_len = box_w.saturating_sub(h_len + 3);
         let bot_bar = "─".repeat(b_len);
@@ -173,9 +176,9 @@ pub fn show_help_modal(strip_colors: bool) -> anyhow::Result<()> {
         print!("{}", out);
         stdout().flush()?;
 
-        // Wait for key event
-        if let Event::Key(key) = event::read()? {
-            match key.code {
+        // Wait for key or resize event
+        match event::read()? {
+            Event::Key(key) => match key.code {
                 KeyCode::Char('j') | KeyCode::Down | KeyCode::Enter => {
                     if scroll_top < max_scroll {
                         scroll_top += 1;
@@ -214,11 +217,84 @@ pub fn show_help_modal(strip_colors: bool) -> anyhow::Result<()> {
                     break;
                 }
                 _ => {}
+            },
+            Event::Mouse(mouse) => {
+                scroll_top = apply_help_mouse_scroll(scroll_top, max_scroll, mouse.kind);
             }
+            Event::Resize(_, _) => {}
+            _ => {}
         }
     }
 
     print!("\x1b[2J");
     stdout().flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_help_box_size_scales_and_clamps_safely() {
+        // Wide terminal uses up to 86x28
+        let (bw, bh, iw, ih) = compute_help_box_size(120, 40);
+        assert_eq!(bw, 86);
+        assert_eq!(bh, 28);
+        assert_eq!(iw, 80);
+        assert_eq!(ih, 26);
+
+        // Standard 80x24 terminal fits with margins
+        let (bw, bh, iw, ih) = compute_help_box_size(80, 24);
+        assert_eq!(bw, 76);
+        assert_eq!(bh, 20);
+        assert_eq!(iw, 70);
+        assert_eq!(ih, 18);
+
+        // Very narrow terminal does not panic or exceed terminal bounds
+        let (bw, bh, iw, ih) = compute_help_box_size(20, 8);
+        assert!(bw <= 20);
+        assert!(bh <= 8);
+        assert!(iw >= 10);
+        assert!(ih >= 2);
+    }
+
+    #[test]
+    fn test_render_help_markdown_lines_fits_width_in_en_and_es() {
+        let palette = ResolvedSyntaxPalette::default();
+        for locale in ["en_US", "es_ES"] {
+            bashmenu_core::init_locale_from_env(Some(locale), None);
+            for width in [60usize, 70, 80] {
+                let lines = render_help_markdown_lines(width, false, &palette);
+                assert!(
+                    lines.len() > 20,
+                    "expected rendered Markdown manual for {locale} at width {width}"
+                );
+                // Should contain Markdown H1 heavy box borders and table borders
+                assert!(lines.iter().any(|l| l.contains('┏') || l.contains('┌')));
+                for line in &lines {
+                    let vis = crate::ansi::visual_width(line);
+                    assert!(
+                        vis <= width,
+                        "rendered help line exceeds width {width} (got {vis}) in {locale}: {line:?}"
+                    );
+                }
+            }
+        }
+        bashmenu_core::init_locale_from_env(Some("en_US"), None);
+    }
+
+    #[test]
+    fn test_apply_help_mouse_scroll_clamps_bounds() {
+        assert_eq!(
+            apply_help_mouse_scroll(0, 20, MouseEventKind::ScrollDown),
+            3
+        );
+        assert_eq!(
+            apply_help_mouse_scroll(19, 20, MouseEventKind::ScrollDown),
+            20
+        );
+        assert_eq!(apply_help_mouse_scroll(5, 20, MouseEventKind::ScrollUp), 2);
+        assert_eq!(apply_help_mouse_scroll(1, 20, MouseEventKind::ScrollUp), 0);
+    }
 }

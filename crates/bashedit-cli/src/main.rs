@@ -3,9 +3,10 @@
 
 use anyhow::Result;
 use bashedit_cli::{
-    compute_visual_lines, cursor_to_visual, get_swap_path, is_pid_running, move_visual_down,
-    move_visual_end, move_visual_home, move_visual_up, page_visual_down, page_visual_up,
-    read_swap_file, remove_swap_file, EditorBuffer, SwapHeader, VisualLine,
+    build_bashedit_status_badges, compute_visual_lines, cursor_to_visual, get_swap_path,
+    is_pid_running, move_visual_down, move_visual_end, move_visual_home, move_visual_up,
+    page_visual_down, page_visual_up, read_swap_file, remove_swap_file, EditorBuffer,
+    EditorStatusSnapshot, KeyboardLockState, StatusBadgeKind, SwapHeader, VisualLine,
 };
 use bashmenu_core::{
     bashedit_help_text, load_config, load_themes, markdown_reference_text,
@@ -18,7 +19,7 @@ use bashmenu_tui::{
 };
 use clap::Parser;
 use crossterm::event::{
-    self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+    self, Event, KeyCode, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -60,6 +61,18 @@ struct Cli {
     #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
     tab_to_spaces: bool,
 
+    /// Disable automatic indentation on Enter
+    #[arg(long)]
+    no_auto_indent: bool,
+
+    /// Explicit syntax highlighting language (e.g. "rust", "markdown", "bash", "plain")
+    #[arg(long)]
+    syntax: Option<String>,
+
+    /// Disable syntax highlighting
+    #[arg(long)]
+    no_syntax: bool,
+
     /// Initial line number to jump to
     #[arg(short, long, default_value = "1")]
     line: usize,
@@ -71,6 +84,10 @@ struct Cli {
     /// Load and save configuration files in current working directory
     #[arg(long)]
     local: bool,
+
+    /// Load configuration files strictly from repository defaults directory
+    #[arg(long)]
+    repo: bool,
 
     /// Override active locale (e.g. "en_US", "es_ES", or path to YAML locale file)
     #[arg(short = 'L', long = "locale")]
@@ -265,7 +282,9 @@ fn launch_markdown_preview(guard: &mut TerminalGuard, tab: &EditorBuffer) {
     let md_text = tab.lines.join("\n");
     if let Ok(temp_file) = create_secure_preview_file(&md_text) {
         let _ = guard.suspend_keep_alt(|| {
-            let _ = Command::new(&pager_bin)
+            let mut cmd = Command::new(&pager_bin);
+            bashmenu_core::apply_runtime_mode_args(&mut cmd);
+            let _ = cmd
                 .arg("--markdown")
                 .arg("--no-file")
                 .arg(&temp_file)
@@ -331,9 +350,15 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("tab_to_spaces", |a| {
             a.help(t!("cli.bashedit.tab_to_spaces"))
         })
+        .mut_arg("no_auto_indent", |a| {
+            a.help(t!("cli.bashedit.no_auto_indent"))
+        })
+        .mut_arg("syntax", |a| a.help(t!("cli.bashedit.syntax")))
+        .mut_arg("no_syntax", |a| a.help(t!("cli.bashedit.no_syntax")))
         .mut_arg("line", |a| a.help(t!("cli.bashedit.line")))
         .mut_arg("theme", |a| a.help(t!("cli.bashedit.theme")))
         .mut_arg("local", |a| a.help(t!("cli.bashedit.local")))
+        .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.bashedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -359,19 +384,12 @@ fn main() -> Result<()> {
     let matches = build_cli_command().get_matches();
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
     let mut guard = TerminalGuard::init()?;
 
-    // Load active theme configuration (single source of truth: ~/.config/bashmenu/)
-    let config_path = if cli.local {
-        PathBuf::from("bashmenu.yml")
-    } else {
-        bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"))
-    };
-    let themes_path = if cli.local {
-        PathBuf::from("bashmenu.themes")
-    } else {
-        bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"))
-    };
+    // Load active theme configuration respecting --local / --repo / standard inheritance
+    let config_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
+    let themes_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"));
     let config = load_config(&config_path).unwrap_or_default();
 
     bashmenu_core::init_locale_from_env(cli.locale.as_deref(), config.settings.locale.as_deref());
@@ -380,17 +398,21 @@ fn main() -> Result<()> {
     let use_nerd = config.settings.use_nerd_fonts.unwrap_or(false);
 
     let active_theme_name = cli.theme.as_deref().unwrap_or(&config.theme);
-    let active_theme = themes.get(active_theme_name);
+    let active_theme = if bashmenu_core::is_default_theme_spec(active_theme_name) {
+        None
+    } else {
+        themes.get(active_theme_name)
+    };
 
     let styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::BashEdit))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_default();
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
 
     // Initialize document tabs
     let mut tabs: Vec<EditorBuffer> = Vec::new();
@@ -418,12 +440,17 @@ fn main() -> Result<()> {
     } else {
         tabs.push(EditorBuffer::new_empty());
     }
+    if let Some(ref syn) = cli.syntax {
+        tabs[0].set_syntax_override(Some(syn.clone()));
+    }
 
     let mut active_tab_idx = 0;
     let mut show_line_numbers = true;
     let mut show_whitespace = cli.show_whitespace;
     let mut soft_wrap = cli.wrap;
     let tab_to_spaces = cli.tab_to_spaces;
+    let mut auto_indent = !cli.no_auto_indent;
+    let mut syntax_enabled = !cli.no_syntax;
     let mut shared_cutbuffer: Vec<String> = Vec::new();
 
     let mut active_modal = if let Some((header, lines, tab_idx)) = pending_recovery {
@@ -438,10 +465,47 @@ fn main() -> Result<()> {
 
     let mut last_grid_origin = (0, 0);
     let mut toast_rack = ToastRack::new();
+    let mut fallback_locks = KeyboardLockState::default();
     let mut last_marquee_tick = std::time::Instant::now();
     let marquee_interval = Duration::from_millis(250);
 
+    // Clear initial static status text ("Ready" / "New Buffer") so startup doesn't pop a toast
+    for t in &mut tabs {
+        t.status_message.clear();
+    }
+
     loop {
+        // Forward any transient editor status messages to toast notifications so the
+        // bottom status bar stays strictly reserved for permanent status indicators.
+        let pending_msg = std::mem::take(&mut tabs[active_tab_idx].status_message);
+        if !pending_msg.is_empty() && pending_msg != "Ready" && pending_msg != "New Buffer" {
+            let lower = pending_msg.to_ascii_lowercase();
+            let sev = if lower.contains("error") || lower.contains("failed") {
+                ToastSeverity::Error
+            } else if lower.contains("read-only")
+                || lower.contains("not found")
+                || lower.contains("nothing to")
+            {
+                ToastSeverity::Warning
+            } else {
+                ToastSeverity::Information
+            };
+            let mut toast = ToastNotification::new(
+                pending_msg,
+                Some(t!("common.dialogs.info_title")),
+                toast_styles.toast_timeout,
+            );
+            toast.severity = sev;
+            toast_rack.add(toast);
+        }
+
+        let sys_locks = KeyboardLockState::read_system();
+        let active_locks = KeyboardLockState {
+            caps: sys_locks.caps.or(fallback_locks.caps),
+            num: sys_locks.num.or(fallback_locks.num),
+            scroll: sys_locks.scroll.or(fallback_locks.scroll),
+        };
+
         let size = guard.terminal_mut().size()?;
         let area = Rect::new(0, 0, size.width, size.height);
 
@@ -621,8 +685,28 @@ fn main() -> Result<()> {
 
             // 3. Editor Canvas (Row 2 .. H - 4)
             let inner_x = area.x + 1;
+            let (vis_doc_start, vis_doc_end) = if soft_wrap {
+                let first_v = tabs[active_tab_idx].scroll_row;
+                let last_v = (first_v + editor_canvas_h).min(v_lines.len());
+                if first_v < last_v {
+                    (v_lines[first_v].doc_row, v_lines[last_v - 1].doc_row + 1)
+                } else {
+                    (0, 0)
+                }
+            } else {
+                let s = tabs[active_tab_idx].scroll_row;
+                let e = (s + editor_canvas_h).min(tabs[active_tab_idx].lines.len());
+                (s, e)
+            };
+            if syntax_enabled && vis_doc_start < vis_doc_end {
+                tabs[active_tab_idx].ensure_syntax_highlighted(vis_doc_end);
+            }
+
             let active_tab = &tabs[active_tab_idx];
             let selection_range = active_tab.get_selection_range();
+            let text_base_bg = styles.text.bg.unwrap_or(styles.background);
+            let mut cached_wrapped_row: Option<(usize, Vec<char>, Vec<Option<Style>>)> = None;
+            let mut ch_buf = [0u8; 4];
 
             for view_row in 0..editor_canvas_h {
                 let screen_y = editor_canvas_y + view_row as u16;
@@ -648,8 +732,30 @@ fn main() -> Result<()> {
                         }
                     }
 
-                    let line_str = &active_tab.lines[doc_row];
-                    let chars: Vec<char> = line_str.chars().collect();
+                    let need_refresh = cached_wrapped_row
+                        .as_ref()
+                        .is_none_or(|(r, _, _)| *r != doc_row);
+                    if need_refresh {
+                        let line_str = &active_tab.lines[doc_row];
+                        let chars: Vec<char> = line_str.chars().collect();
+                        let row_styles = if syntax_enabled {
+                            active_tab
+                                .cached_syntax_line(doc_row)
+                                .map(|spans| {
+                                    build_line_char_styles(
+                                        line_str,
+                                        spans,
+                                        &styles.syntax,
+                                        text_base_bg,
+                                    )
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        cached_wrapped_row = Some((doc_row, chars, row_styles));
+                    }
+                    let (_, chars, row_char_styles) = cached_wrapped_row.as_ref().unwrap();
                     let text_start_x = inner_x + line_num_w as u16;
                     let slice_len = vl.end_col.saturating_sub(vl.start_col);
 
@@ -662,6 +768,7 @@ fn main() -> Result<()> {
                             let is_cursor = doc_row == active_tab.cursor_row
                                 && doc_col == active_tab.cursor_col;
                             let is_selected = is_cell_selected(selection_range, doc_row, doc_col);
+                            let syn_style = row_char_styles.get(doc_col).copied().flatten();
                             let (display_ch, style) = editor_cell_appearance(
                                 raw_ch,
                                 doc_col,
@@ -669,10 +776,16 @@ fn main() -> Result<()> {
                                 is_cursor,
                                 is_selected,
                                 show_whitespace,
+                                syn_style,
                                 &styles,
                             );
 
-                            buf.set_string(screen_x, screen_y, display_ch.to_string(), style);
+                            buf.set_string(
+                                screen_x,
+                                screen_y,
+                                display_ch.encode_utf8(&mut ch_buf),
+                                style,
+                            );
                         }
                     }
 
@@ -705,6 +818,21 @@ fn main() -> Result<()> {
 
                     let line_str = &active_tab.lines[doc_row];
                     let chars: Vec<char> = line_str.chars().collect();
+                    let row_char_styles = if syntax_enabled {
+                        active_tab
+                            .cached_syntax_line(doc_row)
+                            .map(|spans| {
+                                build_line_char_styles(
+                                    line_str,
+                                    spans,
+                                    &styles.syntax,
+                                    text_base_bg,
+                                )
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
                     let text_start_x = inner_x + line_num_w as u16;
 
                     for view_col in 0..text_w {
@@ -715,6 +843,7 @@ fn main() -> Result<()> {
                         let is_cursor =
                             doc_row == active_tab.cursor_row && doc_col == active_tab.cursor_col;
                         let is_selected = is_cell_selected(selection_range, doc_row, doc_col);
+                        let syn_style = row_char_styles.get(doc_col).copied().flatten();
                         let (display_ch, style) = editor_cell_appearance(
                             raw_ch,
                             doc_col,
@@ -722,10 +851,16 @@ fn main() -> Result<()> {
                             is_cursor,
                             is_selected,
                             show_whitespace,
+                            syn_style,
                             &styles,
                         );
 
-                        buf.set_string(screen_x, screen_y, display_ch.to_string(), style);
+                        buf.set_string(
+                            screen_x,
+                            screen_y,
+                            display_ch.encode_utf8(&mut ch_buf),
+                            style,
+                        );
                     }
 
                     // Cursor rendered at trailing end of line
@@ -790,7 +925,7 @@ fn main() -> Result<()> {
                 ("^N Tab", FooterAction::NewTab),
                 ("^O Open", FooterAction::OpenFile),
                 ("^S Save", FooterAction::SaveFile),
-                ("^A SaveAs", FooterAction::SaveFileAs),
+                ("^⇧S SaveAs", FooterAction::SaveFileAs),
                 ("^W Search", FooterAction::Search),
                 ("^Z Undo", FooterAction::Undo),
                 ("Alt+←/→ Tab", FooterAction::NextTab),
@@ -818,15 +953,7 @@ fn main() -> Result<()> {
                 }
             }
 
-            // 6. Status Gutter (Row H - 1)
-            let status_flags = if active_tab.is_read_only {
-                "[Read-Only]"
-            } else if active_tab.is_modified {
-                "[Modified]"
-            } else {
-                "[Clean]"
-            };
-
+            // 6. Status Gutter (Row H - 1) — permanent Option 2 status indicators only
             let cur_line = (active_tab.cursor_row + 1).to_string();
             let total_l = active_tab.lines.len().to_string();
             let cur_col = (active_tab.cursor_col + 1).to_string();
@@ -841,24 +968,57 @@ fn main() -> Result<()> {
             );
             buf.set_string(inner_x, status_y, &pos_str, styles.text);
 
-            let status_info = if !active_tab.status_message.is_empty() {
-                format!("{}  {}", active_tab.status_message, status_flags)
-            } else {
-                status_flags.to_string()
+            let status_snap = EditorStatusSnapshot {
+                show_whitespace,
+                auto_indent,
+                soft_wrap,
+                syntax_enabled,
+                syntax_name: active_tab.syntax_name(),
+                locks: active_locks,
+                is_read_only: active_tab.is_read_only,
+                is_modified: active_tab.is_modified,
             };
+            let right_budget = (area.width as usize).saturating_sub(pos_str.len() + 3);
+            let mut badges = build_bashedit_status_badges(status_snap, area.width < 96);
+            let measure_badges = |items: &[bashedit_cli::StatusBadge]| -> usize {
+                items.iter().map(|b| b.text.chars().count()).sum::<usize>()
+                    + items.len().saturating_sub(1) * 2
+            };
+            if measure_badges(&badges) > right_budget {
+                badges = build_bashedit_status_badges(status_snap, true);
+            }
 
-            let status_info_x = (area.x + area.width).saturating_sub(status_info.len() as u16 + 2);
-            let status_color = if active_tab.is_modified {
-                styles.toast_warning
-            } else {
-                styles.toast_info
-            };
-            buf.set_string(
-                status_info_x,
-                status_y,
-                &status_info,
-                Style::default().fg(status_color),
-            );
+            let total_badges_w = measure_badges(&badges);
+            let mut bx = (area.x + area.width)
+                .saturating_sub(total_badges_w as u16 + 2)
+                .max(inner_x + pos_str.len() as u16);
+            let max_bx = area.x + area.width.saturating_sub(1);
+            for (idx, badge) in badges.iter().enumerate() {
+                if idx > 0 {
+                    bx = bx.saturating_add(2);
+                }
+                if bx >= max_bx {
+                    break;
+                }
+                let b_style = match badge.kind {
+                    StatusBadgeKind::Active => styles.accent.add_modifier(Modifier::BOLD),
+                    StatusBadgeKind::Inactive => styles.gutter.add_modifier(Modifier::DIM),
+                    StatusBadgeKind::FileClean => Style::default()
+                        .fg(styles.toast_info)
+                        .add_modifier(Modifier::BOLD),
+                    StatusBadgeKind::FileModified => Style::default()
+                        .fg(styles.toast_warning)
+                        .add_modifier(Modifier::BOLD),
+                    StatusBadgeKind::FileReadOnly => Style::default()
+                        .fg(styles.toast_error)
+                        .add_modifier(Modifier::BOLD),
+                };
+                let rem = (max_bx - bx) as usize;
+                let clipped: String = badge.text.chars().take(rem).collect();
+                let w = clipped.chars().count() as u16;
+                buf.set_string(bx, status_y, &clipped, b_style);
+                bx = bx.saturating_add(w);
+            }
 
             // 7. Active Toasts
             toast_rack.render(area, &toast_styles, buf);
@@ -899,6 +1059,16 @@ fn main() -> Result<()> {
             if let Event::Key(k) = &ev {
                 if k.kind == KeyEventKind::Release {
                     continue;
+                }
+                if k.state.contains(KeyEventState::CAPS_LOCK) {
+                    fallback_locks.caps = Some(true);
+                } else if fallback_locks.caps == Some(true) {
+                    fallback_locks.caps = Some(false);
+                }
+                if k.state.contains(KeyEventState::NUM_LOCK) {
+                    fallback_locks.num = Some(true);
+                } else if fallback_locks.num == Some(true) {
+                    fallback_locks.num = Some(false);
                 }
             }
 
@@ -994,10 +1164,13 @@ fn main() -> Result<()> {
                             continue;
                         }
                         KeyCode::F(8) => {
-                            active_modal = ActiveModal::MarkdownReference(HelpModal::new(
-                                t!("bashedit.markdown_ref_title"),
-                                &markdown_reference_text(),
-                            ));
+                            active_modal = ActiveModal::MarkdownReference(
+                                HelpModal::new(
+                                    t!("bashedit.markdown_ref_title"),
+                                    &markdown_reference_text(),
+                                )
+                                .with_last_col_bbcode(true),
+                            );
                             continue;
                         }
                         KeyCode::F(9) => {
@@ -1018,9 +1191,16 @@ fn main() -> Result<()> {
                     // Ctrl key combinations
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         match k.code {
+                            KeyCode::Char('S') => {
+                                active_modal =
+                                    ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
+                                continue;
+                            }
                             KeyCode::Char('s') => {
                                 let tab = &mut tabs[active_tab_idx];
-                                if tab.file_path.is_none() {
+                                if k.modifiers.contains(KeyModifiers::SHIFT)
+                                    || tab.file_path.is_none()
+                                {
                                     active_modal = ActiveModal::SaveAs(make_save_as_modal(tab));
                                 } else {
                                     let res = tab.save_to_disk();
@@ -1028,9 +1208,9 @@ fn main() -> Result<()> {
                                 }
                                 continue;
                             }
-                            KeyCode::Char('a') => {
-                                active_modal =
-                                    ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
+                            KeyCode::Char('a') | KeyCode::Char('A') => {
+                                tabs[active_tab_idx].select_all();
+                                tabs[active_tab_idx].status_message = t!("bashedit.selected_all");
                                 continue;
                             }
                             KeyCode::Char('n') | KeyCode::Char('e') => {
@@ -1230,6 +1410,30 @@ fn main() -> Result<()> {
                                 );
                                 continue;
                             }
+                            KeyCode::Char('i') | KeyCode::Char('I') => {
+                                auto_indent = !auto_indent;
+                                tabs[active_tab_idx].status_message = t!(
+                                    "bashedit.auto_indent_display",
+                                    status => if auto_indent {
+                                        t!("bashedit.status_enabled")
+                                    } else {
+                                        t!("bashedit.status_disabled")
+                                    }
+                                );
+                                continue;
+                            }
+                            KeyCode::Char('h') | KeyCode::Char('H') => {
+                                syntax_enabled = !syntax_enabled;
+                                tabs[active_tab_idx].status_message = t!(
+                                    "bashedit.syntax_display",
+                                    status => if syntax_enabled {
+                                        t!("bashedit.status_enabled")
+                                    } else {
+                                        t!("bashedit.status_disabled")
+                                    }
+                                );
+                                continue;
+                            }
                             _ => {}
                         }
                     }
@@ -1353,7 +1557,7 @@ fn main() -> Result<()> {
                         }
                         KeyCode::Backspace => active_tab.delete_backspace(),
                         KeyCode::Delete => active_tab.delete_char(),
-                        KeyCode::Enter => active_tab.insert_newline(),
+                        KeyCode::Enter => active_tab.insert_newline_with_indent(auto_indent),
                         KeyCode::Tab => {
                             if tab_to_spaces {
                                 for _ in 0..cli.tabstop {
@@ -1362,6 +1566,9 @@ fn main() -> Result<()> {
                             } else {
                                 active_tab.insert_char('\t');
                             }
+                        }
+                        KeyCode::BackTab => {
+                            active_tab.unindent(cli.tabstop);
                         }
                         KeyCode::Char(ch) => {
                             active_tab.insert_char(ch);
@@ -1551,11 +1758,13 @@ fn main() -> Result<()> {
                                         );
                                     }
                                     FooterAction::MarkdownReference => {
-                                        active_modal =
-                                            ActiveModal::MarkdownReference(HelpModal::new(
+                                        active_modal = ActiveModal::MarkdownReference(
+                                            HelpModal::new(
                                                 t!("bashedit.markdown_ref_title"),
                                                 &markdown_reference_text(),
-                                            ));
+                                            )
+                                            .with_last_col_bbcode(true),
+                                        );
                                     }
                                     FooterAction::NewTab => {
                                         tabs.push(EditorBuffer::new_empty());
@@ -1686,7 +1895,43 @@ fn is_cell_selected(
     }
 }
 
+/// Maps byte-indexed `SyntaxSpan` slices for a line onto a per-char `Option<Style>` vector.
+fn build_line_char_styles(
+    line: &str,
+    spans: &[bashmenu_core::SyntaxSpan],
+    palette: &bashmenu_tui::ResolvedSyntaxPalette,
+    base_bg: Color,
+) -> Vec<Option<Style>> {
+    if spans.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(line.chars().count());
+    let mut span_idx = 0usize;
+    for (byte_idx, _) in line.char_indices() {
+        while span_idx < spans.len() && spans[span_idx].end <= byte_idx {
+            span_idx += 1;
+        }
+        let st = spans.get(span_idx).and_then(|sp| {
+            if byte_idx >= sp.start
+                && byte_idx < sp.end
+                && (sp.token != bashmenu_core::SyntaxToken::Plain
+                    || sp.bold
+                    || sp.italic
+                    || sp.underline
+                    || sp.dim)
+            {
+                Some(palette.style_for_span(sp, Some(base_bg)))
+            } else {
+                None
+            }
+        });
+        out.push(st);
+    }
+    out
+}
+
 /// Resolves display character and style for one canvas cell in `bashedit`.
+#[allow(clippy::too_many_arguments)]
 fn editor_cell_appearance(
     raw_ch: char,
     doc_col: usize,
@@ -1694,6 +1939,7 @@ fn editor_cell_appearance(
     is_cursor: bool,
     is_selected: bool,
     show_whitespace: bool,
+    syntax_style: Option<Style>,
     styles: &ResolvedThemeStyles,
 ) -> (char, Style) {
     let is_ws = show_whitespace && doc_col < line_len && (raw_ch == ' ' || raw_ch == '\t');
@@ -1717,6 +1963,8 @@ fn editor_cell_appearance(
         styles.selection
     } else if is_ws {
         styles.whitespace
+    } else if let Some(syn_st) = syntax_style {
+        syn_st
     } else {
         styles.text
     };
@@ -1834,9 +2082,11 @@ fn render_modal(
     }
 }
 
-/// Dispatches a transient toast notification reflecting save file
-/// success or failure.
-fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &EditorBuffer) {
+/// Dispatches a single transient toast notification reflecting save file
+/// success or failure, consuming `tab.status_message` so the main loop does
+/// not emit a duplicate toast on the next frame.
+fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &mut EditorBuffer) {
+    let status_msg = std::mem::take(&mut tab.status_message);
     let name = tab
         .file_path
         .as_ref()
@@ -1845,9 +2095,14 @@ fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &EditorBuff
         .unwrap_or_else(|| "file".to_string());
     match res {
         Ok(_) => {
+            let message = if !status_msg.is_empty() {
+                status_msg
+            } else {
+                t!("bashedit.saved_file", file => &name)
+            };
             toast_rack.add(ToastNotification {
                 title: Some(t!("common.dialogs.info_title")),
-                message: t!("bashedit.saved_file", file => &name),
+                message,
                 severity: ToastSeverity::Information,
                 timeout_secs: 2.0,
             });

@@ -98,6 +98,27 @@ pub fn normalize_for_anchor(s: &str) -> String {
     result.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Resolves an internal anchor link `#target` using an exact anchor map first
+/// (`<a id="...">`, `<a name="...">`, `{#short-id}`, and heading slugs),
+/// falling back to fuzzy heading-text matching via [`resolve_anchor`].
+pub fn resolve_anchor_with_map(
+    lines: &[String],
+    anchors: &std::collections::HashMap<String, usize>,
+    anchor: &str,
+    chosen_text: &str,
+    source_line: usize,
+) -> Option<usize> {
+    let key = anchor.trim().trim_start_matches('#').to_ascii_lowercase();
+    if !key.is_empty() {
+        if let Some(&line_no) = anchors.get(&key) {
+            if line_no >= 1 && line_no <= lines.len() {
+                return Some(line_no);
+            }
+        }
+    }
+    resolve_anchor(lines, anchor, chosen_text, source_line)
+}
+
 /// Resolves an internal anchor link `#target` or label `chosen_text` to a 1-indexed line number in the document.
 pub fn resolve_anchor(
     lines: &[String],
@@ -172,20 +193,68 @@ pub fn resolve_anchor(
     best_line
 }
 
-/// Resolves a local file path referenced in a link.
-pub fn resolve_local_file(url: &str) -> Option<std::path::PathBuf> {
+/// Splits a local link target into `(file_path, optional_anchor_fragment)`.
+///
+/// For example, `"guide.md#install"` returns `("guide.md", Some("#install"))`.
+pub fn split_link_fragment(url: &str) -> (&str, Option<&str>) {
     let clean = url.trim_start_matches("file://");
-    let p = std::path::Path::new(clean);
-    if p.exists() {
-        return Some(p.to_path_buf());
+    if let Some(hash_idx) = clean.find('#') {
+        let path_part = &clean[..hash_idx];
+        let frag = &clean[hash_idx..];
+        (path_part, if frag.len() > 1 { Some(frag) } else { None })
+    } else {
+        (clean, None)
     }
-    if let Ok(root) = std::env::current_dir() {
-        let cand = root.join(clean);
-        if cand.exists() {
-            return Some(cand);
+}
+
+/// Resolves a local file path referenced in a link.
+///
+/// Checks absolute paths directly, then resolves relative paths against
+/// `base_dir` (the parent directory of the currently viewed file) before
+/// falling back to the process working directory. Returns `(resolved_path,
+/// optional_anchor)` when the target exists as a regular file.
+pub fn resolve_local_file(
+    url: &str,
+    base_dir: Option<&std::path::Path>,
+) -> Option<(std::path::PathBuf, Option<String>)> {
+    let (path_part, anchor) = split_link_fragment(url);
+    if path_part.is_empty() {
+        return None;
+    }
+
+    let p = std::path::Path::new(path_part);
+    let resolved = if p.is_absolute() {
+        if p.is_file() {
+            Some(p.to_path_buf())
+        } else {
+            None
         }
-    }
-    None
+    } else {
+        let from_base = base_dir.and_then(|dir| {
+            let cand = dir.join(p);
+            if cand.is_file() {
+                Some(cand)
+            } else {
+                None
+            }
+        });
+        from_base.or_else(|| {
+            if p.is_file() {
+                Some(p.to_path_buf())
+            } else if let Ok(root) = std::env::current_dir() {
+                let cand = root.join(p);
+                if cand.is_file() {
+                    Some(cand)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        })
+    };
+
+    resolved.map(|path| (path, anchor.map(str::to_string)))
 }
 
 /// Opens an external URL or file in a background process.
@@ -204,4 +273,33 @@ pub fn open_external_url(url: &str) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_local_file_relative_to_base_dir_and_fragment() {
+        let dir = std::env::temp_dir().join(format!("bmpager_links_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let target = dir.join("test2.md");
+        std::fs::write(&target, "# Test 2\n\n## Details\n").unwrap();
+
+        let (resolved, frag) =
+            resolve_local_file("test2.md", Some(&dir)).expect("should resolve via base_dir");
+        assert_eq!(resolved, target);
+        assert_eq!(frag, None);
+
+        let (resolved_frag, frag2) = resolve_local_file("test2.md#details", Some(&dir))
+            .expect("should resolve with fragment");
+        assert_eq!(resolved_frag, target);
+        assert_eq!(frag2.as_deref(), Some("#details"));
+
+        assert!(resolve_local_file("missing.md", Some(&dir)).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

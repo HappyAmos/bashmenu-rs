@@ -7,13 +7,14 @@ use std::fs;
 use std::path::Path;
 
 /// Canonical activity override section keys stored inside a theme palette.
-pub const ACTIVITY_OVERRIDE_KEYS: [&str; 6] = [
+pub const ACTIVITY_OVERRIDE_KEYS: [&str; 7] = [
     "bashedit",
     "modals",
     "menuedit",
     "toasts",
     "themeedit",
     "shortcutedit",
+    "syntax",
 ];
 
 /// Returns `true` if `token` stores a single scalar color rather than a `[fg, bg]` pair.
@@ -154,6 +155,27 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "toast_info",
             "toast_warning",
             "toast_error",
+        ],
+        "syntax" => &[
+            "text",
+            "comment",
+            "keyword",
+            "type_name",
+            "function",
+            "string",
+            "number",
+            "constant",
+            "variable",
+            "operator",
+            "attribute",
+            "heading",
+            "heading_2",
+            "heading_3",
+            "emphasis",
+            "code",
+            "link",
+            "quote",
+            "punctuation",
         ],
         _ => &[],
     }
@@ -391,7 +413,7 @@ pub struct WallpaperConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Image path (e.g. assets/wallpapers/alaska-mountain.png or {bashmenu_dir}/...)
+    /// Image path (e.g. assets/wallpapers/alaska-mountain.png or {config_dir}/...)
     #[serde(default)]
     pub image: Option<String>,
 
@@ -530,6 +552,50 @@ impl Theme {
             .unwrap_or(DEFAULT_ITEM_ICON)
     }
 
+    /// Returns `true` when this theme defines no color palettes (256, 16, or 8),
+    /// indicating the built-in no-color terminal-default theme.
+    pub fn has_no_color_palettes(&self) -> bool {
+        self.colors_256.is_none() && self.colors_16.is_none() && self.colors_8.is_none()
+    }
+
+    /// Creates the hardcoded, non-deletable built-in `[ default ]` theme.
+    ///
+    /// Emits no ANSI color codes so the terminal's native foreground and
+    /// background colors are used throughout, with clean single-line borders.
+    pub fn builtin_default() -> Self {
+        let mut t = Self::default();
+        let borders = WindowBorders {
+            border_horizontal: Some("─".to_string()),
+            border_vertical: Some("│".to_string()),
+            border_top_left: Some("┌".to_string()),
+            border_top_right: Some("┐".to_string()),
+            border_bottom_left: Some("└".to_string()),
+            border_bottom_right: Some("┘".to_string()),
+            left_tee: Some("├".to_string()),
+            right_tee: Some("┤".to_string()),
+            top_tee: Some("┬".to_string()),
+            bottom_tee: Some("┴".to_string()),
+            ..Default::default()
+        };
+        t.window = Some(borders);
+        t.indicator = Some("> ".to_string());
+        t.default_icon = Some(DEFAULT_ITEM_ICON.to_string());
+        t.divider = Some(DividerConfig {
+            char: Some("─".to_string()),
+            length: Some("{window_width}".to_string()),
+        });
+        t.marquee = Some(MarqueeConfig {
+            char: "•".to_string(),
+            gap: 4,
+        });
+        t.toast = Some(ToastConfig {
+            style: None,
+            char: Some("▌".to_string()),
+            timeout: Some(2.0),
+        });
+        t
+    }
+
     /// Creates a base monochrome theme with clean single-line borders,
     /// white-on-black/transparent text, and standard indicators.
     pub fn monochrome() -> Self {
@@ -614,7 +680,7 @@ impl Theme {
             "input_box_unfocused_text".to_string(),
             serde_json::Value::Number(248.into()),
         );
-        colors.insert("modal_no_button".to_string(), make_pair(203, -1));
+        colors.insert("modal_no_button".to_string(), make_pair(250, -1));
         colors.insert("modal_cancel_button".to_string(), make_pair(245, -1));
         colors.insert("toast_info".to_string(), make_pair(255, -1));
         colors.insert("toast_warning".to_string(), make_pair(250, -1));
@@ -628,14 +694,25 @@ impl Theme {
 /// Default menu item glyph for items without an explicitly configured icon.
 pub const DEFAULT_ITEM_ICON: &str = "{nf:>:#f105}";
 
+/// Special identifier constant for the hardcoded built-in default theme.
+/// Uses terminal default foreground/background with no color codes.
+pub const DEFAULT_THEME_LABEL: &str = "[ default ]";
+
+/// Checks if a theme string specifies the hardcoded built-in default theme.
+/// Matches `"[ default ]"` or `"[default]"` (case-insensitively).
+pub fn is_default_theme_spec(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.eq_ignore_ascii_case(DEFAULT_THEME_LABEL) || trimmed.eq_ignore_ascii_case("[default]")
+}
+
 /// Special identifier constant for pseudo-random theme selection.
-pub const RANDOM_THEME_LABEL: &str = "[ Random ]";
+pub const RANDOM_THEME_LABEL: &str = "[ random ]";
 
 /// Checks if a theme string specifies random theme selection.
-/// Matches `"[ Random ]"`, `"[Random]"`, or `"Random"` (case-insensitively).
+/// Matches `"[ random ]"`, `"[Random]"`, or `"Random"` (case-insensitively).
 pub fn is_random_theme_spec(name: &str) -> bool {
     let trimmed = name.trim();
-    trimmed.eq_ignore_ascii_case("[ Random ]")
+    trimmed.eq_ignore_ascii_case(RANDOM_THEME_LABEL)
         || trimmed.eq_ignore_ascii_case("[Random]")
         || trimmed.eq_ignore_ascii_case("Random")
 }
@@ -647,7 +724,7 @@ pub type ThemeCollection = HashMap<String, Theme>;
 pub fn pick_random_theme(themes: &ThemeCollection) -> Option<(&str, &Theme)> {
     let eligible: Vec<(&str, &Theme)> = themes
         .iter()
-        .filter(|(k, _)| !is_random_theme_spec(k))
+        .filter(|(k, _)| !is_random_theme_spec(k) && !is_default_theme_spec(k))
         .map(|(k, v)| (k.as_str(), v))
         .collect();
     if eligible.is_empty() {

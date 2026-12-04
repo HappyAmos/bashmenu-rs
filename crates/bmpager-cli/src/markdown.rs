@@ -1,8 +1,14 @@
 //! Markdown renderer using `pulldown-cmark` producing styled ANSI terminal output.
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use bashmenu_core::{detect_syntax, highlight_text_lines, SyntaxToken};
+use bashmenu_tui::ResolvedSyntaxPalette;
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
@@ -13,6 +19,59 @@ const REMOTE_IMAGE_TIMEOUT_SECS: u64 = 5;
 /// Maximum decoded frames retained for a single animated GIF (longer GIFs are
 /// evenly stride-sampled across their full duration rather than truncated).
 const MAX_GIF_FRAMES: usize = 1000;
+
+/// Controls how multi-frame animated GIFs are decoded during Markdown rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GifDecodeMode {
+    /// Decode only frame 0 as a static image (ideal for non-TTY passthrough).
+    StaticFirstFrame,
+    /// Decode frame 0 immediately and decode remaining frames on a background
+    /// thread so interactive startup is instantaneous.
+    BackgroundStream,
+    /// Decode all frames synchronously (used by deterministic tests and
+    /// backwards-compatible callers).
+    SyncAll,
+}
+
+/// A single pre-rendered half-block ANSI GIF frame paired with its display delay.
+pub type GifFrame = (Vec<String>, Duration);
+
+/// Thread-safe slot holding remaining GIF frames once decoded in the background.
+type GifFrameSlot = Arc<Mutex<Option<Vec<GifFrame>>>>;
+
+/// Shared handle receiving remaining animated GIF frames decoded on a background
+/// worker thread.
+#[derive(Debug, Clone)]
+pub struct PendingGifFrames {
+    /// Completed frames (`1..N`) once background decoding finishes.
+    slot: GifFrameSlot,
+    /// Set to `true` when the background worker has finished (with or without
+    /// extra frames).
+    done: Arc<AtomicBool>,
+    /// Set to `true` to cooperatively cancel background decoding (e.g. on exit
+    /// or resize).
+    cancel: Arc<AtomicBool>,
+}
+
+impl PendingGifFrames {
+    /// Signals the background GIF decoder thread to stop early.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns `true` if the background GIF decoder thread has finished.
+    pub fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+
+    /// Takes the decoded frames if the background worker has finished.
+    pub fn take_ready(&self) -> Option<Vec<(Vec<String>, Duration)>> {
+        if !self.is_done() {
+            return None;
+        }
+        self.slot.lock().ok().and_then(|mut guard| guard.take())
+    }
+}
 
 /// Pre-rendered multi-frame GIF animation anchored at a line index in the document.
 #[derive(Debug, Clone)]
@@ -25,15 +84,49 @@ pub struct AnimatedImage {
     pub current_frame: usize,
     /// Next scheduled frame advance time.
     pub next_tick: Instant,
+    /// Optional background decoder delivering frames `1..N` asynchronously.
+    pub pending: Option<PendingGifFrames>,
 }
 
-/// Rendered Markdown output paired with any embedded animated GIFs.
+impl AnimatedImage {
+    /// Polls any attached background GIF decoder and appends newly decoded
+    /// frames. Returns `true` if new frames were integrated.
+    pub fn poll_pending(&mut self) -> bool {
+        let Some(ref pending) = self.pending else {
+            return false;
+        };
+        if !pending.is_done() {
+            return false;
+        }
+        let extra = pending.take_ready();
+        self.pending = None;
+        if let Some(frames) = extra {
+            if !frames.is_empty() {
+                self.frames.extend(frames);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Signals any in-flight background GIF decoder thread to stop.
+    pub fn cancel_pending(&self) {
+        if let Some(ref pending) = self.pending {
+            pending.cancel();
+        }
+    }
+}
+
+/// Rendered Markdown output paired with any embedded animated GIFs and
+/// exact anchor targets (`<a id="...">`, `{#short-id}`, heading slugs).
 #[derive(Debug, Clone)]
 pub struct RenderedMarkdown {
     /// Full ANSI-formatted Markdown document (with frame 0 embedded for GIFs).
     pub text: String,
     /// Multi-frame animated GIFs present in the document.
     pub animations: Vec<AnimatedImage>,
+    /// Exact anchor ID (lowercased, without leading `#`) → 1-indexed rendered line.
+    pub anchors: HashMap<String, usize>,
 }
 
 /// Render Markdown string into terminal ANSI text wrapped to `terminal_width`.
@@ -64,13 +157,63 @@ pub fn render_markdown_with_options(
     .text
 }
 
-/// Render Markdown string into ANSI text plus any decoded multi-frame GIF animations.
+/// Render Markdown string into ANSI text plus any decoded multi-frame GIF animations
+/// using the default syntax palette.
+#[allow(dead_code)]
 pub fn render_markdown_full(
     source: &str,
     terminal_width: usize,
     base_dir: Option<&Path>,
     allow_images: bool,
     allow_remote_images: bool,
+) -> RenderedMarkdown {
+    render_markdown_themed(
+        source,
+        terminal_width,
+        base_dir,
+        allow_images,
+        allow_remote_images,
+        &ResolvedSyntaxPalette::default(),
+        true,
+    )
+}
+
+/// Render Markdown string into ANSI text using the active `ResolvedSyntaxPalette`
+/// and optional `syntect` fenced code-block syntax highlighting.
+pub fn render_markdown_themed(
+    source: &str,
+    terminal_width: usize,
+    base_dir: Option<&Path>,
+    allow_images: bool,
+    allow_remote_images: bool,
+    palette: &ResolvedSyntaxPalette,
+    highlight_code_blocks: bool,
+) -> RenderedMarkdown {
+    render_markdown_themed_with_gif_mode(
+        source,
+        terminal_width,
+        base_dir,
+        allow_images,
+        allow_remote_images,
+        palette,
+        highlight_code_blocks,
+        GifDecodeMode::SyncAll,
+    )
+}
+
+/// Render Markdown string into ANSI text using the active `ResolvedSyntaxPalette`,
+/// optional `syntect` fenced code-block syntax highlighting, and explicit
+/// animated GIF decoding strategy.
+#[allow(clippy::too_many_arguments)]
+pub fn render_markdown_themed_with_gif_mode(
+    source: &str,
+    terminal_width: usize,
+    base_dir: Option<&Path>,
+    allow_images: bool,
+    allow_remote_images: bool,
+    palette: &ResolvedSyntaxPalette,
+    highlight_code_blocks: bool,
+    gif_mode: GifDecodeMode,
 ) -> RenderedMarkdown {
     let width = terminal_width.clamp(40, 160);
     let mut options = Options::empty();
@@ -79,15 +222,56 @@ pub fn render_markdown_full(
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_HEADING_ATTRIBUTES);
 
+    // CommonMark §2.3 (Insecure characters): replace U+0000 with U+FFFD (zero-copy when absent)
+    let sanitized: std::borrow::Cow<'_, str> = if source.contains('\0') {
+        std::borrow::Cow::Owned(source.replace('\0', "\u{FFFD}"))
+    } else {
+        std::borrow::Cow::Borrowed(source)
+    };
+    let source = sanitized.as_ref();
+
+    let predecoded_images = if allow_images {
+        predecode_markdown_images(
+            source,
+            options,
+            width,
+            base_dir,
+            allow_remote_images,
+            gif_mode,
+        )
+    } else {
+        HashMap::new()
+    };
+
     let parser = Parser::new_ext(source, options);
     let mut renderer = MarkdownRenderer::new(
         width,
         base_dir.map(Path::to_path_buf),
         allow_images,
         allow_remote_images,
+        palette.clone(),
+        highlight_code_blocks,
+        predecoded_images,
     );
     renderer.run(parser);
     renderer.finish_full()
+}
+
+/// Pre-decoded result for a Markdown image destination computed ahead of time
+/// (in parallel when a document references multiple images).
+#[derive(Clone)]
+enum PredecodedImage {
+    /// Crisp 3-row Option B SVG badge (`([top, mid, bot], visual_width)`).
+    SvgBadge([String; 3], usize),
+    /// Static half-block ANSI image lines.
+    HalfBlocks(Vec<String>),
+    /// Animated GIF with immediate initial frames and optional background stream.
+    AnimatedGif {
+        frames: Vec<(Vec<String>, Duration)>,
+        pending: Option<PendingGifFrames>,
+    },
+    /// Image could not be fetched or decoded; emit text fallback.
+    Fallback,
 }
 
 /// Stateful Markdown stream renderer converting Pulldown-Cmark events to ANSI-styled terminal text.
@@ -98,16 +282,34 @@ struct MarkdownRenderer {
     output: String,
     /// Current pending visual line buffer
     current_line: String,
+    /// Cached visual display width of `current_line` in terminal cells
+    current_line_vis: usize,
     /// Active heading level being processed
     heading_level: Option<HeadingLevel>,
+    /// Optional explicit heading ID from `{#short-id}` or `<h2 id="...">`
+    heading_id: Option<String>,
     /// Accumulated heading text
     heading_text: String,
+    /// Exact anchor map: lowercased anchor ID -> 1-indexed rendered line number
+    anchors: HashMap<String, usize>,
     /// Whether parser is currently inside a fenced code block
     in_code_block: bool,
     /// Accumulated code block text
     code_block_text: String,
+    /// Optional language info string on the active fenced code block (e.g. `"rust"`, `"bash"`)
+    code_block_lang: Option<String>,
+    /// Active theme syntax palette for headings, links, inline code, quotes, and fenced code
+    palette: ResolvedSyntaxPalette,
+    /// Whether to apply `syntect` syntax highlighting to fenced code blocks
+    highlight_code_blocks: bool,
     /// Active list nesting stack (unordered vs ordered with item index)
     list_stack: Vec<ListState>,
+    /// Whether the next emitted token in a list item should print the item marker
+    pending_list_marker: bool,
+    /// Pending GFM task list checkbox state (`Some(true)` = `[x]`, `Some(false)` = `[ ]`)
+    pending_task_marker: Option<bool>,
+    /// Whether a space should be inserted before the next inline token on the current line
+    pending_space: bool,
     /// Target URL for markdown links being rendered
     link_url: Option<String>,
     /// Target path/URL for a markdown image tag currently being parsed
@@ -115,11 +317,14 @@ struct MarkdownRenderer {
     /// Accumulated alt text for the active markdown image tag
     image_alt: String,
     /// Optional base directory for resolving relative image paths
+    #[allow(dead_code)]
     base_dir: Option<PathBuf>,
     /// Whether ANSI half-block image rendering is enabled (false under `--no-color`)
     allow_images: bool,
     /// Whether remote `http(s)://` image fetching into `{cache_dir}/images` is enabled
     allow_remote_images: bool,
+    /// Pre-decoded images keyed by trimmed Markdown destination string
+    predecoded_images: HashMap<String, PredecodedImage>,
     /// Pending 3-row crisp SVG badges (`([top, mid, bot], visual_width)`) to render side-by-side
     pending_badges: Vec<([String; 3], usize)>,
     /// Multi-frame animated GIFs collected during rendering
@@ -128,6 +333,8 @@ struct MarkdownRenderer {
     in_table: bool,
     /// Whether parser is currently in the table header row
     table_head: bool,
+    /// Column alignments for the active GFM table
+    table_alignments: Vec<pulldown_cmark::Alignment>,
     /// Collected table row cells
     table_rows: Vec<Vec<String>>,
     /// Current table row cells accumulator
@@ -138,10 +345,22 @@ struct MarkdownRenderer {
     bold: bool,
     /// Italic text modifier state
     italic: bool,
+    /// Underline text modifier state (e.g. `<u>`)
+    underline: bool,
     /// Strikethrough text modifier state
     strikethrough: bool,
-    /// Blockquote nesting state
-    in_blockquote: bool,
+    /// Inline HTML `<code>` / `<kbd>` state
+    in_html_code: bool,
+    /// Whether parser is currently inside an HTML `<pre>` block
+    in_html_pre: bool,
+    /// Accumulated HTML `<pre>` block text
+    html_pre_text: String,
+    /// Active HTML horizontal alignment stack
+    align_stack: Vec<bashmenu_core::Align>,
+    /// Active HTML reading direction stack (`ltr` / `rtl`)
+    dir_stack: Vec<bashmenu_core::TextDir>,
+    /// Blockquote nesting depth (`0` = outside blockquote)
+    blockquote_depth: usize,
 }
 
 /// Active list context state in markdown rendering.
@@ -160,34 +379,83 @@ impl MarkdownRenderer {
         base_dir: Option<PathBuf>,
         allow_images: bool,
         allow_remote_images: bool,
+        palette: ResolvedSyntaxPalette,
+        highlight_code_blocks: bool,
+        predecoded_images: HashMap<String, PredecodedImage>,
     ) -> Self {
         Self {
             width,
             output: String::new(),
             current_line: String::new(),
+            current_line_vis: 0,
             heading_level: None,
+            heading_id: None,
             heading_text: String::new(),
+            anchors: HashMap::new(),
             in_code_block: false,
             code_block_text: String::new(),
+            code_block_lang: None,
+            palette,
+            highlight_code_blocks,
             list_stack: Vec::new(),
+            pending_list_marker: false,
+            pending_task_marker: None,
+            pending_space: false,
             link_url: None,
             image_dest: None,
             image_alt: String::new(),
             base_dir,
             allow_images,
             allow_remote_images,
+            predecoded_images,
             pending_badges: Vec::new(),
             animations: Vec::new(),
             in_table: false,
             table_head: false,
+            table_alignments: Vec::new(),
             table_rows: Vec::new(),
             current_row: Vec::new(),
             current_cell: String::new(),
             bold: false,
             italic: false,
+            underline: false,
             strikethrough: false,
-            in_blockquote: false,
+            in_html_code: false,
+            in_html_pre: false,
+            html_pre_text: String::new(),
+            align_stack: Vec::new(),
+            dir_stack: Vec::new(),
+            blockquote_depth: 0,
         }
+    }
+
+    /// Returns the 1-indexed line number where the next emitted output line will land.
+    fn current_output_line_no(&self) -> usize {
+        self.output.bytes().filter(|&b| b == b'\n').count() + 1
+    }
+
+    /// Records an exact anchor identifier (first occurrence wins).
+    fn record_anchor(&mut self, raw_id: &str) {
+        let norm = raw_id.trim().trim_start_matches('#').to_ascii_lowercase();
+        if !norm.is_empty() {
+            let line_no = self.current_output_line_no();
+            self.anchors.entry(norm).or_insert(line_no);
+        }
+    }
+
+    /// Returns the active resolved physical alignment from the HTML align/dir stacks.
+    fn active_resolved_align(&self) -> bashmenu_core::ResolvedAlign {
+        let align = self
+            .align_stack
+            .last()
+            .copied()
+            .unwrap_or(bashmenu_core::Align::Start);
+        let dir = self
+            .dir_stack
+            .last()
+            .copied()
+            .unwrap_or(bashmenu_core::TextDir::Ltr);
+        bashmenu_core::resolve_align(align, dir)
     }
 
     /// Flushes any accumulated 3-row Option B SVG badges horizontally side-by-side,
@@ -212,8 +480,7 @@ impl MarkdownRenderer {
         for (rows, bw) in badges {
             let sep_w = if cur_w > 0 { 1 } else { 0 };
             if cur_w > 0 && cur_w + sep_w + bw > self.width {
-                self.output
-                    .push_str(&format!("{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n"));
+                let _ = write!(self.output, "{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n");
                 row0.clear();
                 row1.clear();
                 row2.clear();
@@ -231,8 +498,7 @@ impl MarkdownRenderer {
             cur_w += bw;
         }
         if cur_w > 0 {
-            self.output
-                .push_str(&format!("{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n"));
+            let _ = write!(self.output, "{row0}\x1b[0m\n{row1}\x1b[0m\n{row2}\x1b[0m\n");
         }
     }
 
@@ -240,12 +506,28 @@ impl MarkdownRenderer {
     fn flush_line(&mut self) {
         if !self.current_line.is_empty() {
             self.flush_badges();
+            let pad_left = match self.active_resolved_align() {
+                bashmenu_core::ResolvedAlign::Left => 0,
+                bashmenu_core::ResolvedAlign::Center => {
+                    self.width.saturating_sub(self.current_line_vis) / 2
+                }
+                bashmenu_core::ResolvedAlign::Right => {
+                    self.width.saturating_sub(self.current_line_vis)
+                }
+            };
+            if pad_left > 0 {
+                for _ in 0..pad_left {
+                    self.output.push(' ');
+                }
+            }
             self.output.push_str(&self.current_line);
             self.output.push('\n');
             self.current_line.clear();
+            self.current_line_vis = 0;
         } else {
             self.flush_badges();
         }
+        self.pending_space = false;
     }
 
     /// Ensures the output stream ends with an empty paragraph separator line.
@@ -256,40 +538,76 @@ impl MarkdownRenderer {
         }
     }
 
-    /// Emits a word to the active line, soft-wrapping to a continuation line if line width is exceeded.
+    /// Writes the active blockquote and list prefixes into `self.current_line`
+    /// and returns their visual column width.
+    fn write_line_prefix(&mut self, is_continuation: bool) -> usize {
+        let mut vis = 0usize;
+        for _ in 0..self.blockquote_depth {
+            self.current_line.push_str("\x1b[38;5;244m│ \x1b[0m");
+            vis += 2;
+        }
+        if let Some(&state) = self.list_stack.last() {
+            let nest_spaces = self.list_stack.len().saturating_sub(1) * 2;
+            if nest_spaces > 0 {
+                self.current_line.push_str(&" ".repeat(nest_spaces));
+                vis += nest_spaces;
+            }
+            if !is_continuation && self.pending_list_marker {
+                self.pending_list_marker = false;
+                match state {
+                    ListState::Unordered => {
+                        self.current_line.push_str("  • ");
+                        vis += 4;
+                    }
+                    ListState::Ordered(n) => {
+                        let marker = format!(" {}. ", n);
+                        vis += marker.len();
+                        self.current_line.push_str(&marker);
+                    }
+                }
+                if let Some(checked) = self.pending_task_marker.take() {
+                    if checked {
+                        self.current_line.push_str("\x1b[1;32m[x]\x1b[0m ");
+                    } else {
+                        self.current_line.push_str("\x1b[2m[ ]\x1b[0m ");
+                    }
+                    vis += 4;
+                }
+            } else {
+                self.current_line.push_str("    ");
+                vis += 4;
+            }
+        }
+        vis
+    }
+
+    /// Emits a styled token to the active line, inserting a space only when
+    /// `self.pending_space` is set and wrapping cleanly when `self.width` is exceeded.
     fn emit_word(&mut self, word: &str) {
         self.flush_badges();
-        let prefix = if self.in_blockquote {
-            "\x1b[38;5;244m│ \x1b[0m"
-        } else if let Some(state) = self.list_stack.last() {
-            match state {
-                ListState::Unordered => "  • ",
-                ListState::Ordered(n) => &format!(" {}. ", n),
-            }
-        } else {
-            ""
-        };
-
-        let current_vis = crate::ansi::visual_width(&self.current_line);
         let word_vis = crate::ansi::visual_width(word);
 
         if self.current_line.is_empty() {
-            self.current_line.push_str(prefix);
+            let prefix_vis = self.write_line_prefix(false);
             self.current_line.push_str(word);
-        } else if current_vis + 1 + word_vis <= self.width {
-            self.current_line.push(' ');
-            self.current_line.push_str(word);
+            self.current_line_vis = prefix_vis + word_vis;
+            self.pending_space = false;
         } else {
-            self.flush_line();
-            let indent = if self.in_blockquote {
-                "\x1b[38;5;244m│ \x1b[0m"
-            } else if !self.list_stack.is_empty() {
-                "    "
+            let sep_w = usize::from(self.pending_space);
+            if self.current_line_vis + sep_w + word_vis <= self.width {
+                if self.pending_space {
+                    self.current_line.push(' ');
+                }
+                self.current_line.push_str(word);
+                self.current_line_vis += sep_w + word_vis;
+                self.pending_space = false;
             } else {
-                ""
-            };
-            self.current_line.push_str(indent);
-            self.current_line.push_str(word);
+                self.flush_line();
+                let indent_vis = self.write_line_prefix(true);
+                self.current_line.push_str(word);
+                self.current_line_vis = indent_vis + word_vis;
+                self.pending_space = false;
+            }
         }
     }
 
@@ -297,9 +615,10 @@ impl MarkdownRenderer {
     fn run<'a>(&mut self, parser: impl Iterator<Item = Event<'a>>) {
         for event in parser {
             match event {
-                Event::Start(Tag::Heading { level, .. }) => {
+                Event::Start(Tag::Heading { level, id, .. }) => {
                     self.ensure_blank_line();
                     self.heading_level = Some(level);
+                    self.heading_id = id.map(|s| s.to_string());
                     self.heading_text.clear();
                 }
                 Event::End(TagEnd::Heading(_)) => {
@@ -308,30 +627,53 @@ impl MarkdownRenderer {
                     }
                 }
                 Event::Start(Tag::Paragraph) => {
-                    self.ensure_blank_line();
+                    if self.list_stack.is_empty() || !self.pending_list_marker {
+                        self.ensure_blank_line();
+                    }
                 }
                 Event::End(TagEnd::Paragraph) => {
                     self.flush_line();
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
-                    self.ensure_blank_line();
-                    self.in_blockquote = true;
+                    if self.blockquote_depth == 0 {
+                        self.ensure_blank_line();
+                    } else {
+                        self.flush_line();
+                    }
+                    self.blockquote_depth += 1;
                 }
                 Event::End(TagEnd::BlockQuote(_)) => {
                     self.flush_line();
-                    self.in_blockquote = false;
+                    self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
                 }
-                Event::Start(Tag::CodeBlock(_)) => {
+                Event::Start(Tag::CodeBlock(kind)) => {
                     self.ensure_blank_line();
                     self.in_code_block = true;
                     self.code_block_text.clear();
+                    self.code_block_lang = match kind {
+                        CodeBlockKind::Fenced(info) => {
+                            let lang = info
+                                .split(|c: char| c.is_whitespace() || c == ':')
+                                .next()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned);
+                            lang
+                        }
+                        CodeBlockKind::Indented => None,
+                    };
                 }
                 Event::End(TagEnd::CodeBlock) => {
                     self.in_code_block = false;
                     self.render_code_block();
+                    self.code_block_lang = None;
                 }
                 Event::Start(Tag::List(start)) => {
-                    self.ensure_blank_line();
+                    if self.list_stack.is_empty() {
+                        self.ensure_blank_line();
+                    } else {
+                        self.flush_line();
+                    }
                     if let Some(start_num) = start {
                         self.list_stack.push(ListState::Ordered(start_num));
                     } else {
@@ -341,19 +683,29 @@ impl MarkdownRenderer {
                 Event::End(TagEnd::List(_)) => {
                     self.flush_line();
                     self.list_stack.pop();
+                    self.pending_list_marker = false;
+                    self.pending_task_marker = None;
                 }
                 Event::Start(Tag::Item) => {
                     self.flush_line();
+                    self.pending_list_marker = true;
+                    self.pending_task_marker = None;
                 }
                 Event::End(TagEnd::Item) => {
                     self.flush_line();
+                    self.pending_list_marker = false;
+                    self.pending_task_marker = None;
                     if let Some(ListState::Ordered(ref mut n)) = self.list_stack.last_mut() {
                         *n += 1;
                     }
                 }
-                Event::Start(Tag::Table(_)) => {
+                Event::TaskListMarker(checked) => {
+                    self.pending_task_marker = Some(checked);
+                }
+                Event::Start(Tag::Table(alignments)) => {
                     self.ensure_blank_line();
                     self.in_table = true;
+                    self.table_alignments = alignments;
                     self.table_rows.clear();
                 }
                 Event::End(TagEnd::Table) => {
@@ -419,7 +771,12 @@ impl MarkdownRenderer {
                     if self.image_dest.is_some() {
                         self.image_alt.push_str(&text);
                     } else if self.heading_level.is_some() {
-                        self.heading_text.push_str(&text);
+                        if let Some(ref url) = self.link_url {
+                            self.heading_text
+                                .push_str(&format!("\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\", url, text));
+                        } else {
+                            self.heading_text.push_str(&text);
+                        }
                     } else if self.in_code_block {
                         self.code_block_text.push_str(&text);
                     } else if self.in_table {
@@ -430,6 +787,9 @@ impl MarkdownRenderer {
                         if self.italic {
                             formatted.push_str("\x1b[3m");
                         }
+                        if self.strikethrough {
+                            formatted.push_str("\x1b[9m");
+                        }
                         if let Some(ref url) = self.link_url {
                             formatted.push_str(&format!(
                                 "\x1b]8;;{}\x1b\\\x1b[4;36m{}\x1b[0m\x1b]8;;\x1b\\",
@@ -438,28 +798,52 @@ impl MarkdownRenderer {
                         } else {
                             formatted.push_str(&text);
                         }
-                        if (self.bold || self.italic) && self.link_url.is_none() {
+                        if (self.bold || self.italic || self.strikethrough)
+                            && self.link_url.is_none()
+                        {
                             formatted.push_str("\x1b[0m");
                         }
                         self.current_cell.push_str(&formatted);
+                    } else if self.in_html_code {
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let styled = format!("{code_esc}`{trimmed}`\x1b[0m");
+                            self.emit_word(&styled);
+                        }
                     } else {
                         self.handle_styled_text(&text);
                     }
                 }
                 Event::Code(code) => {
-                    if self.heading_level.is_some() {
+                    if self.image_dest.is_some() {
+                        self.image_alt.push_str(&code);
+                    } else if self.heading_level.is_some() {
                         self.heading_text.push_str(&code);
                     } else if self.in_table {
                         self.current_cell.push_str(&format!("`{}`", code));
                     } else {
-                        // Inline code styled distinctively (with OSC 8 link if inside link)
+                        // Inline code styled from active theme syntax palette
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
                         let styled = if let Some(ref url) = self.link_url {
                             format!(
-                                "\x1b]8;;{}\x1b\\\x1b[38;5;208;48;5;236m `{}` \x1b[0m\x1b]8;;\x1b\\",
-                                url, code
+                                "\x1b]8;;{}\x1b\\{}`{}`\x1b[0m\x1b]8;;\x1b\\",
+                                url, code_esc, code
                             )
                         } else {
-                            format!("\x1b[38;5;208;48;5;236m {} \x1b[0m", code)
+                            format!("{}{}\x1b[0m", code_esc, code)
                         };
                         self.emit_word(&styled);
                     }
@@ -467,14 +851,25 @@ impl MarkdownRenderer {
                 Event::Rule => {
                     self.ensure_blank_line();
                     let rule = "─".repeat(self.width);
+                    let rule_esc = self.palette.ansi_escape_for_token(
+                        SyntaxToken::Punctuation,
+                        false,
+                        false,
+                        false,
+                        true,
+                    );
                     self.output
-                        .push_str(&format!("\x1b[38;5;240m{}\x1b[0m\n", rule));
+                        .push_str(&format!("{}{}\x1b[0m\n", rule_esc, rule));
                 }
                 Event::SoftBreak => {
-                    if self.heading_level.is_some() {
+                    if self.image_dest.is_some() {
+                        self.image_alt.push(' ');
+                    } else if self.heading_level.is_some() {
                         self.heading_text.push(' ');
                     } else if self.in_table {
                         self.current_cell.push(' ');
+                    } else if !self.current_line.is_empty() {
+                        self.pending_space = true;
                     }
                 }
                 Event::HardBreak => {
@@ -484,15 +879,336 @@ impl MarkdownRenderer {
                         self.flush_line();
                     }
                 }
+                Event::InlineHtml(html) | Event::Html(html) => {
+                    self.handle_html(&html);
+                }
                 _ => {}
             }
         }
     }
 
-    /// Applies active inline ANSI styles (bold, italic, strikethrough, OSC 8 links) to words.
+    /// Handles raw inline/block HTML using `bashmenu_core::tokenize_html`:
+    /// records anchor IDs (`id="..."`, `name="..."`), converts semantic tags
+    /// (`<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<kbd>`, `<br>`, `<hr>`, `<p>`,
+    /// `<div>`, `<center>`, `<h1>`..`<h6>`, `<ul>`/`<ol>`/`<li>`, `<table>`,
+    /// `<a href>`, `<img src>`, `<blockquote>`, `<pre>`, `<details>`/`<summary>`)
+    /// into terminal ANSI output, and ignores HTML comments.
+    fn handle_html(&mut self, html: &str) {
+        use bashmenu_core::{
+            extract_html_align, extract_html_dir, extract_html_id, html_attr, tokenize_html, Align,
+            HtmlToken,
+        };
+
+        for token in tokenize_html(html) {
+            match token {
+                HtmlToken::Comment(_) => {}
+                HtmlToken::Text(text) => {
+                    if self.in_html_pre {
+                        self.html_pre_text.push_str(&text);
+                    } else if self.in_table {
+                        self.current_cell.push_str(&text);
+                    } else if self.heading_level.is_some() {
+                        self.heading_text.push_str(&text);
+                    } else if self.in_html_code {
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let styled = format!("{code_esc}`{trimmed}`\x1b[0m");
+                            self.emit_word(&styled);
+                        }
+                    } else {
+                        self.handle_styled_text(&text);
+                    }
+                }
+                HtmlToken::StartTag {
+                    name,
+                    attrs,
+                    self_closing,
+                } => {
+                    if let Some(id) = extract_html_id(&attrs) {
+                        self.record_anchor(id);
+                    }
+                    match name.as_str() {
+                        "br" => {
+                            if self.in_table {
+                                self.current_cell.push(' ');
+                            } else if self.heading_level.is_some() {
+                                self.heading_text.push(' ');
+                            } else {
+                                self.flush_line();
+                            }
+                        }
+                        "hr" => {
+                            self.ensure_blank_line();
+                            let rule_color = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Punctuation,
+                                false,
+                                false,
+                                false,
+                                true,
+                            );
+                            let rule = "─".repeat(self.width);
+                            self.output
+                                .push_str(&format!("{rule_color}{rule}\x1b[0m\n"));
+                        }
+                        "b" | "strong" => self.bold = true,
+                        "i" | "em" => self.italic = true,
+                        "u" => self.underline = true,
+                        "s" | "del" | "strike" => self.strikethrough = true,
+                        "code" | "kbd" => {
+                            if !self_closing {
+                                self.in_html_code = true;
+                            }
+                        }
+                        "a" => {
+                            if let Some(href) = html_attr(&attrs, "href") {
+                                if !self_closing {
+                                    self.link_url = Some(href.to_string());
+                                }
+                            }
+                        }
+                        "img" => {
+                            if let Some(src) = html_attr(&attrs, "src") {
+                                let alt = html_attr(&attrs, "alt").unwrap_or("");
+                                self.emit_image(src, alt);
+                            }
+                        }
+                        "p" | "div" | "section" => {
+                            if self.list_stack.is_empty() || !self.pending_list_marker {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            if let Some(a) = extract_html_align(&attrs) {
+                                self.align_stack.push(a);
+                            }
+                            if let Some(d) = extract_html_dir(&attrs) {
+                                self.dir_stack.push(d);
+                            }
+                        }
+                        "center" => {
+                            self.ensure_blank_line();
+                            self.align_stack.push(Align::Center);
+                        }
+                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                            self.ensure_blank_line();
+                            self.heading_level = Some(match name.as_str() {
+                                "h1" => HeadingLevel::H1,
+                                "h2" => HeadingLevel::H2,
+                                "h3" => HeadingLevel::H3,
+                                "h4" => HeadingLevel::H4,
+                                "h5" => HeadingLevel::H5,
+                                _ => HeadingLevel::H6,
+                            });
+                            self.heading_id = extract_html_id(&attrs).map(ToOwned::to_owned);
+                            self.heading_text.clear();
+                        }
+                        "blockquote" => {
+                            if self.blockquote_depth == 0 {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            self.blockquote_depth += 1;
+                        }
+                        "pre" => {
+                            self.ensure_blank_line();
+                            self.in_html_pre = true;
+                            self.html_pre_text.clear();
+                        }
+                        "ul" => {
+                            if self.list_stack.is_empty() {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            self.list_stack.push(ListState::Unordered);
+                        }
+                        "ol" => {
+                            if self.list_stack.is_empty() {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            let start = html_attr(&attrs, "start")
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(1);
+                            self.list_stack.push(ListState::Ordered(start));
+                        }
+                        "li" => {
+                            self.flush_line();
+                            self.pending_list_marker = true;
+                            self.pending_task_marker = None;
+                        }
+                        "table" => {
+                            self.ensure_blank_line();
+                            self.in_table = true;
+                            self.table_head = false;
+                            self.table_alignments.clear();
+                            self.table_rows.clear();
+                            self.current_row.clear();
+                            self.current_cell.clear();
+                        }
+                        "tr" => {
+                            self.current_row.clear();
+                        }
+                        "th" | "td" => {
+                            self.current_cell.clear();
+                            if name == "th" {
+                                self.table_head = true;
+                            }
+                            let col_idx = self.current_row.len();
+                            if let Some(a) = extract_html_align(&attrs) {
+                                while self.table_alignments.len() <= col_idx {
+                                    self.table_alignments.push(pulldown_cmark::Alignment::None);
+                                }
+                                self.table_alignments[col_idx] = match a {
+                                    Align::Left | Align::Start => pulldown_cmark::Alignment::Left,
+                                    Align::Center => pulldown_cmark::Alignment::Center,
+                                    Align::Right | Align::End => pulldown_cmark::Alignment::Right,
+                                };
+                            }
+                        }
+                        "details" => {
+                            self.ensure_blank_line();
+                        }
+                        "fieldset" => {
+                            self.ensure_blank_line();
+                            let rule_color = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Punctuation,
+                                false,
+                                false,
+                                false,
+                                true,
+                            );
+                            let inner_w = self.width.saturating_sub(2);
+                            self.output.push_str(&format!(
+                                "{rule_color}┌{}┐\x1b[0m\n",
+                                "─".repeat(inner_w)
+                            ));
+                            self.blockquote_depth += 1;
+                        }
+                        "legend" => {
+                            self.flush_line();
+                            self.bold = true;
+                        }
+                        "summary" => {
+                            self.flush_line();
+                            self.bold = true;
+                            self.handle_styled_text("▸ ");
+                        }
+                        _ => {}
+                    }
+                }
+                HtmlToken::EndTag { name } => match name.as_str() {
+                    "b" | "strong" => self.bold = false,
+                    "i" | "em" => self.italic = false,
+                    "u" => self.underline = false,
+                    "s" | "del" | "strike" => self.strikethrough = false,
+                    "code" | "kbd" => self.in_html_code = false,
+                    "a" => self.link_url = None,
+                    "p" | "div" | "section" => {
+                        self.flush_line();
+                        self.align_stack.pop();
+                        self.dir_stack.pop();
+                    }
+                    "center" => {
+                        self.flush_line();
+                        self.align_stack.pop();
+                    }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                        if let Some(level) = self.heading_level.take() {
+                            self.render_heading(level);
+                        }
+                    }
+                    "blockquote" => {
+                        self.flush_line();
+                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+                    }
+                    "pre" => {
+                        if self.in_html_pre {
+                            self.in_html_pre = false;
+                            self.code_block_text = std::mem::take(&mut self.html_pre_text);
+                            self.code_block_lang = None;
+                            self.render_code_block();
+                        }
+                    }
+                    "ul" | "ol" => {
+                        self.flush_line();
+                        self.list_stack.pop();
+                        self.pending_list_marker = false;
+                    }
+                    "li" => {
+                        self.flush_line();
+                        self.pending_list_marker = false;
+                    }
+                    "th" | "td" => {
+                        let cell = std::mem::take(&mut self.current_cell);
+                        self.current_row.push(cell.trim().to_string());
+                    }
+                    "tr" => {
+                        if !self.current_row.is_empty() {
+                            let row = std::mem::take(&mut self.current_row);
+                            self.table_rows.push(row);
+                        }
+                    }
+                    "table" => {
+                        if self.in_table {
+                            self.in_table = false;
+                            self.render_table();
+                        }
+                    }
+                    "fieldset" => {
+                        self.flush_line();
+                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+                        let rule_color = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Punctuation,
+                            false,
+                            false,
+                            false,
+                            true,
+                        );
+                        let inner_w = self.width.saturating_sub(2);
+                        self.output
+                            .push_str(&format!("{rule_color}└{}┘\x1b[0m\n", "─".repeat(inner_w)));
+                    }
+                    "legend" => {
+                        self.bold = false;
+                        self.flush_line();
+                    }
+                    "summary" => {
+                        self.bold = false;
+                        self.flush_line();
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    /// Applies active inline ANSI styles (bold, italic, strikethrough, OSC 8 links)
+    /// while preserving exact whitespace boundaries around inline formatting.
     fn handle_styled_text(&mut self, text: &str) {
-        let words = text.split_whitespace();
-        for raw_word in words {
+        if text.is_empty() {
+            return;
+        }
+        let starts_ws = text.chars().next().is_some_and(char::is_whitespace);
+        let ends_ws = text.chars().next_back().is_some_and(char::is_whitespace);
+        if starts_ws && !self.current_line.is_empty() {
+            self.pending_space = true;
+        }
+
+        let mut emitted_any = false;
+        for (idx, raw_word) in text.split_whitespace().enumerate() {
+            if idx > 0 {
+                self.pending_space = true;
+            }
             let mut word = String::new();
             if self.bold {
                 word.push_str("\x1b[1m");
@@ -500,85 +1216,141 @@ impl MarkdownRenderer {
             if self.italic {
                 word.push_str("\x1b[3m");
             }
+            if self.underline {
+                word.push_str("\x1b[4m");
+            }
             if self.strikethrough {
                 word.push_str("\x1b[9m");
             }
 
             if let Some(ref url) = self.link_url {
-                // Emit OSC 8 hyperlink with underline styling
+                // Emit OSC 8 hyperlink with themed underline styling
+                let link_esc = self.palette.ansi_escape_for_token(
+                    SyntaxToken::Link,
+                    false,
+                    false,
+                    true,
+                    false,
+                );
                 word.push_str(&format!(
-                    "\x1b]8;;{}\x1b\\\x1b[4;36m{}\x1b[0m\x1b]8;;\x1b\\",
-                    url, raw_word
+                    "\x1b]8;;{}\x1b\\{}{}\x1b[0m\x1b]8;;\x1b\\",
+                    url, link_esc, raw_word
                 ));
             } else {
                 word.push_str(raw_word);
-                if self.bold || self.italic || self.strikethrough {
+                if self.bold || self.italic || self.underline || self.strikethrough {
                     word.push_str("\x1b[0m");
                 }
             }
 
             self.emit_word(&word);
+            emitted_any = true;
+        }
+
+        if ends_ws && (emitted_any || !self.current_line.is_empty()) {
+            self.pending_space = true;
         }
     }
 
     /// Renders heading levels H1..H6 with rich box borders and colored markers.
     fn render_heading(&mut self, level: HeadingLevel) {
         self.flush_badges();
-        let text = self.heading_text.trim();
+        let explicit_id = self.heading_id.take();
+        let text = self.heading_text.trim().to_string();
         if text.is_empty() {
             return;
         }
+        if matches!(level, HeadingLevel::H2 | HeadingLevel::H3) {
+            self.output.push('\n');
+        }
+        if let Some(ref id) = explicit_id {
+            self.record_anchor(id);
+        }
+        let slug = bashmenu_core::slugify_heading(&text);
+        if !slug.is_empty() {
+            self.record_anchor(&slug);
+        }
+        let text = text.as_str();
+        let h1_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Heading, true, false, false, false);
+        let h2_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Heading2, true, false, false, false);
+        let h3_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Heading3, true, false, false, false);
         match level {
             HeadingLevel::H1 => {
-                // Match rich.sh heavy box panel:
-                // ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-                // ┃ HA Bash Menu Specification & User Manual (v0.0.1)                            ┃
-                // ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-                let box_inner_w = self.width.saturating_sub(4);
-                let text_vis = UnicodeWidthStr::width(text);
-                let pad = box_inner_w.saturating_sub(text_vis);
-
+                // Match rich.sh heavy box panel, wrapping long H1 titles cleanly inside the box
+                let box_inner_w = self.width.saturating_sub(4).max(1);
                 let top_border = format!("┏{}┓", "━".repeat(box_inner_w + 2));
-                let mid_content = format!("┃ \x1b[1;37m{}\x1b[0m{} ┃", text, " ".repeat(pad));
                 let bot_border = format!("┗{}┛", "━".repeat(box_inner_w + 2));
 
                 self.output
-                    .push_str(&format!("\x1b[1;36m{}\x1b[0m\n", top_border));
+                    .push_str(&format!("{}{}\x1b[0m\n", h1_esc, top_border));
+                for hline in crate::ansi::wrap_text_line(text, box_inner_w) {
+                    let vis = crate::ansi::visual_width(&hline);
+                    let pad = box_inner_w.saturating_sub(vis);
+                    let mid_content = format!(
+                        "┃ \x1b[1;37m{}\x1b[0m{}{}{}┃",
+                        hline,
+                        h1_esc,
+                        " ".repeat(pad + 1),
+                        ""
+                    );
+                    self.output
+                        .push_str(&format!("{}{}\x1b[0m\n", h1_esc, mid_content));
+                }
                 self.output
-                    .push_str(&format!("\x1b[1;36m{}\x1b[0m\n", mid_content));
-                self.output
-                    .push_str(&format!("\x1b[1;36m{}\x1b[0m\n", bot_border));
+                    .push_str(&format!("{}{}\x1b[0m\n", h1_esc, bot_border));
             }
             HeadingLevel::H2 => {
-                self.output.push('\n');
                 self.output
-                    .push_str(&format!("\x1b[1;96m## {}\x1b[0m\n", text));
+                    .push_str(&format!("{}## {}\x1b[0m\n", h2_esc, text));
             }
             HeadingLevel::H3 => {
-                self.output.push('\n');
                 self.output
-                    .push_str(&format!("\x1b[1;93m### {}\x1b[0m\n", text));
+                    .push_str(&format!("{}### {}\x1b[0m\n", h3_esc, text));
             }
             HeadingLevel::H4 => {
                 self.output
                     .push_str(&format!("\x1b[1;37m#### {}\x1b[0m\n", text));
             }
-            HeadingLevel::H5 | HeadingLevel::H6 => {
+            HeadingLevel::H5 => {
                 self.output
                     .push_str(&format!("\x1b[1;37m##### {}\x1b[0m\n", text));
+            }
+            HeadingLevel::H6 => {
+                self.output
+                    .push_str(&format!("\x1b[1;37m###### {}\x1b[0m\n", text));
             }
         }
     }
 
     /// Renders a syntax-highlighted code block enclosed in a box frame.
     fn render_code_block(&mut self) {
-        let border_color = "\x1b[38;5;240m";
-        let text_color = "\x1b[38;5;223m";
+        let border_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Punctuation, false, false, false, true);
+        let fallback_text_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Code, false, false, false, false);
         let reset = "\x1b[0m";
 
-        let lines: Vec<&str> = self.code_block_text.lines().collect();
+        let expanded_block = self.code_block_text.replace('\t', "    ");
+        let lines: Vec<&str> = expanded_block.lines().collect();
+        let highlighted_spans = if self.highlight_code_blocks {
+            self.code_block_lang
+                .as_deref()
+                .and_then(|lang| detect_syntax(None, None, Some(lang)))
+                .map(|syn| highlight_text_lines(&expanded_block, syn))
+        } else {
+            None
+        };
+
         let box_w = self.width.saturating_sub(2);
-        let max_code_w = box_w.saturating_sub(4);
+        let max_code_w = box_w.saturating_sub(4).max(1);
 
         self.output.push_str(&format!(
             "{}┌{}┐{}\n",
@@ -586,30 +1358,66 @@ impl MarkdownRenderer {
             "─".repeat(box_w),
             reset
         ));
-        for line in lines {
-            let expanded = line.replace('\t', "    ");
-            let mut clipped = String::new();
-            let mut vis = 0usize;
-            for ch in expanded.chars() {
-                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                if vis + cw > max_code_w {
-                    break;
-                }
-                clipped.push(ch);
-                vis += cw;
+        for (idx, line) in lines.iter().enumerate() {
+            if line.is_empty() {
+                self.output.push_str(&format!(
+                    "{}│{}  {}  {}│{}\n",
+                    border_color,
+                    reset,
+                    " ".repeat(max_code_w),
+                    border_color,
+                    reset
+                ));
+                continue;
             }
-            let pad = max_code_w.saturating_sub(vis);
-            self.output.push_str(&format!(
-                "{}│{}  {}{}{}  {}{}│{}\n",
-                border_color,
-                reset,
-                text_color,
-                clipped,
-                reset,
-                " ".repeat(pad),
-                border_color,
-                reset
-            ));
+
+            let mut full_styled = String::new();
+            if let Some(ref all_spans) = highlighted_spans {
+                if let Some(line_spans) = all_spans.get(idx) {
+                    if !line_spans.is_empty() {
+                        for sp in line_spans {
+                            let seg = &line[sp.start.min(line.len())..sp.end.min(line.len())];
+                            if seg.is_empty() {
+                                continue;
+                            }
+                            let esc = self.palette.ansi_escape_for_span(sp);
+                            if esc.is_empty() {
+                                full_styled.push_str(seg);
+                            } else {
+                                full_styled.push_str(&esc);
+                                full_styled.push_str(seg);
+                                full_styled.push_str(reset);
+                            }
+                        }
+                    }
+                }
+            }
+            if full_styled.is_empty() {
+                full_styled.push_str(&fallback_text_color);
+                full_styled.push_str(line);
+                full_styled.push_str(reset);
+            }
+
+            let wrapped_rows = crate::ansi::wrap_text_line(&full_styled, max_code_w);
+            for wrow in wrapped_rows {
+                let clipped = if crate::ansi::visual_width(&wrow) > max_code_w {
+                    crate::ansi::clip_ansi_line(&wrow, max_code_w, false)
+                } else {
+                    wrow
+                };
+                let vis = crate::ansi::visual_width(&clipped);
+                let pad = max_code_w.saturating_sub(vis);
+                self.output.push_str(&format!(
+                    "{}│{}  {}{}{}  {}│{}\n",
+                    border_color,
+                    reset,
+                    clipped,
+                    reset,
+                    " ".repeat(pad),
+                    border_color,
+                    reset
+                ));
+            }
         }
         self.output.push_str(&format!(
             "{}└{}┘{}\n",
@@ -685,7 +1493,15 @@ impl MarkdownRenderer {
             }
         }
 
-        let border_color = "\x1b[38;5;242m";
+        let border_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Punctuation, false, false, false, true);
+        let header_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Heading, true, false, false, false);
+        let first_col_color =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Attribute, true, false, false, false);
         let reset = "\x1b[0m";
 
         // Top border: ┌───┬───┐
@@ -719,28 +1535,47 @@ impl MarkdownRenderer {
                     let cell_line = wrapped_cells[c].get(h).map(|s| s.as_str()).unwrap_or("");
                     let cell_vis = crate::ansi::visual_width(cell_line);
                     let pad = col_widths[c].saturating_sub(cell_vis);
+                    let align = self
+                        .table_alignments
+                        .get(c)
+                        .copied()
+                        .unwrap_or(pulldown_cmark::Alignment::None);
+                    let (left_pad, right_pad) = match align {
+                        pulldown_cmark::Alignment::Right => (pad, 0),
+                        pulldown_cmark::Alignment::Center => (pad / 2, pad - pad / 2),
+                        pulldown_cmark::Alignment::Left | pulldown_cmark::Alignment::None => {
+                            (0, pad)
+                        }
+                    };
 
                     if r_idx == 0 {
                         row_line.push_str(&format!(
-                            " \x1b[1;37m{}\x1b[0m{} {}│{}",
+                            " {}{}{}{}{} {}│{}",
+                            " ".repeat(left_pad),
+                            header_color,
                             cell_line,
-                            " ".repeat(pad),
+                            reset,
+                            " ".repeat(right_pad),
                             border_color,
                             reset
                         ));
                     } else if c == 0 {
                         row_line.push_str(&format!(
-                            " \x1b[1;96m{}\x1b[0m{} {}│{}",
+                            " {}{}{}{}{} {}│{}",
+                            " ".repeat(left_pad),
+                            first_col_color,
                             cell_line,
-                            " ".repeat(pad),
+                            reset,
+                            " ".repeat(right_pad),
                             border_color,
                             reset
                         ));
                     } else {
                         row_line.push_str(&format!(
-                            " {}{} {}│{}",
+                            " {}{}{} {}│{}",
+                            " ".repeat(left_pad),
                             cell_line,
-                            " ".repeat(pad),
+                            " ".repeat(right_pad),
                             border_color,
                             reset
                         ));
@@ -794,9 +1629,10 @@ impl MarkdownRenderer {
             format!("{alt_trimmed} ({dest_trimmed})")
         };
 
+        let fallback_badge = bashmenu_core::t!("bmpager.image_badge", label => &fallback_label);
+
         if self.in_table {
-            self.current_cell
-                .push_str(&format!("[Image: {fallback_label}]"));
+            self.current_cell.push_str(&fallback_badge);
             return;
         }
 
@@ -805,11 +1641,12 @@ impl MarkdownRenderer {
 
         let emit_fallback = |out: &mut String| {
             if is_http {
-                out.push_str(&format!(
-                    "\x1b]8;;{dest_trimmed}\x1b\\\x1b[2;36m[Image: {fallback_label}]\x1b[0m\x1b]8;;\x1b\\\n"
-                ));
+                let _ = writeln!(
+                    out,
+                    "\x1b]8;;{dest_trimmed}\x1b\\\x1b[2;36m{fallback_badge}\x1b[0m\x1b]8;;\x1b\\"
+                );
             } else {
-                out.push_str(&format!("\x1b[2;33m[Image: {fallback_label}]\x1b[0m\n"));
+                let _ = writeln!(out, "\x1b[2;33m{fallback_badge}\x1b[0m");
             }
         };
 
@@ -824,89 +1661,296 @@ impl MarkdownRenderer {
             return;
         }
 
-        let resolved = if is_http {
-            let cache_dir = resolve_image_cache_dir();
-            match fetch_remote_image_cached(dest_trimmed, &cache_dir) {
-                Some(path) => path,
-                None => {
+        let predecoded = self.predecoded_images.get(dest_trimmed).cloned();
+        match predecoded {
+            Some(PredecodedImage::SvgBadge(mut badge_rows, badge_w)) => {
+                if let Some(ref url) = self.link_url {
+                    for row in &mut badge_rows {
+                        *row = format!("\x1b]8;;{url}\x1b\\{row}\x1b]8;;\x1b\\");
+                    }
+                }
+                if !self.current_line.is_empty() {
                     self.flush_line();
-                    self.ensure_blank_line();
-                    emit_fallback(&mut self.output);
-                    return;
                 }
+                self.pending_badges.push((badge_rows, badge_w));
             }
-        } else {
-            resolve_markdown_image_path(dest_trimmed, self.base_dir.as_deref())
-        };
-        let Ok(raw_bytes) = std::fs::read(&resolved) else {
-            self.flush_line();
-            self.ensure_blank_line();
-            emit_fallback(&mut self.output);
-            return;
-        };
-
-        // Try crisp 3-row Option B badge rendering first for badge-like SVGs with text
-        if let Some((mut badge_rows, badge_w)) = try_render_svg_badge(&raw_bytes) {
-            if let Some(ref url) = self.link_url {
-                for row in &mut badge_rows {
-                    *row = format!("\x1b]8;;{url}\x1b\\{row}\x1b]8;;\x1b\\");
-                }
-            }
-            if !self.current_line.is_empty() {
+            Some(PredecodedImage::AnimatedGif { frames, pending }) => {
                 self.flush_line();
+                self.ensure_blank_line();
+                let start_line = self.output.bytes().filter(|&b| b == b'\n').count();
+                if let Some((first_lines, first_delay)) = frames.first() {
+                    for line in first_lines {
+                        self.output.push_str(line);
+                        self.output.push('\n');
+                    }
+                    let next_tick = Instant::now() + *first_delay;
+                    self.animations.push(AnimatedImage {
+                        start_line,
+                        frames,
+                        current_frame: 0,
+                        next_tick,
+                        pending,
+                    });
+                }
             }
-            self.pending_badges.push((badge_rows, badge_w));
-            return;
-        }
-
-        let max_cols = self.width.saturating_sub(2).clamp(8, 120);
-        let max_rows = 28usize;
-
-        // Check for multi-frame animated GIFs
-        if let Some(frames) = try_decode_animated_gif(&raw_bytes, max_cols, max_rows) {
-            self.flush_line();
-            self.ensure_blank_line();
-            let start_line = self.output.bytes().filter(|&b| b == b'\n').count();
-            if let Some((first_lines, first_delay)) = frames.first() {
-                for line in first_lines {
-                    self.output.push_str(line);
+            Some(PredecodedImage::HalfBlocks(rows)) => {
+                self.flush_line();
+                self.ensure_blank_line();
+                for row in rows {
+                    self.output.push_str(&row);
                     self.output.push('\n');
                 }
-                let next_tick = Instant::now() + *first_delay;
-                self.animations.push(AnimatedImage {
-                    start_line,
-                    frames,
-                    current_frame: 0,
-                    next_tick,
-                });
             }
-            return;
-        }
-
-        let Some(rgba) = decode_image_or_svg(&raw_bytes, max_cols, max_rows) else {
-            self.flush_line();
-            self.ensure_blank_line();
-            emit_fallback(&mut self.output);
-            return;
-        };
-
-        self.flush_line();
-        self.ensure_blank_line();
-
-        for row in render_rgba_to_halfblocks(&rgba) {
-            self.output.push_str(&row);
-            self.output.push('\n');
+            Some(PredecodedImage::Fallback) | None => {
+                self.flush_line();
+                self.ensure_blank_line();
+                emit_fallback(&mut self.output);
+            }
         }
     }
 
     /// Finalizes rendering, flushing any trailing text line, and returns formatted ANSI text
-    /// alongside any decoded animated GIFs.
+    /// alongside any decoded animated GIFs and exact anchor map.
     fn finish_full(mut self) -> RenderedMarkdown {
         self.flush_line();
         RenderedMarkdown {
             text: self.output,
             animations: self.animations,
+            anchors: self.anchors,
         }
+    }
+}
+
+/// Fast magic-byte pre-check returning `true` only when `bytes` plausibly
+/// contains an SVG or gzipped SVGZ document. Prevents raster formats (PNG,
+/// JPEG, GIF, WebP) from triggering expensive `svg_fontdb()` system font scans.
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    if bytes.len() < 4 {
+        return false;
+    }
+    // Reject known raster magic headers immediately.
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(&[0xff, 0xd8, 0xff])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+    {
+        return false;
+    }
+    // Gzipped SVGZ
+    if bytes[0] == 0x1f && bytes[1] == 0x8b {
+        return true;
+    }
+    // Skip optional UTF-8 BOM and leading ASCII whitespace, then require `<`
+    let mut slice = bytes;
+    if slice.starts_with(&[0xef, 0xbb, 0xbf]) {
+        slice = &slice[3..];
+    }
+    let trimmed = slice
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|pos| &slice[pos..])
+        .unwrap_or(&[]);
+    trimmed.starts_with(b"<")
+}
+
+/// Pre-scans Markdown source for unique renderable image destinations and
+/// fetches, decodes, resizes, and converts them to ANSI in parallel.
+fn predecode_markdown_images(
+    source: &str,
+    options: Options,
+    width: usize,
+    base_dir: Option<&Path>,
+    allow_remote_images: bool,
+    gif_mode: GifDecodeMode,
+) -> HashMap<String, PredecodedImage> {
+    let mut seen = HashSet::new();
+    let mut targets: Vec<String> = Vec::new();
+    let mut in_table = false;
+
+    for event in Parser::new_ext(source, options) {
+        match event {
+            Event::Start(Tag::Table(_)) => in_table = true,
+            Event::End(TagEnd::Table) => in_table = false,
+            Event::Start(Tag::Image { dest_url, .. }) if !in_table => {
+                let dest = dest_url.trim();
+                if dest.is_empty() || dest.starts_with("data:") {
+                    continue;
+                }
+                let is_http = dest.starts_with("http://") || dest.starts_with("https://");
+                if is_http && !allow_remote_images {
+                    continue;
+                }
+                if seen.insert(dest.to_string()) {
+                    targets.push(dest.to_string());
+                }
+            }
+            Event::Html(html) | Event::InlineHtml(html) if !in_table => {
+                for tok in bashmenu_core::tokenize_html(&html) {
+                    if let bashmenu_core::HtmlToken::StartTag { name, attrs, .. } = tok {
+                        if name == "img" {
+                            if let Some(src) = bashmenu_core::html_attr(&attrs, "src") {
+                                let dest = src.trim();
+                                if dest.is_empty() || dest.starts_with("data:") {
+                                    continue;
+                                }
+                                let is_http =
+                                    dest.starts_with("http://") || dest.starts_with("https://");
+                                if is_http && !allow_remote_images {
+                                    continue;
+                                }
+                                if seen.insert(dest.to_string()) {
+                                    targets.push(dest.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if targets.is_empty() {
+        return HashMap::new();
+    }
+
+    let max_cols = width.saturating_sub(2).clamp(8, 120);
+    let max_rows = 28usize;
+    let has_remote = targets
+        .iter()
+        .any(|d| d.starts_with("http://") || d.starts_with("https://"));
+    let cache_dir = if has_remote {
+        Some(resolve_image_cache_dir())
+    } else {
+        None
+    };
+    let agent = if has_remote {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(REMOTE_IMAGE_TIMEOUT_SECS)))
+            .max_redirects(5)
+            .build();
+        Some(ureq::Agent::new_with_config(config))
+    } else {
+        None
+    };
+
+    if targets.len() == 1 {
+        let dest = targets.into_iter().next().unwrap_or_default();
+        let decoded = decode_single_image_target(
+            &dest,
+            base_dir,
+            cache_dir.as_deref(),
+            agent.as_ref(),
+            max_cols,
+            max_rows,
+            gif_mode,
+        );
+        let mut map = HashMap::with_capacity(1);
+        map.insert(dest, decoded);
+        return map;
+    }
+
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(2, 8)
+        .min(targets.len());
+    let work_queue = Mutex::new(targets.into_iter());
+    let results: Mutex<HashMap<String, PredecodedImage>> = Mutex::new(HashMap::new());
+
+    std::thread::scope(|s| {
+        for _ in 0..worker_count {
+            let work_queue = &work_queue;
+            let results = &results;
+            let cache_dir = cache_dir.as_deref();
+            let agent = agent.as_ref();
+            s.spawn(move || loop {
+                let next_dest = {
+                    let Ok(mut guard) = work_queue.lock() else {
+                        break;
+                    };
+                    guard.next()
+                };
+                let Some(dest) = next_dest else {
+                    break;
+                };
+                let decoded = decode_single_image_target(
+                    &dest, base_dir, cache_dir, agent, max_cols, max_rows, gif_mode,
+                );
+                if let Ok(mut out) = results.lock() {
+                    out.insert(dest, decoded);
+                }
+            });
+        }
+    });
+
+    results.into_inner().unwrap_or_default()
+}
+
+/// Fetches (if remote) and decodes a single Markdown image destination into a
+/// `PredecodedImage`, writing newly downloaded valid remote images to cache.
+fn decode_single_image_target(
+    dest_trimmed: &str,
+    base_dir: Option<&Path>,
+    cache_dir: Option<&Path>,
+    agent: Option<&ureq::Agent>,
+    max_cols: usize,
+    max_rows: usize,
+    gif_mode: GifDecodeMode,
+) -> PredecodedImage {
+    let is_http = dest_trimmed.starts_with("http://") || dest_trimmed.starts_with("https://");
+    let (raw_bytes, cache_write_target) = if is_http {
+        let Some(cdir) = cache_dir else {
+            return PredecodedImage::Fallback;
+        };
+        let Some(ag) = agent else {
+            return PredecodedImage::Fallback;
+        };
+        match fetch_remote_image_bytes(dest_trimmed, cdir, ag) {
+            Some(pair) => pair,
+            None => return PredecodedImage::Fallback,
+        }
+    } else {
+        let resolved = resolve_markdown_image_path(dest_trimmed, base_dir);
+        match std::fs::read(&resolved) {
+            Ok(bytes) => (bytes, None),
+            Err(_) => return PredecodedImage::Fallback,
+        }
+    };
+
+    let decoded = decode_image_bytes(raw_bytes, max_cols, max_rows, gif_mode);
+    if !matches!(decoded, PredecodedImage::Fallback) {
+        if let Some((cdir, hash_hex, cache_path, bytes_to_cache)) = cache_write_target {
+            write_remote_image_cache(&cdir, &hash_hex, &cache_path, &bytes_to_cache);
+        }
+    }
+    decoded
+}
+
+/// Decodes raw image or SVG bytes into a `PredecodedImage` (SVG badge, animated
+/// GIF, static half-block bitmap, or fallback).
+fn decode_image_bytes(
+    raw_bytes: Vec<u8>,
+    max_cols: usize,
+    max_rows: usize,
+    gif_mode: GifDecodeMode,
+) -> PredecodedImage {
+    if looks_like_svg(&raw_bytes) {
+        if let Some((badge_rows, badge_w)) = try_render_svg_badge(&raw_bytes) {
+            return PredecodedImage::SvgBadge(badge_rows, badge_w);
+        }
+    }
+
+    if raw_bytes.starts_with(b"GIF87a") || raw_bytes.starts_with(b"GIF89a") {
+        if let Some(gif_res) = try_decode_gif(raw_bytes.clone(), max_cols, max_rows, gif_mode) {
+            return gif_res;
+        }
+    }
+
+    match decode_image_or_svg(&raw_bytes, max_cols, max_rows) {
+        Some(rgba) => PredecodedImage::HalfBlocks(render_rgba_to_halfblocks(&rgba)),
+        None => PredecodedImage::Fallback,
     }
 }
 
@@ -926,7 +1970,7 @@ fn render_rgba_to_halfblocks(rgba: &image::RgbaImage) -> Vec<String> {
     let mut rows = Vec::with_capacity((target_h as usize).div_ceil(2));
     let mut y = 0u32;
     while y < target_h {
-        let mut row = String::with_capacity(target_w as usize * 8);
+        let mut row = String::with_capacity(target_w as usize * 12);
         let mut last_style: Option<CellStyle> = None;
         for x in 0..target_w {
             let top = rgba.get_pixel(x, y).0;
@@ -950,10 +1994,10 @@ fn render_rgba_to_halfblocks(rgba: &image::RgbaImage) -> Vec<String> {
                 match style {
                     CellStyle::Reset => row.push_str("\x1b[0m"),
                     CellStyle::FgOnly(r, g, b) => {
-                        row.push_str(&format!("\x1b[0m\x1b[38;2;{r};{g};{b}m"));
+                        let _ = write!(row, "\x1b[0m\x1b[38;2;{r};{g};{b}m");
                     }
                     CellStyle::FgBg(tr, tg, tb, br, bg, bb) => {
-                        row.push_str(&format!("\x1b[38;2;{tr};{tg};{tb};48;2;{br};{bg};{bb}m"));
+                        let _ = write!(row, "\x1b[38;2;{tr};{tg};{tb};48;2;{br};{bg};{bb}m");
                     }
                 }
                 last_style = Some(style);
@@ -967,24 +2011,34 @@ fn render_rgba_to_halfblocks(rgba: &image::RgbaImage) -> Vec<String> {
     rows
 }
 
-/// Decodes a multi-frame animated GIF into pre-rendered half-block ANSI frames
-/// paired with their frame delays. Returns `None` for non-GIFs or single-frame GIFs.
-fn try_decode_animated_gif(
-    bytes: &[u8],
+/// Computes the clamped frame delay in milliseconds from a decoded GIF frame.
+#[inline]
+fn gif_frame_delay_ms(frame: &image::Frame) -> u64 {
+    let (numer, denom) = frame.delay().numer_denom_ms();
+    if denom == 0 {
+        100u64
+    } else {
+        (numer as u64 / denom as u64).clamp(20, 5000)
+    }
+}
+
+/// Decodes a GIF according to `gif_mode`:
+/// - `StaticFirstFrame`: decodes only frame 0 for instant non-TTY output.
+/// - `BackgroundStream`: decodes frame 0 immediately and decodes frames `1..N`
+///   on a background worker thread so interactive startup does not stall.
+/// - `SyncAll`: decodes all frames synchronously.
+fn try_decode_gif(
+    bytes: Vec<u8>,
     max_cols: usize,
     max_rows: usize,
-) -> Option<Vec<(Vec<String>, Duration)>> {
-    if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
-        return None;
-    }
+    gif_mode: GifDecodeMode,
+) -> Option<PredecodedImage> {
     use image::AnimationDecoder;
-    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
-    let raw_frames: Vec<image::Frame> = decoder.into_frames().filter_map(Result::ok).collect();
-    if raw_frames.len() <= 1 {
-        return None;
-    }
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
+    let mut frames_iter = decoder.into_frames();
+    let first_frame = frames_iter.next()?.ok()?;
 
-    let first_buf = raw_frames[0].buffer();
+    let first_buf = first_frame.buffer();
     let (target_w, target_h) = compute_target_dimensions(
         first_buf.width() as f64,
         first_buf.height() as f64,
@@ -992,23 +2046,129 @@ fn try_decode_animated_gif(
         max_rows,
         false,
     );
+    let first_resized = image::imageops::resize(
+        first_buf,
+        target_w,
+        target_h,
+        image::imageops::FilterType::Triangle,
+    );
+    let first_lines = render_rgba_to_halfblocks(&first_resized);
+    let first_delay = Duration::from_millis(gif_frame_delay_ms(&first_frame).clamp(50, 5000));
 
-    // If a GIF exceeds MAX_GIF_FRAMES, stride-sample evenly across its entire
-    // duration (accumulating skipped delays) instead of cutting off early.
+    if gif_mode == GifDecodeMode::StaticFirstFrame {
+        return Some(PredecodedImage::HalfBlocks(first_lines));
+    }
+
+    // Peek at frame 1 to detect whether the GIF is actually multi-frame.
+    let second_frame = frames_iter.next().and_then(Result::ok);
+    let Some(second_frame) = second_frame else {
+        return Some(PredecodedImage::HalfBlocks(first_lines));
+    };
+
+    if gif_mode == GifDecodeMode::BackgroundStream {
+        drop(frames_iter);
+        drop(first_frame);
+        drop(second_frame);
+
+        let slot: GifFrameSlot = Arc::new(Mutex::new(None));
+        let done = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        let pending = PendingGifFrames {
+            slot: Arc::clone(&slot),
+            done: Arc::clone(&done),
+            cancel: Arc::clone(&cancel),
+        };
+
+        std::thread::spawn(move || {
+            let decoded = decode_remaining_gif_frames(&bytes, target_w, target_h, Some(&cancel));
+            if let Some(extra) = decoded {
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(extra);
+                }
+            }
+            done.store(true, Ordering::Release);
+        });
+
+        return Some(PredecodedImage::AnimatedGif {
+            frames: vec![(first_lines, first_delay)],
+            pending: Some(pending),
+        });
+    }
+
+    // GifDecodeMode::SyncAll
+    let mut raw_frames = Vec::new();
+    raw_frames.push(first_frame);
+    raw_frames.push(second_frame);
+    raw_frames.extend(frames_iter.filter_map(Result::ok));
+
     let stride = raw_frames.len().div_ceil(MAX_GIF_FRAMES).max(1);
     let mut out = Vec::with_capacity(raw_frames.len().min(MAX_GIF_FRAMES));
-    let mut i = 0usize;
+    // Reuse already-rendered frame 0 when stride == 1
+    let mut i = if stride == 1 {
+        out.push((first_lines, first_delay));
+        1usize
+    } else {
+        0usize
+    };
     while i < raw_frames.len() {
         let mut total_ms = 0u64;
         let end = (i + stride).min(raw_frames.len());
         for f in &raw_frames[i..end] {
-            let (numer, denom) = f.delay().numer_denom_ms();
-            let ms = if denom == 0 {
-                100u64
-            } else {
-                (numer as u64 / denom as u64).clamp(20, 5000)
-            };
-            total_ms = total_ms.saturating_add(ms);
+            total_ms = total_ms.saturating_add(gif_frame_delay_ms(f));
+        }
+        let resized = image::imageops::resize(
+            raw_frames[i].buffer(),
+            target_w,
+            target_h,
+            image::imageops::FilterType::Triangle,
+        );
+        out.push((
+            render_rgba_to_halfblocks(&resized),
+            Duration::from_millis(total_ms.clamp(50, 5000)),
+        ));
+        i = end;
+    }
+    Some(PredecodedImage::AnimatedGif {
+        frames: out,
+        pending: None,
+    })
+}
+
+/// Decodes frames `1..N` of an animated GIF (with stride-sampling if over
+/// `MAX_GIF_FRAMES`), stopping early if `cancel` is signaled.
+fn decode_remaining_gif_frames(
+    bytes: &[u8],
+    target_w: u32,
+    target_h: u32,
+    cancel: Option<&AtomicBool>,
+) -> Option<Vec<(Vec<String>, Duration)>> {
+    use image::AnimationDecoder;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut raw_frames = Vec::new();
+    for frame in decoder.into_frames() {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
+        if let Ok(f) = frame {
+            raw_frames.push(f);
+        }
+    }
+    if raw_frames.len() <= 1 {
+        return None;
+    }
+
+    let stride = raw_frames.len().div_ceil(MAX_GIF_FRAMES).max(1);
+    let mut out = Vec::with_capacity(raw_frames.len().min(MAX_GIF_FRAMES));
+    let mut i = stride.min(raw_frames.len());
+    while i < raw_frames.len() {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let mut total_ms = 0u64;
+        let end = (i + stride).min(raw_frames.len());
+        for f in &raw_frames[i..end] {
+            total_ms = total_ms.saturating_add(gif_frame_delay_ms(f));
         }
         let resized = image::imageops::resize(
             raw_frames[i].buffer(),
@@ -1078,23 +2238,28 @@ fn resolve_image_cache_dir() -> PathBuf {
     base_cache.join("images")
 }
 
-/// Downloads an `http(s)://` image natively via `ureq` (rustls) into
-/// `cache_dir/<sha256>.img`, returning the cached file path on success.
-fn fetch_remote_image_cached(url: &str, cache_dir: &Path) -> Option<PathBuf> {
+/// Pending cache write metadata `(cache_dir, hash_hex, cache_path, bytes)` for
+/// a newly downloaded remote image.
+type RemoteCacheWrite = (PathBuf, String, PathBuf, Vec<u8>);
+
+/// Loads a remote `http(s)://` image from `cache_dir/<sha256>.img` if cached,
+/// or downloads it via the shared `ureq::Agent`. Returns the raw bytes plus
+/// optional deferred cache-write metadata (written only after successful decode).
+fn fetch_remote_image_bytes(
+    url: &str,
+    cache_dir: &Path,
+    agent: &ureq::Agent,
+) -> Option<(Vec<u8>, Option<RemoteCacheWrite>)> {
     let mut hasher = Sha256::new();
     hasher.update(url.as_bytes());
     let digest = hasher.finalize();
     let hash_hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     let cache_path = cache_dir.join(format!("{hash_hex}.img"));
     if cache_path.is_file() {
-        return Some(cache_path);
+        let bytes = std::fs::read(&cache_path).ok()?;
+        return Some((bytes, None));
     }
 
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(REMOTE_IMAGE_TIMEOUT_SECS)))
-        .max_redirects(5)
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
     let mut resp = agent
         .get(url)
         .header("User-Agent", concat!("bmpager/", env!("CARGO_PKG_VERSION")))
@@ -1107,24 +2272,23 @@ fn fetch_remote_image_cached(url: &str, cache_dir: &Path) -> Option<PathBuf> {
         .read_to_vec()
         .ok()?;
 
-    // Verify the payload is a supported raster image or valid SVG before caching.
-    if image::load_from_memory(&bytes).is_err() && !is_valid_svg_bytes(&bytes) {
-        return None;
-    }
+    let cache_write = (cache_dir.to_path_buf(), hash_hex, cache_path, bytes.clone());
+    Some((bytes, Some(cache_write)))
+}
 
+/// Atomically writes validated remote image bytes into `cache_dir/<hash>.img`.
+fn write_remote_image_cache(cache_dir: &Path, hash_hex: &str, cache_path: &Path, bytes: &[u8]) {
     if std::fs::create_dir_all(cache_dir).is_err() {
-        return None;
+        return;
     }
     let tmp_path = cache_dir.join(format!("{hash_hex}.tmp.{}", std::process::id()));
-    if std::fs::write(&tmp_path, &bytes).is_err() {
+    if std::fs::write(&tmp_path, bytes).is_err() {
         let _ = std::fs::remove_file(&tmp_path);
-        return None;
+        return;
     }
-    if std::fs::rename(&tmp_path, &cache_path).is_err() {
+    if std::fs::rename(&tmp_path, cache_path).is_err() {
         let _ = std::fs::remove_file(&tmp_path);
-        return None;
     }
-    Some(cache_path)
 }
 
 /// Shared lazily-loaded system font database for SVG `<text>` rendering.
@@ -1154,12 +2318,6 @@ fn svg_fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
         }
         std::sync::Arc::new(db)
     }))
-}
-
-/// Returns `true` if `bytes` parses as a valid SVG / SVGZ document.
-fn is_valid_svg_bytes(bytes: &[u8]) -> bool {
-    let opt = resvg::usvg::Options::default();
-    resvg::usvg::Tree::from_data(bytes, &opt).is_ok()
 }
 
 /// Extracted text segment from a badge-like SVG (`shields.io`, GitHub Actions, etc.).
@@ -1363,7 +2521,8 @@ fn compute_target_dimensions(
 /// Decodes raster image bytes (PNG/JPEG/WebP/GIF) or rasterizes an SVG/SVGZ
 /// into an RGBA buffer sized to fit `(max_cols, max_rows * 2)` pixels.
 fn decode_image_or_svg(bytes: &[u8], max_cols: usize, max_rows: usize) -> Option<image::RgbaImage> {
-    if let Ok(img) = image::load_from_memory(bytes) {
+    if !looks_like_svg(bytes) {
+        let img = image::load_from_memory(bytes).ok()?;
         let (target_w, target_h) = compute_target_dimensions(
             img.width() as f64,
             img.height() as f64,
@@ -1371,10 +2530,14 @@ fn decode_image_or_svg(bytes: &[u8], max_cols: usize, max_rows: usize) -> Option
             max_rows,
             false,
         );
-        return Some(
+        let resized = if img.width() > target_w.saturating_mul(2)
+            && img.height() > target_h.saturating_mul(2)
+        {
+            img.thumbnail_exact(target_w, target_h)
+        } else {
             img.resize_exact(target_w, target_h, image::imageops::FilterType::Triangle)
-                .to_rgba8(),
-        );
+        };
+        return Some(resized.to_rgba8());
     }
 
     let opt = resvg::usvg::Options {
@@ -1507,4 +2670,212 @@ fn wrap_cell_text(text: &str, max_width: usize) -> Vec<String> {
         lines.push(String::new());
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_commonmark_nul_replaced_with_fffd() {
+        let rendered = render_markdown_full("hello\0world\n", 80, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+        assert!(
+            !plain.contains('\0'),
+            "CommonMark §2.3: NUL byte must not remain in rendered output"
+        );
+        assert!(
+            plain.contains("hello\u{FFFD}world"),
+            "CommonMark §2.3: U+0000 must be replaced with U+FFFD, got: {plain:?}"
+        );
+    }
+
+    #[test]
+    fn test_commonmark_task_lists_inline_punctuation_and_nested_blocks() {
+        let md = "\
+- [x] Done task
+- [ ] Open task
+  - Nested item
+
+Check **bold**, *italic*! See ([link](https://example.com)).
+
+> Outer quote
+> > Inner quote
+>
+> Back to outer
+";
+        let rendered = render_markdown_full(md, 80, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        // Task list markers rendered
+        assert!(plain.contains("[x] Done task"), "got:\n{plain}");
+        assert!(plain.contains("[ ] Open task"), "got:\n{plain}");
+        // Nested list indents deeper than top-level
+        let open_line = plain.lines().find(|l| l.contains("Open task")).unwrap();
+        let nested_line = plain.lines().find(|l| l.contains("Nested item")).unwrap();
+        let open_indent = open_line.len() - open_line.trim_start().len();
+        let nested_indent = nested_line.len() - nested_line.trim_start().len();
+        assert!(
+            nested_indent > open_indent,
+            "nested list must indent deeper: {open_line:?} vs {nested_line:?}"
+        );
+
+        // Inline punctuation has no bogus spaces
+        assert!(
+            plain.contains("Check bold, italic! See (link)."),
+            "inline punctuation spacing broken:\n{plain}"
+        );
+
+        // Nested blockquotes stack bars and preserve outer bar after closing inner
+        assert!(plain.contains("│ │ Inner quote"), "got:\n{plain}");
+        assert!(plain.contains("│ Back to outer"), "got:\n{plain}");
+    }
+
+    #[test]
+    fn test_commonmark_table_alignment_strikethrough_html_and_headings() {
+        let md = "\
+# A Very Long H1 Heading Title That Must Wrap Cleanly Inside Its Box Frame Without Overflowing
+
+###### Level Six Heading
+
+| Left | Center | Right |
+| :--- | :---: | ---: |
+| a | b | ~~99~~ |
+
+Line one<br>Line two
+
+<!-- hidden comment -->
+<details><summary>Visible Summary</summary></details>
+
+![Alt `code`](missing.png)
+";
+        let rendered = render_markdown_full(md, 50, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        // H1 box rows all match top border width
+        let h1_rows: Vec<&str> = plain
+            .lines()
+            .filter(|l| l.starts_with('┏') || l.starts_with('┃') || l.starts_with('┗'))
+            .collect();
+        assert!(
+            h1_rows.len() >= 4,
+            "long H1 should wrap into multiple lines:\n{plain}"
+        );
+        let h1_w = crate::ansi::visual_width(h1_rows[0]);
+        for row in &h1_rows {
+            assert_eq!(
+                crate::ansi::visual_width(row),
+                h1_w,
+                "H1 box row width mismatch: {row:?}"
+            );
+        }
+
+        // H6 renders 6 hashes
+        assert!(plain.contains("###### Level Six Heading"), "got:\n{plain}");
+
+        // Table alignment: Right column value "99" is right-aligned (leading spaces before 99)
+        let data_row = plain.lines().find(|l| l.contains("99")).unwrap();
+        assert!(
+            data_row.contains("    99 │"),
+            "expected right-aligned cell for '99', got: {data_row:?}"
+        );
+        // Strikethrough ANSI escape (\x1b[9m) present inside table cell
+        assert!(
+            rendered.text.contains("\x1b[9m99"),
+            "expected strikethrough in table cell"
+        );
+
+        // HTML handling: <br> splits lines, comment omitted, <summary> text preserved
+        assert!(plain.contains("Line one\nLine two"), "got:\n{plain}");
+        assert!(!plain.contains("hidden comment"));
+        assert!(plain.contains("Visible Summary"), "got:\n{plain}");
+
+        // Code inside image alt text preserved
+        assert!(
+            plain.contains("[Image: Alt code (missing.png)]"),
+            "got:\n{plain}"
+        );
+    }
+
+    #[test]
+    fn test_exact_anchors_and_semantic_html_rendering() {
+        let doc = r#"# Guide
+
+Intro text.
+
+<a id="custom-target"></a>
+Custom target paragraph with <b>bold</b>, <i>italic</i>, <u>under</u>, and <kbd>Ctrl+S</kbd>.
+
+## Setup Instructions {#short-id}
+
+<ul>
+  <li>First bullet</li>
+  <li>Second bullet</li>
+</ul>
+
+<table>
+  <tr><th align="left">Key</th><th align="right">Val</th></tr>
+  <tr><td>Alpha</td><td>42</td></tr>
+</table>
+
+<p align="right">Right aligned</p>
+<div dir="rtl">RTL line</div>
+"#;
+        let rendered = render_markdown_full(doc, 60, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+        let lines: Vec<&str> = plain.lines().collect();
+
+        // Exact anchors recorded for <a id>, {#short-id}, and slugified heading
+        let custom_line = *rendered
+            .anchors
+            .get("custom-target")
+            .expect("custom-target anchor must be recorded");
+        assert!(custom_line >= 1 && custom_line <= lines.len());
+
+        let short_line = *rendered
+            .anchors
+            .get("short-id")
+            .expect("{#short-id} heading attribute anchor must be recorded");
+        assert!(
+            lines[short_line - 1].contains("## Setup Instructions"),
+            "short-id should point to Setup Instructions heading, got line {}: {:?}",
+            short_line,
+            lines[short_line - 1]
+        );
+        assert_eq!(
+            rendered.anchors.get("setup-instructions"),
+            Some(&short_line)
+        );
+
+        // Semantic HTML formatting present
+        assert!(rendered.text.contains("\x1b[1mbold\x1b[0m"), "bold HTML");
+        assert!(
+            rendered.text.contains("\x1b[3mitalic\x1b[0m"),
+            "italic HTML"
+        );
+        assert!(
+            rendered.text.contains("\x1b[4munder\x1b[0m"),
+            "underline HTML"
+        );
+        assert!(plain.contains("`Ctrl+S`"), "kbd HTML:\n{plain}");
+
+        // HTML list and table rendered structurally
+        assert!(plain.contains("• First bullet"), "HTML ul/li:\n{plain}");
+        assert!(plain.contains("• Second bullet"), "HTML ul/li:\n{plain}");
+        assert!(plain.contains("┌"), "HTML table top border:\n{plain}");
+        assert!(plain.contains("Alpha"), "HTML table cell:\n{plain}");
+        assert!(plain.contains("42"), "HTML table cell:\n{plain}");
+
+        // Right alignment & dir="rtl" pad on the left
+        let right_line = lines.iter().find(|l| l.contains("Right aligned")).unwrap();
+        assert!(
+            right_line.starts_with("   "),
+            "expected right-aligned padding, got: {right_line:?}"
+        );
+        let rtl_line = lines.iter().find(|l| l.contains("RTL line")).unwrap();
+        assert!(
+            rtl_line.starts_with("   "),
+            "expected RTL right-aligned padding, got: {rtl_line:?}"
+        );
+    }
 }

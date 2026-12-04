@@ -1,4 +1,4 @@
-.TH BASHMENU 1 "2026-11-28" "v0.1.11" "HA Bash Menu Manual"
+.TH BASHMENU 1 "2026-11-30" "v0.1.12" "HA Bash Menu Manual"
 .SH NAME
 bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 .SH SYNOPSIS
@@ -158,7 +158,7 @@ Dynamic aliases shell template sourced inside user profiles.
 .SH KEYBOARD SHORTCUTS
 .SS Main Menu Interface (bashmenu)
 .TP
-.B UP, DOWN, k, j
+.B UP, DOWN
 Navigate highlighted selection row.
 .TP
 .B HOME, END
@@ -279,7 +279,7 @@ When launching menuedit from bashmenu (via F4 or menu item action), the editor t
 .B Interactive Menu Merge Mode:
 When upgrading BashMenu or adopting upstream additions, menuedit provides an interactive semantic merge engine: \fBmenuedit --merge\fR [--user-menu FILE] [--vanilla-menu FILE] [--output-menu FILE] [--backup FILE] [-y|--yes]. The installer also exposes \fB./install.sh --merge\fR to automatically reconcile existing user menus with new upstream templates, saving a .bak backup and running schema validation via \fBymlcheck -m\fR.
 .SS Built-in Text Editor (bashedit)
-The application features a built-in text editor supporting tabs, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [-l|--line N] [-t|--theme NAME] [--local] [FILE].
+The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--local] [FILE].
 .TP
 .B F1
 View BashEdit keybindings manual modal dialog.
@@ -308,6 +308,15 @@ View Markdown syntax quick reference modal.
 .B F9, Alt+W
 Toggle soft-wrap text display.
 .TP
+.B Alt+I
+Toggle automatic indentation on Enter (enabled by default; bypassed on bracketed paste).
+.TP
+.B Alt+H
+Toggle syntect syntax highlighting (auto-detected by filename, extension, or shebang; custom .sublime-syntax files supported in ~/.config/bashmenu/syntaxes/).
+.TP
+.B Shift+Tab
+Unindent the current line or active selection by one tab stop or leading tab.
+.TP
 .B Ctrl+Q, ESC
 Exit editor (prompts to save if modifications exist).
 .TP
@@ -317,8 +326,11 @@ Open file via file picker modal into current or new tab.
 .B Ctrl+S
 Save active file buffer.
 .TP
-.B Ctrl+A
+.B Ctrl+Shift+S
 Save As (prompts for destination file path).
+.TP
+.B Ctrl+A
+Select all text in the active buffer.
 .TP
 .B Ctrl+N, Ctrl+E, [ + ]
 Create a new empty document tab.
@@ -430,7 +442,7 @@ Omit filename badge and disable editor launching.
 Hide the bottom help bar for maximum content lines.
 .TP
 .B --editor=MODE
-Configure editor mode (default / system or builtin / bm).
+Configure editor mode (default / system, builtin / bm), an editor command (vim, nano), or a custom command template using {file}, {line_number} (alias {line}), {dir}, and {filename} (e.g., "bashedit -l {line_number} {file}" or "hx {file}:{line_number}"). Also configurable via settings.pager_editor in bashmenu.yml.
 .TP
 .B --builtin-editor, --bm-editor
 Shorthand for --editor=builtin (launches bashedit).
@@ -477,10 +489,10 @@ Open scrollable pager help modal.
 .B q, Q, ESC, Ctrl+C
 Close modal or exit pager.
 .SS Cheatsheet Manager (cheat)
-Searches, lists, and displays Markdown cheatsheets from ~/.config/bashmenu/cheat.yml (dir: ~/cheat, overridable via CHEAT_CONFIG). Renders via bmpager --markdown with raw standard output fallback.
+Searches, lists, and displays Markdown cheatsheets from ~/.config/bashmenu/cheat.yml (dir: ~/cheat, overridable via CHEAT_CONFIG). Renders local files via bmpager --markdown with raw standard output fallback. Also supports online lookups via the https://cheat.sh web service using curl.
 .TP
-.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory
-View matching cheatsheet, list or search cheatsheets with frontmatter tags, or print configured directory path.
+.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory, -w/--web [query], -t/--tty
+View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document), or print output directly to stdout instead of opening in bmpager.
 .SS Custom Keyboard Shortcuts Editor (shortcutedit)
 Split-screen visual editor for shortcuts.yml. Launch via shortcutedit [-f|--file FILE] [--local], menuedit --shortcuts, or F9 from the main menu.
 .TP
@@ -593,6 +605,17 @@ Text editor layout configurations.
 .TP
 .B on_yes, on_no, message
 Confirmation options and alert prompts.
+.SS Custom Keyboard Shortcuts (shortcuts.yml)
+Stored in {config_dir}/shortcuts.yml (default: {defaults_dir}/shortcuts.yml) and validated via ymlcheck -s shortcuts.yml.
+.TP
+.B leader_key, leader_timeout_ms, show_leader_hint
+Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true).
+.TP
+.B shortcuts[]
+Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, theme_selector), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
+.TP
+.B Built-in action macros (type: builtin)
+{help}, {theme_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}.
 .SH SECTION TYPES
 .TP
 .B submenu
@@ -618,7 +641,7 @@ Opens file in built-in text editor (bashedit).
 .TP
 .B notebook
 Opens dynamic notes collection menu from YAML file ({notebooks_dir}/notes.yml).
-Supports interactive task-list checkboxes (navigate lines with UP/DOWN/k/j, toggle checkboxes with SPACE or click), show/hide completed tasks ([H]), Markdown/BBCode modal viewers, in-modal NoteEditorModal ([E]: Ctrl+S save, ESC cancel, Ctrl+A/C/X/V, Shift+Arrows selection, Ctrl+Left/Right word jump, Ctrl+Home/End) with smart list auto-formatting, full-screen bashedit ([F]/F3), OSC 52 copy ([C]), help gutter note creation ([N]), renaming ([M]), deletion ([D]), atomic swap file crash recovery (.<stem>.note.<slug>.swp), and interactive 3-way merge conflict resolution ([Merge], [Overwrite], [Reload], [Save As]).
+Supports interactive task-list checkboxes (navigate lines with UP/DOWN/k/j, toggle checkboxes with SPACE or click), show/hide completed tasks ([H]), Markdown/BBCode modal viewers, in-modal NoteEditorModal ([E]: Ctrl+S save, ESC cancel, Ctrl+A/C/X/V, Shift+Arrows selection, Ctrl+Left/Right word jump, Ctrl+Home/End) with smart list auto-formatting, full-screen bashedit ([F]/F3), OSC 52 copy ([C]), help gutter note creation ([INS]/Alt+N), renaming ([ALT+M]), deletion ([DEL]/Alt+D), atomic swap file crash recovery (.<stem>.note.<slug>.swp), and interactive 3-way merge conflict resolution ([Merge], [Overwrite], [Reload], [Save As]).
 .TP
 .B confirm
 Launches Yes/No confirmation dialog box.
@@ -660,8 +683,9 @@ Prompts for a single-line text value using a modal input box. Supports inline
 key-value tokens \fBtitle="..."\fR (modal header; omitted when unassigned),
 \fBtext="..."\fR / \fBprompt="..."\fR (body prompt text),
 \fBdefault="..."\fR (pre-populated input text),
-\fBmasked\fR (mask input with asterisks for secrets/passwords), and
-\fB:raw\fR (opt out of POSIX shell quoting). Accepts \fB"\fR, \fB'\fR, or
+\fBmasked\fR (mask typed input with asterisks for secrets/passwords), and
+\fB:raw\fR (opt out of POSIX single-quote shell escaping so space-separated
+flags/arguments split normally, e.g. \fBcheat {param:raw}\fR). Accepts \fB"\fR, \fB'\fR, or
 \fB`\fR delimiters with optional spaces around \fB:\fR and \fB=\fR.
 .TP
 .B {message:"..."}, {message:title="...":text="..."}
@@ -764,7 +788,7 @@ Folder name without parent path.
 Parent directory path of the chosen directory.
 .SS Picker Auto-Starting Folders
 Default starting folders can be configured inline using \fB:path:<dir>\fR (e.g.
-"{file_picker:path:{bashmenu_dir}/assets/wallpapers}"), or by preceding
+"{file_picker:path:{config_dir}/assets/wallpapers}"), or by preceding
 the placeholder with a folder path (e.g. "{templates_dir}/{file_picker}" or
 "~/projects/{dir_picker}"). Both methods set the visual chooser's start
 folder and avoid double-prefixing.
@@ -786,26 +810,26 @@ Environment variable lookup (e.g., {env:USER}, {env:HOME}).
 .B {home}
 User's absolute home directory path.
 .TP
-.B {bashmenu_dir}
-User configuration root directory (~/.config/bashmenu).
-.TP
 .B {dev_dir}, {dev}
-Local git repository and development workspace root directory.
+Local git repository root directory (always points to the repo root).
 .TP
 .B {defaults_dir}, {defaults}
-Repository defaults configuration directory ({dev_dir}/defaults).
+Repository defaults directory ({dev_dir}/defaults, always).
+.TP
+.B {config_dir}, {config}
+Active configuration directory ({home}/.config/bashmenu, {defaults_dir} under --repo, or current working directory under --local).
 .TP
 .B {templates_dir}, {templates}, {scripts_dir}, {scripts}
-Templates and scripts folders paths.
+Templates ({config_dir}/templates) and scripts ({config_dir}/scripts) directories.
 .TP
 .B {cache_dir}, {cache}
-Cache folder paths (defaults to ~/.cache/bashmenu). Sets $CACHE_DIR.
+Cache directory ({home}/.cache/bashmenu, always). Sets $CACHE_DIR.
 .TP
 .B {notebooks_dir}, {notebooks}
-Custom notes and notebooks directory path ({bashmenu_dir}/notebooks).
+Notebooks directory ({config_dir}/notebooks, or {config_dir} under --repo).
 .TP
 .B {shortcuts_file}, {shortcuts}
-Full path to the active shortcuts.yml keyboard shortcuts file.
+Full path to the active shortcuts.yml keyboard shortcuts file ({config_dir}/shortcuts.yml).
 .TP
 .B {bashrc}, {zshrc}, {profile}, {bash_profile}, {zprofile}, {shell_profile}
 User shell profile configuration paths with intelligent existence fallback.
@@ -879,7 +903,10 @@ Configurable non-blocking toast notification directive. Displays a floating toas
 Environment inspection directive. Displays an environment overview table modal showing active file locations for bashmenu.yml, bashmenu.mnu, bashmenu.themes, shortcuts.yml, cheat.yml, and application version. Can also be interpolated inline as a Markdown table.
 .TP
 .B {info:<path>}
-User-defined Markdown popup directive (e.g., {info:{bashmenu_dir}/info.md} or {info:~/.config/bashmenu/info.md}). Parses optional YAML frontmatter keys (`--- ... ---` block with title, width as a 1..100 percentage of window width, and height as a 1..100 percentage of window height), expands placeholders in the title and Markdown body, and renders the content in a popup modal. When content exceeds the visible window height, a vertical scrollbar is shown and text can be scrolled using keyboard keys (Up/Down/PgUp/PgDn/Home/End) or the mouse (scroll wheel and scrollbar clicks/drags).
+User-defined Markdown popup directive (e.g., {info:{config_dir}/info.md} or {info:~/.config/bashmenu/info.md}). Parses optional YAML frontmatter keys (`--- ... ---` block with title, width as a 1..100 percentage of window width, and height as a 1..100 percentage of window height), expands placeholders in the title and Markdown body, and renders the content in a popup modal. When content exceeds the visible window height, a vertical scrollbar is shown and text can be scrolled using keyboard keys (Up/Down/PgUp/PgDn/Home/End) or the mouse (scroll wheel and scrollbar clicks/drags).
+.TP
+.B {concat: <s1>: <s2>[: ...]}
+Universal string concatenation directive available everywhere macros are expanded. Joins two or more colon-separated quoted or unquoted strings/macros and supports arbitrary nesting (e.g., {concat: "wel": "come"} produces "welcome", or {concat: {concat: "on a ": {id:os}}: " machine!"}).
 .TP
 .B {{<placeholder>}}
 Double-brace escaping: renders literal {<placeholder>} without expanding its value (e.g., {{user}} renders as {user}, and {{{user}}} renders as {username_value}). Works across {info:<path>} Markdown files, about.md, menu labels, titles, and messages.
@@ -1013,7 +1040,7 @@ Supported settings:
 Boolean master switch enabling or disabling wallpaper compositing.
 .TP
 .B image
-Path to wallpaper image (PNG or JPG format). Supports system placeholders like {bashmenu_dir}.
+Path to wallpaper image (PNG or JPG format). Supports system placeholders like {config_dir}.
 .TP
 .B opacity
 Float factor between 0.0 (transparent) and 1.0 (opaque), default 0.35. Lower values blend more theme background tint.
@@ -1135,37 +1162,112 @@ lines and the active menu layout.
 .B Automatic Restoration:
 When the screensaver command terminates, the menu interface is restored
 and the inactivity timer is automatically re-armed.
-.SS Interactive Markdown Applications (interactive: true & --imarkdown)
-Markdown files containing \fBinteractive: true\fR in their YAML frontmatter
-(\fB--- ... ---\fR) render as interactive TUI forms with embedded widgets and
-on-demand Bash execution. Launch them either inside BashMenu via
-\fB{imarkdown:<path>}\fR or \fB{info:<path>}\fR (or \fBtype: imarkdown\fR /
-\fBtype: info\fR in \fBmenuedit\fR) or directly from the terminal with
-\fBbashmenu --imarkdown <FILE>\fR (or make the file executable with a
-\fB#!/usr/bin/env -S bashmenu --imarkdown\fR shebang line). Standalone mode
+.SS Interactive Markdown/HTML Applications ([IMH], interactive: true & --imarkdown / --imh)
+Markdown and HTML files containing \fBinteractive: true\fR in their YAML frontmatter
+(\fB--- ... ---\fR) render as interactive TUI apps blending Markdown, semantic HTML
+(\fB<section>\fR, \fB<form>\fR, \fB<fieldset>\fR, \fB<row>\fR/\fB<col>\fR,
+\fB<script lang="...">\fR, \fBalign\fR, \fBdir="rtl"\fR), and polyglot script
+execution. Launch them either inside BashMenu via \fB{imarkdown:<path>}\fR,
+\fB{imh:<path>}\fR, or \fB{info:<path>}\fR (or \fBtype: imarkdown\fR /
+\fBtype: imh\fR in \fBmenuedit\fR) or directly from the terminal with
+\fBbashmenu --imh <FILE>\fR / \fBbashmenu --imarkdown <FILE>\fR (or with a
+\fB#!/usr/bin/env -S bashmenu --imh\fR shebang line). Scripts receive
+\fBBASHMENU_FORM_JSON\fR and can drive live SPA updates via \fB--ui-rpc-goto\fR
+and \fB--ui-rpc-set-content\fR. Standalone mode
 preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
 \fB1\fR on Cancel/Esc.
 .IP \(bu 2
-.B Reserved Script Blocks (bashmenu-bash:id="..."):
-Fenced blocks starting with \fBbashmenu-bash: id="NAME"\fR are held in reserve
-(omitted from visible Markdown and never auto-executed on load) and invoked by
-\fB{button: ...: action="NAME"}\fR. Standard fences (\fB```bash\fR) render
-normally.
+.B Reserved Multi-Language Script Blocks (bashmenu-<lang>: id="..."):
+Fenced blocks starting with \fBbashmenu-<lang>: id="NAME"\fR (such as
+\fBbashmenu-bash\fR, \fBbashmenu-python\fR, \fBbashmenu-javascript\fR,
+\fBbashmenu-perl\fR, \fBbashmenu-php\fR, \fBbashmenu-ruby\fR,
+\fBbashmenu-lua\fR, \fBbashmenu-sh\fR, or any interpreter on \fB$PATH\fR)
+are held in reserve (omitted from visible Markdown and never auto-executed on
+load) and invoked by \fB{button: ...: action="NAME"}\fR or
+\fB{run: NAME}\fR. Standard fences (\fB```bash\fR, \fB```python\fR) render
+normally. Built-in aliases map common languages to their interpreter and
+file extension (e.g., \fBjs\fR/\fBjavascript\fR/\fBnode\fR -> \fBnode\fR,
+\fBpy\fR/\fBpython\fR -> \fBpython3\fR, \fBpl\fR/\fBperl\fR -> \fBperl\fR,
+\fBphp\fR -> \fBphp\fR with automatic \fB<?php\fR prefix if omitted,
+\fBrb\fR/\fBruby\fR -> \fBruby\fR, \fBawk\fR -> \fBawk -f\fR). Any other
+valid language identifier either executes directly (\fBchmod 0700\fR) when
+line 1 starts with \fB#!\fR or resolves \fB<lang>\fR in \fB$PATH\fR.
 .IP \(bu 2
-.B Live UI-RPC & Bidirectional Data Binding:
+.B Live UI-RPC & Bidirectional Data Binding (BASHMENU_BIN):
 Every \fB{input}\fR, \fB{radio}\fR, and \fB{checkbox}\fR exports its \fBid\fR
-as a Bash environment variable (\fB$VAR\fR) and expands \fB{id:VAR}\fR inside
-both Markdown text and \fBbashmenu-bash\fR blocks. Scripts can open live
-\fB{param:...}\fR, \fB{message:...}\fR, and \fB{toast:...}\fR popups and write
-computed values back to the document via \fB{id:VAR="VALUE"}\fR.
+as an environment variable (\fB$VAR\fR, \fBos.environ["VAR"]\fR,
+\fBprocess.env.VAR\fR, etc.) and optional \fBargs="..."\fR are passed as
+standard CLI \fBargv\fR. Every \fBbashmenu-<lang>\fR script receives
+\fBBASHMENU_BIN\fR (path to the running \fBbashmenu\fR executable) and
+\fBBASHMENU_IPC_SOCK\fR (private \fB0600\fR Unix socket). Any language can
+interact with the live TUI by invoking \fBBASHMENU_BIN\fR with:
+\fB--ui-rpc-param "<title>" "<prompt>" "<default>" "<masked:0|1>"\fR,
+\fB--ui-rpc-message "<title>" "<text>"\fR,
+\fB--ui-rpc-toast "<secs>" "<text>"\fR,
+\fB--ui-rpc-set-var "<id>" "<value>"\fR,
+\fB--ui-rpc-placeholder "<template>"\fR, or
+\fB--ui-rpc-clipboard-copy "<text>"\fR.
+Script blocks are never macro-transpiled so native \fB{ ... }\fR syntax and
+stack-trace line numbers are preserved verbatim across every language.
+See \fBassets/IMARKDOWN.md\fR for a complete guide and widget schema reference.
 .IP \(bu 2
-.B Soft-Refresh & Controls:
+.B Soft-Refresh, Auto-Run & Page Controls:
 Pressing \fBEnter\fR, \fBTab\fR, or \fBShift+Tab\fR in an input (or toggling a
-radio/checkbox) soft-refreshes \fB{id:...}\fR live. \fBtype="action"\fR buttons
-run scripts in-place without closing; \fBtype="submit"\fR/\fB"ok"\fR run their
-optional action and clear/continue past \fB{clear}\fR (or close);
+radio/checkbox) soft-refreshes \fB{id:...}\fR live. \fB{run: blockId}\fR
+executes a reserved script block once before its page loads (showing an error
+toast and top-of-page warning banner on non-zero exit). Both \fB{button:...}\fR
+and \fB{run:...}\fR accept optional \fBargs="--flag val"\fR, shell-tokenized
+into positional \fB$1\fR, \fB$2\fR, \fB"$@"\fR with per-token \fB{id:...}\fR
+expansion. \fB{page}\fR / \fB{page: id="page1": title="..."}\fR defines pages
+(\fB{clear}\fR is kept for backwards compatibility). \fBtype="action"\fR runs
+scripts in-place; \fBtype="clipboard-copy"\fR copies \fBdata="..."\fR to the
+system clipboard and displays a confirmation toast (also available in scripts
+via \fB$BASHMENU_BIN --ui-rpc-clipboard-copy "..."\fR); \fBtype="back"\fR,
+\fBtype="forward"\fR (or
+\fBaction="{back}"\fR/\fB"{forward}"\fR), and \fBpage="page1"\fR navigate
+between pages; \fBtype="submit"\fR/\fB"ok"\fR advance or close;
 \fBtype="cancel"\fR exits immediately.
+.PP
+.B Button Types (type="..."):
+.TP
+.B submit (default: "Submit"), ok (default: "OK")
+Runs optional \fBaction\fR, then advances to the next \fB{page}\fR / \fB{clear}\fR (or closes with exit code 0).
+.TP
+.B action (aliases: button, run; default: "Run")
+Runs \fBaction\fR in-place and stays on the current page.
+.TP
+.B back (default: "Back")
+Runs optional \fBaction\fR, then navigates to the previous page.
+.TP
+.B forward (alias: next; default: "Next")
+Runs optional \fBaction\fR, then navigates to the next page.
+.TP
+.B clipboard-copy (default: "Copy")
+Copies \fBdata="..."\fR to the system clipboard and displays a "Copied to clipboard" toast (plus optional \fBaction\fR).
+.TP
+.B cancel (default: "Cancel")
+Runs optional cleanup \fBaction\fR and closes immediately (exit code 1).
+.PP
+.B Button Actions & Attributes:
+.TP
+.B action="<blockId>"
+Executes the reserved \fBbashmenu-bash: id="<blockId>"\fR script block.
+.TP
+.B action="{back}", action="{forward}", action="{next}"
+Built-in shorthand navigation actions to move to the previous or next page.
+.TP
+.B args="--flag 'val'"
+Shell-tokenized positional arguments (\fB$1\fR, \fB$2\fR, \fB"$@"\fR) passed to \fBaction\fR with per-token \fB{id:...}\fR expansion.
+.TP
+.B data="text"
+Generic payload (supports \fB{user}\fR, \fB{id:...}\fR, \fB{concat:...}\fR); used by \fBtype="clipboard-copy"\fR.
+.TP
+.B page="page1"
+Jumps directly to \fB{page: id="page1"}\fR (runs optional \fBaction\fR first).
+.TP
+.B text="..." / label="..."
+Custom visible button label override (supports placeholders).
 .PP
 .B Example Interactive Markdown File:
 .RS
@@ -1178,7 +1280,7 @@ height: 70%
 interactive: true
 ---
 ````bashmenu-bash: id="lookup"
-{id:result="Hello $guestName ($(date '+%H:%M:%S'))"}
+"$BASHMENU_BIN" --ui-rpc-set-var "result" "Hello $guestName ($(date '+%H:%M:%S'))"
 ````
 Name: {input: default="{user}": id="guestName"}
 Result: {id:result}

@@ -746,8 +746,8 @@ fn test_menuedit_find_node_path_and_ancestor_expansion() {
     let nested_path = find_node_path(
         &menu,
         None,
-        Some("Bashmenu Settings"),
-        Some("Options & Settings > Bashmenu Settings"),
+        Some("Configure Status Gutter"),
+        Some("Options & Settings > Configure Status Gutter"),
     )
     .expect("Title chain should resolve nested item");
     assert!(nested_path.len() >= 2);
@@ -2324,4 +2324,138 @@ fn test_item_edit_modal_uses_ok_button_instead_of_save_ctrl_s() {
         area,
     );
     assert!(matches!(res, ItemEditResult::Save(_)));
+}
+
+#[test]
+fn test_type_picker_marquee_scrolls_overflowing_item_issue_127() {
+    use crossterm::event::KeyCode;
+    use menuedit_cli::type_picker::ItemTypePickerModal;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    let mut picker = ItemTypePickerModal::new("imarkdown");
+    let theme = bashmenu_core::Theme::default();
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&theme, true);
+    let area = Rect::new(0, 0, 44, 22);
+
+    let render_text = |p: &mut ItemTypePickerModal| -> String {
+        let mut buf = Buffer::empty(area);
+        p.render(area, &styles, &mut buf);
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let frame0 = render_text(&mut picker);
+    for _ in 0..8 {
+        picker.tick_marquee();
+    }
+    assert!(picker.marquee.offset > 0);
+    let frame1 = render_text(&mut picker);
+    assert_ne!(
+        frame0, frame1,
+        "Selected overflowing item in ItemTypePickerModal must marquee horizontally"
+    );
+
+    // Navigating to another item resets marquee offset
+    picker.handle_key(KeyCode::Up);
+    assert_eq!(picker.marquee.offset, 0);
+}
+
+#[test]
+fn test_submenu_rename_updates_submenu_title_issue_114() {
+    use bashmenu_core::MenuItem;
+    use menuedit_cli::item_edit::ItemEditModal;
+    use menuedit_cli::mutate_item_type;
+
+    // 1. Create a new submenu (simulating `menuedit` 'a' -> 'submenu')
+    let mut item = MenuItem {
+        label: "New submenu".to_string(),
+        ..Default::default()
+    };
+    mutate_item_type(&mut item, "submenu");
+    assert_eq!(
+        item.submenu.as_ref().map(|s| s.title.as_str()),
+        Some("New submenu")
+    );
+
+    // 2. Rename the submenu in ItemEditModal to "GitHub" and save
+    let mut modal = ItemEditModal::new(&item);
+    modal.title_input.set_text("GitHub");
+    let updated = modal.build_updated_item();
+    assert_eq!(updated.label, "GitHub");
+    assert_eq!(
+        updated.submenu.as_ref().map(|s| s.title.as_str()),
+        Some("GitHub"),
+        "Renaming a submenu must synchronize submenu.title instead of leaving 'New submenu'"
+    );
+
+    // 3. Renaming again from "GitHub" -> "GitHub Tools" keeps submenu.title synced
+    let mut modal2 = ItemEditModal::new(&updated);
+    modal2.title_input.set_text("GitHub Tools");
+    let updated2 = modal2.build_updated_item();
+    assert_eq!(
+        updated2.submenu.as_ref().map(|s| s.title.as_str()),
+        Some("GitHub Tools")
+    );
+}
+
+#[test]
+fn test_item_edit_modal_preview_box_uses_theme_border_color() {
+    use bashmenu_tui::ResolvedThemeStyles;
+    use menuedit_cli::ItemEditModal;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::{Color, Style};
+
+    let item = MenuItem {
+        label: "Terminal".to_string(),
+        r#type: MenuItemType::Command,
+        command: Some("bash".to_string()),
+        ..Default::default()
+    };
+    let mut modal = ItemEditModal::new(&item);
+    let styles = ResolvedThemeStyles {
+        background: Color::Indexed(234),
+        border: Color::Indexed(208),
+        text: Style::default().fg(Color::Indexed(252)),
+        ..Default::default()
+    };
+
+    let area = Rect::new(0, 0, 90, 32);
+    let mut buf = Buffer::empty(area);
+    let inner = modal.render(area, &styles, &mut buf);
+
+    let mut checked_top_corners = false;
+    let mut checked_side_bars = false;
+    for y in (inner.y + 1)..inner.y + inner.height.saturating_sub(2) {
+        let row: String = (inner.x..inner.x + inner.width)
+            .map(|x| buf[(x, y)].symbol())
+            .collect();
+        if let (Some(tl), Some(tr)) = (row.find('┌'), row.rfind('┐')) {
+            let tl_col = row[..tl].chars().count() as u16;
+            let tr_col = row[..tr].chars().count() as u16;
+            assert_eq!(buf[(inner.x + tl_col, y)].fg, Color::Indexed(208));
+            assert_eq!(buf[(inner.x + tr_col, y)].fg, Color::Indexed(208));
+            checked_top_corners = true;
+        }
+        if row.contains("Terminal") && row.contains('│') {
+            if let (Some(lb), Some(rb)) = (row.find('│'), row.rfind('│')) {
+                let lb_col = row[..lb].chars().count() as u16;
+                let rb_col = row[..rb].chars().count() as u16;
+                assert_eq!(buf[(inner.x + lb_col, y)].fg, Color::Indexed(208));
+                assert_eq!(buf[(inner.x + rb_col, y)].fg, Color::Indexed(208));
+                checked_side_bars = true;
+            }
+        }
+    }
+    assert!(
+        checked_top_corners && checked_side_bars,
+        "Preview box top corners and side bars must use theme border color"
+    );
 }

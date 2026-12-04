@@ -36,12 +36,12 @@ fn test_parse_production_bashmenu_yml() {
 
     let config = load_config(&fixture).expect("Failed to parse production bashmenu.yml");
     assert_eq!(config.version, "0.0.1");
-    assert_eq!(config.theme, "alaska-train");
+    assert_eq!(config.theme, "dracula");
     assert_eq!(config.settings.tabstop, Some(4));
     assert_eq!(config.settings.use_nerd_fonts, Some(true));
     assert_eq!(
         config.settings.scripts_dir,
-        Some("{bashmenu_dir}/scripts".to_string())
+        Some("{config_dir}/scripts".to_string())
     );
     assert_eq!(config.settings.transition, Some("blinds".to_string()));
     assert_eq!(config.settings.transition_speed, Some("fast".to_string()));
@@ -60,7 +60,7 @@ fn test_parse_production_bashmenu_yml() {
         "# =============================================================================="
     ));
     assert!(written.contains("BashMenu Configuration (bashmenu.yml)"));
-    assert!(written.contains("theme: alaska-train"));
+    assert!(written.contains("theme: dracula"));
     let _ = fs::remove_file(tmp);
 }
 
@@ -213,7 +213,7 @@ fn test_config_get_set_value_and_menu_item_helpers() {
     let mut config = load_config(&fixture).expect("Failed to parse production bashmenu.yml");
 
     // Test get_value
-    assert_eq!(config.get_value("theme"), Some("alaska-train".to_string()));
+    assert_eq!(config.get_value("theme"), Some("dracula".to_string()));
     assert_eq!(
         config.get_value("settings.use_nerd_fonts"),
         Some("true".to_string())

@@ -4,27 +4,212 @@ use crate::ansi::clip_ansi_line;
 use crate::args::PagerArgs;
 use crate::editor::open_editor;
 use crate::help::show_help_modal;
-use crate::links::{extract_links, open_external_url, resolve_anchor};
+use crate::links::{extract_links, open_external_url, resolve_anchor_with_map};
 use bashmenu_core::t;
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers, MouseEvent,
+    MouseEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
-use std::io::{stdout, Write};
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::io::{stdout, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+/// Maximum total heap memory (in bytes) retained by the navigation history
+/// stack (32 MiB).
+pub const MAX_HISTORY_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum number of entries retained in the navigation history stack.
+pub const MAX_HISTORY_ENTRIES: usize = 512;
+
+/// Snapshot stored on the in-process navigation history stack for `Backspace`.
+#[derive(Debug, Clone)]
+pub enum HistoryEntry {
+    /// Previous scroll position within the currently open document (e.g. before
+    /// an in-document `#anchor` jump).
+    Anchor {
+        /// 1-based top line index to restore.
+        top_line: usize,
+    },
+    /// Lightweight reference to a file-backed document re-read from disk on
+    /// `Backspace`, keeping memory usage O(1) with respect to file size.
+    File {
+        /// Path to the previously viewed file.
+        path: PathBuf,
+        /// 1-based top line index to restore.
+        top_line: usize,
+        /// Whether Markdown rendering was active for this document.
+        markdown: bool,
+        /// Whether raw-source toggle (`r`) was active.
+        raw_mode: bool,
+        /// Whether soft line wrapping (`w`) was active.
+        wrap_text: bool,
+        /// Explicit `--syntax` override active for this document, if any.
+        syntax: Option<String>,
+    },
+    /// In-memory snapshot for non-file inputs (such as piped `<stdin>` or
+    /// multi-file concatenations) that cannot be re-read from a single path.
+    InMemory {
+        /// Original raw document text.
+        raw_content: String,
+        /// Associated file path (`--file` / `--edit-target`), if any.
+        associated_file: Option<PathBuf>,
+        /// Original file list for status bar badge restoration.
+        files: Vec<PathBuf>,
+        /// Reload command (`--reload-cmd`), if any.
+        reload_cmd: Option<String>,
+        /// 1-based top line index to restore.
+        top_line: usize,
+        /// Whether Markdown rendering was active for this document.
+        markdown: bool,
+        /// Whether raw-source toggle (`r`) was active.
+        raw_mode: bool,
+        /// Whether soft line wrapping (`w`) was active.
+        wrap_text: bool,
+        /// Explicit `--syntax` override active for this document, if any.
+        syntax: Option<String>,
+    },
+}
+
+impl HistoryEntry {
+    /// Returns an approximate heap memory footprint in bytes for budgeting.
+    pub fn estimated_bytes(&self) -> usize {
+        match self {
+            Self::Anchor { .. } => std::mem::size_of::<Self>(),
+            Self::File { path, syntax, .. } => {
+                std::mem::size_of::<Self>()
+                    + path.as_os_str().len()
+                    + syntax.as_ref().map_or(0, String::len)
+            }
+            Self::InMemory {
+                raw_content,
+                associated_file,
+                files,
+                reload_cmd,
+                syntax,
+                ..
+            } => {
+                std::mem::size_of::<Self>()
+                    + raw_content.len()
+                    + associated_file.as_ref().map_or(0, |p| p.as_os_str().len())
+                    + files.iter().map(|p| p.as_os_str().len()).sum::<usize>()
+                    + reload_cmd.as_ref().map_or(0, String::len)
+                    + syntax.as_ref().map_or(0, String::len)
+            }
+        }
+    }
+}
+
+/// Incremental viewport-driven syntax highlighter backed by
+/// `bashmenu_core::DocumentHighlighter`. Only parses up to the bottom visible
+/// row so opening large source files is instantaneous.
+pub struct LazySyntaxHighlighter {
+    /// Active `syntect` language grammar.
+    syntax: &'static bashmenu_core::syntax::SyntaxReference,
+    /// Stateful incremental highlighter with checkpoint caching.
+    highlighter: bashmenu_core::DocumentHighlighter,
+    /// Unwrapped logical lines when `wrap_text` is enabled (`None` when
+    /// `Pager::lines` itself holds the unwrapped logical lines).
+    logical_lines: Option<Vec<String>>,
+    /// Mapping from each wrapped display row to `(logical_row, sub_row)` when
+    /// `wrap_text` is enabled.
+    wrap_map: Option<Vec<(usize, usize)>>,
+}
+
+impl LazySyntaxHighlighter {
+    /// Creates an unwrapped lazy highlighter operating directly on `Pager::lines`.
+    pub fn new(syntax: &'static bashmenu_core::syntax::SyntaxReference) -> Self {
+        Self {
+            syntax,
+            highlighter: bashmenu_core::DocumentHighlighter::new(syntax),
+            logical_lines: None,
+            wrap_map: None,
+        }
+    }
+
+    /// Creates a wrapped lazy highlighter operating on `logical_lines` with a
+    /// display-row-to-`(logical_row, sub_row)` map.
+    pub fn new_wrapped(
+        syntax: &'static bashmenu_core::syntax::SyntaxReference,
+        logical_lines: Vec<String>,
+        wrap_map: Vec<(usize, usize)>,
+    ) -> Self {
+        Self {
+            syntax,
+            highlighter: bashmenu_core::DocumentHighlighter::new(syntax),
+            logical_lines: Some(logical_lines),
+            wrap_map: Some(wrap_map),
+        }
+    }
+}
+
+/// Applies `syntect` `SyntaxSpan` colors from `palette` onto a single source line.
+pub fn format_highlighted_line(
+    line: &str,
+    spans: &[bashmenu_core::SyntaxSpan],
+    palette: &bashmenu_tui::ResolvedSyntaxPalette,
+) -> String {
+    if spans.is_empty() {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len() + spans.len() * 16);
+    for sp in spans {
+        let seg = &line[sp.start.min(line.len())..sp.end.min(line.len())];
+        let esc = palette.ansi_escape_for_span(sp);
+        if esc.is_empty() {
+            out.push_str(seg);
+        } else {
+            out.push_str(&esc);
+            out.push_str(seg);
+            out.push_str("\x1b[0m");
+        }
+    }
+    out
+}
+
+/// Soft-wraps `logical_lines` to `max_width` columns while recording the
+/// `(logical_row, sub_row)` mapping for each emitted display line.
+pub fn wrap_lines_with_map(
+    logical_lines: &[String],
+    max_width: usize,
+) -> (Vec<String>, Vec<(usize, usize)>) {
+    let mut display = Vec::with_capacity(logical_lines.len());
+    let mut map = Vec::with_capacity(logical_lines.len());
+    for (l_idx, line) in logical_lines.iter().enumerate() {
+        let wrapped = crate::ansi::wrap_text_line(line, max_width);
+        for (sub_idx, wline) in wrapped.into_iter().enumerate() {
+            display.push(wline);
+            map.push((l_idx, sub_idx));
+        }
+    }
+    if display.is_empty() {
+        display.push(String::new());
+        map.push((0, 0));
+    }
+    (display, map)
+}
+
 /// Interactive terminal pager state machine.
 pub struct Pager {
-    /// Document lines with formatting codes intact
+    /// Document lines with formatting codes intact (or plain lines when `lazy_syntax` is active)
     pub lines: Vec<String>,
     /// Original raw text content retained for lossless wrap toggling and resize reflow
     pub raw_content: String,
     /// Multi-frame animated GIFs anchored to line offsets in `lines`
     pub animations: Vec<crate::markdown::AnimatedImage>,
+    /// Exact anchor map (lowercased anchor ID -> 1-indexed rendered line)
+    pub anchors: std::collections::HashMap<String, usize>,
+    /// Active theme syntax palette used when rendering syntax-highlighted lines or Markdown
+    pub syntax_palette: bashmenu_tui::ResolvedSyntaxPalette,
+    /// Optional viewport-lazy syntax highlighter for non-Markdown / raw-mode documents
+    pub lazy_syntax: Option<LazySyntaxHighlighter>,
     /// When `true`, bypasses active content renderers (e.g. Markdown) to show raw source text
     pub raw_mode: bool,
     /// 1-based index of the line currently at the top of the viewport
@@ -45,6 +230,12 @@ pub struct Pager {
     pub rows: usize,
     /// Number of document lines visible in a single screen page
     pub page_rows: usize,
+    /// Navigation history stack for in-place `Backspace` back navigation
+    pub history: VecDeque<HistoryEntry>,
+    /// Running sum of `estimated_bytes()` across entries in `history`
+    history_bytes: usize,
+    /// Maximum heap memory budget in bytes for `history`
+    history_byte_limit: usize,
 }
 
 /// RAII guard ensuring terminal raw mode and alternate screen are restored
@@ -56,6 +247,7 @@ struct PagerTerminalGuard {
 impl Drop for PagerTerminalGuard {
     fn drop(&mut self) {
         let mut out = stdout();
+        let _ = execute!(out, DisableMouseCapture);
         if !self.keep_alt {
             let _ = execute!(out, Show, LeaveAlternateScreen);
         }
@@ -66,9 +258,25 @@ impl Drop for PagerTerminalGuard {
     }
 }
 
+impl Drop for Pager {
+    fn drop(&mut self) {
+        for anim in &self.animations {
+            anim.cancel_pending();
+        }
+    }
+}
+
 impl Pager {
     /// Initializes a new interactive pager with document lines and configuration arguments.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(lines: Vec<String>, args: PagerArgs) -> Self {
+        let raw_content = lines.join("\n");
+        Self::new_with_raw(lines, raw_content, args)
+    }
+
+    /// Initializes a new interactive pager with pre-split display lines and the
+    /// original raw document string, avoiding a redundant `lines.join("\n")` copy.
+    pub fn new_with_raw(lines: Vec<String>, raw_content: String, args: PagerArgs) -> Self {
         let total = lines.len();
         let target_file = if !args.files.is_empty() {
             Some(args.files[0].clone())
@@ -76,11 +284,13 @@ impl Pager {
             args.associated_file.clone()
         };
 
-        let raw_content = lines.join("\n");
         let mut pager = Self {
             lines,
             raw_content,
             animations: Vec::new(),
+            anchors: std::collections::HashMap::new(),
+            syntax_palette: bashmenu_tui::ResolvedSyntaxPalette::default(),
+            lazy_syntax: None,
             raw_mode: false,
             top_line: 1,
             total,
@@ -91,6 +301,9 @@ impl Pager {
             cols: 80,
             rows: 24,
             page_rows: 23,
+            history: VecDeque::new(),
+            history_bytes: 0,
+            history_byte_limit: MAX_HISTORY_BYTES,
         };
 
         pager.resolve_start();
@@ -100,8 +313,30 @@ impl Pager {
 
     /// Attaches the original unformatted raw content so toggling wrap (`w`) or
     /// resizing the terminal reflows text losslessly.
+    #[allow(dead_code)]
     pub fn with_raw_content(mut self, raw_content: String) -> Self {
         self.raw_content = raw_content;
+        self
+    }
+
+    /// Attaches the active theme syntax palette so resize/raw-toggle reflows
+    /// preserve themed Markdown code highlighting.
+    pub fn with_syntax_palette(mut self, palette: bashmenu_tui::ResolvedSyntaxPalette) -> Self {
+        self.syntax_palette = palette;
+        self
+    }
+
+    /// Attaches a viewport-lazy `DocumentHighlighter` for incremental syntax
+    /// highlighting on visible lines.
+    pub fn with_lazy_syntax(mut self, lazy: Option<LazySyntaxHighlighter>) -> Self {
+        self.lazy_syntax = lazy;
+        self
+    }
+
+    /// Sets the initial terminal column width used when pre-wrapping `lines`
+    /// in `main`, so `run()` can detect and reflow if actual TTY size differs.
+    pub fn with_initial_cols(mut self, cols: usize) -> Self {
+        self.cols = cols.clamp(20, 500);
         self
     }
 
@@ -111,8 +346,15 @@ impl Pager {
         self
     }
 
+    /// Attaches exact rendered anchor targets (`<a id>`, `{#short-id}`, slugs).
+    pub fn with_anchors(mut self, anchors: std::collections::HashMap<String, usize>) -> Self {
+        self.anchors = anchors;
+        self
+    }
+
     /// Returns the shortest wait duration until the next visible animated GIF
-    /// frame should advance, or `None` if no animations are currently visible.
+    /// frame should advance (or pending background frames should be polled), or
+    /// `None` if no animations are currently visible.
     fn next_animation_timeout(&self) -> Option<Duration> {
         if self.animations.is_empty() {
             return None;
@@ -128,7 +370,13 @@ impl Pager {
             }
             let anim_end = anim.start_line + h;
             if anim.start_line < view_end && anim_end > view_start {
-                let wait = anim.next_tick.saturating_duration_since(now);
+                let wait = if anim.pending.is_some() {
+                    Duration::from_millis(50)
+                } else if anim.frames.len() > 1 {
+                    anim.next_tick.saturating_duration_since(now)
+                } else {
+                    continue;
+                };
                 earliest = Some(match earliest {
                     Some(cur) => cur.min(wait),
                     None => wait,
@@ -150,6 +398,10 @@ impl Pager {
         let mut changed = false;
 
         for anim in &mut self.animations {
+            let arrived = anim.poll_pending();
+            if arrived {
+                anim.next_tick = now;
+            }
             if anim.frames.len() <= 1 {
                 continue;
             }
@@ -173,35 +425,94 @@ impl Pager {
     /// Rebuilds display `lines` from `raw_content` using the current wrap/markdown
     /// mode and terminal width, clamping `top_line` safely.
     pub fn rebuild_lines(&mut self) {
+        for anim in &self.animations {
+            anim.cancel_pending();
+        }
         let width = self.cols.clamp(20, 500);
-        let md_base_dir = self
+        let source_path = self
             .args
             .associated_file
-            .as_ref()
-            .or_else(|| self.args.files.first())
-            .and_then(|p| p.parent())
-            .map(std::path::Path::to_path_buf);
-        let mut rebuilt: Vec<String> = if self.args.markdown && !self.raw_mode {
-            let rendered = crate::markdown::render_markdown_full(
+            .as_deref()
+            .or_else(|| self.args.files.first().map(PathBuf::as_path));
+        let md_base_dir = source_path.and_then(|p| p.parent()).map(Path::to_path_buf);
+
+        if self.args.markdown && !self.raw_mode {
+            self.lazy_syntax = None;
+            let rendered = crate::markdown::render_markdown_themed_with_gif_mode(
                 &self.raw_content,
                 width,
                 md_base_dir.as_deref(),
                 !self.args.strip_colors,
                 self.args.remote_images,
+                &self.syntax_palette,
+                !self.args.no_syntax && !self.args.strip_colors,
+                crate::markdown::GifDecodeMode::BackgroundStream,
             );
             self.animations = rendered.animations;
-            rendered.text.lines().map(|s| s.to_string()).collect()
-        } else if self.args.wrap_text {
-            self.animations.clear();
-            crate::ansi::wrap_text_content(&self.raw_content, width)
+            self.anchors = rendered.anchors;
+            let mut rebuilt: Vec<String> = rendered.text.lines().map(|s| s.to_string()).collect();
+            if rebuilt.len() > self.args.max_lines {
+                rebuilt.truncate(self.args.max_lines);
+            }
+            self.lines = rebuilt;
         } else {
             self.animations.clear();
-            self.raw_content.lines().map(|s| s.to_string()).collect()
-        };
-        if rebuilt.len() > self.args.max_lines {
-            rebuilt.truncate(self.args.max_lines);
+            self.anchors.clear();
+            let can_highlight = !self.args.no_syntax
+                && !self.args.strip_colors
+                && (self.args.syntax.is_some() || !self.raw_content.contains('\x1b'));
+            let detected_syntax = if can_highlight {
+                self.lazy_syntax
+                    .as_ref()
+                    .map(|l| l.syntax)
+                    .or_else(|| {
+                        bashmenu_core::detect_syntax(
+                            source_path,
+                            self.raw_content.lines().next(),
+                            self.args.syntax.as_deref(),
+                        )
+                    })
+                    // Never auto-format Markdown files unless `--markdown` (or explicit `--syntax`) was passed
+                    .filter(|syn| {
+                        self.args.syntax.is_some() || !syn.name.eq_ignore_ascii_case("markdown")
+                    })
+            } else {
+                None
+            };
+
+            if self.args.wrap_text {
+                if let Some(syn) = detected_syntax {
+                    let logical_lines: Vec<String> =
+                        self.raw_content.lines().map(|s| s.to_string()).collect();
+                    let (mut display, mut wrap_map) = wrap_lines_with_map(&logical_lines, width);
+                    if display.len() > self.args.max_lines {
+                        display.truncate(self.args.max_lines);
+                        wrap_map.truncate(self.args.max_lines);
+                    }
+                    self.lines = display;
+                    self.lazy_syntax = Some(LazySyntaxHighlighter::new_wrapped(
+                        syn,
+                        logical_lines,
+                        wrap_map,
+                    ));
+                } else {
+                    self.lazy_syntax = None;
+                    let mut rebuilt = crate::ansi::wrap_text_content(&self.raw_content, width);
+                    if rebuilt.len() > self.args.max_lines {
+                        rebuilt.truncate(self.args.max_lines);
+                    }
+                    self.lines = rebuilt;
+                }
+            } else {
+                let mut rebuilt: Vec<String> =
+                    self.raw_content.lines().map(|s| s.to_string()).collect();
+                if rebuilt.len() > self.args.max_lines {
+                    rebuilt.truncate(self.args.max_lines);
+                }
+                self.lines = rebuilt;
+                self.lazy_syntax = detected_syntax.map(LazySyntaxHighlighter::new);
+            }
         }
-        self.lines = rebuilt;
         self.total = self.lines.len();
         self.clamp_top();
     }
@@ -284,44 +595,136 @@ impl Pager {
         self.page_rows = self.rows.saturating_sub(1).max(1);
     }
 
+    /// Reads the next terminal event, retrying transparently on `EINTR`.
+    fn read_event_retry() -> std::io::Result<Event> {
+        loop {
+            match event::read() {
+                Ok(ev) => return Ok(ev),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    /// Polls for a pending terminal event, retrying transparently on `EINTR`.
+    fn poll_event_retry(timeout: Duration) -> std::io::Result<bool> {
+        loop {
+            match event::poll(timeout) {
+                Ok(ready) => return Ok(ready),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    /// Handles mouse wheel scrolling. Returns `true` if the viewport moved.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
+        const WHEEL_STEP: usize = 3;
+        let before = self.top_line;
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                self.top_line = self.top_line.saturating_sub(WHEEL_STEP);
+            }
+            MouseEventKind::ScrollDown => {
+                self.top_line = self.top_line.saturating_add(WHEEL_STEP);
+            }
+            _ => return false,
+        }
+        self.clamp_top();
+        self.top_line != before
+    }
+
+    /// Handles a terminal resize, skipping expensive Markdown/wrap reflows when
+    /// the column width did not actually change. Returns `true` if `rebuild_lines`
+    /// was triggered.
+    pub fn handle_resize_to(&mut self, new_cols: usize, new_rows: usize) -> bool {
+        let old_cols = self.cols;
+        self.cols = new_cols.max(20);
+        self.rows = new_rows.max(3);
+        self.page_rows = self.rows.saturating_sub(1).max(1);
+        let width_changed = self.cols != old_cols;
+        if width_changed && (self.args.wrap_text || self.args.markdown) {
+            self.rebuild_lines();
+            true
+        } else {
+            self.clamp_top();
+            false
+        }
+    }
+
     /// Runs the interactive pager event loop until the user exits.
     pub fn run(&mut self) -> anyhow::Result<()> {
         let keep_alt = std::env::var("BASHMENU_CHILD_ALT").as_deref() == Ok("1");
         enable_raw_mode()?;
         let mut out = stdout();
         if keep_alt {
-            execute!(out, Hide)?;
+            execute!(out, EnableMouseCapture, Hide)?;
         } else {
-            execute!(out, EnterAlternateScreen, Hide)?;
+            execute!(out, EnterAlternateScreen, EnableMouseCapture, Hide)?;
         }
         out.flush()?;
         let _guard = PagerTerminalGuard { keep_alt };
 
+        let prev_cols = self.cols;
         self.query_size();
+        if self.cols != prev_cols && (self.args.wrap_text || self.args.markdown) {
+            self.rebuild_lines();
+        }
         self.clamp_top();
 
         let mut done = false;
+        let mut needs_render = true;
         while !done {
-            self.query_size();
-            self.clamp_top();
-            self.render()?;
+            if needs_render {
+                self.clamp_top();
+                self.render()?;
+                needs_render = false;
+            }
 
             if let Some(wait) = self.next_animation_timeout() {
-                if !event::poll(wait)? {
-                    self.tick_animations();
+                if !Self::poll_event_retry(wait)? {
+                    if self.tick_animations() {
+                        needs_render = true;
+                    }
                     continue;
                 }
             }
 
-            match event::read()? {
+            match Self::read_event_retry()? {
                 Event::Key(key) => {
                     done = self.handle_key(key)?;
+                    needs_render = true;
                 }
-                Event::Resize(_, _) => {
-                    self.query_size();
-                    if self.args.wrap_text || self.args.markdown {
-                        self.rebuild_lines();
+                Event::Mouse(mouse) => {
+                    if self.handle_mouse(mouse) {
+                        needs_render = true;
                     }
+                }
+                Event::Resize(mut w, mut h) => {
+                    // Coalesce burst SIGWINCH / Resize events (e.g. DPMS sleep/wake)
+                    while Self::poll_event_retry(Duration::ZERO)? {
+                        match Self::read_event_retry()? {
+                            Event::Resize(nw, nh) => {
+                                w = nw;
+                                h = nh;
+                            }
+                            Event::Key(key) => {
+                                done = self.handle_key(key)?;
+                                break;
+                            }
+                            Event::Mouse(mouse) => {
+                                self.handle_mouse(mouse);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !done {
+                        self.handle_resize_to(w as usize, h as usize);
+                        needs_render = true;
+                    }
+                }
+                Event::FocusGained => {
+                    needs_render = true;
                 }
                 _ => {}
             }
@@ -379,6 +782,10 @@ impl Pager {
                 self.choose_link()?;
                 clear_message = false;
             }
+            KeyCode::Backspace => {
+                self.go_back();
+                clear_message = false;
+            }
             KeyCode::Char('e') | KeyCode::Char('E') => {
                 self.open_in_editor()?;
                 clear_message = false;
@@ -392,7 +799,7 @@ impl Pager {
                 clear_message = false;
             }
             KeyCode::Char('h') | KeyCode::Char('?') | KeyCode::F(1) => {
-                show_help_modal(self.args.strip_colors)?;
+                show_help_modal(self.args.strip_colors, &self.syntax_palette)?;
             }
             _ => {
                 let key_str = format!("{:?}", key.code);
@@ -412,11 +819,11 @@ impl Pager {
     /// Formats the bottom command and status bar string.
     fn build_bar(&self, last_shown: usize) -> String {
         let label = if self.total == 0 {
-            "EMPTY".to_string()
+            t!("bmpager.status_empty")
         } else if self.top_line <= 1 {
-            "TOP".to_string()
+            t!("bmpager.status_top")
         } else if self.top_line >= self.total {
-            "BOT".to_string()
+            t!("bmpager.status_bot")
         } else {
             let pct = ((self.top_line * 100 + self.total / 2) / self.total).min(100);
             format!("{:>3}%", pct)
@@ -467,7 +874,7 @@ impl Pager {
                 };
                 format!("[ {} ]", display_fname)
             } else {
-                "[ <stdin> ]".to_string()
+                t!("bmpager.badge_stdin")
             }
         } else {
             String::new()
@@ -475,9 +882,9 @@ impl Pager {
 
         let badge = if self.raw_mode {
             if badge.is_empty() {
-                "[ RAW ]".to_string()
+                t!("bmpager.badge_raw")
             } else {
-                format!("{badge} [RAW]")
+                format!("{badge} {}", t!("bmpager.badge_raw_suffix"))
             }
         } else {
             badge
@@ -504,21 +911,22 @@ impl Pager {
             };
         } else if self.args.show_help_hints {
             let full_hints = if self.args.allow_file {
-                "j/k line  SPACE pgDn  b pgUp  / search  l link  e edit  h/? help  q quit"
+                t!("bmpager.hints_full_edit")
             } else {
-                "j/k line  SPACE pgDn  b pgUp  / search  l link  h/? help  q quit"
+                t!("bmpager.hints_full_view")
             };
-
-            if avail_right >= 62 {
-                right = full_hints.to_string();
-            } else if avail_right >= 42 {
-                right = "SPACE pgDn  b pgUp  / find  q quit".to_string();
-            } else if avail_right >= 24 {
-                right = "SPACE pgDn  / find  q".to_string();
-            } else if avail_right >= 14 {
-                right = "h help  q quit".to_string();
-            } else if avail_right >= 6 {
-                right = "q quit".to_string();
+            let candidates = [
+                full_hints,
+                t!("bmpager.hints_medium"),
+                t!("bmpager.hints_compact"),
+                t!("bmpager.hints_tiny"),
+                t!("bmpager.hints_minimal"),
+            ];
+            for cand in candidates {
+                if crate::ansi::visual_width(&cand) <= avail_right {
+                    right = cand;
+                    break;
+                }
             }
         }
 
@@ -565,21 +973,98 @@ impl Pager {
         bar
     }
 
+    /// Advances the incremental `DocumentHighlighter` frontier only up to the
+    /// bottom visible row `last_shown` (1-based inclusive).
+    pub fn ensure_visible_highlighted(&mut self, last_shown: usize) {
+        let Some(ref mut lazy) = self.lazy_syntax else {
+            return;
+        };
+        if last_shown == 0 {
+            return;
+        }
+        if let (Some(ref logical_lines), Some(ref wrap_map)) = (&lazy.logical_lines, &lazy.wrap_map)
+        {
+            let start_idx = self.top_line.saturating_sub(1);
+            let end_idx = last_shown.min(wrap_map.len());
+            if let Some(max_logical) = wrap_map
+                .get(start_idx..end_idx)
+                .and_then(|slice| slice.iter().map(|&(l, _)| l).max())
+            {
+                lazy.highlighter
+                    .ensure_highlighted(logical_lines, max_logical + 1);
+            }
+        } else {
+            lazy.highlighter.ensure_highlighted(&self.lines, last_shown);
+        }
+    }
+
+    /// Returns the ANSI-formatted display line at 0-based `idx`, applying cached
+    /// lazy syntax spans when `lazy_syntax` is active.
+    pub fn display_line_for_render(
+        &self,
+        idx: usize,
+        wrap_cache: &mut Option<(usize, Vec<String>)>,
+    ) -> Cow<'_, str> {
+        let fallback = self.lines.get(idx).map(|s| s.as_str()).unwrap_or("");
+        if self.args.strip_colors {
+            return Cow::Borrowed(fallback);
+        }
+        let Some(ref lazy) = self.lazy_syntax else {
+            return Cow::Borrowed(fallback);
+        };
+        if let (Some(ref logical_lines), Some(ref wrap_map)) = (&lazy.logical_lines, &lazy.wrap_map)
+        {
+            let Some(&(l_idx, sub_idx)) = wrap_map.get(idx) else {
+                return Cow::Borrowed(fallback);
+            };
+            let need_compute = wrap_cache
+                .as_ref()
+                .map(|(cached_l, _)| *cached_l != l_idx)
+                .unwrap_or(true);
+            if need_compute {
+                let raw_line = logical_lines.get(l_idx).map(|s| s.as_str()).unwrap_or("");
+                let highlighted = if let Some(spans) = lazy.highlighter.cached_line(l_idx) {
+                    format_highlighted_line(raw_line, spans, &self.syntax_palette)
+                } else {
+                    raw_line.to_string()
+                };
+                let width = self.cols.clamp(20, 500);
+                let wrapped = crate::ansi::wrap_text_line(&highlighted, width);
+                *wrap_cache = Some((l_idx, wrapped));
+            }
+            if let Some((_, ref wrapped)) = wrap_cache {
+                if let Some(line) = wrapped.get(sub_idx) {
+                    return Cow::Owned(line.clone());
+                }
+            }
+            return Cow::Borrowed(fallback);
+        }
+
+        if let Some(spans) = lazy.highlighter.cached_line(idx) {
+            if !spans.is_empty() {
+                return Cow::Owned(format_highlighted_line(
+                    fallback,
+                    spans,
+                    &self.syntax_palette,
+                ));
+            }
+        }
+        Cow::Borrowed(fallback)
+    }
+
     /// Redraws visible document lines, trailing tildes, and status bar into stdout.
-    fn render(&self) -> anyhow::Result<()> {
+    fn render(&mut self) -> anyhow::Result<()> {
         let last_shown = (self.top_line + self.page_rows - 1).min(self.total);
+        self.ensure_visible_highlighted(last_shown);
         let bar_line = self.build_bar(last_shown);
 
         let mut frame = String::with_capacity(self.rows * (self.cols + 16));
         let mut row = 1;
+        let mut wrap_cache: Option<(usize, Vec<String>)> = None;
 
         for line_idx in self.top_line..=last_shown {
-            let raw_line = self
-                .lines
-                .get(line_idx - 1)
-                .map(|s| s.as_str())
-                .unwrap_or("");
-            let clipped = clip_ansi_line(raw_line, self.cols, self.args.strip_colors);
+            let raw_line = self.display_line_for_render(line_idx - 1, &mut wrap_cache);
+            let clipped = clip_ansi_line(&raw_line, self.cols, self.args.strip_colors);
             frame.push_str(&format!("\x1b[{};1H{}\x1b[0m\x1b[K", row, clipped));
             row += 1;
         }
@@ -611,10 +1096,13 @@ impl Pager {
             print!("\x1b[{};1H\x1b[7m/{}\x1b[K\x1b[0m", self.rows, query);
             out.flush()?;
 
-            if let Event::Key(key) = event::read()? {
-                match key.code {
+            match Self::read_event_retry()? {
+                Event::Key(key) => match key.code {
                     KeyCode::Enter => break,
                     KeyCode::Esc => return Ok(()),
+                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        return Ok(());
+                    }
                     KeyCode::Backspace => {
                         query.pop();
                     }
@@ -622,7 +1110,12 @@ impl Pager {
                         query.push(c);
                     }
                     _ => {}
+                },
+                Event::Resize(w, h) => {
+                    self.handle_resize_to(w as usize, h as usize);
+                    self.render()?;
                 }
+                _ => {}
             }
         }
 
@@ -718,7 +1211,7 @@ impl Pager {
     fn choose_link(&mut self) -> anyhow::Result<()> {
         let links = extract_links(&self.lines);
         if links.is_empty() {
-            self.message = "no links found in document".to_string();
+            self.message = t!("bmpager.no_links");
             return Ok(());
         }
 
@@ -745,11 +1238,8 @@ impl Pager {
             }
 
             let mut modal_frame = String::new();
-            modal_frame.push_str("\x1b[2J\x1b[1;1H\x1b[7m── Follow Link (");
-            modal_frame.push_str(&format!(
-                "{} found, j/k/arrows, 1-9/Enter to select, ESC to cancel) ──\x1b[0m\x1b[K\n",
-                count
-            ));
+            let header = t!("bmpager.follow_link_header", count => count);
+            modal_frame.push_str(&format!("\x1b[2J\x1b[1;1H\x1b[7m{}\x1b[0m\x1b[K\n", header));
 
             let mut row = 2;
             for (d_idx, link) in links.iter().enumerate().skip(offset).take(max_display) {
@@ -781,9 +1271,10 @@ impl Pager {
                 row += 1;
             }
 
+            let prompt = t!("bmpager.follow_link_prompt", count => count);
             modal_frame.push_str(&format!(
-                "\x1b[{};1H\x1b[7mSelect link [1-{}] or ENTER on selection (ESC to cancel): \x1b[K\x1b[0m",
-                self.rows, count
+                "\x1b[{};1H\x1b[7m{}\x1b[K\x1b[0m",
+                self.rows, prompt
             ));
 
             print!("{}", modal_frame);
@@ -827,62 +1318,323 @@ impl Pager {
 
         let chosen = &links[sel];
         if chosen.url.starts_with('#') {
-            if let Some(target_line) =
-                resolve_anchor(&self.lines, &chosen.url, &chosen.text, chosen.line_no)
-            {
-                self.top_line = target_line;
-                self.message = t!("bmpager.jumped_to", target => &chosen.url);
-            } else {
-                self.message = t!("bmpager.anchor_not_found", target => &chosen.url);
-            }
+            self.follow_anchor(&chosen.url, &chosen.text, chosen.line_no);
         } else if chosen.url.starts_with("http://") || chosen.url.starts_with("https://") {
             let _ = open_external_url(&chosen.url);
             self.message = t!("bmpager.opened", target => &chosen.url);
-        } else if let Some(full_file) = crate::links::resolve_local_file(&chosen.url) {
-            // Temporarily leave raw mode and alternate screen to launch child viewer
-            execute!(stdout(), Show, LeaveAlternateScreen)?;
-            disable_raw_mode()?;
-            #[cfg(unix)]
-            bashmenu_tui::ensure_terminal_sane();
-
-            let mut cmd =
-                Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bmpager")));
-            if full_file.extension().map(|e| e == "md").unwrap_or(false) {
-                cmd.arg("-m");
-            }
-            cmd.arg(&full_file);
-            let _ = cmd.status();
-
-            #[cfg(unix)]
-            bashmenu_tui::ensure_terminal_sane();
-            enable_raw_mode()?;
-            execute!(stdout(), EnterAlternateScreen, Hide)?;
-            stdout().flush()?;
-            self.message = t!("bmpager.viewed", target => &chosen.url);
         } else {
-            self.message = t!("bmpager.file_not_found", target => &chosen.url);
+            let base_dir = self.current_base_dir();
+            if let Some((full_file, anchor)) =
+                crate::links::resolve_local_file(&chosen.url, base_dir.as_deref())
+            {
+                self.open_local_file(full_file, anchor.as_deref(), &chosen.text);
+            } else {
+                self.message = t!("bmpager.file_not_found", target => &chosen.url);
+            }
         }
 
         Ok(())
     }
 
+    /// Returns `true` if `path` has a Markdown file extension (`.md` or
+    /// `.markdown`, case-insensitive).
+    fn is_markdown_path(path: &Path) -> bool {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+            .unwrap_or(false)
+    }
+
+    /// Returns the parent directory of the currently displayed file, if any.
+    fn current_base_dir(&self) -> Option<PathBuf> {
+        self.target_file
+            .as_deref()
+            .or(self.args.associated_file.as_deref())
+            .or_else(|| self.args.files.first().map(PathBuf::as_path))
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf)
+    }
+
+    /// Pushes `entry` onto the navigation history stack while enforcing the
+    /// configured memory (`history_byte_limit`) and entry count budgets.
+    fn push_history(&mut self, entry: HistoryEntry) {
+        let entry_bytes = entry.estimated_bytes();
+        if entry_bytes > self.history_byte_limit {
+            return;
+        }
+        while !self.history.is_empty()
+            && (self.history_bytes + entry_bytes > self.history_byte_limit
+                || self.history.len() >= MAX_HISTORY_ENTRIES)
+        {
+            if let Some(evicted) = self.history.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(evicted.estimated_bytes());
+            }
+        }
+        self.history_bytes += entry_bytes;
+        self.history.push_back(entry);
+    }
+
+    /// Captures a snapshot of the currently displayed document for history.
+    ///
+    /// File-backed documents store only lightweight metadata; piped/multi-file
+    /// inputs store `raw_content` only when it fits within `history_byte_limit`.
+    fn snapshot_current_document(&self) -> Option<HistoryEntry> {
+        if self.args.files.len() == 1 && self.args.reload_cmd.is_none() {
+            Some(HistoryEntry::File {
+                path: self.args.files[0].clone(),
+                top_line: self.top_line,
+                markdown: self.args.markdown,
+                raw_mode: self.raw_mode,
+                wrap_text: self.args.wrap_text,
+                syntax: self.args.syntax.clone(),
+            })
+        } else {
+            let projected = self.raw_content.len() + std::mem::size_of::<HistoryEntry>();
+            if projected > self.history_byte_limit {
+                return None;
+            }
+            Some(HistoryEntry::InMemory {
+                raw_content: self.raw_content.clone(),
+                associated_file: self.args.associated_file.clone(),
+                files: self.args.files.clone(),
+                reload_cmd: self.args.reload_cmd.clone(),
+                top_line: self.top_line,
+                markdown: self.args.markdown,
+                raw_mode: self.raw_mode,
+                wrap_text: self.args.wrap_text,
+                syntax: self.args.syntax.clone(),
+            })
+        }
+    }
+
+    /// Cancels active animations and releases current document buffers so peak
+    /// RAM stays bounded to a single document during in-place navigation.
+    fn release_document_buffers(&mut self) {
+        for anim in &self.animations {
+            anim.cancel_pending();
+        }
+        self.animations.clear();
+        self.anchors.clear();
+        self.lazy_syntax = None;
+        self.lines.clear();
+        self.lines.shrink_to_fit();
+        self.raw_content.clear();
+        self.raw_content.shrink_to_fit();
+    }
+
+    /// Restores a previously snapshotted document entry in-place.
+    fn restore_history_entry(&mut self, entry: HistoryEntry) -> bool {
+        match entry {
+            HistoryEntry::Anchor { top_line } => {
+                self.top_line = top_line;
+                self.clamp_top();
+                self.message = t!("bmpager.back_line", line => self.top_line);
+                true
+            }
+            HistoryEntry::File {
+                path,
+                top_line,
+                markdown,
+                raw_mode,
+                wrap_text,
+                syntax,
+            } => {
+                let mut file = match std::fs::File::open(&path) {
+                    Ok(f) => f,
+                    Err(err) => {
+                        let p = path.display().to_string();
+                        let e = err.to_string();
+                        self.message = t!("bmpager.cannot_read", path => &p, err => &e);
+                        return false;
+                    }
+                };
+                self.release_document_buffers();
+                if let Err(err) = file.read_to_string(&mut self.raw_content) {
+                    let p = path.display().to_string();
+                    let e = err.to_string();
+                    self.message = t!("bmpager.cannot_read", path => &p, err => &e);
+                    self.total = 0;
+                    self.top_line = 1;
+                    return false;
+                }
+                self.args.files = vec![path.clone()];
+                self.target_file = Some(path.clone());
+                self.args.associated_file = None;
+                self.args.reload_cmd = None;
+                self.args.markdown = markdown;
+                self.raw_mode = raw_mode;
+                self.args.wrap_text = wrap_text;
+                self.args.syntax = syntax;
+                self.rebuild_lines();
+                self.top_line = top_line;
+                self.clamp_top();
+                let label = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("previous");
+                self.message = t!("bmpager.back_to", target => label);
+                true
+            }
+            HistoryEntry::InMemory {
+                raw_content,
+                associated_file,
+                files,
+                reload_cmd,
+                top_line,
+                markdown,
+                raw_mode,
+                wrap_text,
+                syntax,
+            } => {
+                self.release_document_buffers();
+                self.raw_content = raw_content;
+                self.target_file = if !files.is_empty() {
+                    Some(files[0].clone())
+                } else {
+                    associated_file.clone()
+                };
+                self.args.files = files;
+                self.args.associated_file = associated_file;
+                self.args.reload_cmd = reload_cmd;
+                self.args.markdown = markdown;
+                self.raw_mode = raw_mode;
+                self.args.wrap_text = wrap_text;
+                self.args.syntax = syntax;
+                self.rebuild_lines();
+                self.top_line = top_line;
+                self.clamp_top();
+                let label = self
+                    .target_file
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("<stdin>");
+                self.message = t!("bmpager.back_to", target => label);
+                true
+            }
+        }
+    }
+
+    /// Jumps to an internal `#anchor` heading in the current document, pushing
+    /// the prior `top_line` onto the navigation history stack.
+    pub fn follow_anchor(&mut self, anchor: &str, label: &str, source_line: usize) -> bool {
+        if let Some(target_line) =
+            resolve_anchor_with_map(&self.lines, &self.anchors, anchor, label, source_line)
+        {
+            if target_line != self.top_line {
+                self.push_history(HistoryEntry::Anchor {
+                    top_line: self.top_line,
+                });
+            }
+            self.top_line = target_line;
+            self.clamp_top();
+            self.message = t!("bmpager.jumped_to", target => anchor);
+            true
+        } else {
+            self.message = t!("bmpager.anchor_not_found", target => anchor);
+            false
+        }
+    }
+
+    /// Replaces the currently displayed document in-place with `path`, pushing
+    /// the previous document onto the history stack and preserving all active
+    /// session flags (such as `--remote-images`, `--no-color`, `--no-syntax`,
+    /// `--wrap`, `--max-lines`, `--no-file`, and theme palette).
+    ///
+    /// Markdown rendering is enabled automatically for `.md`/`.markdown` files
+    /// and disabled for non-Markdown files so code/text links render as plain
+    /// (optionally syntax-highlighted) text.
+    pub fn open_local_file(
+        &mut self,
+        path: PathBuf,
+        anchor: Option<&str>,
+        anchor_label: &str,
+    ) -> bool {
+        let mut file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(err) => {
+                let p = path.display().to_string();
+                let e = err.to_string();
+                self.message = t!("bmpager.cannot_read", path => &p, err => &e);
+                return false;
+            }
+        };
+
+        let prev = self.snapshot_current_document();
+        self.release_document_buffers();
+
+        if let Err(err) = file.read_to_string(&mut self.raw_content) {
+            let p = path.display().to_string();
+            let e = err.to_string();
+            if let Some(prev_entry) = prev {
+                self.restore_history_entry(prev_entry);
+            } else {
+                self.total = 0;
+                self.top_line = 1;
+            }
+            self.message = t!("bmpager.cannot_read", path => &p, err => &e);
+            return false;
+        }
+
+        if let Some(prev_entry) = prev {
+            self.push_history(prev_entry);
+        }
+
+        self.args.files = vec![path.clone()];
+        self.target_file = Some(path.clone());
+        self.args.associated_file = None;
+        self.args.reload_cmd = None;
+        self.args.markdown = Self::is_markdown_path(&path);
+        self.args.syntax = None;
+        self.raw_mode = false;
+        self.top_line = 1;
+        self.rebuild_lines();
+
+        if let Some(frag) = anchor {
+            if let Some(target_line) =
+                resolve_anchor_with_map(&self.lines, &self.anchors, frag, anchor_label, 0)
+            {
+                self.top_line = target_line;
+                self.clamp_top();
+            }
+        }
+
+        let label = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document");
+        self.message = t!("bmpager.opened", target => label);
+        true
+    }
+
+    /// Pops the most recent entry from the navigation history stack (`Backspace`)
+    /// and restores the previous document or anchor scroll position in-place.
+    pub fn go_back(&mut self) -> bool {
+        let Some(entry) = self.history.pop_back() else {
+            self.message = t!("bmpager.no_history");
+            return false;
+        };
+        self.history_bytes = self.history_bytes.saturating_sub(entry.estimated_bytes());
+        self.restore_history_entry(entry)
+    }
+
     /// Spawns the configured text editor on the currently displayed file, suspending raw mode.
     fn open_in_editor(&mut self) -> anyhow::Result<()> {
         if !self.args.allow_file {
-            self.message = "editing disabled".to_string();
+            self.message = t!("bmpager.editing_disabled");
             return Ok(());
         }
 
         let target_file = match self.target_file {
             Some(ref p) => p.clone(),
             None => {
-                self.message = "cannot edit piped input".to_string();
+                self.message = t!("bmpager.cannot_edit_piped");
                 return Ok(());
             }
         };
 
-        // Temporarily leave raw mode and alternate screen
-        execute!(stdout(), Show, LeaveAlternateScreen)?;
+        // Temporarily leave raw mode, mouse capture, and alternate screen
+        execute!(stdout(), DisableMouseCapture, Show, LeaveAlternateScreen)?;
         disable_raw_mode()?;
         #[cfg(unix)]
         bashmenu_tui::ensure_terminal_sane();
@@ -893,11 +1645,11 @@ impl Pager {
             self.args.editor_mode.as_deref(),
         )?;
 
-        // Re-enter raw mode and alternate screen
+        // Re-enter raw mode, mouse capture, and alternate screen
         #[cfg(unix)]
         bashmenu_tui::ensure_terminal_sane();
         enable_raw_mode()?;
-        execute!(stdout(), EnterAlternateScreen, Hide)?;
+        execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, Hide)?;
         stdout().flush()?;
 
         if let Some(err) = err_msg {
@@ -907,7 +1659,11 @@ impl Pager {
             self.reload_spool(&target_file);
         }
 
+        let prev_cols = self.cols;
         self.query_size();
+        if self.cols != prev_cols && (self.args.wrap_text || self.args.markdown) {
+            self.rebuild_lines();
+        }
         self.clamp_top();
         Ok(())
     }
@@ -919,7 +1675,7 @@ impl Pager {
                 if output.status.success() {
                     self.raw_content = String::from_utf8_lossy(&output.stdout).into_owned();
                     self.rebuild_lines();
-                    self.message = "reloaded".to_string();
+                    self.message = t!("bmpager.reloaded");
                     return;
                 }
             }
@@ -928,7 +1684,7 @@ impl Pager {
         if let Ok(content) = std::fs::read_to_string(target_file) {
             self.raw_content = content;
             self.rebuild_lines();
-            self.message = "reloaded".to_string();
+            self.message = t!("bmpager.reloaded");
         }
     }
 }
@@ -1067,5 +1823,435 @@ mod tests {
             .unwrap();
         assert!(!pager.raw_mode);
         assert!(!pager.lines.iter().any(|l| l.starts_with("# Hello Heading")));
+    }
+
+    #[test]
+    fn test_pager_animated_gif_background_stream_and_static_first_frame() {
+        let dir = std::env::temp_dir().join(format!("bmpager_bg_gif_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let gif_path = dir.join("stream.gif");
+
+        {
+            let file = std::fs::File::create(&gif_path).expect("create gif");
+            let mut enc = image::codecs::gif::GifEncoder::new(file);
+            let mut f0 = image::RgbaImage::new(4, 4);
+            for px in f0.pixels_mut() {
+                *px = image::Rgba([255, 0, 0, 255]);
+            }
+            let mut f1 = image::RgbaImage::new(4, 4);
+            for px in f1.pixels_mut() {
+                *px = image::Rgba([0, 255, 0, 255]);
+            }
+            let delay = image::Delay::from_numer_denom_ms(100, 1);
+            enc.encode_frame(image::Frame::from_parts(f0, 0, 0, delay))
+                .expect("encode f0");
+            enc.encode_frame(image::Frame::from_parts(f1, 0, 0, delay))
+                .expect("encode f1");
+        }
+
+        let palette = bashmenu_tui::ResolvedSyntaxPalette::default();
+
+        // 1. StaticFirstFrame decodes only frame 0 and produces no animations
+        let static_md = crate::markdown::render_markdown_themed_with_gif_mode(
+            "![Stream](stream.gif)\n",
+            80,
+            Some(&dir),
+            true,
+            false,
+            &palette,
+            false,
+            crate::markdown::GifDecodeMode::StaticFirstFrame,
+        );
+        assert!(static_md.animations.is_empty());
+        assert!(static_md.text.contains("38;2;255;0;0"));
+
+        // 2. BackgroundStream returns frame 0 immediately and streams frame 1 in background
+        let bg_md = crate::markdown::render_markdown_themed_with_gif_mode(
+            "![Stream](stream.gif)\n",
+            80,
+            Some(&dir),
+            true,
+            false,
+            &palette,
+            false,
+            crate::markdown::GifDecodeMode::BackgroundStream,
+        );
+        assert_eq!(bg_md.animations.len(), 1);
+        assert_eq!(bg_md.animations[0].frames.len(), 1);
+
+        let lines: Vec<String> = bg_md.text.lines().map(String::from).collect();
+        let mut pager = Pager::new(lines, PagerArgs::default()).with_animations(bg_md.animations);
+        let start = pager.animations[0].start_line;
+        assert!(pager.lines[start].contains("38;2;255;0;0"));
+
+        // Wait briefly for the background worker to deliver frame 1
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pager.animations[0].frames.len() < 2 && Instant::now() < deadline {
+            pager.tick_animations();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(pager.animations[0].frames.len(), 2);
+        assert!(pager.lines[start].contains("38;2;0;255;0"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_pager_lazy_syntax_highlighter_unwrapped_and_wrapped() {
+        let rust = bashmenu_core::detect_syntax(None, None, Some("rust")).expect("Rust syntax");
+        let lines: Vec<String> = (0..500)
+            .map(|i| {
+                format!(
+                    "fn func_{i}() {{ let value_{i} = {i}; // long comment for wrapping test }}"
+                )
+            })
+            .collect();
+        let raw = lines.join("\n");
+        let args = PagerArgs {
+            syntax: Some("rust".to_string()),
+            ..Default::default()
+        };
+
+        let mut pager = Pager::new_with_raw(lines, raw, args)
+            .with_lazy_syntax(Some(LazySyntaxHighlighter::new(rust)));
+        pager.cols = 40;
+        pager.page_rows = 20;
+
+        // Only highlight the first visible viewport (lines 1..=20)
+        pager.ensure_visible_highlighted(20);
+        {
+            let lazy = pager.lazy_syntax.as_ref().expect("lazy syntax active");
+            assert!(
+                lazy.highlighter.cached_line(0).is_some(),
+                "line 0 should be highlighted"
+            );
+            assert!(
+                lazy.highlighter.cached_line(19).is_some(),
+                "line 19 should be highlighted"
+            );
+            assert!(
+                lazy.highlighter.cached_line(499).is_none(),
+                "off-screen line 499 must remain unparsed until scrolled into view"
+            );
+        }
+
+        let mut wrap_cache = None;
+        let rendered_line0 = pager.display_line_for_render(0, &mut wrap_cache);
+        assert!(
+            rendered_line0.contains("\x1b["),
+            "expected ANSI syntax highlighting on visible line 0: {rendered_line0}"
+        );
+        assert!(rendered_line0.contains("func_0"));
+
+        // Toggle wrap ('w') -> switches to wrapped lazy syntax mode and still highlights visible lines
+        pager.toggle_wrap();
+        assert!(pager.args.wrap_text);
+        pager.ensure_visible_highlighted(20);
+        let mut wrap_cache2 = None;
+        let wrapped_line0 = pager.display_line_for_render(0, &mut wrap_cache2);
+        assert!(
+            wrapped_line0.contains("\x1b["),
+            "expected ANSI syntax highlighting on wrapped line 0: {wrapped_line0}"
+        );
+        assert!(
+            pager
+                .lazy_syntax
+                .as_ref()
+                .expect("lazy syntax active")
+                .highlighter
+                .cached_line(499)
+                .is_none(),
+            "off-screen line 499 must remain unparsed in wrapped mode too"
+        );
+    }
+
+    #[test]
+    fn test_pager_in_place_link_navigation_backspace_and_esc_exit() {
+        let dir = std::env::temp_dir().join(format!("bmpager_nav_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let file1 = dir.join("test1.md");
+        let file2 = dir.join("test2.md");
+        std::fs::write(
+            &file1,
+            "# Test 1\n\nLine A\nLine B\nLine C\nTry going to [test 2](test2.md)\n",
+        )
+        .unwrap();
+        std::fs::write(&file2, "# Test 2\n\nTry going back to [test 1](test1.md)\n").unwrap();
+
+        let raw1 = std::fs::read_to_string(&file1).unwrap();
+        let args = PagerArgs {
+            files: vec![file1.clone()],
+            markdown: true,
+            remote_images: true,
+            allow_file: false,
+            ..Default::default()
+        };
+        let rendered1 = crate::markdown::render_markdown_full(&raw1, 80, Some(&dir), true, false);
+        let lines1: Vec<String> = rendered1.text.lines().map(String::from).collect();
+        let mut pager = Pager::new_with_raw(lines1, raw1, args);
+        pager.cols = 80;
+        pager.top_line = 3;
+
+        // Navigate test1.md -> test2.md in-place
+        assert!(pager.open_local_file(file2.clone(), None, "test 2"));
+        assert_eq!(pager.target_file.as_deref(), Some(file2.as_path()));
+        assert!(pager.args.markdown);
+        assert!(pager.args.remote_images);
+        assert!(!pager.args.allow_file);
+        assert_eq!(pager.top_line, 1);
+        assert_eq!(pager.history.len(), 1);
+        assert!(pager.lines.iter().any(|l| l.contains("Test 2")));
+
+        // Navigate test2.md -> test1.md in-place
+        assert!(pager.open_local_file(file1.clone(), None, "test 1"));
+        assert_eq!(pager.target_file.as_deref(), Some(file1.as_path()));
+        assert_eq!(pager.history.len(), 2);
+
+        // Press Backspace -> returns to test2.md
+        let exit = pager
+            .handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Backspace,
+                KeyModifiers::NONE,
+            ))
+            .unwrap();
+        assert!(!exit);
+        assert_eq!(pager.target_file.as_deref(), Some(file2.as_path()));
+        assert_eq!(pager.history.len(), 1);
+
+        // Press Backspace again -> returns to test1.md at original top_line = 3
+        let exit = pager
+            .handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Backspace,
+                KeyModifiers::NONE,
+            ))
+            .unwrap();
+        assert!(!exit);
+        assert_eq!(pager.target_file.as_deref(), Some(file1.as_path()));
+        assert_eq!(pager.top_line, 3);
+        assert!(pager.history.is_empty());
+
+        // Backspace on empty history does not exit
+        let exit = pager
+            .handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Backspace,
+                KeyModifiers::NONE,
+            ))
+            .unwrap();
+        assert!(!exit);
+        assert!(!pager.message.is_empty());
+
+        // Navigate forward again, then press Esc -> exits immediately
+        assert!(pager.open_local_file(file2.clone(), None, "test 2"));
+        assert_eq!(pager.history.len(), 1);
+        let exit = pager
+            .handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Esc,
+                KeyModifiers::NONE,
+            ))
+            .unwrap();
+        assert!(
+            exit,
+            "Esc must exit immediately regardless of history depth"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_pager_non_markdown_link_renders_as_plain_text() {
+        let dir = std::env::temp_dir().join(format!("bmpager_plain_link_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let md_file = dir.join("doc.md");
+        let txt_file = dir.join("notes.txt");
+        std::fs::write(&md_file, "# Doc\n\nSee [notes](notes.txt)\n").unwrap();
+        std::fs::write(&txt_file, "# Not a markdown heading\n**literal stars**\n").unwrap();
+
+        let raw_md = std::fs::read_to_string(&md_file).unwrap();
+        let args = PagerArgs {
+            files: vec![md_file.clone()],
+            markdown: true,
+            ..Default::default()
+        };
+        let rendered = crate::markdown::render_markdown_full(&raw_md, 80, Some(&dir), true, false);
+        let mut pager = Pager::new_with_raw(
+            rendered.text.lines().map(String::from).collect(),
+            raw_md,
+            args,
+        );
+        pager.cols = 80;
+
+        // Open non-Markdown file -> markdown mode turns off and raw text shows verbatim
+        assert!(pager.open_local_file(txt_file.clone(), None, "notes"));
+        assert!(!pager.args.markdown);
+        assert_eq!(pager.lines[0], "# Not a markdown heading");
+        assert_eq!(pager.lines[1], "**literal stars**");
+
+        // Backspace restores Markdown mode on doc.md
+        assert!(pager.go_back());
+        assert!(pager.args.markdown);
+        assert_eq!(pager.target_file.as_deref(), Some(md_file.as_path()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_pager_anchor_jump_history_and_backspace() {
+        let lines = vec![
+            "# Top".to_string(),
+            "Intro".to_string(),
+            "Spacer".to_string(),
+            "## Target Section".to_string(),
+            "Body".to_string(),
+        ];
+        let mut pager = Pager::new(lines, PagerArgs::default());
+        pager.top_line = 1;
+
+        assert!(pager.follow_anchor("#target-section", "Target Section", 1));
+        assert_eq!(pager.top_line, 4);
+        assert_eq!(pager.history.len(), 1);
+
+        // Backspace returns to line 1
+        assert!(pager.go_back());
+        assert_eq!(pager.top_line, 1);
+        assert!(pager.history.is_empty());
+    }
+
+    #[test]
+    fn test_pager_history_memory_budget_and_piped_stdin() {
+        let dir = std::env::temp_dir().join(format!("bmpager_mem_hist_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let target = dir.join("target.txt");
+        std::fs::write(&target, "target file body\n").unwrap();
+
+        // 1. Small piped stdin fits in history and restores on Backspace
+        let piped = "piped line 1\npiped line 2\n".to_string();
+        let mut pager = Pager::new_with_raw(
+            piped.lines().map(String::from).collect(),
+            piped.clone(),
+            PagerArgs::default(),
+        );
+        pager.top_line = 2;
+        assert!(pager.open_local_file(target.clone(), None, "target"));
+        assert_eq!(pager.history.len(), 1);
+        assert!(pager.go_back());
+        assert_eq!(pager.raw_content, piped);
+        assert_eq!(pager.top_line, 2);
+        assert!(pager.target_file.is_none());
+
+        // 2. Oversized piped stdin exceeding history_byte_limit is not pinned in RAM
+        let big_piped = "x".repeat(4096);
+        let mut big_pager =
+            Pager::new_with_raw(vec![big_piped.clone()], big_piped, PagerArgs::default());
+        big_pager.history_byte_limit = 512;
+        assert!(big_pager.open_local_file(target.clone(), None, "target"));
+        assert!(
+            big_pager.history.is_empty(),
+            "oversized piped stdin must not be retained past memory budget"
+        );
+        assert_eq!(big_pager.history_bytes, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_pager_mouse_scroll_and_noop_resize_guard() {
+        let raw_md = (1..=30)
+            .map(|i| format!("- Line item {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let args = PagerArgs {
+            markdown: true,
+            ..Default::default()
+        };
+        let rendered = crate::markdown::render_markdown_full(&raw_md, 80, None, true, false);
+        let mut pager = Pager::new_with_raw(
+            rendered.text.lines().map(String::from).collect(),
+            raw_md,
+            args,
+        );
+        pager.cols = 80;
+        pager.rows = 24;
+        pager.page_rows = 23;
+        pager.top_line = 1;
+
+        let scroll_down = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(pager.handle_mouse(scroll_down));
+        assert_eq!(pager.top_line, 4);
+
+        let scroll_up = MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(pager.handle_mouse(scroll_up));
+        assert_eq!(pager.top_line, 1);
+        // Scrolling up at line 1 is a no-op
+        assert!(!pager.handle_mouse(scroll_up));
+
+        // Same-width resize (e.g. duplicate SIGWINCH or height-only change) skips rebuild_lines
+        assert!(!pager.handle_resize_to(80, 30));
+        assert_eq!(pager.rows, 30);
+        assert_eq!(pager.page_rows, 29);
+
+        // Actual column-width change triggers rebuild_lines
+        assert!(pager.handle_resize_to(60, 30));
+        assert_eq!(pager.cols, 60);
+    }
+
+    #[test]
+    fn test_pager_exact_anchor_and_cross_file_short_id_jump() {
+        let dir =
+            std::env::temp_dir().join(format!("bmpager_exact_anchors_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let target_md = dir.join("setup.md");
+        let mut content = String::from("# Setup\n\n");
+        for i in 1..=25 {
+            content.push_str(&format!("Filler line {i}.\n\n"));
+        }
+        content.push_str("<a id=\"custom-target\"></a>\nReached custom target!\n\n");
+        content.push_str("## Deep Section Title {#short-id}\n\nDetails here.\n");
+        std::fs::write(&target_md, &content).unwrap();
+
+        let args = PagerArgs {
+            markdown: true,
+            ..PagerArgs::default()
+        };
+        let mut pager = Pager::new_with_raw(vec!["# Home".to_string()], "# Home".to_string(), args);
+        pager.cols = 80;
+        pager.rows = 12;
+        pager.page_rows = 11;
+
+        assert!(pager.open_local_file(target_md, Some("#short-id"), "Text For Link"));
+        let expected_short = *pager.anchors.get("short-id").expect("short-id anchor");
+        assert!(
+            pager.top_line == expected_short
+                || pager.top_line == pager.total.saturating_sub(pager.page_rows) + 1,
+            "expected jump to short-id line {}, got top_line={}",
+            expected_short,
+            pager.top_line
+        );
+
+        assert!(pager.follow_anchor("#custom-target", "Jump", 1));
+        let expected_custom = *pager
+            .anchors
+            .get("custom-target")
+            .expect("custom-target anchor");
+        assert_eq!(pager.top_line, expected_custom);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,27 @@
+# BashMenu-RS Git, PR & CI Workflow
+
+## 1. PR-Only `dev` → `main` Two-Branch Model (`GH013`)
+- **Branch Roles:**
+  - `main` is the **stable release branch** (strictly tracks published `v*.*.*` releases; default branch for `git clone`).
+  - `dev` is the **active integration branch** where all feature, fix, docs, and dependency PRs merge.
+  - `exp` (and `exp/<topic>`) is the **experimental sandbox branch** for prototypes that may never land in `dev`/`main` (lightweight protection: blocks deletion and force-push; Dependabot does not target `exp`).
+- **No Direct Pushes to `main` or `dev`:** GitHub repository rules block direct pushes to both `main` and `dev`. Every completed task, bug fix, feature, docs update, or refactor must be pushed on a dedicated branch and merged via pull request into `dev` (only release PRs merge into `main`).
+- **Standard PR Lifecycle:**
+  1. Create a descriptive branch (e.g., `feat/...`, `fix/...`, `docs/...`) from up-to-date `origin/dev`.
+  2. Commit changes (`git commit -m "..."`) and push (`git push -u origin <branch>`).
+  3. Open a PR targeting `dev` (`gh pr create --base dev --head <branch> ...`).
+  4. Watch CI checks (`gh pr checks <PR> --watch --interval 15`) until both `Build, Test & Lint` (`rust-app.yml`) and `ShellCheck Lint` (`shellcheck-app.yml`) pass.
+  5. Squash-merge (`gh pr merge <PR> --squash`), delete the remote/local feature branch, and fast-forward local `dev` (`git checkout dev && git pull --ff-only origin dev`).
+- **Base Branch Drift:** If `origin/dev` advances while a PR is open, rebase the PR branch onto `origin/dev` (preserving any unrelated unstaged local edits), force-push with `--force-with-lease`, and re-verify checks before merging.
+- **Issue Closure Timing:** Do not manually close GitHub issues when merging feature/fix PRs into `dev`. Keep issues open until the weekly Friday release PR merges `dev` → `main` so issue state reflects published releases.
+
+## 2. GitHub Actions, Dependabot & CI Hygiene
+- **SHA-Pinned Actions:** Pin all third-party GitHub Actions in `.github/workflows/*.yml` to full 40-char commit SHAs with version comments (e.g., `actions/checkout@<sha> # v7`) and declare least-privilege `permissions: contents: read`.
+- **CI Concurrency:** Include `concurrency:` (`group: ${{ github.workflow }}-${{ github.ref }}`, `cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}`) on PR CI workflows so superseded runs auto-cancel without canceling `main` or `dev`.
+- **Dependabot Grouping:** Keep `.github/dependabot.yml` configured with `target-branch: "dev"` and `groups:` for weekly Cargo minor/patch updates and GitHub Actions updates, leaving major Rust upgrades isolated.
+- **Cross-Platform Matrix:** Keep `macos-latest` and `windows-latest` check/clippy jobs green alongside `ubuntu-latest` full test runs.
+- **Weekly Friday Release PRs (`.github/workflows/weekly-release.yml`):** Never move published `v*.*.*` tags. Every Friday at `23:00 UTC` (6 PM EST / 7 PM EDT), the workflow inspects `dev` and opens/updates a `chore(release): prepare vX.Y.Z` PR into `main` if user-facing `feat`/`fix`/`perf`/`refactor` commits landed since the last tag. Merging that PR into `main` automatically tags `vX.Y.Z` and calls `release.yml` via `workflow_call`; afterward, sync the release version bump back to `dev`. Because GitHub prevents `GITHUB_TOKEN`-created PRs from auto-triggering `pull_request` CI checks, run `gh pr close <PR> && gh pr reopen <PR>` with a user token to start required checks on automated Release PRs.
+
+## 3. Large Binary Asset Push Hygiene
+- **Pre-Push Blob Check:** When modifying binary assets (GIFs, images, videos in `assets/`), inspect unpushed blobs before pushing (`git rev-list --objects origin/dev..HEAD`).
+- **Squash Oversized Intermediates:** Never push unpushed commit history containing superseded large binaries or blobs >100 MB (which trigger HTTP 408 upload timeouts or GitHub size rejections). Squash unpushed asset commits so only the final optimized file is uploaded.

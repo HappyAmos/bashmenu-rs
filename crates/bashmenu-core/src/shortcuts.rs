@@ -53,10 +53,27 @@ pub const SHORTCUTS_HEADER: &str = r#"# ========================================
 # leader-key chords (e.g. "<leader> t", "<leader> g") to launch commands,
 # scripts, editors, toast notifications, or interactive prompts.
 #
+# Built-in action macros (type: builtin):
+#   {help}, {theme_picker}, {text_editor}, {menu_editor}, {refresh},
+#   {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor},
+#   {back}, {select}, {toggle_gutter}
+#
 # All target fields (action, command, script, file, message) support the full
 # 6-tier BashMenu macro placeholder engine:
-#   {bashmenu_dir}, {dev_dir}, {scripts_dir}, {home}, {env:VAR},
+#   {config_dir}, {dev_dir}, {defaults_dir}, {scripts_dir}, {home}, {env:VAR},
 #   {param:prompt=...}, {file_picker:path=...}, {dir_picker}, {toast:3:"..."}
+#
+# Example shortcut entry:
+#   - key: "<leader> u"
+#     description: System Uptime
+#     type: command
+#     action: "uptime"
+#     execution_mode: streaming   # console | streaming | interactive
+#     window_percent: 60          # 20..100 (streaming/interactive modal size)
+#     quiet: false                # suppress header/pause in console mode
+#     alt_buffer: true            # run in alternate screen buffer
+#     enabled: true               # set false to disable without deleting
+#     show_in_gutter: true        # set false to hide from main menu help gutter
 # ==============================================================================
 "#;
 

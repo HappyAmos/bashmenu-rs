@@ -5,17 +5,17 @@
 # or shorthand shortcuts ({theme}, {user.<key>}, {settings.<key>}).
 # ==============================================================================
 version: "0.0.1"
-theme: alaska-train
+theme: dracula
 user:
-  example_filepath: "{bashmenu_dir}"
+  example_filepath: "{config_dir}"
   example_string: A string of text
   postal_code: ""
   example_boolean: true
 settings:
   cache_dir: "{home}/.cache/bashmenu"
   check_for_updates: false
-  templates_dir: "{bashmenu_dir}/templates"
-  scripts_dir: "{bashmenu_dir}/scripts"
+  templates_dir: "{config_dir}/templates"
+  scripts_dir: "{config_dir}/scripts"
   ping_target: "1.1.1.1"
   toast_timeout: 2.0
   help_gutter_delay: 2.0
@@ -29,7 +29,7 @@ settings:
     milliseconds: 300000
     command: ""
   refresh_interval: 10
-  pager_editor: vim
+  pager_editor: bashedit -l {line_number} {file}
   plugins:
     type: table
     width: 100%

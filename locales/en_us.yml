@@ -103,6 +103,8 @@ bashmenu:
   rename_note_prompt: "Enter new note title:"
   delete_note_title: "Delete Note"
   delete_note_confirm: "Are you sure you want to delete note '{title}'?"
+  local_init_title: "Initialize Local Workspace"
+  local_init_message: "No BashMenu configurations were found in:\n{dir}\n\nWould you like to load default configurations for this folder?"
   notes_swap_detected: "Swap file found (PID {pid}); concurrent session detected"
   notes_saved_from_editor: "Notebook saved from editor"
   notes_merged_conflicts: "Merge conflicts marked with <<<<<<< and >>>>>>>"
@@ -169,6 +171,9 @@ bashedit:
   whitespace_display: "Whitespace display {status}"
   line_numbers_display: "Line numbers {status}"
   soft_wrap_display: "Soft wrap {status}"
+  auto_indent_display: "Auto-indent {status}"
+  syntax_display: "Syntax highlighting {status}"
+  selected_all: "Selected All"
   help_manual_title: "BashEdit Manual"
   placeholders_title: "Available Placeholders & Macros"
   markdown_ref_title: "Markdown Syntax Reference"
@@ -310,7 +315,81 @@ themeedit:
 bmpager:
   search_prompt: "Search: "
   match_count: "[{current} of {total}]"
-  help_title: "Pager Help"
+  help_title: "Pager Help & Manual"
+  help_footer: "▲▼/PgUp/PgDn: scroll • q/ESC: close"
+  help_markdown: |-
+    # BashMenu Pager — Help & Manual
+
+    Interactive full-screen text pager for terminal output and files. Supports ANSI color preservation, soft line wrapping, syntax highlighting, CommonMark rendering, interactive hyperlinks with in-place history, and external editor integration.
+
+    ## Usage
+
+    ```text
+    command | bmpager [options]
+    bmpager [options] <file> [file...]
+    ```
+
+    ## Keyboard Shortcuts
+
+    ### Navigation & Scrolling
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `j`, `DOWN`, `ENTER` | Scroll down one line |
+    | `k`, `UP` | Scroll up one line |
+    | `SPACE`, `f`, `PGDN` | Scroll down one full page |
+    | `b`, `PGUP` | Scroll up one full page |
+    | `Ctrl-D` / `Ctrl-U` | Scroll down / up half a page |
+    | `g`, `HOME` | Jump to top of document (line 1) |
+    | `G`, `END` | Jump to bottom of document |
+
+    ### Searching
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `/` | Search forward for text pattern |
+    | `n` / `N` | Repeat search forward / backward |
+
+    ### Hyperlinks & Anchors
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `l`, `o` | Open link selector (OSC 8, Markdown, URLs, `#anchor` headings, local files) |
+    | `BACKSPACE` | Go back to previous document or anchor position |
+
+    ### Editor, Display & Exit
+
+    | Keys | Action |
+    | :--- | :--- |
+    | `r`, `R` | Toggle between rendered view (Markdown) and raw source |
+    | `w`, `W` | Toggle soft line wrapping (plain/ANSI/raw text) |
+    | `e`, `E` | Open file in editor (system `$EDITOR` or built-in `bashedit`); reloads on save |
+    | `h`, `?`, `F1` | Open / close this help modal |
+    | `q`, `Q`, `ESC` | Close help modal / exit pager |
+
+    ## Command Line Options
+
+    | Option | Description |
+    | :--- | :--- |
+    | `-h`, `--help` | Print CLI help screen and exit |
+    | `-V`, `--version` | Display pager version |
+    | `-i`, `--imh`, `--markdown`, `--html` | Render input formatted as Markdown/HTML |
+    | `-w`, `--wrap` | Soft-wrap non-markdown text lines to window width |
+    | `--remote-images` | Download and cache remote `http(s)://` Markdown images (opt-in) |
+    | `--syntax=LANG` | Force syntax highlighting language (e.g. `rust`, `md`, `bash`, `plain`) |
+    | `--no-syntax` | Disable syntax highlighting for code and Markdown fences |
+    | `--theme=NAME` | Override active `bashmenu.themes` syntax palette |
+    | `+N` / `+/PATTERN` | Start at line `N` or first line matching `PATTERN` |
+    | `-c`, `--no-color` | Strip all ANSI escape codes from display |
+    | `--no-help` | Omit shortcut hints from the command bar |
+    | `--no-file` | Disable editor launch and filename badge |
+    | `--editor=MODE` | Editor mode (`default`, `builtin`), command (`vim`), or template using `{file}`, `{line_number}`/`{line}`, `{dir}`, `{filename}` |
+    | `--builtin-editor` | Use built-in editor (`bashedit`) |
+    | `--system-editor` | Use system default editor (`$EDITOR` / `$VISUAL`) |
+    | `--max-lines=N` | Maximum lines to buffer (default: 1,000,000) |
+    | `--file=PATH` | Target file to associate with piped input |
+    | `--reload-cmd=CMD` | Command to refresh spool after editing |
+    | `-l`, `--locale=LOC` | Override active localization language code |
   line_indicator: "Line {line}/{total}"
   pattern_not_found: "pattern not found: {pattern}"
   no_previous_search: "no previous search pattern"
@@ -326,11 +405,44 @@ bmpager:
   raw_already: "Already in raw text view"
   opened: "opened {target}"
   viewed: "viewed {target}"
+  back_to: "back to {target}"
+  back_line: "back to line {line}"
+  no_history: "no previous page in history"
   file_not_found: "file not found: {target}"
   no_such_file: "no such file: {path}"
   cannot_read: "cannot read: {path}: {err}"
   error_stdin: "error reading stdin: {err}"
   input_truncated: "input truncated at {count} lines"
+  status_empty: "EMPTY"
+  status_top: "TOP"
+  status_bot: "BOT"
+  status_all: "All"
+  status_top_short: "Top"
+  status_bot_short: "Bot"
+  badge_stdin: "[ <stdin> ]"
+  badge_raw: "[ RAW ]"
+  badge_raw_suffix: "[RAW]"
+  hints_full_edit: "j/k line  SPACE pgDn  b pgUp  / search  l link  e edit  h/? help  q quit"
+  hints_full_view: "j/k line  SPACE pgDn  b pgUp  / search  l link  h/? help  q quit"
+  hints_medium: "SPACE pgDn  b pgUp  / find  q quit"
+  hints_compact: "SPACE pgDn  / find  q"
+  hints_tiny: "h help  q quit"
+  hints_minimal: "q quit"
+  no_links: "no links found in document"
+  follow_link_header: "── Follow Link ({count} found, j/k/arrows, 1-9/Enter to select, ESC to cancel) ──"
+  follow_link_prompt: "Select link [1-{count}] or ENTER on selection (ESC to cancel): "
+  editing_disabled: "editing disabled"
+  cannot_edit_piped: "cannot edit piped input"
+  reloaded: "reloaded"
+  editor_builtin_missing: "built-in editor not found: bashedit"
+  editor_not_found: "no editor found (set $EDITOR or $VISUAL)"
+  editor_launch_error: "error launching {program}: {err}"
+  arg_needs_value: "{flag} needs a value"
+  arg_invalid_line_limit: "invalid line limit: {value}"
+  arg_invalid_plus: "invalid argument: +"
+  arg_invalid_line_number: "invalid line number: +{value}"
+  arg_unknown_option: "unknown option: {option}"
+  image_badge: "[Image: {label}]"
 
 cheat:
   search_prompt: "Search cheatsheets..."
@@ -339,6 +451,8 @@ cheat:
   no_files_found: "No markdown files found under {dir}"
   no_match_query: "No markdown file matched '{query}' under {dir}"
   error_reading: "Error reading {path}: {err}"
+  curl_not_found: "Failed to run 'curl' to query https://cheat.sh: {err}"
+  web_fetch_failed: "Failed to fetch cheatsheet from {url} (exit code {code}): {err}"
 
 ymlcheck:
   valid_config: "Configuration is valid."
@@ -353,14 +467,20 @@ help:
     ## Interactive Input Directives
     | Macro / Placeholder | Description |
     | :--- | :--- |
-    | {{param}} | Prompts for text input modal (supports title="...", text="...", default="...", masked, raw) |
+    | {{param}} | Prompts for text input modal (POSIX shell-quoted by default; supports title="...", text="...", default="...") |
+    | {{param:masked}} | Masks typed input with asterisks (*) for passwords/secrets (combinable with title/text/default/raw) |
+    | {{param:raw}} | Opts out of POSIX shell quoting so space-separated flags/args split normally (e.g. cheat {{param:raw}}) |
     | {{message:"TEXT"}} | Centered popup modal with OK button (no title; or title="...":text="...", supports ", ', `) |
     | {{input:id=VAR:default="":...}} | Embedded form text field in interactive Markdown (width, multiline, scrollbar, height=5, masked) |
     | {{radio:VAR:"Option 1":"Option 2"}} | Single-choice radio list in interactive Markdown (supports id=, default=, layout="horizontal") |
     | {{checkbox:VAR:"Label":false}} | Boolean toggle checkbox in interactive Markdown (exports "true"/"false") |
     | {{id:VAR}} | Live interpolated value from matching {{input}}/{{radio}}/{{checkbox}} (in Bash: {{id:VAR="VAL"}} writes back) |
-    | {{button:type="submit"\|"ok"\|"action"\|"cancel":action="ID"}} | Action button invoking reserved ```bashmenu-bash:id="ID"``` block (action stays on page; optional text="...") |
-    | {{clear}} | Clears the interactive Markdown screen before rendering subsequent content |
+    | {{button:type="submit"\|"ok"\|"action"\|"back"\|"forward"\|"clipboard-copy"\|"cancel":action="ID":args="...":data="...":page="pageId"}} | Interactive button (types: submit, ok, action, back, forward/next, clipboard-copy, cancel; actions: block ID, {{back}}, {{forward}}; optional text/args/data/page) |
+    | {{run:blockId:args="..."}} | Executes reserved ```bashmenu-bash:id="blockId"``` once before page load (optional args as $1/$2; non-zero exit shows error toast + warning banner) |
+    | {{page:id="page1":title="..."}} | Starts a new interactive Markdown page with optional id (for page="page1" jumps) and title override |
+    | {{clear}} | Backwards-compatible interactive Markdown page break alias (preserves {{id:...}} values) |
+    | $BASHMENU_BIN --ui-rpc-clipboard-copy "TEXT" | Inside any bashmenu-<lang> block, copies text to the system clipboard and displays a confirmation toast |
+    | $BASHMENU_BIN --ui-rpc-placeholder '{{version}}' | Inside any bashmenu-<lang> block, expands any static BashMenu placeholder (e.g. {{user}}, {{version}}, {{host}}) via UI-RPC |
     | {{file_picker}} | Launches visual file chooser dialog |
     | {{file_picker:path:<dir>}} | File chooser opening in specified default directory |
     | {{file_picker:stem}} | Path without file extension (/path/to/img) |
@@ -385,19 +505,19 @@ help:
     | {{home}} | User home directory path | {home} |
     | {{dev_dir}} | Repository root directory | {dev_dir} |
     | {{dev}} | Alias for {{dev_dir}} | {dev} |
-    | {{defaults_dir}} | Repository defaults directory | {defaults_dir} |
+    | {{defaults_dir}} | Repository defaults directory ({{dev_dir}}/defaults) | {defaults_dir} |
     | {{defaults}} | Alias for {{defaults_dir}} | {defaults} |
-    | {{bashmenu_dir}} | Application root directory | {bashmenu_dir} |
-    | {{config_dir}} | Alias for {{bashmenu_dir}} | {config_dir} |
-    | {{scripts_dir}} | Scripts directory path | {scripts_dir} |
+    | {{config_dir}} | Active configuration directory ({{home}}/.config/bashmenu, {{defaults_dir}} with --repo, or CWD with --local) | {config_dir} |
+    | {{config}} | Alias for {{config_dir}} | {config} |
+    | {{scripts_dir}} | Scripts directory path ({{config_dir}}/scripts) | {scripts_dir} |
     | {{scripts}} | Alias for {{scripts_dir}} | {scripts} |
-    | {{templates_dir}} | Templates directory path | {templates_dir} |
+    | {{templates_dir}} | Templates directory path ({{config_dir}}/templates) | {templates_dir} |
     | {{templates}} | Alias for {{templates_dir}} | {templates} |
-    | {{cache_dir}} | Cache directory path | {cache_dir} |
+    | {{cache_dir}} | Cache directory path ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | Alias for {{cache_dir}} | {cache} |
-    | {{notebooks_dir}} | Notebooks directory path | {notebooks_dir} |
+    | {{notebooks_dir}} | Notebooks directory path ({{config_dir}}/notebooks, or {{config_dir}} with --repo) | {notebooks_dir} |
     | {{notebooks}} | Alias for {{notebooks_dir}} | {notebooks} |
-    | {{shortcuts_file}} | Custom shortcuts file path | {shortcuts_file} |
+    | {{shortcuts_file}} | Custom shortcuts file path ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
     | {{shortcuts}} | Alias for {{shortcuts_file}} | {shortcuts} |
     | {{bashmenu_yml}} | Currently loaded bashmenu.yml | {bashmenu_yml} |
     | {{bashmenu_mnu}} | Currently loaded bashmenu.mnu | {bashmenu_mnu} |
@@ -471,6 +591,7 @@ help:
     | {{env:<var_name>}} | Environment variable value (e.g. {{env:USER}}) |
     | {{env}} / {{environment}} | Environment inspection modal / overview table |
     | {{info:<path>}} / {{imarkdown:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
+    | {{concat: <s1>: <s2>}} | Concatenates two or more strings/macros (supports nesting, e.g. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Built-in action: opens BashMenu documentation manual |
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |
     | {{text_editor}} | Built-in action: launches bashedit text editor |
@@ -491,44 +612,109 @@ help:
     | {{{{user}}}} | Renders literal {{user}} without expanding its value |
     | {{{{{{user}}}}}} | Renders {{{user}}} (outer literal braces around expanded value) |
 
-    ## Markdown Modal Frontmatter ({{info:<path>}})
+    ## Markdown Modal Frontmatter ({{info:<path>}} / {{imarkdown:<path>}})
     | Frontmatter Key | Description |
     | :--- | :--- |
+    | #!/usr/bin/env -S bashmenu --imarkdown | Optional line-1 shebang for standalone executable .md files |
     | --- ... --- | Optional YAML frontmatter block at the top of a Markdown file |
     | title: <text> | Popup window title (supports placeholders; defaults to filename) |
     | width: <1..100>[%] | Popup width as % of terminal width (accepts 80, "80", or "80%") |
     | height: <1..100>[%] | Popup height as % of terminal height (accepts 70, "70", or "70%") |
-    | interactive: true | Enables reserved bashmenu-bash:id="..." blocks, {{input:...}}, {{button:...}}, {{clear}}, and live {{id:...}} |
+    | interactive: true | Enables reserved bashmenu-bash blocks, {{input}}, {{radio}}, {{checkbox}}, {{button}}, {{run}}, {{page}}/{{clear}}, and live {{id:...}} |
+
+    ### Button Types (type="...")
+    | Type | Default Label | Behavior |
+    | :--- | :--- | :--- |
+    | submit (default) | Submit | Runs optional action, then advances to next {{page}} / {{clear}} (or closes, exit 0) |
+    | ok | OK | Same as submit (runs optional action, advances or closes, exit 0) |
+    | action (button / run) | Run | Runs action in-place and stays on the current page |
+    | back | Back | Runs optional action, then navigates to the previous page |
+    | forward (next) | Next | Runs optional action, then navigates to the next page |
+    | clipboard-copy | Copy | Copies data="..." to system clipboard + shows "Copied to clipboard" toast (plus optional action) |
+    | cancel | Cancel | Runs optional cleanup action and closes immediately (exit 1) |
+
+    ### Button Actions & Attributes
+    | Attribute | Behavior |
+    | :--- | :--- |
+    | action="<blockId>" | Executes the reserved ```bashmenu-bash: id="<blockId>"``` script block |
+    | action="{{back}}" | Shorthand built-in navigation: moves to the previous page |
+    | action="{{forward}}" / "{{next}}" | Shorthand built-in navigation: moves to the next page |
+    | args="--flag 'val'" | Shell-tokenized positional args ($1, $2, "$@") passed to action (per-token {{id:...}} expansion) |
+    | data="text" | Generic payload (supports {{user}}, {{id:...}}, {{concat:...}}); used by type="clipboard-copy" |
+    | page="page1" | Jumps directly to {{page: id="page1"}} (runs optional action first) |
+    | text="..." / label="..." | Custom button label override (supports placeholders) |
+
+    ### Example 1: Simple Interactive Form
+    ~~~markdown
+    ---
+    title: Quick Profile
+    width: 70%
+    height: 60%
+    interactive: true
+    ---
+
+    Name: {{input: default="{{user}}": id="guest"}}
+    Vibe:
+    {{radio: vibe: "Retro": "Minimal": layout="horizontal"}}
+    {{checkbox: showHost: "Include hostname": true}}
+
+    Preview: **{{id:guest}}** ({{id:vibe}}, host={{id:showHost}})
+
+    {{button: type="ok": text="Done"}}    {{button: type="cancel"}}
+    ~~~
+
+    ### Example 2: Auto-Run, Script Action & Multi-Page ({{page}} / {{run}})
+    ~~~markdown
+    #!/usr/bin/env -S bashmenu --imarkdown
+    ---
+    title: Greeting Demo
+    width: 75%
+    height: 65%
+    interactive: true
+    ---
+
+    ```bashmenu-bash: id="init"
+    {{id:started="$(date '+%H:%M:%S')"}}
+    ```
+
+    ```bashmenu-bash: id="greet"
+    {{id:reply="Hello $guest (started $started)!"}}
+    {{message:"Computed greeting for {{id:guest}}."}}
+    ```
+
+    {{page: id="page1"}}
+    {{run: init}}
+    Name: {{input: default="{{user}}": id="guest"}}
+    Output: {{id:reply}}
+
+    {{button: type="action": text="Run": action="greet"}}    {{button: type="forward"}}    {{button: type="cancel"}}
+
+    {{page: id="summary": title="Summary"}}
+    # Summary
+    Final result: **{{id:reply}}**
+    {{button: type="back"}}    {{button: type="action": text="Go to page 1": page="page1"}}    {{button: type="ok"}}
+    ~~~
   markdown_reference: |-
     # Markdown Syntax Reference
 
-    | Syntax | Output / Action |
-    | :--- | :--- |
-    | `# Heading 1` | Top-level section heading |
-    | `## Heading 2` | Secondary section heading |
-    | `### Heading 3` | Subsection heading |
-    | `**Bold**` or `__Bold__` | Bold weighted text |
-    | `*Italic*` or `_Italic_` | Italic emphasized text |
-    | `~~Strikethrough~~` | Strikethrough text |
-    | `` `code` `` | Inline monospace code snippet |
-    | `> Blockquote` | Quoted callout block |
-    | `- Item` or `* Item` | Unordered bulleted list item |
-    | `1. Item` | Ordered numbered list item |
-    | `- [ ] Todo` / `- [x] Done` | Task list checkboxes |
-    | `[Title](url)` | Hyperlink anchor reference |
-    | `![Alt](path/to/img)` | Image embed reference |
-    | `---` or `***` | Horizontal divider rule |
-    | ```` ```bash ```` | Fenced code block with syntax highlight |
-    | `{{placeholder}}` | Escaped literal `{placeholder}` (no macro expansion) |
-
-    ## YAML Frontmatter for Custom Modals (`{info:<path>}`)
-
-    | Frontmatter Key | Description |
-    | :--- | :--- |
-    | `--- ... ---` | Optional YAML frontmatter block at the top of a `.md` file |
-    | `title: <text>` | Popup window title (supports placeholders; defaults to filename) |
-    | `width: <1..100>[%]` | Popup width as % of terminal width (e.g. `80`, `"80"`, `"80%"`) |
-    | `height: <1..100>[%]` | Popup height as % of terminal height (e.g. `70`, `"70"`, `"70%"`) |
+    | Syntax | Output / Action | Rendered Example |
+    | :--- | :--- | :--- |
+    | `# Heading 1` | Top-level section heading | [b][color=cyan]Heading 1[/color][/b] |
+    | `## Heading 2` | Secondary section heading | [b][color=yellow]Heading 2[/color][/b] |
+    | `### Heading 3` | Subsection heading | [b][color=magenta]Heading 3[/color][/b] |
+    | `**Bold**` or `__Bold__` | Bold weighted text | [b]Bold[/b] |
+    | `*Italic*` or `_Italic_` | Italic emphasized text | [i]Italic[/i] |
+    | `~~Strikethrough~~` | Strikethrough text | [s]Strikethrough[/s] |
+    | `` `code` `` | Inline monospace code snippet | [color=green]code[/color] |
+    | `> Blockquote` | Quoted callout block | [dim]│ Blockquote[/dim] |
+    | `- Item` or `* Item` | Unordered bulleted list item | • Item |
+    | `1. Item` | Ordered numbered list item | 1. Item |
+    | `- [ ] Todo` / `- [x] Done` | Task list checkboxes | ☐ Todo / ☑ Done |
+    | `[Title](url)` | Hyperlink anchor reference | [u][color=blue]Title[/color][/u] |
+    | `![Alt](path/to/img)` | Image embed reference | [dim]\[Image: Alt][/dim] |
+    | `---` or `***` | Horizontal divider rule | [dim]────────────[/dim] |
+    | ```` ```bash ```` | Fenced code block | [color=yellow]echo "hi"[/color] |
+    | `\| Col 1 \| Col 2 \|` | Pipe-delimited Markdown table | ┌─┬─┐ │A│B│ └─┴─┘ |
   bashedit_controls: |-
     # BashEdit Keybindings & Controls
 
@@ -543,9 +729,13 @@ help:
     | `F7` / `Alt+N` | Toggle Line Numbers |
     | `F8` | Show Markdown Syntax Quick Reference |
     | `F9` / `Alt+W` | Toggle Soft-Wrap |
+    | `Alt+I` | Toggle Auto-Indent on Enter (enabled by default) |
+    | `Alt+H` | Toggle Syntax Highlighting (auto-detected by file/shebang) |
+    | `Shift+Tab` | Unindent Current Line or Active Selection |
     | `^O` / `^R` | Open File Picker |
     | `^S` | Save File |
-    | `^A` | Save File As (Save Under New Name) |
+    | `Ctrl+Shift+S` | Save File As (Save Under New Name) |
+    | `^A` | Select All |
     | `^N` / `^E` / `[ + ]` | New Tab / New File |
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch Tabs (Prev / Next) |
     | `Ctrl+Left` / `Ctrl+Right` | Move Word Left / Right |
@@ -572,6 +762,8 @@ cli:
     list: "List all files with tags, or list matching files for an optional query."
     search: "Search cheatsheets and list matching files with tags."
     directory: "Print the configured cheatsheets directory path."
+    web: "Fetch cheatsheet from https://cheat.sh via curl (omit query for the standard https://cheat.sh document)."
+    tty: "Print output directly to stdout instead of opening in bmpager."
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
   bashmenu:
     about: "Modern, high-performance terminal menu system in Rust"
@@ -583,7 +775,8 @@ cli:
     repo: "Load configuration files from the repository defaults directory"
     image: "Render full-resolution TrueColor background images directly via framebuffer"
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
-    imarkdown: "Run an interactive Markdown document directly as a standalone TUI"
+    imarkdown: "Run an interactive Markdown/HTML ([IMH]) document directly as a standalone TUI"
+    imh: "Alias for --imarkdown (run an interactive Markdown/HTML document)"
   bashedit:
     about: "Terminal text editor with crash recovery, tabs, and colocated swap files"
     file: "File to edit (leave blank for empty unsaved buffer)"
@@ -592,6 +785,9 @@ cli:
     show_whitespace: "Display visible glyphs for space and tab characters"
     wrap: "Soft-wrap long lines to fit terminal viewport"
     tab_to_spaces: "Convert tab keypresses to spaces instead of raw tab characters"
+    no_auto_indent: "Disable automatic indentation on Enter"
+    syntax: "Explicit syntax highlighting language (e.g. \"rust\", \"markdown\", \"bash\", \"plain\")"
+    no_syntax: "Disable syntax highlighting"
     line: "Initial line number to jump to"
     theme: "Theme override name"
     local: "Load and save configuration files in current working directory"
@@ -643,15 +839,20 @@ cli:
       Options:
         -h, --help        Show this help and exit.
         -V, --version     Print the version and exit.
-        -m, --markdown    Render input formatted as Markdown.
+        -i, --imh,        Render input formatted as Markdown/HTML.
+        --markdown, --html
         -w, --wrap        Soft-wrap non-markdown text lines to window width.
         --remote-images   Download and cache remote http(s) Markdown images (opt-in).
+        --syntax=LANG     Force syntax highlighting language (e.g. rust, md, bash, plain).
+        --no-syntax       Disable syntax highlighting for code and Markdown fences.
+        --theme=NAME      Override active bashmenu.themes syntax palette.
         +N                Start with line N at the top of the window.
         +/PATTERN         Start at the first line containing PATTERN.
         -c, --no-color    Discard ANSI escape sequences instead of rendering them.
         --no-help         Omit the shortcut hints from the command bar.
         --no-file         Do not show filename badge or allow editing current file.
-        --editor=MODE     Editor mode: 'default' ($EDITOR) or 'builtin' (BashEdit).
+        --editor=MODE     Editor mode ('default', 'builtin'), command, or template
+                          using {file}, {line_number}/{line}, {dir}, {filename}.
         --builtin-editor  Use built-in editor (bashedit).
         --system-editor   Use system default editor ($EDITOR / $VISUAL).
         --max-lines=N     Store at most N input lines (default 1000000).

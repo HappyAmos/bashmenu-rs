@@ -31,8 +31,18 @@ pub struct PagerArgs {
     pub wrap_text: bool,
     /// Whether to download and cache remote `http(s)://` Markdown images (opt-in)
     pub remote_images: bool,
+    /// Explicit syntax highlighting language (e.g. "rust", "markdown", "bash", "plain")
+    pub syntax: Option<String>,
+    /// Disable syntax highlighting for code files and Markdown fenced code blocks
+    pub no_syntax: bool,
+    /// Optional theme override name from `bashmenu.themes`
+    pub theme: Option<String>,
     /// Override active locale (e.g. "en_US", "es_ES")
     pub locale: Option<String>,
+    /// Load configuration and theme files from current working directory
+    pub local: bool,
+    /// Load configuration and theme files strictly from repository defaults directory
+    pub repo: bool,
 }
 
 impl Default for PagerArgs {
@@ -52,7 +62,12 @@ impl Default for PagerArgs {
             markdown: false,
             wrap_text: false,
             remote_images: false,
+            syntax: None,
+            no_syntax: false,
+            theme: None,
             locale: None,
+            local: false,
+            repo: false,
         }
     }
 }
@@ -78,12 +93,35 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
         } else if arg == "-V" || arg == "--version" {
             println!("bmpager {}", env!("CARGO_PKG_VERSION"));
             std::process::exit(0);
-        } else if arg == "-m" || arg == "--markdown" {
+        } else if arg == "-i"
+            || arg == "--imh"
+            || arg == "--markdown"
+            || arg == "--html"
+            || arg == "-m"
+        {
             args.markdown = true;
         } else if arg == "-w" || arg == "--wrap" || arg == "--wrap-text" {
             args.wrap_text = true;
         } else if arg == "--remote-images" {
             args.remote_images = true;
+        } else if arg == "--no-syntax" {
+            args.no_syntax = true;
+        } else if let Some(val) = arg.strip_prefix("--syntax=") {
+            args.syntax = Some(val.to_string());
+        } else if arg == "--syntax" {
+            i += 1;
+            if i >= raw_args.len() {
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--syntax"));
+            }
+            args.syntax = Some(raw_args[i].clone());
+        } else if let Some(val) = arg.strip_prefix("--theme=") {
+            args.theme = Some(val.to_string());
+        } else if arg == "--theme" {
+            i += 1;
+            if i >= raw_args.len() {
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--theme"));
+            }
+            args.theme = Some(raw_args[i].clone());
         } else if arg == "-c" || arg == "--no-color" || arg == "--no-colour" {
             args.strip_colors = true;
         } else if arg == "--no-help" {
@@ -99,27 +137,27 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
         } else if arg == "--editor" {
             i += 1;
             if i >= raw_args.len() {
-                return Err("--editor needs a value".to_string());
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--editor"));
             }
             args.editor_mode = Some(raw_args[i].clone());
         } else if let Some(val) = arg.strip_prefix("--max-lines=") {
             args.max_lines = val
                 .parse::<usize>()
-                .map_err(|_| format!("invalid line limit: {}", val))?;
+                .map_err(|_| bashmenu_core::t!("bmpager.arg_invalid_line_limit", value => val))?;
         } else if arg == "--max-lines" {
             i += 1;
             if i >= raw_args.len() {
-                return Err("--max-lines needs a value".to_string());
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--max-lines"));
             }
-            args.max_lines = raw_args[i]
-                .parse::<usize>()
-                .map_err(|_| format!("invalid line limit: {}", raw_args[i]))?;
+            args.max_lines = raw_args[i].parse::<usize>().map_err(
+                |_| bashmenu_core::t!("bmpager.arg_invalid_line_limit", value => &raw_args[i]),
+            )?;
         } else if let Some(val) = arg.strip_prefix("--file=") {
             args.associated_file = Some(PathBuf::from(val));
         } else if arg == "--file" {
             i += 1;
             if i >= raw_args.len() {
-                return Err("--file needs a value".to_string());
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--file"));
             }
             args.associated_file = Some(PathBuf::from(&raw_args[i]));
         } else if let Some(val) = arg.strip_prefix("--edit-target=") {
@@ -127,7 +165,7 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
         } else if arg == "--edit-target" {
             i += 1;
             if i >= raw_args.len() {
-                return Err("--edit-target needs a value".to_string());
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--edit-target"));
             }
             args.associated_file = Some(PathBuf::from(&raw_args[i]));
         } else if let Some(val) = arg.strip_prefix("--reload-cmd=") {
@@ -135,26 +173,30 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
         } else if arg == "--reload-cmd" {
             i += 1;
             if i >= raw_args.len() {
-                return Err("--reload-cmd needs a value".to_string());
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--reload-cmd"));
             }
             args.reload_cmd = Some(raw_args[i].clone());
+        } else if arg == "--local" {
+            args.local = true;
+        } else if arg == "--repo" {
+            args.repo = true;
         } else if let Some(val) = arg.strip_prefix("--locale=") {
             args.locale = Some(val.to_string());
         } else if arg == "-l" || arg == "--locale" {
             i += 1;
             if i >= raw_args.len() {
-                return Err("--locale needs a value".to_string());
+                return Err(bashmenu_core::t!("bmpager.arg_needs_value", flag => "--locale"));
             }
             args.locale = Some(raw_args[i].clone());
         } else if let Some(pat) = arg.strip_prefix("+/") {
             args.start_pattern = Some(pat.to_string());
         } else if let Some(line_str) = arg.strip_prefix('+') {
             if line_str.is_empty() {
-                return Err("invalid argument: +".to_string());
+                return Err(bashmenu_core::t!("bmpager.arg_invalid_plus"));
             }
-            let n = line_str
-                .parse::<usize>()
-                .map_err(|_| format!("invalid line number: +{}", line_str))?;
+            let n = line_str.parse::<usize>().map_err(
+                |_| bashmenu_core::t!("bmpager.arg_invalid_line_number", value => line_str),
+            )?;
             args.start_line = Some(n);
         } else if arg == "--" {
             i += 1;
@@ -164,7 +206,7 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             }
             break;
         } else if arg.starts_with('-') {
-            return Err(format!("unknown option: {}", arg));
+            return Err(bashmenu_core::t!("bmpager.arg_unknown_option", option => arg));
         } else {
             args.files.push(PathBuf::from(arg));
         }

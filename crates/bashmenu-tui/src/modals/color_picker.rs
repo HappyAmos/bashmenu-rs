@@ -1,9 +1,10 @@
 //! TrueColor (24-bit RGB) and ANSI 256-color interactive picker modal.
 //!
-//! Provides a 3-mode tabbed interface:
+//! Provides a 4-mode tabbed interface:
 //! 1. 256 Palette: Classic 16x16 ANSI color grid
 //! 2. TrueColor (HSV): Continuous Saturation/Value canvas with Hue slider
 //! 3. Hex Code: Direct 24-bit `#RRGGBB` hex code editor with live swatch
+//! 4. Theme: Swatch grid of all colors currently utilized in the active theme
 
 use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
@@ -23,6 +24,8 @@ pub enum ColorPickerTab {
     TrueColorHsv,
     /// Direct 24-bit `#RRGGBB` hexadecimal code text input
     HexInput,
+    /// Swatch grid of colors currently utilized in the active theme
+    ThemePalette,
 }
 
 /// Converts RGB (0..=255) to HSV (h: 0.0..360.0, s: 0.0..1.0, v: 0.0..1.0).
@@ -144,6 +147,10 @@ pub struct ColorPickerModal {
     pub bg_selected_256_idx: usize,
     /// Active selection index inside `bg_palette_rgb`
     pub bg_selected_rgb_idx: usize,
+    /// Swatches of all colors currently utilized in the active theme
+    pub theme_palette: Vec<Color>,
+    /// Active selection index inside `theme_palette`
+    pub theme_selected_idx: usize,
 }
 
 impl ColorPickerModal {
@@ -194,6 +201,8 @@ impl ColorPickerModal {
             derive_from_bg: false,
             bg_selected_256_idx: 0,
             bg_selected_rgb_idx: 0,
+            theme_palette: Vec::new(),
+            theme_selected_idx: 0,
         }
     }
 
@@ -217,6 +226,92 @@ impl ColorPickerModal {
         self.bg_selected_256_idx = 0;
         self.bg_selected_rgb_idx = 0;
         self
+    }
+
+    /// Attaches the active theme's utilized colors for the `4: Theme` swatch tab.
+    pub fn with_theme_palette(mut self, colors: Vec<Color>) -> Self {
+        self.theme_palette = colors.into_iter().take(256).collect();
+        self.theme_selected_idx = 0;
+        self.align_theme_selection_to_current();
+        self
+    }
+
+    /// Selects the exact or closest swatch in `theme_palette` matching `self.current_color`.
+    fn align_theme_selection_to_current(&mut self) {
+        if self.theme_palette.is_empty() {
+            self.theme_selected_idx = 0;
+            return;
+        }
+        let canonical = |c: Color| match c {
+            Color::Black => Color::Indexed(0),
+            Color::Red => Color::Indexed(1),
+            Color::Green => Color::Indexed(2),
+            Color::Yellow => Color::Indexed(3),
+            Color::Blue => Color::Indexed(4),
+            Color::Magenta => Color::Indexed(5),
+            Color::Cyan => Color::Indexed(6),
+            Color::Gray => Color::Indexed(7),
+            Color::DarkGray => Color::Indexed(8),
+            Color::LightRed => Color::Indexed(9),
+            Color::LightGreen => Color::Indexed(10),
+            Color::LightYellow => Color::Indexed(11),
+            Color::LightBlue => Color::Indexed(12),
+            Color::LightMagenta => Color::Indexed(13),
+            Color::LightCyan => Color::Indexed(14),
+            Color::White => Color::Indexed(15),
+            other => other,
+        };
+        let target = canonical(self.current_color);
+        if let Some(exact_idx) = self
+            .theme_palette
+            .iter()
+            .position(|&c| canonical(c) == target)
+        {
+            self.theme_selected_idx = exact_idx;
+            return;
+        }
+        let (cr, cg, cb) = color_to_rgb(self.current_color);
+        if let Some((best_idx, _)) = self
+            .theme_palette
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &c)| {
+                let (r, g, b) = color_to_rgb(c);
+                let dr = r as i32 - cr as i32;
+                let dg = g as i32 - cg as i32;
+                let db = b as i32 - cb as i32;
+                dr * dr + dg * dg + db * db
+            })
+        {
+            self.theme_selected_idx = best_idx;
+        }
+    }
+
+    /// Synchronizes current color state from a swatch in `theme_palette`.
+    fn sync_from_theme_swatch(&mut self, color: Color) {
+        match color {
+            Color::Indexed(code) => self.sync_from_256(code),
+            Color::Rgb(r, g, b) => self.sync_from_rgb(r, g, b),
+            Color::Black => self.sync_from_256(0),
+            Color::Red => self.sync_from_256(1),
+            Color::Green => self.sync_from_256(2),
+            Color::Yellow => self.sync_from_256(3),
+            Color::Blue => self.sync_from_256(4),
+            Color::Magenta => self.sync_from_256(5),
+            Color::Cyan => self.sync_from_256(6),
+            Color::Gray => self.sync_from_256(7),
+            Color::DarkGray => self.sync_from_256(8),
+            Color::LightRed => self.sync_from_256(9),
+            Color::LightGreen => self.sync_from_256(10),
+            Color::LightYellow => self.sync_from_256(11),
+            Color::LightBlue => self.sync_from_256(12),
+            Color::LightMagenta => self.sync_from_256(13),
+            Color::LightCyan => self.sync_from_256(14),
+            Color::White => self.sync_from_256(15),
+            Color::Reset => {
+                self.current_color = Color::Reset;
+            }
+        }
     }
 
     /// Returns true if a background-image swatch palette is available.
@@ -389,19 +484,27 @@ impl ColorPickerModal {
                         self.hex_cursor = self.hex_input.len();
                         ColorPickerTab::HexInput
                     }
-                    ColorPickerTab::HexInput => ColorPickerTab::Palette256,
+                    ColorPickerTab::HexInput => {
+                        self.align_theme_selection_to_current();
+                        ColorPickerTab::ThemePalette
+                    }
+                    ColorPickerTab::ThemePalette => ColorPickerTab::Palette256,
                 };
                 None
             }
             KeyCode::BackTab => {
                 self.tab = match self.tab {
                     ColorPickerTab::Palette256 => {
+                        self.align_theme_selection_to_current();
+                        ColorPickerTab::ThemePalette
+                    }
+                    ColorPickerTab::TrueColorHsv => ColorPickerTab::Palette256,
+                    ColorPickerTab::HexInput => ColorPickerTab::TrueColorHsv,
+                    ColorPickerTab::ThemePalette => {
                         self.hex_selected = true;
                         self.hex_cursor = self.hex_input.len();
                         ColorPickerTab::HexInput
                     }
-                    ColorPickerTab::TrueColorHsv => ColorPickerTab::Palette256,
-                    ColorPickerTab::HexInput => ColorPickerTab::TrueColorHsv,
                 };
                 None
             }
@@ -410,6 +513,7 @@ impl ColorPickerModal {
                 ColorPickerTab::Palette256 => self.handle_key_palette(code),
                 ColorPickerTab::TrueColorHsv => self.handle_key_hsv(code),
                 ColorPickerTab::HexInput => self.handle_key_hex(code),
+                ColorPickerTab::ThemePalette => self.handle_key_theme_palette(code),
             },
         }
     }
@@ -515,12 +619,89 @@ impl ColorPickerModal {
                 self.hex_selected = true;
                 None
             }
+            KeyCode::Char('4') => {
+                self.tab = ColorPickerTab::ThemePalette;
+                self.align_theme_selection_to_current();
+                None
+            }
             KeyCode::Char('0') | KeyCode::Backspace => {
                 self.current_color = Color::Reset;
                 Some(Some(Color::Reset))
             }
             _ => None,
         }
+    }
+
+    fn handle_key_theme_palette(&mut self, code: KeyCode) -> Option<Option<Color>> {
+        match code {
+            KeyCode::Char('1') => {
+                self.tab = ColorPickerTab::Palette256;
+                return None;
+            }
+            KeyCode::Char('2') => {
+                self.tab = ColorPickerTab::TrueColorHsv;
+                return None;
+            }
+            KeyCode::Char('3') => {
+                self.tab = ColorPickerTab::HexInput;
+                self.hex_selected = true;
+                return None;
+            }
+            KeyCode::Char('0') | KeyCode::Backspace => {
+                self.current_color = Color::Reset;
+                return Some(Some(Color::Reset));
+            }
+            _ => {}
+        }
+
+        if self.theme_palette.is_empty() {
+            return None;
+        }
+        let len = self.theme_palette.len();
+        let mut idx = self.theme_selected_idx.min(len - 1);
+        let moved = match code {
+            KeyCode::Left | KeyCode::Char('h') => {
+                idx = idx.saturating_sub(1);
+                true
+            }
+            KeyCode::Right | KeyCode::Char('l') => {
+                idx = (idx + 1).min(len - 1);
+                true
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                idx = idx.saturating_sub(16);
+                true
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if idx + 16 < len {
+                    idx += 16;
+                }
+                true
+            }
+            KeyCode::PageUp => {
+                idx = idx.saturating_sub(64);
+                true
+            }
+            KeyCode::PageDown => {
+                idx = (idx + 64).min(len - 1);
+                true
+            }
+            KeyCode::Home => {
+                idx = 0;
+                true
+            }
+            KeyCode::End => {
+                idx = len - 1;
+                true
+            }
+            _ => false,
+        };
+        if moved {
+            self.theme_selected_idx = idx;
+            let color = self.theme_palette[idx];
+            self.sync_from_theme_swatch(color);
+        }
+        None
     }
 
     fn handle_key_hsv(&mut self, code: KeyCode) -> Option<Option<Color>> {
@@ -610,6 +791,11 @@ impl ColorPickerModal {
             KeyCode::Char('3') => {
                 self.tab = ColorPickerTab::HexInput;
                 self.hex_selected = true;
+                None
+            }
+            KeyCode::Char('4') => {
+                self.tab = ColorPickerTab::ThemePalette;
+                self.align_theme_selection_to_current();
                 None
             }
             KeyCode::Char('0') | KeyCode::Backspace => {
@@ -729,12 +915,12 @@ impl ColorPickerModal {
         if row == oy {
             let t1_start = ox + 1;
             let t1_end = t1_start + 18;
-            let t2_start = t1_end + 1;
+            let t2_start = t1_end;
             let t2_end = t2_start + 16;
-            let t3_start = t2_end + 1;
+            let t3_start = t2_end;
             let t3_end = t3_start + 15;
-            let t4_start = t3_end + 1;
-            let t4_end = t4_start + 16;
+            let t4_start = t3_end;
+            let t4_end = t4_start + 12;
 
             if col >= t1_start && col < t1_end {
                 self.tab = ColorPickerTab::Palette256;
@@ -750,8 +936,9 @@ impl ColorPickerModal {
                 return None;
             }
             if col >= t4_start && col < t4_end {
-                self.current_color = Color::Reset;
-                return Some(Some(Color::Reset));
+                self.tab = ColorPickerTab::ThemePalette;
+                self.align_theme_selection_to_current();
+                return None;
             }
         }
 
@@ -908,6 +1095,27 @@ impl ColorPickerModal {
                     return Some(Some(self.current_color));
                 }
             }
+            ColorPickerTab::ThemePalette => {
+                let gx = ox + 2;
+                let gy = oy + 2;
+                if col >= gx && col < gx + (16 * 3) && row >= gy && row < gy + 16 {
+                    let cell_x = ((col - gx) / 3) as usize;
+                    let cell_y = (row - gy) as usize;
+                    let idx = cell_y * 16 + cell_x;
+                    if let Some(&color) = self.theme_palette.get(idx) {
+                        self.theme_selected_idx = idx;
+                        self.sync_from_theme_swatch(color);
+                        return Some(Some(self.current_color));
+                    }
+                    return None;
+                }
+                let info_x = gx + 50;
+                let info_y = gy + 2;
+                if row == info_y + 8 && col >= info_x && col < info_x + 16 {
+                    self.current_color = Color::Reset;
+                    return Some(Some(Color::Reset));
+                }
+            }
         }
 
         // 3. Status badge / footer interaction on bottom row
@@ -935,9 +1143,18 @@ impl ColorPickerModal {
                 }
                 ColorPickerTab::HexInput => {
                     if rel_x >= 56 {
-                        self.tab = ColorPickerTab::Palette256;
+                        self.tab = ColorPickerTab::ThemePalette;
+                        self.align_theme_selection_to_current();
                         return None;
                     } else if rel_x >= 40 {
+                        return Some(Some(self.current_color));
+                    }
+                }
+                ColorPickerTab::ThemePalette => {
+                    if rel_x >= 54 {
+                        self.tab = ColorPickerTab::Palette256;
+                        return None;
+                    } else if rel_x >= 38 {
                         return Some(Some(self.current_color));
                     }
                 }
@@ -963,6 +1180,7 @@ impl ColorPickerModal {
         let t1_active = self.tab == ColorPickerTab::Palette256;
         let t2_active = self.tab == ColorPickerTab::TrueColorHsv;
         let t3_active = self.tab == ColorPickerTab::HexInput;
+        let t4_active = self.tab == ColorPickerTab::ThemePalette;
 
         let active_style = styles.selected_tab.add_modifier(Modifier::BOLD);
         let inactive_style = styles.unselected_tab;
@@ -982,16 +1200,16 @@ impl ColorPickerModal {
         } else {
             inactive_style
         };
-        let t4_s = if self.current_color == Color::Reset {
+        let t4_s = if t4_active {
             active_style
         } else {
-            Style::default().fg(Color::Yellow)
+            inactive_style
         };
 
         let t1_text = " [1: 256 Palette] ";
         let t2_text = " [2: TrueColor] ";
         let t3_text = " [3: Hex Code] ";
-        let t4_text = " [Del: Inherit] ";
+        let t4_text = " [4: Theme] ";
 
         let t1_x = inner.x + 1;
         let t2_x = t1_x + t1_text.len() as u16;
@@ -1034,6 +1252,7 @@ impl ColorPickerModal {
             ColorPickerTab::Palette256 => self.render_palette_view(inner, styles, buf),
             ColorPickerTab::TrueColorHsv => self.render_hsv_view(inner, styles, buf),
             ColorPickerTab::HexInput => self.render_hex_view(inner, styles, buf),
+            ColorPickerTab::ThemePalette => self.render_theme_palette_view(inner, styles, buf),
         }
 
         // 3. Render optional checkboxes on row inner.height - 2
@@ -1228,6 +1447,130 @@ impl ColorPickerModal {
             inner.x + 2,
             badge_y,
             &badge_line,
+            inner.width.saturating_sub(3),
+        );
+    }
+
+    /// Renders the 16x16 swatch grid of colors currently utilized in the active theme.
+    fn render_theme_palette_view(
+        &self,
+        inner: Rect,
+        styles: &ResolvedThemeStyles,
+        buf: &mut Buffer,
+    ) {
+        let grid_x = inner.x + 2;
+        let grid_y = inner.y + 2;
+
+        if self.theme_palette.is_empty() {
+            buf.set_string(grid_x, grid_y, "No theme colors available.", styles.gutter);
+        } else {
+            for row in 0..16u8 {
+                for col in 0..16u8 {
+                    let slot = (row as usize) * 16 + (col as usize);
+                    let Some(&color) = self.theme_palette.get(slot) else {
+                        continue;
+                    };
+                    let px = grid_x + (col as u16 * 3);
+                    let py = grid_y + row as u16;
+                    let is_selected = slot == self.theme_selected_idx;
+                    let (cell_str, cell_style) = if is_selected {
+                        let (r, g, b) = color_to_rgb(color);
+                        let lum = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
+                        let fg_color = if lum > 128 {
+                            Color::Black
+                        } else {
+                            Color::White
+                        };
+                        (
+                            " X",
+                            Style::default()
+                                .fg(fg_color)
+                                .bg(color)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                    } else {
+                        ("  ", Style::default().bg(color).fg(Color::Reset))
+                    };
+                    buf.set_string(px, py, cell_str, cell_style);
+                }
+            }
+        }
+
+        // Side preview & info panel
+        let info_x = grid_x + 50;
+        let info_y = grid_y + 2;
+        let (r, g, b) = color_to_rgb(self.current_color);
+
+        buf.set_string(info_x, info_y, "Swatch (Theme):", styles.gutter);
+        if self.current_color == Color::Reset {
+            buf.set_string(
+                info_x,
+                info_y + 1,
+                "[Inherit]",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            );
+            buf.set_string(
+                info_x,
+                info_y + 3,
+                "Value: Inherit",
+                Style::default().fg(Color::White),
+            );
+        } else {
+            buf.set_string(
+                info_x,
+                info_y + 1,
+                "████████",
+                Style::default().fg(self.current_color),
+            );
+            buf.set_string(
+                info_x,
+                info_y + 3,
+                format!("Hex: #{r:02x}{g:02x}{b:02x}"),
+                styles.accent.add_modifier(Modifier::BOLD),
+            );
+            buf.set_string(
+                info_x,
+                info_y + 4,
+                format!("R:{:<3} G:{:<3}", r, g),
+                styles.gutter,
+            );
+            buf.set_string(info_x, info_y + 5, format!("B:{:<3}", b), styles.gutter);
+            let ansi_label = match self.current_color {
+                Color::Indexed(c) => format!("ANSI: {:3}", c),
+                _ => format!("ANSI: ~{:3}", self.selected_256),
+            };
+            buf.set_string(info_x, info_y + 6, ansi_label, styles.gutter);
+        }
+
+        buf.set_string(
+            info_x,
+            info_y + 8,
+            "[ Inherit (-1) ]",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        );
+
+        let badge_y = inner.y + inner.height.saturating_sub(1);
+        let hint_line = Line::from(vec![
+            Span::styled(" [", styles.border),
+            Span::styled("██", Style::default().fg(self.current_color)),
+            Span::styled("] ", styles.border),
+            Span::styled(
+                format!("#{r:02x}{g:02x}{b:02x}"),
+                styles.accent.add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "  (Arrows: Swatch | Enter: Select | Del: Inherit | Tab: Modes) ",
+                styles.help_text,
+            ),
+        ]);
+        buf.set_line(
+            inner.x + 2,
+            badge_y,
+            &hint_line,
             inner.width.saturating_sub(3),
         );
     }
