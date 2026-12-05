@@ -3615,19 +3615,14 @@ fn main() -> Result<()> {
                         MenuAction::Help => {
                             let ctx = make_macro_ctx!(&config);
                             let cfg_dir = ctx.effective_config_dir();
-                            let asset_cand = cfg_dir.join("assets/bashmenu.md");
-                            let cand = cfg_dir.join("bashmenu.md");
+                            let asset_cand = cfg_dir.join("assets/docs/index.md");
+                            let dev_cand = ctx.dev_dir.join("assets/docs/index.md");
                             let doc_path = if asset_cand.exists() {
                                 asset_cand
-                            } else if cand.exists() {
-                                cand
+                            } else if dev_cand.exists() {
+                                dev_cand
                             } else {
-                                let dev_cand = ctx.dev_dir.join("assets/bashmenu.md");
-                                if dev_cand.exists() {
-                                    dev_cand
-                                } else {
-                                    resolve_file_path(Path::new("assets/bashmenu.md"), cli.local)
-                                }
+                                resolve_file_path(Path::new("assets/docs/index.md"), cli.local)
                             };
                             if doc_path.exists() {
                                 let pager_bin = locate_tool("bmpager");
