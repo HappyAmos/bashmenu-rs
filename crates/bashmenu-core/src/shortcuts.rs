@@ -388,6 +388,7 @@ impl ShortcutEntry {
         match &self.r#type {
             MenuItemType::Editor => "[EDT]",
             MenuItemType::Confirm => "[CFM]",
+            MenuItemType::Menu => "[MNU]",
             MenuItemType::Notebook => "[NBK]",
             MenuItemType::ThemeSelector => "[THM]",
             MenuItemType::LayoutPicker => "[LAY]",

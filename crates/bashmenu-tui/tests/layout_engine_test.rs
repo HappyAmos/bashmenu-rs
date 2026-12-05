@@ -224,6 +224,7 @@ fn test_menu_view_renders_rtl_compact_and_centered_presets_with_hit_map() {
     let defaults_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults");
     let make_menu = || MenuSchema {
         title: "HTML Layout Demo".to_string(),
+        icon: None,
         items: vec![
             MenuItem {
                 label: "First Item [info]".to_string(),
@@ -377,6 +378,7 @@ fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
     let mut view = MenuView::new(
         MenuSchema {
             title: "Top Status".to_string(),
+            icon: None,
             items: vec![MenuItem {
                 label: "Alpha".to_string(),
                 r#type: MenuItemType::Command,
@@ -458,6 +460,7 @@ fn test_minimal_html_layout_omits_gutters_indicator_icon_tag_and_plugins() {
     let mut view = MenuView::new(
         MenuSchema {
             title: "Minimal".to_string(),
+            icon: None,
             items: vec![MenuItem {
                 label: "Alpha Entry [SECRET_TAG]".to_string(),
                 icon: Some("@".to_string()),
@@ -651,6 +654,7 @@ fn test_ctrl_g_help_gutter_expansion_in_compact_and_full_menu_layouts() {
     let mut view = MenuView::new(
         MenuSchema {
             title: "Compact Full".to_string(),
+            icon: None,
             items,
             ..MenuSchema::default()
         },

@@ -434,6 +434,24 @@ pub fn delete_item(menu: &mut MenuSchema, path: &[usize]) -> Option<MenuItem> {
     }
 }
 
+/// Inserts a new item as the first child inside the submenu at `path` (falls back
+/// to `insert_item_after` if `path` is not a submenu).
+pub fn insert_item_into_submenu(
+    menu: &mut MenuSchema,
+    path: &[usize],
+    new_item: MenuItem,
+) -> Vec<usize> {
+    if let Some(target) = find_item_mut(menu, path) {
+        if let Some(ref mut sub) = target.submenu {
+            sub.items.insert(0, new_item);
+            let mut new_path = path.to_vec();
+            new_path.push(0);
+            return new_path;
+        }
+    }
+    insert_item_after(menu, path, new_item)
+}
+
 /// Inserts a new item directly after the current node
 pub fn insert_item_after(menu: &mut MenuSchema, path: &[usize], new_item: MenuItem) -> Vec<usize> {
     let Some(&last_idx) = path.last() else {
@@ -470,6 +488,7 @@ pub fn mutate_item_type(item: &mut MenuItem, new_type_str: &str) {
 
     let target_type = match new_type_str {
         "submenu" => MenuItemType::Submenu,
+        "menu" => MenuItemType::Menu,
         "command" => MenuItemType::Command,
         "script" => MenuItemType::Script,
         "config" => MenuItemType::Config,
@@ -519,7 +538,7 @@ pub fn mutate_item_type(item: &mut MenuItem, new_type_str: &str) {
                 item.submenu = None;
             }
         }
-        MenuItemType::Editor | MenuItemType::Notebook => {
+        MenuItemType::Editor | MenuItemType::Notebook | MenuItemType::Menu => {
             if item.file.is_none() {
                 item.file = item
                     .action
@@ -580,22 +599,32 @@ pub fn export_menu_schema(
         ExportScope::SelectedNode => {
             if let Some(item) = find_item(root, selected_path) {
                 if let Some(ref sub) = item.submenu {
-                    let title = if sub.title.trim().is_empty() {
+                    let sub_t = sub.title.trim();
+                    let label_t = item.label.trim();
+                    let title = if sub_t.is_empty()
+                        || (sub_t.eq_ignore_ascii_case("new submenu")
+                            && !label_t.is_empty()
+                            && !label_t.eq_ignore_ascii_case("new submenu"))
+                    {
                         item.label.clone()
                     } else {
                         sub.title.clone()
                     };
-                    MenuSchema {
+                    let mut schema = MenuSchema {
                         title,
                         items: sub.items.clone(),
                         ..MenuSchema::default()
-                    }
+                    };
+                    schema.set_icon(item.icon.clone());
+                    schema
                 } else {
-                    MenuSchema {
+                    let mut schema = MenuSchema {
                         title: item.label.clone(),
                         items: vec![item.clone()],
                         ..MenuSchema::default()
-                    }
+                    };
+                    schema.set_icon(item.icon.clone());
+                    schema
                 }
             } else {
                 root.clone()
@@ -616,6 +645,7 @@ pub fn import_menu_schema(
     let items_to_insert: Vec<MenuItem> = match wrap {
         ImportWrapMode::UnwrapItems => imported.items,
         ImportWrapMode::WrapAsSubmenu => {
+            let icon = imported.icon().map(ToOwned::to_owned);
             let title = if imported.title.trim().is_empty() {
                 "Imported".to_string()
             } else {
@@ -623,6 +653,7 @@ pub fn import_menu_schema(
             };
             vec![MenuItem {
                 label: title.clone(),
+                icon,
                 r#type: MenuItemType::Submenu,
                 submenu: Some(Submenu {
                     title,
@@ -696,6 +727,21 @@ pub fn slugify_export_filename(name: &str) -> String {
     } else {
         format!("{trimmed}.mnu")
     }
+}
+
+/// Left-truncates `text` with `"..."` when its character count exceeds `max_w`,
+/// keeping the rightmost characters (such as the filename at the end of a path) visible.
+pub fn truncate_left_with_ellipsis(text: &str, max_w: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_w {
+        return text.to_string();
+    }
+    if max_w <= 3 {
+        return ".".repeat(max_w);
+    }
+    let keep = max_w - 3;
+    let tail: String = chars[chars.len() - keep..].iter().collect();
+    format!("...{}", tail)
 }
 
 /// Traverses the menu hierarchy down to `parent_path` and returns a mutable reference to the containing item vector.

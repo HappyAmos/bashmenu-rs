@@ -740,6 +740,54 @@ pub fn extract_info_macro_path(text: &str) -> Option<String> {
     find_info_macro_span(text).map(|(_, _, p)| p)
 }
 
+/// Finds the byte span and inner path expression of the first unescaped
+/// `{menu:<path>}` macro in `text` (case-insensitive `menu:`, supports nested
+/// `{...}` placeholders and optional surrounding quotes).
+pub fn find_menu_macro_span(text: &str) -> Option<(usize, usize, String)> {
+    let lower = text.to_ascii_lowercase();
+    let mut search = 0usize;
+    let (start, content_start) = loop {
+        let rel = lower[search..].find("{menu:")?;
+        let s = search + rel;
+        if s > 0 && text.as_bytes()[s - 1] == b'{' {
+            search = s + "{menu:".len();
+            continue;
+        }
+        break (s, s + "{menu:".len());
+    };
+    let mut depth = 1usize;
+    for (rel_idx, ch) in text[content_start..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let end = content_start + rel_idx + 1;
+                    let raw = text[content_start..content_start + rel_idx].trim();
+                    let inner = if (raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2)
+                        || (raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2)
+                    {
+                        raw[1..raw.len() - 1].trim().to_string()
+                    } else {
+                        raw.to_string()
+                    };
+                    if inner.is_empty() {
+                        return None;
+                    }
+                    return Some((start, end, inner));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Extracts the inner path expression from the first `{menu:<path>}` macro in `text`.
+pub fn extract_menu_macro_path(text: &str) -> Option<String> {
+    find_menu_macro_span(text).map(|(_, _, p)| p)
+}
+
 /// Evaluates the human-readable terminal color mode label from environment variables.
 pub fn evaluate_color_mode(
     color_tier_override: Option<&str>,

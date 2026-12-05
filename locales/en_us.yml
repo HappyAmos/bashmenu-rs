@@ -127,6 +127,10 @@ bashmenu:
   toast_config_syntax_msg: "{err}\nFile preserved on disk; fix YAML syntax before saving settings."
   toast_config_reload_title: "Config Reload Failed (bashmenu.yml)"
   toast_config_reload_msg: "YAML syntax error: {err}"
+  menu_link_error_title: "Linked Menu Error"
+  menu_link_max_depth: "Maximum menu depth reached ({max}). Increase settings.max_menu_depth in bashmenu.yml if needed."
+  menu_link_cycle: "Menu link cycle detected: '{path}' is already open on the navigation stack."
+  menu_link_load_failed: "Failed to load linked menu '{path}':\n\n{err}"
   toast_fb_perm_title: "Warning: Framebuffer Permission"
   toast_fb_perm_msg: "Cannot open /dev/fb0 (permission denied). Run 'sudo usermod -aG video $USER' or './install.sh' for TrueColor console graphics."
   toast_fb_desktop_title: "Desktop Terminal Mode"
@@ -220,6 +224,7 @@ menuedit:
   export_file_title: "Export Menu As"
   export_success: "Exported {count} item(s) to {file}"
   export_failed: "Export failed: {err}"
+  export_overwrite_prompt: "Overwrite {file}?"
   import_title: "Import Menu"
   import_file_title: "Select Menu File to Import"
   import_empty: "Selected menu file has no items to import"
@@ -632,6 +637,7 @@ help:
     | {{env:<var_name>}} | Environment variable value (e.g. {{env:USER}}) |
     | {{env}} / {{environment}} | Environment inspection modal / overview table |
     | {{info:<path>}} / {{imarkdown:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
+    | {{menu:<path>}} | Links an external `.mnu` menu file as a live submenu (lazy-loaded, respects `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | Concatenates two or more strings/macros (supports nesting, e.g. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Built-in action: opens BashMenu documentation manual |
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |

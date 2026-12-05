@@ -126,6 +126,10 @@ bashmenu:
   toast_config_syntax_msg: "{err}\nتم الحفاظ على الملف على القرص؛ أصلح صيغة YAML قبل حفظ الإعدادات."
   toast_config_reload_title: "فشل إعادة تحميل الإعدادات (bashmenu.yml)"
   toast_config_reload_msg: "خطأ في صيغة YAML: {err}"
+  menu_link_error_title: "خطأ في القائمة المرتبطة"
+  menu_link_max_depth: "تم الوصول إلى الحد الأقصى لعمق القائمة ({max}). قم بزيادة settings.max_menu_depth في bashmenu.yml عند الحاجة."
+  menu_link_cycle: "تم اكتشاف حلقة مفرغة في القائمة: '{path}' مفتوحة بالفعل في مسار التنقل."
+  menu_link_load_failed: "فشل تحميل القائمة المرتبطة '{path}':\n\n{err}"
   toast_fb_perm_title: "تحذير: صلاحية مخزن الإطارات"
   toast_fb_perm_msg: "تعذر فتح /dev/fb0 (تم رفض الإذن). شغّل 'sudo usermod -aG video $USER' أو './install.sh' لتمكين رسومات وحدة التحكم TrueColor."
   toast_fb_desktop_title: "وضع طرفية سطح المكتب"
@@ -219,6 +223,7 @@ menuedit:
   export_file_title: "تصدير القائمة باسم"
   export_success: "تم تصدير {count} عنصر إلى {file}"
   export_failed: "فشل التصدير: {err}"
+  export_overwrite_prompt: "هل تريد استبدال {file}؟"
   import_title: "استيراد القائمة"
   import_file_title: "اختر ملف قائمة للاستيراد"
   import_empty: "ملف القائمة المحدد لا يحتوي على عناصر للاستيراد"
@@ -631,6 +636,7 @@ help:
     | {{env:<var_name>}} | قيمة متغير بيئة (مثل {{env:USER}}) |
     | {{env}} / {{environment}} | نافذة فحص البيئة / جدول النظرة العامة |
     | {{info:<path>}} / {{imarkdown:<path>}} | يعرض ملف Markdown / Markdown تفاعلي مع ترويسة YAML أمامية (title, width, height, interactive) |
+    | {{menu:<path>}} | يربط ملف قائمة `.mnu` خارجي كقائمة فرعية حية (تحميل عند الفتح مع احترام `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | يدمج نصين أو أكثر (يدعم التداخل، مثل {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | إجراء مدمج: يفتح دليل توثيق BashMenu |
     | {{theme_picker}} | إجراء مدمج: يفتح منتقي السمات التفاعلي |

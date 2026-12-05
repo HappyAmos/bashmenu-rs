@@ -53,6 +53,8 @@ pub struct EditorBuffer {
     pub base_sha256: String,
     /// Count of keystrokes since last swap file flush
     pub keystroke_counter: usize,
+    /// Timestamp of most recent unflushed edit (used for idle swap auto-flush)
+    pub last_edit_at: Option<std::time::Instant>,
     /// Status bar notification string
     pub status_message: String,
     /// Stack of prior states for undo operations
@@ -87,6 +89,7 @@ impl EditorBuffer {
             base_mtime: 0.0,
             base_sha256: String::new(),
             keystroke_counter: 0,
+            last_edit_at: None,
             status_message: "New Buffer".to_string(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -209,6 +212,7 @@ impl EditorBuffer {
             base_mtime,
             base_sha256,
             keystroke_counter: 0,
+            last_edit_at: None,
             status_message: "Ready".to_string(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -270,6 +274,8 @@ impl EditorBuffer {
             .unwrap_or(0.0);
         self.base_sha256 = compute_file_sha256(path);
         self.is_modified = false;
+        self.keystroke_counter = 0;
+        self.last_edit_at = None;
         self.status_message = format!("Saved {} lines to disk", self.lines.len());
         self.cleanup_swap();
         Ok(())
@@ -279,10 +285,24 @@ impl EditorBuffer {
     fn record_edit(&mut self) {
         self.is_modified = true;
         self.keystroke_counter += 1;
+        self.last_edit_at = Some(std::time::Instant::now());
         if self.keystroke_counter >= 20 {
             self.flush_swap();
             self.keystroke_counter = 0;
+            self.last_edit_at = None;
         }
+    }
+
+    /// Flushes the swap file if there are unflushed edits and at least `idle` has
+    /// elapsed since the last edit. Returns `true` when a flush occurred.
+    pub fn flush_swap_if_idle(&mut self, idle: std::time::Duration) -> bool {
+        if self.keystroke_counter > 0 && self.last_edit_at.is_some_and(|t| t.elapsed() >= idle) {
+            let ok = self.flush_swap();
+            self.keystroke_counter = 0;
+            self.last_edit_at = None;
+            return ok;
+        }
+        false
     }
 
     /// Records an undo snapshot of lines, cursor, and mark state
@@ -546,6 +566,9 @@ impl EditorBuffer {
         }
         self.clamp_cursor();
         self.record_edit();
+        self.flush_swap();
+        self.keystroke_counter = 0;
+        self.last_edit_at = None;
         self.status_message = "Pasted".to_string();
         true
     }

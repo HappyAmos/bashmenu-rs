@@ -1001,6 +1001,11 @@ fn main() -> Result<()> {
         .with_shortcuts(shortcuts_cfg.shortcuts.clone())
         .with_leader_key(shortcuts_cfg.leader_key.clone())
         .with_allow_command_macros(!cli.local);
+    let root_menu_canonical = std::fs::canonicalize(&menu_path)
+        .unwrap_or_else(|_| menu_path.clone())
+        .to_string_lossy()
+        .to_string();
+    menu_view.set_root_source_file(root_menu_canonical);
     let initial_wallpaper = config.resolve_wallpaper(active_theme);
     menu_view.set_wallpaper(initial_wallpaper.clone());
     if let Some(show) = config.settings.show_menu_shortcuts {
@@ -3556,8 +3561,21 @@ fn main() -> Result<()> {
                                             .unwrap_or(MenuAction::None)
                                     } else {
                                         let item = entry.to_menu_item();
+                                        let is_ext_menu = item.r#type == MenuItemType::Menu
+                                            || item
+                                                .action
+                                                .as_deref()
+                                                .and_then(bashmenu_core::extract_menu_macro_path)
+                                                .is_some()
+                                            || item
+                                                .command
+                                                .as_deref()
+                                                .and_then(bashmenu_core::extract_menu_macro_path)
+                                                .is_some();
                                         if item.r#type == MenuItemType::Notebook {
                                             MenuAction::OpenNotebook(Box::new(item))
+                                        } else if is_ext_menu {
+                                            MenuAction::OpenExternalMenu(Box::new(item))
                                         } else {
                                             MenuAction::Execute(Box::new(item))
                                         }
@@ -3574,8 +3592,25 @@ fn main() -> Result<()> {
                                                     .unwrap_or(MenuAction::None)
                                             } else {
                                                 let item = entry.to_menu_item();
+                                                let is_ext_menu = item.r#type == MenuItemType::Menu
+                                                    || item
+                                                        .action
+                                                        .as_deref()
+                                                        .and_then(
+                                                            bashmenu_core::extract_menu_macro_path,
+                                                        )
+                                                        .is_some()
+                                                    || item
+                                                        .command
+                                                        .as_deref()
+                                                        .and_then(
+                                                            bashmenu_core::extract_menu_macro_path,
+                                                        )
+                                                        .is_some();
                                                 if item.r#type == MenuItemType::Notebook {
                                                     MenuAction::OpenNotebook(Box::new(item))
+                                                } else if is_ext_menu {
+                                                    MenuAction::OpenExternalMenu(Box::new(item))
                                                 } else {
                                                     MenuAction::Execute(Box::new(item))
                                                 }
@@ -3688,14 +3723,20 @@ fn main() -> Result<()> {
                         }
                         MenuAction::EditMenu => {
                             let menuedit_bin = locate_tool("menuedit");
-                            let path_indices = menu_view.selected_path();
+                            let target_menu_path = menu_view
+                                .current_source_menu_file()
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| menu_path.clone());
+                            let path_indices = menu_view.selected_path_within_current_file();
                             let path_str = path_indices
                                 .iter()
                                 .map(|i| i.to_string())
                                 .collect::<Vec<_>>()
                                 .join(",");
                             let sel_title = menu_view.selected_item().map(|it| it.label.clone());
-                            let title_chain = menu_view.active_title_chain().join(" > ");
+                            let title_chain = menu_view
+                                .active_title_chain_within_current_file()
+                                .join(" > ");
                             let eff =
                                 TransitionEffect::parse(config.settings.transition.as_deref());
                             if eff != TransitionEffect::None && eff != TransitionEffect::Instant {
@@ -3706,7 +3747,7 @@ fn main() -> Result<()> {
                             let _ = guard.suspend_keep_alt(|| {
                                 let mut cmd = Command::new(&menuedit_bin);
                                 bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                cmd.arg("-f").arg(&menu_path);
+                                cmd.arg("-f").arg(&target_menu_path);
                                 if !path_str.is_empty() {
                                     cmd.arg("--select-path").arg(&path_str);
                                 }
@@ -3894,6 +3935,91 @@ fn main() -> Result<()> {
                             last_interaction = Instant::now();
                             pending_transition = true;
                             pending_action = Some(MenuAction::Reload);
+                        }
+                        MenuAction::OpenExternalMenu(item) => {
+                            let max_depth = config.settings.effective_max_menu_depth();
+                            if menu_view.stack_depth() >= max_depth {
+                                let title = t!("bashmenu.menu_link_error_title");
+                                let depth_str = max_depth.to_string();
+                                let msg = t!("bashmenu.menu_link_max_depth", max => &depth_str);
+                                push_error_toast(&mut toast_rack, &title, msg, 6.0);
+                            } else {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let raw_path = item
+                                    .action
+                                    .as_deref()
+                                    .and_then(bashmenu_core::extract_menu_macro_path)
+                                    .or_else(|| {
+                                        item.command
+                                            .as_deref()
+                                            .and_then(bashmenu_core::extract_menu_macro_path)
+                                    })
+                                    .or_else(|| item.file.clone())
+                                    .or_else(|| item.action.clone())
+                                    .or_else(|| item.command.clone())
+                                    .unwrap_or_default();
+                                let parent_dir = menu_view
+                                    .current_source_menu_file()
+                                    .and_then(|p| Path::new(p).parent())
+                                    .or_else(|| menu_path.parent());
+                                let resolved = bashmenu_core::resolve_linked_menu_path(
+                                    &raw_path, parent_dir, &ctx,
+                                );
+                                let canonical = std::fs::canonicalize(&resolved)
+                                    .unwrap_or_else(|_| resolved.clone());
+                                let canonical_str = canonical.to_string_lossy().to_string();
+
+                                if menu_view.contains_source_file(&canonical_str) {
+                                    let title = t!("bashmenu.menu_link_error_title");
+                                    let msg =
+                                        t!("bashmenu.menu_link_cycle", path => &canonical_str);
+                                    push_error_toast(&mut toast_rack, &title, msg, 6.0);
+                                } else {
+                                    match load_menu(&resolved) {
+                                        Ok(ext_menu) => {
+                                            let eff = TransitionEffect::parse(
+                                                config.settings.transition.as_deref(),
+                                            );
+                                            if eff != TransitionEffect::None
+                                                && eff != TransitionEffect::Instant
+                                            {
+                                                let _ = guard.draw_with_transition_out(
+                                                    eff,
+                                                    trans_speed,
+                                                    |f| {
+                                                        menu_view.render(f.area(), f.buffer_mut());
+                                                    },
+                                                );
+                                            }
+                                            let title = if ext_menu.title.trim().is_empty() {
+                                                item.label.clone()
+                                            } else {
+                                                ext_menu.title
+                                            };
+                                            menu_view.push_external_menu(
+                                                title,
+                                                ext_menu.items,
+                                                canonical_str,
+                                            );
+                                        }
+                                        Err(e) => {
+                                            let title = t!("bashmenu.menu_link_error_title");
+                                            let path_str = resolved.display().to_string();
+                                            let err_str = e.to_string();
+                                            let msg = t!(
+                                                "bashmenu.menu_link_load_failed",
+                                                path => &path_str,
+                                                err => &err_str
+                                            );
+                                            active_modal =
+                                                ActiveModal::Help(HelpModal::new(&title, &msg));
+                                        }
+                                    }
+                                }
+                            }
                         }
                         MenuAction::OpenNotebook(item) => {
                             let eff =

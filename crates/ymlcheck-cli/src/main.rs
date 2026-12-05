@@ -119,6 +119,7 @@ const VALID_OPTION_TYPES: &[&str] = &[
     "command",
     "script",
     "submenu",
+    "menu",
     "config",
     "toggle",
     "editor",

@@ -2786,8 +2786,10 @@ fn hit_test_preview_with_layout(
         }
         PreviewMode::TextEditor => {
             let bot_y = right_area.y + right_area.height.saturating_sub(1);
-            let footer_y = bot_y.saturating_sub(1);
-            let status_y = footer_y.saturating_sub(1);
+            let status_y = bot_y.saturating_sub(1);
+            let help_r2_y = status_y.saturating_sub(1);
+            let help_r1_y = help_r2_y.saturating_sub(1);
+            let divider_y = help_r1_y.saturating_sub(1);
             let max_x = p_inner_x + p_avail_w;
 
             if row == right_area.y {
@@ -2836,13 +2838,39 @@ fn hit_test_preview_with_layout(
             if row == p_inner_y + 1 {
                 return Some(("divider", row, p_inner_x, max_x));
             }
-            if row == status_y {
-                return Some(("highlight", row, p_inner_x, max_x));
+            if row == divider_y && divider_y > p_inner_y + 1 {
+                return Some(("divider", row, p_inner_x, max_x));
             }
-            if row == footer_y {
+            if (row == help_r1_y || row == help_r2_y) && row > p_inner_y + 1 {
                 return Some(("help_text", row, p_inner_x, max_x));
             }
-            if row >= p_inner_y + 2 && row < status_y {
+            if row == status_y {
+                let pos_end = (p_inner_x + 18).min(max_x); // " Line 3/6, Col 12 "
+                if col >= p_inner_x && col < pos_end {
+                    return Some(("text", row, p_inner_x, pos_end));
+                }
+                let total_badges_w: u16 = 17; // "SYN  IND  WS  MOD"
+                if max_x > pos_end + 1 + total_badges_w {
+                    let b0 = max_x.saturating_sub(total_badges_w + 1);
+                    // SYN (b0..b0+3), IND (b0+5..b0+8) -> accent
+                    if col >= b0 && col < b0 + 3 {
+                        return Some(("accent", row, b0, b0 + 3));
+                    }
+                    if col >= b0 + 5 && col < b0 + 8 {
+                        return Some(("accent", row, b0 + 5, b0 + 8));
+                    }
+                    // WS (b0+10..b0+12) -> gutter
+                    if col >= b0 + 10 && col < b0 + 12 {
+                        return Some(("gutter", row, b0 + 10, b0 + 12));
+                    }
+                    // MOD (b0+14..b0+17) -> toast_warning
+                    if col >= b0 + 14 && col < b0 + 17 {
+                        return Some(("toast_warning", row, b0 + 14, b0 + 17));
+                    }
+                }
+                return Some(("background", row, p_inner_x, max_x));
+            }
+            if row >= p_inner_y + 2 && row < divider_y {
                 if col >= p_inner_x && col < p_inner_x + 5 {
                     return Some(("line_numbers", row, p_inner_x, p_inner_x + 5));
                 }
@@ -4013,6 +4041,85 @@ mod tests {
             )
             .map(|r| r.0),
             Some("text")
+        );
+        // 2:Editor tab: bottom divider, 2-row help gutter, and bottom status gutter + badges
+        let bot_y = right_area.y + right_area.height - 1;
+        let status_y = bot_y - 1;
+        let help_r2_y = status_y - 1;
+        let help_r1_y = help_r2_y - 1;
+        let divider_y = help_r1_y - 1;
+        let p_avail_w_ed = right_area.width.saturating_sub(4);
+        let max_x_ed = p_inner_x + p_avail_w_ed;
+        let b0 = max_x_ed.saturating_sub(18);
+        assert_eq!(
+            hit_test_preview(
+                p_inner_x + 2,
+                divider_y,
+                right_area,
+                PreviewMode::TextEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("divider")
+        );
+        assert_eq!(
+            hit_test_preview(
+                p_inner_x + 2,
+                help_r1_y,
+                right_area,
+                PreviewMode::TextEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("help_text")
+        );
+        assert_eq!(
+            hit_test_preview(
+                p_inner_x + 2,
+                help_r2_y,
+                right_area,
+                PreviewMode::TextEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("help_text")
+        );
+        assert_eq!(
+            hit_test_preview(
+                p_inner_x + 2,
+                status_y,
+                right_area,
+                PreviewMode::TextEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("text")
+        );
+        assert_eq!(
+            hit_test_preview(b0, status_y, right_area, PreviewMode::TextEditor, false).map(|r| r.0),
+            Some("accent")
+        );
+        assert_eq!(
+            hit_test_preview(
+                b0 + 10,
+                status_y,
+                right_area,
+                PreviewMode::TextEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("gutter")
+        );
+        assert_eq!(
+            hit_test_preview(
+                b0 + 14,
+                status_y,
+                right_area,
+                PreviewMode::TextEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("toast_warning")
         );
 
         // 3:Modals tab: empty interior row inside faux modal -> background

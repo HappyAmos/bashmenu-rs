@@ -930,6 +930,7 @@ impl ItemEditModal {
         }
         match &item.r#type {
             MenuItemType::Submenu => "submenu".to_string(),
+            MenuItemType::Menu => "menu".to_string(),
             MenuItemType::Command => "command".to_string(),
             MenuItemType::Script => "script".to_string(),
             MenuItemType::Config => "config".to_string(),
@@ -983,7 +984,7 @@ impl ItemEditModal {
     pub fn is_nav_type(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "submenu" | "notebook" | "theme_selector" | "layout_picker" | "back" | "exit"
+            "submenu" | "menu" | "notebook" | "theme_selector" | "layout_picker" | "back" | "exit"
         )
     }
 
@@ -1034,7 +1035,7 @@ impl ItemEditModal {
     pub fn shows_action_browse(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "command" | "script" | "editor" | "notebook" | "python"
+            "command" | "script" | "editor" | "notebook" | "menu" | "python"
         )
     }
 
@@ -1147,6 +1148,7 @@ impl ItemEditModal {
         } else {
             self.item.r#type = match new_type {
                 "submenu" => MenuItemType::Submenu,
+                "menu" => MenuItemType::Menu,
                 "command" => MenuItemType::Command,
                 "script" => MenuItemType::Script,
                 "config" => MenuItemType::Config,
@@ -1175,10 +1177,74 @@ impl ItemEditModal {
         }
     }
 
+    /// Returns `true` when `title` is empty or an auto-generated placeholder title
+    /// such as `"New Item"` or `"New <type>"` (e.g. `"New menu"`, `"New command"`).
+    fn is_default_placeholder_title(title: &str) -> bool {
+        let t = title.trim();
+        if t.is_empty() || t.eq_ignore_ascii_case("new item") {
+            return true;
+        }
+        if let Some(rest) = t.strip_prefix("New ").or_else(|| t.strip_prefix("new ")) {
+            let rest = rest.trim();
+            if crate::type_picker::ITEM_TYPES
+                .iter()
+                .any(|(ty, _)| ty.eq_ignore_ascii_case(rest))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Peeks at a linked `.mnu` file and auto-populates empty/default `title` and `icon`
+    /// fields from the linked menu's top-level `title:` and `icon:` metadata without
+    /// overwriting custom values already entered by the user.
+    fn try_autofill_from_linked_menu(&mut self, raw_action: &str) {
+        let candidate = bashmenu_core::extract_menu_macro_path(raw_action).or_else(|| {
+            if self.current_type == "menu" {
+                let t = raw_action.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_string())
+                }
+            } else {
+                None
+            }
+        });
+        let Some(raw_path) = candidate else {
+            return;
+        };
+        let cfg = bashmenu_core::BashMenuConfig::default();
+        let ctx = bashmenu_core::MacroContext::new(&cfg);
+        let resolved = bashmenu_core::resolve_linked_menu_path(&raw_path, None, &ctx);
+        let Ok(ext_menu) = bashmenu_core::load_menu(&resolved) else {
+            return;
+        };
+
+        let curr_title = self.title_input.as_string();
+        if Self::is_default_placeholder_title(&curr_title) && !ext_menu.title.trim().is_empty() {
+            self.title_input.set_text(ext_menu.title.trim());
+        }
+
+        let curr_icon = self.icon_input.as_string();
+        let curr_icon_trimmed = curr_icon.trim();
+        if (curr_icon_trimmed.is_empty() || curr_icon_trimmed == bashmenu_core::DEFAULT_ITEM_ICON)
+            && ext_menu.icon().is_some()
+        {
+            if let Some(ic) = ext_menu.icon() {
+                self.icon_input.set_text(ic);
+            }
+        }
+    }
+
     /// Injects the file picker result path into the appropriate target form input field.
     pub fn set_browse_result(&mut self, target: BrowseTarget, path: &str) {
         match target {
-            BrowseTarget::Action => self.action_input.set_text(path),
+            BrowseTarget::Action => {
+                self.action_input.set_text(path);
+                self.try_autofill_from_linked_menu(path);
+            }
             BrowseTarget::Template => self.template_input.set_text(path),
             BrowseTarget::Target => self.target_input.set_text(path),
             BrowseTarget::StartDir => self.start_dir_input.set_text(path),
@@ -1192,7 +1258,7 @@ impl ItemEditModal {
         match self.current_type.as_str() {
             "command" => t!("menuedit.action_lbl_command"),
             "script" => t!("menuedit.action_lbl_script"),
-            "editor" | "notebook" => t!("menuedit.action_lbl_file"),
+            "editor" | "notebook" | "menu" => t!("menuedit.action_lbl_file"),
             "config" | "toggle" | "radio" => t!("menuedit.action_lbl_config"),
             "python" => t!("menuedit.action_lbl_python"),
             "submenu" => t!("menuedit.action_lbl_submenu"),
@@ -1205,6 +1271,7 @@ impl ItemEditModal {
         let badge = match self.current_type.as_str() {
             "{divider}" | "divider" => "[DIV]",
             "submenu" => "[DIR]",
+            "menu" => "[MNU]",
             "command" => "[CMD]",
             "script" => "[SCR]",
             "config" => "[CFG]",
@@ -1227,6 +1294,7 @@ impl ItemEditModal {
         let desc = match self.current_type.as_str() {
             "{divider}" | "divider" => "Visual Divider Line",
             "submenu" => "Submenu Folder",
+            "menu" => "Linked Menu File",
             "command" => "Shell Command",
             "script" => "Script File",
             "config" => "Config Setting",
@@ -1786,9 +1854,34 @@ impl ItemEditModal {
         item.extra.remove("char");
         item.extra.remove("length");
 
-        let title = self.title_input.as_string().trim().to_string();
-        let icon = self.icon_input.as_string().trim().to_string();
+        let mut title = self.title_input.as_string().trim().to_string();
+        let mut icon = self.icon_input.as_string().trim().to_string();
         let action = self.action_input.as_string().trim().to_string();
+
+        // Auto-populate empty/default title & icon from linked `.mnu` metadata
+        if let Some(raw_path) = bashmenu_core::extract_menu_macro_path(&action).or_else(|| {
+            if self.current_type == "menu" && !action.is_empty() {
+                Some(action.clone())
+            } else {
+                None
+            }
+        }) {
+            let cfg = bashmenu_core::BashMenuConfig::default();
+            let ctx = bashmenu_core::MacroContext::new(&cfg);
+            let resolved = bashmenu_core::resolve_linked_menu_path(&raw_path, None, &ctx);
+            if let Ok(ext_menu) = bashmenu_core::load_menu(&resolved) {
+                if Self::is_default_placeholder_title(&title) && !ext_menu.title.trim().is_empty() {
+                    title = ext_menu.title.trim().to_string();
+                }
+                if (icon.is_empty() || icon == bashmenu_core::DEFAULT_ITEM_ICON)
+                    && ext_menu.icon().is_some()
+                {
+                    if let Some(ic) = ext_menu.icon() {
+                        icon = ic.to_string();
+                    }
+                }
+            }
+        }
         let prompt = self.prompt_input.as_string().trim().to_string();
         let on_yes = self.on_yes_input.as_string().trim().to_string();
         let on_no = self.on_no_input.as_string().trim().to_string();
@@ -1851,7 +1944,7 @@ impl ItemEditModal {
                     item.command = None;
                     item.file = None;
                 }
-                "editor" | "notebook" => {
+                "editor" | "notebook" | "menu" => {
                     item.file = if action.is_empty() {
                         None
                     } else {

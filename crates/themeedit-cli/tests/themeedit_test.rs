@@ -2393,7 +2393,7 @@ fn test_preview_fixes_shortcuts_panes_footers_themeedit_rows_and_toast_bg_isolat
     let back_col = area.x + footer_row.find("Back").expect("Back footer label") as u16;
     assert_eq!(buf[(back_col, footer_y)].fg, Color::Indexed(120));
 
-    // 2. Editor tab footer "^X Exit" label uses help_text color consistently with Help/Save/Open.
+    // 2. Editor tab 2-row help gutter (above bottom status gutter) uses help_text color.
     buf.reset();
     render_preview_pane(
         area,
@@ -2402,13 +2402,18 @@ fn test_preview_fixes_shortcuts_panes_footers_themeedit_rows_and_toast_bg_isolat
         &sc_styles,
         &mut compositor,
     );
-    let ed_footer_row = buffer_row_text(&buf, area, footer_y);
-    for word in ["Help", "Save", "Open", "Exit"] {
-        let col = area.x + ed_footer_row.find(word).expect("Editor footer word") as u16;
+    let ed_help_r1_y = footer_y - 2;
+    let ed_help_r2_y = footer_y - 1;
+    let ed_help_r1 = buffer_row_text(&buf, area, ed_help_r1_y);
+    let ed_help_r2 = buffer_row_text(&buf, area, ed_help_r2_y);
+    let col_help = area.x + ed_help_r1.find("Help").expect("Editor help r1") as u16;
+    assert_eq!(buf[(col_help, ed_help_r1_y)].fg, Color::Indexed(120));
+    for word in ["Save", "Open", "Exit"] {
+        let col = area.x + ed_help_r2.find(word).expect("Editor help r2 word") as u16;
         assert_eq!(
-            buf[(col, footer_y)].fg,
+            buf[(col, ed_help_r2_y)].fg,
             Color::Indexed(120),
-            "Editor footer '{word}' must use help_text color"
+            "Editor help gutter '{word}' must use help_text color"
         );
     }
 
@@ -3230,13 +3235,13 @@ fn test_flash_spans_mode_aware_across_preview_tabs() {
         kind: TokenKind::Color("highlight".to_string()),
     };
 
-    // 2:Editor: text flashes editor code rows (starting at area.y + 4), highlight flashes alt_buffer + status bar
+    // 2:Editor: text flashes editor code rows + bottom status line, highlight flashes alt_buffer
     let ed_text = get_token_preview_spans(&text_tok, area, PreviewMode::TextEditor, &styles);
-    assert_eq!(ed_text.len(), 5);
+    assert_eq!(ed_text.len(), 6);
     assert_eq!(ed_text[0].0, area.y + 4);
+    assert_eq!(ed_text[5].0, area.y + area.height - 2); // bottom status gutter "Line 3/6, Col 12"
     let ed_hl = get_token_preview_spans(&hl_tok, area, PreviewMode::TextEditor, &styles);
     assert!(ed_hl.iter().any(|s| s.0 == area.y + 6)); // alt_buffer: true
-    assert!(ed_hl.iter().any(|s| s.0 == area.y + area.height - 3)); // status bar
 
     // 3:Modals: text flashes both modal body text lines (mod_y+2 and mod_y+3)
     let mod_text = get_token_preview_spans(&text_tok, area, PreviewMode::Modals, &styles);

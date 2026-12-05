@@ -61,6 +61,8 @@ pub enum MenuAction {
     ActivateLeader,
     /// Open a notebook menu
     OpenNotebook(Box<MenuItem>),
+    /// Open a linked external `.mnu` file as a submenu (`type: menu` or `{menu: <path>}`)
+    OpenExternalMenu(Box<MenuItem>),
     /// View/read a notebook note
     ViewNote {
         /// Absolute or relative path to the target notebook YAML file
@@ -93,6 +95,10 @@ struct MenuLevel {
     is_notebook: bool,
     /// Notebook source file path if this level is a notebook view
     notebook_file: Option<String>,
+    /// Whether this navigation level is the root of a linked external `.mnu` file
+    is_external_menu: bool,
+    /// Canonical source `.mnu` file path owning this level (inherited by inline submenus)
+    source_file: Option<String>,
 }
 
 /// The interactive menu widget and state machine
@@ -150,6 +156,8 @@ impl MenuView {
             scroll_offset: 0,
             is_notebook: false,
             notebook_file: None,
+            is_external_menu: false,
+            source_file: None,
         };
 
         let mut config = BashMenuConfig::default();
@@ -416,6 +424,7 @@ impl MenuView {
         let old_stack = std::mem::take(&mut self.stack);
         let root_sel = old_stack.first().map(|l| l.selected_idx).unwrap_or(0);
         let root_scroll = old_stack.first().map(|l| l.scroll_offset).unwrap_or(0);
+        let root_source_file = old_stack.first().and_then(|l| l.source_file.clone());
 
         let mut new_stack = vec![MenuLevel {
             title: menu.title,
@@ -424,6 +433,8 @@ impl MenuView {
             scroll_offset: root_scroll,
             is_notebook: false,
             notebook_file: None,
+            is_external_menu: false,
+            source_file: root_source_file,
         }];
 
         if let Some(root) = new_stack.first_mut() {
@@ -451,7 +462,37 @@ impl MenuView {
                             scroll_offset: curr_old.scroll_offset,
                             is_notebook: true,
                             notebook_file: Some(fp.clone()),
+                            is_external_menu: false,
+                            source_file: curr_old.source_file.clone(),
                         });
+                    }
+                }
+                break;
+            }
+
+            if curr_old.is_external_menu {
+                if let Some(ref fp) = curr_old.source_file {
+                    if let Ok(ext_menu) = bashmenu_core::load_menu(fp) {
+                        let mut sel = curr_old.selected_idx;
+                        if !ext_menu.items.is_empty() && sel >= ext_menu.items.len() {
+                            sel = ext_menu.items.len() - 1;
+                        }
+                        let title = if ext_menu.title.trim().is_empty() {
+                            curr_old.title.clone()
+                        } else {
+                            ext_menu.title
+                        };
+                        new_stack.push(MenuLevel {
+                            title,
+                            items: ext_menu.items,
+                            selected_idx: sel,
+                            scroll_offset: curr_old.scroll_offset,
+                            is_notebook: false,
+                            notebook_file: None,
+                            is_external_menu: true,
+                            source_file: Some(fp.clone()),
+                        });
+                        continue;
                     }
                 }
                 break;
@@ -481,6 +522,7 @@ impl MenuView {
                 if !sub.items.is_empty() && sel >= sub.items.len() {
                     sel = sub.items.len() - 1;
                 }
+                let inherited_source = new_stack.last().and_then(|l| l.source_file.clone());
                 new_stack.push(MenuLevel {
                     title: sub.title.clone(),
                     items: sub.items.clone(),
@@ -488,6 +530,8 @@ impl MenuView {
                     scroll_offset: curr_old.scroll_offset,
                     is_notebook: false,
                     notebook_file: None,
+                    is_external_menu: false,
+                    source_file: inherited_source,
                 });
             } else {
                 break;
@@ -509,8 +553,44 @@ impl MenuView {
         self.current_level().notebook_file.as_deref()
     }
 
+    /// Sets the canonical source `.mnu` file path of the root menu level.
+    pub fn set_root_source_file(&mut self, filepath: String) {
+        if let Some(root) = self.stack.first_mut() {
+            root.source_file = Some(filepath);
+        }
+    }
+
+    /// Returns the source `.mnu` file path owning the currently displayed level.
+    pub fn current_source_menu_file(&self) -> Option<&str> {
+        self.current_level().source_file.as_deref()
+    }
+
+    /// Returns `true` if any active level on the stack already comes from `canonical_path`.
+    pub fn contains_source_file(&self, canonical_path: &str) -> bool {
+        self.stack
+            .iter()
+            .any(|l| l.source_file.as_deref() == Some(canonical_path))
+    }
+
+    /// Pushes a linked external `.mnu` file onto the stack verbatim (no auto-injected items).
+    pub fn push_external_menu(&mut self, title: String, items: Vec<MenuItem>, filepath: String) {
+        self.stack.push(MenuLevel {
+            title,
+            items,
+            selected_idx: 0,
+            scroll_offset: 0,
+            is_notebook: false,
+            notebook_file: None,
+            is_external_menu: true,
+            source_file: Some(filepath),
+        });
+        self.ensure_selectable();
+        self.marquee_tracker.reset();
+    }
+
     /// Pushes a dynamic notebook notes submenu onto the stack
     pub fn push_notebook(&mut self, title: String, items: Vec<MenuItem>, filepath: String) {
+        let inherited_source = self.current_level().source_file.clone();
         self.stack.push(MenuLevel {
             title,
             items,
@@ -518,6 +598,8 @@ impl MenuView {
             scroll_offset: 0,
             is_notebook: true,
             notebook_file: Some(filepath),
+            is_external_menu: false,
+            source_file: inherited_source,
         });
         self.ensure_selectable();
     }
@@ -675,6 +757,46 @@ impl MenuView {
     pub fn active_title_chain(&self) -> Vec<String> {
         let mut chain = Vec::new();
         for level in &self.stack {
+            if level.is_notebook {
+                break;
+            }
+            if let Some(item) = level.items.get(level.selected_idx) {
+                let clean = crate::strip_bbcode(&item.label).trim().to_string();
+                if !clean.is_empty() {
+                    chain.push(clean);
+                }
+            }
+        }
+        chain
+    }
+
+    /// Returns the index path to the selected item relative to the active `.mnu` file root
+    /// (starting at the nearest linked external menu level, or root `0`).
+    pub fn selected_path_within_current_file(&self) -> Vec<usize> {
+        let start = self
+            .stack
+            .iter()
+            .rposition(|l| l.is_external_menu)
+            .unwrap_or(0);
+        let mut path = Vec::new();
+        for level in &self.stack[start..] {
+            if level.is_notebook {
+                break;
+            }
+            path.push(level.selected_idx);
+        }
+        path
+    }
+
+    /// Returns the active title chain relative to the active `.mnu` file root.
+    pub fn active_title_chain_within_current_file(&self) -> Vec<String> {
+        let start = self
+            .stack
+            .iter()
+            .rposition(|l| l.is_external_menu)
+            .unwrap_or(0);
+        let mut chain = Vec::new();
+        for level in &self.stack[start..] {
             if level.is_notebook {
                 break;
             }
@@ -1081,8 +1203,21 @@ impl MenuView {
                     }
                 }
                 let item = sc.to_menu_item();
+                let is_ext_menu = item.r#type == MenuItemType::Menu
+                    || item
+                        .action
+                        .as_deref()
+                        .and_then(bashmenu_core::extract_menu_macro_path)
+                        .is_some()
+                    || item
+                        .command
+                        .as_deref()
+                        .and_then(bashmenu_core::extract_menu_macro_path)
+                        .is_some();
                 return if item.r#type == MenuItemType::Notebook {
                     MenuAction::OpenNotebook(Box::new(item))
+                } else if is_ext_menu {
+                    MenuAction::OpenExternalMenu(Box::new(item))
                 } else {
                     MenuAction::Execute(Box::new(item))
                 };
@@ -1357,6 +1492,7 @@ impl MenuView {
                 } else {
                     sub.title
                 };
+                let inherited_source = self.current_level().source_file.clone();
                 self.stack.push(MenuLevel {
                     title: effective_title,
                     items: sub.items,
@@ -1364,6 +1500,8 @@ impl MenuView {
                     scroll_offset: 0,
                     is_notebook: false,
                     notebook_file: None,
+                    is_external_menu: false,
+                    source_file: inherited_source,
                 });
                 self.ensure_selectable();
             }
@@ -1372,6 +1510,7 @@ impl MenuView {
 
         match item.r#type {
             MenuItemType::Submenu => MenuAction::None,
+            MenuItemType::Menu => MenuAction::OpenExternalMenu(Box::new(item)),
             MenuItemType::Notebook => MenuAction::OpenNotebook(Box::new(item)),
             MenuItemType::NotebookNote => {
                 let filepath = item.file.unwrap_or_default();
@@ -1407,8 +1546,24 @@ impl MenuView {
                 MenuAction::LaunchShortcutEditor
             }
             MenuItemType::Other(ref s) if s == "theme_selector" => MenuAction::ThemeSelector,
+            MenuItemType::Other(ref s) if s == "menu" => {
+                MenuAction::OpenExternalMenu(Box::new(item))
+            }
             MenuItemType::Other(ref s) if s == "back" => self.go_back(),
             _ => {
+                let has_menu_macro = item
+                    .action
+                    .as_deref()
+                    .and_then(bashmenu_core::extract_menu_macro_path)
+                    .is_some()
+                    || item
+                        .command
+                        .as_deref()
+                        .and_then(bashmenu_core::extract_menu_macro_path)
+                        .is_some();
+                if has_menu_macro {
+                    return MenuAction::OpenExternalMenu(Box::new(item));
+                }
                 if let Some(ref act) = item.action {
                     if act == "themeedit" || act == "action_theme_editor" {
                         return MenuAction::LaunchThemeEditor;
@@ -2680,6 +2835,7 @@ mod tests {
         ];
         let schema = MenuSchema {
             title: "Main Menu".to_string(),
+            icon: None,
             items: vec![
                 MenuItem {
                     label: "Top Item".to_string(),
@@ -2738,6 +2894,7 @@ mod tests {
     fn test_update_status_gutter_dedup_and_marquee_overflow_detection() {
         let schema = MenuSchema {
             title: "Main".to_string(),
+            icon: None,
             items: vec![
                 MenuItem {
                     label: "Short".to_string(),
@@ -2776,6 +2933,7 @@ mod tests {
     fn test_menu_title_renders_bbcode_formatting_and_strips_raw_tags() {
         let schema = MenuSchema {
             title: "[b][color=cyan]Options & Settings[/color][/b]".to_string(),
+            icon: None,
             items: vec![MenuItem {
                 label: "Item 1".to_string(),
                 r#type: MenuItemType::Command,
@@ -2829,6 +2987,7 @@ mod tests {
         }
         let schema = MenuSchema {
             title: "Main".to_string(),
+            icon: None,
             items: vec![MenuItem {
                 label: "Notes".to_string(),
                 r#type: MenuItemType::Notebook,
@@ -2907,6 +3066,7 @@ mod tests {
     fn test_rtl_plugin_rows_and_shortcut_spacing() {
         let schema = MenuSchema {
             title: "Main".to_string(),
+            icon: None,
             items: vec![MenuItem {
                 label: "Applications".to_string(),
                 r#type: MenuItemType::Command,

@@ -26,9 +26,10 @@ pub use shortcut_editor::{
 };
 pub use tree::{
     delete_item, duplicate_item, export_menu_schema, find_item, find_item_mut, find_node_path,
-    flatten_tree, import_menu_schema, indent_item, insert_item_after, move_down_sibling,
-    move_up_sibling, mutate_item_type, outdent_item, slugify_export_filename, toggle_all_nodes,
-    ExportScope, ImportPlacement, ImportWrapMode, VisibleNode,
+    flatten_tree, import_menu_schema, indent_item, insert_item_after, insert_item_into_submenu,
+    move_down_sibling, move_up_sibling, mutate_item_type, outdent_item, slugify_export_filename,
+    toggle_all_nodes, truncate_left_with_ellipsis, ExportScope, ImportPlacement, ImportWrapMode,
+    VisibleNode,
 };
 pub use type_picker::{ItemTypePickerModal, ITEM_TYPES};
 
@@ -90,6 +91,7 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
     }
     match &item.r#type {
         MenuItemType::Submenu => "[DIR]",
+        MenuItemType::Menu => "[MNU]",
         MenuItemType::Command => "[CMD]",
         MenuItemType::Script => "[SCR]",
         MenuItemType::Config => "[CFG]",
@@ -114,6 +116,7 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
             "theme_selector" => "[THM]",
             "layout_picker" => "[LAY]",
             "notebook" => "[NBK]",
+            "menu" => "[MNU]",
             "back" => "[BCK]",
             "exit" => "[EXT]",
             _ => "[???]",

@@ -125,6 +125,10 @@ bashmenu:
   toast_config_syntax_msg: "{err}\nArchivo conservado en disco; corrija la sintaxis YAML antes de guardar la configuración."
   toast_config_reload_title: "Fallo al recargar la configuración (bashmenu.yml)"
   toast_config_reload_msg: "Error de sintaxis YAML: {err}"
+  menu_link_error_title: "Error de Menú Vinculado"
+  menu_link_max_depth: "Se alcanzó la profundidad máxima del menú ({max}). Aumente settings.max_menu_depth en bashmenu.yml si es necesario."
+  menu_link_cycle: "Se detectó un ciclo en el enlace del menú: '{path}' ya está abierto en la pila de navegación."
+  menu_link_load_failed: "Error al cargar el menú vinculado '{path}':\n\n{err}"
   toast_fb_perm_title: "Advertencia: Permiso de Framebuffer"
   toast_fb_perm_msg: "No se puede abrir /dev/fb0 (permiso denegado). Ejecute 'sudo usermod -aG video $USER' o './install.sh' para gráficos de consola TrueColor."
   toast_fb_desktop_title: "Modo terminal de escritorio"
@@ -218,6 +222,7 @@ menuedit:
   export_file_title: "Exportar menú como"
   export_success: "Se exportaron {count} elemento(s) a {file}"
   export_failed: "Error al exportar: {err}"
+  export_overwrite_prompt: "¿Sobrescribir {file}?"
   import_title: "Importar menú"
   import_file_title: "Seleccionar archivo de menú a importar"
   import_empty: "El archivo de menú seleccionado no tiene elementos"
@@ -630,6 +635,7 @@ help:
     | {{env:<var_name>}} | Valor de variable de entorno (ej. {{env:USER}}) |
     | {{env}} / {{environment}} | Modal / tabla de inspección de variables de entorno |
     | {{info:<path>}} / {{imarkdown:<path>}} | Muestra archivo Markdown / Markdown interactivo con frontmatter YAML (title, width, height, interactive) |
+    | {{menu:<path>}} | Vincula un archivo `.mnu` externo como submenú en vivo (carga diferida, respeta `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | Concatena dos o más cadenas/macros (admite anidamiento, ej. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Acción integrada: abre el manual de documentación de BashMenu |
     | {{theme_picker}} | Acción integrada: abre el selector interactivo de temas |

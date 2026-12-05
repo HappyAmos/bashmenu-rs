@@ -203,6 +203,7 @@ pub fn format_shortcut_inspector(
         MenuItemType::Editor => "editor",
         MenuItemType::Confirm => "confirm",
         MenuItemType::Notebook => "notebook",
+        MenuItemType::Menu => "menu",
         MenuItemType::ThemeSelector => "theme_selector",
         MenuItemType::LayoutPicker => "layout_picker",
         MenuItemType::Other(s) => s.as_str(),
@@ -793,6 +794,7 @@ const SHORTCUT_TYPES: &[(&str, MenuItemType)] = &[
     ("editor", MenuItemType::Editor),
     ("toast", MenuItemType::Other(String::new())), // mapped to Other("toast")
     ("notebook", MenuItemType::Notebook),
+    ("menu", MenuItemType::Menu),
     ("theme_selector", MenuItemType::ThemeSelector),
     ("layout_picker", MenuItemType::LayoutPicker),
 ];
@@ -814,8 +816,9 @@ impl ShortcutEditModal {
             MenuItemType::Editor => 3,
             MenuItemType::Other(s) if s == "toast" => 4,
             MenuItemType::Notebook => 5,
-            MenuItemType::ThemeSelector => 6,
-            MenuItemType::LayoutPicker => 7,
+            MenuItemType::Menu => 6,
+            MenuItemType::ThemeSelector => 7,
+            MenuItemType::LayoutPicker => 8,
             _ => 1,
         };
 
@@ -860,8 +863,9 @@ impl ShortcutEditModal {
             3 => MenuItemType::Editor,
             4 => MenuItemType::Other("toast".to_string()),
             5 => MenuItemType::Notebook,
-            6 => MenuItemType::ThemeSelector,
-            7 => MenuItemType::LayoutPicker,
+            6 => MenuItemType::Menu,
+            7 => MenuItemType::ThemeSelector,
+            8 => MenuItemType::LayoutPicker,
             _ => MenuItemType::Command,
         }
     }
@@ -988,7 +992,7 @@ impl ShortcutEditModal {
                 entry.quiet = None;
                 entry.alt_buffer = None;
             }
-            MenuItemType::Editor | MenuItemType::Notebook => {
+            MenuItemType::Editor | MenuItemType::Notebook | MenuItemType::Menu => {
                 entry.file = Some(target.clone());
                 entry.action = Some(target);
                 if r#type == MenuItemType::Editor && entry.tabstop.is_none() {
@@ -1389,7 +1393,9 @@ impl ShortcutEditModal {
             y += 2;
         } else if !is_paramless {
             let target_lbl = match self.current_type() {
-                MenuItemType::Editor | MenuItemType::Notebook => "File Path       :",
+                MenuItemType::Editor | MenuItemType::Notebook | MenuItemType::Menu => {
+                    "File Path       :"
+                }
                 MenuItemType::Script => "Script Path     :",
                 MenuItemType::Other(ref s) if s == "toast" => "Toast Message   :",
                 _ => "Command / Action:",

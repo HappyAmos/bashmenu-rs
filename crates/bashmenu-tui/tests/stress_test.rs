@@ -162,6 +162,7 @@ fn test_stress_menu_view_large_scale_and_navigation() {
     let schema = MenuSchema {
         version: "1.0".to_string(),
         title: "Large Menu".to_string(),
+        icon: None,
         items,
         extra: Default::default(),
     };

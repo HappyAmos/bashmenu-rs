@@ -1144,6 +1144,9 @@ fn main() -> Result<()> {
         })?;
 
         toast_rack.tick();
+        for tab in &mut tabs {
+            tab.flush_swap_if_idle(Duration::from_secs(2));
+        }
         if last_marquee_tick.elapsed() >= marquee_interval {
             if let ActiveModal::PlaceholdersHelp(ref mut modal) = active_modal {
                 modal.tick_marquee();
@@ -2185,6 +2188,75 @@ fn editor_cell_appearance(
     (display_ch, style)
 }
 
+/// Left-truncates `text` with `"..."` when its character count exceeds `max_w`.
+fn truncate_left_ellipsis(text: &str, max_w: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_w {
+        return text.to_string();
+    }
+    if max_w <= 3 {
+        return ".".repeat(max_w);
+    }
+    let keep = max_w - 3;
+    let tail: String = chars[chars.len() - keep..].iter().collect();
+    format!("...{}", tail)
+}
+
+/// Computes the dynamic `(dialog_w, dialog_h, info_line1, info_lines2, opt_lines)` layout
+/// for the `SwapRecovery` modal so nothing ever clips and long filenames left-truncate with `...`.
+fn compute_swap_recovery_layout(
+    area: Rect,
+    file_display: &str,
+    pid: u32,
+    is_running: bool,
+) -> (u16, u16, String, Vec<String>, Vec<String>) {
+    let pid_str = pid.to_string();
+    let status_str = if is_running { "RUNNING" } else { "TERMINATED" };
+    let info_line2 = t!("bashedit.swap_pid_info", pid => &pid_str, status => status_str);
+    let options_line = t!("bashedit.swap_options_prompt");
+    let raw_line1 = t!("bashedit.swap_exists_info", file => file_display);
+
+    let hard_max_w = area.width.saturating_sub(4).max(20);
+    let max_w = 76_u16.min(hard_max_w);
+    let natural_w = [
+        raw_line1.chars().count(),
+        info_line2.chars().count(),
+        options_line.chars().count(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(40) as u16
+        + 6; // 2 border cols + 2 left/right padding cols + breathing room
+    let dialog_w = natural_w.clamp(44_u16.min(max_w), max_w);
+    let avail_w = dialog_w.saturating_sub(4) as usize;
+
+    // Left-truncate the filename inside info_line1 with "..." if it exceeds avail_w
+    let info_line1 = if raw_line1.chars().count() > avail_w {
+        let empty_template = t!("bashedit.swap_exists_info", file => "");
+        let overhead = empty_template.chars().count();
+        let max_file_w = avail_w.saturating_sub(overhead);
+        let trunc_file = truncate_left_ellipsis(file_display, max_file_w);
+        let fitted = t!("bashedit.swap_exists_info", file => &trunc_file);
+        if fitted.chars().count() > avail_w {
+            truncate_left_ellipsis(&fitted, avail_w)
+        } else {
+            fitted
+        }
+    } else {
+        raw_line1
+    };
+
+    let info_lines2 = bashmenu_tui::wrap_prompt_text(&info_line2, avail_w.max(1));
+    let opt_lines = bashmenu_tui::wrap_prompt_text(&options_line, avail_w.max(1));
+
+    // Top border(1) + top pad(1) + line1(1) + lines2 + blank(1) + opt_lines + bottom pad(1) + bottom border(1)
+    let needed_h = (5 + 1 + info_lines2.len() + opt_lines.len()) as u16;
+    let max_h = area.height.saturating_sub(2).max(8);
+    let dialog_h = needed_h.clamp(9_u16.min(max_h), max_h);
+
+    (dialog_w, dialog_h, info_line1, info_lines2, opt_lines)
+}
+
 /// Renders the currently active modal overlay dialog.
 fn render_modal(
     active_modal: &mut ActiveModal,
@@ -2205,8 +2277,15 @@ fn render_modal(
             };
             let prompt_title = format!(" {} ", raw_title);
 
-            let dialog_w = 64;
-            let dialog_h = 10;
+            let file_display = tabs[*tab_idx]
+                .file_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "buffer".to_string());
+            let (dialog_w, dialog_h, info_line1, info_lines2, opt_lines) =
+                compute_swap_recovery_layout(area, &file_display, header.pid, is_running);
+
             let inner = bashmenu_tui::render_modal_frame(
                 area,
                 dialog_w,
@@ -2216,40 +2295,42 @@ fn render_modal(
                 buf,
             );
 
-            let file_display = tabs[*tab_idx]
-                .file_path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "buffer".to_string());
-            let info_line1 = t!("bashedit.swap_exists_info", file => &file_display);
-            let pid_str = header.pid.to_string();
-            let status_str = if is_running { "RUNNING" } else { "TERMINATED" };
-            let info_line2 = t!("bashedit.swap_pid_info", pid => &pid_str, status => status_str);
-            let options_line = t!("bashedit.swap_options_prompt");
+            let avail_w = inner.width.saturating_sub(2) as usize;
+            let max_y = inner.y + inner.height.saturating_sub(1);
+            let mut cur_y = inner.y + 1;
 
-            let avail_w = inner.width.saturating_sub(4) as usize;
-            let clipped1: String = info_line1.chars().take(avail_w).collect();
-            let clipped2: String = info_line2.chars().take(avail_w).collect();
-            let clipped_opts: String = options_line.chars().take(avail_w).collect();
-
-            buf.set_string(inner.x + 2, inner.y + 1, &clipped1, styles.text);
-            buf.set_string(
-                inner.x + 2,
-                inner.y + 2,
-                &clipped2,
-                Style::default().fg(if is_running {
-                    styles.toast_error
-                } else {
-                    styles.toast_warning
-                }),
-            );
-            buf.set_string(
-                inner.x + 2,
-                inner.y + 4,
-                &clipped_opts,
-                styles.highlight.add_modifier(Modifier::BOLD),
-            );
+            if cur_y < max_y {
+                let clipped1: String = info_line1.chars().take(avail_w).collect();
+                buf.set_string(inner.x + 1, cur_y, &clipped1, styles.text);
+                cur_y += 1;
+            }
+            let pid_style = Style::default().fg(if is_running {
+                styles.toast_error
+            } else {
+                styles.toast_warning
+            });
+            for line in &info_lines2 {
+                if cur_y >= max_y {
+                    break;
+                }
+                let clipped: String = line.chars().take(avail_w).collect();
+                buf.set_string(inner.x + 1, cur_y, &clipped, pid_style);
+                cur_y += 1;
+            }
+            cur_y += 1; // blank separator row
+            for line in &opt_lines {
+                if cur_y >= max_y {
+                    break;
+                }
+                let clipped: String = line.chars().take(avail_w).collect();
+                buf.set_string(
+                    inner.x + 1,
+                    cur_y,
+                    &clipped,
+                    styles.highlight.add_modifier(Modifier::BOLD),
+                );
+                cur_y += 1;
+            }
             None
         }
         ActiveModal::ConfirmCloseTab { modal, .. } => {
@@ -2353,6 +2434,7 @@ fn handle_active_modal(
 ) -> bool {
     match active_modal {
         ActiveModal::SwapRecovery {
+            header,
             recovered_lines,
             tab_idx,
             ..
@@ -2406,7 +2488,16 @@ fn handle_active_modal(
                             crossterm::event::MouseButton::Left,
                         ) =>
                 {
-                    let inner = bashmenu_tui::compute_modal_inner(area, 64, 10);
+                    let file_display = tabs[*tab_idx]
+                        .file_path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "buffer".to_string());
+                    let is_running = is_pid_running(header.pid);
+                    let (dialog_w, dialog_h, _, _, _) =
+                        compute_swap_recovery_layout(area, &file_display, header.pid, is_running);
+                    let inner = bashmenu_tui::compute_modal_inner(area, dialog_w, dialog_h);
                     if bashmenu_tui::is_close_button_clicked(inner, m.row, m.column) {
                         tabs[*tab_idx].cleanup_swap();
                         if tabs.len() == 1 {
@@ -2902,5 +2993,52 @@ mod tests {
             KeyCode::Char('S'),
             KeyModifiers::SHIFT
         ));
+    }
+
+    #[test]
+    fn test_swap_recovery_layout_fits_options_and_left_truncates_filename() {
+        let area80 = Rect::new(0, 0, 80, 24);
+        let (w, _h, line1, _lines2, opt_lines) =
+            compute_swap_recovery_layout(area80, "test.md", 393876, false);
+        let avail_w = w.saturating_sub(4) as usize;
+        assert!(line1.contains("test.md"));
+        assert!(
+            opt_lines.join(" ").contains("[Q]uit"),
+            "Full options prompt including [Q]uit must be preserved: {opt_lines:?}"
+        );
+        assert!(
+            opt_lines.iter().all(|l| l.chars().count() <= avail_w),
+            "Every wrapped option line must fit within avail_w={avail_w}: {opt_lines:?}"
+        );
+
+        // Very long filename left-truncates with "..." keeping the trailing filename visible
+        let long_name =
+            "super_duper_extraordinarily_long_configuration_document_filename_2026_final.md";
+        let (w2, _h2, trunc_line1, _, _) =
+            compute_swap_recovery_layout(area80, long_name, 1234, false);
+        let avail_w2 = w2.saturating_sub(4) as usize;
+        assert!(
+            trunc_line1.chars().count() <= avail_w2,
+            "Truncated line1 must fit within avail_w={avail_w2}: {trunc_line1:?}"
+        );
+        assert!(
+            trunc_line1.contains("..."),
+            "Long filename must left-truncate with '...': {trunc_line1:?}"
+        );
+        assert!(
+            trunc_line1.contains("final.md"),
+            "Trailing end of filename must remain visible: {trunc_line1:?}"
+        );
+
+        // Narrow terminal wraps options cleanly without clipping [Q]uit
+        let area50 = Rect::new(0, 0, 50, 24);
+        let (w3, _h3, _, _, opt_lines_narrow) =
+            compute_swap_recovery_layout(area50, "test.md", 1234, false);
+        let avail_w3 = w3.saturating_sub(4) as usize;
+        assert!(opt_lines_narrow.len() >= 2);
+        assert!(opt_lines_narrow.join(" ").contains("[Q]uit"));
+        assert!(opt_lines_narrow
+            .iter()
+            .all(|l| l.chars().count() <= avail_w3));
     }
 }
