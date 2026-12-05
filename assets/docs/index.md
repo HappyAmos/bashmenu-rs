@@ -1,0 +1,47 @@
+# BashMenu Documentation
+
+Welcome to the documentation for **BashMenu** (`bashmenu-rs`), a data-driven
+terminal user interface (TUI) menu launcher, editor suite, and interactive
+document runner.
+
+Use the chapters below to jump straight to a tool reference, file format
+specification, or feature guide.
+
+---
+
+## Tools & Companion Suite
+
+| Chapter | Tool | Summary |
+| :--- | :--- | :--- |
+| [bashmenu.md](bashmenu.md) | `bashmenu` (`bm`) | Main interactive menu engine, CLI flags, navigation, execution modes, and framebuffer mode. |
+| [menuedit.md](menuedit.md) | `menuedit` | Visual menu tree editor, property inspector, import/export (`F6`/`F7`), and `--merge`. |
+| [bashedit.md](bashedit.md) | `bashedit` | Built-in text editor with syntax highlighting, spell check (`F10`/`F12`), and swap recovery. |
+| [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |
+| [shortcuts.md](shortcuts.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
+| [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, clickable links, and inline images. |
+| [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup. |
+| [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, and locales. |
+
+---
+
+## Specifications & Guides
+
+| Chapter | Topic | Summary |
+| :--- | :--- | :--- |
+| [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`, and HTML layouts. |
+| [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
+| [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
+| [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and footer plugins. |
+
+---
+
+## Local Terminal Manual Page
+
+After running `./install.sh`, you can also read the offline terminal manual
+page anytime:
+
+```bash
+man bashmenu
+# or using the short alias:
+man bm
+```

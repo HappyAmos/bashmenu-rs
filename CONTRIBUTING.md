@@ -94,7 +94,7 @@ Whenever you add or modify a placeholder, macro, directive, or configuration att
 2. `crates/menuedit-cli`: Inspector guide help modal.
 3. `crates/bashedit-cli`: Editor manual modal.
 4. `crates/bmpager-cli`: Standalone pager help modal.
-5. `assets/bashmenu.md`: Complete reference documentation.
+5. `assets/docs/`: Modular Markdown documentation chapters (launched from `assets/docs/index.md`).
 6. `assets/bashmenu.1`: Linux system manual page.
 
 ### 4. Zero Hardcoded User-Facing Text Invariant
@@ -168,7 +168,7 @@ BashMenu-RS uses a **`dev` → `main` two-branch model** and
   - If none exist, or if only documentation files changed, the week is skipped
     automatically (no empty releases or accidental version bumps).
   - If releasable code changes exist, the workflow bumps version files
-    (`Cargo.toml`, `Cargo.lock`, `assets/bashmenu.md`, `assets/bashmenu.1`),
+    (`Cargo.toml`, `Cargo.lock`, `assets/bashmenu.1`),
     updates [`CHANGELOG.md`](CHANGELOG.md), and opens a
     `chore(release): prepare vX.Y.Z` PR into **`main`** for review.
 - **Automated Tagging & Publishing:** Merging a Release PR into `main`

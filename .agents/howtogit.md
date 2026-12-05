@@ -118,28 +118,24 @@ git log "${LAST_TAG}..HEAD" --pretty=format:"%s"
 
 ### 3.2 Bump version files
 
-Update the following 5 files (example: `0.1.11` → `0.1.12` on `YYYY-MM-DD`):
+Update the following 4 files (example: `0.1.11` → `0.1.12` on `YYYY-MM-DD`):
 
 1. **`Cargo.toml`** (`[workspace.package]`):
    ```toml
    version = "0.1.12"
    ```
-2. **`assets/bashmenu.md`** (line 1):
-   ```markdown
-   # HA Bash Menu Specification & User Manual (v0.1.12)
-   ```
-3. **`assets/bashmenu.1`** (line 1):
+2. **`assets/bashmenu.1`** (line 1):
    ```roff
    .TH BASHMENU 1 "YYYY-MM-DD" "v0.1.12" "HA Bash Menu Manual"
    ```
-4. **`CHANGELOG.md`**:
+3. **`CHANGELOG.md`**:
    - Add `## [0.1.12] - YYYY-MM-DD` directly under `## [Unreleased]` with `### Added`, `### Fixed`, and `### Changed` bullets.
    - Update the comparison links at the bottom of `CHANGELOG.md`:
      ```markdown
      [Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.12...HEAD
      [0.1.12]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.11...v0.1.12
      ```
-5. **`Cargo.lock`** (regenerate workspace crate versions):
+4. **`Cargo.lock`** (regenerate workspace crate versions):
    ```bash
    cargo update --workspace
    ```
@@ -150,7 +146,7 @@ Update the following 5 files (example: `0.1.11` → `0.1.12` on `YYYY-MM-DD`):
 
 ```bash
 git checkout -B release/v0.1.12
-git add Cargo.toml Cargo.lock CHANGELOG.md assets/bashmenu.md assets/bashmenu.1
+git add Cargo.toml Cargo.lock CHANGELOG.md assets/bashmenu.1
 git commit -m "chore(release): prepare v0.1.12"
 git push -u --force origin release/v0.1.12
 
@@ -215,7 +211,7 @@ git fetch origin main
 git branch -D release/v0.1.12 2>/dev/null || true
 
 git checkout -b chore/sync-v0.1.12-to-dev
-git checkout origin/main -- Cargo.toml Cargo.lock CHANGELOG.md assets/bashmenu.md assets/bashmenu.1
+git checkout origin/main -- Cargo.toml Cargo.lock CHANGELOG.md assets/bashmenu.1
 git commit -m "chore(release): sync v0.1.12 version bump and changelog to dev"
 git push -u origin chore/sync-v0.1.12-to-dev
 
