@@ -71,14 +71,8 @@ fn main() {
         }
     }
 
-    // 4. Check Markdown flag or auto-detection
-    let is_markdown = args.markdown
-        || (args.files.len() == 1
-            && args.files[0]
-                .extension()
-                .map(|ext| ext == "md")
-                .unwrap_or(false)
-            && args.markdown);
+    // 4. Markdown rendering is strictly opt-in via `--markdown` / `-m`
+    let is_markdown = args.markdown;
 
     // 5. Resolve active BashMenu theme syntax palette only when colors/syntax are active
     let syntax_palette = if args.strip_colors || (!is_markdown && args.no_syntax) {
@@ -98,10 +92,14 @@ fn main() {
         .as_ref()
         .or_else(|| args.files.first())
         .map(std::path::PathBuf::as_path);
-    let md_base_dir = source_path
-        .and_then(|p| p.parent())
-        .map(std::path::Path::to_path_buf);
+    let md_base_dir = args.base_dir.clone().or_else(|| {
+        source_path
+            .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf)
+    });
     let mut md_animations = Vec::new();
+    let mut md_anchors = std::collections::HashMap::new();
     let mut lazy_syntax: Option<pager::LazySyntaxHighlighter> = None;
     let mut lines: Vec<String> = if is_markdown {
         let gif_mode = if is_tty {
@@ -120,6 +118,7 @@ fn main() {
             gif_mode,
         );
         md_animations = rendered.animations;
+        md_anchors = rendered.anchors;
         rendered.text.lines().map(|s| s.to_string()).collect()
     } else {
         let can_highlight = !args.no_syntax
@@ -131,6 +130,8 @@ fn main() {
                 raw_content.lines().next(),
                 args.syntax.as_deref(),
             )
+            // Never auto-format Markdown files unless `--markdown` (or explicit `--syntax`) was passed
+            .filter(|syn| args.syntax.is_some() || !syn.name.eq_ignore_ascii_case("markdown"))
         } else {
             None
         };
@@ -214,9 +215,11 @@ fn main() {
 
     // 7. Interactive full-screen Pager
     let mut pager = Pager::new_with_raw(lines, raw_content, args)
+        .with_initial_cols(term_width)
         .with_syntax_palette(syntax_palette)
         .with_lazy_syntax(lazy_syntax)
-        .with_animations(md_animations);
+        .with_animations(md_animations)
+        .with_anchors(md_anchors);
     if truncated {
         pager.message = t!("bmpager.stored_lines", count => pager.args.max_lines);
     }
@@ -238,6 +241,9 @@ fn load_active_syntax_palette(theme_override: Option<&str>) -> bashmenu_tui::Res
         Err(_) => return bashmenu_tui::ResolvedSyntaxPalette::default(),
     };
     let requested = theme_override.unwrap_or(&cfg.theme);
+    if bashmenu_core::is_default_theme_spec(requested) {
+        return bashmenu_tui::ResolvedSyntaxPalette::builtin_default();
+    }
     let active_theme = if bashmenu_core::is_random_theme_spec(requested) {
         bashmenu_core::pick_random_theme(&themes).map(|(_, t)| t)
     } else {
@@ -245,7 +251,7 @@ fn load_active_syntax_palette(theme_override: Option<&str>) -> bashmenu_tui::Res
     };
     active_theme
         .map(bashmenu_tui::ResolvedSyntaxPalette::from_theme)
-        .unwrap_or_default()
+        .unwrap_or_else(bashmenu_tui::ResolvedSyntaxPalette::builtin_default)
 }
 
 /// Highlights a multi-line source document into ANSI-colored text using `syntect`

@@ -117,13 +117,16 @@ impl AnimatedImage {
     }
 }
 
-/// Rendered Markdown output paired with any embedded animated GIFs.
+/// Rendered Markdown output paired with any embedded animated GIFs and
+/// exact anchor targets (`<a id="...">`, `{#short-id}`, heading slugs).
 #[derive(Debug, Clone)]
 pub struct RenderedMarkdown {
     /// Full ANSI-formatted Markdown document (with frame 0 embedded for GIFs).
     pub text: String,
     /// Multi-frame animated GIFs present in the document.
     pub animations: Vec<AnimatedImage>,
+    /// Exact anchor ID (lowercased, without leading `#`) → 1-indexed rendered line.
+    pub anchors: HashMap<String, usize>,
 }
 
 /// Render Markdown string into terminal ANSI text wrapped to `terminal_width`.
@@ -219,6 +222,14 @@ pub fn render_markdown_themed_with_gif_mode(
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_HEADING_ATTRIBUTES);
 
+    // CommonMark §2.3 (Insecure characters): replace U+0000 with U+FFFD (zero-copy when absent)
+    let sanitized: std::borrow::Cow<'_, str> = if source.contains('\0') {
+        std::borrow::Cow::Owned(source.replace('\0', "\u{FFFD}"))
+    } else {
+        std::borrow::Cow::Borrowed(source)
+    };
+    let source = sanitized.as_ref();
+
     let predecoded_images = if allow_images {
         predecode_markdown_images(
             source,
@@ -275,8 +286,12 @@ struct MarkdownRenderer {
     current_line_vis: usize,
     /// Active heading level being processed
     heading_level: Option<HeadingLevel>,
+    /// Optional explicit heading ID from `{#short-id}` or `<h2 id="...">`
+    heading_id: Option<String>,
     /// Accumulated heading text
     heading_text: String,
+    /// Exact anchor map: lowercased anchor ID -> 1-indexed rendered line number
+    anchors: HashMap<String, usize>,
     /// Whether parser is currently inside a fenced code block
     in_code_block: bool,
     /// Accumulated code block text
@@ -289,6 +304,12 @@ struct MarkdownRenderer {
     highlight_code_blocks: bool,
     /// Active list nesting stack (unordered vs ordered with item index)
     list_stack: Vec<ListState>,
+    /// Whether the next emitted token in a list item should print the item marker
+    pending_list_marker: bool,
+    /// Pending GFM task list checkbox state (`Some(true)` = `[x]`, `Some(false)` = `[ ]`)
+    pending_task_marker: Option<bool>,
+    /// Whether a space should be inserted before the next inline token on the current line
+    pending_space: bool,
     /// Target URL for markdown links being rendered
     link_url: Option<String>,
     /// Target path/URL for a markdown image tag currently being parsed
@@ -312,6 +333,8 @@ struct MarkdownRenderer {
     in_table: bool,
     /// Whether parser is currently in the table header row
     table_head: bool,
+    /// Column alignments for the active GFM table
+    table_alignments: Vec<pulldown_cmark::Alignment>,
     /// Collected table row cells
     table_rows: Vec<Vec<String>>,
     /// Current table row cells accumulator
@@ -322,10 +345,22 @@ struct MarkdownRenderer {
     bold: bool,
     /// Italic text modifier state
     italic: bool,
+    /// Underline text modifier state (e.g. `<u>`)
+    underline: bool,
     /// Strikethrough text modifier state
     strikethrough: bool,
-    /// Blockquote nesting state
-    in_blockquote: bool,
+    /// Inline HTML `<code>` / `<kbd>` state
+    in_html_code: bool,
+    /// Whether parser is currently inside an HTML `<pre>` block
+    in_html_pre: bool,
+    /// Accumulated HTML `<pre>` block text
+    html_pre_text: String,
+    /// Active HTML horizontal alignment stack
+    align_stack: Vec<bashmenu_core::Align>,
+    /// Active HTML reading direction stack (`ltr` / `rtl`)
+    dir_stack: Vec<bashmenu_core::TextDir>,
+    /// Blockquote nesting depth (`0` = outside blockquote)
+    blockquote_depth: usize,
 }
 
 /// Active list context state in markdown rendering.
@@ -354,13 +389,18 @@ impl MarkdownRenderer {
             current_line: String::new(),
             current_line_vis: 0,
             heading_level: None,
+            heading_id: None,
             heading_text: String::new(),
+            anchors: HashMap::new(),
             in_code_block: false,
             code_block_text: String::new(),
             code_block_lang: None,
             palette,
             highlight_code_blocks,
             list_stack: Vec::new(),
+            pending_list_marker: false,
+            pending_task_marker: None,
+            pending_space: false,
             link_url: None,
             image_dest: None,
             image_alt: String::new(),
@@ -372,14 +412,50 @@ impl MarkdownRenderer {
             animations: Vec::new(),
             in_table: false,
             table_head: false,
+            table_alignments: Vec::new(),
             table_rows: Vec::new(),
             current_row: Vec::new(),
             current_cell: String::new(),
             bold: false,
             italic: false,
+            underline: false,
             strikethrough: false,
-            in_blockquote: false,
+            in_html_code: false,
+            in_html_pre: false,
+            html_pre_text: String::new(),
+            align_stack: Vec::new(),
+            dir_stack: Vec::new(),
+            blockquote_depth: 0,
         }
+    }
+
+    /// Returns the 1-indexed line number where the next emitted output line will land.
+    fn current_output_line_no(&self) -> usize {
+        self.output.bytes().filter(|&b| b == b'\n').count() + 1
+    }
+
+    /// Records an exact anchor identifier (first occurrence wins).
+    fn record_anchor(&mut self, raw_id: &str) {
+        let norm = raw_id.trim().trim_start_matches('#').to_ascii_lowercase();
+        if !norm.is_empty() {
+            let line_no = self.current_output_line_no();
+            self.anchors.entry(norm).or_insert(line_no);
+        }
+    }
+
+    /// Returns the active resolved physical alignment from the HTML align/dir stacks.
+    fn active_resolved_align(&self) -> bashmenu_core::ResolvedAlign {
+        let align = self
+            .align_stack
+            .last()
+            .copied()
+            .unwrap_or(bashmenu_core::Align::Start);
+        let dir = self
+            .dir_stack
+            .last()
+            .copied()
+            .unwrap_or(bashmenu_core::TextDir::Ltr);
+        bashmenu_core::resolve_align(align, dir)
     }
 
     /// Flushes any accumulated 3-row Option B SVG badges horizontally side-by-side,
@@ -430,6 +506,20 @@ impl MarkdownRenderer {
     fn flush_line(&mut self) {
         if !self.current_line.is_empty() {
             self.flush_badges();
+            let pad_left = match self.active_resolved_align() {
+                bashmenu_core::ResolvedAlign::Left => 0,
+                bashmenu_core::ResolvedAlign::Center => {
+                    self.width.saturating_sub(self.current_line_vis) / 2
+                }
+                bashmenu_core::ResolvedAlign::Right => {
+                    self.width.saturating_sub(self.current_line_vis)
+                }
+            };
+            if pad_left > 0 {
+                for _ in 0..pad_left {
+                    self.output.push(' ');
+                }
+            }
             self.output.push_str(&self.current_line);
             self.output.push('\n');
             self.current_line.clear();
@@ -437,6 +527,7 @@ impl MarkdownRenderer {
         } else {
             self.flush_badges();
         }
+        self.pending_space = false;
     }
 
     /// Ensures the output stream ends with an empty paragraph separator line.
@@ -447,49 +538,76 @@ impl MarkdownRenderer {
         }
     }
 
-    /// Emits a word to the active line, soft-wrapping to a continuation line if line width is exceeded.
+    /// Writes the active blockquote and list prefixes into `self.current_line`
+    /// and returns their visual column width.
+    fn write_line_prefix(&mut self, is_continuation: bool) -> usize {
+        let mut vis = 0usize;
+        for _ in 0..self.blockquote_depth {
+            self.current_line.push_str("\x1b[38;5;244m│ \x1b[0m");
+            vis += 2;
+        }
+        if let Some(&state) = self.list_stack.last() {
+            let nest_spaces = self.list_stack.len().saturating_sub(1) * 2;
+            if nest_spaces > 0 {
+                self.current_line.push_str(&" ".repeat(nest_spaces));
+                vis += nest_spaces;
+            }
+            if !is_continuation && self.pending_list_marker {
+                self.pending_list_marker = false;
+                match state {
+                    ListState::Unordered => {
+                        self.current_line.push_str("  • ");
+                        vis += 4;
+                    }
+                    ListState::Ordered(n) => {
+                        let marker = format!(" {}. ", n);
+                        vis += marker.len();
+                        self.current_line.push_str(&marker);
+                    }
+                }
+                if let Some(checked) = self.pending_task_marker.take() {
+                    if checked {
+                        self.current_line.push_str("\x1b[1;32m[x]\x1b[0m ");
+                    } else {
+                        self.current_line.push_str("\x1b[2m[ ]\x1b[0m ");
+                    }
+                    vis += 4;
+                }
+            } else {
+                self.current_line.push_str("    ");
+                vis += 4;
+            }
+        }
+        vis
+    }
+
+    /// Emits a styled token to the active line, inserting a space only when
+    /// `self.pending_space` is set and wrapping cleanly when `self.width` is exceeded.
     fn emit_word(&mut self, word: &str) {
         self.flush_badges();
         let word_vis = crate::ansi::visual_width(word);
 
         if self.current_line.is_empty() {
-            let prefix_vis = if self.in_blockquote {
-                self.current_line.push_str("\x1b[38;5;244m│ \x1b[0m");
-                2
-            } else if let Some(state) = self.list_stack.last() {
-                match *state {
-                    ListState::Unordered => {
-                        self.current_line.push_str("  • ");
-                        4
-                    }
-                    ListState::Ordered(n) => {
-                        let start_len = self.current_line.len();
-                        let _ = write!(self.current_line, " {}. ", n);
-                        self.current_line.len() - start_len
-                    }
-                }
-            } else {
-                0
-            };
+            let prefix_vis = self.write_line_prefix(false);
             self.current_line.push_str(word);
             self.current_line_vis = prefix_vis + word_vis;
-        } else if self.current_line_vis + 1 + word_vis <= self.width {
-            self.current_line.push(' ');
-            self.current_line.push_str(word);
-            self.current_line_vis += 1 + word_vis;
+            self.pending_space = false;
         } else {
-            self.flush_line();
-            let indent_vis = if self.in_blockquote {
-                self.current_line.push_str("\x1b[38;5;244m│ \x1b[0m");
-                2
-            } else if !self.list_stack.is_empty() {
-                self.current_line.push_str("    ");
-                4
+            let sep_w = usize::from(self.pending_space);
+            if self.current_line_vis + sep_w + word_vis <= self.width {
+                if self.pending_space {
+                    self.current_line.push(' ');
+                }
+                self.current_line.push_str(word);
+                self.current_line_vis += sep_w + word_vis;
+                self.pending_space = false;
             } else {
-                0
-            };
-            self.current_line.push_str(word);
-            self.current_line_vis = indent_vis + word_vis;
+                self.flush_line();
+                let indent_vis = self.write_line_prefix(true);
+                self.current_line.push_str(word);
+                self.current_line_vis = indent_vis + word_vis;
+                self.pending_space = false;
+            }
         }
     }
 
@@ -497,9 +615,10 @@ impl MarkdownRenderer {
     fn run<'a>(&mut self, parser: impl Iterator<Item = Event<'a>>) {
         for event in parser {
             match event {
-                Event::Start(Tag::Heading { level, .. }) => {
+                Event::Start(Tag::Heading { level, id, .. }) => {
                     self.ensure_blank_line();
                     self.heading_level = Some(level);
+                    self.heading_id = id.map(|s| s.to_string());
                     self.heading_text.clear();
                 }
                 Event::End(TagEnd::Heading(_)) => {
@@ -508,18 +627,24 @@ impl MarkdownRenderer {
                     }
                 }
                 Event::Start(Tag::Paragraph) => {
-                    self.ensure_blank_line();
+                    if self.list_stack.is_empty() || !self.pending_list_marker {
+                        self.ensure_blank_line();
+                    }
                 }
                 Event::End(TagEnd::Paragraph) => {
                     self.flush_line();
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
-                    self.ensure_blank_line();
-                    self.in_blockquote = true;
+                    if self.blockquote_depth == 0 {
+                        self.ensure_blank_line();
+                    } else {
+                        self.flush_line();
+                    }
+                    self.blockquote_depth += 1;
                 }
                 Event::End(TagEnd::BlockQuote(_)) => {
                     self.flush_line();
-                    self.in_blockquote = false;
+                    self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
                 }
                 Event::Start(Tag::CodeBlock(kind)) => {
                     self.ensure_blank_line();
@@ -544,7 +669,11 @@ impl MarkdownRenderer {
                     self.code_block_lang = None;
                 }
                 Event::Start(Tag::List(start)) => {
-                    self.ensure_blank_line();
+                    if self.list_stack.is_empty() {
+                        self.ensure_blank_line();
+                    } else {
+                        self.flush_line();
+                    }
                     if let Some(start_num) = start {
                         self.list_stack.push(ListState::Ordered(start_num));
                     } else {
@@ -554,19 +683,29 @@ impl MarkdownRenderer {
                 Event::End(TagEnd::List(_)) => {
                     self.flush_line();
                     self.list_stack.pop();
+                    self.pending_list_marker = false;
+                    self.pending_task_marker = None;
                 }
                 Event::Start(Tag::Item) => {
                     self.flush_line();
+                    self.pending_list_marker = true;
+                    self.pending_task_marker = None;
                 }
                 Event::End(TagEnd::Item) => {
                     self.flush_line();
+                    self.pending_list_marker = false;
+                    self.pending_task_marker = None;
                     if let Some(ListState::Ordered(ref mut n)) = self.list_stack.last_mut() {
                         *n += 1;
                     }
                 }
-                Event::Start(Tag::Table(_)) => {
+                Event::TaskListMarker(checked) => {
+                    self.pending_task_marker = Some(checked);
+                }
+                Event::Start(Tag::Table(alignments)) => {
                     self.ensure_blank_line();
                     self.in_table = true;
+                    self.table_alignments = alignments;
                     self.table_rows.clear();
                 }
                 Event::End(TagEnd::Table) => {
@@ -632,7 +771,12 @@ impl MarkdownRenderer {
                     if self.image_dest.is_some() {
                         self.image_alt.push_str(&text);
                     } else if self.heading_level.is_some() {
-                        self.heading_text.push_str(&text);
+                        if let Some(ref url) = self.link_url {
+                            self.heading_text
+                                .push_str(&format!("\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\", url, text));
+                        } else {
+                            self.heading_text.push_str(&text);
+                        }
                     } else if self.in_code_block {
                         self.code_block_text.push_str(&text);
                     } else if self.in_table {
@@ -643,6 +787,9 @@ impl MarkdownRenderer {
                         if self.italic {
                             formatted.push_str("\x1b[3m");
                         }
+                        if self.strikethrough {
+                            formatted.push_str("\x1b[9m");
+                        }
                         if let Some(ref url) = self.link_url {
                             formatted.push_str(&format!(
                                 "\x1b]8;;{}\x1b\\\x1b[4;36m{}\x1b[0m\x1b]8;;\x1b\\",
@@ -651,16 +798,33 @@ impl MarkdownRenderer {
                         } else {
                             formatted.push_str(&text);
                         }
-                        if (self.bold || self.italic) && self.link_url.is_none() {
+                        if (self.bold || self.italic || self.strikethrough)
+                            && self.link_url.is_none()
+                        {
                             formatted.push_str("\x1b[0m");
                         }
                         self.current_cell.push_str(&formatted);
+                    } else if self.in_html_code {
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let styled = format!("{code_esc}`{trimmed}`\x1b[0m");
+                            self.emit_word(&styled);
+                        }
                     } else {
                         self.handle_styled_text(&text);
                     }
                 }
                 Event::Code(code) => {
-                    if self.heading_level.is_some() {
+                    if self.image_dest.is_some() {
+                        self.image_alt.push_str(&code);
+                    } else if self.heading_level.is_some() {
                         self.heading_text.push_str(&code);
                     } else if self.in_table {
                         self.current_cell.push_str(&format!("`{}`", code));
@@ -675,11 +839,11 @@ impl MarkdownRenderer {
                         );
                         let styled = if let Some(ref url) = self.link_url {
                             format!(
-                                "\x1b]8;;{}\x1b\\{} `{}` \x1b[0m\x1b]8;;\x1b\\",
+                                "\x1b]8;;{}\x1b\\{}`{}`\x1b[0m\x1b]8;;\x1b\\",
                                 url, code_esc, code
                             )
                         } else {
-                            format!("{} {} \x1b[0m", code_esc, code)
+                            format!("{}{}\x1b[0m", code_esc, code)
                         };
                         self.emit_word(&styled);
                     }
@@ -698,10 +862,14 @@ impl MarkdownRenderer {
                         .push_str(&format!("{}{}\x1b[0m\n", rule_esc, rule));
                 }
                 Event::SoftBreak => {
-                    if self.heading_level.is_some() {
+                    if self.image_dest.is_some() {
+                        self.image_alt.push(' ');
+                    } else if self.heading_level.is_some() {
                         self.heading_text.push(' ');
                     } else if self.in_table {
                         self.current_cell.push(' ');
+                    } else if !self.current_line.is_empty() {
+                        self.pending_space = true;
                     }
                 }
                 Event::HardBreak => {
@@ -711,21 +879,345 @@ impl MarkdownRenderer {
                         self.flush_line();
                     }
                 }
+                Event::InlineHtml(html) | Event::Html(html) => {
+                    self.handle_html(&html);
+                }
                 _ => {}
             }
         }
     }
 
-    /// Applies active inline ANSI styles (bold, italic, strikethrough, OSC 8 links) to words.
+    /// Handles raw inline/block HTML using `bashmenu_core::tokenize_html`:
+    /// records anchor IDs (`id="..."`, `name="..."`), converts semantic tags
+    /// (`<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<kbd>`, `<br>`, `<hr>`, `<p>`,
+    /// `<div>`, `<center>`, `<h1>`..`<h6>`, `<ul>`/`<ol>`/`<li>`, `<table>`,
+    /// `<a href>`, `<img src>`, `<blockquote>`, `<pre>`, `<details>`/`<summary>`)
+    /// into terminal ANSI output, and ignores HTML comments.
+    fn handle_html(&mut self, html: &str) {
+        use bashmenu_core::{
+            extract_html_align, extract_html_dir, extract_html_id, html_attr, tokenize_html, Align,
+            HtmlToken,
+        };
+
+        for token in tokenize_html(html) {
+            match token {
+                HtmlToken::Comment(_) => {}
+                HtmlToken::Text(text) => {
+                    if self.in_html_pre {
+                        self.html_pre_text.push_str(&text);
+                    } else if self.in_table {
+                        self.current_cell.push_str(&text);
+                    } else if self.heading_level.is_some() {
+                        self.heading_text.push_str(&text);
+                    } else if self.in_html_code {
+                        let code_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Code,
+                            false,
+                            false,
+                            false,
+                            false,
+                        );
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let styled = format!("{code_esc}`{trimmed}`\x1b[0m");
+                            self.emit_word(&styled);
+                        }
+                    } else {
+                        self.handle_styled_text(&text);
+                    }
+                }
+                HtmlToken::StartTag {
+                    name,
+                    attrs,
+                    self_closing,
+                } => {
+                    if let Some(id) = extract_html_id(&attrs) {
+                        self.record_anchor(id);
+                    }
+                    match name.as_str() {
+                        "br" => {
+                            if self.in_table {
+                                self.current_cell.push(' ');
+                            } else if self.heading_level.is_some() {
+                                self.heading_text.push(' ');
+                            } else {
+                                self.flush_line();
+                            }
+                        }
+                        "hr" => {
+                            self.ensure_blank_line();
+                            let rule_color = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Punctuation,
+                                false,
+                                false,
+                                false,
+                                true,
+                            );
+                            let rule = "─".repeat(self.width);
+                            self.output
+                                .push_str(&format!("{rule_color}{rule}\x1b[0m\n"));
+                        }
+                        "b" | "strong" => self.bold = true,
+                        "i" | "em" => self.italic = true,
+                        "u" => self.underline = true,
+                        "s" | "del" | "strike" => self.strikethrough = true,
+                        "code" | "kbd" => {
+                            if !self_closing {
+                                self.in_html_code = true;
+                            }
+                        }
+                        "a" => {
+                            if let Some(href) = html_attr(&attrs, "href") {
+                                if !self_closing {
+                                    self.link_url = Some(href.to_string());
+                                }
+                            }
+                        }
+                        "img" => {
+                            if let Some(src) = html_attr(&attrs, "src") {
+                                let alt = html_attr(&attrs, "alt").unwrap_or("");
+                                self.emit_image(src, alt);
+                            }
+                        }
+                        "p" | "div" | "section" => {
+                            if self.list_stack.is_empty() || !self.pending_list_marker {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            if let Some(a) = extract_html_align(&attrs) {
+                                self.align_stack.push(a);
+                            }
+                            if let Some(d) = extract_html_dir(&attrs) {
+                                self.dir_stack.push(d);
+                            }
+                        }
+                        "center" => {
+                            self.ensure_blank_line();
+                            self.align_stack.push(Align::Center);
+                        }
+                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                            self.ensure_blank_line();
+                            self.heading_level = Some(match name.as_str() {
+                                "h1" => HeadingLevel::H1,
+                                "h2" => HeadingLevel::H2,
+                                "h3" => HeadingLevel::H3,
+                                "h4" => HeadingLevel::H4,
+                                "h5" => HeadingLevel::H5,
+                                _ => HeadingLevel::H6,
+                            });
+                            self.heading_id = extract_html_id(&attrs).map(ToOwned::to_owned);
+                            self.heading_text.clear();
+                        }
+                        "blockquote" => {
+                            if self.blockquote_depth == 0 {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            self.blockquote_depth += 1;
+                        }
+                        "pre" => {
+                            self.ensure_blank_line();
+                            self.in_html_pre = true;
+                            self.html_pre_text.clear();
+                        }
+                        "ul" => {
+                            if self.list_stack.is_empty() {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            self.list_stack.push(ListState::Unordered);
+                        }
+                        "ol" => {
+                            if self.list_stack.is_empty() {
+                                self.ensure_blank_line();
+                            } else {
+                                self.flush_line();
+                            }
+                            let start = html_attr(&attrs, "start")
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(1);
+                            self.list_stack.push(ListState::Ordered(start));
+                        }
+                        "li" => {
+                            self.flush_line();
+                            self.pending_list_marker = true;
+                            self.pending_task_marker = None;
+                        }
+                        "table" => {
+                            self.ensure_blank_line();
+                            self.in_table = true;
+                            self.table_head = false;
+                            self.table_alignments.clear();
+                            self.table_rows.clear();
+                            self.current_row.clear();
+                            self.current_cell.clear();
+                        }
+                        "tr" => {
+                            self.current_row.clear();
+                        }
+                        "th" | "td" => {
+                            self.current_cell.clear();
+                            if name == "th" {
+                                self.table_head = true;
+                            }
+                            let col_idx = self.current_row.len();
+                            if let Some(a) = extract_html_align(&attrs) {
+                                while self.table_alignments.len() <= col_idx {
+                                    self.table_alignments.push(pulldown_cmark::Alignment::None);
+                                }
+                                self.table_alignments[col_idx] = match a {
+                                    Align::Left | Align::Start => pulldown_cmark::Alignment::Left,
+                                    Align::Center => pulldown_cmark::Alignment::Center,
+                                    Align::Right | Align::End => pulldown_cmark::Alignment::Right,
+                                };
+                            }
+                        }
+                        "details" => {
+                            self.ensure_blank_line();
+                        }
+                        "fieldset" => {
+                            self.ensure_blank_line();
+                            let rule_color = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Punctuation,
+                                false,
+                                false,
+                                false,
+                                true,
+                            );
+                            let inner_w = self.width.saturating_sub(2);
+                            self.output.push_str(&format!(
+                                "{rule_color}┌{}┐\x1b[0m\n",
+                                "─".repeat(inner_w)
+                            ));
+                            self.blockquote_depth += 1;
+                        }
+                        "legend" => {
+                            self.flush_line();
+                            self.bold = true;
+                        }
+                        "summary" => {
+                            self.flush_line();
+                            self.bold = true;
+                            self.handle_styled_text("▸ ");
+                        }
+                        _ => {}
+                    }
+                }
+                HtmlToken::EndTag { name } => match name.as_str() {
+                    "b" | "strong" => self.bold = false,
+                    "i" | "em" => self.italic = false,
+                    "u" => self.underline = false,
+                    "s" | "del" | "strike" => self.strikethrough = false,
+                    "code" | "kbd" => self.in_html_code = false,
+                    "a" => self.link_url = None,
+                    "p" | "div" | "section" => {
+                        self.flush_line();
+                        self.align_stack.pop();
+                        self.dir_stack.pop();
+                    }
+                    "center" => {
+                        self.flush_line();
+                        self.align_stack.pop();
+                    }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                        if let Some(level) = self.heading_level.take() {
+                            self.render_heading(level);
+                        }
+                    }
+                    "blockquote" => {
+                        self.flush_line();
+                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+                    }
+                    "pre" => {
+                        if self.in_html_pre {
+                            self.in_html_pre = false;
+                            self.code_block_text = std::mem::take(&mut self.html_pre_text);
+                            self.code_block_lang = None;
+                            self.render_code_block();
+                        }
+                    }
+                    "ul" | "ol" => {
+                        self.flush_line();
+                        self.list_stack.pop();
+                        self.pending_list_marker = false;
+                    }
+                    "li" => {
+                        self.flush_line();
+                        self.pending_list_marker = false;
+                    }
+                    "th" | "td" => {
+                        let cell = std::mem::take(&mut self.current_cell);
+                        self.current_row.push(cell.trim().to_string());
+                    }
+                    "tr" => {
+                        if !self.current_row.is_empty() {
+                            let row = std::mem::take(&mut self.current_row);
+                            self.table_rows.push(row);
+                        }
+                    }
+                    "table" => {
+                        if self.in_table {
+                            self.in_table = false;
+                            self.render_table();
+                        }
+                    }
+                    "fieldset" => {
+                        self.flush_line();
+                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+                        let rule_color = self.palette.ansi_escape_for_token(
+                            SyntaxToken::Punctuation,
+                            false,
+                            false,
+                            false,
+                            true,
+                        );
+                        let inner_w = self.width.saturating_sub(2);
+                        self.output
+                            .push_str(&format!("{rule_color}└{}┘\x1b[0m\n", "─".repeat(inner_w)));
+                    }
+                    "legend" => {
+                        self.bold = false;
+                        self.flush_line();
+                    }
+                    "summary" => {
+                        self.bold = false;
+                        self.flush_line();
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    /// Applies active inline ANSI styles (bold, italic, strikethrough, OSC 8 links)
+    /// while preserving exact whitespace boundaries around inline formatting.
     fn handle_styled_text(&mut self, text: &str) {
-        let words = text.split_whitespace();
-        for raw_word in words {
+        if text.is_empty() {
+            return;
+        }
+        let starts_ws = text.chars().next().is_some_and(char::is_whitespace);
+        let ends_ws = text.chars().next_back().is_some_and(char::is_whitespace);
+        if starts_ws && !self.current_line.is_empty() {
+            self.pending_space = true;
+        }
+
+        let mut emitted_any = false;
+        for (idx, raw_word) in text.split_whitespace().enumerate() {
+            if idx > 0 {
+                self.pending_space = true;
+            }
             let mut word = String::new();
             if self.bold {
                 word.push_str("\x1b[1m");
             }
             if self.italic {
                 word.push_str("\x1b[3m");
+            }
+            if self.underline {
+                word.push_str("\x1b[4m");
             }
             if self.strikethrough {
                 word.push_str("\x1b[9m");
@@ -746,22 +1238,39 @@ impl MarkdownRenderer {
                 ));
             } else {
                 word.push_str(raw_word);
-                if self.bold || self.italic || self.strikethrough {
+                if self.bold || self.italic || self.underline || self.strikethrough {
                     word.push_str("\x1b[0m");
                 }
             }
 
             self.emit_word(&word);
+            emitted_any = true;
+        }
+
+        if ends_ws && (emitted_any || !self.current_line.is_empty()) {
+            self.pending_space = true;
         }
     }
 
     /// Renders heading levels H1..H6 with rich box borders and colored markers.
     fn render_heading(&mut self, level: HeadingLevel) {
         self.flush_badges();
-        let text = self.heading_text.trim();
+        let explicit_id = self.heading_id.take();
+        let text = self.heading_text.trim().to_string();
         if text.is_empty() {
             return;
         }
+        if matches!(level, HeadingLevel::H2 | HeadingLevel::H3) {
+            self.output.push('\n');
+        }
+        if let Some(ref id) = explicit_id {
+            self.record_anchor(id);
+        }
+        let slug = bashmenu_core::slugify_heading(&text);
+        if !slug.is_empty() {
+            self.record_anchor(&slug);
+        }
+        let text = text.as_str();
         let h1_esc =
             self.palette
                 .ansi_escape_for_token(SyntaxToken::Heading, true, false, false, false);
@@ -773,32 +1282,34 @@ impl MarkdownRenderer {
                 .ansi_escape_for_token(SyntaxToken::Heading3, true, false, false, false);
         match level {
             HeadingLevel::H1 => {
-                // Match rich.sh heavy box panel:
-                // ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-                // ┃ HA Bash Menu Specification & User Manual (v0.0.1)                            ┃
-                // ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-                let box_inner_w = self.width.saturating_sub(4);
-                let text_vis = UnicodeWidthStr::width(text);
-                let pad = box_inner_w.saturating_sub(text_vis);
-
+                // Match rich.sh heavy box panel, wrapping long H1 titles cleanly inside the box
+                let box_inner_w = self.width.saturating_sub(4).max(1);
                 let top_border = format!("┏{}┓", "━".repeat(box_inner_w + 2));
-                let mid_content = format!("┃ \x1b[1;37m{}\x1b[0m{} ┃", text, " ".repeat(pad));
                 let bot_border = format!("┗{}┛", "━".repeat(box_inner_w + 2));
 
                 self.output
                     .push_str(&format!("{}{}\x1b[0m\n", h1_esc, top_border));
-                self.output
-                    .push_str(&format!("{}{}\x1b[0m\n", h1_esc, mid_content));
+                for hline in crate::ansi::wrap_text_line(text, box_inner_w) {
+                    let vis = crate::ansi::visual_width(&hline);
+                    let pad = box_inner_w.saturating_sub(vis);
+                    let mid_content = format!(
+                        "┃ \x1b[1;37m{}\x1b[0m{}{}{}┃",
+                        hline,
+                        h1_esc,
+                        " ".repeat(pad + 1),
+                        ""
+                    );
+                    self.output
+                        .push_str(&format!("{}{}\x1b[0m\n", h1_esc, mid_content));
+                }
                 self.output
                     .push_str(&format!("{}{}\x1b[0m\n", h1_esc, bot_border));
             }
             HeadingLevel::H2 => {
-                self.output.push('\n');
                 self.output
                     .push_str(&format!("{}## {}\x1b[0m\n", h2_esc, text));
             }
             HeadingLevel::H3 => {
-                self.output.push('\n');
                 self.output
                     .push_str(&format!("{}### {}\x1b[0m\n", h3_esc, text));
             }
@@ -806,9 +1317,13 @@ impl MarkdownRenderer {
                 self.output
                     .push_str(&format!("\x1b[1;37m#### {}\x1b[0m\n", text));
             }
-            HeadingLevel::H5 | HeadingLevel::H6 => {
+            HeadingLevel::H5 => {
                 self.output
                     .push_str(&format!("\x1b[1;37m##### {}\x1b[0m\n", text));
+            }
+            HeadingLevel::H6 => {
+                self.output
+                    .push_str(&format!("\x1b[1;37m###### {}\x1b[0m\n", text));
             }
         }
     }
@@ -835,7 +1350,7 @@ impl MarkdownRenderer {
         };
 
         let box_w = self.width.saturating_sub(2);
-        let max_code_w = box_w.saturating_sub(4);
+        let max_code_w = box_w.saturating_sub(4).max(1);
 
         self.output.push_str(&format!(
             "{}┌{}┐{}\n",
@@ -844,64 +1359,65 @@ impl MarkdownRenderer {
             reset
         ));
         for (idx, line) in lines.iter().enumerate() {
-            let mut vis = 0usize;
-            let mut styled_line = String::new();
+            if line.is_empty() {
+                self.output.push_str(&format!(
+                    "{}│{}  {}  {}│{}\n",
+                    border_color,
+                    reset,
+                    " ".repeat(max_code_w),
+                    border_color,
+                    reset
+                ));
+                continue;
+            }
+
+            let mut full_styled = String::new();
             if let Some(ref all_spans) = highlighted_spans {
                 if let Some(line_spans) = all_spans.get(idx) {
                     if !line_spans.is_empty() {
                         for sp in line_spans {
                             let seg = &line[sp.start.min(line.len())..sp.end.min(line.len())];
-                            let mut clipped_seg = String::new();
-                            for ch in seg.chars() {
-                                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                                if vis + cw > max_code_w {
-                                    break;
-                                }
-                                clipped_seg.push(ch);
-                                vis += cw;
+                            if seg.is_empty() {
+                                continue;
                             }
-                            if !clipped_seg.is_empty() {
-                                let esc = self.palette.ansi_escape_for_span(sp);
-                                if esc.is_empty() {
-                                    styled_line.push_str(&clipped_seg);
-                                } else {
-                                    styled_line.push_str(&esc);
-                                    styled_line.push_str(&clipped_seg);
-                                    styled_line.push_str(reset);
-                                }
-                            }
-                            if vis >= max_code_w {
-                                break;
+                            let esc = self.palette.ansi_escape_for_span(sp);
+                            if esc.is_empty() {
+                                full_styled.push_str(seg);
+                            } else {
+                                full_styled.push_str(&esc);
+                                full_styled.push_str(seg);
+                                full_styled.push_str(reset);
                             }
                         }
                     }
                 }
             }
-            if styled_line.is_empty() && !line.is_empty() {
-                let mut clipped = String::new();
-                for ch in line.chars() {
-                    let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                    if vis + cw > max_code_w {
-                        break;
-                    }
-                    clipped.push(ch);
-                    vis += cw;
-                }
-                styled_line.push_str(&fallback_text_color);
-                styled_line.push_str(&clipped);
-                styled_line.push_str(reset);
+            if full_styled.is_empty() {
+                full_styled.push_str(&fallback_text_color);
+                full_styled.push_str(line);
+                full_styled.push_str(reset);
             }
-            let pad = max_code_w.saturating_sub(vis);
-            self.output.push_str(&format!(
-                "{}│{}  {}{}  {}{}│{}\n",
-                border_color,
-                reset,
-                styled_line,
-                " ".repeat(pad),
-                border_color,
-                "",
-                reset
-            ));
+
+            let wrapped_rows = crate::ansi::wrap_text_line(&full_styled, max_code_w);
+            for wrow in wrapped_rows {
+                let clipped = if crate::ansi::visual_width(&wrow) > max_code_w {
+                    crate::ansi::clip_ansi_line(&wrow, max_code_w, false)
+                } else {
+                    wrow
+                };
+                let vis = crate::ansi::visual_width(&clipped);
+                let pad = max_code_w.saturating_sub(vis);
+                self.output.push_str(&format!(
+                    "{}│{}  {}{}{}  {}│{}\n",
+                    border_color,
+                    reset,
+                    clipped,
+                    reset,
+                    " ".repeat(pad),
+                    border_color,
+                    reset
+                ));
+            }
         }
         self.output.push_str(&format!(
             "{}└{}┘{}\n",
@@ -1019,32 +1535,47 @@ impl MarkdownRenderer {
                     let cell_line = wrapped_cells[c].get(h).map(|s| s.as_str()).unwrap_or("");
                     let cell_vis = crate::ansi::visual_width(cell_line);
                     let pad = col_widths[c].saturating_sub(cell_vis);
+                    let align = self
+                        .table_alignments
+                        .get(c)
+                        .copied()
+                        .unwrap_or(pulldown_cmark::Alignment::None);
+                    let (left_pad, right_pad) = match align {
+                        pulldown_cmark::Alignment::Right => (pad, 0),
+                        pulldown_cmark::Alignment::Center => (pad / 2, pad - pad / 2),
+                        pulldown_cmark::Alignment::Left | pulldown_cmark::Alignment::None => {
+                            (0, pad)
+                        }
+                    };
 
                     if r_idx == 0 {
                         row_line.push_str(&format!(
-                            " {}{}{}{} {}│{}",
+                            " {}{}{}{}{} {}│{}",
+                            " ".repeat(left_pad),
                             header_color,
                             cell_line,
                             reset,
-                            " ".repeat(pad),
+                            " ".repeat(right_pad),
                             border_color,
                             reset
                         ));
                     } else if c == 0 {
                         row_line.push_str(&format!(
-                            " {}{}{}{} {}│{}",
+                            " {}{}{}{}{} {}│{}",
+                            " ".repeat(left_pad),
                             first_col_color,
                             cell_line,
                             reset,
-                            " ".repeat(pad),
+                            " ".repeat(right_pad),
                             border_color,
                             reset
                         ));
                     } else {
                         row_line.push_str(&format!(
-                            " {}{} {}│{}",
+                            " {}{}{} {}│{}",
+                            " ".repeat(left_pad),
                             cell_line,
-                            " ".repeat(pad),
+                            " ".repeat(right_pad),
                             border_color,
                             reset
                         ));
@@ -1098,9 +1629,10 @@ impl MarkdownRenderer {
             format!("{alt_trimmed} ({dest_trimmed})")
         };
 
+        let fallback_badge = bashmenu_core::t!("bmpager.image_badge", label => &fallback_label);
+
         if self.in_table {
-            self.current_cell
-                .push_str(&format!("[Image: {fallback_label}]"));
+            self.current_cell.push_str(&fallback_badge);
             return;
         }
 
@@ -1111,10 +1643,10 @@ impl MarkdownRenderer {
             if is_http {
                 let _ = writeln!(
                     out,
-                    "\x1b]8;;{dest_trimmed}\x1b\\\x1b[2;36m[Image: {fallback_label}]\x1b[0m\x1b]8;;\x1b\\"
+                    "\x1b]8;;{dest_trimmed}\x1b\\\x1b[2;36m{fallback_badge}\x1b[0m\x1b]8;;\x1b\\"
                 );
             } else {
-                let _ = writeln!(out, "\x1b[2;33m[Image: {fallback_label}]\x1b[0m");
+                let _ = writeln!(out, "\x1b[2;33m{fallback_badge}\x1b[0m");
             }
         };
 
@@ -1178,12 +1710,13 @@ impl MarkdownRenderer {
     }
 
     /// Finalizes rendering, flushing any trailing text line, and returns formatted ANSI text
-    /// alongside any decoded animated GIFs.
+    /// alongside any decoded animated GIFs and exact anchor map.
     fn finish_full(mut self) -> RenderedMarkdown {
         self.flush_line();
         RenderedMarkdown {
             text: self.output,
             animations: self.animations,
+            anchors: self.anchors,
         }
     }
 }
@@ -1250,6 +1783,28 @@ fn predecode_markdown_images(
                 }
                 if seen.insert(dest.to_string()) {
                     targets.push(dest.to_string());
+                }
+            }
+            Event::Html(html) | Event::InlineHtml(html) if !in_table => {
+                for tok in bashmenu_core::tokenize_html(&html) {
+                    if let bashmenu_core::HtmlToken::StartTag { name, attrs, .. } = tok {
+                        if name == "img" {
+                            if let Some(src) = bashmenu_core::html_attr(&attrs, "src") {
+                                let dest = src.trim();
+                                if dest.is_empty() || dest.starts_with("data:") {
+                                    continue;
+                                }
+                                let is_http =
+                                    dest.starts_with("http://") || dest.starts_with("https://");
+                                if is_http && !allow_remote_images {
+                                    continue;
+                                }
+                                if seen.insert(dest.to_string()) {
+                                    targets.push(dest.to_string());
+                                }
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -2115,4 +2670,212 @@ fn wrap_cell_text(text: &str, max_width: usize) -> Vec<String> {
         lines.push(String::new());
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_commonmark_nul_replaced_with_fffd() {
+        let rendered = render_markdown_full("hello\0world\n", 80, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+        assert!(
+            !plain.contains('\0'),
+            "CommonMark §2.3: NUL byte must not remain in rendered output"
+        );
+        assert!(
+            plain.contains("hello\u{FFFD}world"),
+            "CommonMark §2.3: U+0000 must be replaced with U+FFFD, got: {plain:?}"
+        );
+    }
+
+    #[test]
+    fn test_commonmark_task_lists_inline_punctuation_and_nested_blocks() {
+        let md = "\
+- [x] Done task
+- [ ] Open task
+  - Nested item
+
+Check **bold**, *italic*! See ([link](https://example.com)).
+
+> Outer quote
+> > Inner quote
+>
+> Back to outer
+";
+        let rendered = render_markdown_full(md, 80, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        // Task list markers rendered
+        assert!(plain.contains("[x] Done task"), "got:\n{plain}");
+        assert!(plain.contains("[ ] Open task"), "got:\n{plain}");
+        // Nested list indents deeper than top-level
+        let open_line = plain.lines().find(|l| l.contains("Open task")).unwrap();
+        let nested_line = plain.lines().find(|l| l.contains("Nested item")).unwrap();
+        let open_indent = open_line.len() - open_line.trim_start().len();
+        let nested_indent = nested_line.len() - nested_line.trim_start().len();
+        assert!(
+            nested_indent > open_indent,
+            "nested list must indent deeper: {open_line:?} vs {nested_line:?}"
+        );
+
+        // Inline punctuation has no bogus spaces
+        assert!(
+            plain.contains("Check bold, italic! See (link)."),
+            "inline punctuation spacing broken:\n{plain}"
+        );
+
+        // Nested blockquotes stack bars and preserve outer bar after closing inner
+        assert!(plain.contains("│ │ Inner quote"), "got:\n{plain}");
+        assert!(plain.contains("│ Back to outer"), "got:\n{plain}");
+    }
+
+    #[test]
+    fn test_commonmark_table_alignment_strikethrough_html_and_headings() {
+        let md = "\
+# A Very Long H1 Heading Title That Must Wrap Cleanly Inside Its Box Frame Without Overflowing
+
+###### Level Six Heading
+
+| Left | Center | Right |
+| :--- | :---: | ---: |
+| a | b | ~~99~~ |
+
+Line one<br>Line two
+
+<!-- hidden comment -->
+<details><summary>Visible Summary</summary></details>
+
+![Alt `code`](missing.png)
+";
+        let rendered = render_markdown_full(md, 50, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        // H1 box rows all match top border width
+        let h1_rows: Vec<&str> = plain
+            .lines()
+            .filter(|l| l.starts_with('┏') || l.starts_with('┃') || l.starts_with('┗'))
+            .collect();
+        assert!(
+            h1_rows.len() >= 4,
+            "long H1 should wrap into multiple lines:\n{plain}"
+        );
+        let h1_w = crate::ansi::visual_width(h1_rows[0]);
+        for row in &h1_rows {
+            assert_eq!(
+                crate::ansi::visual_width(row),
+                h1_w,
+                "H1 box row width mismatch: {row:?}"
+            );
+        }
+
+        // H6 renders 6 hashes
+        assert!(plain.contains("###### Level Six Heading"), "got:\n{plain}");
+
+        // Table alignment: Right column value "99" is right-aligned (leading spaces before 99)
+        let data_row = plain.lines().find(|l| l.contains("99")).unwrap();
+        assert!(
+            data_row.contains("    99 │"),
+            "expected right-aligned cell for '99', got: {data_row:?}"
+        );
+        // Strikethrough ANSI escape (\x1b[9m) present inside table cell
+        assert!(
+            rendered.text.contains("\x1b[9m99"),
+            "expected strikethrough in table cell"
+        );
+
+        // HTML handling: <br> splits lines, comment omitted, <summary> text preserved
+        assert!(plain.contains("Line one\nLine two"), "got:\n{plain}");
+        assert!(!plain.contains("hidden comment"));
+        assert!(plain.contains("Visible Summary"), "got:\n{plain}");
+
+        // Code inside image alt text preserved
+        assert!(
+            plain.contains("[Image: Alt code (missing.png)]"),
+            "got:\n{plain}"
+        );
+    }
+
+    #[test]
+    fn test_exact_anchors_and_semantic_html_rendering() {
+        let doc = r#"# Guide
+
+Intro text.
+
+<a id="custom-target"></a>
+Custom target paragraph with <b>bold</b>, <i>italic</i>, <u>under</u>, and <kbd>Ctrl+S</kbd>.
+
+## Setup Instructions {#short-id}
+
+<ul>
+  <li>First bullet</li>
+  <li>Second bullet</li>
+</ul>
+
+<table>
+  <tr><th align="left">Key</th><th align="right">Val</th></tr>
+  <tr><td>Alpha</td><td>42</td></tr>
+</table>
+
+<p align="right">Right aligned</p>
+<div dir="rtl">RTL line</div>
+"#;
+        let rendered = render_markdown_full(doc, 60, None, false, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+        let lines: Vec<&str> = plain.lines().collect();
+
+        // Exact anchors recorded for <a id>, {#short-id}, and slugified heading
+        let custom_line = *rendered
+            .anchors
+            .get("custom-target")
+            .expect("custom-target anchor must be recorded");
+        assert!(custom_line >= 1 && custom_line <= lines.len());
+
+        let short_line = *rendered
+            .anchors
+            .get("short-id")
+            .expect("{#short-id} heading attribute anchor must be recorded");
+        assert!(
+            lines[short_line - 1].contains("## Setup Instructions"),
+            "short-id should point to Setup Instructions heading, got line {}: {:?}",
+            short_line,
+            lines[short_line - 1]
+        );
+        assert_eq!(
+            rendered.anchors.get("setup-instructions"),
+            Some(&short_line)
+        );
+
+        // Semantic HTML formatting present
+        assert!(rendered.text.contains("\x1b[1mbold\x1b[0m"), "bold HTML");
+        assert!(
+            rendered.text.contains("\x1b[3mitalic\x1b[0m"),
+            "italic HTML"
+        );
+        assert!(
+            rendered.text.contains("\x1b[4munder\x1b[0m"),
+            "underline HTML"
+        );
+        assert!(plain.contains("`Ctrl+S`"), "kbd HTML:\n{plain}");
+
+        // HTML list and table rendered structurally
+        assert!(plain.contains("• First bullet"), "HTML ul/li:\n{plain}");
+        assert!(plain.contains("• Second bullet"), "HTML ul/li:\n{plain}");
+        assert!(plain.contains("┌"), "HTML table top border:\n{plain}");
+        assert!(plain.contains("Alpha"), "HTML table cell:\n{plain}");
+        assert!(plain.contains("42"), "HTML table cell:\n{plain}");
+
+        // Right alignment & dir="rtl" pad on the left
+        let right_line = lines.iter().find(|l| l.contains("Right aligned")).unwrap();
+        assert!(
+            right_line.starts_with("   "),
+            "expected right-aligned padding, got: {right_line:?}"
+        );
+        let rtl_line = lines.iter().find(|l| l.contains("RTL line")).unwrap();
+        assert!(
+            rtl_line.starts_with("   "),
+            "expected RTL right-aligned padding, got: {rtl_line:?}"
+        );
+    }
 }

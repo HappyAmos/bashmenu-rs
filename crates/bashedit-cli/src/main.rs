@@ -2,11 +2,15 @@
 //! and crash recovery.
 
 use anyhow::Result;
+use bashedit_cli::spell::{
+    compute_fenced_code_flags, is_col_in_spans, replace_all_prose_occurrences,
+    replace_span_in_line, SpellCheckModal, SpellChecker, SpellModalAction,
+};
 use bashedit_cli::{
     build_bashedit_status_badges, compute_visual_lines, cursor_to_visual, get_swap_path,
     is_pid_running, move_visual_down, move_visual_end, move_visual_home, move_visual_up,
     page_visual_down, page_visual_up, read_swap_file, remove_swap_file, EditorBuffer,
-    EditorStatusSnapshot, KeyboardLockState, StatusBadgeKind, SwapHeader, VisualLine,
+    EditorStatusSnapshot, KeyboardLockState, StatusBadge, StatusBadgeKind, SwapHeader, VisualLine,
 };
 use bashmenu_core::{
     bashedit_help_text, load_config, load_themes, markdown_reference_text,
@@ -92,6 +96,10 @@ struct Cli {
     /// Override active locale (e.g. "en_US", "es_ES", or path to YAML locale file)
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
+
+    /// Enable live inline spell checking on startup (defaults to off; toggle with F10)
+    #[arg(long)]
+    spell: bool,
 }
 
 /// Action identifiers triggered by keyboard shortcuts or clicking in
@@ -114,6 +122,10 @@ enum FooterAction {
     ToggleLineno,
     /// Toggle soft-wrap text display
     ToggleWrap,
+    /// Toggle live inline spell checking (F10)
+    ToggleSpell,
+    /// Open interactive spell check fix modal (F12)
+    SpellFix,
     /// Open Markdown syntax reference modal
     MarkdownReference,
     /// Create a new untitled editor tab
@@ -185,6 +197,8 @@ enum ActiveModal {
     AsciiTable(AsciiGridModal),
     /// 256-color palette preview and picker modal.
     ViewColors(ColorGridModal),
+    /// Interactive spell check fix/suggestions modal (F12).
+    SpellCheck(SpellCheckModal),
 }
 
 /// Generates a 128-bit unpredictable hex token for temporary filenames.
@@ -280,15 +294,24 @@ fn create_secure_preview_file(md_text: &str) -> std::io::Result<PathBuf> {
 fn launch_markdown_preview(guard: &mut TerminalGuard, tab: &EditorBuffer) {
     let pager_bin = bashmenu_core::locate_companion_tool("bmpager");
     let md_text = tab.lines.join("\n");
+    let base_dir = tab
+        .file_path
+        .as_ref()
+        .and_then(|p| p.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
     if let Ok(temp_file) = create_secure_preview_file(&md_text) {
         let _ = guard.suspend_keep_alt(|| {
             let mut cmd = Command::new(&pager_bin);
             bashmenu_core::apply_runtime_mode_args(&mut cmd);
-            let _ = cmd
-                .arg("--markdown")
+            cmd.arg("--markdown")
                 .arg("--no-file")
-                .arg(&temp_file)
-                .status();
+                .arg("--remote-images");
+            if let Some(ref dir) = base_dir {
+                cmd.arg("--base-dir").arg(dir);
+            }
+            let _ = cmd.arg(&temp_file).status();
             Ok(())
         });
         let _ = std::fs::remove_file(&temp_file);
@@ -311,6 +334,21 @@ fn resolve_path_tilde(path: &Path) -> PathBuf {
 
 /// Constructs a file picker modal configured for 'Save As' destination
 /// selection.
+/// Returns `true` when the key chord should open the Save As dialog:
+/// `Ctrl+Shift+S` (modern terminals) or `Alt+S` (universal fallback for
+/// terminals/TTYs that cannot distinguish `Ctrl+Shift+S` from `Ctrl+S`).
+fn is_save_as_shortcut(code: KeyCode, modifiers: KeyModifiers) -> bool {
+    let has_ctrl = modifiers.contains(KeyModifiers::CONTROL);
+    let has_shift = modifiers.contains(KeyModifiers::SHIFT);
+    let has_alt = modifiers.contains(KeyModifiers::ALT);
+    match code {
+        KeyCode::Char('S') if has_ctrl => true,
+        KeyCode::Char('s') if has_ctrl && has_shift => true,
+        KeyCode::Char('s') | KeyCode::Char('S') if has_alt && !has_ctrl => true,
+        _ => false,
+    }
+}
+
 fn make_save_as_modal(tab: &EditorBuffer) -> FilePickerModal {
     let home_dir = std::env::var("HOME")
         .map(PathBuf::from)
@@ -360,6 +398,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("local", |a| a.help(t!("cli.bashedit.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.bashedit.locale")))
+        .mut_arg("spell", |a| a.help(t!("cli.bashedit.spell")))
         .arg(
             clap::Arg::new("help")
                 .short('h')
@@ -398,17 +437,21 @@ fn main() -> Result<()> {
     let use_nerd = config.settings.use_nerd_fonts.unwrap_or(false);
 
     let active_theme_name = cli.theme.as_deref().unwrap_or(&config.theme);
-    let active_theme = themes.get(active_theme_name);
+    let active_theme = if bashmenu_core::is_default_theme_spec(active_theme_name) {
+        None
+    } else {
+        themes.get(active_theme_name)
+    };
 
     let styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::BashEdit))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
 
     // Initialize document tabs
     let mut tabs: Vec<EditorBuffer> = Vec::new();
@@ -447,6 +490,15 @@ fn main() -> Result<()> {
     let tab_to_spaces = cli.tab_to_spaces;
     let mut auto_indent = !cli.no_auto_indent;
     let mut syntax_enabled = !cli.no_syntax;
+    let mut show_help_gutter = true;
+    let mut spell_enabled = cli.spell;
+    let mut spell_checker: Option<SpellChecker> = if spell_enabled {
+        Some(SpellChecker::load_default())
+    } else {
+        None
+    };
+    let mut spell_skipped: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
     let mut shared_cutbuffer: Vec<String> = Vec::new();
 
     let mut active_modal = if let Some((header, lines, tab_idx)) = pending_recovery {
@@ -514,8 +566,9 @@ fn main() -> Result<()> {
         let status_y = (area.y + area.height).saturating_sub(1);
 
         let editor_canvas_y = area.y + 2;
-        let editor_canvas_h = if area.height >= 7 {
-            (area.height - 6) as usize
+        let reserved_bottom = if show_help_gutter { 4 } else { 1 };
+        let editor_canvas_h = if area.height > 2 + reserved_bottom {
+            (area.height - 2 - reserved_bottom) as usize
         } else {
             0
         };
@@ -701,7 +754,14 @@ fn main() -> Result<()> {
             let active_tab = &tabs[active_tab_idx];
             let selection_range = active_tab.get_selection_range();
             let text_base_bg = styles.text.bg.unwrap_or(styles.background);
-            let mut cached_wrapped_row: Option<(usize, Vec<char>, Vec<Option<Style>>)> = None;
+            type WrappedRowCache = (usize, Vec<char>, Vec<Option<Style>>, Vec<(usize, usize)>);
+            let mut cached_wrapped_row: Option<WrappedRowCache> = None;
+            let spell_fenced = if spell_enabled {
+                compute_fenced_code_flags(&active_tab.lines)
+            } else {
+                Vec::new()
+            };
+            let spell_err_fg = Color::Red;
             let mut ch_buf = [0u8; 4];
 
             for view_row in 0..editor_canvas_h {
@@ -730,7 +790,7 @@ fn main() -> Result<()> {
 
                     let need_refresh = cached_wrapped_row
                         .as_ref()
-                        .is_none_or(|(r, _, _)| *r != doc_row);
+                        .is_none_or(|(r, _, _, _)| *r != doc_row);
                     if need_refresh {
                         let line_str = &active_tab.lines[doc_row];
                         let chars: Vec<char> = line_str.chars().collect();
@@ -749,9 +809,23 @@ fn main() -> Result<()> {
                         } else {
                             Vec::new()
                         };
-                        cached_wrapped_row = Some((doc_row, chars, row_styles));
+                        let row_spell = if spell_enabled {
+                            spell_checker
+                                .as_ref()
+                                .map(|sc| {
+                                    sc.find_misspelled_spans_in_line(
+                                        line_str,
+                                        spell_fenced.get(doc_row).copied().unwrap_or(false),
+                                    )
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        cached_wrapped_row = Some((doc_row, chars, row_styles, row_spell));
                     }
-                    let (_, chars, row_char_styles) = cached_wrapped_row.as_ref().unwrap();
+                    let (_, chars, row_char_styles, row_spell_spans) =
+                        cached_wrapped_row.as_ref().unwrap();
                     let text_start_x = inner_x + line_num_w as u16;
                     let slice_len = vl.end_col.saturating_sub(vl.start_col);
 
@@ -765,7 +839,7 @@ fn main() -> Result<()> {
                                 && doc_col == active_tab.cursor_col;
                             let is_selected = is_cell_selected(selection_range, doc_row, doc_col);
                             let syn_style = row_char_styles.get(doc_col).copied().flatten();
-                            let (display_ch, style) = editor_cell_appearance(
+                            let (display_ch, mut style) = editor_cell_appearance(
                                 raw_ch,
                                 doc_col,
                                 chars.len(),
@@ -775,6 +849,13 @@ fn main() -> Result<()> {
                                 syn_style,
                                 &styles,
                             );
+                            if spell_enabled
+                                && !is_cursor
+                                && !is_selected
+                                && is_col_in_spans(row_spell_spans, doc_col)
+                            {
+                                style = style.fg(spell_err_fg).add_modifier(Modifier::UNDERLINED);
+                            }
 
                             buf.set_string(
                                 screen_x,
@@ -829,6 +910,19 @@ fn main() -> Result<()> {
                     } else {
                         Vec::new()
                     };
+                    let row_spell_spans = if spell_enabled {
+                        spell_checker
+                            .as_ref()
+                            .map(|sc| {
+                                sc.find_misspelled_spans_in_line(
+                                    line_str,
+                                    spell_fenced.get(doc_row).copied().unwrap_or(false),
+                                )
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
                     let text_start_x = inner_x + line_num_w as u16;
 
                     for view_col in 0..text_w {
@@ -840,7 +934,7 @@ fn main() -> Result<()> {
                             doc_row == active_tab.cursor_row && doc_col == active_tab.cursor_col;
                         let is_selected = is_cell_selected(selection_range, doc_row, doc_col);
                         let syn_style = row_char_styles.get(doc_col).copied().flatten();
-                        let (display_ch, style) = editor_cell_appearance(
+                        let (display_ch, mut style) = editor_cell_appearance(
                             raw_ch,
                             doc_col,
                             chars.len(),
@@ -850,6 +944,13 @@ fn main() -> Result<()> {
                             syn_style,
                             &styles,
                         );
+                        if spell_enabled
+                            && !is_cursor
+                            && !is_selected
+                            && is_col_in_spans(&row_spell_spans, doc_col)
+                        {
+                            style = style.fg(spell_err_fg).add_modifier(Modifier::UNDERLINED);
+                        }
 
                         buf.set_string(
                             screen_x,
@@ -874,78 +975,82 @@ fn main() -> Result<()> {
                 }
             }
 
-            // 4. Divider Line (Row H - 4)
-            buf.set_string(
-                area.x,
-                divider_y,
-                "─".repeat(area.width as usize),
-                styles.divider,
-            );
+            if show_help_gutter {
+                // 4. Divider Line (Row H - 4)
+                buf.set_string(
+                    area.x,
+                    divider_y,
+                    "─".repeat(area.width as usize),
+                    styles.divider,
+                );
 
-            // 5. Help Gutter / Legend (Row H - 3 & Row H - 2)
-            let items_r1 = [
-                ("F1 Help", FooterAction::HelpManual),
-                ("F2 Whitespace", FooterAction::ToggleWhitespace),
-                ("F3 ASCII", FooterAction::AsciiTable),
-                ("F4 Colors", FooterAction::ViewColors),
-                ("F5 Macros", FooterAction::PlaceholdersHelp),
-                ("F6 MD", FooterAction::MarkdownPreview),
-                ("F7 Lineno", FooterAction::ToggleLineno),
-                ("F8 MD Ref", FooterAction::MarkdownReference),
-                ("F9 Wrap", FooterAction::ToggleWrap),
-            ];
+                // 5. Help Gutter / Legend (Row H - 3 & Row H - 2)
+                let items_r1 = [
+                    ("F1 Help", FooterAction::HelpManual),
+                    ("F2 Whitespace", FooterAction::ToggleWhitespace),
+                    ("F3 ASCII", FooterAction::AsciiTable),
+                    ("F4 Colors", FooterAction::ViewColors),
+                    ("F5 Macros", FooterAction::PlaceholdersHelp),
+                    ("F6 MD", FooterAction::MarkdownPreview),
+                    ("F7 Lineno", FooterAction::ToggleLineno),
+                    ("F8 MD Ref", FooterAction::MarkdownReference),
+                    ("F9 Wrap", FooterAction::ToggleWrap),
+                    ("F10 Spell", FooterAction::ToggleSpell),
+                ];
 
-            let legend_avail_w = (area.width as usize).saturating_sub(2);
-            let labels_r1: Vec<&str> = items_r1.iter().map(|(lbl, _)| *lbl).collect();
-            let (line_r1, ranges_r1) =
-                bashmenu_tui::spread_gutter_line_layout(&labels_r1, legend_avail_w);
+                let legend_avail_w = (area.width as usize).saturating_sub(2);
+                let labels_r1: Vec<&str> = items_r1.iter().map(|(lbl, _)| *lbl).collect();
+                let (line_r1, ranges_r1) =
+                    bashmenu_tui::spread_gutter_line_layout(&labels_r1, legend_avail_w);
 
-            buf.set_string(inner_x, legend_row1_y, &line_r1, styles.footer);
+                buf.set_string(inner_x, legend_row1_y, &line_r1, styles.footer);
 
-            for (idx, (start, end)) in ranges_r1.into_iter().enumerate() {
-                if idx < items_r1.len() {
-                    let (label, action) = items_r1[idx];
-                    let screen_start = inner_x + start as u16;
-                    let screen_end = inner_x + end as u16;
-                    buf.set_string(screen_start, legend_row1_y, label, styles.help_text);
-                    footer_hit_regions.push(FooterHitRegion {
-                        row: legend_row1_y,
-                        start_x: screen_start,
-                        end_x: screen_end,
-                        action,
-                    });
+                for (idx, (start, end)) in ranges_r1.into_iter().enumerate() {
+                    if idx < items_r1.len() {
+                        let (label, action) = items_r1[idx];
+                        let screen_start = inner_x + start as u16;
+                        let screen_end = inner_x + end as u16;
+                        buf.set_string(screen_start, legend_row1_y, label, styles.help_text);
+                        footer_hit_regions.push(FooterHitRegion {
+                            row: legend_row1_y,
+                            start_x: screen_start,
+                            end_x: screen_end,
+                            action,
+                        });
+                    }
                 }
-            }
 
-            let items_r2 = [
-                ("^N Tab", FooterAction::NewTab),
-                ("^O Open", FooterAction::OpenFile),
-                ("^S Save", FooterAction::SaveFile),
-                ("^⇧S SaveAs", FooterAction::SaveFileAs),
-                ("^W Search", FooterAction::Search),
-                ("^Z Undo", FooterAction::Undo),
-                ("Alt+←/→ Tab", FooterAction::NextTab),
-                ("^Q/ESC Exit", FooterAction::Exit),
-            ];
+                let items_r2 = [
+                    ("F12 Fix", FooterAction::SpellFix),
+                    ("^N Tab", FooterAction::NewTab),
+                    ("^O Open", FooterAction::OpenFile),
+                    ("^S Save", FooterAction::SaveFile),
+                    ("^⇧S SaveAs", FooterAction::SaveFileAs),
+                    ("^W Search", FooterAction::Search),
+                    ("^Z Undo", FooterAction::Undo),
+                    ("Alt+←/→ Tab", FooterAction::NextTab),
+                    ("^Q/ESC Exit", FooterAction::Exit),
+                ];
 
-            let labels_r2: Vec<&str> = items_r2.iter().map(|(lbl, _)| *lbl).collect();
-            let (line_r2, ranges_r2) =
-                bashmenu_tui::spread_gutter_line_layout(&labels_r2, legend_avail_w);
+                let labels_r2: Vec<&str> = items_r2.iter().map(|(lbl, _)| *lbl).collect();
+                let (line_r2, ranges_r2) =
+                    bashmenu_tui::spread_gutter_line_layout(&labels_r2, legend_avail_w);
 
-            buf.set_string(inner_x, legend_row2_y, &line_r2, styles.footer);
+                buf.set_string(inner_x, legend_row2_y, &line_r2, styles.footer);
 
-            for (idx, (start, end)) in ranges_r2.into_iter().enumerate() {
-                if idx < items_r2.len() {
-                    let (label, action) = items_r2[idx];
-                    let screen_start = inner_x + start as u16;
-                    let screen_end = inner_x + end as u16;
-                    buf.set_string(screen_start, legend_row2_y, label, styles.help_text);
-                    footer_hit_regions.push(FooterHitRegion {
-                        row: legend_row2_y,
-                        start_x: screen_start,
-                        end_x: screen_end,
-                        action,
-                    });
+                for (idx, (start, end)) in ranges_r2.into_iter().enumerate() {
+                    if idx < items_r2.len() {
+                        let (label, action) = items_r2[idx];
+                        let screen_start = inner_x + start as u16;
+                        let screen_end = inner_x + end as u16;
+                        buf.set_string(screen_start, legend_row2_y, label, styles.help_text);
+                        footer_hit_regions.push(FooterHitRegion {
+                            row: legend_row2_y,
+                            start_x: screen_start,
+                            end_x: screen_end,
+                            action,
+                        });
+                    }
                 }
             }
 
@@ -976,6 +1081,19 @@ fn main() -> Result<()> {
             };
             let right_budget = (area.width as usize).saturating_sub(pos_str.len() + 3);
             let mut badges = build_bashedit_status_badges(status_snap, area.width < 96);
+            if spell_enabled {
+                badges.insert(
+                    0,
+                    StatusBadge {
+                        text: if area.width < 96 {
+                            "SPL".to_string()
+                        } else {
+                            "SPELL".to_string()
+                        },
+                        kind: StatusBadgeKind::Active,
+                    },
+                );
+            }
             let measure_badges = |items: &[bashedit_cli::StatusBadge]| -> usize {
                 items.iter().map(|b| b.text.chars().count()).sum::<usize>()
                     + items.len().saturating_sub(1) * 2
@@ -1078,6 +1196,8 @@ fn main() -> Result<()> {
                 cli.read_only,
                 last_grid_origin,
                 &mut toast_rack,
+                &mut spell_checker,
+                &mut spell_skipped,
             );
 
             if handled_modal {
@@ -1181,22 +1301,59 @@ fn main() -> Result<()> {
                             );
                             continue;
                         }
+                        KeyCode::F(10) => {
+                            spell_enabled = !spell_enabled;
+                            if spell_enabled && spell_checker.is_none() {
+                                spell_checker = Some(SpellChecker::load_default());
+                            }
+                            tabs[active_tab_idx].status_message = t!(
+                                "bashedit.spell_display",
+                                status => if spell_enabled {
+                                    t!("bashedit.status_enabled")
+                                } else {
+                                    t!("bashedit.status_disabled")
+                                }
+                            );
+                            continue;
+                        }
+                        KeyCode::F(12) => {
+                            let checker =
+                                spell_checker.get_or_insert_with(SpellChecker::load_default);
+                            spell_skipped.clear();
+                            let tab = &mut tabs[active_tab_idx];
+                            if let Some(m) = checker.find_next_misspelling(
+                                &tab.lines,
+                                tab.cursor_row,
+                                tab.cursor_col,
+                                &spell_skipped,
+                            ) {
+                                tab.cursor_row = m.row;
+                                tab.cursor_col = m.start_col;
+                                let ctx_line = tab.lines.get(m.row).cloned().unwrap_or_default();
+                                let sugs = checker.suggest(&m.word, 8);
+                                active_modal = ActiveModal::SpellCheck(SpellCheckModal::new(
+                                    m, ctx_line, sugs,
+                                ));
+                            } else {
+                                tab.status_message = t!("bashedit.spell_no_issues");
+                            }
+                            continue;
+                        }
                         _ => {}
+                    }
+
+                    if is_save_as_shortcut(k.code, k.modifiers) {
+                        active_modal =
+                            ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
+                        continue;
                     }
 
                     // Ctrl key combinations
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         match k.code {
-                            KeyCode::Char('S') => {
-                                active_modal =
-                                    ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
-                                continue;
-                            }
                             KeyCode::Char('s') => {
                                 let tab = &mut tabs[active_tab_idx];
-                                if k.modifiers.contains(KeyModifiers::SHIFT)
-                                    || tab.file_path.is_none()
-                                {
+                                if tab.file_path.is_none() {
                                     active_modal = ActiveModal::SaveAs(make_save_as_modal(tab));
                                 } else {
                                     let res = tab.save_to_disk();
@@ -1229,6 +1386,18 @@ fn main() -> Result<()> {
                                     &current_dir,
                                     false,
                                 ));
+                                continue;
+                            }
+                            KeyCode::Char('g') | KeyCode::Char('G') => {
+                                show_help_gutter = !show_help_gutter;
+                                tabs[active_tab_idx].status_message = t!(
+                                    "bashedit.help_gutter_display",
+                                    status => if show_help_gutter {
+                                        t!("bashedit.status_enabled")
+                                    } else {
+                                        t!("bashedit.status_disabled")
+                                    }
+                                );
                                 continue;
                             }
                             KeyCode::Char('w') => {
@@ -1387,6 +1556,18 @@ fn main() -> Result<()> {
                                 tabs[active_tab_idx].status_message = t!(
                                     "bashedit.line_numbers_display",
                                     status => if show_line_numbers {
+                                        t!("bashedit.status_enabled")
+                                    } else {
+                                        t!("bashedit.status_disabled")
+                                    }
+                                );
+                                continue;
+                            }
+                            KeyCode::Char('g') | KeyCode::Char('G') => {
+                                show_help_gutter = !show_help_gutter;
+                                tabs[active_tab_idx].status_message = t!(
+                                    "bashedit.help_gutter_display",
+                                    status => if show_help_gutter {
                                         t!("bashedit.status_enabled")
                                     } else {
                                         t!("bashedit.status_disabled")
@@ -1753,6 +1934,43 @@ fn main() -> Result<()> {
                                             }
                                         );
                                     }
+                                    FooterAction::ToggleSpell => {
+                                        spell_enabled = !spell_enabled;
+                                        if spell_enabled && spell_checker.is_none() {
+                                            spell_checker = Some(SpellChecker::load_default());
+                                        }
+                                        tabs[active_tab_idx].status_message = t!(
+                                            "bashedit.spell_display",
+                                            status => if spell_enabled {
+                                                t!("bashedit.status_enabled")
+                                            } else {
+                                                t!("bashedit.status_disabled")
+                                            }
+                                        );
+                                    }
+                                    FooterAction::SpellFix => {
+                                        let checker = spell_checker
+                                            .get_or_insert_with(SpellChecker::load_default);
+                                        spell_skipped.clear();
+                                        let tab = &mut tabs[active_tab_idx];
+                                        if let Some(m) = checker.find_next_misspelling(
+                                            &tab.lines,
+                                            tab.cursor_row,
+                                            tab.cursor_col,
+                                            &spell_skipped,
+                                        ) {
+                                            tab.cursor_row = m.row;
+                                            tab.cursor_col = m.start_col;
+                                            let ctx_line =
+                                                tab.lines.get(m.row).cloned().unwrap_or_default();
+                                            let sugs = checker.suggest(&m.word, 8);
+                                            active_modal = ActiveModal::SpellCheck(
+                                                SpellCheckModal::new(m, ctx_line, sugs),
+                                            );
+                                        } else {
+                                            tab.status_message = t!("bashedit.spell_no_issues");
+                                        }
+                                    }
                                     FooterAction::MarkdownReference => {
                                         active_modal = ActiveModal::MarkdownReference(
                                             HelpModal::new(
@@ -2074,13 +2292,19 @@ fn render_modal(
             let (_, origin) = modal.render(area, styles, buf);
             Some(origin)
         }
+        ActiveModal::SpellCheck(modal) => {
+            modal.render(area, styles, buf);
+            None
+        }
         ActiveModal::None => None,
     }
 }
 
-/// Dispatches a transient toast notification reflecting save file
-/// success or failure.
-fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &EditorBuffer) {
+/// Dispatches a single transient toast notification reflecting save file
+/// success or failure, consuming `tab.status_message` so the main loop does
+/// not emit a duplicate toast on the next frame.
+fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &mut EditorBuffer) {
+    let status_msg = std::mem::take(&mut tab.status_message);
     let name = tab
         .file_path
         .as_ref()
@@ -2089,9 +2313,14 @@ fn show_save_toast(toast_rack: &mut ToastRack, res: Result<()>, tab: &EditorBuff
         .unwrap_or_else(|| "file".to_string());
     match res {
         Ok(_) => {
+            let message = if !status_msg.is_empty() {
+                status_msg
+            } else {
+                t!("bashedit.saved_file", file => &name)
+            };
             toast_rack.add(ToastNotification {
                 title: Some(t!("common.dialogs.info_title")),
-                message: t!("bashedit.saved_file", file => &name),
+                message,
                 severity: ToastSeverity::Information,
                 timeout_secs: 2.0,
             });
@@ -2119,6 +2348,8 @@ fn handle_active_modal(
     is_cli_read_only: bool,
     last_grid_origin: (u16, u16),
     toast_rack: &mut ToastRack,
+    spell_checker: &mut Option<SpellChecker>,
+    spell_skipped: &mut std::collections::HashSet<(usize, usize)>,
 ) -> bool {
     match active_modal {
         ActiveModal::SwapRecovery {
@@ -2506,6 +2737,92 @@ fn handle_active_modal(
             }
             true
         }
+        ActiveModal::SpellCheck(modal) => {
+            let action = match ev {
+                Event::Key(k) => modal.handle_key_with_modifiers(k.code, k.modifiers),
+                Event::Mouse(m) => modal.handle_mouse(*m, area),
+                _ => None,
+            };
+            if let Some(act) = action {
+                let m = modal.misspelling.clone();
+                let tab = &mut tabs[*active_tab_idx];
+                let checker = spell_checker.get_or_insert_with(SpellChecker::load_default);
+                let mut advance_from = (m.row, m.end_col);
+                match act {
+                    SpellModalAction::Replace(replacement) => {
+                        if tab.is_read_only || is_cli_read_only {
+                            tab.status_message = t!("bashedit.read_only_warning");
+                            *active_modal = ActiveModal::None;
+                            return true;
+                        }
+                        if m.row < tab.lines.len() {
+                            tab.push_undo();
+                            tab.lines[m.row] = replace_span_in_line(
+                                &tab.lines[m.row],
+                                m.start_col,
+                                m.end_col,
+                                &replacement,
+                            );
+                            tab.is_modified = true;
+                            tab.invalidate_syntax_from(m.row);
+                            advance_from = (m.row, m.start_col + replacement.chars().count());
+                        }
+                    }
+                    SpellModalAction::ReplaceAll(replacement) => {
+                        if tab.is_read_only || is_cli_read_only {
+                            tab.status_message = t!("bashedit.read_only_warning");
+                            *active_modal = ActiveModal::None;
+                            return true;
+                        }
+                        tab.push_undo();
+                        let count =
+                            replace_all_prose_occurrences(&mut tab.lines, &m.word, &replacement);
+                        if count > 0 {
+                            tab.is_modified = true;
+                            tab.invalidate_syntax_from(0);
+                        }
+                        advance_from = (m.row, m.start_col + replacement.chars().count());
+                    }
+                    SpellModalAction::IgnoreOnce => {
+                        spell_skipped.insert((m.row, m.start_col));
+                    }
+                    SpellModalAction::IgnoreAll => {
+                        checker.ignore_all(&m.word);
+                    }
+                    SpellModalAction::AddToDict => {
+                        let _ = checker.add_to_user_dict(&m.word);
+                        toast_rack.add(ToastNotification {
+                            title: Some(t!("bashedit.spell_modal_title")),
+                            message: t!("bashedit.spell_added_dict", word => &m.word),
+                            severity: ToastSeverity::Information,
+                            timeout_secs: 2.5,
+                        });
+                    }
+                    SpellModalAction::Close => {
+                        *active_modal = ActiveModal::None;
+                        return true;
+                    }
+                }
+
+                if let Some(next) = checker.find_next_misspelling(
+                    &tab.lines,
+                    advance_from.0,
+                    advance_from.1,
+                    spell_skipped,
+                ) {
+                    tab.cursor_row = next.row;
+                    tab.cursor_col = next.start_col;
+                    let ctx_line = tab.lines.get(next.row).cloned().unwrap_or_default();
+                    let sugs = checker.suggest(&next.word, 8);
+                    *active_modal =
+                        ActiveModal::SpellCheck(SpellCheckModal::new(next, ctx_line, sugs));
+                } else {
+                    tab.status_message = t!("bashedit.spell_complete");
+                    *active_modal = ActiveModal::None;
+                }
+            }
+            true
+        }
         ActiveModal::None => false,
     }
 }
@@ -2547,5 +2864,43 @@ mod tests {
 
         let _ = std::fs::remove_file(&p1);
         let _ = std::fs::remove_file(&p2);
+    }
+
+    #[test]
+    fn test_is_save_as_shortcut_variants() {
+        // Modern terminals: Kitty CSI u sends lowercase 's' + CONTROL|SHIFT;
+        // xterm modifyOtherKeys / Windows may send uppercase 'S' + CONTROL(|SHIFT).
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('s'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        ));
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        ));
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::CONTROL
+        ));
+
+        // Universal fallback for legacy terminals / Linux TTY
+        assert!(is_save_as_shortcut(KeyCode::Char('s'), KeyModifiers::ALT));
+        assert!(is_save_as_shortcut(KeyCode::Char('S'), KeyModifiers::ALT));
+        assert!(is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::ALT | KeyModifiers::SHIFT
+        ));
+
+        // Plain Ctrl+s must remain regular Save (not Save As)
+        assert!(!is_save_as_shortcut(
+            KeyCode::Char('s'),
+            KeyModifiers::CONTROL
+        ));
+        // Plain typing must not trigger Save As
+        assert!(!is_save_as_shortcut(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert!(!is_save_as_shortcut(
+            KeyCode::Char('S'),
+            KeyModifiers::SHIFT
+        ));
     }
 }

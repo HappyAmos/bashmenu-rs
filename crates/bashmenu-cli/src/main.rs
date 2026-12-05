@@ -85,6 +85,8 @@ fn build_locale_radio_options() -> Vec<(String, String)> {
 }
 
 /// Resolves `MainMenu`, `Modals`, and `Toasts` styles from an optional theme.
+/// When `theme` is `None` (e.g., built-in `[ default ]` or no themes loaded),
+/// uses the no-color built-in `[ default ]` theme styles.
 fn resolve_bashmenu_styles(
     theme: Option<&bashmenu_core::Theme>,
     use_nerd: bool,
@@ -105,10 +107,29 @@ fn resolve_bashmenu_styles(
         )
     } else {
         (
-            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
-            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
-            ResolvedThemeStyles::monochrome().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::builtin_default().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::builtin_default().with_toast_timeout(toast_timeout),
+            ResolvedThemeStyles::builtin_default().with_toast_timeout(toast_timeout),
         )
+    }
+}
+
+/// Resolves a configured theme name against `themes`, honoring the built-in
+/// `[ default ]` and `[ Random ]` specs.
+fn resolve_configured_theme<'a>(
+    themes: &'a bashmenu_core::ThemeCollection,
+    configured: &str,
+) -> (String, Option<&'a bashmenu_core::Theme>) {
+    if bashmenu_core::is_default_theme_spec(configured) {
+        (bashmenu_core::DEFAULT_THEME_LABEL.to_string(), None)
+    } else if bashmenu_core::is_random_theme_spec(configured) {
+        if let Some((name, t)) = pick_random_theme(themes) {
+            (name.to_string(), Some(t))
+        } else {
+            (bashmenu_core::DEFAULT_THEME_LABEL.to_string(), None)
+        }
+    } else {
+        (configured.to_string(), themes.get(configured))
     }
 }
 
@@ -121,7 +142,7 @@ fn prompt_local_workspace_init(local_dir: &Path) -> Result<ConfirmChoice> {
     }
 
     let mut guard = TerminalGuard::init()?;
-    let styles = ResolvedThemeStyles::monochrome();
+    let styles = ResolvedThemeStyles::builtin_default();
     let dir_str = local_dir.display().to_string();
     let title = t!("bashmenu.local_init_title");
     let message = t!("bashmenu.local_init_message", dir => &dir_str);
@@ -204,9 +225,13 @@ struct Cli {
     #[arg(short, long)]
     locale: Option<String>,
 
-    /// Run an interactive Markdown document directly as a standalone TUI
-    #[arg(long = "imarkdown", value_name = "FILE")]
+    /// Run an interactive Markdown/HTML (`[IMH]`) document directly as a standalone TUI
+    #[arg(long = "imarkdown", value_name = "FILE", conflicts_with = "imh")]
     imarkdown: Option<PathBuf>,
+
+    /// Alias for --imarkdown (run an interactive Markdown/HTML document)
+    #[arg(long = "imh", value_name = "FILE", conflicts_with = "imarkdown")]
+    imh: Option<PathBuf>,
 }
 
 /// Navigation action executed once a suspended interactive Markdown script completes.
@@ -257,68 +282,113 @@ fn build_interactive_form_modal(
         .map(|t| interpolate_placeholders(t, safe_ctx))
         .unwrap_or_else(|| fallback_title.to_string());
     let doc = bashmenu_core::parse_interactive_markdown_doc(body);
+    fn interpolate_form_block(
+        b: bashmenu_core::MarkdownFormBlock,
+        safe_ctx: &MacroContext<'_>,
+    ) -> bashmenu_core::MarkdownFormBlock {
+        match b {
+            bashmenu_core::MarkdownFormBlock::Text(t) => {
+                bashmenu_core::MarkdownFormBlock::Text(interpolate_placeholders(&t, safe_ctx))
+            }
+            bashmenu_core::MarkdownFormBlock::AlignedText { text, align, dir } => {
+                bashmenu_core::MarkdownFormBlock::AlignedText {
+                    text: interpolate_placeholders(&text, safe_ctx),
+                    align,
+                    dir,
+                }
+            }
+            bashmenu_core::MarkdownFormBlock::Input { prefix, mut spec } => {
+                let prefix = prefix.map(|p| interpolate_placeholders(&p, safe_ctx));
+                if spec.default_value.contains('{') {
+                    spec.default_value = interpolate_placeholders(&spec.default_value, safe_ctx);
+                }
+                bashmenu_core::MarkdownFormBlock::Input { prefix, spec }
+            }
+            bashmenu_core::MarkdownFormBlock::Radio(mut spec) => {
+                for opt in &mut spec.options {
+                    if opt.contains('{') {
+                        *opt = interpolate_placeholders(opt, safe_ctx);
+                    }
+                }
+                bashmenu_core::MarkdownFormBlock::Radio(spec)
+            }
+            bashmenu_core::MarkdownFormBlock::Checkbox(mut spec) => {
+                if spec.label.contains('{') {
+                    spec.label = interpolate_placeholders(&spec.label, safe_ctx);
+                }
+                bashmenu_core::MarkdownFormBlock::Checkbox(spec)
+            }
+            bashmenu_core::MarkdownFormBlock::Buttons(mut btns) => {
+                for btn in &mut btns {
+                    if let Some(ref mut lbl) = btn.label {
+                        if lbl.contains('{') {
+                            *lbl = interpolate_placeholders(lbl, safe_ctx);
+                        }
+                    }
+                    if let Some(ref mut raw_args) = btn.args {
+                        if raw_args.contains('{') {
+                            *raw_args = interpolate_placeholders(raw_args, safe_ctx);
+                        }
+                    }
+                    if let Some(ref mut raw_data) = btn.data {
+                        if raw_data.contains('{') {
+                            *raw_data = interpolate_placeholders(raw_data, safe_ctx);
+                        }
+                    }
+                }
+                bashmenu_core::MarkdownFormBlock::Buttons(btns)
+            }
+            bashmenu_core::MarkdownFormBlock::Run { id, mut args } => {
+                if let Some(ref mut raw_args) = args {
+                    if raw_args.contains('{') {
+                        *raw_args = interpolate_placeholders(raw_args, safe_ctx);
+                    }
+                }
+                bashmenu_core::MarkdownFormBlock::Run { id, args }
+            }
+            bashmenu_core::MarkdownFormBlock::Fieldset {
+                legend,
+                align,
+                dir,
+                children,
+            } => bashmenu_core::MarkdownFormBlock::Fieldset {
+                legend: legend.map(|l| interpolate_placeholders(&l, safe_ctx)),
+                align,
+                dir,
+                children: children
+                    .into_iter()
+                    .map(|c| interpolate_form_block(c, safe_ctx))
+                    .collect(),
+            },
+            bashmenu_core::MarkdownFormBlock::Row {
+                gap,
+                stack_below,
+                dir,
+                cols,
+            } => bashmenu_core::MarkdownFormBlock::Row {
+                gap,
+                stack_below,
+                dir,
+                cols: cols
+                    .into_iter()
+                    .map(|col| bashmenu_core::ColumnBlock {
+                        width: col.width,
+                        children: col
+                            .children
+                            .into_iter()
+                            .map(|c| interpolate_form_block(c, safe_ctx))
+                            .collect(),
+                    })
+                    .collect(),
+            },
+        }
+    }
     let interpolated_pages: Vec<Vec<bashmenu_core::MarkdownFormBlock>> = doc
         .pages
         .into_iter()
         .map(|page| {
             page.into_iter()
-                .map(|b| match b {
-                    bashmenu_core::MarkdownFormBlock::Text(t) => {
-                        bashmenu_core::MarkdownFormBlock::Text(interpolate_placeholders(
-                            &t, safe_ctx,
-                        ))
-                    }
-                    bashmenu_core::MarkdownFormBlock::Input { prefix, mut spec } => {
-                        let prefix = prefix.map(|p| interpolate_placeholders(&p, safe_ctx));
-                        if spec.default_value.contains('{') {
-                            spec.default_value =
-                                interpolate_placeholders(&spec.default_value, safe_ctx);
-                        }
-                        bashmenu_core::MarkdownFormBlock::Input { prefix, spec }
-                    }
-                    bashmenu_core::MarkdownFormBlock::Radio(mut spec) => {
-                        for opt in &mut spec.options {
-                            if opt.contains('{') {
-                                *opt = interpolate_placeholders(opt, safe_ctx);
-                            }
-                        }
-                        bashmenu_core::MarkdownFormBlock::Radio(spec)
-                    }
-                    bashmenu_core::MarkdownFormBlock::Checkbox(mut spec) => {
-                        if spec.label.contains('{') {
-                            spec.label = interpolate_placeholders(&spec.label, safe_ctx);
-                        }
-                        bashmenu_core::MarkdownFormBlock::Checkbox(spec)
-                    }
-                    bashmenu_core::MarkdownFormBlock::Buttons(mut btns) => {
-                        for btn in &mut btns {
-                            if let Some(ref mut lbl) = btn.label {
-                                if lbl.contains('{') {
-                                    *lbl = interpolate_placeholders(lbl, safe_ctx);
-                                }
-                            }
-                            if let Some(ref mut raw_args) = btn.args {
-                                if raw_args.contains('{') {
-                                    *raw_args = interpolate_placeholders(raw_args, safe_ctx);
-                                }
-                            }
-                            if let Some(ref mut raw_data) = btn.data {
-                                if raw_data.contains('{') {
-                                    *raw_data = interpolate_placeholders(raw_data, safe_ctx);
-                                }
-                            }
-                        }
-                        bashmenu_core::MarkdownFormBlock::Buttons(btns)
-                    }
-                    bashmenu_core::MarkdownFormBlock::Run { id, mut args } => {
-                        if let Some(ref mut raw_args) = args {
-                            if raw_args.contains('{') {
-                                *raw_args = interpolate_placeholders(raw_args, safe_ctx);
-                            }
-                        }
-                        bashmenu_core::MarkdownFormBlock::Run { id, args }
-                    }
-                })
+                .map(|b| interpolate_form_block(b, safe_ctx))
                 .collect()
         })
         .collect();
@@ -414,6 +484,8 @@ enum ActiveModal {
     Help(HelpModal),
     /// Interactive theme selection dialog.
     ThemePicker(ThemePickerModal),
+    /// Interactive HTML layout selection dialog.
+    LayoutPicker(RadioModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -496,6 +568,7 @@ impl ActiveModal {
             ActiveModal::None => return None,
             ActiveModal::Help(m) => m.dialog_dimensions(area),
             ActiveModal::ThemePicker(m) => m.dialog_dimensions(area),
+            ActiveModal::LayoutPicker(m) => m.dialog_dimensions(area),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -520,6 +593,26 @@ impl ActiveModal {
         };
         Some(bashmenu_tui::compute_modal_rect(area, w, h))
     }
+}
+
+/// Resolves the effective HTML layout name with precedence:
+/// user `settings.layout` (when non-empty) > active `theme.layout` > `None`
+/// (which falls back to the built-in `"menu"` layout).
+fn resolve_layout_name<'a>(
+    cfg: &'a BashMenuConfig,
+    theme: Option<&'a bashmenu_core::Theme>,
+) -> Option<&'a str> {
+    cfg.settings
+        .layout
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            theme
+                .and_then(|t| t.layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
 }
 
 /// Resolves a configuration or asset file path, choosing between local
@@ -567,6 +660,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("image", |a| a.help(t!("cli.bashmenu.image")))
         .mut_arg("locale", |a| a.help(t!("cli.bashmenu.locale")))
         .mut_arg("imarkdown", |a| a.help(t!("cli.bashmenu.imarkdown")))
+        .mut_arg("imh", |a| a.help(t!("cli.bashmenu.imh")))
         .arg(
             clap::Arg::new("help")
                 .short('h')
@@ -596,8 +690,11 @@ fn main() -> Result<()> {
 
     bashmenu_core::preinit_locale_from_args(true);
     let matches = build_cli_command().get_matches();
-    let cli =
+    let mut cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    if cli.imarkdown.is_none() {
+        cli.imarkdown = cli.imh.take();
+    }
 
     let home = std::env::var("HOME")
         .map(PathBuf::from)
@@ -819,16 +916,7 @@ fn main() -> Result<()> {
 
     let mut use_nerd =
         config.settings.use_nerd_fonts.unwrap_or(true) && !on_linux_console && fb_device.is_none();
-    let (mut active_theme_name, active_theme) =
-        if bashmenu_core::is_random_theme_spec(&config.theme) {
-            if let Some((name, t)) = pick_random_theme(&themes) {
-                (name.to_string(), Some(t))
-            } else {
-                (config.theme.clone(), None)
-            }
-        } else {
-            (config.theme.clone(), themes.get(&config.theme))
-        };
+    let (mut active_theme_name, active_theme) = resolve_configured_theme(&themes, &config.theme);
     let (mut styles, mut modal_styles, mut toast_styles) =
         resolve_bashmenu_styles(active_theme, use_nerd, config.settings.toast_timeout);
 
@@ -853,6 +941,17 @@ fn main() -> Result<()> {
         bashmenu_core::get_user_config_dir()
     };
 
+    let resolve_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
+        let layout_name = resolve_layout_name(cfg, theme);
+        // Strict mode isolation:
+        // - Normal mode: ~/.config/bashmenu/layouts/
+        // - --repo mode: <repo>/defaults/layouts/
+        // - --local mode: <cwd>/layouts/ (falls back to compiled-in default if absent)
+        bashmenu_tui::load_named_menu_layout(layout_name, Some(active_config_dir.as_path()), None)
+    };
+    let (initial_layout, initial_layout_warn) = resolve_layout(&config, active_theme);
+    let mut active_layout_name = initial_layout.name.clone();
+
     macro_rules! make_macro_ctx {
         ($cfg:expr) => {{
             let mut ctx = MacroContext::new($cfg)
@@ -867,7 +966,8 @@ fn main() -> Result<()> {
                     cheat_path.clone(),
                 )
                 .with_color_mode(active_color_mode)
-                .with_tty_mode(active_tty_mode.clone());
+                .with_tty_mode(active_tty_mode.clone())
+                .with_layout(active_layout_name.clone());
             if let Some(ref rdir) = repo_dir {
                 ctx = ctx.with_dev_dir(rdir.clone());
             }
@@ -893,8 +993,10 @@ fn main() -> Result<()> {
     if let Some(ref mut fb) = fb_device {
         fb.set_image_mode(use_fb_image_mode);
     }
+
     let mut guard = TerminalGuard::init_with_framebuffer(fb_device)?;
     let mut menu_view = MenuView::new(menu, styles.clone(), use_nerd, status_gutter)
+        .with_layout(initial_layout)
         .with_config(config.clone())
         .with_shortcuts(shortcuts_cfg.shortcuts.clone())
         .with_leader_key(shortcuts_cfg.leader_key.clone())
@@ -916,6 +1018,9 @@ fn main() -> Result<()> {
         let title = t!("bashmenu.toast_config_syntax_title");
         let msg = t!("bashmenu.toast_config_syntax_msg", err => &err_msg);
         push_error_toast(&mut toast_rack, &title, msg, 8.0);
+    }
+    if let Some(warn_msg) = initial_layout_warn {
+        push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
     }
 
     if let Some(fb) = guard.framebuffer_mut() {
@@ -1177,6 +1282,33 @@ fn main() -> Result<()> {
                             });
                             need_redraw = true;
                         }
+                        bashmenu_core::UiRpcRequest::GotoPage { page } => {
+                            let ok = if let Some(ref mut suspended) = suspended_interactive_form {
+                                suspended.modal.goto_page_by_id(&page)
+                            } else {
+                                false
+                            };
+                            let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                ok,
+                                value: String::new(),
+                                cancelled: false,
+                            });
+                            need_redraw = true;
+                        }
+                        bashmenu_core::UiRpcRequest::SetContent { id, content } => {
+                            let ok = bashmenu_core::is_valid_bash_identifier(&id);
+                            if ok {
+                                if let Some(ref mut suspended) = suspended_interactive_form {
+                                    suspended.modal.set_var(id, content);
+                                }
+                            }
+                            let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                ok,
+                                value: String::new(),
+                                cancelled: false,
+                            });
+                            need_redraw = true;
+                        }
                     }
                 }
             }
@@ -1325,13 +1457,25 @@ fn main() -> Result<()> {
             last_plugin_check = Instant::now();
         }
 
-        // Periodic check to advance marquee ticker (only when a visible row overflows)
+        // Periodic check to advance marquee ticker (only when a visible row or radio modal overflows)
         let marquee_interval = config.settings.marquee_speed_duration();
-        let marquee_active = matches!(active_modal, ActiveModal::None)
+        let radio_modal_open = matches!(
+            active_modal,
+            ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+        );
+        let marquee_active = (matches!(active_modal, ActiveModal::None)
             && !shortcut_dispatcher.is_leader_pending()
-            && menu_view.has_active_marquee();
+            && menu_view.has_active_marquee())
+            || radio_modal_open;
         if marquee_active && last_marquee_tick.elapsed() >= marquee_interval {
-            if menu_view.tick_marquee() {
+            let ticked = match &mut active_modal {
+                ActiveModal::None => menu_view.tick_marquee(),
+                ActiveModal::Radio(_, modal) | ActiveModal::LayoutPicker(modal) => {
+                    modal.tick_marquee()
+                }
+                _ => false,
+            };
+            if ticked {
                 need_redraw = true;
             }
             last_marquee_tick = Instant::now();
@@ -1413,6 +1557,9 @@ fn main() -> Result<()> {
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
                     ActiveModal::ThemePicker(modal) => {
+                        modal.render(f.area(), &modal_styles, f.buffer_mut());
+                    }
+                    ActiveModal::LayoutPicker(modal) => {
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
                     ActiveModal::Input(modal) => {
@@ -1513,10 +1660,13 @@ fn main() -> Result<()> {
         }
 
         let gutter_remaining = gutter_interval.saturating_sub(last_plugin_check.elapsed());
-        let marquee_remaining = if matches!(active_modal, ActiveModal::None)
+        let marquee_remaining = if (matches!(active_modal, ActiveModal::None)
             && !shortcut_dispatcher.is_leader_pending()
-            && menu_view.has_active_marquee()
-        {
+            && menu_view.has_active_marquee())
+            || matches!(
+                active_modal,
+                ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+            ) {
             Some(marquee_interval.saturating_sub(last_marquee_tick.elapsed()))
         } else {
             None
@@ -1645,33 +1795,83 @@ fn main() -> Result<()> {
                             save_config_or_toast(&config_path, &config, &mut toast_rack);
                             menu_view.set_config(config.clone());
                             let (resolved_name, resolved_t) =
-                                if bashmenu_core::is_random_theme_spec(&config.theme) {
-                                    if let Some((name, t)) = pick_random_theme(&themes) {
-                                        (name.to_string(), Some(t))
-                                    } else {
-                                        (config.theme.clone(), None)
-                                    }
-                                } else {
-                                    (config.theme.clone(), themes.get(&config.theme))
-                                };
+                                resolve_configured_theme(&themes, &config.theme);
                             active_theme_name = resolved_name;
-                            if let Some(t) = resolved_t {
-                                (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
-                                    Some(t),
-                                    use_nerd,
-                                    config.settings.toast_timeout,
-                                );
-                                menu_view.set_styles(styles.clone());
-                                guard.set_default_bg(if cli.imarkdown.is_some() {
-                                    ratatui::style::Color::Reset
+                            (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                resolved_t,
+                                use_nerd,
+                                config.settings.toast_timeout,
+                            );
+                            menu_view.set_styles(styles.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            active_layout_name = new_layout.name.clone();
+                            menu_view.set_layout(new_layout);
+                            if let Some(ref tmpl) = config.settings.status_gutter {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                menu_view.set_status_gutter(interpolate_placeholders(tmpl, &ctx));
+                            }
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            }
+                            guard.set_default_bg(if cli.imarkdown.is_some() {
+                                ratatui::style::Color::Reset
+                            } else {
+                                styles.background
+                            });
+                            let wp_config = config.resolve_wallpaper(resolved_t);
+                            if let Some(fb) = guard.framebuffer_mut() {
+                                fb.set_wallpaper(wp_config.as_ref(), styles.background);
+                            }
+                            menu_view.set_wallpaper(wp_config);
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::LayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => None,
+                    };
+                    if let Some(opt_layout) = chosen {
+                        if let Some(selected) = opt_layout {
+                            let trimmed = selected.trim();
+                            config.settings.layout = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed.to_string())
+                            };
+                            save_config_or_toast(&config_path, &config, &mut toast_rack);
+                            menu_view.set_config(config.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            active_layout_name = new_layout.name.clone();
+                            menu_view.set_layout(new_layout);
+                            if let Some(ref tmpl) = config.settings.status_gutter {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                menu_view.set_status_gutter(interpolate_placeholders(tmpl, &ctx));
+                            }
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            } else {
+                                let display_name = if trimmed.is_empty() {
+                                    format!("[ default ] ({active_layout_name}.html)")
                                 } else {
-                                    styles.background
-                                });
-                                let wp_config = config.resolve_wallpaper(Some(t));
-                                if let Some(fb) = guard.framebuffer_mut() {
-                                    fb.set_wallpaper(wp_config.as_ref(), styles.background);
-                                }
-                                menu_view.set_wallpaper(wp_config);
+                                    format!("{active_layout_name}.html")
+                                };
+                                toast_rack.add(ToastNotification::new(
+                                    t!(
+                                        "bashmenu.layout_updated",
+                                        layout => display_name
+                                    ),
+                                    Some(t!("bashmenu.layout_picker_title")),
+                                    config.settings.toast_timeout.unwrap_or(3.0),
+                                ));
                             }
                         }
                         active_modal = ActiveModal::None;
@@ -2833,14 +3033,24 @@ fn main() -> Result<()> {
                                     && !guard.has_framebuffer();
                                 use_nerd = unf;
                                 menu_view.set_use_nerd_fonts(unf);
-                                let resolved_t = themes.get(&active_theme_name);
-                                if let Some(t) = resolved_t {
-                                    (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
-                                        Some(t),
-                                        use_nerd,
-                                        config.settings.toast_timeout,
-                                    );
-                                    menu_view.set_styles(styles.clone());
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                    resolved_t,
+                                    use_nerd,
+                                    config.settings.toast_timeout,
+                                );
+                                menu_view.set_styles(styles.clone());
+                                let (new_layout, layout_warn) =
+                                    resolve_layout(&config, themes.get(&active_theme_name));
+                                active_layout_name = new_layout.name.clone();
+                                menu_view.set_layout(new_layout);
+                                if let Some(warn_msg) = layout_warn {
+                                    push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                                 }
                             }
                             if key_path == "settings.status_gutter" {
@@ -2891,14 +3101,24 @@ fn main() -> Result<()> {
                                 || key_path == "app.settings.toast_timeout"
                                 || key_path == "app.settings.toast.timeout"
                             {
-                                let resolved_t = themes.get(&active_theme_name);
-                                if let Some(t) = resolved_t {
-                                    (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
-                                        Some(t),
-                                        use_nerd,
-                                        config.settings.toast_timeout,
-                                    );
-                                    menu_view.set_styles(styles.clone());
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                    resolved_t,
+                                    use_nerd,
+                                    config.settings.toast_timeout,
+                                );
+                                menu_view.set_styles(styles.clone());
+                                let (new_layout, layout_warn) =
+                                    resolve_layout(&config, themes.get(&active_theme_name));
+                                active_layout_name = new_layout.name.clone();
+                                menu_view.set_layout(new_layout);
+                                if let Some(warn_msg) = layout_warn {
+                                    push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                                 }
                             }
                             if key_path == "settings.status_gutter" {
@@ -3442,6 +3662,16 @@ fn main() -> Result<()> {
                                     .with_random_option(),
                             );
                         }
+                        MenuAction::LayoutPicker => {
+                            active_modal =
+                                ActiveModal::LayoutPicker(bashmenu_tui::build_layout_picker_modal(
+                                    t!("bashmenu.layout_picker_title"),
+                                    t!("bashmenu.layout_picker_prompt"),
+                                    config.settings.layout.as_deref(),
+                                    Some(active_config_dir.as_path()),
+                                    None,
+                                ));
+                        }
                         MenuAction::LaunchEditor => {
                             let editor_bin = locate_tool("bashedit");
                             let eff =
@@ -3538,15 +3768,7 @@ fn main() -> Result<()> {
                                 themes = new_themes;
                             }
                             let (resolved_name, active_theme) =
-                                if bashmenu_core::is_random_theme_spec(&config.theme) {
-                                    if let Some((name, t)) = pick_random_theme(&themes) {
-                                        (name.to_string(), Some(t))
-                                    } else {
-                                        (config.theme.clone(), None)
-                                    }
-                                } else {
-                                    (config.theme.clone(), themes.get(&config.theme))
-                                };
+                                resolve_configured_theme(&themes, &config.theme);
                             active_theme_name = resolved_name;
                             (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
                                 active_theme,
@@ -3554,6 +3776,13 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            let (new_layout, layout_warn) =
+                                resolve_layout(&config, themes.get(&active_theme_name));
+                            active_layout_name = new_layout.name.clone();
+                            menu_view.set_layout(new_layout);
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
+                            }
                             guard.set_default_bg(if cli.imarkdown.is_some() {
                                 ratatui::style::Color::Reset
                             } else {
@@ -3837,7 +4066,10 @@ fn main() -> Result<()> {
                                     if matches!(
                                         item.r#type,
                                         MenuItemType::Other(ref s)
-                                            if s == "imarkdown" || s == "info"
+                                            if s == "imarkdown"
+                                                || s == "imh"
+                                                || s == "ihtml"
+                                                || s == "info"
                                     ) {
                                         item.action
                                             .as_deref()
@@ -4012,6 +4244,18 @@ fn main() -> Result<()> {
                                     ThemePickerModal::new(theme_names, &config.theme)
                                         .with_random_option(),
                                 );
+                            } else if item.r#type == MenuItemType::LayoutPicker
+                                || matches!(item.r#type, MenuItemType::Other(ref s) if s == "layout_picker")
+                            {
+                                active_modal = ActiveModal::LayoutPicker(
+                                    bashmenu_tui::build_layout_picker_modal(
+                                        t!("bashmenu.layout_picker_title"),
+                                        t!("bashmenu.layout_picker_prompt"),
+                                        config.settings.layout.as_deref(),
+                                        Some(active_config_dir.as_path()),
+                                        None,
+                                    ),
+                                );
                             } else if item.r#type == MenuItemType::Confirm
                                 || matches!(item.r#type, MenuItemType::Other(ref s) if s == "confirm")
                             {
@@ -4031,6 +4275,8 @@ fn main() -> Result<()> {
                                         || s == "popup"
                                         || s == "info"
                                         || s == "imarkdown"
+                                        || s == "imh"
+                                        || s == "ihtml"
                             ) {
                                 let raw_title = item.title().unwrap_or("Message");
                                 let raw_msg = item
@@ -4710,5 +4956,40 @@ mod tests {
             compute_idle_poll_timeout(Duration::ZERO, None, None, None, None, false, false,),
             Duration::from_millis(10)
         );
+    }
+
+    #[test]
+    fn test_resolve_layout_name_user_overrides_theme_and_inherits_when_default() {
+        let mut cfg = BashMenuConfig::default();
+        let mut theme = bashmenu_core::Theme {
+            layout: Some("menu-centered".to_string()),
+            ..bashmenu_core::Theme::default()
+        };
+
+        // 1. User settings.layout takes precedence over theme.layout
+        cfg.settings.layout = Some("menu-minimal".to_string());
+        assert_eq!(
+            resolve_layout_name(&cfg, Some(&theme)),
+            Some("menu-minimal")
+        );
+
+        // 2. User unset (None = "[ default ] (inherit)") inherits theme.layout
+        cfg.settings.layout = None;
+        assert_eq!(
+            resolve_layout_name(&cfg, Some(&theme)),
+            Some("menu-centered")
+        );
+
+        // 3. User empty/whitespace string inherits theme.layout
+        cfg.settings.layout = Some("   ".to_string());
+        assert_eq!(
+            resolve_layout_name(&cfg, Some(&theme)),
+            Some("menu-centered")
+        );
+
+        // 4. Both unset -> None (falls back to built-in "menu")
+        theme.layout = None;
+        cfg.settings.layout = None;
+        assert_eq!(resolve_layout_name(&cfg, Some(&theme)), None);
     }
 }

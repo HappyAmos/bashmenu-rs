@@ -22,13 +22,20 @@ pub struct ThemePickerModal {
 }
 
 impl ThemePickerModal {
-    /// Constructs a theme picker modal with alphabetically sorted theme names.
+    /// Constructs a theme picker modal with the built-in `"[ default ]"` theme
+    /// always pinned first, followed by alphabetically sorted user themes.
     pub fn new(mut themes: Vec<String>, current_theme: &str) -> Self {
+        themes.retain(|t| !bashmenu_core::is_default_theme_spec(t));
         Self::sort_themes(&mut themes);
-        let selected_idx = themes
-            .iter()
-            .position(|t| t.eq_ignore_ascii_case(current_theme))
-            .unwrap_or(0);
+        themes.insert(0, bashmenu_core::DEFAULT_THEME_LABEL.to_string());
+        let selected_idx = if bashmenu_core::is_default_theme_spec(current_theme) {
+            0
+        } else {
+            themes
+                .iter()
+                .position(|t| t.eq_ignore_ascii_case(current_theme))
+                .unwrap_or(0)
+        };
         Self {
             themes,
             selected_idx,
@@ -37,16 +44,22 @@ impl ThemePickerModal {
         }
     }
 
-    /// Builder method to ensure the `"[ Random ]"` option is present at the top
-    /// of the theme list.
+    /// Builder method to ensure `"[ default ]"` is first (index 0) and
+    /// `"[ random ]"` is second (index 1), followed by sorted user themes.
     pub fn with_random_option(mut self) -> Self {
-        self.themes
-            .retain(|t| !bashmenu_core::is_random_theme_spec(t));
+        self.themes.retain(|t| {
+            !bashmenu_core::is_random_theme_spec(t) && !bashmenu_core::is_default_theme_spec(t)
+        });
         Self::sort_themes(&mut self.themes);
         self.themes
-            .insert(0, bashmenu_core::RANDOM_THEME_LABEL.to_string());
-        if bashmenu_core::is_random_theme_spec(&self.current_theme) {
+            .insert(0, bashmenu_core::DEFAULT_THEME_LABEL.to_string());
+        self.themes
+            .insert(1, bashmenu_core::RANDOM_THEME_LABEL.to_string());
+        if bashmenu_core::is_default_theme_spec(&self.current_theme) {
             self.selected_idx = 0;
+            self.scroll_offset = 0;
+        } else if bashmenu_core::is_random_theme_spec(&self.current_theme) {
+            self.selected_idx = 1;
             self.scroll_offset = 0;
         } else if let Some(pos) = self
             .themes
@@ -55,6 +68,9 @@ impl ThemePickerModal {
         {
             self.selected_idx = pos;
             self.scroll_offset = pos.saturating_sub(5);
+        } else {
+            self.selected_idx = 0;
+            self.scroll_offset = 0;
         }
         self
     }

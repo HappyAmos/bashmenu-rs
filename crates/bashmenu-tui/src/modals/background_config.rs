@@ -505,25 +505,45 @@ impl BackgroundConfigModal {
         let (inner_area, dialog_w, dialog_h) = self.compute_layout(area);
         render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
 
-        let label_style = Style::default()
-            .fg(styles.accent.fg.unwrap_or(Color::Cyan))
-            .add_modifier(Modifier::BOLD);
+        let label_style = if styles.use_unfocused_input_brackets {
+            styles.accent.add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(styles.accent.fg.unwrap_or(Color::Cyan))
+                .add_modifier(Modifier::BOLD)
+        };
         let normal_input_style = styles.input_box_unfocused;
         let focused_input_style = styles.input_box.add_modifier(Modifier::BOLD);
-        let btn_normal = Style::default()
-            .fg(styles.text.fg.unwrap_or(Color::White))
-            .bg(Color::Rgb(45, 48, 58));
-        let btn_focused = Style::default()
-            .fg(Color::Black)
-            .bg(Color::Cyan)
-            .add_modifier(Modifier::BOLD);
-        let btn_danger = Style::default()
-            .fg(Color::White)
-            .bg(Color::Rgb(160, 40, 40));
-        let btn_danger_focused = Style::default()
-            .fg(Color::Black)
-            .bg(Color::LightRed)
-            .add_modifier(Modifier::BOLD);
+        let btn_normal = if styles.use_unfocused_input_brackets {
+            styles.text
+        } else {
+            Style::default()
+                .fg(styles.text.fg.unwrap_or(Color::White))
+                .bg(Color::Rgb(45, 48, 58))
+        };
+        let btn_focused = if styles.use_unfocused_input_brackets {
+            styles.highlight.add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        };
+        let btn_danger = if styles.use_unfocused_input_brackets {
+            styles.modal_no_button
+        } else {
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Rgb(160, 40, 40))
+        };
+        let btn_danger_focused = if styles.use_unfocused_input_brackets {
+            styles.highlight.add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::LightRed)
+                .add_modifier(Modifier::BOLD)
+        };
 
         let y_start = inner_area.y + 1;
         let left_x = inner_area.x + 2;
@@ -547,6 +567,7 @@ impl BackgroundConfigModal {
             normal_input_style,
             focused_input_style,
             Some(&ph),
+            styles.use_unfocused_input_brackets,
         );
 
         let browse_st = if self.focus == BackgroundFocus::Browse {
@@ -573,6 +594,7 @@ impl BackgroundConfigModal {
             normal_input_style,
             focused_input_style,
             None,
+            styles.use_unfocused_input_brackets,
         );
 
         let scaling_label = SCALING_OPTIONS[self.scaling_idx].1;
@@ -635,6 +657,7 @@ impl BackgroundConfigModal {
             normal_input_style,
             focused_input_style,
             None,
+            styles.use_unfocused_input_brackets,
         );
 
         // 4. Palette Quantization
@@ -654,6 +677,7 @@ impl BackgroundConfigModal {
             normal_input_style,
             focused_input_style,
             None,
+            styles.use_unfocused_input_brackets,
         );
 
         // 5. Action Buttons Row: [ Apply ]   [ Remove Wallpaper ]   [ Cancel ]
@@ -691,7 +715,8 @@ impl BackgroundConfigModal {
 }
 
 /// Helper to render an interactive TextInput field with an inverted cursor
-/// cell when focused.
+/// cell when focused, and optional `[` `]` brackets when unfocused under the
+/// built-in no-color theme.
 #[allow(clippy::too_many_arguments)]
 fn render_text_input_field(
     buf: &mut Buffer,
@@ -703,11 +728,24 @@ fn render_text_input_field(
     normal_style: Style,
     focused_style: Style,
     placeholder: Option<&str>,
+    bracket_unfocused: bool,
 ) {
     if width == 0 {
         return;
     }
     let raw_text = input.as_string();
+    if !is_focused && bracket_unfocused && width >= 2 {
+        let inner_w = width - 2;
+        let display = if raw_text.is_empty() {
+            placeholder.unwrap_or("")
+        } else {
+            raw_text.as_str()
+        };
+        let clipped: String = display.chars().take(inner_w).collect();
+        let padded = format!("[{:<w$}]", clipped, w = inner_w);
+        buf.set_string(x, y, &padded, normal_style);
+        return;
+    }
     if raw_text.is_empty() && !is_focused {
         let ph = placeholder.unwrap_or("");
         let padded = format!("{:<w$}", ph, w = width);
@@ -721,6 +759,7 @@ fn render_text_input_field(
 
     let vis_chars: Vec<char> = chars.iter().skip(scroll).take(width).copied().collect();
     let relative_cursor = cursor.saturating_sub(scroll);
+    let cursor_style = ResolvedThemeStyles::cursor_style_for(focused_style);
 
     for i in 0..width {
         let ch = if i < vis_chars.len() {
@@ -730,7 +769,7 @@ fn render_text_input_field(
         };
         let cell_style = if is_focused {
             if i == relative_cursor {
-                focused_style.add_modifier(Modifier::REVERSED)
+                cursor_style
             } else {
                 focused_style
             }

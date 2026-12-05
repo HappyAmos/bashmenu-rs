@@ -15,7 +15,8 @@ fn test_bmpager_help_and_version() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Usage: command | bmpager [options]"));
-    assert!(stdout.contains("-m, --markdown"));
+    assert!(stdout.contains("-i, --imh,"));
+    assert!(stdout.contains("--markdown, --html"));
     assert!(stdout.contains("-w, --wrap"));
     assert!(stdout.contains("+N"));
     assert!(stdout.contains("+/PATTERN"));
@@ -498,4 +499,124 @@ fn test_bmpager_syntax_highlighting_and_no_syntax_override() {
     assert!(stdout_md.contains("\x1b["));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bmpager_markdown_file_renders_plain_text_without_markdown_flag() {
+    let dir = std::env::temp_dir().join(format!("bmpager_plain_md_test_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let md_path = dir.join("notes.md");
+    let raw_md = "# Heading 1\n\n**Bold** and `inline_code`\n";
+    std::fs::write(&md_path, raw_md).expect("write notes.md");
+
+    // Without --markdown (and without --syntax), .md files must render as plain text (no ANSI formatting)
+    let out_plain = bmpager_cmd()
+        .arg(md_path.to_str().unwrap())
+        .output()
+        .expect("run bmpager on notes.md without flags");
+    assert!(out_plain.status.success());
+    let stdout_plain = String::from_utf8_lossy(&out_plain.stdout);
+    assert!(
+        !stdout_plain.contains("\x1b["),
+        "bmpager must not format Markdown without --markdown flag:\n{stdout_plain}"
+    );
+    assert!(stdout_plain.contains("# Heading 1"));
+    assert!(stdout_plain.contains("**Bold** and `inline_code`"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bmpager_help_alignment_and_imh_shorthand() {
+    // 1. Verify `--help` lists `-i, --imh,` before `--markdown, --html` and
+    //    keeps every Options description strictly aligned at column 20.
+    let help = bmpager_cmd()
+        .arg("--help")
+        .env("BASHMENU_LOCALE", "en_US")
+        .output()
+        .expect("run bmpager --help");
+    assert!(help.status.success());
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        stdout.contains(
+            "  -i, --imh,        Render input formatted as Markdown/HTML.\n  --markdown, --html\n"
+        ),
+        "expected aligned -i, --imh, entry in bmpager --help:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("  -m,"),
+        "legacy -m shorthand should remain hidden from bmpager --help:\n{stdout}"
+    );
+
+    // 2. Verify `-i`, `--imh`, and hidden legacy `-m` all enable formatted output.
+    let dir = std::env::temp_dir().join(format!("bmpager_imh_flags_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let md_path = dir.join("sample.md");
+    std::fs::write(&md_path, "# Title\n\n**Bold**\n").unwrap();
+
+    for flag in ["-i", "--imh", "-m"] {
+        let out = bmpager_cmd()
+            .args([flag, md_path.to_str().unwrap()])
+            .output()
+            .expect("run bmpager with formatted flag");
+        assert!(out.status.success(), "flag {flag} should succeed");
+        let rendered = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            rendered.contains("\x1b["),
+            "flag {flag} should emit ANSI formatted Markdown:\n{rendered}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_bmpager_base_dir_resolves_relative_image_from_temp_markdown() {
+    let base_dir =
+        std::env::temp_dir().join(format!("bmpager_basedir_assets_{}", std::process::id()));
+    let assets_dir = base_dir.join("assets");
+    let md_dir = std::env::temp_dir().join(format!("bmpager_basedir_tmp_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&assets_dir);
+    let _ = std::fs::create_dir_all(&md_dir);
+
+    // Create a minimal valid 2x2 PNG image inside base_dir/assets/sample.png
+    let img_path = assets_dir.join("sample.png");
+    let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+    img.save(&img_path).expect("write test png");
+
+    // Write Markdown referencing `assets/sample.png` into a DIFFERENT temp dir
+    let md_path = md_dir.join("preview.md");
+    std::fs::write(&md_path, "![Local Sample](assets/sample.png)\n").unwrap();
+
+    // Without --base-dir, bmpager looks in md_dir/assets/sample.png and falls back to alt text
+    let out_without = bmpager_cmd()
+        .args(["--markdown", md_path.to_str().unwrap()])
+        .output()
+        .expect("run bmpager without --base-dir");
+    assert!(out_without.status.success());
+    let stdout_without = String::from_utf8_lossy(&out_without.stdout);
+    assert!(
+        !stdout_without.contains('▀') && !stdout_without.contains('▄'),
+        "without --base-dir, missing image must not render half-blocks:\n{stdout_without}"
+    );
+
+    // With --base-dir pointing to base_dir, relative image resolves and renders half-blocks
+    let out_with = bmpager_cmd()
+        .args([
+            "--markdown",
+            "--base-dir",
+            base_dir.to_str().unwrap(),
+            md_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run bmpager with --base-dir");
+    assert!(out_with.status.success());
+    let stdout_with = String::from_utf8_lossy(&out_with.stdout);
+    assert!(
+        stdout_with.contains('▀') || stdout_with.contains('▄'),
+        "with --base-dir, local image should render Unicode half-blocks:\n{stdout_with}"
+    );
+
+    let _ = std::fs::remove_dir_all(&base_dir);
+    let _ = std::fs::remove_dir_all(&md_dir);
 }

@@ -898,7 +898,13 @@ fn test_render_placeholder_help_text_tables_and_values() {
 
     // 2-column Interactive Input Directives have no live Value column
     assert!(rendered.contains(
-        "| {param} | Prompts for text input modal (supports title=\"...\", text=\"...\", default=\"...\", masked, raw) |"
+        "| {param} | Prompts for text input modal (POSIX shell-quoted by default; supports title=\"...\", text=\"...\", default=\"...\") |"
+    ));
+    assert!(rendered.contains(
+        "| {param:masked} | Masks typed input with asterisks (*) for passwords/secrets (combinable with title/text/default/raw) |"
+    ));
+    assert!(rendered.contains(
+        "| {param:raw} | Opts out of POSIX shell quoting so space-separated flags/args split normally (e.g. cheat {param:raw}) |"
     ));
 
     // Escaping & Frontmatter documentation sections are present
@@ -907,8 +913,8 @@ fn test_render_placeholder_help_text_tables_and_values() {
     assert!(rendered.contains("## Markdown Modal Frontmatter ({info:<path>} / {imarkdown:<path>})"));
     assert!(rendered.contains("| {run:blockId:args=\"...\"} |"));
     assert!(rendered.contains("| {page:id=\"page1\":title=\"...\"} |"));
-    assert!(rendered.contains("| {clipboard-copy:\"TEXT\"} / bm_clipboard |"));
-    assert!(rendered.contains("| bm_placeholder '{version}' |"));
+    assert!(rendered.contains("| $BASHMENU_BIN --ui-rpc-clipboard-copy \"TEXT\" |"));
+    assert!(rendered.contains("| $BASHMENU_BIN --ui-rpc-placeholder '{version}' |"));
     assert!(rendered.contains("| {concat: <s1>: <s2>} |"));
     assert!(rendered.contains("| title: <text> |"));
     assert!(rendered.contains("| width: <1..100>[%] |"));

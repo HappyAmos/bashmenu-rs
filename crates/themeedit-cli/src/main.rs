@@ -7,9 +7,10 @@
 use anyhow::Result;
 use bashmenu_core::{run_glyphs_search, t, ToastNotification, ToastSeverity, ToastStyle};
 use bashmenu_tui::{
-    get_marquee_slice, install_panic_hook, AsciiGridModal, BackgroundConfigAction,
-    BackgroundConfigModal, BackgroundFocus, ColorPickerModal, ConfirmModal, FilePickerModal,
-    HelpModal, InputModal, MarqueeTracker, ResolvedThemeStyles, TerminalGuard, ThemeActivity,
+    build_layout_picker_modal, get_marquee_slice, install_panic_hook, load_default_menu_layout,
+    load_named_menu_layout, AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal,
+    BackgroundFocus, ColorPickerModal, ConfirmModal, FilePickerModal, HelpModal, InputModal,
+    LayoutTemplate, MarqueeTracker, RadioModal, ResolvedThemeStyles, TerminalGuard, ThemeActivity,
     ThemePickerModal, ToastRack, WallpaperCompositor,
 };
 use clap::Parser;
@@ -23,8 +24,8 @@ use std::time::Duration;
 use themeedit_cli::{
     default_wallpaper_dir, extract_preview_cell_color, extract_preview_color_at, format_color_code,
     get_token_preview_spans, preview_tab_bar_layout, relativize_wallpaper_path,
-    render_preview_pane_with_chrome, render_root_frame, toast_preview_boxes, EditorChromeTheme,
-    PreviewMode, ThemeEditorState, TokenKind, TreeRow,
+    render_preview_pane_with_layout, render_root_frame, toast_preview_boxes, EditorChromeTheme,
+    MenuPreviewGeometry, PreviewMode, ThemeEditorState, TokenKind, TreeRow,
 };
 
 /// Command-line argument configuration for the Theme Editor (`themeedit`).
@@ -61,6 +62,22 @@ fn resolve_themes_path(target: &Path, local: bool) -> PathBuf {
     bashmenu_core::resolve_path_with_local(target, local)
 }
 
+/// Resolves the active HTML layout template for the edited theme, respecting
+/// strict `--repo` / `--local` / user-config directory isolation.
+fn resolve_theme_preview_layout(state: &ThemeEditorState) -> LayoutTemplate {
+    let layouts_base = match bashmenu_core::get_runtime_path_mode() {
+        bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
+        bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
+        _ => Some(bashmenu_core::get_user_config_dir()),
+    };
+    let (tpl, _) = load_named_menu_layout(
+        state.current_theme.layout.as_deref(),
+        layouts_base.as_deref(),
+        None,
+    );
+    tpl
+}
+
 /// Active popup modal dialog in the theme editor.
 enum ActiveModal {
     /// No modal active; tree editor and preview pane interactions enabled.
@@ -69,6 +86,8 @@ enum ActiveModal {
     ColorPicker(String, ColorPickerModal),
     /// ASCII symbol picker grid dialog.
     AsciiPicker(String, AsciiGridModal),
+    /// Interactive HTML layout template picker dialog.
+    LayoutPicker(RadioModal),
     /// Selection indicator configuration dialog.
     IndicatorInput(InputModal),
     /// Default menu item icon configuration dialog.
@@ -539,7 +558,8 @@ fn main() -> Result<()> {
 
                 // 2. Render Right Panel: Live Multi-View Preview Block
                 //    (navigable tab bar styled with live configured theme)
-                render_preview_pane_with_chrome(
+                let preview_layout = resolve_theme_preview_layout(&state);
+                render_preview_pane_with_layout(
                     right_area,
                     buf,
                     state.preview_mode,
@@ -547,6 +567,7 @@ fn main() -> Result<()> {
                     &base_styles,
                     &themeedit_styles,
                     &mut wp_compositor,
+                    &preview_layout,
                 );
 
                 preview_buffer = Buffer::empty(right_area);
@@ -623,6 +644,9 @@ fn main() -> Result<()> {
                     ActiveModal::AsciiPicker(_, modal) => {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
+                    }
+                    ActiveModal::LayoutPicker(modal) => {
+                        modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::IndicatorInput(modal) => {
                         modal.render(area, &modal_styles, buf);
@@ -778,6 +802,49 @@ fn main() -> Result<()> {
                                 } else {
                                     state.set_border_token(key, ch);
                                 }
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
+                ActiveModal::LayoutPicker(modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(val) = res {
+                                let opt = if val.is_empty() { None } else { Some(val) };
+                                state.set_layout(opt);
+                                let display = state
+                                    .current_theme
+                                    .layout
+                                    .as_deref()
+                                    .unwrap_or("[ default ]");
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: format!("Layout set to '{}'", display),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                let opt = if val.is_empty() { None } else { Some(val) };
+                                state.set_layout(opt);
+                                let display = state
+                                    .current_theme
+                                    .layout
+                                    .as_deref()
+                                    .unwrap_or("[ default ]");
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: format!("Layout set to '{}'", display),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
                             }
                             active_modal = ActiveModal::None;
                         }
@@ -1460,14 +1527,16 @@ fn main() -> Result<()> {
                                     && m.row >= right_area.y
                                     && m.row < right_area.y + right_area.height
                                 {
+                                    let click_layout = resolve_theme_preview_layout(&state);
                                     if let Some((key, fy, fx_start, fx_end)) =
-                                        hit_test_preview_with_style(
+                                        hit_test_preview_with_layout(
                                             m.column,
                                             m.row,
                                             right_area,
                                             state.preview_mode,
                                             preview_styles.divider_is_screen_width,
                                             preview_styles.toast_style,
+                                            &click_layout,
                                         )
                                     {
                                         let color_str = extract_preview_color_at(
@@ -1606,50 +1675,106 @@ fn main() -> Result<()> {
                         }
                         Event::Key(k) => {
                             if is_editing_name {
-                                match k.code {
-                                    KeyCode::Enter => {
-                                        let new_name = state.name_input.as_string();
-                                        match state.rename_theme(&new_name) {
-                                            Ok(_) => {
-                                                is_editing_name = false;
-                                                toast_rack.add(ToastNotification {
-                                                    title: Some("Theme Editor".to_string()),
-                                                    message: format!(
-                                                        "Renamed theme to '{}'",
-                                                        state.current_name
-                                                    ),
-                                                    severity: ToastSeverity::Information,
-                                                    timeout_secs: 2.0,
-                                                });
-                                            }
-                                            Err(err) => {
-                                                toast_rack.add(ToastNotification {
-                                                    title: Some("Rename Error".to_string()),
-                                                    message: err,
-                                                    severity: ToastSeverity::Error,
-                                                    timeout_secs: 3.0,
-                                                });
-                                            }
-                                        }
-                                        continue;
-                                    }
-                                    KeyCode::Esc => {
+                                // Allow Ctrl+S / Ctrl+Q / Ctrl+C to exit name editing and run normally
+                                if k.modifiers.contains(KeyModifiers::CONTROL)
+                                    && matches!(k.code, KeyCode::Char('s' | 'q' | 'c'))
+                                {
+                                    let new_name = state.name_input.as_string();
+                                    if state.is_builtin_default()
+                                        || state.rename_theme(&new_name).is_err()
+                                    {
                                         state.name_input.set_text(&state.current_name);
-                                        is_editing_name = false;
-                                        continue;
                                     }
-                                    KeyCode::Tab | KeyCode::Down => {
-                                        let new_name = state.name_input.as_string();
-                                        if state.rename_theme(&new_name).is_ok() {
+                                    is_editing_name = false;
+                                } else {
+                                    match k.code {
+                                        KeyCode::F(2) => {
+                                            // F2 opens theme picker even while focused on title input
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
                                             is_editing_name = false;
+                                            active_modal =
+                                                ActiveModal::ThemePicker(open_theme_picker(&state));
+                                            continue;
                                         }
-                                        continue;
-                                    }
-                                    _ => {
-                                        state
-                                            .name_input
-                                            .handle_key_with_modifiers(k.code, k.modifiers);
-                                        continue;
+                                        KeyCode::Enter => {
+                                            let new_name = state.name_input.as_string();
+                                            match state.rename_theme(&new_name) {
+                                                Ok(_) => {
+                                                    is_editing_name = false;
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Renamed theme to '{}'",
+                                                            state.current_name
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 2.0,
+                                                    });
+                                                }
+                                                Err(err) => {
+                                                    // Always release focus and restore valid name so
+                                                    // the user is never trapped in the title input.
+                                                    state.name_input.set_text(&state.current_name);
+                                                    is_editing_name = false;
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Rename Error".to_string()),
+                                                        message: err,
+                                                        severity: ToastSeverity::Error,
+                                                        timeout_secs: 3.0,
+                                                    });
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                        KeyCode::Esc => {
+                                            state.name_input.set_text(&state.current_name);
+                                            is_editing_name = false;
+                                            continue;
+                                        }
+                                        KeyCode::Tab => {
+                                            // Tab consistently cycles preview pane tabs
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
+                                            is_editing_name = false;
+                                            state.preview_mode = state.preview_mode.next();
+                                            continue;
+                                        }
+                                        KeyCode::BackTab => {
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
+                                            is_editing_name = false;
+                                            state.preview_mode = state.preview_mode.prev();
+                                            continue;
+                                        }
+                                        KeyCode::Down => {
+                                            let new_name = state.name_input.as_string();
+                                            if state.is_builtin_default()
+                                                || state.rename_theme(&new_name).is_err()
+                                            {
+                                                state.name_input.set_text(&state.current_name);
+                                            }
+                                            is_editing_name = false;
+                                            continue;
+                                        }
+                                        _ => {
+                                            state
+                                                .name_input
+                                                .handle_key_with_modifiers(k.code, k.modifiers);
+                                            continue;
+                                        }
                                     }
                                 }
                             }
@@ -1660,11 +1785,17 @@ fn main() -> Result<()> {
                                     KeyCode::Char('s') => {
                                         if state.current_name.is_empty()
                                             || state.current_name == "untitled"
+                                            || state.is_builtin_default()
                                         {
+                                            let prefill = if state.is_builtin_default() {
+                                                ""
+                                            } else {
+                                                state.current_name.as_str()
+                                            };
                                             active_modal = ActiveModal::SaveAs(InputModal::new(
                                                 t!("themeedit.save_as_title"),
                                                 t!("themeedit.save_as_prompt"),
-                                                &state.current_name,
+                                                prefill,
                                             ));
                                         } else {
                                             match state.save_to_disk() {
@@ -1700,10 +1831,15 @@ fn main() -> Result<()> {
                                     }
                                     KeyCode::Char('a') => {
                                         // Ctrl+A opens Save As dialog
+                                        let prefill = if state.is_builtin_default() {
+                                            ""
+                                        } else {
+                                            state.current_name.as_str()
+                                        };
                                         active_modal = ActiveModal::SaveAs(InputModal::new(
                                             t!("themeedit.save_as_title"),
                                             t!("themeedit.new_theme_prompt"),
-                                            &state.current_name,
+                                            prefill,
                                         ));
                                         continue;
                                     }
@@ -1717,7 +1853,15 @@ fn main() -> Result<()> {
                                         continue;
                                     }
                                     KeyCode::Char('r') => {
-                                        // Ctrl+R renames theme
+                                        // Ctrl+R renames theme (or opens Save As for built-in [ default ])
+                                        if state.is_builtin_default() {
+                                            active_modal = ActiveModal::SaveAs(InputModal::new(
+                                                t!("themeedit.save_as_title"),
+                                                t!("themeedit.save_as_prompt"),
+                                                "",
+                                            ));
+                                            continue;
+                                        }
                                         is_editing_name = true;
                                         state.name_input.set_text(&state.current_name);
                                         state.name_input.select_all();
@@ -1767,28 +1911,48 @@ fn main() -> Result<()> {
                                     ));
                                 }
                                 KeyCode::F(7) => {
-                                    // F7 renames theme
-                                    is_editing_name = true;
-                                    state.name_input.set_text(&state.current_name);
-                                    state.name_input.select_all();
-                                    toast_rack.add(ToastNotification {
-                                        title: Some("Theme Editor".to_string()),
-                                        message:
-                                            "Editing theme name (Enter to apply, Esc to cancel)"
-                                                .to_string(),
-                                        severity: ToastSeverity::Information,
-                                        timeout_secs: 1.5,
-                                    });
+                                    // F7 renames theme (or opens Save As for built-in [ default ])
+                                    if state.is_builtin_default() {
+                                        active_modal = ActiveModal::SaveAs(InputModal::new(
+                                            t!("themeedit.save_as_title"),
+                                            t!("themeedit.save_as_prompt"),
+                                            "",
+                                        ));
+                                    } else {
+                                        is_editing_name = true;
+                                        state.name_input.set_text(&state.current_name);
+                                        state.name_input.select_all();
+                                        toast_rack.add(ToastNotification {
+                                            title: Some("Theme Editor".to_string()),
+                                            message:
+                                                "Editing theme name (Enter to apply, Esc to cancel)"
+                                                    .to_string(),
+                                            severity: ToastSeverity::Information,
+                                            timeout_secs: 1.5,
+                                        });
+                                    }
                                 }
                                 KeyCode::F(8) => {
-                                    // F8 deletes current theme with confirmation
-                                    active_modal = ActiveModal::ConfirmDelete(ConfirmModal::new(
-                                        t!("themeedit.delete_theme_title"),
-                                        t!(
-                                            "themeedit.delete_theme_confirm",
-                                            theme => &state.current_name
-                                        ),
-                                    ));
+                                    // F8 deletes current theme with confirmation (built-in [ default ] cannot be deleted)
+                                    if state.is_builtin_default() {
+                                        toast_rack.add(ToastNotification {
+                                            title: Some(t!("themeedit.title")),
+                                            message:
+                                                "Cannot delete the built-in '[ default ]' theme"
+                                                    .to_string(),
+                                            severity: ToastSeverity::Warning,
+                                            timeout_secs: 2.5,
+                                        });
+                                    } else {
+                                        active_modal =
+                                            ActiveModal::ConfirmDelete(ConfirmModal::new(
+                                                t!("themeedit.delete_theme_title"),
+                                                t!(
+                                                    "themeedit.delete_theme_confirm",
+                                                    theme => &state.current_name
+                                                ),
+                                            ));
+                                    }
                                 }
                                 KeyCode::Char('[') => {
                                     state.cycle_theme(false);
@@ -1957,58 +2121,13 @@ fn main() -> Result<()> {
                                     );
                                 }
                                 KeyCode::Delete => {
-                                    if matches!(
-                                        state.tokens[state.selected_idx].kind,
-                                        TokenKind::WallpaperImage
-                                            | TokenKind::WallpaperOpacity
-                                            | TokenKind::WallpaperScaling
-                                            | TokenKind::WallpaperMode
-                                            | TokenKind::WallpaperClustering
-                                            | TokenKind::WallpaperQuantization
-                                    ) {
-                                        state.set_wallpaper_config(None);
+                                    if let Some(msg) = state.reset_selected_token_to_default() {
                                         toast_rack.add(ToastNotification {
                                             title: Some("Theme Editor".to_string()),
-                                            message: "Wallpaper removed".to_string(),
+                                            message: msg,
                                             severity: ToastSeverity::Information,
                                             timeout_secs: 2.0,
                                         });
-                                    } else if matches!(
-                                        state.tokens[state.selected_idx].kind,
-                                        TokenKind::Indicator
-                                    ) {
-                                        state.set_indicator("> ".to_string());
-                                        toast_rack.add(ToastNotification {
-                                            title: Some("Theme Editor".to_string()),
-                                            message: "Indicator reset to default '> '".to_string(),
-                                            severity: ToastSeverity::Information,
-                                            timeout_secs: 2.0,
-                                        });
-                                    } else if matches!(
-                                        state.tokens[state.selected_idx].kind,
-                                        TokenKind::DefaultIcon
-                                    ) {
-                                        state.set_default_icon(
-                                            bashmenu_core::DEFAULT_ITEM_ICON.to_string(),
-                                        );
-                                        toast_rack.add(ToastNotification {
-                                            title: Some("Theme Editor".to_string()),
-                                            message: format!(
-                                                "Default icon reset to '{}'",
-                                                bashmenu_core::DEFAULT_ITEM_ICON
-                                            ),
-                                            severity: ToastSeverity::Information,
-                                            timeout_secs: 2.0,
-                                        });
-                                    } else {
-                                        active_modal =
-                                            ActiveModal::ConfirmDelete(ConfirmModal::new(
-                                                t!("themeedit.delete_theme_title"),
-                                                t!(
-                                                    "themeedit.delete_theme_confirm",
-                                                    theme => &state.current_name
-                                                ),
-                                            ));
                                     }
                                 }
                                 KeyCode::Backspace => {
@@ -2080,8 +2199,18 @@ fn main() -> Result<()> {
         }
 
         if last_marquee_tick.elapsed() >= marquee_interval {
-            if matches!(active_modal, ActiveModal::None) && marquee_tracker.tick() {
-                need_redraw = true;
+            match &mut active_modal {
+                ActiveModal::None => {
+                    if marquee_tracker.tick() {
+                        need_redraw = true;
+                    }
+                }
+                ActiveModal::LayoutPicker(modal) => {
+                    if modal.tick_marquee() {
+                        need_redraw = true;
+                    }
+                }
+                _ => {}
             }
             last_marquee_tick = std::time::Instant::now();
         }
@@ -2152,7 +2281,8 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                     .supported_tokens()
                     .contains(&key.as_str());
             let mut picker = ColorPickerModal::new(title, initial_color)
-                .with_apply_to_base_option(show_base_opt);
+                .with_apply_to_base_option(show_base_opt)
+                .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
             if let Some(resolved_wp) = state
                 .current_theme
                 .wallpaper_config()
@@ -2194,6 +2324,20 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 key,
                 AsciiGridModal::new(t!("themeedit.border_char_title"), 196),
             );
+        }
+        TokenKind::Layout => {
+            let layouts_base = match bashmenu_core::get_runtime_path_mode() {
+                bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
+                bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
+                _ => Some(bashmenu_core::get_user_config_dir()),
+            };
+            *active_modal = ActiveModal::LayoutPicker(build_layout_picker_modal(
+                "Select Theme Layout",
+                "Choose an HTML layout template for this theme:",
+                state.current_theme.layout.as_deref(),
+                layouts_base.as_deref(),
+                None,
+            ));
         }
         TokenKind::Indicator => {
             let current_val = state.current_theme.indicator.as_deref().unwrap_or("> ");
@@ -2255,188 +2399,251 @@ fn hit_test_preview(
 }
 
 /// Maps mouse coordinates within the preview area, aware of the active toast layout style.
+#[cfg_attr(not(test), allow(dead_code))]
 fn hit_test_preview_with_style(
+    col: u16,
+    row: u16,
+    right_area: Rect,
+    mode: PreviewMode,
+    is_screen_width: bool,
+    toast_style: ToastStyle,
+) -> Option<(&'static str, u16, u16, u16)> {
+    let default_layout = load_default_menu_layout();
+    hit_test_preview_with_layout(
+        col,
+        row,
+        right_area,
+        mode,
+        is_screen_width,
+        toast_style,
+        &default_layout,
+    )
+}
+
+/// Maps mouse coordinates within the preview area, aware of both the active
+/// toast layout style and the theme's active HTML [`LayoutTemplate`].
+fn hit_test_preview_with_layout(
     col: u16,
     row: u16,
     right_area: Rect,
     mode: PreviewMode,
     _is_screen_width: bool,
     toast_style: ToastStyle,
+    menu_layout: &LayoutTemplate,
 ) -> Option<(&'static str, u16, u16, u16)> {
-    let w = right_area.width as usize;
-    let avail_both = (w.saturating_sub(6)).max(4);
-    let left_gutter_w = avail_both / 2;
-    let sep_x = (left_gutter_w + 2).min(w.saturating_sub(2));
-    let gt_y = right_area.y + right_area.height.saturating_sub(3);
     let p_inner_x = right_area.x + 2;
     let p_inner_y = right_area.y + 2;
     let p_avail_w = right_area.width.saturating_sub(4);
-    let content_start_y = right_area.y + 2;
-    let content_avail_h = gt_y.saturating_sub(content_start_y);
-    let plugin_start_y = gt_y.saturating_sub(if content_avail_h >= 8 { 3 } else { 1 });
 
     match mode {
         PreviewMode::Menu => {
+            let geom = MenuPreviewGeometry::compute(right_area, menu_layout, 2);
+            let win = geom.win;
+            let sep_x = geom.sep_x;
+            let m_gt_y = geom.gt_y;
+            let m_bot_y = geom.bot_y;
+            let m_inner_x = geom.inner_x;
+            let m_avail_w = geom.avail_w;
+            let m_start_y = geom.content_start_y;
+            let m_avail_h = geom.content_avail_h;
+            let m_plugin_y = if m_avail_h >= 8 {
+                geom.plugin_start_y
+            } else {
+                m_gt_y.saturating_sub(1)
+            };
+
+            // If clicking outside an inset floating card (e.g. menu-centered.html),
+            // treat outer canvas clicks as background.
+            if geom.is_inset_card
+                && (col < win.x
+                    || col >= win.x + win.width
+                    || row < win.y
+                    || row >= win.y + win.height)
+            {
+                return Some((
+                    "background",
+                    row,
+                    right_area.x + 1,
+                    right_area.x + right_area.width.saturating_sub(1),
+                ));
+            }
+
             // 1. Top border
-            if row == right_area.y {
-                let close_x = right_area.x + right_area.width.saturating_sub(4);
-                if col >= close_x && col < close_x + 3 {
-                    return Some(("window_close_button", row, close_x, close_x + 3));
+            if row == win.y {
+                if !geom.is_inset_card {
+                    let close_x = win.x + win.width.saturating_sub(4);
+                    if col >= close_x && col < close_x + 3 {
+                        return Some(("window_close_button", row, close_x, close_x + 3));
+                    }
                 }
-                if col == right_area.x {
+                if col == win.x {
                     return Some(("border_top_left", row, col, col + 1));
                 }
-                if col == right_area.x + right_area.width - 1 {
+                if col == win.x + win.width - 1 {
                     return Some(("border_top_right", row, col, col + 1));
                 }
-                return Some((
-                    "border_horizontal",
-                    row,
-                    right_area.x + 1,
-                    right_area.x + right_area.width - 1,
-                ));
+                return Some(("border_horizontal", row, win.x + 1, win.x + win.width - 1));
             }
             // 2. Bottom border
-            if row == right_area.y + right_area.height - 1 {
-                if col == right_area.x {
+            if row == m_bot_y {
+                if col == win.x {
                     return Some(("border_bottom_left", row, col, col + 1));
                 }
-                if col == right_area.x + right_area.width - 1 {
+                if col == win.x + win.width - 1 {
                     return Some(("border_bottom_right", row, col, col + 1));
                 }
-                if col == right_area.x + sep_x as u16 {
+                if !geom.top_status_mode && col == win.x + sep_x as u16 {
                     return Some(("gutter_bottom_tee", row, col, col + 1));
                 }
-                return Some((
-                    "border_horizontal",
-                    row,
-                    right_area.x + 1,
-                    right_area.x + right_area.width - 1,
-                ));
+                return Some(("border_horizontal", row, win.x + 1, win.x + win.width - 1));
+            }
+            // 2b. Optional full-width Top Status bar & divider (top-status.html)
+            if geom.top_status_mode {
+                if Some(row) == geom.top_status_y {
+                    if col == win.x || col == win.x + win.width - 1 {
+                        return Some(("border_vertical", row, col, col + 1));
+                    }
+                    return Some(("gutter", row, win.x + 2, win.x + win.width - 2));
+                }
+                if Some(row) == geom.top_status_div_y {
+                    if col == win.x {
+                        return Some(("gutter_left_tee", row, col, col + 1));
+                    }
+                    if col == win.x + win.width - 1 {
+                        return Some(("gutter_right_tee", row, col, col + 1));
+                    }
+                    return Some(("gutter_border", row, win.x + 1, win.x + win.width - 1));
+                }
             }
             // 3. Left border
-            if col == right_area.x {
-                if row == content_start_y + 3 {
+            if col == win.x {
+                if row == m_start_y + 3 {
                     return Some(("left_tee", row, col, col + 1));
                 }
-                if content_avail_h >= 6 && row == plugin_start_y {
+                if m_avail_h >= 6 && row == m_plugin_y {
                     return Some(("left_tee", row, col, col + 1));
                 }
-                if row == gt_y {
+                if row == m_gt_y {
                     return Some(("gutter_left_tee", row, col, col + 1));
                 }
                 return Some(("border_vertical", row, col, col + 1));
             }
             // 4. Right border
-            if col == right_area.x + right_area.width - 1 {
-                if row == content_start_y + 3 {
+            if col == win.x + win.width - 1 {
+                if row == m_start_y + 3 {
                     return Some(("right_tee", row, col, col + 1));
                 }
-                if content_avail_h >= 6 && row == plugin_start_y {
+                if m_avail_h >= 6 && row == m_plugin_y {
                     return Some(("right_tee", row, col, col + 1));
                 }
-                if row == gt_y {
+                if row == m_gt_y {
                     return Some(("gutter_right_tee", row, col, col + 1));
                 }
                 return Some(("border_vertical", row, col, col + 1));
             }
             // 5. Gutter top border
-            if row == gt_y {
-                if col == right_area.x + sep_x as u16 {
+            if row == m_gt_y {
+                if !geom.top_status_mode && col == win.x + sep_x as u16 {
                     return Some(("gutter_top_tee", row, col, col + 1));
                 }
-                if col == right_area.x {
+                if col == win.x {
                     return Some(("gutter_left_tee", row, col, col + 1));
                 }
-                if col == right_area.x + right_area.width - 1 {
+                if col == win.x + win.width - 1 {
                     return Some(("gutter_right_tee", row, col, col + 1));
                 }
-                return Some((
-                    "gutter_border",
-                    row,
-                    right_area.x + 1,
-                    right_area.x + right_area.width - 1,
-                ));
+                return Some(("gutter_border", row, win.x + 1, win.x + win.width - 1));
             }
-            // 6. Gutter content row
-            if row > gt_y && row < right_area.y + right_area.height - 1 {
-                if col == right_area.x + sep_x as u16 {
+            // 6. Gutter content row (top-status: full-width help; split: LTR/RTL)
+            if row > m_gt_y && row < m_bot_y {
+                if geom.top_status_mode {
+                    return Some(("help_text", row, win.x + 2, win.x + win.width - 2));
+                }
+                if col == win.x + sep_x as u16 {
                     return Some(("gutter_separator", row, col, col + 1));
                 }
-                if col < right_area.x + sep_x as u16 {
-                    return Some((
-                        "help_text",
-                        row,
-                        right_area.x + 2,
-                        right_area.x + sep_x as u16,
-                    ));
+                let is_left_side = col < win.x + sep_x as u16;
+                let is_help = if geom.dir == bashmenu_core::TextDir::Rtl {
+                    !is_left_side
+                } else {
+                    is_left_side
+                };
+                let (sx, ex) = if is_left_side {
+                    (win.x + 2, win.x + sep_x as u16)
+                } else {
+                    (win.x + sep_x as u16 + 1, win.x + win.width - 1)
+                };
+                if is_help {
+                    return Some(("help_text", row, sx, ex));
                 }
-                return Some((
-                    "gutter",
-                    row,
-                    right_area.x + sep_x as u16 + 1,
-                    right_area.x + right_area.width - 1,
-                ));
+                return Some(("gutter", row, sx, ex));
             }
-            // 7. Menu content
-            if row == content_start_y {
+            // 7. Menu content (using layout-solved LTR/RTL X spans)
+            let (ind_s, ind_e) = geom.indicator_x;
+            let (icon_s, icon_e) = geom.default_icon_x;
+            let (sc_s, sc_e) = geom.shortcut_x;
+            let (hl_s, hl_e) = geom.highlight_text_x;
+            let (acc_s, acc_e) = geom.accent_x;
+
+            if row == m_start_y {
                 // Active menu row
-                if col >= p_inner_x && col < p_inner_x + 2 {
-                    return Some(("indicator", row, p_inner_x, p_inner_x + 2));
+                if col >= ind_s && col < ind_e {
+                    return Some(("indicator", row, ind_s, ind_e));
                 }
-                if col >= p_inner_x + 6 && col < p_inner_x + 9 {
-                    return Some(("shortcut_key", row, p_inner_x + 6, p_inner_x + 9));
+                if col >= sc_s && col < sc_e {
+                    return Some(("shortcut_key", row, sc_s, sc_e));
                 }
-                if col >= p_inner_x + 2 && col < p_inner_x + 28 {
-                    return Some(("highlight_text", row, p_inner_x + 2, p_inner_x + 28));
+                if col >= hl_s && col < hl_e {
+                    return Some(("highlight_text", row, hl_s, hl_e));
                 }
-                return Some(("highlight", row, p_inner_x, p_inner_x + p_avail_w));
+                return Some(("highlight", row, m_inner_x, m_inner_x + m_avail_w));
             }
-            if row == content_start_y + 1 {
-                // Item 2: Browse Directory »
-                if col >= p_inner_x + 6 && col < p_inner_x + 9 {
-                    return Some(("shortcut_key", row, p_inner_x + 6, p_inner_x + 9));
+            if row == m_start_y + 1 {
+                // Item 2: Browse Directory » / «
+                if col >= sc_s && col < sc_e {
+                    return Some(("shortcut_key", row, sc_s, sc_e));
                 }
-                if (col >= p_inner_x + 25 && col < p_inner_x + 29)
-                    || col >= right_area.x + right_area.width.saturating_sub(6)
+                if (col >= acc_s && col < acc_e)
+                    || (geom.dir == bashmenu_core::TextDir::Ltr
+                        && col >= win.x + win.width.saturating_sub(6))
                 {
-                    return Some(("accent", row, p_inner_x + 25, p_inner_x + 29));
+                    return Some(("accent", row, acc_s, acc_e));
                 }
-                return Some(("text", row, p_inner_x, p_inner_x + p_avail_w));
+                return Some(("text", row, m_inner_x, m_inner_x + m_avail_w));
             }
-            if row == content_start_y + 2 {
+            if row == m_start_y + 2 {
                 // Item 3: System Configuration (icon slot uses default_icon)
-                if col >= p_inner_x + 2 && col < p_inner_x + 6 {
-                    return Some(("default_icon", row, p_inner_x + 2, p_inner_x + 6));
+                if col >= icon_s && col < icon_e {
+                    return Some(("default_icon", row, icon_s, icon_e));
                 }
-                if col >= p_inner_x + 6 && col < p_inner_x + 9 {
-                    return Some(("shortcut_key", row, p_inner_x + 6, p_inner_x + 9));
+                if col >= sc_s && col < sc_e {
+                    return Some(("shortcut_key", row, sc_s, sc_e));
                 }
-                return Some(("text", row, p_inner_x, p_inner_x + p_avail_w));
+                return Some(("text", row, m_inner_x, m_inner_x + m_avail_w));
             }
-            if row == content_start_y + 3 {
+            if row == m_start_y + 3 {
                 // Divider row
-                return Some(("divider", row, p_inner_x, p_inner_x + p_avail_w));
+                return Some(("divider", row, m_inner_x, m_inner_x + m_avail_w));
             }
-            if row == content_start_y + 4 {
+            if row == m_start_y + 4 {
                 // Item 4: Exit
-                if col >= p_inner_x + 6 && col < p_inner_x + 9 {
-                    return Some(("shortcut_key", row, p_inner_x + 6, p_inner_x + 9));
+                if col >= sc_s && col < sc_e {
+                    return Some(("shortcut_key", row, sc_s, sc_e));
                 }
-                return Some(("text", row, p_inner_x, p_inner_x + p_avail_w));
+                return Some(("text", row, m_inner_x, m_inner_x + m_avail_w));
             }
             // Pseudo plugins
-            if content_avail_h >= 6 && row >= plugin_start_y {
-                if row == plugin_start_y {
-                    return Some(("divider", row, p_inner_x, p_inner_x + p_avail_w));
+            if m_avail_h >= 6 && row >= m_plugin_y {
+                if m_avail_h >= 8 && row == m_plugin_y {
+                    return Some(("divider", row, m_inner_x, m_inner_x + m_avail_w));
                 }
-                return Some(("plugin", row, p_inner_x, p_inner_x + p_avail_w));
+                return Some(("plugin", row, m_inner_x, m_inner_x + m_avail_w));
             }
             Some((
                 "background",
                 row,
-                right_area.x + 1,
-                right_area.x + right_area.width.saturating_sub(1),
+                win.x + 1,
+                win.x + win.width.saturating_sub(1),
             ))
         }
         PreviewMode::Modals => {
@@ -2877,98 +3084,263 @@ fn hit_test_preview_with_style(
             None
         }
         PreviewMode::ThemeEditor => {
-            let bot_y = right_area.y + right_area.height.saturating_sub(1);
-            let footer_y = bot_y.saturating_sub(1);
-            let div_y = footer_y.saturating_sub(1);
-            let close_x = right_area.x + right_area.width.saturating_sub(4);
-            if row == right_area.y && col >= close_x && col < close_x + 3 {
-                return Some(("window_close_button", row, close_x, close_x + 3));
-            }
-            if row == div_y {
+            let layout = themeedit_cli::theme_editor_preview_layout(right_area);
+            if row == layout.div_y {
                 return Some(("divider", row, p_inner_x, p_inner_x + p_avail_w));
             }
-            if row == footer_y {
+            if row == layout.footer_y {
+                let max_x = p_inner_x + p_avail_w;
+                for (off, w) in [(0_u16, 5_u16), (12, 5), (28, 8)] {
+                    let x0 = p_inner_x + off;
+                    let x1 = (x0 + w).min(max_x);
+                    if col >= x0 && col < x1 {
+                        return Some(("shortcut_key", row, x0, x1));
+                    }
+                }
                 return Some(("help_text", row, p_inner_x, p_inner_x + p_avail_w));
             }
 
-            let body_h = div_y.saturating_sub(p_inner_y);
-            let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-            let right_w = p_avail_w.saturating_sub(left_w + 1);
-            if body_h >= 4 && right_w >= 10 {
-                let tree_rect = Rect::new(p_inner_x, p_inner_y, left_w, body_h);
-                let sample_rect = Rect::new(p_inner_x + left_w + 1, p_inner_y, right_w, body_h);
-                if row == p_inner_y {
-                    let tree_title_end =
-                        (tree_rect.x + 12).min(tree_rect.right().saturating_sub(1));
-                    if col > tree_rect.x && col < tree_title_end {
-                        return Some(("title", row, tree_rect.x + 1, tree_title_end));
+            let fw = layout.faux_win;
+            if fw.width >= 8 && fw.height >= 3 {
+                if row == fw.y && col >= fw.x && col < fw.right() {
+                    if let Some(close_x) = layout.close_x {
+                        if col >= close_x && col < close_x + 3 {
+                            return Some(("window_close_button", row, close_x, close_x + 3));
+                        }
                     }
-                    let sample_title_end =
-                        (sample_rect.x + 18).min(sample_rect.right().saturating_sub(1));
-                    if col > sample_rect.x && col < sample_title_end {
-                        return Some(("title", row, sample_rect.x + 1, sample_title_end));
+                    if col >= layout.faux_title_x && col < layout.faux_title_end {
+                        return Some(("title", row, layout.faux_title_x, layout.faux_title_end));
+                    }
+                    return Some(("border", row, fw.x, fw.right()));
+                }
+                if row == fw.bottom().saturating_sub(1) && col >= fw.x && col < fw.right() {
+                    return Some(("border", row, fw.x, fw.right()));
+                }
+                if row > fw.y && row < fw.bottom().saturating_sub(1) {
+                    if col == fw.x {
+                        return Some(("border", row, fw.x, fw.x + 1));
+                    }
+                    if col == fw.right().saturating_sub(1) {
+                        return Some(("border", row, fw.right() - 1, fw.right()));
                     }
                 }
-                if row > p_inner_y && row < tree_rect.bottom().saturating_sub(1) {
-                    if col > tree_rect.x && col < tree_rect.right().saturating_sub(1) {
-                        // Rows inside [ Tokens ] preview pane:
-                        // +1: "▾ Theme:"                   (accent)
-                        // +2: "▾ Colors:"                  (accent)
-                        // +3: "  Background    Color 234"  (text)
-                        // +4: "▶ Text Color    Color 255"  (highlight_text on text, highlight on empty right)
-                        // +5: "  Help Text     Inherit"    (text)
-                        // +6: "  Divider       Color 81"   (text)
-                        // +7: "▸ Borders:"                 (accent)
-                        if row == p_inner_y + 1 || row == p_inner_y + 2 || row == p_inner_y + 7 {
+            }
+
+            if layout.has_split {
+                // 1. Theme name label + faux input box row
+                if row == layout.input_row_y {
+                    if col >= layout.theme_label_x && col < layout.theme_label_end {
+                        return Some(("title", row, layout.theme_label_x, layout.theme_label_end));
+                    }
+                    if col >= layout.input_box_x && col < layout.input_box_end {
+                        if col >= layout.input_text_x && col < layout.input_text_end {
                             return Some((
-                                "accent",
+                                "input_box_text",
                                 row,
-                                tree_rect.x + 1,
-                                tree_rect.right().saturating_sub(1),
+                                layout.input_text_x,
+                                layout.input_text_end,
                             ));
                         }
-                        if row == p_inner_y + 4 {
-                            const HIGHLIGHT_TOKEN_TEXT_W: u16 = 25; // "▶ Text Color    Color 255"
-                            let inner_start = tree_rect.x + 1;
-                            let inner_end = tree_rect.right().saturating_sub(1);
-                            let text_end = (inner_start + HIGHLIGHT_TOKEN_TEXT_W).min(inner_end);
-                            if col < text_end {
-                                return Some(("highlight_text", row, inner_start, text_end));
-                            }
-                            return Some(("highlight", row, text_end, inner_end));
+                        return Some(("input_box", row, layout.input_box_x, layout.input_box_end));
+                    }
+                }
+
+                // 2. Left [ Tokens ] box
+                let tree_rect = layout.tree_rect;
+                if tree_rect.height >= 3
+                    && row >= tree_rect.y
+                    && row < tree_rect.bottom()
+                    && col >= tree_rect.x
+                    && col < tree_rect.right()
+                {
+                    if row == tree_rect.y {
+                        if col >= layout.tree_title_x && col < layout.tree_title_end {
+                            return Some((
+                                "title",
+                                row,
+                                layout.tree_title_x,
+                                layout.tree_title_end,
+                            ));
                         }
+                        return Some(("border", row, tree_rect.x, tree_rect.right()));
+                    }
+                    if tree_rect.height > 4
+                        && row == tree_rect.y + 2
+                        && col == tree_rect.right().saturating_sub(1)
+                    {
                         return Some((
-                            "text",
+                            "scrollbar",
                             row,
-                            tree_rect.x + 2,
-                            tree_rect.right().saturating_sub(2),
+                            tree_rect.right().saturating_sub(1),
+                            tree_rect.right(),
                         ));
                     }
-                    if col > sample_rect.x && col < sample_rect.right().saturating_sub(1) {
-                        if row == p_inner_y + 1 {
-                            const ACTIVE_ITEM_TEXT_W: u16 = 13; // "► 1. Terminal"
-                            let inner_start = sample_rect.x + 1;
-                            let inner_end = sample_rect.right().saturating_sub(1);
-                            let text_end = (inner_start + ACTIVE_ITEM_TEXT_W).min(inner_end);
-                            if col < text_end {
-                                return Some(("highlight_text", row, inner_start, text_end));
-                            }
-                            return Some(("highlight", row, text_end, inner_end));
+                    if row == tree_rect.bottom().saturating_sub(1)
+                        || col == tree_rect.x
+                        || col == tree_rect.right().saturating_sub(1)
+                    {
+                        return Some(("border", row, col, col + 1));
+                    }
+
+                    // Inner rows of [ Tokens ]:
+                    // +1: "▾ Theme:"                   (accent)
+                    // +2: "▾ Colors:"                  (accent)
+                    // +3: "  Background    Color 234"  (text)
+                    // +4: "▶ Text Color    Color 255"  (highlight_text on text, highlight on trailing space)
+                    // +5: "  Help Text     Inherit"    (text)
+                    // +6: "  Divider       Color 81"   (text)
+                    // +7: "▸ Borders:"                 (accent)
+                    let inner_start = tree_rect.x + 1;
+                    let inner_end = tree_rect.right().saturating_sub(1);
+                    if row == tree_rect.y + 1 || row == tree_rect.y + 2 || row == tree_rect.y + 7 {
+                        return Some(("accent", row, inner_start, inner_end));
+                    }
+                    if row == tree_rect.y + 4 {
+                        const HIGHLIGHT_TOKEN_TEXT_W: u16 = 25; // "▶ Text Color    Color 255"
+                        let text_end = (inner_start + HIGHLIGHT_TOKEN_TEXT_W).min(inner_end);
+                        if col < text_end {
+                            return Some(("highlight_text", row, inner_start, text_end));
                         }
-                        if row == p_inner_y + 3 {
+                        return Some(("highlight", row, text_end, inner_end));
+                    }
+                    if row == tree_rect.y + 3 || row == tree_rect.y + 5 || row == tree_rect.y + 6 {
+                        return Some(("text", row, inner_start, inner_end));
+                    }
+                    return Some(("background", row, inner_start, inner_end));
+                }
+
+                // 3. Right faux preview frame with faux tab bar
+                let tabs_rect = layout.tabs_rect;
+                if row >= tabs_rect.y
+                    && row < tabs_rect.bottom()
+                    && col >= tabs_rect.x
+                    && col < tabs_rect.right()
+                {
+                    if row == tabs_rect.y {
+                        for tab in &layout.faux_tabs {
+                            if col >= tab.x_start && col < tab.x_end {
+                                let key = if tab.is_selected {
+                                    "selected_tab_text"
+                                } else {
+                                    "unselected_tab"
+                                };
+                                return Some((key, row, tab.x_start, tab.x_end));
+                            }
+                        }
+                        if col >= layout.tabs_bracket_x && col < layout.tabs_bracket_end {
                             return Some((
-                                "divider",
+                                "title",
                                 row,
-                                sample_rect.x + 1,
-                                sample_rect.right().saturating_sub(1),
+                                layout.tabs_bracket_x,
+                                layout.tabs_bracket_end,
                             ));
                         }
-                        return Some((
-                            "text",
-                            row,
-                            sample_rect.x + 2,
-                            sample_rect.right().saturating_sub(2),
-                        ));
+                        return Some(("border", row, tabs_rect.x, tabs_rect.right()));
+                    }
+                    if row == tabs_rect.bottom().saturating_sub(1)
+                        || col == tabs_rect.x
+                        || col == tabs_rect.right().saturating_sub(1)
+                    {
+                        return Some(("border", row, col, col + 1));
+                    }
+
+                    // 4. Nested miniature [ Main Menu ] inside tabs_rect
+                    if layout.has_sample {
+                        let sample_rect = layout.sample_rect;
+                        if row >= sample_rect.y
+                            && row < sample_rect.bottom()
+                            && col >= sample_rect.x
+                            && col < sample_rect.right()
+                        {
+                            if row == sample_rect.y {
+                                if col >= layout.sample_title_x && col < layout.sample_title_end {
+                                    return Some((
+                                        "title",
+                                        row,
+                                        layout.sample_title_x,
+                                        layout.sample_title_end,
+                                    ));
+                                }
+                                return Some(("accent", row, sample_rect.x, sample_rect.right()));
+                            }
+                            if row == sample_rect.bottom().saturating_sub(1)
+                                || col == sample_rect.x
+                                || col == sample_rect.right().saturating_sub(1)
+                            {
+                                return Some(("accent", row, col, col + 1));
+                            }
+
+                            let inner_start = sample_rect.x + 1;
+                            let inner_end = sample_rect.right().saturating_sub(1);
+                            if row < layout.sample_menu_max_y {
+                                if row == sample_rect.y + 1 {
+                                    const ACTIVE_ITEM_TEXT_W: u16 = 13; // "► 1. Terminal"
+                                    let text_end =
+                                        (inner_start + ACTIVE_ITEM_TEXT_W).min(inner_end);
+                                    if col < text_end {
+                                        return Some((
+                                            "highlight_text",
+                                            row,
+                                            inner_start,
+                                            text_end,
+                                        ));
+                                    }
+                                    return Some(("highlight", row, text_end, inner_end));
+                                }
+                                if row == sample_rect.y + 2 {
+                                    let key_start = inner_start + 2;
+                                    let key_end = (key_start + 2).min(inner_end);
+                                    if col >= key_start && col < key_end {
+                                        return Some(("shortcut_key", row, key_start, key_end));
+                                    }
+                                    let chev_x = inner_start + 11;
+                                    if col == chev_x && chev_x < inner_end {
+                                        return Some(("accent", row, chev_x, chev_x + 1));
+                                    }
+                                    return Some(("text", row, inner_start, inner_end));
+                                }
+                                if row == sample_rect.y + 3 {
+                                    return Some(("divider", row, inner_start, inner_end));
+                                }
+                                if row == sample_rect.y + 4 {
+                                    let key_start = inner_start + 2;
+                                    let key_end = (key_start + 2).min(inner_end);
+                                    if col >= key_start && col < key_end {
+                                        return Some(("shortcut_key", row, key_start, key_end));
+                                    }
+                                    return Some(("text", row, inner_start, inner_end));
+                                }
+                            } else if layout.has_sample_gutter {
+                                if row == layout.sample_div_y {
+                                    return Some(("accent", row, inner_start, inner_end));
+                                }
+                                if row == layout.sample_gutter_y {
+                                    if col < layout.sample_sep_col {
+                                        return Some((
+                                            "help_text",
+                                            row,
+                                            inner_start,
+                                            layout.sample_sep_col,
+                                        ));
+                                    }
+                                    if col > layout.sample_sep_col {
+                                        return Some((
+                                            "gutter",
+                                            row,
+                                            layout.sample_sep_col + 1,
+                                            inner_end,
+                                        ));
+                                    }
+                                    return Some((
+                                        "accent",
+                                        row,
+                                        layout.sample_sep_col,
+                                        layout.sample_sep_col + 1,
+                                    ));
+                                }
+                            }
+                            return Some(("background", row, inner_start, inner_end));
+                        }
                     }
                 }
             }
@@ -3196,12 +3568,77 @@ mod tests {
             Some("text")
         );
 
-        // 3. ThemeEdit tab: title headers -> "title", categories -> "accent",
-        //    highlighted rows split "highlight_text" (text) vs "highlight" (right space)
+        // 3. ThemeEdit tab: faux outer window, theme name input box, faux tab bar,
+        //    [ Tokens ] tree, and nested [ Main Menu ] preview
+        let te_layout = themeedit_cli::theme_editor_preview_layout(right_area);
+        assert!(te_layout.has_split);
+        assert!(te_layout.has_sample);
+
+        // Outer faux ThemeEdit title -> "title" and [X] -> "window_close_button"
         assert_eq!(
             hit_test_preview(
-                p_inner_x + 4,
-                p_inner_y,
+                te_layout.faux_title_x + 2,
+                te_layout.faux_win.y,
+                right_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("title")
+        );
+        let close_x = te_layout.close_x.expect("faux close button must exist");
+        assert_eq!(
+            hit_test_preview(
+                close_x + 1,
+                te_layout.faux_win.y,
+                right_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("window_close_button")
+        );
+
+        // "Theme: " label -> "title", "dayscape" text -> "input_box_text", trailing input bg -> "input_box"
+        assert_eq!(
+            hit_test_preview(
+                te_layout.theme_label_x + 2,
+                te_layout.input_row_y,
+                right_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("title")
+        );
+        assert_eq!(
+            hit_test_preview(
+                te_layout.input_text_x + 2,
+                te_layout.input_row_y,
+                right_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("input_box_text")
+        );
+        assert_eq!(
+            hit_test_preview(
+                te_layout.input_box_end - 1,
+                te_layout.input_row_y,
+                right_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("input_box")
+        );
+
+        // [ Tokens ] title -> "title", category rows -> "accent", text rows -> "text"
+        assert_eq!(
+            hit_test_preview(
+                te_layout.tree_title_x + 2,
+                te_layout.tree_rect.y,
                 right_area,
                 PreviewMode::ThemeEditor,
                 false
@@ -3212,8 +3649,8 @@ mod tests {
         for cat_offset in [1_u16, 2, 7] {
             assert_eq!(
                 hit_test_preview(
-                    p_inner_x + 4,
-                    p_inner_y + cat_offset,
+                    te_layout.tree_rect.x + 3,
+                    te_layout.tree_rect.y + cat_offset,
                     right_area,
                     PreviewMode::ThemeEditor,
                     false
@@ -3226,8 +3663,8 @@ mod tests {
         }
         assert_eq!(
             hit_test_preview(
-                p_inner_x + 6,
-                p_inner_y + 3,
+                te_layout.tree_rect.x + 4,
+                te_layout.tree_rect.y + 3,
                 right_area,
                 PreviewMode::ThemeEditor,
                 false
@@ -3235,22 +3672,45 @@ mod tests {
             .map(|r| r.0),
             Some("text")
         );
+
+        // Faux tab bar: selected tab (1:Menu) -> "selected_tab_text", unselected tabs -> "unselected_tab"
+        assert!(
+            te_layout.faux_tabs.len() >= 2,
+            "Expected multiple faux tabs in ThemeEdit preview"
+        );
+        for tab in &te_layout.faux_tabs {
+            let mid_x = tab.x_start + (tab.x_end - tab.x_start) / 2;
+            let expected = if tab.is_selected {
+                Some("selected_tab_text")
+            } else {
+                Some("unselected_tab")
+            };
+            assert_eq!(
+                hit_test_preview(
+                    mid_x,
+                    te_layout.tabs_rect.y,
+                    right_area,
+                    PreviewMode::ThemeEditor,
+                    false
+                )
+                .map(|r| r.0),
+                expected,
+                "Faux tab '{}' must map to {:?}",
+                tab.label,
+                expected
+            );
+        }
+
         // Wide preview so both text and trailing highlight background exist on both panes
         let wide_area = Rect::new(43, 2, 100, 24);
-        let wide_inner_x = wide_area.x + 2;
-        let wide_inner_y = wide_area.y + 2;
-        let wide_avail_w = wide_area.width.saturating_sub(4);
-        let wide_left_w = ((wide_avail_w as usize * 48) / 100).max(16) as u16;
-        let wide_right_w = wide_avail_w.saturating_sub(wide_left_w + 1);
-        let wide_tree_right = wide_inner_x + wide_left_w;
-        let wide_sample_x = wide_inner_x + wide_left_w + 1;
-        let wide_sample_right = wide_sample_x + wide_right_w;
+        let wide_layout = themeedit_cli::theme_editor_preview_layout(wide_area);
+        assert!(wide_layout.has_split && wide_layout.has_sample);
 
         // "▶ Text Color    Color 255" text -> highlight_text; trailing space -> highlight
         assert_eq!(
             hit_test_preview(
-                wide_inner_x + 6,
-                wide_inner_y + 4,
+                wide_layout.tree_rect.x + 5,
+                wide_layout.tree_rect.y + 4,
                 wide_area,
                 PreviewMode::ThemeEditor,
                 false
@@ -3260,8 +3720,8 @@ mod tests {
         );
         assert_eq!(
             hit_test_preview(
-                wide_tree_right - 2,
-                wide_inner_y + 4,
+                wide_layout.tree_rect.right() - 2,
+                wide_layout.tree_rect.y + 4,
                 wide_area,
                 PreviewMode::ThemeEditor,
                 false
@@ -3273,8 +3733,8 @@ mod tests {
         // "► 1. Terminal" text -> highlight_text; trailing space -> highlight
         assert_eq!(
             hit_test_preview(
-                wide_sample_x + 4,
-                wide_inner_y + 1,
+                wide_layout.sample_rect.x + 4,
+                wide_layout.sample_rect.y + 1,
                 wide_area,
                 PreviewMode::ThemeEditor,
                 false
@@ -3284,14 +3744,61 @@ mod tests {
         );
         assert_eq!(
             hit_test_preview(
-                wide_sample_right - 2,
-                wide_inner_y + 1,
+                wide_layout.sample_rect.right() - 2,
+                wide_layout.sample_rect.y + 1,
                 wide_area,
                 PreviewMode::ThemeEditor,
                 false
             )
             .map(|r| r.0),
             Some("highlight")
+        );
+
+        // Nested [ Main Menu ] title, divider, gutter help_text & status gutter
+        assert_eq!(
+            hit_test_preview(
+                wide_layout.sample_title_x + 2,
+                wide_layout.sample_rect.y,
+                wide_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("title")
+        );
+        assert_eq!(
+            hit_test_preview(
+                wide_layout.sample_rect.x + 4,
+                wide_layout.sample_rect.y + 3,
+                wide_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("divider")
+        );
+        assert!(wide_layout.has_sample_gutter);
+        assert_eq!(
+            hit_test_preview(
+                wide_layout.sample_rect.x + 2,
+                wide_layout.sample_gutter_y,
+                wide_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("help_text")
+        );
+        assert_eq!(
+            hit_test_preview(
+                wide_layout.sample_rect.right() - 2,
+                wide_layout.sample_gutter_y,
+                wide_area,
+                PreviewMode::ThemeEditor,
+                false
+            )
+            .map(|r| r.0),
+            Some("gutter")
         );
     }
 
@@ -3552,5 +4059,173 @@ mod tests {
             row_hex
         );
         assert!(unicode_width::UnicodeWidthStr::width(row_hex.as_str()) <= 32);
+    }
+
+    #[test]
+    fn test_menu_preview_and_hit_test_follow_selected_html_layout() {
+        let defaults_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults");
+        let area = Rect::new(30, 0, 64, 24);
+        let styles = ResolvedThemeStyles::default();
+        let mut wp = None;
+
+        // 1. RTL layout: indicator and help gutter mirror to the right side
+        let (rtl, warn) =
+            load_named_menu_layout(Some("menu-rtl"), Some(defaults_dir.as_path()), None);
+        assert!(warn.is_none());
+        let mut rtl_buf = Buffer::empty(area);
+        render_preview_pane_with_layout(
+            area,
+            &mut rtl_buf,
+            PreviewMode::Menu,
+            &styles,
+            &styles,
+            &styles,
+            &mut wp,
+            &rtl,
+        );
+        let rtl_geom = MenuPreviewGeometry::compute(area, &rtl, 2);
+        let row1: String = (area.x..area.x + area.width)
+            .map(|x| rtl_buf[(x, rtl_geom.content_start_y + 1)].symbol())
+            .collect();
+        assert!(row1.contains('«'), "RTL preview must mirror arrow: {row1}");
+        assert_eq!(
+            hit_test_preview_with_layout(
+                rtl_geom.indicator_x.0,
+                rtl_geom.content_start_y,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &rtl,
+            )
+            .map(|(k, ..)| k),
+            Some("indicator")
+        );
+        assert_eq!(
+            hit_test_preview_with_layout(
+                rtl_geom.win.x + 4,
+                rtl_geom.gy,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &rtl,
+            )
+            .map(|(k, ..)| k),
+            Some("gutter")
+        );
+        assert_eq!(
+            hit_test_preview_with_layout(
+                rtl_geom.win.x + rtl_geom.sep_x as u16 + 3,
+                rtl_geom.gy,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &rtl,
+            )
+            .map(|(k, ..)| k),
+            Some("help_text")
+        );
+
+        // 2. Centered layout: inset card hits background outside, indicator inside
+        let (centered, warn) =
+            load_named_menu_layout(Some("menu-centered"), Some(defaults_dir.as_path()), None);
+        assert!(warn.is_none());
+        let c_geom = MenuPreviewGeometry::compute(area, &centered, 2);
+        assert!(c_geom.is_inset_card);
+        assert_eq!(
+            hit_test_preview_with_layout(
+                area.x + 1,
+                c_geom.content_start_y,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &centered,
+            )
+            .map(|(k, ..)| k),
+            Some("background")
+        );
+        assert_eq!(
+            hit_test_preview_with_layout(
+                c_geom.indicator_x.0,
+                c_geom.content_start_y,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &centered,
+            )
+            .map(|(k, ..)| k),
+            Some("indicator")
+        );
+
+        // 3. Compact layout: 0 top padding puts active item at area.y + 1
+        let (compact, warn) =
+            load_named_menu_layout(Some("menu-compact"), Some(defaults_dir.as_path()), None);
+        assert!(warn.is_none());
+        let cmp_geom = MenuPreviewGeometry::compute(area, &compact, 2);
+        assert_eq!(cmp_geom.content_start_y, area.y + 1);
+        assert_eq!(
+            hit_test_preview_with_layout(
+                cmp_geom.indicator_x.0,
+                area.y + 1,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &compact,
+            )
+            .map(|(k, ..)| k),
+            Some("indicator")
+        );
+
+        // 4. Top-status layout: full-width status on top, full-width help on bottom
+        let (top_status, warn) =
+            load_named_menu_layout(Some("top-status"), Some(defaults_dir.as_path()), None);
+        assert!(warn.is_none());
+        let ts_geom = MenuPreviewGeometry::compute(area, &top_status, 2);
+        assert!(ts_geom.top_status_mode);
+        assert_eq!(ts_geom.top_status_y, Some(area.y + 1));
+        assert_eq!(
+            hit_test_preview_with_layout(
+                area.x + 10,
+                area.y + 1,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &top_status,
+            )
+            .map(|(k, ..)| k),
+            Some("gutter")
+        );
+        assert_eq!(
+            hit_test_preview_with_layout(
+                ts_geom.indicator_x.0,
+                ts_geom.content_start_y,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &top_status,
+            )
+            .map(|(k, ..)| k),
+            Some("indicator")
+        );
+        assert_eq!(
+            hit_test_preview_with_layout(
+                area.x + area.width - 5,
+                ts_geom.gy,
+                area,
+                PreviewMode::Menu,
+                false,
+                ToastStyle::Bar,
+                &top_status,
+            )
+            .map(|(k, ..)| k),
+            Some("help_text")
+        );
     }
 }

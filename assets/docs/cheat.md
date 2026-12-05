@@ -1,0 +1,82 @@
+# cheat
+
+<a id="index"></a>
+## Index
+
+- [Overview](#overview)
+- [Command-Line Options](#cli-options)
+- [Configuration Discovery (`cheat.yml`)](#config)
+- [Searching and Viewing Local Cheatsheets](#local-search)
+- [Web Lookups (`https://cheat.sh`)](#web-lookups)
+
+---
+
+<a id="overview"></a>
+## Overview
+
+`cheat` finds, lists, searches, and displays Markdown cheatsheets stored in
+a local directory, or fetches community cheatsheets from
+`https://cheat.sh`. By default, output opens in `bmpager`.
+
+<!-- TODO: insert screenshot of cheat output in bmpager -->
+
+```bash
+cheat tar
+cheat --list
+cheat --web curl
+```
+
+---
+
+<a id="cli-options"></a>
+## Command-Line Options
+
+| Flag | Value | Description |
+| :--- | :--- | :--- |
+| `[query]` | `<QUERY>` | Cheatsheet name or query to display. |
+| `-l`, `--list` | `[LIST]` | List all files with tags, or filter. |
+| `-s`, `--search` | `[SEARCH]` | Search files by path, tags, or content. |
+| `-d`, `--directory` | — | Print configured cheatsheets directory. |
+| `-w`, `--web` | `[QUERY]` | Fetch from `https://cheat.sh` via `curl`. |
+| `-t`, `--tty` | — | Print directly to stdout instead of pager. |
+| `--local` | — | Load `cheat.yml` from current directory. |
+| `--repo` | — | Load `cheat.yml` from repo `defaults/`. |
+| `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-h`, `--help` | — | Print help information and exit. |
+| `-V`, `--version` | — | Print version information and exit. |
+
+---
+
+<a id="config"></a>
+## Configuration Discovery (`cheat.yml`)
+
+`cheat` locates `cheat.yml` in the following order:
+
+1. The path in the `CHEAT_CONFIG` environment variable (if set and valid).
+2. The active `--local` or `--repo` directory (when those flags are used).
+3. `~/.config/bashmenu/cheat.yml`.
+4. Repository `defaults/cheat.yml` or local fallback paths.
+
+If no `cheat.yml` exists, `cheat` creates `~/.config/bashmenu/cheat.yml`
+pointing to `dir: ~/cheat`. See [schema.md](schema.md#cheat-yml) for the
+file format.
+
+---
+
+<a id="local-search"></a>
+## Searching and Viewing Local Cheatsheets
+
+`cheat` recursively scans the configured directory for `.md` files. It
+matches queries against relative file paths (with or without `.md`), YAML
+frontmatter tags, and file contents.
+
+<!-- TODO: add example cheatsheet with YAML frontmatter tags -->
+
+---
+
+<a id="web-lookups"></a>
+## Web Lookups (`https://cheat.sh`)
+
+Pass `-w` / `--web` to query `https://cheat.sh` using `curl`. Omitting the
+query fetches the standard `https://cheat.sh` introduction document. Add
+`-t` / `--tty` to print the result straight to stdout.

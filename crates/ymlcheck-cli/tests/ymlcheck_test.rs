@@ -19,23 +19,40 @@ fn test_ymlcheck_help_contains_locale_flag() {
 #[test]
 fn test_ymlcheck_locale_validation_success() {
     let bin = env!("CARGO_BIN_EXE_ymlcheck");
-    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    let en_path = repo_root.join("locales/en_us.yml");
-    let es_path = repo_root.join("locales/es_es.yml");
+    let locales_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    let mut locale_files: Vec<std::path::PathBuf> = std::fs::read_dir(&locales_dir)
+        .expect("locales/ directory must exist")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("yml"))
+        })
+        .collect();
+    locale_files.sort();
+    assert!(
+        locale_files.len() >= 3,
+        "Expected at least en_us.yml, es_es.yml, and ar_sa.yml"
+    );
 
-    let output = Command::new(bin)
-        .arg("-l")
-        .arg(&en_path)
-        .arg(&es_path)
-        .output()
-        .expect("ymlcheck -l must run");
+    let mut cmd = Command::new(bin);
+    cmd.arg("-l");
+    for path in &locale_files {
+        cmd.arg(path);
+    }
+    let output = cmd.output().expect("ymlcheck -l must run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success(),
-        "Both en_us.yml and es_es.yml must pass validation. Output: {}",
-        String::from_utf8_lossy(&output.stdout)
+        "All locale files must pass validation. Output: {}",
+        stdout
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("100% key parity"));
+    assert!(
+        !stdout.contains("[WARNING]"),
+        "Locale files must not define unknown keys. Output: {}",
+        stdout
+    );
 }
 
 #[test]

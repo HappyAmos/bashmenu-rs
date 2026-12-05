@@ -1,4 +1,4 @@
-# HA Bash Menu Specification & User Manual (v0.1.12)
+# HA Bash Menu Specification & User Manual (v0.1.13)
 
 Welcome to the specification and user manual for HA Bash Menu, a lightweight,
 data-driven Ratatui Text User Interface (TUI) menu engine and configuration
@@ -84,7 +84,7 @@ HA Bash Menu is comprised of modular scripts and configuration files:
 | `--repo` | `-r` | Load configuration files (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `cheat.yml`, `notes.yml`) from repository `defaults/` directory. |
 | `--image` | `-i` | Render full-resolution TrueColor background images directly via the Linux framebuffer (`/dev/fb0`) instead of character-block translation. |
 | `--local` | | Load and save configuration files in current working directory (prompts `<Yes>/<No>/<Cancel>` to seed defaults from `{defaults_dir}` or a minimalist monochrome workspace when no configs exist; missing files inherit from `{defaults_dir}`). |
-| `--imarkdown <FILE>` | | Run an interactive (or static) Markdown document directly as a standalone TUI without launching the main menu (supports `#!/usr/bin/env -S bashmenu --imarkdown` shebangs; exits `0` on submit/OK and `1` on cancel). |
+| `--imarkdown <FILE>`, `--imh <FILE>` | | Run an interactive Markdown/HTML (`[IMH]`) document directly as a standalone TUI without launching the main menu (supports `#!/usr/bin/env -S bashmenu --imh` / `--imarkdown` shebangs, HTML `<section>`/`<form>`/`<fieldset>`/`<row>`/`<col>`/`<script lang="...">`, `BASHMENU_FORM_JSON`, and `--ui-rpc-goto` / `--ui-rpc-set-content`; exits `0` on submit/OK and `1` on cancel). |
 
 ---
 
@@ -174,6 +174,8 @@ Used as dynamic templates for code generation, settings, or block injections:
 | `F3` / `CTRL+A` | View ASCII character table. |
 | `F4` / `CTRL+N` | Search Nerd Font & Emoji glyphs. |
 | `F5` / `CTRL+P` | View available placeholders and macros modal. |
+| `F6` | Import items or a submenu from a `.mnu` file (clickable `[F6] Import` footer button). |
+| `F7` | Export selected folder, item, or full menu to `.mnu` (clickable `[F7] Export` footer button). |
 | `s` / `CTRL+S` | Save changes to `bashmenu.mnu`. |
 | `ESC` / `q` | Exit editor (prompts if unsaved changes exist). |
 
@@ -190,6 +192,18 @@ Used as dynamic templates for code generation, settings, or block injections:
 | `ESC` | Cancel changes and close dialog. |
 
 *Note on Menu Focus Synchronization & Property Inspector Previews:* When launching `menuedit` from `bashmenu` (via `F4` or menu item action), the editor tree automatically synchronizes active keyboard focus and selection directly on the item that was selected in `bashmenu`, so pressing `e` or `ENTER` immediately opens the `ItemEditModal` dialog for that exact item. The Property Inspector side panel features a real-time visual `Preview:` section for all item types (commands, submenus, scripts, dividers, etc.) showing exactly how the item will appear in the main menu (including resolved Nerd Font/emoji icons, placeholders, and right-aligned shortcut brackets). Additionally, the `ItemEditModal` dialog dynamically updates its preview box in real-time as title or icon fields are edited.
+
+#### Importing & Exporting Menu Files (`F6` / `F7`)
+- **Import (`F6` / `[F6] Import`):** Opens a file picker to select any valid
+  `.mnu` file, validates it, and opens a placement dialog showing the file's
+  title and item count. You can insert the entries into the currently selected
+  submenu folder or directly below the selected item, either unwrapped as items
+  or wrapped as a new subfolder. Importing marks the menu as modified until
+  saved with `Ctrl+S` (or `s`).
+- **Export (`F7` / `[F7] Export`):** Opens a scope dialog asking whether to
+  export only the currently selected folder or item or the entire menu, then
+  opens a Save As file picker pre-filled with a slugified `.mnu` filename
+  derived from the title and writes a valid standalone `.mnu` YAML file.
 
 #### Interactive Menu Merge Mode (`menuedit --merge` & `install.sh --merge`)
 When upgrading BashMenu or adopting upstream additions, `menuedit` includes an interactive semantic merge engine:
@@ -212,6 +226,7 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `-l`, `--line <N>` | Jump to 1-based line number `<N>` on open. |
 | `-t`, `--theme <NAME>` | Override active color theme. |
 | `--local` | Load configuration and theme files from current working directory. |
+| `--spell` | Enable live inline spell checking at startup (off by default; toggle with `F10`). |
 
 | Keybinding | Action |
 | :--- | :--- |
@@ -224,18 +239,21 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `F7` / `Alt+N` | Toggle line numbers gutter display. |
 | `F8` | View Markdown syntax quick reference modal. |
 | `F9` / `Alt+W` | Toggle soft-wrap text display. |
+| `F10` | Toggle live inline red-underlined spell checking (off by default; displays `SPELL` / `SPL` status badge when active). |
+| `F12` | Open interactive Spell Check / Fix Suggestions modal (also clickable as `F12 Fix`, first on the second row of the help gutter; displays quoted context excerpts with smart leading/trailing `...` ellipses, `1`–`8` suggestions, `[R]eplace`, Replace `[A]ll`, `[E]dit` inline custom replacement via `E` or click, `[I]gnore`, `I[g]nore All`, and Add to Personal `[D]ict+`). |
 | `Alt+I` | Toggle auto-indent on `Enter` (enabled by default; bypassed on paste). |
 | `Alt+H` | Toggle `syntect` syntax highlighting (auto-detected by file/shebang; custom `.sublime-syntax` files supported in `~/.config/bashmenu/syntaxes/`). |
 | `Shift+Tab` | Unindent current line or active selection by one indent level. |
 | `Ctrl+Q` / `ESC` | Exit editor (prompts save if modified). |
 | `Ctrl+O` / `Ctrl+R` | Open file via file picker modal. |
 | `Ctrl+S` | Save active file. |
-| `Ctrl+Shift+S` | Save As (prompt destination path). |
+| `Ctrl+Shift+S` / `Alt+S` | Save As (prompt destination path; `Alt+S` is the universal fallback). |
 | `Ctrl+A` | Select all text in the active buffer. |
 | `Ctrl+N` / `Ctrl+E` / `[ + ]` | Create new empty tab document. |
 | `Alt+Left` / `Alt+Right` | Switch to previous / next tab. |
 | `Alt+]` / `Ctrl+Tab` | Switch to next tab. |
 | `Alt+[` / `Ctrl+Shift+Tab` | Switch to previous tab. |
+| `Ctrl+G` | Toggle / collapse the 2-line help gutter legend and its divider to reclaim 3 extra rows for the editor canvas. |
 | `Ctrl+W` | Where Is (search document text). |
 | `Shift+Arrows` / `Shift+Home/End` | Select text range (desktop selection). |
 | `Ctrl+Left` / `Ctrl+Right` | Move word left / right. |
@@ -245,6 +263,8 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `Ctrl+C` | Copy line or active selection block. |
 | `Ctrl+V` | Paste cutbuffer / clipboard text. |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo edit operations. |
+
+*Built-In Pure-Rust Spell Checker:* `bashedit` bundles a ~73k-word English dictionary paired with a personal wordlist at `~/.config/bashmenu/dictionary.txt` (respecting `--repo` and `--local` isolation). Live checking (`F10` or `--spell`) and the `F12` fix modal are Markdown- and code-aware, automatically skipping URLs, file paths, `{macros}`, BBCode tags, inline code, fenced code blocks, acronyms, and `snake_case` / `camelCase` identifiers.
 
 ### 3.4 Visual Theme Editor (`themeedit`)
 
@@ -323,9 +343,11 @@ The `cheat` standalone CLI tool searches, lists, and displays Markdown cheatshee
 | `-l`, `--list [query]` | List all cheatsheet files with tags, or list matching files for an optional query. |
 | `-s`, `--search [query]` | Search cheatsheets and list matching files with tags. |
 | `-d`, `--directory` | Print the configured cheatsheets directory path. |
+| `-w`, `--web [query]` | Fetch cheatsheet from `https://cheat.sh` via `curl` instead of searching local files (omitting `query` returns the standard document from `https://cheat.sh`). |
+| `-t`, `--tty` | Print output directly to stdout instead of opening in `bmpager`. |
 | `-h`, `--help` | Print help information. |
 
-Configuration is stored in `~/.config/bashmenu/cheat.yml` (pointing to `dir: ~/cheat`, overridable via `CHEAT_CONFIG`). Cheatsheets are rendered via `bmpager --markdown` with raw standard output fallback.
+Configuration is stored in `~/.config/bashmenu/cheat.yml` (pointing to `dir: ~/cheat`, overridable via `CHEAT_CONFIG`). Local cheatsheets are rendered via `bmpager --markdown` with raw standard output fallback; `-w`/`--web` fetches online results from the `https://cheat.sh` web service via `curl` and displays them through `bmpager` (or stdout when piped).
 
 ### 3.7 Custom Keyboard Shortcuts Editor (`shortcutedit` / `menuedit --shortcuts`)
 `shortcutedit` (also accessible via `menuedit --shortcuts`, `shortcutedit [-f|--file <FILE>] [--local]`, or `F9` / `<leader> s` from the main menu) is a split-screen visual editor for `shortcuts.yml` (`{config_dir}/shortcuts.yml`).
@@ -592,6 +614,9 @@ settings:
 | :--- | :--- |
 | `auto` (Default) | Automatically detects system locale from environment (`LC_ALL`, `LC_MESSAGES`, `LANG`), falling back to English (`en_US`). |
 | `<locale_code>` | Explicitly loads a locale file (e.g. `es_ES`, `fr_FR`, `de_DE`, `ja_JP`) from discovered locale directories. |
+
+#### HTML Menu Layout & Precedence (`settings.layout`):
+Menu templates live as validated `.html` files in `{config_dir}/layouts/` (or `{defaults_dir}/layouts/`). User `settings.layout` in `bashmenu.yml` overrides `theme.layout` in `bashmenu.themes`. Selecting `"[ default ] (inherit)"` in the shared HTML layout picker (opened via `type: layout_picker` or `{layout_picker}`) unsets `settings.layout` so the active theme's `theme.layout` is inherited, falling back to `menu.html` when neither is set. The `{layout}` placeholder macro resolves to the active live HTML layout name without the `.html` extension (e.g., `menu`, `menu-minimal`, `top-status`), and `{layout_file}` resolves to the full file path of the active live HTML layout file (e.g., `~/.config/bashmenu/layouts/menu-minimal.html`).
 
 *Disabling Transitions for Specific Commands:* Any command or script menu item
 can disable transitions by specifying `transition: false` in `bashmenu.mnu`:
@@ -920,7 +945,7 @@ Keyboard shortcuts are stored in `{config_dir}/shortcuts.yml` (canonical default
 | :--- | :--- | :--- | :--- |
 | `key` | String | **Required** | Direct key combo (`"F1"`, `"F10"`, `"F12"`, `"ctrl+g"`, `"alt+t"`, `"esc"`, `"enter"`) or leader chord (`"<leader> t"`). Note: `F11` is reserved for OS fullscreen; unmodified single characters cannot be bound directly. |
 | `description` | String | Optional (`""`) | Label shown in `shortcutedit`, the help gutter, and the leader popup. When omitted on `type: builtin`, auto-derives from the active locale. |
-| `type` | String | `"command"` | Action type: `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`. |
+| `type` | String | `"command"` | Action type: `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`, `layout_picker`. |
 | `action` | String | Optional | Primary target command, built-in macro, script, or file path. Supports all 6-tier placeholders (`{config_dir}`, `{dev_dir}`, `{scripts_dir}`, `{param:...}`, `{file_picker:...}`, `{dir_picker}`, `{toast:...}`). |
 | `command` | String | Optional | Explicit command alias for `type: command`. |
 | `script` | String | Optional | Explicit script path for `type: script`. |
@@ -940,7 +965,7 @@ Keyboard shortcuts are stored in `{config_dir}/shortcuts.yml` (canonical default
 
 #### Built-In Action Macros (`type: builtin`)
 
-`{help}`, `{theme_picker}`, `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, `{toggle_gutter}`.
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, `{toggle_gutter}`.
 
 #### Complete Example (`shortcuts.yml`)
 
@@ -995,6 +1020,7 @@ shortcuts:
 | `python` | Executes Python script or expression | `action`, `script` |
 | `inject_block` | Installs/removes modular code segments | `template`, `target`, `block_id` |
 | `theme_selector`| Launches list of registered themes | *(automatic)* |
+| `layout_picker` | Opens shared HTML layout picker and saves to `settings.layout` | *(automatic)* |
 | `{divider}` | Renders an aesthetic horizontal line separator styled by the theme | *(automatic)* |
 | `back` | Navigates back to the preceding menu level| *(automatic)* |
 | `exit` | Shuts down the menu interface completely | *(automatic)* |
@@ -1098,7 +1124,7 @@ When targeting shell commands, substituted values are **POSIX single-quote escap
 
 | Directive | Description | Supported Attributes |
 | :--- | :--- | :--- |
-| `{param}` | Prompts for a single-line parameter value using a text modal. Supports inline `{param:title="...":text="...":default="..."}` (any subset, `"`, `'`, or `` ` `` quotes, optional spaces around `:` and `=`). Omits the modal title when none is assigned. | `title` (modal header), `text` / `prompt` (body text), `default` (initial input value), `masked` (mask input with asterisks), `:raw` (opt out of shell quoting) |
+| `{param}` | Prompts for a single-line parameter value using a text modal. Substituted values are POSIX single-quote escaped by default in shell commands. Supports inline `{param:title="...":text="...":default="..."}` (any subset, `"`, `'`, or `` ` `` quotes, optional spaces around `:` and `=`). Omits the modal title when none is assigned. | `title` (modal header), `text` / `prompt` (body text), `default` (initial input value), `masked` (mask typed characters with `*` for passwords/secrets), `:raw` (opt out of POSIX shell quoting so space-separated flags/arguments split normally, e.g. `cheat {param:raw}`) |
 | `{message:"..."}` | Displays an adaptive, centered popup message modal with an **OK** button and top-right `[X]` close button. Shorthand `{message:"TEXT"}` shows no title; structured `{message:title="...":text="..."}` allows omitting either field. Accepts `"..."`, `'...'`, or `` `...` `` delimiters, optional spaces around `:` and `=`, `\n` line breaks, and nested placeholders. Can be used standalone or prepended to a command. | `title` (optional modal header), `text` (message body) |
 | `{input:...}` | Embeds an interactive text field inside an `interactive: true` Markdown document (`{info:<path>}`). Single-line fields following text render inline; default `width` fills to the right margin. Pressing `Enter` (or `Ctrl+Enter` when `multiline=true`) soft-refreshes all `{id:...}` placeholders live; activating a `submit`/`ok` button exports each `id` as a Bash variable to its target `bashmenu-bash:id="..."` block. | `default` (`""`), `id` (Bash variable name), `width` (cols, optional), `multiline` (`false`), `scrollbar` (`true`, multiline only), `height` (`5`, multiline only), `masked` (`false`, masks characters with `*`) |
 | `{radio:...}` | Embeds a single-choice radio option group inside an `interactive: true` Markdown document. Supports positional shorthand (`{radio: rdoValue: "Option 1": "Option 2"}`) or `key=value` options. Selecting an option via arrow keys or mouse click immediately soft-refreshes `{id:...}` and exports the chosen text to Bash. | `id` (Bash variable name), `default` (initial option text), `layout` (`"vertical"` or `"horizontal"`), quoted option labels |
@@ -1194,6 +1220,8 @@ These variables are dynamically resolved using active configuration and environm
 | `{battery}` | Current battery percentage (e.g., `84%`, or `N/A` if no battery is detected). Performance-optimized with a 5-second cache to prevent rendering lag. |
 | `{battery_stat}` / `{battery_status}` | Current battery charging status (e.g., `Charging`, `Discharging`, `Full`, `Not charging`, or `N/A`). Performance-optimized with a 5-second cache. |
 | `{theme}` | Active color theme name from `bashmenu.yml` (e.g., `tokyo_night`, `dracula`). |
+| `{layout}` | Name of the currently active live HTML layout without the `.html` extension (e.g., `menu`, `menu-minimal`, `top-status`). |
+| `{layout_file}` | Full file path of the currently active live HTML layout file (e.g., `~/.config/bashmenu/layouts/menu-minimal.html`). |
 | `{localip}` | Primary outbound IPv4 address (e.g., `192.168.1.50`). Evaluated on demand via UDP socket probe with TTL cache. |
 | `{version}` | Application release version string resolved from workspace root `Cargo.toml` (`workspace.package.version`) or compile-time package version. |
 | `{utc_seconds}` | Current UTC time in seconds since epoch. |
@@ -1209,6 +1237,7 @@ These variables are dynamically resolved using active configuration and environm
 | `{{<placeholder>}}` | Double-brace escaping: renders literal `{<placeholder>}` without expanding its value (e.g., `{{user}}` → `{user}`, `{{{user}}}` → `{alice}`). Works across `{info:<path>}` Markdown files, `about.md`, labels, titles, and messages. |
 | `{help}` | Built-in action macro: opens BashMenu documentation (`assets/bashmenu.md`) via `bmpager --markdown` (with built-in Help modal fallback). |
 | `{theme_picker}` | Built-in action macro: opens the interactive theme selector modal. |
+| `{layout_picker}` | Built-in action macro (usable anywhere macros/shortcuts are supported): opens the shared HTML layout picker and saves to `settings.layout` in `bashmenu.yml`. |
 | `{text_editor}` | Built-in action macro: launches `bashedit` text editor. |
 | `{menu_editor}` | Built-in action macro: launches `menuedit` focused on the active menu item and reloads on exit. |
 | `{refresh}` | Built-in action macro: reloads `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, plugins, and gutters. |
@@ -1319,21 +1348,49 @@ When a Markdown file includes `interactive: true` in its YAML frontmatter, BashM
 2. **Standalone from the terminal** via `bashmenu --imarkdown <file>` (or directly as an executable script with `#!/usr/bin/env -S bashmenu --imarkdown` on line 1 and `chmod +x`). Standalone mode renders the themed popup over your terminal's native default background (`Color::Reset`), restores the pre-launch terminal cleanly on exit, and returns exit code `0` on `Submit`/`OK` or `1` on `Cancel`/`Esc`.
 
 #### How Execution Works
-- **Reserved Bash Code Blocks (`bashmenu-bash:id="..."`):**
-  Fenced blocks starting with ```` ```bashmenu-bash: id="<name>" ```` are **held in reserve**—they are never rendered into visible Markdown and never auto-executed when the file opens. Instead, they act like Bash functions invoked on demand by `{button: ...: action="<name>"}`. Any non-`bashmenu-*` fence (such as ```` ```bash ```` or ```` ```xbashmenu-bash ````) renders as a normal visible Markdown code block.
-- **Form-to-Bash Data Binding:**
-  Every `{input}`, `{radio}`, and `{checkbox}` widget with an `id` exports its committed value as a Bash environment variable (`$VAR`) when an action runs. Inside `bashmenu-bash` blocks, `{id:VAR}` also expands to `${VAR:-}`.
-- **Live UI-RPC & Script-to-Page Write-Back (`{id:VAR="VALUE"}`):**
-  Running `bashmenu-bash` blocks communicate with the live BashMenu TUI over a private `0600` Unix domain socket:
-  - `{param:...}` / `{message:...}` / `{toast:...}` inside Bash open real TUI modals/toasts mid-script (also callable as `bm_param`, `bm_message`, `bm_toast`, `bm_clipboard`).
-  - `bm_placeholder '{version}'` expands any static BashMenu placeholder (such as `{user}`, `{host}`, `{version}`) from inside a `bashmenu-bash` block via UI-RPC.
-  - `{id:VAR="VALUE"}` (or `bm_set VAR "VALUE"`) writes a computed value from Bash back into the document's live `{id:VAR}` map (and updates any matching form widget on screen).
+- **Reserved Multi-Language Script Blocks (`bashmenu-<lang>: id="..."`):**
+  Fenced blocks starting with ```` ```bashmenu-<lang>: id="<name>" ```` (such as `bashmenu-bash`, `bashmenu-python`, `bashmenu-javascript`, `bashmenu-perl`, `bashmenu-php`, `bashmenu-ruby`, `bashmenu-lua`, `bashmenu-sh`, or any installed interpreter on `$PATH`) are **held in reserve**—they are never rendered into visible Markdown and never auto-executed when the file opens. Instead, they act like on-demand handlers invoked by `{button: ...: action="<name>"}` or `{run: <name>}`. Any non-`bashmenu-*` fence (such as ```` ```bash ```` or ```` ```python ````) renders as a normal visible Markdown code block.
+- **Form-to-Script Data Binding & Arguments:**
+  Every `{input}`, `{radio}`, and `{checkbox}` widget with an `id` exports its committed value as an **environment variable** (`$VAR` in shell, `os.environ["VAR"]` in Python, `process.env.VAR` in Node.js, `$ENV{VAR}` in Perl, `getenv("VAR")` in PHP) when an action runs. Optional `args="..."` on `{button:...}` or `{run:...}` are passed as standard positional CLI arguments (`argv` / `$1`, `$2`, ...).
+- **Live UI-RPC & Script-to-Page Write-Back (Universal `BASHMENU_BIN` Interface):**
+  Every running `bashmenu-<lang>` block receives two special environment variables:
+  - `BASHMENU_BIN`: Absolute path to the currently running `bashmenu` binary.
+  - `BASHMENU_IPC_SOCK`: Path to the private `0600` Unix domain socket wired to the live BashMenu TUI.
+
+  Any language can trigger live TUI modals, toasts, clipboard copies, placeholder expansion, or `{id:...}` write-backs by invoking `$BASHMENU_BIN` with one of the `--ui-rpc-*` flags:
+
+  | Command | Behavior | Exit Code / Stdout |
+  | :--- | :--- | :--- |
+  | `$BASHMENU_BIN --ui-rpc-param "<title>" "<prompt>" "<default>" "<masked:0\|1>"` | Opens a live text input modal. | Stdout: user input; Exit `0` on submit, `1` on Esc/Cancel. |
+  | `$BASHMENU_BIN --ui-rpc-message "<title>" "<text>"` | Opens a centered popup message modal with `OK`. | Exit `0` on OK, `1` on Esc/`[X]`. |
+  | `$BASHMENU_BIN --ui-rpc-toast "<seconds>" "<text>"` | Displays a non-blocking toast notification (empty `""` uses default duration). | Exit `0`. |
+  | `$BASHMENU_BIN --ui-rpc-set-var "<id>" "<value>"` | Writes `<value>` into the document's live `{id:<id>}` map and updates any matching widget on screen. | Exit `0`. |
+  | `$BASHMENU_BIN --ui-rpc-placeholder "<template>"` | Expands static BashMenu placeholders (`{user}`, `{host}`, `{version}`, etc.). | Stdout: expanded string; Exit `0`. |
+  | `$BASHMENU_BIN --ui-rpc-clipboard-copy "<text>"` | Copies `<text>` to the system clipboard and shows a confirmation toast. | Exit `0`. |
+
+  Script blocks are executed verbatim by their target interpreter with zero macro pre-processing, so native `{ ... }` syntax (objects, dicts, hashes, code blocks, Bash parameter expansion) is 100% preserved and error line numbers match your fence line-for-line.
+
+- **Interpreter Resolution (`bashmenu-<lang>`):**
+  - Built-in language aliases automatically select the right interpreter and temp-file extension:
+    - `bash` / `sh` / `zsh` / `fish` → `bash` / `sh` / `zsh` / `fish` (`.sh` / `.zsh` / `.fish`)
+    - `js` / `javascript` / `node` / `mjs` / `cjs` → `node` / `nodejs` (`.js` / `.mjs` / `.cjs`)
+    - `ts` / `typescript` → first found of `tsx`, `ts-node`, `bun`, `node` (`.ts`)
+    - `py` / `python` / `python3` → `python3` / `python` (`.py`)
+    - `pl` / `perl` → `perl` (`.pl`)
+    - `php` → `php` (`.php`; automatically prepends `<?php` if omitted)
+    - `rb` / `ruby` → `ruby` (`.rb`)
+    - `lua` → `lua` / `luajit` (`.lua`)
+    - `awk` → `awk -f` (`.awk`)
+    - `pwsh` / `powershell` → `pwsh` / `powershell` (`.ps1`)
+    - `r` / `rscript` → `Rscript` (`.R`)
+  - **Custom / Generic Interpreters:** Any other valid token (`^[a-zA-Z0-9_.+-]+$`, no path separators) either executes directly via `chmod 0700` if line 1 begins with a `#!` shebang, or resolves `<lang>` on `$PATH`. If the interpreter is missing, BashMenu reports a clear error banner and toast (`Interpreter for 'bashmenu-<lang>' not found in PATH`).
+  - See [IMARKDOWN.md](IMARKDOWN.md) for a complete guide with full multi-language examples and widget schemas.
 - **Soft-Refresh, Buttons, `{run}`, `{page}` & `{clear}`:**
   - Pressing `Enter`, `Tab`, or `Shift+Tab` in an `{input}` field (or changing a `{radio}` / `{checkbox}`) triggers a soft-refresh that updates all `{id:...}` placeholders live on the page.
   - `{run: blockId}` (or `{run: blockId: args="--init"}`) executes a reserved `bashmenu-bash` block **once** before its page loads (using `{id:VAR="VALUE"}` write-back). On non-zero exit, BashMenu displays both an error toast and a warning-colored error banner at the top of the page.
   - `{page}` / `{page: id="page1": title="Step 1"}` separates multi-page flows with optional page IDs and title overrides while preserving all committed `{id:...}` values (`{clear}` is kept as a backwards-compatible alias).
   - `{button: type="action": text="Compute": action="...": args="--flag val"}` runs its Bash block **in-place** and stays on the current view so `{id:VAR="VALUE"}` updates appear immediately. Optional `args="..."` on `{button:...}` or `{run:...}` are shell-tokenized into positional `$1`, `$2`, `"$@"` with per-token `{id:...}` expansion (spaces inside variable values stay single arguments).
-  - `{button: type="clipboard-copy": text="Copy": data="OS: {id:guestOS}"}` copies the expanded `data` payload to the system clipboard (OSC 52, `pbcopy`, `wl-copy`, `xclip`/`xsel`, `clip.exe`, `termux-clipboard-set`) and displays a `"Copied to clipboard"` toast. Inside `bashmenu-bash` blocks, `{clipboard-copy:"$TEXT"}` / `bm_clipboard "$TEXT"` performs the same copy + toast via UI-RPC.
+  - `{button: type="clipboard-copy": text="Copy": data="OS: {id:guestOS}"}` copies the expanded `data` payload to the system clipboard (OSC 52, `pbcopy`, `wl-copy`, `xclip`/`xsel`, `clip.exe`, `termux-clipboard-set`) and displays a `"Copied to clipboard"` toast. Inside `bashmenu-<lang>` blocks, `"$BASHMENU_BIN" --ui-rpc-clipboard-copy "$TEXT"` performs the same copy + toast via UI-RPC.
   - `{button: type="back"}` / `{button: type="forward"}` (or `action="{back}"` / `action="{forward}"`) navigate to the previous/next page; `{button: type="action": text="Go to page 1": page="page1"}` jumps directly to `{page: id="page1"}` (optionally running `action="..."` first).
   - `{button: type="submit": action="..."}` and `{button: type="ok": action="..."}` run their optional Bash block, then advance to the next `{page}` / `{clear}` (if present) or close the modal.
   - `{button: type="cancel": action="..."}` runs its optional cleanup block and closes the modal immediately.
@@ -1386,15 +1443,15 @@ else
 fi
 
 # Write computed values back to the live Markdown document:
-{id:lastRun="$NOW"}
-{id:computedSummary="$SUMMARY"}
+"$BASHMENU_BIN" --ui-rpc-set-var "lastRun" "$NOW"
+"$BASHMENU_BIN" --ui-rpc-set-var "computedSummary" "$SUMMARY"
 ````
 
 ````bashmenu-bash: id="runConfirm"
 #!/usr/bin/env bash
-NOTE="{param:title='Quick Note':text='Add an optional note for {id:guestName}:'}"
-{id:userNote="${NOTE:-None}"}
-{message:"Saved settings for {id:guestName} ({id:favTheme})!"}
+NOTE=$("$BASHMENU_BIN" --ui-rpc-param "Quick Note" "Add an optional note for $guestName:" "" "0") || NOTE=""
+"$BASHMENU_BIN" --ui-rpc-set-var "userNote" "${NOTE:-None}"
+"$BASHMENU_BIN" --ui-rpc-message "" "Saved settings for $guestName ($favTheme)!"
 ````
 
 # Interactive Markdown Demo

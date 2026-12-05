@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-05
+
+### Added
+- feat(suite): bashedit spellcheck, help gutter Ctrl+G, menuedit import/export, RadioModal marquee (#155)
+- feat: promote exp to dev (HTML layout engine, interactive Markdown, bmpager images, RTL ar_SA, bashedit keys) (#152)
+- feat(cli): add --imh flag to bmpager and list --imh in bashmenu --help (#149)
+- feat(imh): add --ui-rpc-goto, --ui-rpc-set-content, IMH demo, and docs (Phase 4) (#148)
+- feat(imh,tui,bmpager): add <fieldset>, responsive <row>/<col>, alignment, and dir=rtl layout (Phase 3) (#147)
+- feat(imh): rebrand [IMH] Interactive Markdown/HTML and add HTML form/script frontend (Phase 2) (#146)
+- feat(core,bmpager): add zero-dep HTML tokenizer, exact anchors, and semantic HTML rendering (Phase 1) (#145)
+- feat(theme,editors): add built-in [ default ] theme, [ random ] label, and editor UX fixes (#143)
+- feat(cheat,bmpager): add -w/--web (cheat.sh) and -t/--tty flags; fix tab ghosting in bmpager (#142)
+- feat(themeedit,tui,bmpager): faux preview input/tabs, 4:Theme picker, Del reset, themed modals & bmpager wrap/plain fixes (#140)
+
+### Fixed
+- fix(bashedit,bmpager): add --base-dir and pass --remote-images/--base-dir for F6 preview (#153)
+
+### Changed
+- docs(rules): set exp as day-to-day development target before promoting to dev (#151)
+- chore: update SKILL.md invariants and align bmpager -i/--imh --help (#150)
+- chore(docs,defaults): update templates, menu, assets docs, and param help locales (#144)
+- chore(config): set default theme to dracula for new installs (#141)
+- chore: re-add .agents directory to repository (#139)
+
 ## [0.1.12] - 2026-11-30
 
 ### Added
@@ -156,7 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.9...v0.1.10

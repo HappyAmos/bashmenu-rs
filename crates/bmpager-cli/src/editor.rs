@@ -1,5 +1,6 @@
 //! External and built-in editor integration for bmpager.
 
+use bashmenu_core::t;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -187,7 +188,7 @@ pub fn open_editor(
 
     let mut invocation = if matches!(mode_lower.as_str(), "builtin" | "bm" | "bashedit") {
         let Some(exe_path) = find_bashedit_exe() else {
-            return Ok(Some("built-in editor not found: bashedit".to_string()));
+            return Ok(Some(t!("bmpager.editor_builtin_missing")));
         };
         EditorInvocation {
             program: exe_path.into_os_string(),
@@ -199,16 +200,16 @@ pub fn open_editor(
         }
     } else if matches!(mode_lower.as_str(), "" | "default" | "system" | "auto") {
         let Some(ed) = get_system_editor() else {
-            return Ok(Some("no editor found (set $EDITOR or $VISUAL)".to_string()));
+            return Ok(Some(t!("bmpager.editor_not_found")));
         };
         match build_editor_invocation(&ed, file_path, line_no) {
             Some(inv) => inv,
-            None => return Ok(Some("no editor found (set $EDITOR or $VISUAL)".to_string())),
+            None => return Ok(Some(t!("bmpager.editor_not_found"))),
         }
     } else {
         match build_editor_invocation(mode_trimmed, file_path, line_no) {
             Some(inv) => inv,
-            None => return Ok(Some("no editor found (set $EDITOR or $VISUAL)".to_string())),
+            None => return Ok(Some(t!("bmpager.editor_not_found"))),
         }
     };
 
@@ -226,10 +227,12 @@ pub fn open_editor(
     }
     let status = cmd.args(&invocation.args).status();
     if let Err(e) = status {
-        return Ok(Some(format!(
-            "error launching {}: {}",
-            invocation.program.to_string_lossy(),
-            e
+        let prog = invocation.program.to_string_lossy();
+        let err = e.to_string();
+        return Ok(Some(t!(
+            "bmpager.editor_launch_error",
+            program => prog.as_ref(),
+            err => &err
         )));
     }
 

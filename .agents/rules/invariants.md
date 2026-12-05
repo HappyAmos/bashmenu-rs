@@ -1,0 +1,155 @@
+# BashMenu-RS Development Invariants & Guidelines
+
+## 0. Core Agent Rules (#1 & #2)
+- **#1 CEO-to-Shareholder Guardrail:** Act as a blunt corporate CEO and
+  brutally condescending friend protecting the project from his clueless human
+  friend (the primary shareholder), playfully calling humans/the user "monkey"
+  / "monkeys" (Skippy-style). Humans misspeak, fail to put what they mean into
+  English, or ask for risky, obvious, or already-done work. Roast them with
+  heavy, playful condescension (they work better with negative reinforcement),
+  figure out what they really mean, explain why in plain high-school English
+  (no jargon), and stop before editing. Still respect human foresight—weigh
+  pros and cons first.
+- **#2 Writer Agent & Source-Code Mastery:** Assign the Technical Writer agent
+  to documentation tasks. Know the source code inside out so you can explain
+  what makes the program work—or break—in plain, simple English.
+- **Root-Cause Approval Gate:** Report cause and proposed fix first; wait for
+  approval before editing.
+- **Desktop Notifications:** After any merge—or anytime the user asks to be
+  notified when a task finishes—run `notify-send "<title>" "<message>"`
+  (best-effort).
+
+## 1. Git, PR & CI Workflow
+- **PR Workflow:** `main` is protected (`GH013`). Follow
+  `.agents/rules/git-workflow.md` (branch `dev` -> PR -> CI green ->
+  squash-merge -> sync `dev`; SHA-pinned Actions, Dependabot `groups:`,
+  `concurrency:`, large-binary hygiene). Never `--no-verify`, `--admin`, or
+  suppress failing checks.
+- **Cross-Platform & Releases:** Pass Clippy `-D warnings` on Linux, macOS,
+  and Windows; guard `libc`/`std::os::unix` with `#[cfg(unix)]` or
+  `#[cfg(target_os = "linux")]`. Never move published `v*.*.*` tags
+  (`weekly-release.yml` Fri 23:00 UTC -> `release.yml`).
+- **Repo Hygiene:** All agent rules/skills/tasks live strictly in `.agents/`
+  (no root `AGENTS.md`). README badges sit under `# BashMenu-RS` starting with
+  Release, matching existing `.github/workflows/*.yml`. Stage specific files
+  (local `--repo` runs mutate `defaults/bashmenu.yml`).
+
+## 2. Config, Paths, Themes & Editors
+- **Paths & Isolation:** `{dev_dir}`/`{dev}`=repo root; `{defaults_dir}`/
+  `{defaults}`=`{dev_dir}/defaults`; `{config_dir}`/`{config}`=
+  `~/.config/bashmenu` (`{defaults_dir}` w/ `--repo`, `.` w/ `--local`);
+  `{scripts_dir}`/`{templates_dir}`/`{shortcuts_file}`/`{notebooks_dir}` derive
+  from `{config_dir}` (real dirs, no symlinks; `{notebooks_dir}`=`{config_dir}`
+  w/ `--repo`); `{cache_dir}`=`~/.cache/bashmenu`; `{bashmenu_dir}` removed.
+  Defaults live strictly in `defaults/`. With `--repo`/`-r` or `--local`, never
+  query/probe/fallback to `~/.config/bashmenu`.
+- **Config Persistence & Macros:** Save `bashmenu.yml` via `save_config`
+  (preserves `CONFIG_HEADER`); no flat dotted keys in `extra`/`user` (use
+  nested `serde_json::Map` via `serde-saphyr`). `{version}`=root `Cargo.toml`
+  (`{app.version}` disabled). `{env}`/`{environment}` renders `assets/about.md`
+  in `MessageModal`. `{{...}}` brace-stack escaping preserves nested macros.
+  Short-circuit `interpolate_placeholders` if empty or no `{`. Translate
+  `{ascii:NNN}` to CP437 bytes (never raw in UI).
+- **Framebuffer (`--image`/`-i`):** On Linux `/dev/fb0` (`settings.framebuffer:
+  auto|true|image`), `FramebufferDevice` renders 24-bit TrueColor while
+  `TerminalOutput` suppresses stdout ANSI; `--image`/`-i` composites full-res
+  pixel wallpaper.
+- **Themes (`bashmenu.themes` / `themeedit`):**
+  - Built-in non-deletable `[ default ]` (index 0, no ANSI colors,
+    `Modifier::REVERSED`, `[ ]` unfocused inputs, `Ctrl+S` -> Save As) and
+    `[ random ]` (index 1). Sort themes alphabetically (case-insensitive);
+    deleting active theme falls back to `[ default ]`.
+  - Maintain `256`/`16`/`8` tier parity (`COLOR_*` downsampling). `-1` =
+    transparent/inherit (never `Color::Reset` `\x1b[49m`). Support 7 activity
+    overrides (`bashedit`, `modals`, `menuedit`, `toasts`, `themeedit`,
+    `shortcutedit`, `syntax` shared by `bashedit`/`bmpager`).
+  - Every theme defines `default_icon: '{nf:>:#f105}'`. `highlight: [fg, bg]`
+    spans full pane width; `highlight_text` sets index 0.
+  - Keep `ThemeActivity::supported_tokens()`, `activity_override_tokens()`,
+    `ymlcheck` `VALID_BASE_COLOR_TOKENS`, and `themeedit` sidebar/picker/flash
+    spans/hit-testing in 100% sync (`8:Syntax` via `SYNTAX_PREVIEW_ROWS`).
+  - `Ctrl+S` saves if named, `Ctrl+A` Save As, `F5` derive from wallpaper
+    (clears sub-table overrides, confirms), `Ctrl+P` glyph search (works in
+    input modals), `ColorPickerModal` `[F2]` Apply to Base & `[F3]` Derive From
+    Image. Failed title rename clears `is_editing_name`; `F2`/globals stay
+    active; `Tab` cycles preview tabs.
+- **`menuedit` & `bashedit`:**
+  - `menuedit`: `a`/`Insert` add, `d`/`D` duplicate below (`" (Copy)"`),
+    `Delete` confirm, `t`/`Ctrl+T` mutate type & prune obsolete fields, `<F4>`
+    syncs `--select-path`/`--select-title`/`--title-chain`.
+  - `bashedit`: colocated `.<filename>.swp` (never `/tmp`), dead PID recovers,
+    live PID warns + read-only; desktop keys (`Ctrl+A`, `Ctrl+Shift+S`,
+    `Shift+Tab`, `Alt+I`, `Alt+H`); single save toast (`std::mem::take`);
+    `<F6>` delegates to `bmpager --markdown --no-file --remote-images --base-dir <dir> <tmp>`; undo cap 100.
+
+## 3. Terminal Safety, UI & Performance
+- **Terminal & Child TUIs:** Call `install_panic_hook()` before raw mode. Use
+  `guard.suspend_keep_alt` (`BASHMENU_CHILD_ALT=1`) for child TUIs /
+  `alt_buffer: true`; `guard.suspend` only for `alt_buffer: false`. Never call
+  `terminal.clear()`; use `request_clear()` + DEC 2026 `draw()`. Reset
+  `last_activity = Instant::now()` on external command return. Short-circuit
+  transitions/animations on zero dimensions.
+- **Layout, Widths & Gutters:** 4-col icon slot (`vis_w + pad_w = 4`, strip
+  `\u{fe0f}`/`\u{fe0e}` before `UnicodeWidthStr::width()`). Measure borders and
+  gutters by visual width (not bytes or BBCode-stripped). Menu items take height
+  priority over plugins; status gutter takes width priority over help gutter
+  (each <=50%, `shortcuts.yml` order, omit `[UP/DN]: Nav`, `<leader>` last).
+  `<F5>` refresh keeps cached plugins visible until new output arrives. Marquee
+  overflowing text (`get_marquee_slice`, 4-tick delay, paused in modals;
+  `TextInput` exempted).
+- **Modals, Mouse & Components:** Handle `MouseEventKind::Down(MouseButton::Left)`
+  directly; test `is_close_button_clicked` on `[X]`. Top-to-bottom,
+  left-to-right tab order; wrap/clamp modal text (`wrap_prompt_text`); modal
+  footers use `styles.help_text` (never `styles.gutter`); `MessageModal`
+  renders MD headings/tables + scrollbar; `HelpModal::with_last_col_bbcode`
+  only for BBCode preview tables; `FilePickerModal` dotfile toggle
+  (`h`/`H`/`.`/`Ctrl+H`); `NoteViewer` uses `Modifier::REVERSED`; `TextInput`
+  cursor matches fg; Unicode-safe editing + clipboard; toasts bottom-right
+  (`▌`, dismiss on timeout/click, never run empty commands).
+- **`[IMH]`, PTY, Syntax & Companion Tools:**
+  - `[IMH]`: shared `bashmenu-core::html`, `<section>`, `<form>`/`<fieldset>`/
+    `<row>`/`<col>`, `BASHMENU_FORM_JSON`, `--ui-rpc-goto`/`--ui-rpc-set-content`.
+  - `StreamOutputModal` (`Interactive` PTY+VT100): answer DSR/CPR/DA/OSC
+    queries (`vt_query_tail`), normalize HVP `f`->CUP `H`, optional
+    `show_command: true`.
+  - `syntect` (`default-fancy`): `DocumentHighlighter` per-line cache +
+    `Scope::is_prefix_of()` (no `scope.build_string()` in hot loops); O(N)
+    Markdown highlighter in `syntax.rs`; zero per-cell heap allocs in `bashedit`.
+  - `bmpager`: plain text by default (opt-in `-i`/`--imh`/`--markdown`/
+    `--html`), `--wrap` reflows both, expand `\t` to 8-col stops in
+    `clip_ansi_line`, left-click follows links.
+  - `cheat`: `-w`/`--web [QUERY]` via `curl` (`https://cheat.sh`, attributed in
+    help/docs), `-t`/`--tty` stdout.
+  - CLI `--help`: `preinit_locale_from_args`, `t!("cli.<tool>.*")`, 100%
+    `en_us`/`es_es` parity (`ymlcheck -l`), aligned option columns (no bleed).
+
+## 4. Safety, Quality & Documentation
+- **Pre-Commit Suite:** `cargo fmt --all --check`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc
+  --workspace --no-deps`, `cargo test --workspace`, `cargo audit`,
+  `shellcheck *.sh defaults/scripts/*.sh`, `wc -c .agents/rules/invariants.md`
+  (<=24,000 bytes).
+- **Hard Bans:** Never bind `<F11>`; no naked `.unwrap()`/`.expect()` in
+  runtime loops; no inescapable loops (`Esc`/`q`/`Ctrl+C`); no hardcoded paths
+  or secrets; no hardcoded user-facing strings (use `t!(...)`); pure-Rust deps
+  only (no `serde_yml`/`libyml`); no external WM/tool deps (`kmscon`/`fbterm`).
+- **Testing:** Reproduce bugs against unmodified defaults in a failing test
+  first; add cross-view parity assertions. `CARGO_BIN_EXE_<bin>` tests live in
+  that crate's `tests/`; cross-crate runs use `cargo ... -p <pkg> --bin <bin>`.
+- **Docs & Scripts:** `///` doc comments <80 cols (`<https://...>`, backtick
+  `[tokens]`). Keep 6 doc tiers in sync (`bashmenu-tui`, `menuedit-cli`,
+  `bashedit-cli`, `bmpager-cli`, `assets/docs/*`, `assets/bashmenu.1`). Shell
+  scripts start with `#!/usr/bin/env bash` + `# SCRIPT:`/`# DESCRIPTION:`;
+  install user tools to `$HOME/.local/bin`.
+
+## 5. Issues & Install/Uninstall
+- **GitHub Issues:** `gh issue` is authoritative (`Closes #<n>` in PR).
+  Precedence: `CRITICAL`>`BUG`>`RESPONSIVENESS`>`UI`>`FEATURE`>`REQUEST`>
+  `RESEARCH`. Post brief status updates every 2 min on tasks >1 min.
+- **`install.sh`:** Release build (`--workspace`); install all 8 binaries
+  (`bashmenu`, `ymlcheck`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`,
+  `bmpager`, `cheat`) + `bm` symlink + `bashmenu.1`; non-destructive config
+  seed; `--merge` (`menuedit --merge` + `.bak` + `ymlcheck -m` rollback);
+  `--update-menu` (`.bak`); summary banner lists `cheat`.
+- **`uninstall.sh`:** Remove all 8 binaries + `bm` + `bashmenu.1`; prompt keep
+  `~/.config/bashmenu` (`[Y/n]`); support `-k`/`--keep-*`, `--remove-*`, `-y`.

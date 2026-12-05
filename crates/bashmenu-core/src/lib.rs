@@ -4,6 +4,7 @@ pub mod config;
 pub mod constants;
 pub mod error;
 pub mod glyph;
+pub mod html;
 pub mod i18n;
 pub mod interactive_md;
 pub mod macro_engine;
@@ -26,19 +27,26 @@ pub use glyph::{
     cp437_to_char, format_icon_slot, normalize_variation_selectors, parse_ascii_val, resolve_glyph,
     resolve_script_path, run_glyphs_search, CP437_TABLE,
 };
+pub use html::{
+    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id, html_attr,
+    is_void_html_tag, parse_align_value, resolve_align, slugify_heading, tokenize_html, Align,
+    HtmlToken, ResolvedAlign, TextDir,
+};
 pub use i18n::{
-    current_locale, discover_locales, extract_locale_from_args, init_locale_from_env,
-    interpolate_string, parse_and_flatten_yaml, preinit_locale_from_args, resolve_locale_path,
-    set_locale, translate, translate_with, LocaleCatalog, LocaleInfo, DEFAULT_EN_US_YAML,
+    active_locale_dir, current_locale, discover_locales, extract_locale_from_args,
+    init_locale_from_env, interpolate_string, parse_and_flatten_yaml, preinit_locale_from_args,
+    resolve_locale_path, set_locale, translate, translate_with, LocaleCatalog, LocaleInfo,
+    DEFAULT_EN_US_YAML,
 };
 pub use interactive_md::{
-    expand_script_args, find_button_macro_span, find_checkbox_macro_span, find_input_macro_span,
-    find_radio_macro_span, find_run_macro_span, has_interactive_markdown_form,
-    has_markdown_form_inputs, is_valid_bash_identifier, parse_interactive_markdown,
-    parse_interactive_markdown_doc, parse_markdown_form_blocks, parse_page_directive,
-    split_shell_args, substitute_id_placeholders, transpile_bashmenu_bash, ButtonSpec, ButtonType,
-    CheckboxSpec, InputFieldSpec, InteractiveMarkdownDoc, MarkdownFormBlock, MarkdownSegment,
-    PageMeta, RadioLayout, RadioSpec, ScriptBlock, UiRpcRequest, UiRpcResponse, UI_RPC_SOCKET_ENV,
+    compute_row_column_widths, expand_script_args, find_button_macro_span,
+    find_checkbox_macro_span, find_input_macro_span, find_radio_macro_span, find_run_macro_span,
+    has_interactive_markdown_form, has_markdown_form_inputs, is_valid_bash_identifier,
+    parse_interactive_markdown, parse_interactive_markdown_doc, parse_markdown_form_blocks,
+    parse_page_directive, split_shell_args, substitute_id_placeholders, ButtonSpec, ButtonType,
+    CheckboxSpec, ColumnBlock, ColumnWidth, InputFieldSpec, InteractiveMarkdownDoc,
+    MarkdownFormBlock, MarkdownSegment, PageMeta, RadioLayout, RadioSpec, ScriptBlock,
+    UiRpcRequest, UiRpcResponse, UI_RPC_BIN_ENV, UI_RPC_FORM_JSON_ENV, UI_RPC_SOCKET_ENV,
 };
 pub use macro_engine::{
     apply_dir_picker_macros, apply_dir_picker_macros_raw, apply_file_picker_macros,
@@ -78,8 +86,9 @@ pub use syntax::{
     DocumentHighlighter, SyntaxSpan, SyntaxToken, MAX_HIGHLIGHT_LINES, MAX_HIGHLIGHT_LINE_BYTES,
 };
 pub use theme::{
-    activity_override_tokens, default_activity_overrides_map, is_random_theme_spec,
-    is_scalar_color_token, load_themes, pick_random_theme, save_themes, DividerConfig,
-    MarqueeConfig, Theme, ThemeCollection, ToastConfig, ToastStyle, WallpaperConfig,
-    WallpaperSetting, WindowBorders, ACTIVITY_OVERRIDE_KEYS, DEFAULT_ITEM_ICON, RANDOM_THEME_LABEL,
+    activity_override_tokens, default_activity_overrides_map, is_default_theme_spec,
+    is_random_theme_spec, is_scalar_color_token, load_themes, pick_random_theme, save_themes,
+    DividerConfig, MarqueeConfig, Theme, ThemeCollection, ToastConfig, ToastStyle, WallpaperConfig,
+    WallpaperSetting, WindowBorders, ACTIVITY_OVERRIDE_KEYS, DEFAULT_ITEM_ICON,
+    DEFAULT_THEME_LABEL, RANDOM_THEME_LABEL,
 };

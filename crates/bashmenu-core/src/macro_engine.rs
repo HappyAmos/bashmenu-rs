@@ -140,6 +140,8 @@ pub struct MacroContext<'a> {
     pub color_mode: Option<String>,
     /// Explicit TTY mode label override (e.g. "virtual console (tty)", "pty")
     pub tty_mode: Option<String>,
+    /// Active live HTML layout filename override (e.g. "menu.html", "menu-minimal.html")
+    pub layout: Option<String>,
     /// Application release version from Cargo.toml workspace.package.version
     pub version: String,
     /// Whether running in repository isolation mode (`--repo`)
@@ -213,6 +215,7 @@ impl<'a> MacroContext<'a> {
             cheat_path: None,
             color_mode: None,
             tty_mode: None,
+            layout: None,
             version,
             repo_mode,
             local_mode,
@@ -363,6 +366,53 @@ impl<'a> MacroContext<'a> {
     pub fn with_tty_mode(mut self, tty_mode: impl Into<String>) -> Self {
         self.tty_mode = Some(tty_mode.into());
         self
+    }
+
+    /// Sets the active live HTML layout name for `{layout}` and `{layout_file}`.
+    pub fn with_layout(mut self, layout: impl Into<String>) -> Self {
+        self.layout = Some(layout.into());
+        self
+    }
+
+    /// Resolves the active HTML layout stem without the `.html` extension
+    /// (e.g. `"menu"`, `"menu-minimal"`).
+    pub fn resolve_layout_name(&self) -> String {
+        let raw = self
+            .layout
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.config
+                    .settings
+                    .layout
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("menu");
+        if raw.len() > 5 && raw[raw.len() - 5..].eq_ignore_ascii_case(".html") {
+            raw[..raw.len() - 5].to_string()
+        } else {
+            raw.to_string()
+        }
+    }
+
+    /// Resolves the full file path to the active HTML layout file
+    /// (e.g. `~/.config/bashmenu/layouts/menu-minimal.html`).
+    pub fn resolve_layout_path(&self) -> PathBuf {
+        let filename = format!("{}.html", self.resolve_layout_name());
+        let p = self.effective_config_dir().join("layouts").join(&filename);
+        if p.exists() || self.repo_mode || self.local_mode {
+            p
+        } else {
+            let def = self.defaults_dir().join("layouts").join(&filename);
+            if def.exists() {
+                def
+            } else {
+                p
+            }
+        }
     }
 
     /// Resolves the current path to bashmenu.yml.
@@ -649,7 +699,7 @@ pub fn parse_markdown_frontmatter(raw: &str) -> (Option<String>, &str) {
 /// placeholders inside `<path>` and skipping double-brace escapes.
 pub fn find_info_macro_span(text: &str) -> Option<(usize, usize, String)> {
     let mut best: Option<(usize, usize)> = None;
-    for prefix in ["{info:", "{imarkdown:"] {
+    for prefix in ["{info:", "{imarkdown:", "{imh:", "{ihtml:"] {
         let mut search = 0usize;
         while let Some(rel) = text[search..].find(prefix) {
             let start = search + rel;
@@ -2730,6 +2780,15 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
     if res.contains("{theme}") || res.contains("{app.theme}") {
         direct_map.insert("{theme}", ctx.config.theme.clone());
         direct_map.insert("{app.theme}", ctx.config.theme.clone());
+    }
+    if res.contains("{layout}") {
+        direct_map.insert("{layout}", ctx.resolve_layout_name());
+    }
+    if res.contains("{layout_file}") {
+        direct_map.insert(
+            "{layout_file}",
+            full_file_location(&ctx.resolve_layout_path()),
+        );
     }
     if res.contains("{locale}") {
         direct_map.insert("{locale}", crate::current_locale());

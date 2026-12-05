@@ -6,6 +6,8 @@ title: Current Bashmenu Environment
 | Version | {version} |
 | Color Mode | {color_mode} |
 | TTY Mode | {tty_mode} |
+| Theme | {theme} |
+| Layout | {layout} |
 | Home | {home} |
 | Repo Dir | {dev_dir} |
 | Defaults Dir | {defaults_dir} |
@@ -16,5 +18,6 @@ title: Current Bashmenu Environment
 | shortcuts.yml | {shortcuts_yml} |
 | cheat.yml | {cheat_yml} |
 | Notebooks Dir | {notebooks_dir} |
+| Layout File | {layout_file} |
 | Scripts Dir | {scripts_dir} |
 | Templates Dir | {templates_dir} |

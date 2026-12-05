@@ -204,6 +204,7 @@ pub fn format_shortcut_inspector(
         MenuItemType::Confirm => "confirm",
         MenuItemType::Notebook => "notebook",
         MenuItemType::ThemeSelector => "theme_selector",
+        MenuItemType::LayoutPicker => "layout_picker",
         MenuItemType::Other(s) => s.as_str(),
         _ => "command",
     };
@@ -793,6 +794,7 @@ const SHORTCUT_TYPES: &[(&str, MenuItemType)] = &[
     ("toast", MenuItemType::Other(String::new())), // mapped to Other("toast")
     ("notebook", MenuItemType::Notebook),
     ("theme_selector", MenuItemType::ThemeSelector),
+    ("layout_picker", MenuItemType::LayoutPicker),
 ];
 
 impl ShortcutEditModal {
@@ -813,6 +815,7 @@ impl ShortcutEditModal {
             MenuItemType::Other(s) if s == "toast" => 4,
             MenuItemType::Notebook => 5,
             MenuItemType::ThemeSelector => 6,
+            MenuItemType::LayoutPicker => 7,
             _ => 1,
         };
 
@@ -858,6 +861,7 @@ impl ShortcutEditModal {
             4 => MenuItemType::Other("toast".to_string()),
             5 => MenuItemType::Notebook,
             6 => MenuItemType::ThemeSelector,
+            7 => MenuItemType::LayoutPicker,
             _ => MenuItemType::Command,
         }
     }
@@ -871,7 +875,7 @@ impl ShortcutEditModal {
     pub fn is_parameterless(&self) -> bool {
         matches!(
             self.current_type(),
-            MenuItemType::Builtin | MenuItemType::ThemeSelector
+            MenuItemType::Builtin | MenuItemType::ThemeSelector | MenuItemType::LayoutPicker
         )
     }
 
@@ -879,7 +883,9 @@ impl ShortcutEditModal {
     pub fn visible_focus_indices(&self) -> Vec<usize> {
         match self.current_type() {
             MenuItemType::Builtin => vec![0, 1, 2, 3, 4, 5, 11, 12, 13, 14],
-            MenuItemType::ThemeSelector => vec![0, 1, 2, 3, 4, 11, 12, 13, 14],
+            MenuItemType::ThemeSelector | MenuItemType::LayoutPicker => {
+                vec![0, 1, 2, 3, 4, 11, 12, 13, 14]
+            }
             MenuItemType::Other(ref s) if s == "toast" => vec![0, 1, 2, 3, 4, 5, 11, 12, 13, 14],
             _ => vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
         }
@@ -1002,6 +1008,13 @@ impl ShortcutEditModal {
             }
             MenuItemType::ThemeSelector => {
                 entry.action = Some("{theme_picker}".to_string());
+                entry.execution_mode = None;
+                entry.window_percent = None;
+                entry.quiet = None;
+                entry.alt_buffer = None;
+            }
+            MenuItemType::LayoutPicker => {
+                entry.action = Some("{layout_picker}".to_string());
                 entry.execution_mode = None;
                 entry.window_percent = None;
                 entry.quiet = None;
@@ -1639,18 +1652,22 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
     let app_config = load_config(&config_path).unwrap_or_default();
     let use_nerd = app_config.settings.use_nerd_fonts.unwrap_or(false);
     let themes = load_themes(&themes_path).unwrap_or_default();
-    let active_theme = themes.get(&app_config.theme);
+    let active_theme = if bashmenu_core::is_default_theme_spec(&app_config.theme) {
+        None
+    } else {
+        themes.get(&app_config.theme)
+    };
     let styles = active_theme
         .map(|t| {
             ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::ShortcutEdit)
         })
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let modal_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Modals))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
     let toast_styles = active_theme
         .map(|t| ResolvedThemeStyles::from_theme_for_activity(t, use_nerd, ThemeActivity::Toasts))
-        .unwrap_or_else(ResolvedThemeStyles::monochrome);
+        .unwrap_or_else(ResolvedThemeStyles::builtin_default);
 
     let shortcuts_cfg = if shortcuts_path.exists() {
         load_shortcuts(&shortcuts_path).unwrap_or_default()
@@ -2779,17 +2796,25 @@ fn draw_input(
         styles.input_box_unfocused
     };
     let w = rect.width as usize;
+    if !focused && styles.use_unfocused_input_brackets && w >= 2 {
+        let inner_w = w - 2;
+        let visible: String = input.chars.iter().take(inner_w).collect();
+        let padded = format!("[{:<width$}]", visible, width = inner_w);
+        buf.set_string(rect.x, rect.y, &padded, base);
+        return;
+    }
     let start = input.scroll_for_width(w);
     let sel = input.selection_range();
+    let cursor_st = ResolvedThemeStyles::cursor_style_for(base);
     for col in 0..w {
         let idx = start + col;
         let ch = input.chars.get(idx).copied().unwrap_or(' ');
         let mut st = base;
         if sel.is_some_and(|(a, b)| idx >= a && idx < b) {
-            st = st.add_modifier(Modifier::REVERSED);
+            st = cursor_st;
         }
         if focused && idx == input.cursor {
-            st = base.add_modifier(Modifier::REVERSED);
+            st = cursor_st;
         }
         buf[(rect.x + col as u16, rect.y)]
             .set_symbol(&ch.to_string())

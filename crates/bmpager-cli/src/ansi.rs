@@ -121,6 +121,9 @@ pub fn visual_width(text: &str) -> usize {
 /// Otherwise, ANSI codes are passed through without counting towards width,
 /// and `\x1b[0m` is appended if truncated or formatted.
 pub fn clip_ansi_line(line: &str, max_cols: usize, strip_colors: bool) -> String {
+    let expanded = expand_tabs(line);
+    let line = expanded.as_ref();
+
     if strip_colors {
         let clean = strip_ansi(line);
         let mut out = String::new();
@@ -290,6 +293,49 @@ pub fn split_ansi_line(line: &str, max_cols: usize) -> (String, String) {
     (out, remainder)
 }
 
+/// Expands ASCII tab characters (`\t`) to spaces on 8-column tab stops while
+/// preserving ANSI escape sequences verbatim.
+pub(crate) fn expand_tabs(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('\t') {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut col = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if let Some(end) = ansi_escape_end(bytes, i) {
+                out.push_str(&line[i..end]);
+                i = end;
+                continue;
+            }
+        }
+        if bytes[i] == b'\t' {
+            let spaces = 8 - (col % 8);
+            for _ in 0..spaces {
+                out.push(' ');
+            }
+            col += spaces;
+            i += 1;
+        } else if bytes[i] < 0x80 {
+            let ch = bytes[i] as char;
+            out.push(ch);
+            if (0x20..=0x7e).contains(&bytes[i]) {
+                col += 1;
+            }
+            i += 1;
+        } else if let Some(ch) = line[i..].chars().next() {
+            out.push(ch);
+            col += UnicodeWidthChar::width(ch).unwrap_or(0);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Soft word-wraps a single ANSI or plain text line to fit within `max_width` visual columns.
 ///
 /// Leading whitespace / indentation is preserved on the first line. Continuation lines
@@ -299,6 +345,9 @@ pub fn wrap_text_line(line: &str, max_width: usize) -> Vec<String> {
     if max_width == 0 {
         return vec![String::new()];
     }
+
+    let expanded = expand_tabs(line);
+    let line = expanded.as_ref();
 
     if visual_width(line) <= max_width {
         return vec![line.to_string()];
@@ -488,5 +537,40 @@ mod tests {
                 "uvwxyz".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn test_wrap_text_line_expands_tabs() {
+        let line = "\t\tabcdefghij klmnopqrst";
+        let wrapped = wrap_text_line(line, 24);
+        assert!(
+            wrapped.len() >= 2,
+            "Tabbed line must wrap at width 24: {wrapped:?}"
+        );
+        for row in &wrapped {
+            assert!(
+                visual_width(row) <= 24,
+                "Wrapped row exceeds 24 cols: {row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_clip_ansi_line_expands_tabs_and_clips_width() {
+        // Plain tabbed line: \t expands to 8 spaces so no literal \t leaks to terminal
+        let plain = clip_ansi_line("\treturn z", 12, false);
+        assert!(
+            !plain.contains('\t'),
+            "clip_ansi_line must not emit raw tabs"
+        );
+        assert_eq!(plain, "        retu");
+
+        // ANSI-colored tabbed line (e.g. cheat.sh/go/:learn) preserves ANSI while expanding tabs
+        let ansi = clip_ansi_line("\x1b[32m\t\tfmt.Println()\x1b[0m", 20, false);
+        assert!(
+            !ansi.contains('\t'),
+            "ANSI clip_ansi_line must not emit raw tabs"
+        );
+        assert_eq!(strip_ansi(&ansi), "                fmt.");
     }
 }

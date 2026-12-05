@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 bashmenu-core = { workspace = true }
+bashmenu-tui = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde-saphyr = { workspace = true }

@@ -1,12 +1,39 @@
 //! Radio selection modal dialog presenting options with radio buttons.
 
 use super::frame::{compute_modal_inner, is_close_button_clicked, render_modal_frame};
+use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+/// Truncates `text` to fit within `max_w` display columns, appending `…` when clipped.
+fn truncate_with_ellipsis(text: &str, max_w: usize) -> String {
+    if max_w == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= max_w {
+        return text.to_string();
+    }
+    if max_w == 1 {
+        return "…".to_string();
+    }
+    let mut out = String::new();
+    let mut w = 0usize;
+    for ch in text.chars() {
+        let cw = ch.width().unwrap_or(0);
+        if w + cw + 1 > max_w {
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    out.push('…');
+    out
+}
 
 /// Interactive radio-button selection modal dialog.
 #[derive(Debug, Clone)]
@@ -23,6 +50,8 @@ pub struct RadioModal {
     pub cursor_idx: usize,
     /// Focused button index (`None` = list, `Some(0)` = Ok, `Some(1)` = Cancel)
     pub focused_btn: Option<usize>,
+    /// Horizontal marquee tracker for overflowing highlighted option labels
+    pub marquee: MarqueeTracker,
 }
 
 impl RadioModal {
@@ -48,7 +77,14 @@ impl RadioModal {
             selected_val,
             cursor_idx,
             focused_btn: None,
+            marquee: MarqueeTracker::default(),
         }
+    }
+
+    /// Advances the horizontal marquee ticker for overflowing option labels.
+    /// Returns `true` if the offset advanced and a redraw is needed.
+    pub fn tick_marquee(&mut self) -> bool {
+        self.marquee.tick()
     }
 
     /// Handles keyboard input. Returns `Some(Some(val))` on submit, `Some(None)` on cancel, `None` while pending.
@@ -58,6 +94,9 @@ impl RadioModal {
             KeyCode::Char(ch) if ch.is_ascii_digit() && ch != '0' => {
                 let idx = (ch as u8 - b'1') as usize;
                 if idx < self.options.len() {
+                    if self.cursor_idx != idx {
+                        self.marquee.reset();
+                    }
                     self.cursor_idx = idx;
                     self.selected_val = self.options[idx].0.clone();
                 }
@@ -66,8 +105,10 @@ impl RadioModal {
             KeyCode::Up | KeyCode::Char('k') => {
                 if self.focused_btn.is_some() {
                     self.focused_btn = None;
+                    self.marquee.reset();
                 } else if self.cursor_idx > 0 {
                     self.cursor_idx -= 1;
+                    self.marquee.reset();
                 }
                 None
             }
@@ -75,6 +116,7 @@ impl RadioModal {
                 if self.focused_btn.is_none() {
                     if self.cursor_idx + 1 < self.options.len() {
                         self.cursor_idx += 1;
+                        self.marquee.reset();
                     } else {
                         self.focused_btn = Some(0);
                     }
@@ -179,6 +221,9 @@ impl RadioModal {
             for (idx, (val, _)) in self.options.iter().enumerate() {
                 let opt_y = opt_start_y + idx as u16;
                 if row == opt_y && col >= inner_area.x && col < inner_area.x + inner_area.width {
+                    if self.cursor_idx != idx || self.focused_btn.is_some() {
+                        self.marquee.reset();
+                    }
                     self.cursor_idx = idx;
                     self.selected_val = val.clone();
                     self.focused_btn = None;
@@ -240,8 +285,29 @@ impl RadioModal {
             let is_cursor = idx == self.cursor_idx && self.focused_btn.is_none();
 
             let radio_mark = if is_checked { "(●)" } else { "(○)" };
-            let opt_text = format!(" {} {}. {}", radio_mark, idx + 1, label);
-            let display_text: String = opt_text.chars().take(inner_avail_w).collect();
+            let prefix = format!(" {} {}. ", radio_mark, idx + 1);
+            let prefix_w = UnicodeWidthStr::width(prefix.as_str());
+            let display_text = if prefix_w >= inner_avail_w {
+                truncate_with_ellipsis(&prefix, inner_avail_w)
+            } else {
+                let label_avail_w = inner_avail_w - prefix_w;
+                let display_label = if UnicodeWidthStr::width(label.as_str()) > label_avail_w {
+                    if is_cursor {
+                        get_marquee_slice(
+                            label,
+                            label_avail_w,
+                            self.marquee.offset,
+                            &styles.marquee_char,
+                            styles.marquee_gap,
+                        )
+                    } else {
+                        truncate_with_ellipsis(label, label_avail_w)
+                    }
+                } else {
+                    label.clone()
+                };
+                format!("{}{}", prefix, display_label)
+            };
 
             let row_style = if is_cursor {
                 styles.accent.add_modifier(Modifier::REVERSED)

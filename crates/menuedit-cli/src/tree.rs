@@ -480,6 +480,7 @@ pub fn mutate_item_type(item: &mut MenuItem, new_type_str: &str) {
         "exit" => MenuItemType::Exit,
         "back" => MenuItemType::Back,
         "theme_selector" => MenuItemType::ThemeSelector,
+        "layout_picker" => MenuItemType::LayoutPicker,
         "python" => MenuItemType::Python,
         other => MenuItemType::Other(other.to_string()),
     };
@@ -538,6 +539,163 @@ pub fn mutate_item_type(item: &mut MenuItem, new_type_str: &str) {
     }
 
     item.r#type = target_type;
+}
+
+/// Scope for `menuedit` `F7` Export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportScope {
+    /// Export only the currently selected submenu folder or leaf item.
+    SelectedNode,
+    /// Export the entire root menu.
+    EntireMenu,
+}
+
+/// Target placement for `menuedit` `F6` Import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportPlacement {
+    /// Append imported entries inside the currently selected submenu folder.
+    IntoSubmenu,
+    /// Insert imported entries immediately below the currently selected item.
+    BelowSelected,
+}
+
+/// Wrapping mode for `menuedit` `F6` Import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportWrapMode {
+    /// Insert the imported `.mnu` file's top-level items directly.
+    UnwrapItems,
+    /// Wrap the imported `.mnu` file as a new submenu folder named after its title.
+    WrapAsSubmenu,
+}
+
+/// Builds a standalone valid [`MenuSchema`] for export from `root` using
+/// `selected_path` and `scope`.
+pub fn export_menu_schema(
+    root: &MenuSchema,
+    selected_path: &[usize],
+    scope: ExportScope,
+) -> MenuSchema {
+    match scope {
+        ExportScope::EntireMenu => root.clone(),
+        ExportScope::SelectedNode => {
+            if let Some(item) = find_item(root, selected_path) {
+                if let Some(ref sub) = item.submenu {
+                    let title = if sub.title.trim().is_empty() {
+                        item.label.clone()
+                    } else {
+                        sub.title.clone()
+                    };
+                    MenuSchema {
+                        title,
+                        items: sub.items.clone(),
+                        ..MenuSchema::default()
+                    }
+                } else {
+                    MenuSchema {
+                        title: item.label.clone(),
+                        items: vec![item.clone()],
+                        ..MenuSchema::default()
+                    }
+                }
+            } else {
+                root.clone()
+            }
+        }
+    }
+}
+
+/// Imports `imported` into `root` at `selected_path` according to `placement`
+/// and `wrap`. Returns `(path_to_first_imported_item, inserted_item_count)`.
+pub fn import_menu_schema(
+    root: &mut MenuSchema,
+    selected_path: &[usize],
+    imported: MenuSchema,
+    placement: ImportPlacement,
+    wrap: ImportWrapMode,
+) -> (Vec<usize>, usize) {
+    let items_to_insert: Vec<MenuItem> = match wrap {
+        ImportWrapMode::UnwrapItems => imported.items,
+        ImportWrapMode::WrapAsSubmenu => {
+            let title = if imported.title.trim().is_empty() {
+                "Imported".to_string()
+            } else {
+                imported.title
+            };
+            vec![MenuItem {
+                label: title.clone(),
+                r#type: MenuItemType::Submenu,
+                submenu: Some(Submenu {
+                    title,
+                    items: imported.items,
+                }),
+                ..MenuItem::default()
+            }]
+        }
+    };
+
+    let count = items_to_insert.len();
+    if count == 0 {
+        return (selected_path.to_vec(), 0);
+    }
+
+    if selected_path.is_empty() {
+        let start_idx = root.items.len();
+        root.items.extend(items_to_insert);
+        return (vec![start_idx], count);
+    }
+
+    if placement == ImportPlacement::IntoSubmenu {
+        if let Some(target_item) = find_item_mut(root, selected_path) {
+            if let Some(ref mut sub) = target_item.submenu {
+                let start_idx = sub.items.len();
+                sub.items.extend(items_to_insert);
+                let mut new_path = selected_path.to_vec();
+                new_path.push(start_idx);
+                return (new_path, count);
+            }
+        }
+    }
+
+    // BelowSelected (or fallback when IntoSubmenu targeted a non-submenu)
+    let parent_path = &selected_path[..selected_path.len() - 1];
+    let target_idx = selected_path[selected_path.len() - 1];
+    if let Some(container) = get_container_items_mut(root, parent_path) {
+        let insert_idx = (target_idx + 1).min(container.len());
+        for (offset, item) in items_to_insert.into_iter().enumerate() {
+            container.insert(insert_idx + offset, item);
+        }
+        let mut new_path = parent_path.to_vec();
+        new_path.push(insert_idx);
+        return (new_path, count);
+    }
+
+    let start_idx = root.items.len();
+    root.items.extend(items_to_insert);
+    (vec![start_idx], count)
+}
+
+/// Converts an arbitrary menu/folder title into a clean `.mnu` export filename
+/// (e.g. `"Applications [Apps]"` -> `"applications.mnu"`).
+pub fn slugify_export_filename(name: &str) -> String {
+    // Strip trailing bracketed tag like " [Apps]" before slugifying
+    let base = name.split('[').next().unwrap_or(name).trim();
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in base.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "menu-export.mnu".to_string()
+    } else {
+        format!("{trimmed}.mnu")
+    }
 }
 
 /// Traverses the menu hierarchy down to `parent_path` and returns a mutable reference to the containing item vector.

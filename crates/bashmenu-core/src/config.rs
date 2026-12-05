@@ -71,6 +71,11 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_menu_shortcuts: Option<bool>,
 
+    /// Optional HTML layout template name (e.g. `"menu"`, `"menu-rtl"`,
+    /// `"menu-compact"`, `"menu-centered"`, or a custom file in `layouts/`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,
@@ -194,9 +199,9 @@ fn default_version() -> String {
     "0.0.1".to_string()
 }
 
-/// Default active theme name (`"alaska-mountain"`).
+/// Default active theme name (`"dracula"`).
 fn default_theme() -> String {
-    "alaska-mountain".to_string()
+    "dracula".to_string()
 }
 
 impl Default for BashMenuConfig {
@@ -914,7 +919,7 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
 }
 
 /// Seeds a `--local` directory with a minimalist configuration set:
-/// - Minimal `bashmenu.yml` (no plugins, no status gutter, empty theme for monochrome fallback)
+/// - Minimal `bashmenu.yml` (no plugins, no status gutter, built-in `[ default ]` theme)
 /// - Minimal `bashmenu.mnu` containing the complete `Options & Settings` submenu from
 ///   `{defaults_dir}/bashmenu.mnu`, `Help`, and `Exit Menu`
 /// - Blank `shortcuts.yml`, blank `bashmenu.themes`, blank `cheat.yml`
@@ -933,12 +938,12 @@ pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<(
         })?;
     }
 
-    // 1. Minimalist bashmenu.yml (no plugins, no status gutter, no theme -> monochrome fallback)
+    // 1. Minimalist bashmenu.yml (no plugins, no status gutter, built-in [ default ] theme)
     let cfg_dst = local_dir.join("bashmenu.yml");
     if !cfg_dst.exists() {
         let minimal_cfg = BashMenuConfig {
             version: default_version(),
-            theme: String::new(),
+            theme: crate::theme::DEFAULT_THEME_LABEL.to_string(),
             settings: Settings {
                 scripts_dir: Some("{config_dir}/scripts".to_string()),
                 templates_dir: Some("{config_dir}/templates".to_string()),
@@ -1024,7 +1029,7 @@ pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<(
         )?;
     }
 
-    // 4. Blank bashmenu.themes (empty map triggers monochrome fallback)
+    // 4. Blank bashmenu.themes (empty map; built-in [ default ] theme is always available)
     let themes_dst = local_dir.join("bashmenu.themes");
     if !themes_dst.exists() {
         fs::write(&themes_dst, "# BashMenu Themes\n{}\n").map_err(|e| BashMenuError::Io {
@@ -1109,7 +1114,7 @@ mod tests {
         if fixture_path.exists() {
             let config = load_config(fixture_path).expect("Failed to load bashmenu.yml");
             assert!(!config.version.is_empty());
-            assert_eq!(config.theme, "alaska-train");
+            assert_eq!(config.theme, "dracula");
             assert_eq!(config.settings.tabstop, Some(4));
             assert_eq!(config.settings.use_nerd_fonts, Some(true));
 
@@ -1403,6 +1408,8 @@ mod tests {
             full_dir.join("notebooks/notes.yml").is_file()
                 && !full_dir.join("notebooks").is_symlink()
         );
+        let full_cfg = load_config(full_dir.join("bashmenu.yml")).unwrap();
+        assert_eq!(full_cfg.theme, "dracula");
         let _ = fs::remove_dir_all(&full_dir);
 
         // 2. Minimal seeding (<No> choice)
@@ -1418,7 +1425,7 @@ mod tests {
         }
 
         let cfg = load_config(min_dir.join("bashmenu.yml")).unwrap();
-        assert!(cfg.theme.is_empty());
+        assert_eq!(cfg.theme, crate::theme::DEFAULT_THEME_LABEL);
         assert!(cfg.settings.plugins.is_none());
         assert!(cfg.settings.status_gutter.is_none());
         assert_eq!(

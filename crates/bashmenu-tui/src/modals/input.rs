@@ -434,7 +434,7 @@ impl InputModal {
                 let is_cur = char_idx == safe_cursor;
 
                 let cell_style = if is_selected || is_cur {
-                    styles.input_box.add_modifier(Modifier::REVERSED)
+                    ResolvedThemeStyles::cursor_style_for(styles.input_box)
                 } else {
                     styles.input_box
                 };

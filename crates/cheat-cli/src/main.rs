@@ -14,7 +14,7 @@ use bashmenu_core::t;
 use cheatsheet::{find_markdown_files, find_single_match, print_file_list, search_cheatsheets};
 use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches};
 use config::{get_config_path, get_root_directory};
-use render::display_markdown;
+use render::{display_markdown, fetch_and_display_web_cheatsheet};
 use std::process::exit;
 
 /// Builds the localized `clap::Command` for `cheat`.
@@ -28,6 +28,8 @@ fn build_cli_command() -> Command {
         .mut_arg("list", |a| a.help(t!("cli.cheat.list")))
         .mut_arg("search", |a| a.help(t!("cli.cheat.search")))
         .mut_arg("directory", |a| a.help(t!("cli.cheat.directory")))
+        .mut_arg("web", |a| a.help(t!("cli.cheat.web")))
+        .mut_arg("tty", |a| a.help(t!("cli.cheat.tty")))
         .mut_arg("local", |a| a.help(t!("cli.bashmenu.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.cheat.locale")))
@@ -56,6 +58,13 @@ fn main() {
 
     if args.locale.is_some() {
         bashmenu_core::init_locale_from_env(args.locale.as_deref(), None);
+    }
+
+    // 0. Web cheatsheet lookup mode (-w / --web) via https://cheat.sh
+    if args.is_web_mode() {
+        let web_query = args.resolve_web_query();
+        fetch_and_display_web_cheatsheet(web_query.as_deref(), args.tty);
+        return;
     }
 
     // 1. Locate or create configuration file
@@ -131,7 +140,7 @@ fn main() {
 
     match find_single_match(&md_files, &root_dir, query) {
         Some(file) => {
-            display_markdown(&file);
+            display_markdown(&file, args.tty);
         }
         None => {
             let dir_str = root_dir.display().to_string();

@@ -25,9 +25,10 @@ pub use shortcut_editor::{
     LeaderSettingsModal, ShortcutEditModal, ShortcutEditorState,
 };
 pub use tree::{
-    delete_item, duplicate_item, find_item, find_item_mut, find_node_path, flatten_tree,
-    indent_item, insert_item_after, move_down_sibling, move_up_sibling, mutate_item_type,
-    outdent_item, toggle_all_nodes, VisibleNode,
+    delete_item, duplicate_item, export_menu_schema, find_item, find_item_mut, find_node_path,
+    flatten_tree, import_menu_schema, indent_item, insert_item_after, move_down_sibling,
+    move_up_sibling, mutate_item_type, outdent_item, slugify_export_filename, toggle_all_nodes,
+    ExportScope, ImportPlacement, ImportWrapMode, VisibleNode,
 };
 pub use type_picker::{ItemTypePickerModal, ITEM_TYPES};
 
@@ -101,15 +102,17 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
         MenuItemType::Exit => "[EXT]",
         MenuItemType::Back => "[BCK]",
         MenuItemType::ThemeSelector => "[THM]",
+        MenuItemType::LayoutPicker => "[LAY]",
         MenuItemType::Confirm => "[CNF]",
         MenuItemType::Python => "[PY ]",
         MenuItemType::Other(s) => match s.as_str() {
             "confirm" => "[CNF]",
             "message" => "[MSG]",
             "info" => "[INF]",
-            "imarkdown" => "[IMD]",
+            "imarkdown" | "imh" | "ihtml" => "[IMH]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
+            "layout_picker" => "[LAY]",
             "notebook" => "[NBK]",
             "back" => "[BCK]",
             "exit" => "[EXT]",

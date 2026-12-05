@@ -942,6 +942,7 @@ impl ItemEditModal {
             MenuItemType::Exit => "exit".to_string(),
             MenuItemType::Back => "back".to_string(),
             MenuItemType::ThemeSelector => "theme_selector".to_string(),
+            MenuItemType::LayoutPicker => "layout_picker".to_string(),
             MenuItemType::Other(s) => s.clone(),
             _ => {
                 if item.submenu.is_some() {
@@ -982,7 +983,7 @@ impl ItemEditModal {
     pub fn is_nav_type(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "submenu" | "notebook" | "theme_selector" | "back" | "exit"
+            "submenu" | "notebook" | "theme_selector" | "layout_picker" | "back" | "exit"
         )
     }
 
@@ -1012,6 +1013,8 @@ impl ItemEditModal {
                 | "message"
                 | "info"
                 | "imarkdown"
+                | "imh"
+                | "ihtml"
                 | "python"
         )
     }
@@ -1023,7 +1026,7 @@ impl ItemEditModal {
             && self.current_type != "inject_block"
             && !matches!(
                 self.current_type.as_str(),
-                "submenu" | "theme_selector" | "back" | "exit"
+                "submenu" | "theme_selector" | "layout_picker" | "back" | "exit"
             )
     }
 
@@ -1156,6 +1159,7 @@ impl ItemEditModal {
                 "exit" => MenuItemType::Exit,
                 "back" => MenuItemType::Back,
                 "theme_selector" => MenuItemType::ThemeSelector,
+                "layout_picker" => MenuItemType::LayoutPicker,
                 other => MenuItemType::Other(other.to_string()),
             };
         }
@@ -1211,10 +1215,11 @@ impl ItemEditModal {
             "confirm" => "[CNF]",
             "message" => "[MSG]",
             "info" => "[INF]",
-            "imarkdown" => "[IMD]",
+            "imarkdown" | "imh" | "ihtml" => "[IMH]",
             "python" => "[PY ]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
+            "layout_picker" => "[LAY]",
             "back" => "[BCK]",
             "exit" => "[EXT]",
             _ => "[???]",
@@ -1232,10 +1237,11 @@ impl ItemEditModal {
             "confirm" => "Confirm Dialog",
             "message" => "Message Popup",
             "info" => "Info Modal",
-            "imarkdown" => "Interactive Markdown",
+            "imarkdown" | "imh" | "ihtml" => "Interactive Markdown/HTML",
             "python" => "Python Routine",
             "inject_block" => "Inject Block",
             "theme_selector" => "Theme Selector",
+            "layout_picker" => "Layout Picker",
             "back" => "Back Button",
             "exit" => "Exit Button",
             other => other,
@@ -2727,7 +2733,11 @@ impl FormRow {
                     display_chars.push(' ');
                 }
                 let display_str: String = display_chars.into_iter().collect();
-                let full_display = format!(" {} ", display_str);
+                let full_display = if !is_active && styles.use_unfocused_input_brackets {
+                    format!("[{}]", display_str)
+                } else {
+                    format!(" {} ", display_str)
+                };
                 buf.set_string(inner.x + 2, y, &full_display, box_style);
 
                 if is_active {
@@ -2896,7 +2906,11 @@ impl FormRow {
                     display_chars.push(' ');
                 }
                 let display_str: String = display_chars.into_iter().collect();
-                let full_display = format!(" {} ", display_str);
+                let full_display = if !is_inp_active && styles.use_unfocused_input_brackets {
+                    format!("[{}]", display_str)
+                } else {
+                    format!(" {} ", display_str)
+                };
                 buf.set_string(inner.x + 2, y, &full_display, inp_style);
 
                 if is_inp_active {
@@ -2967,16 +2981,28 @@ impl FormRow {
                 buf.set_string(inner.x + 2, y, &clipped_chk, style);
             }
             FormRow::PreviewBox(preview) => {
-                let border_style = Style::default().fg(Color::Cyan);
-                let text_style = Style::default()
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD);
+                let b = &styles.borders;
+                let border_style = Style::default().fg(styles.border).bg(styles.background);
+                let mut text_style = styles.text.add_modifier(Modifier::BOLD);
+                if text_style.bg.is_none() || text_style.bg == Some(Color::Reset) {
+                    text_style = text_style.bg(styles.background);
+                }
                 let target_w = avail_w.saturating_sub(4);
                 let clipped_preview: String = preview.chars().take(target_w).collect();
-                let box_str = format!("┌─{}─┐", "─".repeat(target_w));
-                let content_str = format!("│ {:<width$} │", clipped_preview, width = target_w);
-                buf.set_string(inner.x + 2, y, &content_str, text_style);
-                buf.set_string(inner.x + 2, y.saturating_sub(1), &box_str, border_style);
+                let top_str = format!(
+                    "{}{}{}",
+                    b.border_top_left,
+                    b.border_horizontal_top.repeat(target_w + 2),
+                    b.border_top_right
+                );
+                let inner_content = format!(" {:<width$} ", clipped_preview, width = target_w);
+                let content_line = ratatui::text::Line::from(vec![
+                    ratatui::text::Span::styled(b.border_vertical_left.clone(), border_style),
+                    ratatui::text::Span::styled(inner_content, text_style),
+                    ratatui::text::Span::styled(b.border_vertical_right.clone(), border_style),
+                ]);
+                buf.set_string(inner.x + 2, y.saturating_sub(1), &top_str, border_style);
+                buf.set_line(inner.x + 2, y, &content_line, avail_w as u16);
             }
         }
     }

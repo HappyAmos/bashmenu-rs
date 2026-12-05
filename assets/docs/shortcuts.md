@@ -1,0 +1,97 @@
+# shortcutedit
+
+<a id="index"></a>
+## Index
+
+- [Overview](#overview)
+- [Command-Line Options](#cli-options)
+- [Editing Shortcuts and Leader Chords](#editing)
+- [Reserved Keys and Validation Rules](#validation)
+- [Built-In Action Macros](#builtin-actions)
+- [Related Documentation](#related)
+
+---
+
+<a id="overview"></a>
+## Overview
+
+`shortcutedit` is the standalone visual editor for `shortcuts.yml`. It
+provides the same interface as `menuedit --shortcuts` and lets you inspect,
+add, edit, reorder, enable, or disable keyboard shortcuts and leader-key
+chords without editing YAML by hand.
+
+<!-- TODO: insert screenshot of shortcutedit screen -->
+
+```bash
+shortcutedit
+```
+
+---
+
+<a id="cli-options"></a>
+## Command-Line Options
+
+| Flag | Value | Description |
+| :--- | :--- | :--- |
+| `-f`, `--file` | `<FILE>` | Path to `shortcuts.yml` file. |
+| `--local` | — | Load and save in current directory. |
+| `--repo` | — | Load and save in repository `defaults/`. |
+| `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-h`, `--help` | — | Print help information and exit. |
+| `-V`, `--version` | — | Print version information and exit. |
+
+---
+
+<a id="editing"></a>
+## Editing Shortcuts and Leader Chords
+
+`shortcutedit` supports two binding styles:
+
+- **Direct key combos:** Function keys (e.g., `F1`, `F10`, `F12`) or
+  modifier combinations (e.g., `ctrl+g`, `alt+t`).
+- **Leader chords:** Two-stroke sequences starting with the configured
+  `leader_key` (default `ctrl+space`), such as `<leader> t` or `<leader> g`.
+
+You can capture keystrokes interactively, configure `leader_key`,
+`leader_timeout_ms`, and `show_leader_hint`, and toggle whether each entry
+appears in the `bashmenu` help gutter (`show_in_gutter`).
+
+<!-- TODO: insert screenshot of KeyCaptureModal and LeaderSettingsModal -->
+
+---
+
+<a id="validation"></a>
+## Reserved Keys and Validation Rules
+
+`shortcutedit` normalizes key syntax (for example, `C-t` or `<Ctrl+T>` to
+`ctrl+t`, and `leader+t` to `<leader> t`) and blocks invalid bindings:
+
+- `F11` is reserved for operating system fullscreen and cannot be bound.
+- Unmodified single characters cannot be bound as direct shortcuts (use a
+  modifier or `<leader>` chord instead).
+- Core navigation keys (`Up`, `Down`) cannot be reassigned.
+
+---
+
+<a id="builtin-actions"></a>
+## Built-In Action Macros
+
+When a shortcut uses `type: builtin`, its `action` can reference any of the
+13 built-in BashMenu actions:
+
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
+`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
+`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, and
+`{toggle_gutter}`.
+
+Shortcuts can also use `type: layout_picker` directly (or `{layout_picker}`
+with `type: builtin` or anywhere macros are used) to open the shared HTML
+layout picker and save the choice to `settings.layout` in `bashmenu.yml`.
+
+---
+
+<a id="related"></a>
+## Related Documentation
+
+- [schema.md — `shortcuts.yml`](schema.md#shortcuts-yml)
+- [menuedit.md — `menuedit`](menuedit.md)

@@ -1815,10 +1815,10 @@ fn test_themeedit_title_window_close_button_footer_tokens() {
 
     assert_eq!(
         state.get_color_token_color("window_close_button"),
-        Color::Indexed(203)
+        Color::Indexed(5)
     );
-    assert_eq!(state.get_color_token_u8("window_close_button"), 203);
-    assert_eq!(state.get_token_value_display(&close_tok), "Color 203");
+    assert_eq!(state.get_color_token_u8("window_close_button"), 5);
+    assert_eq!(state.get_token_value_display(&close_tok), "Color 5");
 
     assert_eq!(state.get_color_token_color("footer"), Color::Indexed(61));
     assert_eq!(state.get_color_token_u8("footer"), 61);
@@ -3353,17 +3353,18 @@ fn test_themeedit_mini_preview_composites_wallpaper() {
     let mut buf = Buffer::empty(area);
     render_preview_pane(area, &mut buf, PreviewMode::ThemeEditor, &styles, &mut comp);
 
-    let p_avail_w = area.width.saturating_sub(4);
-    let left_w = ((p_avail_w as usize * 48) / 100).max(16) as u16;
-    let right_w = p_avail_w.saturating_sub(left_w + 1);
-    let sample_x = area.x + 2 + left_w + 1;
-    let sample_y = area.y + 2;
-    let body_h = (area.y + area.height - 3).saturating_sub(sample_y);
+    let layout = themeedit_cli::theme_editor_preview_layout(area);
+    assert!(layout.has_sample, "Expected miniature Main Menu pane");
+    assert!(
+        layout.has_sample_gutter,
+        "Expected bottom gutter in miniature Main Menu pane"
+    );
+    let sample_rect = layout.sample_rect;
 
     // At least one cell inside the miniature Main Menu pane must have wallpaper color (not pure black)
     let mut has_wp_cell = false;
-    for y in (sample_y + 1)..(sample_y + body_h - 1) {
-        for x in (sample_x + 1)..(sample_x + right_w - 1) {
+    for y in (sample_rect.y + 1)..sample_rect.bottom().saturating_sub(1) {
+        for x in (sample_rect.x + 1)..sample_rect.right().saturating_sub(1) {
             let cell = &buf[(x, y)];
             if cell.bg != Color::Rgb(0, 0, 0) && cell.bg != Color::Reset {
                 has_wp_cell = true;
@@ -3377,8 +3378,8 @@ fn test_themeedit_mini_preview_composites_wallpaper() {
     );
 
     // Faux help gutter ("F1 Help") must be at bottom-left and status ("12:00") at bottom-right of sample_rect
-    let s_gutter_y = sample_y + body_h - 2;
-    let gutter_row: String = ((sample_x + 1)..(sample_x + right_w - 1))
+    let s_gutter_y = layout.sample_gutter_y;
+    let gutter_row: String = ((sample_rect.x + 1)..sample_rect.right().saturating_sub(1))
         .map(|x| buf[(x, s_gutter_y)].symbol())
         .collect();
     let help_pos = gutter_row
@@ -3393,6 +3394,329 @@ fn test_themeedit_mini_preview_composites_wallpaper() {
         gutter_row.len(),
         "12:00 must be aligned to bottom-right"
     );
+}
+
+#[test]
+fn test_themeedit_faux_preview_input_box_tabs_and_flash_spans() {
+    use bashmenu_tui::ResolvedThemeStyles;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::{Color, Style};
+    use themeedit_cli::{
+        get_token_preview_spans, render_preview_pane, theme_editor_preview_layout, PreviewMode,
+        TokenItem, TokenKind, THEME_EDITOR_SAMPLE_NAME,
+    };
+
+    let styles = ResolvedThemeStyles {
+        background: Color::Indexed(234),
+        title: Style::default().fg(Color::Indexed(220)),
+        window_close_button: Style::default().fg(Color::Indexed(196)),
+        input_box: Style::default()
+            .fg(Color::Indexed(255))
+            .bg(Color::Indexed(24)),
+        selected_tab: Style::default()
+            .fg(Color::Indexed(16))
+            .bg(Color::Indexed(51)),
+        unselected_tab: Style::default().fg(Color::Indexed(244)),
+        ..Default::default()
+    };
+
+    let area = Rect::new(0, 0, 100, 24);
+    let mut buf = Buffer::empty(area);
+    let mut wp = None;
+    render_preview_pane(area, &mut buf, PreviewMode::ThemeEditor, &styles, &mut wp);
+
+    let layout = theme_editor_preview_layout(area);
+    assert!(layout.has_split && layout.has_sample);
+
+    // 1. Outer faux window header "[ ThemeEdit: dayscape ]" and "[X]"
+    let top_row = buffer_row_text(&buf, area, layout.faux_win.y);
+    assert!(
+        top_row.contains(&format!("[ ThemeEdit: {} ]", THEME_EDITOR_SAMPLE_NAME)),
+        "Expected faux ThemeEdit title in row: {top_row}"
+    );
+    assert!(
+        top_row.contains("[X]"),
+        "Expected faux [X] in row: {top_row}"
+    );
+    let close_x = layout.close_x.expect("close_x must be present");
+    assert_eq!(buf[(close_x, layout.faux_win.y)].fg, Color::Indexed(196));
+
+    // 2. Theme name input box: "Theme: [ dayscape ... ]"
+    let input_row = buffer_row_text(&buf, area, layout.input_row_y);
+    assert!(
+        input_row.contains("Theme: [ dayscape"),
+        "Expected Theme name input box in row: {input_row}"
+    );
+    assert_eq!(
+        buf[(layout.theme_label_x, layout.input_row_y)].fg,
+        Color::Indexed(220)
+    );
+    assert_eq!(
+        buf[(layout.input_text_x, layout.input_row_y)].fg,
+        Color::Indexed(255)
+    );
+    assert_eq!(
+        buf[(layout.input_text_x, layout.input_row_y)].bg,
+        Color::Indexed(24)
+    );
+
+    // 3. Faux tab bar: "[ 1:Menu | 2:Editor | 3:Modals ]" with 1:Menu selected
+    let tabs_row = buffer_row_text(&buf, area, layout.tabs_rect.y);
+    assert!(
+        tabs_row.contains("1:Menu")
+            && tabs_row.contains("2:Editor")
+            && tabs_row.contains("3:Modals"),
+        "Expected faux tabs in row: {tabs_row}"
+    );
+    assert_eq!(layout.faux_tabs.len(), 3);
+    assert!(layout.faux_tabs[0].is_selected);
+    assert!(!layout.faux_tabs[1].is_selected);
+    assert!(!layout.faux_tabs[2].is_selected);
+
+    assert_eq!(
+        buf[(layout.faux_tabs[0].x_start, layout.tabs_rect.y)].fg,
+        Color::Indexed(16)
+    );
+    assert_eq!(
+        buf[(layout.faux_tabs[0].x_start, layout.tabs_rect.y)].bg,
+        Color::Indexed(51)
+    );
+    assert_eq!(
+        buf[(layout.faux_tabs[1].x_start, layout.tabs_rect.y)].fg,
+        Color::Indexed(244)
+    );
+    assert_eq!(
+        buf[(layout.faux_tabs[2].x_start, layout.tabs_rect.y)].fg,
+        Color::Indexed(244)
+    );
+
+    // 4. Flash spans for input_box, input_box_text, selected_tab_text, unselected_tab, window_close_button
+    let tok = |k: &str| TokenItem {
+        label: k.to_string(),
+        kind: TokenKind::Color(k.to_string()),
+    };
+    let ib_text_spans = get_token_preview_spans(
+        &tok("input_box_text"),
+        area,
+        PreviewMode::ThemeEditor,
+        &styles,
+    );
+    assert_eq!(
+        ib_text_spans,
+        vec![(
+            layout.input_row_y,
+            layout.input_text_x,
+            layout.input_text_end
+        )]
+    );
+
+    let ib_bg_spans =
+        get_token_preview_spans(&tok("input_box"), area, PreviewMode::ThemeEditor, &styles);
+    assert_eq!(
+        ib_bg_spans,
+        vec![(layout.input_row_y, layout.input_box_x, layout.input_box_end)]
+    );
+
+    let sel_tab_spans = get_token_preview_spans(
+        &tok("selected_tab_text"),
+        area,
+        PreviewMode::ThemeEditor,
+        &styles,
+    );
+    assert!(
+        sel_tab_spans.contains(&(
+            layout.tabs_rect.y,
+            layout.faux_tabs[0].x_start,
+            layout.faux_tabs[0].x_end
+        )),
+        "selected_tab_text must flash faux 1:Menu tab"
+    );
+
+    let unsel_tab_spans = get_token_preview_spans(
+        &tok("unselected_tab"),
+        area,
+        PreviewMode::ThemeEditor,
+        &styles,
+    );
+    assert!(
+        unsel_tab_spans.contains(&(
+            layout.tabs_rect.y,
+            layout.faux_tabs[1].x_start,
+            layout.faux_tabs[1].x_end
+        )),
+        "unselected_tab must flash faux 2:Editor tab"
+    );
+    assert!(
+        unsel_tab_spans.contains(&(
+            layout.tabs_rect.y,
+            layout.faux_tabs[2].x_start,
+            layout.faux_tabs[2].x_end
+        )),
+        "unselected_tab must flash faux 3:Modals tab"
+    );
+
+    let close_spans = get_token_preview_spans(
+        &tok("window_close_button"),
+        area,
+        PreviewMode::ThemeEditor,
+        &styles,
+    );
+    assert_eq!(close_spans, vec![(layout.faux_win.y, close_x, close_x + 3)]);
+}
+
+#[test]
+fn test_collect_theme_colors_deduplicates_base_and_activity_overrides() {
+    use bashmenu_tui::{ColorPickerModal, ColorPickerTab, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Color;
+    use themeedit_cli::{collect_theme_colors, PreviewMode};
+
+    // 1. Monochrome theme (2 colors: black & white) still populates 4: Theme tab
+    let mut mono = ThemeEditorState::create_default_theme();
+    let mut mono_map = std::collections::HashMap::new();
+    mono_map.insert("background".to_string(), serde_json::json!(0));
+    mono_map.insert("text".to_string(), serde_json::json!([15, -1]));
+    mono_map.insert("border".to_string(), serde_json::json!(15));
+    mono_map.insert(
+        "modals".to_string(),
+        serde_json::json!({ "background": -1, "title": [15, 0] }),
+    );
+    mono.colors_256 = Some(mono_map);
+
+    let mono_colors = collect_theme_colors(&mono);
+    assert!(mono_colors.contains(&Color::Indexed(0)));
+    assert!(mono_colors.contains(&Color::Indexed(15)));
+
+    // 2. Theme with TrueColor + activity overrides collects unique concrete colors and skips -1
+    let themes_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(themes_path, Some("dracula".to_string()));
+    state.preview_mode = PreviewMode::Modals;
+    state.set_color_token_value("title", Color::Rgb(18, 52, 86));
+    let dracula_colors = collect_theme_colors(&state.current_theme);
+    assert!(
+        dracula_colors.contains(&Color::Rgb(18, 52, 86)),
+        "Expected TrueColor override to be collected in theme palette"
+    );
+    assert!(
+        !dracula_colors.contains(&Color::Reset),
+        "Inherit (-1) must never appear as a theme swatch"
+    );
+
+    // 3. Every token across all 8 preview tabs (including all 8:Syntax tokens) must
+    //    align to an exact matching swatch on the 4: Theme tab.
+    let canonical = |c: Color| match c {
+        Color::Black => Color::Indexed(0),
+        Color::Red => Color::Indexed(1),
+        Color::Green => Color::Indexed(2),
+        Color::Yellow => Color::Indexed(3),
+        Color::Blue => Color::Indexed(4),
+        Color::Magenta => Color::Indexed(5),
+        Color::Cyan => Color::Indexed(6),
+        Color::Gray => Color::Indexed(7),
+        Color::DarkGray => Color::Indexed(8),
+        Color::LightRed => Color::Indexed(9),
+        Color::LightGreen => Color::Indexed(10),
+        Color::LightYellow => Color::Indexed(11),
+        Color::LightBlue => Color::Indexed(12),
+        Color::LightMagenta => Color::Indexed(13),
+        Color::LightCyan => Color::Indexed(14),
+        Color::White => Color::Indexed(15),
+        other => other,
+    };
+    for mode in PreviewMode::ALL {
+        state.preview_mode = mode;
+        for &tok_key in mode.activity().supported_tokens() {
+            let active_color = state.get_color_token_color(tok_key);
+            if active_color == Color::Reset {
+                continue;
+            }
+            let mut p = ColorPickerModal::new("Check", active_color)
+                .with_theme_palette(dracula_colors.clone());
+            p.tab = ColorPickerTab::ThemePalette;
+            let selected_swatch = p.theme_palette[p.theme_selected_idx];
+            assert_eq!(
+                canonical(selected_swatch),
+                canonical(p.current_color),
+                "Token '{}' on {:?} selected swatch {:?} does not match active color {:?}",
+                tok_key,
+                mode,
+                selected_swatch,
+                p.current_color
+            );
+        }
+    }
+
+    // 4. ColorPickerModal renders 4: Theme with attached swatches
+    let mut picker = ColorPickerModal::new("Pick Color", Color::Indexed(0))
+        .with_theme_palette(vec![Color::Indexed(0), Color::Indexed(15)]);
+    picker.tab = ColorPickerTab::ThemePalette;
+    let area = Rect::new(0, 0, 80, 25);
+    let mut buf = Buffer::empty(area);
+    let (inner, _) = picker.render(area, &ResolvedThemeStyles::default(), &mut buf);
+    let header_row: String = (inner.x..inner.x + inner.width)
+        .map(|x| buf[(x, inner.y)].symbol())
+        .collect();
+    assert!(header_row.contains("[4: Theme]"));
+    assert!(!header_row.contains("Del: Inherit"));
+    assert_eq!(buf[(inner.x + 2, inner.y + 2)].bg, Color::Indexed(0));
+    assert_eq!(buf[(inner.x + 5, inner.y + 2)].bg, Color::Indexed(15));
+}
+
+#[test]
+fn test_delete_key_resets_token_to_inherit_or_monochrome_and_ignores_headers() {
+    use ratatui::style::Color;
+    use themeedit_cli::{PreviewMode, TreeRow};
+
+    let themes_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(themes_path, Some("dracula".to_string()));
+
+    // 1. Category header selected -> Delete does nothing for safety
+    state.selected_row = 0;
+    assert!(matches!(
+        state.visible_rows().get(state.selected_row),
+        Some(TreeRow::Category(_))
+    ));
+    assert!(state.reset_selected_token_to_default().is_none());
+    assert!(!state.is_modified);
+
+    // 2. Non-MainMenu tab (e.g. Modals) -> Delete resets color override to Inherit (-1)
+    state.preview_mode = PreviewMode::Modals;
+    assert!(state.select_token_by_key("title"));
+    state.set_color_token_value("title", Color::Indexed(196));
+    assert!(!state.is_color_token_inherited("title"));
+
+    let msg = state
+        .reset_selected_token_to_default()
+        .expect("Delete on overridden activity token must reset to Inherit");
+    assert!(msg.contains("Inherit"), "Unexpected message: {msg}");
+    assert!(state.is_color_token_inherited("title"));
+
+    // Pressing Delete again when already Inherit is a no-op
+    assert!(state.reset_selected_token_to_default().is_none());
+
+    // 3. Main Menu (1:Menu) tab -> Delete resets color token to default monochrome value
+    state.preview_mode = PreviewMode::Menu;
+    assert!(state.select_token_by_key("accent"));
+    state.set_color_token_value("accent", Color::Indexed(196));
+    assert_eq!(state.get_color_token_color("accent"), Color::Indexed(196));
+
+    let mut mono_state = ThemeEditorState::new(
+        get_fixture_path("bashmenu.themes"),
+        Some("dracula".to_string()),
+    );
+    mono_state.current_theme = ThemeEditorState::create_default_theme();
+    let expected_mono_accent = mono_state.get_color_token_color("accent");
+
+    let msg_main = state
+        .reset_selected_token_to_default()
+        .expect("Delete on 1:Menu token must reset to monochrome default");
+    assert!(
+        msg_main.contains("monochrome"),
+        "Unexpected message: {msg_main}"
+    );
+    assert_eq!(state.get_color_token_color("accent"), expected_mono_accent);
 }
 
 #[test]
@@ -4010,29 +4334,51 @@ fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
 }
 
 #[test]
-fn test_empty_themes_file_defaults_to_monochrome() {
-    use ratatui::style::Color;
+fn test_empty_themes_file_defaults_to_builtin_default() {
+    use ratatui::style::{Color, Modifier};
     use themeedit_cli::EditorChromeTheme;
 
     let tmp_dir =
-        std::env::temp_dir().join(format!("themeedit_empty_monochrome_{}", std::process::id()));
+        std::env::temp_dir().join(format!("themeedit_empty_default_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_dir);
     std::fs::create_dir_all(&tmp_dir).unwrap();
     let themes_path = tmp_dir.join("bashmenu.themes");
     std::fs::write(&themes_path, "# BashMenu Themes\n{}\n").unwrap();
 
-    let state = ThemeEditorState::new(themes_path, None);
-    assert_eq!(state.current_name, "default");
+    let mut state = ThemeEditorState::new(themes_path.clone(), None);
+    assert_eq!(state.current_name, "[ default ]");
+    assert!(state.is_builtin_default());
 
     let chrome = EditorChromeTheme::from_state(&state, Some(""));
-    assert_eq!(chrome.configured_name, "default");
+    assert_eq!(chrome.configured_name, "[ default ]");
 
     let chrome_styles = chrome.resolve_styles(true);
-    // Must be monochrome (grayscale / white / black), never Dracula magenta (201) or purple (61)
-    assert_eq!(chrome_styles.title.fg, Some(Color::Indexed(255)));
-    assert_eq!(chrome_styles.border, Color::Indexed(250));
-    assert_eq!(chrome_styles.highlight.bg, Some(Color::Indexed(255)));
-    assert_eq!(chrome_styles.highlight.fg, Some(Color::Indexed(0)));
+    // Built-in [ default ] emits no color codes and uses reverse video for selection/focus
+    assert_eq!(chrome_styles.background, Color::Reset);
+    assert_eq!(chrome_styles.border, Color::Reset);
+    assert_eq!(chrome_styles.title.fg, None);
+    assert_eq!(chrome_styles.text.fg, None);
+    assert!(chrome_styles
+        .highlight
+        .add_modifier
+        .contains(Modifier::REVERSED));
+    assert!(chrome_styles.use_unfocused_input_brackets);
+
+    // Built-in [ default ] cannot be deleted or overwritten in place
+    assert!(state.delete_theme("[ default ]").is_err());
+    assert!(state.save_to_disk().is_err());
+
+    // Saving as a custom theme named "default" works with zero collision
+    state.save_as_theme("default").unwrap();
+    assert_eq!(state.current_name, "default");
+    assert!(!state.is_builtin_default());
+    assert!(state.themes.contains_key("default"));
+
+    // Deleting the sole custom theme leaves bashmenu.themes empty and falls back to [ default ]
+    state.delete_theme("default").unwrap();
+    assert!(state.themes.is_empty());
+    assert_eq!(state.current_name, "[ default ]");
+    assert!(state.is_builtin_default());
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
@@ -4094,4 +4440,33 @@ fn test_syntax_heading_1_2_3_assignment_and_apply_to_base_guard() {
     assert_eq!(buf[(p_inner_x, p_inner_y + 11)].fg, h2_color);
     assert_eq!(buf[(p_inner_x, p_inner_y + 12)].symbol(), "#");
     assert_eq!(buf[(p_inner_x, p_inner_y + 12)].fg, h3_color);
+}
+
+#[test]
+fn test_theme_layout_token_in_theme_category_and_update() {
+    use themeedit_cli::{TokenCategory, TokenKind};
+
+    let fixture_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(fixture_path, Some("dracula".to_string()));
+
+    let layout_token = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::Layout)
+        .expect("Layout token must exist in themeedit sidebar")
+        .clone();
+    assert_eq!(layout_token.category(), TokenCategory::Theme);
+    assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
+
+    state.set_layout(Some("menu-centered".to_string()));
+    assert!(state.is_modified);
+    assert_eq!(state.current_theme.layout.as_deref(), Some("menu-centered"));
+    assert_eq!(
+        state.get_token_value_display(&layout_token),
+        "menu-centered"
+    );
+
+    state.set_layout(None);
+    assert_eq!(state.current_theme.layout, None);
+    assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
 }

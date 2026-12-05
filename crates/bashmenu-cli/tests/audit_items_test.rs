@@ -325,18 +325,26 @@ fn test_theme_picker_includes_random_option() {
 
     let themes = vec!["nord".to_string(), "dracula".to_string()];
     let picker = ThemePickerModal::new(themes.clone(), "nord").with_random_option();
-    // [ Random ] must be at index 0 (top of the list) in brackets
+    // [ default ] must always be at index 0, followed by [ random ] at index 1
     assert_eq!(
-        picker.themes[0], "[ Random ]",
-        "ThemePickerModal with_random_option must place '[ Random ]' at top of list"
+        picker.themes[0], "[ default ]",
+        "ThemePickerModal must always place '[ default ]' at index 0"
     );
-    assert_eq!(picker.themes[1], "dracula");
-    assert_eq!(picker.themes[2], "nord");
-    assert_eq!(picker.selected_idx, 2); // "nord" selected
+    assert_eq!(
+        picker.themes[1], "[ random ]",
+        "ThemePickerModal with_random_option must place '[ random ]' at index 1"
+    );
+    assert_eq!(picker.themes[2], "dracula");
+    assert_eq!(picker.themes[3], "nord");
+    assert_eq!(picker.selected_idx, 3); // "nord" selected
 
-    // When initialized with "[ Random ]", selected_idx should be 0
-    let picker_random = ThemePickerModal::new(themes, "[ Random ]").with_random_option();
-    assert_eq!(picker_random.selected_idx, 0);
+    // When initialized with "[ default ]", selected_idx should be 0
+    let picker_default = ThemePickerModal::new(themes.clone(), "[ default ]").with_random_option();
+    assert_eq!(picker_default.selected_idx, 0);
+
+    // When initialized with "[ random ]" (or legacy "[ Random ]"), selected_idx should be 1
+    let picker_random = ThemePickerModal::new(themes, "[ random ]").with_random_option();
+    assert_eq!(picker_random.selected_idx, 1);
 }
 
 #[test]

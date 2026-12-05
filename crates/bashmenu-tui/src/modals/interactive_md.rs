@@ -457,18 +457,44 @@ impl InteractiveMarkdownModal {
     /// Collects and marks as executed all unexecuted `{run:...}` directives on
     /// the current page in document order as `(block_id, optional_raw_args)`.
     pub fn take_pending_runs(&mut self) -> Vec<(String, Option<String>)> {
+        fn collect_runs(
+            blocks: &[MarkdownFormBlock],
+            page_idx: usize,
+            run_idx: &mut usize,
+            executed: &mut std::collections::HashSet<(usize, usize)>,
+            pending: &mut Vec<(String, Option<String>)>,
+        ) {
+            for b in blocks {
+                match b {
+                    MarkdownFormBlock::Run { id, args } => {
+                        if executed.insert((page_idx, *run_idx)) {
+                            pending.push((id.clone(), args.clone()));
+                        }
+                        *run_idx += 1;
+                    }
+                    MarkdownFormBlock::Fieldset { children, .. } => {
+                        collect_runs(children, page_idx, run_idx, executed, pending);
+                    }
+                    MarkdownFormBlock::Row { cols, .. } => {
+                        for col in cols {
+                            collect_runs(&col.children, page_idx, run_idx, executed, pending);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut pending = Vec::new();
         let page_idx = self.current_page;
         let mut run_idx = 0usize;
         if let Some(blocks) = self.pages.get(page_idx) {
-            for b in blocks {
-                if let MarkdownFormBlock::Run { id, args } = b {
-                    if self.executed_runs.insert((page_idx, run_idx)) {
-                        pending.push((id.clone(), args.clone()));
-                    }
-                    run_idx += 1;
-                }
-            }
+            collect_runs(
+                blocks,
+                page_idx,
+                &mut run_idx,
+                &mut self.executed_runs,
+                &mut pending,
+            );
         }
         pending
     }
@@ -480,28 +506,29 @@ impl InteractiveMarkdownModal {
         self.radios.clear();
         self.checkboxes.clear();
         self.buttons.clear();
-        if let Some(blocks) = self.pages.get(self.current_page) {
+        fn load_blocks(
+            blocks: &[MarkdownFormBlock],
+            committed_vars: &mut HashMap<String, String>,
+            fields: &mut Vec<InputFieldState>,
+            radios: &mut Vec<RadioFieldState>,
+            checkboxes: &mut Vec<CheckboxFieldState>,
+            buttons: &mut Vec<ButtonSpec>,
+        ) {
             for b in blocks {
                 match b {
                     MarkdownFormBlock::Input { spec, .. } => {
                         let (initial, was_prev) = if !spec.id.is_empty() {
-                            if let Some(prev) = self.committed_vars.get(&spec.id) {
+                            if let Some(prev) = committed_vars.get(&spec.id) {
                                 (prev.clone(), true)
                             } else {
                                 (
-                                    substitute_id_placeholders(
-                                        &spec.default_value,
-                                        &self.committed_vars,
-                                    ),
+                                    substitute_id_placeholders(&spec.default_value, committed_vars),
                                     false,
                                 )
                             }
                         } else {
                             (
-                                substitute_id_placeholders(
-                                    &spec.default_value,
-                                    &self.committed_vars,
-                                ),
+                                substitute_id_placeholders(&spec.default_value, committed_vars),
                                 false,
                             )
                         };
@@ -509,45 +536,79 @@ impl InteractiveMarkdownModal {
                             InputFieldState::from_spec_with_initial(spec.clone(), &initial);
                         st.dirty = was_prev;
                         if !st.spec.id.is_empty() {
-                            self.committed_vars
+                            committed_vars
                                 .entry(st.spec.id.clone())
                                 .or_insert_with(|| st.value());
                         }
-                        self.fields.push(st);
+                        fields.push(st);
                     }
                     MarkdownFormBlock::Radio(spec) => {
                         let mut st = RadioFieldState::from_spec(spec.clone());
                         if !st.spec.id.is_empty() {
-                            if let Some(prev) = self.committed_vars.get(&st.spec.id) {
+                            if let Some(prev) = committed_vars.get(&st.spec.id) {
                                 if let Some(idx) = st.spec.options.iter().position(|o| o == prev) {
                                     st.selected = idx;
                                 }
                             } else {
-                                self.committed_vars.insert(st.spec.id.clone(), st.value());
+                                committed_vars.insert(st.spec.id.clone(), st.value());
                             }
                         }
-                        self.radios.push(st);
+                        radios.push(st);
                     }
                     MarkdownFormBlock::Checkbox(spec) => {
                         let mut st = CheckboxFieldState::from_spec(spec.clone());
                         if !st.spec.id.is_empty() {
-                            if let Some(prev) = self.committed_vars.get(&st.spec.id) {
+                            if let Some(prev) = committed_vars.get(&st.spec.id) {
                                 st.checked = matches!(
                                     prev.trim().to_ascii_lowercase().as_str(),
                                     "true" | "1" | "yes" | "on"
                                 );
                             } else {
-                                self.committed_vars.insert(st.spec.id.clone(), st.value());
+                                committed_vars.insert(st.spec.id.clone(), st.value());
                             }
                         }
-                        self.checkboxes.push(st);
+                        checkboxes.push(st);
                     }
                     MarkdownFormBlock::Buttons(btns) => {
-                        self.buttons.extend(btns.iter().cloned());
+                        buttons.extend(btns.iter().cloned());
                     }
-                    MarkdownFormBlock::Text(_) | MarkdownFormBlock::Run { .. } => {}
+                    MarkdownFormBlock::Fieldset { children, .. } => {
+                        load_blocks(
+                            children,
+                            committed_vars,
+                            fields,
+                            radios,
+                            checkboxes,
+                            buttons,
+                        );
+                    }
+                    MarkdownFormBlock::Row { cols, .. } => {
+                        for col in cols {
+                            load_blocks(
+                                &col.children,
+                                committed_vars,
+                                fields,
+                                radios,
+                                checkboxes,
+                                buttons,
+                            );
+                        }
+                    }
+                    MarkdownFormBlock::Text(_)
+                    | MarkdownFormBlock::AlignedText { .. }
+                    | MarkdownFormBlock::Run { .. } => {}
                 }
             }
+        }
+        if let Some(blocks) = self.pages.get(self.current_page) {
+            load_blocks(
+                blocks,
+                &mut self.committed_vars,
+                &mut self.fields,
+                &mut self.radios,
+                &mut self.checkboxes,
+                &mut self.buttons,
+            );
         }
         self.scroll_offset = 0;
         self.last_max_scroll.set(None);
@@ -669,6 +730,37 @@ impl InteractiveMarkdownModal {
         }
     }
 
+    /// Navigates to the page matching `target` by `PageMeta.id` (case-insensitive)
+    /// or 1-based page number, returning `true` if a matching page was found.
+    pub fn goto_page_by_id(&mut self, target: &str) -> bool {
+        let trimmed = target.trim().trim_start_matches('#');
+        if trimmed.is_empty() {
+            return false;
+        }
+        let target_idx = self
+            .page_meta
+            .iter()
+            .position(|m| {
+                m.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(trimmed))
+            })
+            .or_else(|| {
+                trimmed
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .filter(|&idx| idx < self.pages.len())
+            });
+        if let Some(idx) = target_idx {
+            self.soft_refresh();
+            self.current_page = idx;
+            self.load_current_page();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Returns the display label for a [`ButtonSpec`].
     fn button_label(spec: &ButtonSpec) -> String {
         if let Some(ref lbl) = spec.label {
@@ -753,35 +845,62 @@ impl InteractiveMarkdownModal {
     }
 
     fn focus_ring(&self) -> Vec<FormFocus> {
+        fn collect_focus(
+            blocks: &[MarkdownFormBlock],
+            ring: &mut Vec<FormFocus>,
+            input_i: &mut usize,
+            radio_i: &mut usize,
+            cb_i: &mut usize,
+            btn_i: &mut usize,
+        ) {
+            for b in blocks {
+                match b {
+                    MarkdownFormBlock::Input { .. } => {
+                        ring.push(FormFocus::Input(*input_i));
+                        *input_i += 1;
+                    }
+                    MarkdownFormBlock::Radio(_) => {
+                        ring.push(FormFocus::Radio(*radio_i));
+                        *radio_i += 1;
+                    }
+                    MarkdownFormBlock::Checkbox(_) => {
+                        ring.push(FormFocus::Checkbox(*cb_i));
+                        *cb_i += 1;
+                    }
+                    MarkdownFormBlock::Buttons(btns) => {
+                        for _ in 0..btns.len() {
+                            ring.push(FormFocus::Button(*btn_i));
+                            *btn_i += 1;
+                        }
+                    }
+                    MarkdownFormBlock::Fieldset { children, .. } => {
+                        collect_focus(children, ring, input_i, radio_i, cb_i, btn_i);
+                    }
+                    MarkdownFormBlock::Row { cols, .. } => {
+                        for col in cols {
+                            collect_focus(&col.children, ring, input_i, radio_i, cb_i, btn_i);
+                        }
+                    }
+                    MarkdownFormBlock::Text(_)
+                    | MarkdownFormBlock::AlignedText { .. }
+                    | MarkdownFormBlock::Run { .. } => {}
+                }
+            }
+        }
         let mut ring = Vec::new();
         let mut input_i = 0usize;
         let mut radio_i = 0usize;
         let mut cb_i = 0usize;
         let mut btn_i = 0usize;
         if let Some(blocks) = self.pages.get(self.current_page) {
-            for b in blocks {
-                match b {
-                    MarkdownFormBlock::Input { .. } => {
-                        ring.push(FormFocus::Input(input_i));
-                        input_i += 1;
-                    }
-                    MarkdownFormBlock::Radio(_) => {
-                        ring.push(FormFocus::Radio(radio_i));
-                        radio_i += 1;
-                    }
-                    MarkdownFormBlock::Checkbox(_) => {
-                        ring.push(FormFocus::Checkbox(cb_i));
-                        cb_i += 1;
-                    }
-                    MarkdownFormBlock::Buttons(btns) => {
-                        for _ in 0..btns.len() {
-                            ring.push(FormFocus::Button(btn_i));
-                            btn_i += 1;
-                        }
-                    }
-                    MarkdownFormBlock::Text(_) | MarkdownFormBlock::Run { .. } => {}
-                }
-            }
+            collect_focus(
+                blocks,
+                &mut ring,
+                &mut input_i,
+                &mut radio_i,
+                &mut cb_i,
+                &mut btn_i,
+            );
         }
         if self.buttons.is_empty() {
             ring.push(FormFocus::FallbackOk);
@@ -1190,41 +1309,81 @@ impl InteractiveMarkdownModal {
             let target = ((area.height as u32 * hp.clamp(1, 100) as u32) / 100) as u16;
             target.clamp(10.min(max_h), max_h)
         } else {
-            let avail_w = dialog_w.saturating_sub(6) as usize;
-            let mut est_rows = 0usize;
-            let mut field_idx = 0usize;
-            if let Some(blocks) = self.pages.get(self.current_page) {
+            fn estimate_rows(
+                blocks: &[MarkdownFormBlock],
+                w: usize,
+                fields: &[InputFieldState],
+                field_idx: &mut usize,
+            ) -> usize {
+                let mut rows = 0usize;
                 for b in blocks {
                     match b {
-                        MarkdownFormBlock::Text(t) => {
+                        MarkdownFormBlock::Text(t)
+                        | MarkdownFormBlock::AlignedText { text: t, .. } => {
                             for line in t.lines() {
-                                est_rows +=
-                                    super::input::wrap_prompt_text(line, avail_w.max(1)).len();
+                                rows += super::input::wrap_prompt_text(line, w.max(1)).len();
                             }
-                            est_rows += 1;
+                            rows += 1;
                         }
                         MarkdownFormBlock::Input { .. } => {
-                            if let Some(f) = self.fields.get(field_idx) {
-                                est_rows += f.visible_rows() + 1;
+                            if let Some(f) = fields.get(*field_idx) {
+                                rows += f.visible_rows() + 1;
                             }
-                            field_idx += 1;
+                            *field_idx += 1;
                         }
                         MarkdownFormBlock::Radio(spec) => {
-                            est_rows += match spec.layout {
+                            rows += match spec.layout {
                                 RadioLayout::Vertical => spec.options.len() + 1,
                                 RadioLayout::Horizontal => 2,
                             };
                         }
-                        MarkdownFormBlock::Checkbox(_) => {
-                            est_rows += 2;
+                        MarkdownFormBlock::Checkbox(_) | MarkdownFormBlock::Buttons(_) => {
+                            rows += 2;
                         }
-                        MarkdownFormBlock::Buttons(_) => {
-                            est_rows += 2;
+                        MarkdownFormBlock::Fieldset { children, .. } => {
+                            rows += 3 + estimate_rows(
+                                children,
+                                w.saturating_sub(4).max(1),
+                                fields,
+                                field_idx,
+                            );
+                        }
+                        MarkdownFormBlock::Row {
+                            gap,
+                            stack_below,
+                            cols,
+                            ..
+                        } => {
+                            if let Some(col_ws) = bashmenu_core::compute_row_column_widths(
+                                cols,
+                                w,
+                                *gap,
+                                *stack_below,
+                            ) {
+                                let mut max_col_h = 0usize;
+                                for (col, &cw) in cols.iter().zip(col_ws.iter()) {
+                                    let ch = estimate_rows(&col.children, cw, fields, field_idx);
+                                    max_col_h = max_col_h.max(ch);
+                                }
+                                rows += max_col_h + 1;
+                            } else {
+                                for col in cols {
+                                    rows += estimate_rows(&col.children, w, fields, field_idx);
+                                }
+                            }
                         }
                         MarkdownFormBlock::Run { .. } => {}
                     }
                 }
+                rows
             }
+            let avail_w = dialog_w.saturating_sub(6) as usize;
+            let mut field_idx = 0usize;
+            let mut est_rows = if let Some(blocks) = self.pages.get(self.current_page) {
+                estimate_rows(blocks, avail_w, &self.fields, &mut field_idx)
+            } else {
+                0
+            };
             if !self.error_banners.is_empty() {
                 est_rows += self.error_banners.len() + 1;
             }
@@ -1252,6 +1411,10 @@ impl InteractiveMarkdownModal {
         enum VirtualRow {
             Text(String, Style),
             StyledLine(ratatui::text::Line<'static>),
+            AlignedStyledLine {
+                line: ratatui::text::Line<'static>,
+                align: bashmenu_core::ResolvedAlign,
+            },
             InputRow {
                 field_idx: usize,
                 row_in_field: usize,
@@ -1271,29 +1434,16 @@ impl InteractiveMarkdownModal {
                 start_btn_idx: usize,
                 count: usize,
             },
+            FieldsetTop {
+                legend: Option<String>,
+                align: bashmenu_core::ResolvedAlign,
+            },
+            FieldsetBody(Box<VirtualRow>),
+            FieldsetBottom,
+            Columns(Vec<(u16, usize, VirtualRow)>),
             Blank,
         }
 
-        let syn = &styles.syntax;
-        let h1_style = syn
-            .style_for_token(bashmenu_core::SyntaxToken::Heading)
-            .bg(styles.background)
-            .add_modifier(Modifier::BOLD);
-        let h2_style = syn
-            .style_for_token(bashmenu_core::SyntaxToken::Heading2)
-            .bg(styles.background)
-            .add_modifier(Modifier::BOLD);
-        let h3_style = syn
-            .style_for_token(bashmenu_core::SyntaxToken::Heading3)
-            .bg(styles.background)
-            .add_modifier(Modifier::BOLD);
-        let rule_style = syn
-            .style_for_token(bashmenu_core::SyntaxToken::Punctuation)
-            .bg(styles.background)
-            .add_modifier(Modifier::DIM);
-        let quote_style = syn
-            .style_for_token(bashmenu_core::SyntaxToken::Quote)
-            .bg(styles.background);
         let base_style = styles.text.bg(styles.background);
         let warning_style = Style::default()
             .fg(Color::Yellow)
@@ -1309,99 +1459,83 @@ impl InteractiveMarkdownModal {
             }
             vrows.push(VirtualRow::Blank);
         }
-        let mut field_counter = 0usize;
-        let mut radio_counter = 0usize;
-        let mut checkbox_counter = 0usize;
-        let mut button_counter = 0usize;
-        let mut focus_vrows: Vec<(FormFocus, usize, usize)> = Vec::new();
 
-        if let Some(blocks) = self.pages.get(self.current_page) {
+        struct BuildCounters {
+            field: usize,
+            radio: usize,
+            checkbox: usize,
+            button: usize,
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn build_vrows(
+            modal: &InteractiveMarkdownModal,
+            blocks: &[MarkdownFormBlock],
+            width: usize,
+            inherited_dir: bashmenu_core::TextDir,
+            styles: &ResolvedThemeStyles,
+            counters: &mut BuildCounters,
+            vrows: &mut Vec<VirtualRow>,
+            focus_vrows: &mut Vec<(FormFocus, usize, usize)>,
+            base_row_offset: usize,
+        ) {
             for block in blocks {
                 match block {
                     MarkdownFormBlock::Text(t) => {
-                        let expanded = substitute_id_placeholders(t, &self.committed_vars);
-                        let raw_lines: Vec<&str> = expanded.lines().collect();
-                        let mut l_idx = 0;
-                        while l_idx < raw_lines.len() {
-                            let raw_line = raw_lines[l_idx];
-                            let trimmed = raw_line.trim();
-                            if trimmed.is_empty() {
-                                vrows.push(VirtualRow::Blank);
-                                l_idx += 1;
-                                continue;
+                        let expanded = substitute_id_placeholders(t, &modal.committed_vars);
+                        let rendered = crate::markdown::render_commonmark_lines(
+                            &expanded,
+                            width.max(1),
+                            styles,
+                            crate::markdown::CommonMarkRenderOptions {
+                                hide_completed_tasks: false,
+                                allow_bbcode: true,
+                                fill_background: true,
+                            },
+                        );
+                        let resolved_align = bashmenu_core::resolve_align(
+                            bashmenu_core::Align::Start,
+                            inherited_dir,
+                        );
+                        for (_, line) in rendered {
+                            if resolved_align == bashmenu_core::ResolvedAlign::Left {
+                                vrows.push(VirtualRow::StyledLine(line));
+                            } else {
+                                vrows.push(VirtualRow::AlignedStyledLine {
+                                    line,
+                                    align: resolved_align,
+                                });
                             }
-                            if let Some((next_idx, table_lines)) =
-                                super::note_viewer::render_gfm_table_block(
-                                    &raw_lines, l_idx, avail_w, styles,
-                                )
-                            {
-                                for (_, line) in table_lines {
-                                    vrows.push(VirtualRow::StyledLine(line));
-                                }
-                                l_idx = next_idx;
-                                continue;
-                            }
-                            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-                                vrows
-                                    .push(VirtualRow::Text("─".repeat(avail_w.max(1)), rule_style));
-                                l_idx += 1;
-                                continue;
-                            }
-                            if let Some((level, _)) =
-                                super::note_viewer::parse_heading_line(trimmed)
-                            {
-                                let h_st = match level {
-                                    1 => h1_style,
-                                    2 => h2_style,
-                                    _ => h3_style,
-                                };
-                                for wl in super::input::wrap_prompt_text(trimmed, avail_w.max(1)) {
-                                    vrows.push(VirtualRow::Text(wl, h_st));
-                                }
-                                l_idx += 1;
-                                continue;
-                            }
-                            if let Some(bq) = trimmed.strip_prefix("> ") {
-                                let bq_text_style = quote_style.add_modifier(Modifier::ITALIC);
-                                for wl in super::input::wrap_prompt_text(
-                                    bq,
-                                    avail_w.saturating_sub(2).max(1),
-                                ) {
-                                    let mut spans =
-                                        vec![ratatui::text::Span::styled("│ ", quote_style)];
-                                    spans.extend(super::note_viewer::parse_markdown_spans(
-                                        &wl,
-                                        bq_text_style,
-                                        syn,
-                                    ));
-                                    vrows.push(VirtualRow::StyledLine(ratatui::text::Line::from(
-                                        spans,
-                                    )));
-                                }
-                                l_idx += 1;
-                                continue;
-                            }
-                            for wl in super::input::wrap_prompt_text(raw_line, avail_w.max(1)) {
-                                if crate::bbcode::strip_bbcode(&wl) != wl {
-                                    vrows.push(VirtualRow::Text(wl, base_style));
-                                } else {
-                                    let spans = super::note_viewer::parse_markdown_spans(
-                                        &wl, base_style, syn,
-                                    );
-                                    vrows.push(VirtualRow::StyledLine(ratatui::text::Line::from(
-                                        spans,
-                                    )));
-                                }
-                            }
-                            l_idx += 1;
+                        }
+                        vrows.push(VirtualRow::Blank);
+                    }
+                    MarkdownFormBlock::AlignedText { text, align, dir } => {
+                        let eff_dir = dir.unwrap_or(inherited_dir);
+                        let resolved_align = bashmenu_core::resolve_align(*align, eff_dir);
+                        let expanded = substitute_id_placeholders(text, &modal.committed_vars);
+                        let rendered = crate::markdown::render_commonmark_lines(
+                            &expanded,
+                            width.max(1),
+                            styles,
+                            crate::markdown::CommonMarkRenderOptions {
+                                hide_completed_tasks: false,
+                                allow_bbcode: true,
+                                fill_background: true,
+                            },
+                        );
+                        for (_, line) in rendered {
+                            vrows.push(VirtualRow::AlignedStyledLine {
+                                line,
+                                align: resolved_align,
+                            });
                         }
                         vrows.push(VirtualRow::Blank);
                     }
                     MarkdownFormBlock::Input { prefix, .. } => {
-                        let f_idx = field_counter;
-                        field_counter += 1;
-                        if let Some(f) = self.fields.get(f_idx) {
-                            let start_vr = vrows.len();
+                        let f_idx = counters.field;
+                        counters.field += 1;
+                        if let Some(f) = modal.fields.get(f_idx) {
+                            let start_vr = base_row_offset + vrows.len();
                             for r in 0..f.visible_rows() {
                                 vrows.push(VirtualRow::InputRow {
                                     field_idx: f_idx,
@@ -1409,15 +1543,15 @@ impl InteractiveMarkdownModal {
                                     prefix: if r == 0 { prefix.clone() } else { None },
                                 });
                             }
-                            let end_vr = vrows.len().saturating_sub(1);
+                            let end_vr = base_row_offset + vrows.len().saturating_sub(1);
                             focus_vrows.push((FormFocus::Input(f_idx), start_vr, end_vr));
                             vrows.push(VirtualRow::Blank);
                         }
                     }
                     MarkdownFormBlock::Radio(spec) => {
-                        let r_idx = radio_counter;
-                        radio_counter += 1;
-                        let start_vr = vrows.len();
+                        let r_idx = counters.radio;
+                        counters.radio += 1;
+                        let start_vr = base_row_offset + vrows.len();
                         match spec.layout {
                             RadioLayout::Vertical => {
                                 for opt_idx in 0..spec.options.len() {
@@ -1431,14 +1565,15 @@ impl InteractiveMarkdownModal {
                                 vrows.push(VirtualRow::RadioHorizontalRow { radio_idx: r_idx });
                             }
                         }
-                        let end_vr = vrows.len().saturating_sub(1).max(start_vr);
+                        let end_vr =
+                            (base_row_offset + vrows.len().saturating_sub(1)).max(start_vr);
                         focus_vrows.push((FormFocus::Radio(r_idx), start_vr, end_vr));
                         vrows.push(VirtualRow::Blank);
                     }
                     MarkdownFormBlock::Checkbox(_) => {
-                        let c_idx = checkbox_counter;
-                        checkbox_counter += 1;
-                        let vr = vrows.len();
+                        let c_idx = counters.checkbox;
+                        counters.checkbox += 1;
+                        let vr = base_row_offset + vrows.len();
                         vrows.push(VirtualRow::CheckboxRow {
                             checkbox_idx: c_idx,
                         });
@@ -1446,10 +1581,10 @@ impl InteractiveMarkdownModal {
                         vrows.push(VirtualRow::Blank);
                     }
                     MarkdownFormBlock::Buttons(btns) => {
-                        let start_idx = button_counter;
+                        let start_idx = counters.button;
                         let count = btns.len();
-                        button_counter += count;
-                        let vr = vrows.len();
+                        counters.button += count;
+                        let vr = base_row_offset + vrows.len();
                         vrows.push(VirtualRow::ButtonRow {
                             start_btn_idx: start_idx,
                             count,
@@ -1459,9 +1594,154 @@ impl InteractiveMarkdownModal {
                         }
                         vrows.push(VirtualRow::Blank);
                     }
+                    MarkdownFormBlock::Fieldset {
+                        legend,
+                        align,
+                        dir,
+                        children,
+                    } => {
+                        let eff_dir = dir.unwrap_or(inherited_dir);
+                        let resolved_align = bashmenu_core::resolve_align(*align, eff_dir);
+                        let expanded_legend = legend
+                            .as_ref()
+                            .map(|l| substitute_id_placeholders(l, &modal.committed_vars));
+                        vrows.push(VirtualRow::FieldsetTop {
+                            legend: expanded_legend,
+                            align: resolved_align,
+                        });
+                        let inner_w = width.saturating_sub(4).max(1);
+                        let mut child_vrows = Vec::new();
+                        let child_base = base_row_offset + vrows.len();
+                        build_vrows(
+                            modal,
+                            children,
+                            inner_w,
+                            eff_dir,
+                            styles,
+                            counters,
+                            &mut child_vrows,
+                            focus_vrows,
+                            child_base,
+                        );
+                        // Trim trailing Blank inside fieldset so bottom border sits snugly
+                        while matches!(child_vrows.last(), Some(VirtualRow::Blank)) {
+                            child_vrows.pop();
+                        }
+                        for cv in child_vrows {
+                            vrows.push(VirtualRow::FieldsetBody(Box::new(cv)));
+                        }
+                        vrows.push(VirtualRow::FieldsetBottom);
+                        vrows.push(VirtualRow::Blank);
+                    }
+                    MarkdownFormBlock::Row {
+                        gap,
+                        stack_below,
+                        dir,
+                        cols,
+                    } => {
+                        let eff_dir = dir.unwrap_or(inherited_dir);
+                        if let Some(col_ws) = bashmenu_core::compute_row_column_widths(
+                            cols,
+                            width,
+                            *gap,
+                            *stack_below,
+                        ) {
+                            let row_start = base_row_offset + vrows.len();
+                            let mut col_vrows_list: Vec<Vec<VirtualRow>> =
+                                Vec::with_capacity(cols.len());
+                            for (col, &cw) in cols.iter().zip(col_ws.iter()) {
+                                let mut cv = Vec::new();
+                                build_vrows(
+                                    modal,
+                                    &col.children,
+                                    cw,
+                                    eff_dir,
+                                    styles,
+                                    counters,
+                                    &mut cv,
+                                    focus_vrows,
+                                    row_start,
+                                );
+                                while matches!(cv.last(), Some(VirtualRow::Blank)) {
+                                    cv.pop();
+                                }
+                                col_vrows_list.push(cv);
+                            }
+                            // Compute horizontal x offsets (mirrored right-to-left for RTL)
+                            let mut x_offsets = vec![0u16; cols.len()];
+                            if eff_dir == bashmenu_core::TextDir::Rtl {
+                                let mut cur_x = 0u16;
+                                for idx in (0..cols.len()).rev() {
+                                    x_offsets[idx] = cur_x;
+                                    cur_x = cur_x.saturating_add(col_ws[idx] as u16 + *gap);
+                                }
+                            } else {
+                                let mut cur_x = 0u16;
+                                for idx in 0..cols.len() {
+                                    x_offsets[idx] = cur_x;
+                                    cur_x = cur_x.saturating_add(col_ws[idx] as u16 + *gap);
+                                }
+                            }
+                            let max_h = col_vrows_list.iter().map(|v| v.len()).max().unwrap_or(0);
+                            let mut iterators: Vec<_> =
+                                col_vrows_list.into_iter().map(|v| v.into_iter()).collect();
+                            for _ in 0..max_h {
+                                let mut band = Vec::with_capacity(cols.len());
+                                for idx in 0..cols.len() {
+                                    let cell_vrow =
+                                        iterators[idx].next().unwrap_or(VirtualRow::Blank);
+                                    band.push((x_offsets[idx], col_ws[idx], cell_vrow));
+                                }
+                                vrows.push(VirtualRow::Columns(band));
+                            }
+                            vrows.push(VirtualRow::Blank);
+                        } else {
+                            // Narrow terminal: auto-stack columns vertically at full width
+                            for col in cols {
+                                build_vrows(
+                                    modal,
+                                    &col.children,
+                                    width,
+                                    eff_dir,
+                                    styles,
+                                    counters,
+                                    vrows,
+                                    focus_vrows,
+                                    base_row_offset,
+                                );
+                            }
+                        }
+                    }
                     MarkdownFormBlock::Run { .. } => {}
                 }
             }
+        }
+
+        let mut counters = BuildCounters {
+            field: 0,
+            radio: 0,
+            checkbox: 0,
+            button: 0,
+        };
+        let mut focus_vrows: Vec<(FormFocus, usize, usize)> = Vec::new();
+        let page_dir = self
+            .page_meta
+            .get(self.current_page)
+            .and_then(|m| m.dir)
+            .unwrap_or(bashmenu_core::TextDir::Ltr);
+
+        if let Some(blocks) = self.pages.get(self.current_page) {
+            build_vrows(
+                self,
+                blocks,
+                avail_w,
+                page_dir,
+                styles,
+                &mut counters,
+                &mut vrows,
+                &mut focus_vrows,
+                0,
+            );
         }
 
         let max_scroll = vrows.len().saturating_sub(content_h);
@@ -1479,13 +1759,30 @@ impl InteractiveMarkdownModal {
         let mut checkbox_rects = vec![Rect::default(); self.checkboxes.len()];
         let mut button_rects = vec![Rect::default(); self.buttons.len()];
 
-        for (vis_i, vrow) in vrows.iter().skip(eff_scroll).take(content_h).enumerate() {
-            let y = content_top + vis_i as u16;
+        #[allow(clippy::too_many_arguments)]
+        fn render_vrow(
+            modal: &InteractiveMarkdownModal,
+            vrow: &VirtualRow,
+            row_x: u16,
+            row_w: usize,
+            y: u16,
+            styles: &ResolvedThemeStyles,
+            base_style: Style,
+            buf: &mut Buffer,
+            field_rects: &mut [Rect],
+            radio_rects: &mut [Vec<Rect>],
+            checkbox_rects: &mut [Rect],
+            button_rects: &mut [Rect],
+        ) {
+            if row_w == 0 {
+                return;
+            }
+            let right_bound = row_x.saturating_add(row_w as u16);
             match vrow {
                 VirtualRow::Blank => {}
                 VirtualRow::Text(text, style) => {
                     let spans = crate::bbcode::parse_bbcode_spans(text, *style);
-                    buf.set_line(left_x, y, &ratatui::text::Line::from(spans), avail_w as u16);
+                    buf.set_line(row_x, y, &ratatui::text::Line::from(spans), row_w as u16);
                 }
                 VirtualRow::StyledLine(line) => {
                     let bg_filled = ratatui::text::Line::from(
@@ -1500,27 +1797,160 @@ impl InteractiveMarkdownModal {
                             })
                             .collect::<Vec<_>>(),
                     );
-                    buf.set_line(left_x, y, &bg_filled, avail_w as u16);
+                    buf.set_line(row_x, y, &bg_filled, row_w as u16);
+                }
+                VirtualRow::AlignedStyledLine { line, align } => {
+                    let vis_w: usize = line
+                        .spans
+                        .iter()
+                        .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()))
+                        .sum();
+                    let pad_left = match align {
+                        bashmenu_core::ResolvedAlign::Left => 0,
+                        bashmenu_core::ResolvedAlign::Center => row_w.saturating_sub(vis_w) / 2,
+                        bashmenu_core::ResolvedAlign::Right => row_w.saturating_sub(vis_w),
+                    };
+                    let bg_filled = ratatui::text::Line::from(
+                        line.spans
+                            .iter()
+                            .map(|s| {
+                                let mut st = s.style;
+                                if st.bg.is_none() || st.bg == Some(Color::Reset) {
+                                    st = st.bg(styles.background);
+                                }
+                                ratatui::text::Span::styled(s.content.clone(), st)
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    let target_x = row_x.saturating_add(pad_left as u16);
+                    let rem_w = row_w.saturating_sub(pad_left) as u16;
+                    buf.set_line(target_x, y, &bg_filled, rem_w);
+                }
+                VirtualRow::FieldsetTop { legend, align } => {
+                    if row_w < 2 {
+                        return;
+                    }
+                    let b_style = Style::default().fg(styles.border).bg(styles.background);
+                    let tl = styles.borders.border_top_left.as_str();
+                    let tr = styles.borders.border_top_right.as_str();
+                    let hz = styles.borders.border_horizontal_top.as_str();
+                    let inner_span = row_w.saturating_sub(2);
+                    let mut top = String::with_capacity(row_w * 3);
+                    top.push_str(tl);
+                    if let Some(leg) = legend.as_deref().filter(|s| !s.is_empty()) {
+                        let badge = format!("[ {leg} ]");
+                        let badge_w = unicode_width::UnicodeWidthStr::width(badge.as_str());
+                        if badge_w + 2 <= inner_span {
+                            let rem = inner_span - badge_w;
+                            let left_dashes = match align {
+                                bashmenu_core::ResolvedAlign::Left => 1,
+                                bashmenu_core::ResolvedAlign::Center => rem / 2,
+                                bashmenu_core::ResolvedAlign::Right => rem.saturating_sub(1),
+                            };
+                            let right_dashes = rem.saturating_sub(left_dashes);
+                            for _ in 0..left_dashes {
+                                top.push_str(hz);
+                            }
+                            top.push_str(&badge);
+                            for _ in 0..right_dashes {
+                                top.push_str(hz);
+                            }
+                        } else {
+                            let clipped: String = badge.chars().take(inner_span).collect();
+                            top.push_str(&clipped);
+                        }
+                    } else {
+                        for _ in 0..inner_span {
+                            top.push_str(hz);
+                        }
+                    }
+                    top.push_str(tr);
+                    buf.set_string(row_x, y, &top, b_style);
+                }
+                VirtualRow::FieldsetBody(inner_vrow) => {
+                    if row_w < 2 {
+                        return;
+                    }
+                    let b_style = Style::default().fg(styles.border).bg(styles.background);
+                    buf.set_string(
+                        row_x,
+                        y,
+                        styles.borders.border_vertical_left.as_str(),
+                        b_style,
+                    );
+                    buf.set_string(
+                        row_x + row_w as u16 - 1,
+                        y,
+                        styles.borders.border_vertical_right.as_str(),
+                        b_style,
+                    );
+                    if row_w > 4 {
+                        render_vrow(
+                            modal,
+                            inner_vrow,
+                            row_x + 2,
+                            row_w - 4,
+                            y,
+                            styles,
+                            base_style,
+                            buf,
+                            field_rects,
+                            radio_rects,
+                            checkbox_rects,
+                            button_rects,
+                        );
+                    }
+                }
+                VirtualRow::FieldsetBottom => {
+                    if row_w < 2 {
+                        return;
+                    }
+                    let b_style = Style::default().fg(styles.border).bg(styles.background);
+                    let mut bot = String::with_capacity(row_w * 3);
+                    bot.push_str(styles.borders.border_bottom_left.as_str());
+                    for _ in 0..row_w.saturating_sub(2) {
+                        bot.push_str(styles.borders.border_horizontal_bottom.as_str());
+                    }
+                    bot.push_str(styles.borders.border_bottom_right.as_str());
+                    buf.set_string(row_x, y, &bot, b_style);
+                }
+                VirtualRow::Columns(band) => {
+                    for (x_off, col_w, cell_vrow) in band {
+                        render_vrow(
+                            modal,
+                            cell_vrow,
+                            row_x.saturating_add(*x_off),
+                            *col_w,
+                            y,
+                            styles,
+                            base_style,
+                            buf,
+                            field_rects,
+                            radio_rects,
+                            checkbox_rects,
+                            button_rects,
+                        );
+                    }
                 }
                 VirtualRow::InputRow {
                     field_idx,
                     row_in_field,
                     prefix,
                 } => {
-                    let f = &self.fields[*field_idx];
-                    let is_focused = self.focus == FormFocus::Input(*field_idx);
+                    let f = &modal.fields[*field_idx];
+                    let is_focused = modal.focus == FormFocus::Input(*field_idx);
 
                     let (input_x, rem_w) = if let Some(ref p) = prefix {
-                        let p_expanded = substitute_id_placeholders(p, &self.committed_vars);
+                        let p_expanded = substitute_id_placeholders(p, &modal.committed_vars);
                         let spans = crate::bbcode::parse_bbcode_spans(&p_expanded, base_style);
                         let p_vis = unicode_width::UnicodeWidthStr::width(
                             crate::bbcode::strip_bbcode(&p_expanded).as_str(),
                         )
-                        .min(avail_w.saturating_sub(4));
-                        buf.set_line(left_x, y, &ratatui::text::Line::from(spans), p_vis as u16);
-                        (left_x + p_vis as u16, avail_w.saturating_sub(p_vis))
+                        .min(row_w.saturating_sub(4));
+                        buf.set_line(row_x, y, &ratatui::text::Line::from(spans), p_vis as u16);
+                        (row_x + p_vis as u16, row_w.saturating_sub(p_vis))
                     } else {
-                        (left_x, avail_w)
+                        (row_x, row_w)
                     };
 
                     let box_w = f
@@ -1548,11 +1978,30 @@ impl InteractiveMarkdownModal {
                         && f.spec.scrollbar
                         && f.lines.len() > f.visible_rows()
                         && box_w >= 4;
+                    let bracket_unfocused =
+                        !is_focused && styles.use_unfocused_input_brackets && box_w >= 3;
+                    let text_x = if bracket_unfocused {
+                        input_x + 1
+                    } else {
+                        input_x
+                    };
                     let text_w = if show_sb {
-                        box_w.saturating_sub(1) as usize
+                        box_w.saturating_sub(if bracket_unfocused { 3 } else { 1 }) as usize
+                    } else if bracket_unfocused {
+                        box_w.saturating_sub(2) as usize
                     } else {
                         box_w as usize
                     };
+
+                    if bracket_unfocused {
+                        buf[(input_x, y)].set_char('[').set_style(box_style);
+                        let right_x = if show_sb {
+                            input_x + box_w.saturating_sub(2)
+                        } else {
+                            input_x + box_w.saturating_sub(1)
+                        };
+                        buf[(right_x, y)].set_char(']').set_style(box_style);
+                    }
 
                     let line_idx = f.scroll_y + *row_in_field;
                     if let Some(line_str) = f.lines.get(line_idx) {
@@ -1568,12 +2017,12 @@ impl InteractiveMarkdownModal {
                         } else {
                             chars.iter().skip(h_scroll).take(text_w).collect()
                         };
-                        buf.set_string(input_x, y, &visible, box_style);
+                        buf.set_string(text_x, y, &visible, box_style);
 
                         if is_focused && line_idx == f.cursor_row {
                             let cur_vis_x = f.cursor_col.saturating_sub(h_scroll);
                             if cur_vis_x < text_w {
-                                let cx = input_x + cur_vis_x as u16;
+                                let cx = text_x + cur_vis_x as u16;
                                 let cur_ch = if f.spec.masked && f.cursor_col < chars.len() {
                                     '*'
                                 } else {
@@ -1581,7 +2030,7 @@ impl InteractiveMarkdownModal {
                                 };
                                 buf[(cx, y)]
                                     .set_char(cur_ch)
-                                    .set_style(box_style.add_modifier(Modifier::REVERSED));
+                                    .set_style(ResolvedThemeStyles::cursor_style_for(box_style));
                             }
                         }
                     }
@@ -1599,14 +2048,14 @@ impl InteractiveMarkdownModal {
                     }
                 }
                 VirtualRow::RadioOptionRow { radio_idx, opt_idx } => {
-                    if let Some(r) = self.radios.get(*radio_idx) {
+                    if let Some(r) = modal.radios.get(*radio_idx) {
                         if let Some(opt) = r.spec.options.get(*opt_idx) {
-                            let is_focused = self.focus == FormFocus::Radio(*radio_idx);
+                            let is_focused = modal.focus == FormFocus::Radio(*radio_idx);
                             let is_sel = r.selected == *opt_idx;
                             let glyph = if is_sel { "(●)" } else { "( )" };
-                            let opt_text = substitute_id_placeholders(opt, &self.committed_vars);
+                            let opt_text = substitute_id_placeholders(opt, &modal.committed_vars);
                             let line_str = format!(" {glyph} {opt_text} ");
-                            let clipped: String = line_str.chars().take(avail_w).collect();
+                            let clipped: String = line_str.chars().take(row_w).collect();
                             let style = if is_focused && is_sel {
                                 styles.highlight.add_modifier(Modifier::BOLD)
                             } else if is_sel {
@@ -1619,24 +2068,23 @@ impl InteractiveMarkdownModal {
                             } else {
                                 base_style
                             };
-                            buf.set_string(left_x, y, &clipped, style);
+                            buf.set_string(row_x, y, &clipped, style);
                             radio_rects[*radio_idx][*opt_idx] =
-                                Rect::new(left_x, y, clipped.chars().count() as u16, 1);
+                                Rect::new(row_x, y, clipped.chars().count() as u16, 1);
                         }
                     }
                 }
                 VirtualRow::RadioHorizontalRow { radio_idx } => {
-                    if let Some(r) = self.radios.get(*radio_idx) {
-                        let is_focused = self.focus == FormFocus::Radio(*radio_idx);
-                        let mut cur_x = left_x;
-                        let right_bound = inner.x + inner.width.saturating_sub(1);
+                    if let Some(r) = modal.radios.get(*radio_idx) {
+                        let is_focused = modal.focus == FormFocus::Radio(*radio_idx);
+                        let mut cur_x = row_x;
                         for (opt_idx, opt) in r.spec.options.iter().enumerate() {
                             if cur_x >= right_bound {
                                 break;
                             }
                             let is_sel = r.selected == opt_idx;
                             let glyph = if is_sel { "(●)" } else { "( )" };
-                            let opt_text = substitute_id_placeholders(opt, &self.committed_vars);
+                            let opt_text = substitute_id_placeholders(opt, &modal.committed_vars);
                             let item_str = format!(" {glyph} {opt_text} ");
                             let max_chars = (right_bound - cur_x) as usize;
                             let clipped: String = item_str.chars().take(max_chars).collect();
@@ -1658,12 +2106,12 @@ impl InteractiveMarkdownModal {
                     }
                 }
                 VirtualRow::CheckboxRow { checkbox_idx } => {
-                    if let Some(cb) = self.checkboxes.get(*checkbox_idx) {
-                        let is_focused = self.focus == FormFocus::Checkbox(*checkbox_idx);
+                    if let Some(cb) = modal.checkboxes.get(*checkbox_idx) {
+                        let is_focused = modal.focus == FormFocus::Checkbox(*checkbox_idx);
                         let glyph = if cb.checked { "[x]" } else { "[ ]" };
-                        let lbl = substitute_id_placeholders(&cb.spec.label, &self.committed_vars);
+                        let lbl = substitute_id_placeholders(&cb.spec.label, &modal.committed_vars);
                         let line_str = format!(" {glyph} {lbl} ");
-                        let clipped: String = line_str.chars().take(avail_w).collect();
+                        let clipped: String = line_str.chars().take(row_w).collect();
                         let style = if is_focused {
                             styles.highlight.add_modifier(Modifier::BOLD)
                         } else if cb.checked {
@@ -1674,23 +2122,22 @@ impl InteractiveMarkdownModal {
                         } else {
                             base_style
                         };
-                        buf.set_string(left_x, y, &clipped, style);
+                        buf.set_string(row_x, y, &clipped, style);
                         checkbox_rects[*checkbox_idx] =
-                            Rect::new(left_x, y, clipped.chars().count() as u16, 1);
+                            Rect::new(row_x, y, clipped.chars().count() as u16, 1);
                     }
                 }
                 VirtualRow::ButtonRow {
                     start_btn_idx,
                     count,
                 } => {
-                    let mut cur_x = left_x;
-                    let right_bound = inner.x + inner.width.saturating_sub(1);
+                    let mut cur_x = row_x;
                     for offset in 0..*count {
                         let idx = start_btn_idx + offset;
-                        let Some(spec) = self.buttons.get(idx) else {
+                        let Some(spec) = modal.buttons.get(idx) else {
                             continue;
                         };
-                        let label = Self::button_label(spec);
+                        let label = InteractiveMarkdownModal::button_label(spec);
                         let rendered = format!(" [ {label} ] ");
                         let btn_w = rendered.chars().count() as u16;
                         if cur_x >= right_bound {
@@ -1709,7 +2156,7 @@ impl InteractiveMarkdownModal {
                                 styles.modal_yes_button.add_modifier(Modifier::BOLD)
                             }
                         };
-                        let btn_style = if self.focus == FormFocus::Button(idx) {
+                        let btn_style = if modal.focus == FormFocus::Button(idx) {
                             base_btn.add_modifier(Modifier::BOLD | Modifier::REVERSED)
                         } else {
                             base_btn
@@ -1720,6 +2167,24 @@ impl InteractiveMarkdownModal {
                     }
                 }
             }
+        }
+
+        for (vis_i, vrow) in vrows.iter().skip(eff_scroll).take(content_h).enumerate() {
+            let y = content_top + vis_i as u16;
+            render_vrow(
+                self,
+                vrow,
+                left_x,
+                avail_w,
+                y,
+                styles,
+                base_style,
+                buf,
+                &mut field_rects,
+                &mut radio_rects,
+                &mut checkbox_rects,
+                &mut button_rects,
+            );
         }
 
         *self.last_field_rects.borrow_mut() = field_rects;
@@ -1870,7 +2335,7 @@ According to my records, your name is \"{id:guestName}\".
     fn test_interactive_markdown_modal_arrow_and_page_scrolling() {
         let mut md = String::new();
         for i in 1..=30 {
-            md.push_str(&format!("Line {i}\n"));
+            md.push_str(&format!("- Line {i}\n"));
         }
         md.push_str("Name: {input: default=\"test\": id=\"name\"}\n");
         let blocks = parse_markdown_form_blocks(&md);
@@ -2257,5 +2722,96 @@ OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
             modal.scroll_offset < bottom_scroll,
             "Shift+Tab back to top controls must auto-scroll viewport up"
         );
+    }
+
+    #[test]
+    fn test_imh_fieldset_responsive_row_and_rtl_rendering() {
+        let doc_src = r##"<section id="main" title="Layout Test">
+<center>Centered Banner</center>
+<row gap="2" stack-below="60">
+<col width="50%">
+<fieldset>
+<legend>Database</legend>
+<label>Host:</label> <input name="db_host" value="127.0.0.1" />
+</fieldset>
+</col>
+<col width="50%">
+<fieldset>
+<legend>Options</legend>
+<input type="checkbox" name="tls" checked /> Enable TLS
+</fieldset>
+</col>
+</row>
+</section>
+"##;
+        let doc = bashmenu_core::parse_interactive_markdown_doc(doc_src);
+        let mut modal = InteractiveMarkdownModal::from_pages("Layout Test", doc.pages)
+            .with_page_meta(doc.page_meta);
+        modal.width_percent = Some(90);
+        modal.height_percent = Some(80);
+        let styles = ResolvedThemeStyles::builtin_default();
+
+        // 1. Wide terminal (100x26): both fieldsets render side-by-side on the SAME row
+        let wide_area = Rect::new(0, 0, 100, 26);
+        let mut wide_buf = Buffer::empty(wide_area);
+        modal.render(wide_area, &styles, &mut wide_buf);
+        let mut wide_lines = Vec::new();
+        for y in 0..wide_area.height {
+            let mut row = String::new();
+            for x in 0..wide_area.width {
+                row.push_str(wide_buf[(x, y)].symbol());
+            }
+            wide_lines.push(row);
+        }
+        assert!(
+            wide_lines
+                .iter()
+                .any(|l| l.contains("[ Database ]") && l.contains("[ Options ]")),
+            "Wide terminal must render both fieldset legends side-by-side:\n{}",
+            wide_lines.join("\n")
+        );
+        // Nested interactive widgets inside columns/fieldsets are focusable & have hit rects
+        assert_eq!(modal.fields.len(), 1);
+        assert_eq!(modal.checkboxes.len(), 1);
+        assert!(modal.last_field_rects.borrow()[0].width > 0);
+        assert!(modal.last_checkbox_rects.borrow()[0].width > 0);
+
+        // 2. Narrow terminal (52x26): auto-stacks vertically (legends on different rows)
+        let narrow_area = Rect::new(0, 0, 52, 26);
+        let mut narrow_buf = Buffer::empty(narrow_area);
+        modal.render(narrow_area, &styles, &mut narrow_buf);
+        let mut narrow_lines = Vec::new();
+        for y in 0..narrow_area.height {
+            let mut row = String::new();
+            for x in 0..narrow_area.width {
+                row.push_str(narrow_buf[(x, y)].symbol());
+            }
+            narrow_lines.push(row);
+        }
+        let db_row = narrow_lines
+            .iter()
+            .position(|l| l.contains("[ Database ]"))
+            .expect("Database fieldset must render when stacked");
+        let opt_row = narrow_lines
+            .iter()
+            .position(|l| l.contains("[ Options ]"))
+            .expect("Options fieldset must render when stacked");
+        assert!(
+            opt_row > db_row,
+            "Narrow terminal must stack Options below Database (db={db_row}, opt={opt_row})"
+        );
+
+        // Verify goto_page_by_id navigates across <section> pages
+        let multi = bashmenu_core::parse_interactive_markdown_doc(
+            "<section id=\"p1\" title=\"P1\">\nHello\n</section>\n<section id=\"p2\" title=\"P2\">\nWorld\n</section>\n",
+        );
+        let mut m2 =
+            InteractiveMarkdownModal::from_pages("P1", multi.pages).with_page_meta(multi.page_meta);
+        assert_eq!(m2.current_page, 0);
+        assert!(m2.goto_page_by_id("p2"));
+        assert_eq!(m2.current_page, 1);
+        assert!(m2.goto_page_by_id("#p1"));
+        assert_eq!(m2.current_page, 0);
+        assert!(!m2.goto_page_by_id("nonexistent"));
     }
 }

@@ -1192,6 +1192,81 @@ fn test_radio_modal_interaction() {
 }
 
 #[test]
+fn test_radio_modal_overflow_marquee_and_ellipsis() {
+    let options = vec![
+        (
+            "below_items".to_string(),
+            "Below \"Notes [{notebooks_dir}/notes.yml]\" (as items)".to_string(),
+        ),
+        (
+            "below_folder".to_string(),
+            "Below \"Notes [{notebooks_dir}/notes.yml]\" (as subfolder)".to_string(),
+        ),
+    ];
+    let mut modal = RadioModal::new(
+        "Import Menu",
+        "Import \"New submenu\" (9 items):",
+        options,
+        "below_items",
+    );
+    let styles = ResolvedThemeStyles::default();
+    let area = Rect::new(0, 0, 80, 24);
+
+    let row_text = |buf: &Buffer, y: u16, x_start: u16, x_end: u16| -> String {
+        (x_start..x_end)
+            .map(|x| buf[(x, y)].symbol())
+            .collect::<String>()
+    };
+
+    // Initial render at offset 0
+    let mut buf0 = Buffer::empty(area);
+    let inner = modal.render(area, &styles, &mut buf0);
+    let opt0_y = inner.y + 3;
+    let opt1_y = inner.y + 4;
+    let right_border_x = inner.x + inner.width;
+
+    // Unfocused overflowing row 2 should be cleanly truncated with an ellipsis
+    let row1_before = row_text(&buf0, opt1_y, inner.x, right_border_x);
+    assert!(
+        row1_before.contains('…'),
+        "Unfocused overflowing option should end with ellipsis, got: {row1_before:?}"
+    );
+    // Border must remain intact
+    assert_eq!(buf0[(right_border_x, opt0_y)].symbol(), "│");
+    assert_eq!(buf0[(right_border_x, opt1_y)].symbol(), "│");
+
+    let row0_before = row_text(&buf0, opt0_y, inner.x, right_border_x);
+    assert!(
+        row0_before.contains("(●) 1. "),
+        "Radio prefix must remain visible, got: {row0_before:?}"
+    );
+
+    // Tick marquee past initial pause (default 4 ticks) plus several scroll steps
+    for _ in 0..12 {
+        modal.tick_marquee();
+    }
+    assert!(modal.marquee.offset > 0);
+
+    let mut buf1 = Buffer::empty(area);
+    modal.render(area, &styles, &mut buf1);
+    let row0_after = row_text(&buf1, opt0_y, inner.x, right_border_x);
+    assert!(
+        row0_after.contains("(●) 1. "),
+        "Radio prefix must stay pinned while label marquees, got: {row0_after:?}"
+    );
+    assert_ne!(
+        row0_before, row0_after,
+        "Highlighted overflowing option must scroll via marquee"
+    );
+    assert_eq!(buf1[(right_border_x, opt0_y)].symbol(), "│");
+
+    // Moving cursor resets marquee offset to 0
+    modal.handle_key(KeyCode::Down);
+    assert_eq!(modal.cursor_idx, 1);
+    assert_eq!(modal.marquee.offset, 0);
+}
+
+#[test]
 fn test_note_editor_initial_cursor_and_ctrl_word_navigation() {
     use crossterm::event::KeyModifiers;
 
@@ -1697,6 +1772,7 @@ fn test_theme_picker_alphabetical_order() {
     assert_eq!(
         picker.themes,
         vec![
+            "[ default ]",
             "alaska-mountain",
             "Cyberpunk",
             "dracula",
@@ -1707,7 +1783,7 @@ fn test_theme_picker_alphabetical_order() {
             "tokyo_night",
         ]
     );
-    assert_eq!(picker.selected_idx, 2);
+    assert_eq!(picker.selected_idx, 3);
 }
 
 #[test]
@@ -1720,11 +1796,13 @@ fn test_color_picker_modal_truecolor_and_tabs() {
     assert_eq!(modal256.tab, ColorPickerTab::Palette256);
     assert_eq!(modal256.selected_256, 145);
 
-    // Tab key cycles through Palette256 -> TrueColorHsv -> HexInput -> Palette256
+    // Tab key cycles through Palette256 -> TrueColorHsv -> HexInput -> ThemePalette -> Palette256
     modal256.handle_key(KeyCode::Tab);
     assert_eq!(modal256.tab, ColorPickerTab::TrueColorHsv);
     modal256.handle_key(KeyCode::Tab);
     assert_eq!(modal256.tab, ColorPickerTab::HexInput);
+    modal256.handle_key(KeyCode::Tab);
+    assert_eq!(modal256.tab, ColorPickerTab::ThemePalette);
     modal256.handle_key(KeyCode::Tab);
     assert_eq!(modal256.tab, ColorPickerTab::Palette256);
 
@@ -1832,17 +1910,55 @@ fn test_color_picker_modal_truecolor_and_tabs() {
         Some(Some(Color::Reset))
     );
 
-    // Mouse click on [Del: Inherit] header tab (col: inner_area.x + 55, row: inner_area.y)
-    let mouse_inherit_tab = MouseEvent {
+    // Mouse click on [4: Theme] header tab (col: inner_area.x + 54, row: inner_area.y) switches to ThemePalette
+    let mouse_theme_tab = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: inner_area.x + 55,
+        column: inner_area.x + 54,
         row: inner_area.y,
         modifiers: crossterm::event::KeyModifiers::empty(),
     };
-    let mut modal_inherit3 = ColorPickerModal::new("Inherit Test 3", Color::Indexed(42));
+    let mut modal_theme_tab = ColorPickerModal::new("Theme Tab Test", Color::Indexed(42))
+        .with_theme_palette(vec![
+            Color::Indexed(0),
+            Color::Indexed(15),
+            Color::Rgb(255, 85, 0),
+        ]);
+    assert_eq!(modal_theme_tab.handle_mouse(mouse_theme_tab, area), None);
+    assert_eq!(modal_theme_tab.tab, ColorPickerTab::ThemePalette);
+
+    // Tab header bar renders [4: Theme] and omits [Del: Inherit]
+    let mut tbuf = Buffer::empty(area);
+    let (tinner, _) = modal_theme_tab.render(area, &styles, &mut tbuf);
+    let header_row: String = (tinner.x..tinner.x + tinner.width)
+        .map(|x| tbuf[(x, tinner.y)].symbol())
+        .collect();
+    assert!(
+        header_row.contains("[4: Theme]"),
+        "Expected [4: Theme] in tab header: {header_row}"
+    );
+    assert!(
+        !header_row.contains("Del: Inherit"),
+        "Header bar must not contain [Del: Inherit]: {header_row}"
+    );
+
+    // Keyboard navigation and mouse click on 4: Theme swatches
+    modal_theme_tab.handle_key(KeyCode::Home);
+    assert_eq!(modal_theme_tab.current_color, Color::Indexed(0));
+    modal_theme_tab.handle_key(KeyCode::Right);
+    assert_eq!(modal_theme_tab.current_color, Color::Indexed(15));
+    modal_theme_tab.handle_key(KeyCode::Right);
+    assert_eq!(modal_theme_tab.current_color, Color::Rgb(255, 85, 0));
+
+    // Click swatch index 1 (col = inner.x + 2 + 3, row = inner.y + 2) commits Color::Indexed(15)
+    let click_swatch1 = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: tinner.x + 5,
+        row: tinner.y + 2,
+        modifiers: crossterm::event::KeyModifiers::empty(),
+    };
     assert_eq!(
-        modal_inherit3.handle_mouse(mouse_inherit_tab, area),
-        Some(Some(Color::Reset))
+        modal_theme_tab.handle_mouse(click_swatch1, area),
+        Some(Some(Color::Indexed(15)))
     );
 
     // Mouse click on [ Inherit (-1) ] palette button (col: inner_area.x + 54, row: inner_area.y + 12)
@@ -2611,7 +2727,7 @@ fn test_notebook_viewer_and_editor_ui_bugfixes() {
     // 3. Scrollbar visible -> right margin increased by 1 (code block right corner shifts left by 1)
     let long_md = format!(
         "```rust\nlet y = 1;\n```\n{}",
-        (0..40).map(|i| format!("Line {i}\n")).collect::<String>()
+        (0..40).map(|i| format!("- Line {i}\n")).collect::<String>()
     );
     let mut long_viewer = NoteViewerModal::new("Long Note", "notes.yml", &long_md);
     let mut lbuf = Buffer::empty(area);
@@ -3059,6 +3175,20 @@ fn test_color_picker_derive_from_background_image_swatches() {
         cb_row_hex
     );
 
+    // Switch to 4: Theme tab -> Derive checkbox must also be hidden
+    picker.handle_key(KeyCode::Tab);
+    assert_eq!(picker.tab, ColorPickerTab::ThemePalette);
+    let mut buf_theme = Buffer::empty(area);
+    picker.render(area, &styles, &mut buf_theme);
+    let cb_row_theme: String = (inner1.x..inner1.x + inner1.width)
+        .map(|x| buf_theme[(x, cb_y)].symbol())
+        .collect();
+    assert!(
+        !cb_row_theme.contains("Derive From Background Image"),
+        "Derive checkbox must be hidden on Theme tab (got: {:?})",
+        cb_row_theme
+    );
+
     // Switch back to 256 tab and toggle Derive OFF via mouse click on checkbox
     picker.handle_key(KeyCode::Tab);
     assert_eq!(picker.tab, ColorPickerTab::Palette256);
@@ -3134,6 +3264,7 @@ fn test_note_viewer_and_editor_use_theme_syntax_palette() {
 **Bold** *Italic* ~~Old~~ `inline()` [Docs](https://example.com)
 > Quoted note
 1. Ordered item
+
 | Col A | Col B |
 | --- | --- |
 | val1 | val2 |
@@ -3141,7 +3272,7 @@ fn test_note_viewer_and_editor_use_theme_syntax_palette() {
 
     let mut viewer = NoteViewerModal::new("Theme Test", "notes.yml", md);
     // Select last line so heading/inline lines are rendered without REVERSED
-    viewer.selected_line = 7;
+    viewer.selected_line = 8;
     viewer.follow_selection = false;
     let area = Rect::new(0, 0, 78, 24);
     let mut buf = Buffer::empty(area);
@@ -3186,16 +3317,16 @@ fn test_note_viewer_and_editor_use_theme_syntax_palette() {
     let (q_fg, _) = find_cell_fg(3, "│").expect("Blockquote bar rendered");
     assert_eq!(q_fg, custom_quote);
 
-    // Row 5..9: GFM table renders with box borders (syntax.punctuation) and header (syntax.heading)
-    let (top_fg, _) = find_cell_fg(5, "┌").expect("Table top-left box border rendered");
+    // Row 6..10: GFM table renders with box borders (syntax.punctuation) and header (syntax.heading)
+    let (top_fg, _) = find_cell_fg(6, "┌").expect("Table top-left box border rendered");
     assert_eq!(top_fg, custom_punct);
-    let (p_fg, _) = find_cell_fg(6, "│").expect("Table header vertical border rendered");
+    let (p_fg, _) = find_cell_fg(7, "│").expect("Table header vertical border rendered");
     assert_eq!(p_fg, custom_punct);
-    let (th_fg, _) = find_cell_fg(6, "C").expect("Table header 'C' rendered");
+    let (th_fg, _) = find_cell_fg(7, "C").expect("Table header 'C' rendered");
     assert_eq!(th_fg, custom_heading);
-    let (mid_fg, _) = find_cell_fg(7, "├").expect("Table header divider rendered");
+    let (mid_fg, _) = find_cell_fg(8, "├").expect("Table header divider rendered");
     assert_eq!(mid_fg, custom_punct);
-    let (bot_fg, _) = find_cell_fg(9, "└").expect("Table bottom-left box border rendered");
+    let (bot_fg, _) = find_cell_fg(10, "└").expect("Table bottom-left box border rendered");
     assert_eq!(bot_fg, custom_punct);
 
     // InteractiveMarkdownModal renders GFM tables with box borders and theme syntax colors
