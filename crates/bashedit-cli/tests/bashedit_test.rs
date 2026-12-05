@@ -927,3 +927,39 @@ fn test_bashedit_permanent_status_badges_option2_and_compact() {
         vec!["ws", "AI", "WRP", "SYN:Rust", "CAPS", "num", "scrl", "[Mod]"]
     );
 }
+
+#[test]
+fn test_swap_idle_flush_and_paste_immediate_flush() {
+    use bashedit_cli::{read_swap_file, EditorBuffer};
+    use std::time::Duration;
+
+    let tmp_dir = std::env::temp_dir().join(format!("bashedit_idle_swp_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let file_path = tmp_dir.join("notes.txt");
+    std::fs::write(&file_path, "initial").unwrap();
+
+    let mut buf = EditorBuffer::open(&file_path).expect("open file");
+    buf.cursor_col = 7;
+
+    // 1. Type fewer than 20 chars -> idle flush persists them to .swp
+    for ch in " + short".chars() {
+        buf.insert_char(ch);
+    }
+    assert!(buf.keystroke_counter > 0 && buf.keystroke_counter < 20);
+    assert!(buf.flush_swap_if_idle(Duration::ZERO));
+    assert_eq!(buf.keystroke_counter, 0);
+    let (_, recovered) = read_swap_file(&buf.swap_path).expect("read swap after idle flush");
+    assert_eq!(recovered, vec!["initial + short".to_string()]);
+
+    // 2. Paste flushes immediately without waiting for 20 edits or idle timeout
+    assert!(buf.paste_text("\npasted line"));
+    assert_eq!(buf.keystroke_counter, 0);
+    let (_, recovered2) = read_swap_file(&buf.swap_path).expect("read swap after paste");
+    assert_eq!(
+        recovered2,
+        vec!["initial + short".to_string(), "pasted line".to_string()]
+    );
+
+    buf.cleanup_swap();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

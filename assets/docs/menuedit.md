@@ -73,6 +73,14 @@ menuedit
 | `>` / `<` | Indent into previous sibling / outdent. |
 | `s` / `Ctrl+S` | Save `bashmenu.mnu` to disk. |
 
+Linked external menus (`type: menu`, badge `[MNU]`) appear in the tree and
+inspector as leaf link nodes so saving `bashmenu.mnu` never swallows the
+external `.mnu` file. When picking or linking a `.mnu` file in
+`ItemEditModal` (via `type: menu` or `{menu: <path>}`), default or empty
+Title and Icon fields auto-populate from that file's top-level `title:` and
+`icon:`. Pressing `F4` in `bashmenu` while viewing a linked menu opens that
+linked `.mnu` file directly in `menuedit`.
+
 <!-- TODO: insert screenshot of ItemEditModal property editor -->
 
 ---
@@ -81,10 +89,10 @@ menuedit
 ## Changing Item Types
 
 Press `t` (or `Ctrl+T`) on any item to open the type picker (including
-`theme_selector` and `layout_picker`, which opens the shared HTML layout
-picker). Changing an item's type migrates its main payload (`action`,
-`command`, `script`, `file`, or `key`) and prunes fields that no longer
-apply.
+`menu` (`[MNU]`), `theme_selector`, and `layout_picker`, which opens the
+shared HTML layout picker). Changing an item's type migrates its main
+payload (`action`, `command`, `script`, `file`, or `key`) and prunes fields
+that no longer apply.
 
 ---
 
@@ -98,13 +106,15 @@ You can reuse or share parts of a menu using the `[F6] Import` and
   valid `.mnu` file. After reading and checking the file, a placement dialog
   displays its title and item count so you can insert the contents into the
   selected submenu folder or directly below the selected entry—either
-  unwrapped as individual items or wrapped inside a new subfolder. Importing
-  marks the menu as modified until you save with `Ctrl+S` (or `s`).
+  unwrapped as individual items or wrapped inside a new subfolder (which
+  restores both top-level `title:` and `icon:`). Importing marks the menu as
+  modified until you save with `Ctrl+S` (or `s`).
 - **Export (`F7` / `[F7] Export`):** Opens a scope dialog asking whether to
   export only the currently selected folder or item or the entire menu. It
   then opens a Save As file picker pre-filled with a slugified `.mnu`
   filename derived from the title and writes a standalone `.mnu` YAML file
-  to disk.
+  to disk, preserving a selected submenu or item's `title:` and `icon:` at
+  the top level.
 
 ---
 

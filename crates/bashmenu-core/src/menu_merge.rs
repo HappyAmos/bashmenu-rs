@@ -454,6 +454,7 @@ pub fn apply_merge(
     MenuSchema {
         version: vanilla.version.clone(),
         title: user.title.clone(),
+        icon: user.icon.clone().or_else(|| vanilla.icon.clone()),
         items: merged_items,
         extra: user.extra.clone(),
     }
@@ -489,6 +490,7 @@ mod tests {
         let user = MenuSchema {
             version: "0.0.1".to_string(),
             title: "Menu".to_string(),
+            icon: None,
             items: vec![
                 MenuItem::divider(),
                 make_item("Status Gutter", "status.sh"),
@@ -500,6 +502,7 @@ mod tests {
         let vanilla = MenuSchema {
             version: "0.0.1".to_string(),
             title: "Menu".to_string(),
+            icon: None,
             items: vec![
                 MenuItem::divider(),
                 make_item("Status Gutter", "status.sh"),
@@ -541,6 +544,7 @@ mod tests {
         let user = MenuSchema {
             version: "0.0.1".to_string(),
             title: "Menu".to_string(),
+            icon: None,
             items: vec![user_item.clone()],
             extra: HashMap::new(),
         };
@@ -548,6 +552,7 @@ mod tests {
         let vanilla = MenuSchema {
             version: "0.0.1".to_string(),
             title: "Menu".to_string(),
+            icon: None,
             items: vec![vanilla_item.clone()],
             extra: HashMap::new(),
         };
@@ -589,6 +594,7 @@ mod tests {
         let user = MenuSchema {
             version: "0.0.1".to_string(),
             title: "Menu".to_string(),
+            icon: None,
             items: vec![make_submenu(
                 "Options & Settings",
                 vec![
@@ -602,6 +608,7 @@ mod tests {
         let vanilla = MenuSchema {
             version: "0.0.1".to_string(),
             title: "Menu".to_string(),
+            icon: None,
             items: vec![make_submenu(
                 "Options & Settings",
                 vec![

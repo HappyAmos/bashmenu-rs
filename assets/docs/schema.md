@@ -56,6 +56,7 @@ Top-level YAML keys:
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or `50..2000` ms. |
 | `framebuffer` | string | — | `"auto"`, `"true"`, or `"false"`. |
 | `locale` | string | — | Locale code (e.g., `"en_US"`, `"es_ES"`). |
+| `max_menu_depth` | int | `16` (min `1`) | Maximum allowed nesting depth for linked external menus and submenus. |
 
 ### `settings.plugins` Keys
 
@@ -100,12 +101,21 @@ items:
               window_percent: 60
 ```
 
+`.mnu` files also support an optional top-level `icon:` field alongside
+`title:` and `items:`. `menuedit` preserves `icon:` on `F7` Export and
+restores it on `F6` Import (when wrapped as a subfolder) or when linking via
+`type: menu` / `{menu: <path>}`.
+
 ### Valid `type` Values
 
-`command` (default), `script`, `submenu`, `editor`, `config`, `toggle`,
+`command` (default), `script`, `submenu`, `menu`, `editor`, `config`, `toggle`,
 `radio`, `config_radio`, `confirm`, `message`, `popup`, `info`, `imarkdown`,
 `imh`, `ihtml`, `python`, `inject_block`, `theme_selector`, `layout_picker`,
 `notebook`, `toast`, `{divider}`, `builtin`, `back`, `exit`, `action`.
+
+- **`menu`:** Links an external `.mnu` file (via `file`, `action`, or
+  `command`) as a live submenu loaded lazily on open and rendered verbatim
+  without auto-injected navigation items.
 
 ### Common Item Properties
 
@@ -115,7 +125,7 @@ items:
 | `icon` | string | Leading glyph in 4-column icon slot. |
 | `action` / `command` | string | Shell command or built-in macro. |
 | `script` | string | Script path for `type: script`. |
-| `file` | string | File path for `editor` or `notebook`. |
+| `file` | string | File path for `editor`, `notebook`, or `menu`. |
 | `key` | string | Config key for `config` / `toggle` / `radio`. |
 | `prompt` / `message` | string | Prompt or body text for modals. |
 | `start_dir` | string | Working directory for execution. |
@@ -175,10 +185,15 @@ items:
 ### Color Value Formats by Palette Tier
 
 Every theme can define up to three palette tiers (`"256"`, `"16"`, and `"8"`).
-Quote the tier keys so YAML treats them as strings:
+Quote the tier keys so YAML treats them as strings. There is no separate
+`"truecolor"` YAML tier key — **TrueColor (24-bit RGB) palettes use the
+`"256"` tier** with 6-digit hex colors (`"#RRGGBB"`).
 
 - **`"256"` tier:** Accepts an ANSI-256 index (`0`..`255`), a 6-digit hex
-  color (`"#070127"`), or `-1` (inherit).
+  color (`"#070127"`), or `-1` (inherit). On TrueColor terminals
+  (`COLORTERM=truecolor` or `24bit`), those hex values render at full 24-bit
+  RGB; on 256-color terminals, BashMenu reads the same `"256"` tier and
+  automatically downsamples hex values to the nearest ANSI-256 index.
 - **`"16"` tier:** Accepts `0`..`15`, `-1`, or a named constant
   (`COLOR_BLACK`, `COLOR_RED`, `COLOR_GREEN`, `COLOR_YELLOW`, `COLOR_BLUE`,
   `COLOR_MAGENTA`, `COLOR_CYAN`, `COLOR_WHITE`, `COLOR_GREY`/`COLOR_GRAY`,

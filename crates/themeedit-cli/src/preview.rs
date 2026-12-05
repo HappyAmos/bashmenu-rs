@@ -952,7 +952,12 @@ pub fn render_preview_pane_with_layout(
             buf.set_string(p_inner_x, p_inner_y + 1, &sep_str, preview_styles.divider);
 
             // 2. Editor Text Content with Line Numbers, Whitespace, and Selection
-            let rows_area_end = right_area.y + right_area.height.saturating_sub(3);
+            let bot_y = right_area.y + right_area.height.saturating_sub(1);
+            let status_y = bot_y.saturating_sub(1);
+            let help_r2_y = status_y.saturating_sub(1);
+            let help_r1_y = help_r2_y.saturating_sub(1);
+            let divider_y = help_r1_y.saturating_sub(1);
+            let rows_area_end = divider_y;
             let lines: Vec<Line> = vec![
                 Line::from(vec![
                     Span::styled(" 1 │ ", preview_styles.line_numbers),
@@ -996,54 +1001,78 @@ pub fn render_preview_pane_with_layout(
                 buf.set_line(p_inner_x, y, &full_line, p_avail_w);
             }
 
-            // 3. Status Bar
-            let bot_y = right_area.y + right_area.height.saturating_sub(1);
-            let footer_y = bot_y.saturating_sub(1);
-            let status_y = footer_y.saturating_sub(1);
+            // 3. Bottom Divider above Help Gutter (matches real bashedit Row H - 4)
+            if divider_y > p_inner_y + 1 {
+                buf.set_string(p_inner_x, divider_y, &sep_str, preview_styles.divider);
+            }
 
-            buf.set_string(
-                right_area.x,
-                status_y,
-                &b.border_vertical_left,
-                border_style,
-            );
-            buf.set_string(
-                right_area.x + right_area.width - 1,
-                status_y,
-                &b.border_vertical_right,
-                border_style,
-            );
-            let status_text = format!(
-                " NORMAL │ bashmenu.yml │ utf-8 │ 6L, 128B │ 3:12 {:<width$}",
-                "",
-                width = p_avail_w.saturating_sub(48) as usize
-            );
-            buf.set_string(p_inner_x, status_y, &status_text, preview_styles.highlight);
+            // 4. Two-Row Help Gutter / Legend (matches real bashedit Row H - 3 & H - 2)
+            if help_r1_y > p_inner_y + 1 {
+                let r1_items = [
+                    "F1 Help",
+                    "F2 WS",
+                    "F5 Macros",
+                    "F6 MD",
+                    "F7 Num",
+                    "F9 Wrap",
+                    "F10 Spell",
+                ];
+                let (line_r1, _) =
+                    bashmenu_tui::spread_gutter_line_layout(&r1_items, p_avail_w as usize);
+                buf.set_string(
+                    p_inner_x,
+                    help_r1_y,
+                    " ".repeat(p_avail_w as usize),
+                    preview_styles.footer,
+                );
+                let clipped_r1: String = line_r1.chars().take(p_avail_w as usize).collect();
+                buf.set_string(p_inner_x, help_r1_y, &clipped_r1, preview_styles.help_text);
+            }
+            if help_r2_y > p_inner_y + 1 {
+                let r2_items = [
+                    "F12 Fix", "^N Tab", "^O Open", "^S Save", "^W Find", "^Q Exit",
+                ];
+                let (line_r2, _) =
+                    bashmenu_tui::spread_gutter_line_layout(&r2_items, p_avail_w as usize);
+                buf.set_string(
+                    p_inner_x,
+                    help_r2_y,
+                    " ".repeat(p_avail_w as usize),
+                    preview_styles.footer,
+                );
+                let clipped_r2: String = line_r2.chars().take(p_avail_w as usize).collect();
+                buf.set_string(p_inner_x, help_r2_y, &clipped_r2, preview_styles.help_text);
+            }
 
-            // 4. Editor Command Footer
-            buf.set_string(
-                right_area.x,
-                footer_y,
-                &b.border_vertical_left,
-                border_style,
-            );
-            buf.set_string(
-                right_area.x + right_area.width - 1,
-                footer_y,
-                &b.border_vertical_right,
-                border_style,
-            );
-            let footer_line = Line::from(vec![
-                Span::styled("^G ", preview_styles.shortcut_key),
-                Span::styled("Help  ", preview_styles.help_text),
-                Span::styled("^O ", preview_styles.shortcut_key),
-                Span::styled("Save  ", preview_styles.help_text),
-                Span::styled("^R ", preview_styles.shortcut_key),
-                Span::styled("Open  ", preview_styles.help_text),
-                Span::styled("^X ", preview_styles.shortcut_key),
-                Span::styled("Exit", preview_styles.help_text),
-            ]);
-            buf.set_line(p_inner_x, footer_y, &footer_line, p_avail_w);
+            // 5. Permanent Option 2 Status Gutter (very bottom inner row, matches real bashedit Row H - 1)
+            let pos_str = " Line 3/6, Col 12 ";
+            let pos_clipped: String = pos_str.chars().take(p_avail_w as usize).collect();
+            buf.set_string(p_inner_x, status_y, &pos_clipped, preview_styles.text);
+
+            let badges: [(&str, Style); 4] = [
+                ("SYN", preview_styles.accent.add_modifier(Modifier::BOLD)),
+                ("IND", preview_styles.accent.add_modifier(Modifier::BOLD)),
+                ("WS", preview_styles.gutter.add_modifier(Modifier::DIM)),
+                (
+                    "MOD",
+                    Style::default()
+                        .fg(preview_styles.toast_warning)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ];
+            let total_badges_w: u16 = 3 + 2 + 3 + 2 + 2 + 2 + 3; // "SYN  IND  WS  MOD" = 17
+            let max_bx = p_inner_x + p_avail_w;
+            let min_bx = p_inner_x + pos_clipped.chars().count() as u16 + 1;
+            if max_bx > min_bx + total_badges_w {
+                let mut bx = max_bx.saturating_sub(total_badges_w + 1);
+                for (idx, (label, style)) in badges.iter().enumerate() {
+                    if idx > 0 {
+                        bx = bx.saturating_add(2);
+                    }
+                    buf.set_string(bx, status_y, label, *style);
+                    bx = bx.saturating_add(label.len() as u16);
+                }
+            }
         }
         PreviewMode::Modals => {
             // Wallpaper background overlay

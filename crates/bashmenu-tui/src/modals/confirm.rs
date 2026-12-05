@@ -47,6 +47,8 @@ pub struct ConfirmModal {
     pub selected_index: usize,
     /// Convenience boolean reflecting if Yes button is selected
     pub selected_yes: bool,
+    /// Optional minimum dialog width as a percentage of terminal width (e.g. `50`)
+    pub min_width_percent: Option<u16>,
 }
 
 impl ConfirmModal {
@@ -57,7 +59,14 @@ impl ConfirmModal {
             message: message.into(),
             selected_index: 0,
             selected_yes: true,
+            min_width_percent: None,
         }
+    }
+
+    /// Sets a minimum dialog width as a percentage of the terminal width (e.g. `50`).
+    pub fn with_min_width_percent(mut self, pct: u16) -> Self {
+        self.min_width_percent = Some(pct.min(100));
+        self
     }
 
     /// Sets the initially focused button choice (`Yes`, `No`, or `Cancel`).
@@ -124,23 +133,30 @@ impl ConfirmModal {
     fn compute_layout(&self, area: Rect) -> (Rect, Vec<String>) {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
-        let max_w = 70.min(area.width.saturating_sub(4));
-        let wrapped =
-            super::input::wrap_prompt_text(&self.message, max_w.saturating_sub(4) as usize);
+        let wrap_w = inner.width.saturating_sub(2) as usize;
+        let wrapped = super::input::wrap_prompt_text(&self.message, wrap_w.max(1));
         (inner, wrapped)
     }
 
     /// Returns the target dialog dimensions for this modal.
     pub fn dialog_dimensions(&self, area: Rect) -> (u16, u16) {
-        let max_w = 70.min(area.width.saturating_sub(4));
-        let wrapped =
-            super::input::wrap_prompt_text(&self.message, max_w.saturating_sub(4) as usize);
+        let hard_max = area.width.saturating_sub(4);
+        let min_pct_w = self
+            .min_width_percent
+            .map(|p| (area.width as u32 * p as u32 / 100) as u16)
+            .unwrap_or(0);
+        let max_w = 70_u16.max(min_pct_w).min(hard_max);
+        let wrap_w = max_w.saturating_sub(4) as usize;
+        let wrapped = super::input::wrap_prompt_text(&self.message, wrap_w.max(1));
         let max_line_w = wrapped
             .iter()
             .map(|l| l.chars().count())
             .max()
             .unwrap_or(20);
-        let dialog_w = (max_line_w as u16 + 8).min(max_w).max(20.min(max_w));
+        // Ensure at least 40 cols so `[ Yes ] [ No ] [ Cancel ]` (34 cols) never clips,
+        // and honor optional min_width_percent (e.g. 50% of viewport width).
+        let min_w = 40_u16.max(min_pct_w).min(max_w);
+        let dialog_w = (max_line_w as u16 + 4).min(max_w).max(min_w);
         let max_h = area.height.saturating_sub(2);
         let dialog_h = (wrapped.len() as u16 + 5).min(max_h).max(8.min(max_h));
         (dialog_w, dialog_h)
@@ -177,29 +193,17 @@ impl ConfirmModal {
 
     /// Renders the confirm modal with Yes, No, Cancel buttons.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
-        let max_w = 70.min(area.width.saturating_sub(4));
-        let wrapped =
-            super::input::wrap_prompt_text(&self.message, max_w.saturating_sub(4) as usize);
-        let max_line_w = wrapped
-            .iter()
-            .map(|l| l.chars().count())
-            .max()
-            .unwrap_or(20);
-        let dialog_w = (max_line_w as u16 + 8).min(max_w).max(20.min(max_w));
-        let max_h = area.height.saturating_sub(2);
-        let dialog_h = (wrapped.len() as u16 + 5).min(max_h).max(8.min(max_h));
-
+        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let text_avail_w = inner.width.saturating_sub(2) as usize;
+        let wrapped = super::input::wrap_prompt_text(&self.message, text_avail_w.max(1));
 
-        // 1. Render Message Text (wrapped and clamped to visible inner area)
+        // 1. Render Message Text (wrapped with 1-character left/right margins)
         for (i, line) in wrapped.iter().enumerate() {
             let y = inner.y + 1 + i as u16;
             if y < inner.y + inner.height.saturating_sub(2) {
-                let clipped: String = line
-                    .chars()
-                    .take(inner.width.saturating_sub(4) as usize)
-                    .collect();
-                buf.set_string(inner.x + 2, y, &clipped, styles.text);
+                let clipped: String = line.chars().take(text_avail_w).collect();
+                buf.set_string(inner.x + 1, y, &clipped, styles.text);
             }
         }
 

@@ -201,6 +201,7 @@ fn test_menuedit_tree_flattening_and_nesting() {
     let menu = MenuSchema {
         version: "0.0.1".to_string(),
         title: "Test".to_string(),
+        icon: None,
         items: vec![
             MenuItem::divider(),
             MenuItem {
@@ -250,6 +251,7 @@ fn test_menuedit_indent_and_outdent() {
     let mut menu = MenuSchema {
         version: "0.0.1".to_string(),
         title: "Test".to_string(),
+        icon: None,
         items: vec![
             MenuItem {
                 label: "Submenu A".to_string(),
@@ -1652,16 +1654,17 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    // Verify all 19 items exist (including info, imarkdown & layout_picker) and {divider} is at the end
-    assert_eq!(ITEM_TYPES.len(), 19);
+    // Verify all 20 items exist (including menu, info, imarkdown & layout_picker) and {divider} is at the end
+    assert_eq!(ITEM_TYPES.len(), 20);
+    assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "menu"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "info"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "imarkdown"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "layout_picker"));
     assert_eq!(ITEM_TYPES.last().unwrap().0, "{divider}");
 
     let mut picker = ItemTypePickerModal::new("command");
-    // Initially selected item should match "command" (index 1)
-    assert_eq!(picker.selected_idx, 1);
+    // Initially selected item should match "command"
+    assert_eq!(ITEM_TYPES[picker.selected_idx].0, "command");
 
     // End key moves to the last item ({divider})
     let act = picker.handle_key(KeyCode::End);
@@ -1990,6 +1993,7 @@ fn test_menuedit_duplicate_item_leaf_divider_and_submenu() {
     let mut menu = bashmenu_core::MenuSchema {
         version: "0.0.1".to_string(),
         title: "Root".to_string(),
+        icon: None,
         items: vec![
             MenuItem {
                 label: "Web Browser".to_string(),
@@ -2481,9 +2485,11 @@ fn test_menuedit_export_and_import_roundtrip() {
 
     let mut root = MenuSchema {
         title: "Main Menu".to_string(),
+        icon: None,
         items: vec![
             MenuItem {
                 label: "Applications".to_string(),
+                icon: Some("{nf:>:#f003b}".to_string()),
                 r#type: MenuItemType::Submenu,
                 submenu: Some(Submenu {
                     title: "Applications".to_string(),
@@ -2514,9 +2520,10 @@ fn test_menuedit_export_and_import_roundtrip() {
         ..MenuSchema::default()
     };
 
-    // 1. Export selected submenu folder -> standalone valid .mnu file
+    // 1. Export selected submenu folder -> standalone valid .mnu file (preserves title + icon)
     let exported_folder = export_menu_schema(&root, &[0], ExportScope::SelectedNode);
     assert_eq!(exported_folder.title, "Applications");
+    assert_eq!(exported_folder.icon(), Some("{nf:>:#f003b}"));
     assert_eq!(exported_folder.items.len(), 2);
 
     // 2. Export selected leaf item -> 1-item standalone .mnu
@@ -2529,11 +2536,43 @@ fn test_menuedit_export_and_import_roundtrip() {
     let tmp_path =
         std::env::temp_dir().join(format!("menuedit_export_test_{}.mnu", std::process::id()));
     save_menu(&tmp_path, &exported_folder).expect("save exported folder");
+    let raw_yaml = std::fs::read_to_string(&tmp_path).expect("read exported yaml");
+    let title_pos = raw_yaml.find("title:").expect("title key present");
+    let icon_pos = raw_yaml.find("icon:").expect("icon key present");
+    let items_pos = raw_yaml.find("items:").expect("items key present");
+    assert!(
+        title_pos < icon_pos && icon_pos < items_pos,
+        "Expected top-level icon: right under title: and before items:, got:\n{raw_yaml}"
+    );
     let reloaded = load_menu(&tmp_path).expect("reload exported folder");
-    let _ = std::fs::remove_file(&tmp_path);
     assert_eq!(reloaded.title, "Applications");
+    assert_eq!(reloaded.icon(), Some("{nf:>:#f003b}"));
     assert_eq!(reloaded.items.len(), 2);
     assert_eq!(exported_all.items.len(), 2);
+
+    // 3b. ItemEditModal auto-populates default Title ("New menu") & Icon when picking a linked .mnu file
+    {
+        use menuedit_cli::item_edit::{BrowseTarget, ItemEditModal};
+        let mut new_item = MenuItem {
+            label: "New menu".to_string(),
+            icon: Some(bashmenu_core::DEFAULT_ITEM_ICON.to_string()),
+            r#type: MenuItemType::Menu,
+            ..MenuItem::default()
+        };
+        let mut modal = ItemEditModal::new(&new_item);
+        modal.set_browse_result(BrowseTarget::Action, &tmp_path.to_string_lossy());
+        assert_eq!(modal.title_input.as_string(), "Applications");
+        assert_eq!(modal.icon_input.as_string(), "{nf:>:#f003b}");
+
+        // Custom user-entered Title & Icon must NOT be overwritten
+        new_item.label = "My Custom Apps".to_string();
+        new_item.icon = Some("{nf:*:#e62b}".to_string());
+        let mut custom_modal = ItemEditModal::new(&new_item);
+        custom_modal.set_browse_result(BrowseTarget::Action, &tmp_path.to_string_lossy());
+        assert_eq!(custom_modal.title_input.as_string(), "My Custom Apps");
+        assert_eq!(custom_modal.icon_input.as_string(), "{nf:*:#e62b}");
+    }
+    let _ = std::fs::remove_file(&tmp_path);
 
     // 4. Import unwrapped items into Applications submenu
     let (first_path, count) = import_menu_schema(
@@ -2563,6 +2602,66 @@ fn test_menuedit_export_and_import_roundtrip() {
     assert_eq!(sub_path, vec![2]);
     assert_eq!(root.items.len(), 3);
     assert_eq!(root.items[2].label, "Applications");
+    assert_eq!(root.items[2].icon.as_deref(), Some("{nf:>:#f003b}"));
     assert_eq!(root.items[2].r#type, MenuItemType::Submenu);
     assert_eq!(root.items[2].submenu.as_ref().unwrap().items.len(), 2);
+
+    // 6. Legacy submenu with stale inner title "New submenu" exports using item.label
+    root.items[0].label = "Experiments".to_string();
+    root.items[0].submenu.as_mut().unwrap().title = "New submenu".to_string();
+    let exported_legacy = export_menu_schema(&root, &[0], ExportScope::SelectedNode);
+    assert_eq!(exported_legacy.title, "Experiments");
+    assert_eq!(
+        slugify_export_filename(&exported_legacy.title),
+        "experiments.mnu"
+    );
+
+    // 7. Left-truncation with "..." keeps the trailing filename visible
+    use menuedit_cli::{insert_item_into_submenu, truncate_left_with_ellipsis};
+    assert_eq!(
+        truncate_left_with_ellipsis("/short/github.mnu", 30),
+        "/short/github.mnu"
+    );
+    let truncated =
+        truncate_left_with_ellipsis("/home/andrew/very/deep/nested/folder/path/github.mnu", 24);
+    assert_eq!(truncated.chars().count(), 24);
+    assert!(truncated.starts_with("..."));
+    assert!(truncated.ends_with("github.mnu"));
+
+    // 8. insert_item_into_submenu inserts as first child inside an expanded submenu
+    let child_path = insert_item_into_submenu(
+        &mut root,
+        &[0],
+        MenuItem {
+            label: "First Child".to_string(),
+            r#type: MenuItemType::Command,
+            ..MenuItem::default()
+        },
+    );
+    assert_eq!(child_path, vec![0, 0]);
+    assert_eq!(
+        root.items[0].submenu.as_ref().unwrap().items[0].label,
+        "First Child"
+    );
+
+    // 9. ConfirmModal with_min_width_percent(50) never clips Cancel on short prompts
+    use bashmenu_tui::{ConfirmModal, ResolvedThemeStyles};
+    let confirm = ConfirmModal::new(
+        "Export Menu",
+        "Overwrite github.mnu?\n/home/andrew/tmp/bashmenu/github.mnu",
+    )
+    .with_min_width_percent(50);
+    let area = ratatui::layout::Rect::new(0, 0, 100, 24);
+    let (dw, _) = confirm.dialog_dimensions(area);
+    assert!(dw >= 50, "Expected >=50% width on 100-col screen, got {dw}");
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let inner = confirm.render(area, &ResolvedThemeStyles::default(), &mut buf);
+    let btn_y = inner.y + inner.height - 2;
+    let btn_row: String = (inner.x..inner.x + inner.width)
+        .map(|x| buf[(x, btn_y)].symbol())
+        .collect();
+    assert!(
+        btn_row.contains("Cancel"),
+        "Cancel button must fit cleanly inside ConfirmModal: {btn_row:?}"
+    );
 }

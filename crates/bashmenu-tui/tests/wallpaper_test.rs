@@ -163,6 +163,7 @@ fn test_menu_view_renders_with_wallpaper() {
     let menu = MenuSchema {
         version: "0.0.1".to_string(),
         title: "Test Wallpaper Menu".to_string(),
+        icon: None,
         items: vec![
             MenuItem {
                 label: "Applications".to_string(),

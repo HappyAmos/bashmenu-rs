@@ -14,6 +14,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// Available menu item types presented in the type selection modal `(type_name, description)`.
 pub const ITEM_TYPES: &[(&str, &str)] = &[
     ("submenu", "Submenu Folder (nested options list)"),
+    ("menu", "Linked Menu File (external .mnu submenu)"),
     ("command", "Shell Command (executes shell command)"),
     ("script", "Script File (runs script from app folder)"),
     ("config", "Config Setting (edits bashmenu.yml value)"),

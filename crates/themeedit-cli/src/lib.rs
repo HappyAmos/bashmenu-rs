@@ -2767,13 +2767,11 @@ pub fn get_token_preview_spans(
         TokenKind::Color(key) if key == "highlight" || key == "highlight_text" => match mode {
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;
-                let status_y = bot_y.saturating_sub(2);
                 spans.push((
                     content_start_y + 4,
                     p_inner_x + 7,
                     (p_inner_x + 23).min(max_x),
                 ));
-                spans.push((status_y, p_inner_x, max_x));
             }
             PreviewMode::MenuEditor => {
                 let left_w = p_avail_w / 2;
@@ -2932,7 +2930,7 @@ pub fn get_token_preview_spans(
         }
         TokenKind::Color(key) if key == "line_numbers" => {
             if mode == PreviewMode::TextEditor {
-                let rows_end = right_area.y + right_area.height.saturating_sub(3);
+                let rows_end = bot_y.saturating_sub(4);
                 for row in 0..7_u16 {
                     let y = content_start_y + 2 + row;
                     if y >= rows_end {
@@ -2944,7 +2942,7 @@ pub fn get_token_preview_spans(
         }
         TokenKind::Color(key) if key == "whitespace" => {
             if mode == PreviewMode::TextEditor {
-                let rows_end = right_area.y + right_area.height.saturating_sub(3);
+                let rows_end = bot_y.saturating_sub(4);
                 for row in [2_u16, 3, 5] {
                     let y = content_start_y + 2 + row;
                     if y < rows_end {
@@ -2962,7 +2960,7 @@ pub fn get_token_preview_spans(
         TokenKind::Color(key) if key == "text" => match mode {
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;
-                let rows_end = right_area.y + right_area.height.saturating_sub(3);
+                let rows_end = bot_y.saturating_sub(4);
                 let text_rows: [(u16, u16, u16); 5] =
                     [(0, 5, 21), (1, 5, 14), (3, 7, 24), (4, 5, 10), (5, 7, 30)];
                 for (r, x0, x1) in text_rows {
@@ -2971,6 +2969,8 @@ pub fn get_token_preview_spans(
                         spans.push((y, p_inner_x + x0, (p_inner_x + x1).min(max_x)));
                     }
                 }
+                let status_y = bot_y.saturating_sub(1);
+                spans.push((status_y, p_inner_x, (p_inner_x + 18).min(max_x)));
             }
             PreviewMode::Modals => {
                 let p_avail_h = right_area.height.saturating_sub(4);
@@ -3097,6 +3097,13 @@ pub fn get_token_preview_spans(
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;
                 spans.push((content_start_y, p_inner_x + 30, (p_inner_x + 35).min(max_x)));
+                let status_y = bot_y.saturating_sub(1);
+                let total_badges_w: u16 = 17;
+                if max_x > p_inner_x + 19 + total_badges_w {
+                    let b0 = max_x.saturating_sub(total_badges_w + 1);
+                    spans.push((status_y, b0, b0 + 3));
+                    spans.push((status_y, b0 + 5, b0 + 8));
+                }
             }
             PreviewMode::MenuEditor => {
                 let left_w = p_avail_w / 2;
@@ -3156,13 +3163,7 @@ pub fn get_token_preview_spans(
             }
         }
         TokenKind::Color(key) if key == "shortcut_key" => match mode {
-            PreviewMode::TextEditor => {
-                let footer_y = bot_y.saturating_sub(1);
-                spans.push((footer_y, p_inner_x, p_inner_x + 3));
-                spans.push((footer_y, p_inner_x + 9, p_inner_x + 12));
-                spans.push((footer_y, p_inner_x + 18, p_inner_x + 21));
-                spans.push((footer_y, p_inner_x + 27, p_inner_x + 30));
-            }
+            PreviewMode::TextEditor => {}
             PreviewMode::MenuEditor => {
                 let left_w = p_avail_w / 2;
                 let right_w = p_avail_w.saturating_sub(left_w);
@@ -3211,6 +3212,10 @@ pub fn get_token_preview_spans(
         TokenKind::Color(key) if key == "divider" => match mode {
             PreviewMode::TextEditor => {
                 spans.push((content_start_y + 1, p_inner_x, p_inner_x + p_avail_w));
+                let divider_y = bot_y.saturating_sub(4);
+                if divider_y > content_start_y + 1 {
+                    spans.push((divider_y, p_inner_x, p_inner_x + p_avail_w));
+                }
             }
             PreviewMode::Modals => {
                 let p_avail_h = right_area.height.saturating_sub(4);
@@ -3283,7 +3288,17 @@ pub fn get_token_preview_spans(
                     }
                 }
             }
-            PreviewMode::TextEditor | PreviewMode::MenuEditor | PreviewMode::ShortcutEditor => {
+            PreviewMode::TextEditor => {
+                let help_r1_y = bot_y.saturating_sub(3);
+                let help_r2_y = bot_y.saturating_sub(2);
+                if help_r1_y > content_start_y + 1 {
+                    spans.push((help_r1_y, p_inner_x, p_inner_x + p_avail_w));
+                }
+                if help_r2_y > content_start_y + 1 {
+                    spans.push((help_r2_y, p_inner_x, p_inner_x + p_avail_w));
+                }
+            }
+            PreviewMode::MenuEditor | PreviewMode::ShortcutEditor => {
                 let footer_y = bot_y.saturating_sub(1);
                 spans.push((footer_y, p_inner_x, p_inner_x + p_avail_w));
             }
@@ -3300,6 +3315,15 @@ pub fn get_token_preview_spans(
             }
         }
         TokenKind::Color(key) if key == "gutter" => match mode {
+            PreviewMode::TextEditor => {
+                let max_x = p_inner_x + p_avail_w;
+                let status_y = bot_y.saturating_sub(1);
+                let total_badges_w: u16 = 17;
+                if max_x > p_inner_x + 19 + total_badges_w {
+                    let b0 = max_x.saturating_sub(total_badges_w + 1);
+                    spans.push((status_y, b0 + 10, b0 + 12));
+                }
+            }
             PreviewMode::Modals => {
                 let p_avail_h = right_area.height.saturating_sub(4);
                 let mod_w = (p_avail_w.saturating_sub(4)).clamp(32, 50);

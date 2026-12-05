@@ -136,12 +136,21 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
 
+    /// Maximum allowed nesting depth for linked external menus and submenus (default: 16)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_menu_depth: Option<usize>,
+
     /// Additional arbitrary user-defined settings preserved across saves
     #[serde(flatten)]
     pub extra: HashMap<String, serde_json::Value>,
 }
 
 impl Settings {
+    /// Returns the effective maximum menu nesting depth (default `16`, minimum `1`).
+    pub fn effective_max_menu_depth(&self) -> usize {
+        self.max_menu_depth.unwrap_or(16).max(1)
+    }
+
     /// Returns the configured marquee scroll step interval duration.
     ///
     /// Presets:
@@ -1014,6 +1023,7 @@ pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<(
         let minimal_menu = crate::menu::MenuSchema {
             version: default_version(),
             title: "BashMenu".to_string(),
+            icon: None,
             items,
             extra: HashMap::new(),
         };
