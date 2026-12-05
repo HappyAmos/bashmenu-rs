@@ -128,11 +128,7 @@ jobs:
               cargo_toml.read_text().replace(f'version = "{cur_ver}"', f'version = "{next_ver}"', 1)
           )
 
-          # 2. assets/bashmenu.md
-          md = pathlib.Path("assets/bashmenu.md")
-          md.write_text(md.read_text().replace(f"(v{cur_ver})", f"(v{next_ver})", 1))
-
-          # 3. assets/bashmenu.1
+          # 2. assets/bashmenu.1
           man = pathlib.Path("assets/bashmenu.1")
           man_text = man.read_text()
           man_text = re.sub(
@@ -143,7 +139,7 @@ jobs:
           )
           man.write_text(man_text)
 
-          # 4. CHANGELOG.md
+          # 3. CHANGELOG.md
           raw_commits = subprocess.check_output(
               ["git", "log", f"{last_tag}..HEAD", "--pretty=format:%s"], text=True
           ).splitlines()
@@ -192,7 +188,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          git add Cargo.toml Cargo.lock CHANGELOG.md assets/bashmenu.md assets/bashmenu.1
+          git add Cargo.toml Cargo.lock CHANGELOG.md assets/bashmenu.1
           git commit -m "chore(release): prepare v${NEXT_VER}"
           git push --force origin "$BRANCH"
 

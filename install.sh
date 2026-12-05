@@ -266,10 +266,6 @@ if [ -d "$SCRIPT_DIR/assets" ]; then
     ln -sfn "$SCRIPT_DIR/assets" "$CONFIG_DIR/assets"
     echo "  [+] Symlinked assets -> $CONFIG_DIR/assets"
 fi
-if [ -f "$SCRIPT_DIR/assets/bashmenu.md" ]; then
-    ln -sfn "$SCRIPT_DIR/assets/bashmenu.md" "$CONFIG_DIR/bashmenu.md"
-    echo "  [+] Symlinked assets/bashmenu.md -> $CONFIG_DIR/bashmenu.md"
-fi
 if [ -d "$SCRIPT_DIR/locales" ]; then
     ln -sfn "$SCRIPT_DIR/locales" "$CONFIG_DIR/locales"
     echo "  [+] Symlinked locales -> $CONFIG_DIR/locales"

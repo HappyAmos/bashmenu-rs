@@ -1070,8 +1070,8 @@ mod tests {
 
     #[test]
     fn test_markdown_scroll_cache_hits_are_instant() {
-        let md_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bashmenu.md");
-        let content = std::fs::read_to_string(&md_path).expect("read assets/bashmenu.md");
+        let md_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/docs/schema.md");
+        let content = std::fs::read_to_string(&md_path).expect("read assets/docs/schema.md");
         let lines: Vec<String> = content.lines().map(ToOwned::to_owned).collect();
         let md = detect_syntax(Some(&md_path), None, None).expect("Markdown syntax");
         let mut hl = DocumentHighlighter::new(md);
@@ -1102,7 +1102,7 @@ mod tests {
         }
         let hot_us = t1.elapsed().as_micros();
         eprintln!(
-            "bashmenu.md ({} lines): cold={cold_ms}ms (slowest line {max_line_idx} len={} took {max_line_ms}ms), 500 cached frames={hot_us}us",
+            "schema.md ({} lines): cold={cold_ms}ms (slowest line {max_line_idx} len={} took {max_line_ms}ms), 500 cached frames={hot_us}us",
             lines.len(),
             lines.get(max_line_idx).map(|l| l.len()).unwrap_or(0)
         );

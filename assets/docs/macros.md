@@ -1,0 +1,241 @@
+# Macros, Placeholders, Glyphs & Formatting
+
+<a id="index"></a>
+## Index
+
+- [Dynamic Input Directives](#input-directives)
+- [Picker Path Modifiers](#picker-modifiers)
+- [System, Path & Built-In Placeholders](#placeholders)
+- [Nerd Fonts & Emoji Icons (`{nf:...}`)](#nerd-fonts)
+- [Console Tag BBCode Formatting](#bbcode)
+- [Related Documentation](#related)
+
+---
+
+<a id="input-directives"></a>
+## Dynamic Input Directives
+
+Dynamic input directives open a popup dialog when a menu item or shortcut runs,
+then substitute your answer into the command before execution.
+
+For shell commands, substituted values are **POSIX single-quote escaped by
+default** to prevent shell injection. Append `:raw` (for example,
+`{param:raw}` or `{file_picker:raw}`) only when you intentionally want
+unquoted word splitting. Non-shell targets such as `type: editor` file paths
+are passed directly without shell quoting.
+
+| Directive | Description | Key Attributes |
+| :--- | :--- | :--- |
+| `{param}` | Opens a single-line text input modal. Supports `{param:title="...":text="...":default="..."}` with `"`, `'`, or `` ` `` quotes. | `title`, `text` / `prompt`, `default`, `masked`, `:raw` |
+| `{message:"..."}` | Displays a centered popup message modal with an **OK** button and `[X]` close button. Supports `{message:title="...":text="..."}` and `\n` breaks. | `title`, `text` |
+| `{file_picker}` | Opens a visual file chooser dialog. | `title`, `start_dir`, `:path:<dir>`, `:raw` |
+| `{file_picker_new}` / `{file_picker:new}` | File chooser that lets you create **new files** by pressing `n` or `N`. | `title`, `start_dir`, `:path:<dir>` |
+| `{dir_picker}` | Opens a visual directory chooser dialog. | `title`, `start_dir`, `:path:<dir>`, `:raw` |
+| `{dir_picker_new}` / `{dir_picker:new}` | Directory chooser that lets you create **new folders** by pressing `n` or `N`. | `title`, `start_dir`, `:path:<dir>` |
+
+### Setting a Picker's Starting Folder
+
+You can set the starting folder for `{file_picker}` or `{dir_picker}` in two
+ways:
+
+1. **Inline path syntax:** Put `:path:<dir>` (or `:<dir>`) inside the macro,
+   such as `{file_picker:path:{config_dir}/assets/wallpapers}` or
+   `{dir_picker:~/Projects}`. This overrides the item's `start_dir` property.
+2. **Preceding path syntax:** Put a valid folder path directly before the
+   macro, such as `"{templates_dir}/{file_picker}"` or
+   `"/var/log/{file_picker}"`. BashMenu opens the picker in that folder without
+   duplicating the prefix.
+
+---
+
+<a id="picker-modifiers"></a>
+## Picker Path Modifiers
+
+When passing a chosen file or folder to a command, you can extract just the
+filename, extension, or parent folder using built-in modifiers.
+
+Examples below assume you selected `/home/user/Pictures/wallpaper.png` (or
+folder `/home/user/Pictures`):
+
+| Macro | Result |
+| :--- | :--- |
+| `{file_picker}` | Full path (`/home/user/Pictures/wallpaper.png`) |
+| `{file_picker:stem}` | Full path without extension (`/home/user/Pictures/wallpaper`) |
+| `{file_picker:name}` | Filename with extension (`wallpaper.png`) |
+| `{file_picker:base}` | Filename without extension (`wallpaper`) |
+| `{file_picker:dir}` | Parent directory (`/home/user/Pictures`) |
+| `{file_picker:ext}` | Extension with leading dot (`.png`, or empty if none) |
+| `{dir_picker:name}` | Folder name only (`Pictures`) |
+| `{dir_picker:dir}` | Parent directory of the folder (`/home/user`) |
+
+Modifiers also combine with creation mode and starting paths, such as
+`{file_picker_new:path:~/notes:stem}`.
+
+```yaml
+- Convert Image To Wallpaper:
+    type: command
+    start_dir: '~/Pictures'
+    command: >-
+      convert "{file_picker:path:{config_dir}/assets/wallpapers}"
+      -resize 80x48\! -blur 0x0.5 +dither -colors 16
+      -scale 480x360\! "{file_picker:stem}.pixel.png"
+```
+
+---
+
+<a id="placeholders"></a>
+## System, Path & Built-In Placeholders
+
+Placeholders expand automatically in menu labels, commands, status gutters,
+plugins, modals, and `[IMH]` documents.
+
+### User, System & Paths
+
+| Placeholder | Value |
+| :--- | :--- |
+| `{user}` / `{username}` | Current system username. |
+| `{host}` / `{hostname}` | System hostname. |
+| `{user-mode}` | `"root"` when running with root/sudo privileges, else `"user"`. |
+| `{env:VAR_NAME}` | Value of environment variable `VAR_NAME`. |
+| `{home}` | User home directory. |
+| `{dev_dir}` / `{dev}` | Local Git repository root directory. |
+| `{defaults_dir}` / `{defaults}` | Repository `defaults/` directory (`{dev_dir}/defaults`). |
+| `{config_dir}` / `{config}` | Active config folder (`~/.config/bashmenu`, `{defaults_dir}` with `--repo`, or current directory with `--local`). |
+| `{templates_dir}` / `{templates}` | `{config_dir}/templates`. |
+| `{scripts_dir}` / `{scripts}` | `{config_dir}/scripts`. |
+| `{cache_dir}` / `{cache}` | Cache folder (`~/.cache/bashmenu`; also sets `$CACHE_DIR`). |
+| `{notebooks_dir}` / `{notebooks}` | Notebooks folder (`{config_dir}/notebooks`, or `{config_dir}` with `--repo`). |
+| `{shortcuts_file}` / `{shortcuts}` | Path to active `shortcuts.yml`. |
+| `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}` | Full canonical paths to each loaded configuration file. |
+| `{bashrc}`, `{bash_aliases}`, `{zshrc}`, `{profile}`, `{bash_profile}`, `{zprofile}`, `{shell_profile}` | Common shell profile paths. |
+| `{vimrc}`, `{nanorc}`, `{powershell_profile}` | Editor and PowerShell profile paths. |
+| `{prefix}`, `{termux_properties}`, `{termux_storage}` | Termux and system prefix paths. |
+| `{appdata}`, `{userprofile}` | Windows `%APPDATA%` and `%USERPROFILE%` paths. |
+
+### Live Status, Time, Theme & Display
+
+| Placeholder | Value |
+| :--- | :--- |
+| `{date}` | Current date (`YYYY-MM-DD`). |
+| `{time_12}`, `{time_12_short}`, `{time_24}`, `{time_24_short}` | Current time in 12-hour or 24-hour format (with or without seconds). |
+| `{date_time_12}`, `{date_time_12_short}`, `{date_time_24}`, `{date_time_24_short}` | Combined date and time formats. |
+| `{utc_seconds}` | Current UTC Unix timestamp in seconds. |
+| `{battery}` | Battery percentage (e.g., `84%` or `N/A`; 5-second cache). |
+| `{battery_stat}` / `{battery_status}` | Charging state (`Charging`, `Discharging`, `Full`, or `N/A`; 5-second cache). |
+| `{localip}` | Primary outbound IPv4 address (cached with TTL). |
+| `{theme}` | Active color theme name from `bashmenu.yml`. |
+| `{layout}` | Active HTML layout name without `.html` (e.g., `menu`, `top-status`). |
+| `{layout_file}` | Full path to the active HTML layout file. |
+| `{version}` | Application version string. |
+| `{color_mode}` | Detected terminal color depth (`8 color`, `16 color`, `256 color`, `truecolor`). |
+| `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, or `serial console (tty)`). |
+| `{window_width}`, `{window_height}` | Current terminal width in columns and height in rows. |
+| `{divider}` | Themed horizontal rule line. |
+| `{ascii:NNN}` | Character by decimal CP437 code (for example, `{ascii:168}` → `¿`). |
+
+### Config Lookups, Directives & Escaping
+
+| Placeholder | Behavior |
+| :--- | :--- |
+| `{app.<key.path>}` / `{<key.path>}` | Reads any key from `bashmenu.yml` (e.g., `{app.theme}`, `{settings.tabstop}`, `{user.postal_code}`). |
+| `{command:cmd}` / `{cmd:cmd}` | Runs `cmd` in the system shell, trims trailing whitespace, and inserts stdout (30-second cache; cleared on `F5`). |
+| `{toast:SECS:"Msg"}` / `{toast:"Msg"}` | Shows a non-blocking toast notification for `SECS` seconds and expands to an empty string. |
+| `{env}` / `{environment}` | Opens an environment overview table showing active config paths, version, theme, and layout. |
+| `{info:<path>}` / `{imarkdown:<path>}` | Opens a Markdown or `[IMH]` document in a scrollable popup modal (supports YAML frontmatter `title`, `width`, `height`, `interactive`). |
+| `{concat: "a": "b"}` | Joins two or more colon-separated strings or nested macros. |
+| `{{placeholder}}` | Double-brace escape: renders literal `{placeholder}` without expanding it (e.g., `{{user}}` → `{user}`). |
+
+### Built-In Action Macros
+
+Use these in `shortcuts.yml` (`type: builtin`) or menu items:
+
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
+`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
+`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, and
+`{toggle_gutter}`.
+
+---
+
+<a id="nerd-fonts"></a>
+## Nerd Fonts & Emoji Icons (`{nf:...}`)
+
+BashMenu resolves icons automatically based on your terminal capabilities and
+`settings.use_nerd_fonts` in `bashmenu.yml`:
+
+```text
+{nf:[ascii-fallback]:[nerd-font-hex]:[emoji-glyph]}
+```
+
+### Resolution Order
+
+1. **Emoji glyph:** Used if the terminal supports Unicode,
+   `settings.use_nerd_fonts` is `true`, and an emoji is provided.
+2. **Nerd Font hex code point:** Used if `settings.use_nerd_fonts` is `true`
+   and a valid hex code is provided (e.g., `#f0a4`, `$f059f`, or `0xef09`).
+3. **ASCII fallback character:** Used if Nerd Fonts are disabled or no glyph is
+   set (e.g., `{nf:>}` → `>`).
+4. **Empty string:** Used if all three slots are empty.
+
+### 4-Column Icon Slot Alignment
+
+Every menu icon occupies an exact **4-column** slot (`visible_width + padding
+= 4`) so menu labels always line up vertically:
+
+- 2-column emoji (e.g., `🚀`): 2 columns + 2 spaces.
+- 1-column Nerd Font or ASCII symbol (e.g., `⚙`, `#`): 1 column + 3 spaces.
+- No icon: 4 spaces.
+
+Unicode variation selectors (`\ufe0f`, `\ufe0e`) are stripped before measuring
+width so terminal emulators agree with the layout engine. Theme selection
+indicators (`indicator:` in `bashmenu.themes`) use the same `{nf:...}` syntax.
+
+---
+
+<a id="bbcode"></a>
+## Console Tag BBCode Formatting
+
+You can style text inline inside menu labels, titles, headers, status gutters,
+and prompts using nested BBCode-style tags.
+
+### Style & Color Tags
+
+| Tag | Effect |
+| :--- | :--- |
+| `[b]...[/b]` / `[bold]...[/bold]` | **Bold** text. |
+| `[i]...[/i]` / `[italic]...[/italic]` | *Italic* text. |
+| `[u]...[/u]` / `[underline]...[/underline]` | Underlined text. |
+| `[dim]...[/dim]` | Dimmed contrast. |
+| `[s]...[/s]` / `[strike]...[/strike]` | Strikethrough text. |
+| `[reverse]...[/reverse]` / `[reversed]` / `[invert]` | Swaps foreground and background colors. |
+| `[color=<c>]...[/color]` / `[fg=<c>]...[/fg]` / `[<c>]...[/<c>]` | Sets foreground color `<c>`. |
+| `[bg=<c>]...[/bg]` / `[on <c>]...[/on]` | Sets background color `<c>`. |
+| `[/]` | Resets all active styles and colors. |
+
+### Supported Color Values (`<c>`)
+
+- **Named ANSI colors (case-insensitive):** `black`, `red`, `green`, `yellow`,
+  `blue`, `magenta`, `purple`, `cyan`, `white`, `reset`, `default`, `gray`,
+  `grey`, `darkgray`, `darkgrey`, plus `bright_*` / `light*` variants (for
+  example, `bright_cyan`, `lightred`).
+- **24-bit TrueColor hex:** 6-digit `#RRGGBB` (e.g., `[color=#ff5555]alert[/]`)
+  or compact 3-digit `#RGB` (e.g., `[#bd9]mint[/]`).
+
+### Formatting Notes
+
+- **Nesting:** Tags can be nested freely (for example,
+  `[b]Status: [color=cyan]OK[/color][/b]`).
+- **Width safety:** Padding, alignment, and marquee slicing strip BBCode tags
+  before measuring column widths.
+- **Escaping:** Prefix a bracket with a backslash (`\[b]`, `\[red]`) to print
+  literal bracketed text, or set `no_formatting: true` on a menu item to
+  disable BBCode parsing for that item.
+
+---
+
+<a id="related"></a>
+## Related Documentation
+
+- [index.md — Documentation Index](index.md)
+- [schema.md — Configuration & Menu Schemas](schema.md)
+- [imh.md — Interactive Markdown/HTML (`[IMH]`)](imh.md)
+- [plugins-and-scripts.md — Scripts, Templates & Plugins](plugins-and-scripts.md)
