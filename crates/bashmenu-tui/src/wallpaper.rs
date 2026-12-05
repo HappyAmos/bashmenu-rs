@@ -108,35 +108,55 @@ pub fn resolve_wallpaper_path(path_str: &str) -> Option<PathBuf> {
     };
 
     let p = Path::new(&expanded_path);
-    if p.is_file() {
+    if p.is_absolute() && p.is_file() {
         return Some(p.to_path_buf());
     }
 
-    // Check candidate directories for relative paths
+    // Check candidate directories for relative paths, respecting runtime isolation mode
     let mut candidates = Vec::new();
 
-    if let Ok(bdir) = std::env::var("BASHMENU_DIR") {
-        candidates.push(PathBuf::from(bdir).join(&expanded_path));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(&expanded_path));
-        if let Some(p1) = cwd.parent() {
-            candidates.push(p1.join(&expanded_path));
-            if let Some(p2) = p1.parent() {
-                candidates.push(p2.join(&expanded_path));
+    match bashmenu_core::get_runtime_path_mode() {
+        bashmenu_core::RuntimePathMode::Repo { dev_dir } => {
+            candidates.push(dev_dir.join(&expanded_path));
+            candidates.push(dev_dir.join("defaults").join(&expanded_path));
+            if let Ok(bdir) = std::env::var("BASHMENU_DIR") {
+                candidates.push(PathBuf::from(bdir).join(&expanded_path));
             }
         }
+        bashmenu_core::RuntimePathMode::Local { config_dir } => {
+            candidates.push(config_dir.join(&expanded_path));
+            if let Ok(bdir) = std::env::var("BASHMENU_DIR") {
+                candidates.push(PathBuf::from(bdir).join(&expanded_path));
+            }
+        }
+        bashmenu_core::RuntimePathMode::Standard => {
+            if p.is_file() {
+                return Some(p.to_path_buf());
+            }
+            if let Ok(bdir) = std::env::var("BASHMENU_DIR") {
+                candidates.push(PathBuf::from(bdir).join(&expanded_path));
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                candidates.push(cwd.join(&expanded_path));
+                if let Some(p1) = cwd.parent() {
+                    candidates.push(p1.join(&expanded_path));
+                    if let Some(p2) = p1.parent() {
+                        candidates.push(p2.join(&expanded_path));
+                    }
+                }
+            }
+            if let Ok(home) = std::env::var("HOME") {
+                candidates.push(
+                    PathBuf::from(home)
+                        .join(".config/bashmenu")
+                        .join(&expanded_path),
+                );
+            }
+            candidates.push(bashmenu_core::get_user_config_dir().join(&expanded_path));
+            candidates.push(PathBuf::from("/opt/bashmenu").join(&expanded_path));
+            candidates.push(PathBuf::from("/usr/local/share/bashmenu").join(&expanded_path));
+        }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        candidates.push(
-            PathBuf::from(home)
-                .join(".config/bashmenu")
-                .join(&expanded_path),
-        );
-    }
-    candidates.push(bashmenu_core::get_user_config_dir().join(&expanded_path));
-    candidates.push(PathBuf::from("/opt/bashmenu").join(&expanded_path));
-    candidates.push(PathBuf::from("/usr/local/share/bashmenu").join(&expanded_path));
 
     candidates.into_iter().find(|cand| cand.is_file())
 }

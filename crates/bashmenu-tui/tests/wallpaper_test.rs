@@ -565,3 +565,55 @@ fn test_wallpaper_compositor_clustering() {
         "Clustering threshold should merge near-identical adjacent cells"
     );
 }
+
+#[test]
+fn test_resolve_wallpaper_path_repo_mode_isolation() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let prev_mode = bashmenu_core::get_runtime_path_mode();
+    let prev_bdir = std::env::var("BASHMENU_DIR").ok();
+    let prev_home = std::env::var("HOME").ok();
+
+    let tmp_root =
+        std::env::temp_dir().join(format!("bashmenu_wp_repo_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_root);
+    let fake_repo = tmp_root.join("repo");
+    let fake_home = tmp_root.join("home");
+    std::fs::create_dir_all(fake_repo.join("assets/wallpapers")).unwrap();
+    std::fs::create_dir_all(fake_home.join(".config/bashmenu/assets/wallpapers")).unwrap();
+
+    let repo_img = fake_repo.join("assets/wallpapers/repo_only.png");
+    let home_img = fake_home.join(".config/bashmenu/assets/wallpapers/home_only.png");
+    std::fs::write(&repo_img, b"fake").unwrap();
+    std::fs::write(&home_img, b"fake").unwrap();
+
+    std::env::remove_var("BASHMENU_DIR");
+    std::env::set_var("HOME", &fake_home);
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+        dev_dir: fake_repo.clone(),
+    });
+
+    // Must resolve from dev_dir regardless of CWD and without ~/.config/bashmenu
+    let resolved_repo = resolve_wallpaper_path("assets/wallpapers/repo_only.png");
+    assert_eq!(resolved_repo.as_deref(), Some(repo_img.as_path()));
+
+    // Must NOT leak into ~/.config/bashmenu in --repo mode
+    let leaked_home = resolve_wallpaper_path("assets/wallpapers/home_only.png");
+    assert!(
+        leaked_home.is_none(),
+        "--repo mode must not fall back to ~/.config/bashmenu, got {:?}",
+        leaked_home
+    );
+
+    // Restore process-wide state
+    bashmenu_core::set_runtime_path_mode(prev_mode);
+    match prev_bdir {
+        Some(v) => std::env::set_var("BASHMENU_DIR", v),
+        None => std::env::remove_var("BASHMENU_DIR"),
+    }
+    match prev_home {
+        Some(v) => std::env::set_var("HOME", v),
+        None => std::env::remove_var("HOME"),
+    }
+    let _ = std::fs::remove_dir_all(&tmp_root);
+}

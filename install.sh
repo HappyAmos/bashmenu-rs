@@ -11,6 +11,7 @@ set -e
 UPDATE_MENU=false
 MERGE_MENU=false
 BUILD_DEBUG=false
+NOTIFY=false
 for arg in "$@"; do
     case "$arg" in
         -d|--debug)
@@ -22,6 +23,9 @@ for arg in "$@"; do
         --update-menu|--reset-menu)
             UPDATE_MENU=true
             ;;
+        --notify)
+            NOTIFY=true
+            ;;
         -h|--help)
             echo "Usage: ./install.sh [OPTIONS]"
             echo ""
@@ -29,6 +33,7 @@ for arg in "$@"; do
             echo "  -d, --debug             Build and install debug binaries (faster compile times)"
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
+            echo "  --notify                Send a desktop notification via notify-send when installation completes"
             echo "  -h, --help              Display this help message and exit"
             exit 0
             ;;
@@ -442,3 +447,14 @@ echo "    bashedit     - Text editor with swap file recovery"
 echo "    bmpager      - Standalone native terminal pager with markdown support"
 echo "    ymlcheck     - YAML schema and syntax validator"
 echo "==================================================================="
+
+if [ "$NOTIFY" = "true" ] && command -v notify-send >/dev/null 2>&1; then
+    if [ "$HAS_PREBUILT" = "true" ]; then
+        INSTALL_MODE="pre-built"
+    elif [ "$BUILD_DEBUG" = "true" ]; then
+        INSTALL_MODE="debug"
+    else
+        INSTALL_MODE="release"
+    fi
+    notify-send "BashMenu-RS Installed" "Build and installation complete ($INSTALL_MODE)." 2>/dev/null || true
+fi

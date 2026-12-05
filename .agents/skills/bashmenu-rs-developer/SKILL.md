@@ -50,5 +50,6 @@ wc -c .agents/rules/invariants.md  # Must be <= 24,000 bytes
 - **Drop Shadows (`ModalFrame`):** 2-cell right, 1-row bottom using
   `window.shadow_char` (default `░`); inner bounds <= 78x29; action buttons
   use 2-line borders (min width 16).
-- **Schema Validation:** Run `ymlcheck -c/-m/-t/-s/-l` whenever changing config,
-  menu, theme, shortcut, or locale schemas.
+- **Schema Validation:** Run `cargo run -p ymlcheck-cli -- -c/-m/-t/-s/-l`
+  whenever changing config, menu, theme, shortcut, or locale schemas (installed
+  `ymlcheck` embeds compile-time `en_us.yml` and will be stale after locale edits).
