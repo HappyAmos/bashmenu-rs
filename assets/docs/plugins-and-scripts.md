@@ -1,0 +1,193 @@
+# Scripts, Templates, Execution Modes & Plugins
+
+<a id="index"></a>
+## Index
+
+- [Provided Utility Scripts (`defaults/scripts/`)](#scripts)
+- [Provided Templates (`defaults/templates/`)](#templates)
+- [Modular Block Injection (`type: inject_block`)](#inject-block)
+- [Subprocess Execution Modes](#execution-modes)
+- [Multi-Platform Support & Framebuffer Rendering](#multi-platform)
+- [Background Footer Plugins](#plugins)
+- [Related Documentation](#related)
+
+---
+
+<a id="scripts"></a>
+## Provided Utility Scripts (`defaults/scripts/`)
+
+`install.sh` copies these helper scripts to `~/.config/bashmenu/scripts/` (the
+`{scripts_dir}` placeholder). You can run them directly or bind them in
+`bashmenu.mnu`:
+
+| Script | Description |
+| :--- | :--- |
+| `asteroids.sh` | Downloads, compiles, and launches the terminal Asteroids game. |
+| `bsdgames.sh` | Interactive launcher for classic BSD terminal games. |
+| `cheat.sh` | Launcher wrapper for the native `cheat` binary. |
+| `games.sh` | Interactive runner menu for terminal games. |
+| `get_api_key.sh` | Retrieves and formats API keys or credentials. |
+| `glyphs.sh` | Searches Unicode emoji and Nerd Font icons. |
+| `hostname.sh` | Reports hostname, FQDN, kernel, architecture, and OS distribution. |
+| `install_basics.sh` | Cross-platform basic terminal tools installer wrapper. |
+| `install_cheat.sh` | Clones a cheatsheet Git repository into your local environment. |
+| `install_games.sh` | Cross-platform installer for terminal games. |
+| `install_node.sh` | Installs Node.js via `nvm` or the system package manager. |
+| `ip_info.sh` | Shows active network interface IP addresses and status. |
+| `otd.sh` | Fetches an "On This Day" historical event from `today.zenquotes.io`. |
+| `ping.sh` | Cross-platform ping wrapper with unprivileged TCP latency fallback. |
+| `serverup.sh` | Server ping and uptime availability check. |
+| `sso-ssh.sh` | Automates Ed25519 SSH key generation and passwordless login setup. |
+| `system_update.sh` | Package update wrapper for `apt`, `dnf`, `pacman`, `pkg`, and `brew`. |
+| `temp.sh` | CPU and server temperature reporter (supports `-f` / `--fahrenheit`). |
+| `terminal_radar.sh` | Terminal weather radar viewer. |
+| `unicode.sh` | Interactive Unicode Block Explorer. |
+| `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
+
+---
+
+<a id="templates"></a>
+## Provided Templates (`defaults/templates/`)
+
+`install.sh` copies templates into `~/.config/bashmenu/templates/` (the
+`{templates_dir}` placeholder) for code generation and `inject_block` actions:
+
+| Template | Description |
+| :--- | :--- |
+| `autoexec.sh.tmpl` | Configurable template for system autoexec shell scripts. |
+| `bash_aliases.tmpl` | Shell alias definitions injected into user shell profiles. |
+
+---
+
+<a id="inject-block"></a>
+## Modular Block Injection (`type: inject_block`)
+
+Use `type: inject_block` to safely install, update, or remove a managed snippet
+inside a config file such as `~/.bash_aliases` or `/etc/sudoers.d/lecture`:
+
+```yaml
+- Configure Sudo Prompt:
+    type: inject_block
+    template: "{templates_dir}/sudo_lecture.tmpl"
+    target: "/etc/sudoers.d/lecture"
+    block_id: "sudo_lecture_setting"
+    user_mode: "root"
+```
+
+BashMenu wraps injected content inside named boundary markers:
+
+```bash
+# CODEBLOCK:sudo_lecture_setting:START
+# (Injected template lines)
+# CODEBLOCK:sudo_lecture_setting:END
+```
+
+When you select the menu item:
+
+- Choosing **Yes** inserts or updates the marked block.
+- Choosing **No** cleanly removes the marked block from the target file.
+
+---
+
+<a id="execution-modes"></a>
+## Subprocess Execution Modes
+
+Menu items and shortcuts support three subprocess execution modes:
+
+1. **Console Mode (`execution_mode: console`, default):**
+   Suspends the TUI and runs the command directly in your terminal.
+   - `alt_buffer: true` (default) uses the alternate screen buffer.
+   - `quiet: true` skips the `"Press [ENTER] to return to menu..."` pause.
+2. **Streaming Mode (`execution_mode: streaming` or `stream: true`):**
+   Runs the command in the background and streams stdout/stderr live inside a
+   floating `StreamOutputModal` popup.
+   - `window_percent: N` sets modal size (`20`–`100`, default `65`).
+3. **Interactive Mode (`execution_mode: interactive` or `interactive: true`):**
+   Runs the child program inside a floating pseudo-terminal (PTY) with VT100
+   emulation so you can interact with it inside the modal window.
+
+---
+
+<a id="multi-platform"></a>
+## Multi-Platform Support & Framebuffer Rendering
+
+BashMenu detects your platform, color depth, and terminal session at startup:
+
+- **Portable scripts:** Top-level scripts (`install.sh`, `uninstall.sh`,
+  `bashmenu.sh`) use POSIX `#!/bin/sh`, while helper scripts in
+  `defaults/scripts/` use `#!/usr/bin/env bash`.
+- **Cross-platform wrappers:** Helpers like `system_update.sh` detect `apt`,
+  `dnf`, `pacman`, `pkg`, and `brew`, and automatically omit `sudo` on root,
+  WSL, or Termux environments.
+- **Direct Linux framebuffer (`/dev/fb0`):** On raw Linux virtual consoles
+  (`/dev/tty1`–`/dev/tty6`, `TERM=linux`), `bashmenu --image` renders TrueColor
+  (32-bit) and 16-bit (RGB565) wallpaper backgrounds directly via Linux
+  framebuffer `ioctl` and `mmap` calls—no `fbterm` or `kmscon` required.
+
+---
+
+<a id="plugins"></a>
+## Background Footer Plugins
+
+BashMenu can run background scripts and display their cached output above the
+help footer without blocking keyboard navigation.
+
+### How Plugins Work
+
+1. **Detached worker threads:** Plugin scripts execute asynchronously in
+   background threads so slow commands or network calls never freeze the TUI.
+2. **In-memory cache (`sleep`):** Output stays cached for `sleep` seconds
+   (default `300`; set `sleep: 0` to refresh on every tick). Press `F5` to
+   force an immediate refresh.
+3. **Menu priority:** Menu items always take top vertical priority. On small
+   terminals, plugin rows wrap, shrink, or hide automatically so navigation
+   stays usable.
+4. **Pretext and posttext:** Optional `pretext` and `posttext` strings support
+   placeholders and `{divider}` lines.
+
+### Creating a Custom Plugin
+
+1. Save an executable script in `{scripts_dir}` (for example,
+   `~/.config/bashmenu/scripts/my_plugin.sh`):
+
+   ```bash
+   #!/usr/bin/env bash
+   UPTIME=$(uptime -p | sed 's/up //')
+   echo "[b]System Uptime:[/b] [color=cyan]${UPTIME}[/color]"
+   ```
+
+2. Register it under `settings.plugins` in `bashmenu.yml`:
+
+   ```yaml
+   settings:
+     plugins:
+       uptime_feed:
+         script: "my_plugin.sh"
+         sleep: 60
+         pretext: "{divider}"
+         posttext: "{divider}"
+   ```
+
+### Plugin Entry Properties
+
+You can define a plugin as a simple string (`my_plugin: "my_plugin.sh"`, using
+the 300-second default cache) or as a map:
+
+| Property | Description |
+| :--- | :--- |
+| `script` (`command`, `cmd`, `path`, `file`) | Script filename in `{scripts_dir}`, absolute path, or shell command. |
+| `sleep` | Cache lifetime in seconds (`0` for live refresh). |
+| `pretext` | Header text or `{divider}` rendered above plugin output. |
+| `posttext` | Footer text or `{divider}` rendered below plugin output. |
+| `standalone` | Set `true` to render outside a table grid. |
+| `span` | Column span (`"full"` or integer) when using table plugin layouts. |
+
+---
+
+<a id="related"></a>
+## Related Documentation
+
+- [index.md — Documentation Index](index.md)
+- [schema.md — `bashmenu.yml` & `bashmenu.mnu` Schemas](schema.md)
+- [macros.md — Macros, Placeholders & Formatting](macros.md)
+- [bashmenu.md — Main Menu Engine](bashmenu.md)

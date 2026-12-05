@@ -1102,11 +1102,11 @@ items:
           icon: "{nf::#f048:}"
       - "{divider}": null
 - "{divider}": null
-- "[b]Help[/b] [bmpager -i assets/bashmenu.md]":
+- "[b]Help[/b] [bmpager -i assets/docs/index.md]":
     type: command
     icon: "{nf::#f02d6:}"
-    command: bmpager -i {dev_dir}/assets/bashmenu.md
-    action: bmpager -i {dev_dir}/assets/bashmenu.md
+    command: bmpager -i {dev_dir}/assets/docs/index.md
+    action: bmpager -i {dev_dir}/assets/docs/index.md
     interactive: true
     quiet: true
     alt_buffer: true

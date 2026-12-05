@@ -37,7 +37,7 @@ items:
   - "عرض الدليل [bmpager]":
       type: command
       icon: "{nf:>:#f02d}"
-      command: "bmpager -i {dev_dir}/assets/bashmenu.md"
+      command: "bmpager -i {dev_dir}/assets/docs/index.md"
       interactive: true
       alt_buffer: true
   - "خروج إلى الطرفية":

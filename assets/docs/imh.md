@@ -1,0 +1,287 @@
+# Interactive Markdown/HTML (`[IMH]`) Guide
+
+<a id="index"></a>
+## Index
+
+- [How `[IMH]` Works](#how-it-works)
+- [Launching an `[IMH]` Document](#launching)
+- [YAML Frontmatter](#frontmatter)
+- [Interactive Widgets & Directives](#widgets)
+- [HTML Form & Layout Frontend](#html-frontend)
+- [Multi-Language Script Blocks (`bashmenu-<lang>`)](#script-blocks)
+- [UI-RPC Commands (`BASHMENU_BIN`)](#ui-rpc)
+- [Complete Runnable Example](#example)
+- [Related Documentation](#related)
+
+---
+
+<a id="how-it-works"></a>
+## How `[IMH]` Works
+
+**Interactive Markdown/HTML (`[IMH]`)** turns a plain `.md` or `.html` file
+into an interactive terminal application with text inputs, radio groups,
+checkboxes, buttons, multi-page flows, popups, and toast notifications.
+
+- **BashMenu** owns the terminal screen and draws your text, widgets, and
+  dialogs.
+- **Your script blocks** (Bash, Python, Node.js, Perl, PHP, Ruby, Lua, or any
+  installed interpreter) run in the background when a user clicks a button or
+  a page fires a `{run:...}` hook.
+- Scripts talk back to the live BashMenu window over a private Unix socket
+  using two environment variables automatically passed to every script:
+  - `BASHMENU_BIN` — Absolute path to the running `bashmenu` executable.
+  - `BASHMENU_IPC_SOCK` — Path to the private `0600` Unix domain socket.
+
+Because script blocks run verbatim without macro pre-processing, native
+`{ ... }` syntax (objects, dicts, hashes, Bash parameter expansion) is
+preserved and error line numbers match your code block line-for-line.
+
+---
+
+<a id="launching"></a>
+## Launching an `[IMH]` Document
+
+You can run the exact same `.md` or `.html` file in three ways:
+
+1. **Standalone from the terminal:**
+   ```bash
+   bashmenu --imh my_app.md
+   # or the alias:
+   bashmenu --imarkdown my_app.md
+   ```
+   Standalone mode renders the themed window over your terminal's native
+   background, restores the terminal cleanly on exit, and returns exit code
+   `0` on `Submit`/`OK` or `1` on `Cancel`/`Esc`.
+2. **As a directly executable script:**
+   Put `#!/usr/bin/env -S bashmenu --imh` (or `--imarkdown`) on line 1, run
+   `chmod +x my_app.md`, and launch `./my_app.md`.
+3. **Inside a BashMenu menu (`bashmenu.mnu`):**
+   Use `type: imh` / `type: imarkdown` / `type: ihtml` in `menuedit`, or call
+   `{imarkdown:/path/to/my_app.md}` / `{info:/path/to/my_app.md}`.
+
+---
+
+<a id="frontmatter"></a>
+## YAML Frontmatter
+
+Place optional YAML frontmatter at the top of a Markdown file (or right after
+the `#!` shebang line) inside `---` fences:
+
+```yaml
+---
+title: My Interactive App ({host})
+width: 80%
+height: 75%
+interactive: true
+---
+```
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `interactive` | `bool` | `false` | Set `true` to enable forms, buttons, `{id:...}`, and script blocks. |
+| `title` | `string` | Filename | Modal header title (supports static placeholders). |
+| `width` | `int` or `N%` | `80%` | Window width in columns or terminal percentage (`1..=100`). |
+| `height` | `int` or `N%` | `75%` | Window height in rows or terminal percentage (`1..=100`). |
+
+---
+
+<a id="widgets"></a>
+## Interactive Widgets & Directives
+
+### Text Input (`{input:...}`)
+
+```text
+Name: {input: id="guestName": default="{user}": width=30}
+PIN:  {input: id="secretPin": width=16: masked=true}
+Notes:
+{input: id="notes": multiline=true: height=5: scrollbar=true}
+```
+
+- **Attributes:** `id` (required variable name), `default` (`""`), `width`
+  (optional columns; omits to auto-fill), `multiline` (`false`), `height`
+  (`5`), `scrollbar` (`true`), `masked` (`false`).
+- Pressing `Enter`, `Tab`, or `Shift+Tab` (or `Ctrl+Enter` in multiline mode)
+  soft-refreshes all `{id:...}` placeholders live.
+
+### Radio Group (`{radio:...}`)
+
+```text
+{radio: favLang: "Bash": "Python": "JavaScript"}
+{radio: id="favLang": default="Python": layout="horizontal": "Bash": "Python"}
+```
+
+- **Attributes:** `id`, `default` (defaults to first option), `layout`
+  (`"vertical"` or `"horizontal"`), and quoted option labels.
+
+### Checkbox (`{checkbox:...}`)
+
+```text
+{checkbox: includeHost: "Include hostname in summary": true}
+{checkbox: id="includeHost": label="Include hostname": checked=false}
+```
+
+- **Attributes:** `id`, `label` / `text`, `default` / `checked` (`false`).
+  Exports `"true"` or `"false"`.
+
+### Live Data Placeholder (`{id:<name>}`)
+
+Displays the current value of widget or variable `<name>` and updates live
+when widgets change or a script calls `--ui-rpc-set-var`. Escape a literal
+placeholder with double braces (`{{id:name}}`).
+
+### Buttons (`{button:...}`)
+
+Multiple `{button:...}` macros on the same line render side-by-side and
+replace the default footer `[ OK ]` button.
+
+| `type` | Default Label | Behavior |
+| :--- | :--- | :--- |
+| `submit` *(default)* | `Submit` | Runs optional `action`, then advances past `{page}` / `{clear}` or closes (exit `0`). |
+| `ok` | `OK` | Same as `submit`. |
+| `action` (`button`, `run`) | `Run` | Runs `action` in-place and stays on the current page. |
+| `back` | `Back` | Runs optional `action`, then moves to the previous page. |
+| `forward` (`next`) | `Next` | Runs optional `action`, then moves to the next page. |
+| `clipboard-copy` | `Copy` | Copies `data="..."` to clipboard and shows a toast (plus optional `action`). |
+| `cancel` | `Cancel` | Runs optional cleanup `action` and closes immediately (exit `1`). |
+
+**Button attributes:** `action="<blockId>"` (or `"{back}"` / `"{forward}"`),
+`args="--flag val"` (shell-tokenized positional arguments with per-token
+`{id:...}` expansion), `data="..."`, `page="<pageId>"` (direct page jump),
+and `text="..."` / `label="..."`.
+
+### Page Hooks & Multi-Page Flows (`{run:...}`, `{page}`, `{clear}`)
+
+- `{run: initBlock}` (or `{run: initBlock: args="--init"}`) runs a reserved
+  script block once before its page renders. Non-zero exit codes show both an
+  error toast and a warning banner.
+- `{page}` or `{page: id="summary": title="Summary"}` splits a document into
+  multiple pages while keeping all `{id:...}` values intact (`{clear}` is a
+  backwards-compatible alias).
+
+---
+
+<a id="html-frontend"></a>
+## HTML Form & Layout Frontend
+
+`[IMH]` also accepts native `.html` documents (see `assets/imh_demo.html` in
+the repository) with semantic layout and form elements:
+
+- `<section id="..." title="...">` for multi-page navigation.
+- `<form>`, `<fieldset>`, `<row>`, `<col>`, alignment attributes, and
+  `dir="rtl"` right-to-left layout support.
+- `<script lang="bash" id="...">` (or `python`, `js`, etc.) for reserved
+  on-demand handlers.
+- Form submissions export both individual widget environment variables and a
+  JSON summary in `BASHMENU_FORM_JSON`.
+
+---
+
+<a id="script-blocks"></a>
+## Multi-Language Script Blocks (`bashmenu-<lang>`)
+
+Fenced blocks starting with ```` ```bashmenu-<lang>: id="<name>" ```` are held
+in reserve—they never appear in the rendered page and only run when triggered
+by a button or `{run:...}`. Normal fences like ```` ```bash ```` or
+```` ```python ```` render as visible syntax-highlighted code blocks.
+
+### Built-In Language Aliases
+
+| Fence Language | Interpreter |
+| :--- | :--- |
+| `bash`, `sh`, `zsh`, `fish` | `bash`, `sh`, `zsh`, `fish` |
+| `py`, `python`, `python3` | `python3` / `python` |
+| `js`, `javascript`, `node`, `mjs`, `cjs` | `node` / `nodejs` |
+| `ts`, `typescript` | `tsx`, `ts-node`, `bun`, or `node` |
+| `pl`, `perl` | `perl` |
+| `php` | `php` (auto-prepends `<?php` if omitted) |
+| `rb`, `ruby` | `ruby` |
+| `lua` | `lua` / `luajit` |
+| `awk` | `awk -f` |
+| `pwsh`, `powershell` | `pwsh` / `powershell` |
+| `r`, `rscript` | `Rscript` |
+
+Any other valid interpreter token (`^[a-zA-Z0-9_.+-]+$`) either runs via its
+`#!` shebang or resolves directly on `$PATH`.
+
+---
+
+<a id="ui-rpc"></a>
+## UI-RPC Commands (`BASHMENU_BIN`)
+
+Any script block can drive the live BashMenu UI by invoking `$BASHMENU_BIN`:
+
+| Flag | Arguments | Behavior & Exit Code |
+| :--- | :--- | :--- |
+| `--ui-rpc-set-var` | `<id> <value>` | Updates `{id:<id>}` and matching widgets live. Exit `0`. |
+| `--ui-rpc-toast` | `<seconds> <text>` | Shows a non-blocking toast (`""` uses default timeout). Exit `0`. |
+| `--ui-rpc-message` | `<title> <text>` | Opens a centered popup message modal. Exit `0` on OK, `1` on Esc/`[X]`. |
+| `--ui-rpc-param` | `<title> <prompt> <default> <masked>` | Opens a text input popup (`masked`: `"1"` or `"0"`). Prints input to stdout; exit `0` on submit, `1` on cancel. |
+| `--ui-rpc-placeholder` | `<template>` | Expands static BashMenu placeholders and prints to stdout. Exit `0`. |
+| `--ui-rpc-clipboard-copy` | `<text>` | Copies `<text>` to the clipboard and shows a toast. Exit `0`. |
+| `--ui-rpc-goto` | `<page_id>` | Jumps the live `[IMH]` document to `<page_id>`. Exit `0`. |
+| `--ui-rpc-set-content` | `<target_id> <content>` | Updates a dynamic content region in the live `[IMH]` view. Exit `0`. |
+
+---
+
+<a id="example"></a>
+## Complete Runnable Example
+
+Save this as `demo.md` and run `bashmenu --imh demo.md`:
+
+`````markdown
+#!/usr/bin/env -S bashmenu --imh
+---
+title: Interactive Demo ({host})
+width: 80%
+height: 75%
+interactive: true
+---
+
+````bashmenu-bash: id="computeSummary"
+#!/usr/bin/env bash
+NOW=$(date '+%H:%M:%S')
+UPPER=$(printf '%s' "$guestName" | tr '[:lower:]' '[:upper:]')
+if [ "$includeHost" = "true" ]; then
+    SUMMARY="Hello $UPPER on $(hostname) ($favTheme)"
+else
+    SUMMARY="Hello $UPPER ($favTheme)"
+fi
+"$BASHMENU_BIN" --ui-rpc-set-var "lastRun" "$NOW"
+"$BASHMENU_BIN" --ui-rpc-set-var "computedSummary" "$SUMMARY"
+````
+
+# Interactive Demo
+
+Welcome, **{user}**! Press `Tab` or `Enter` to refresh `{id:...}` live.
+
+Name: {input: default="{user}": id="guestName"}
+
+Pick a style:
+{radio: favTheme: "Retro Terminal": "Modern Minimal": "Cyberpunk Neon"}
+
+{checkbox: includeHost: "Include hostname in summary": true}
+
+- Last run: `{id:lastRun}`
+- Summary: {id:computedSummary}
+
+{button: type="action": text="Compute": action="computeSummary"}    {button: type="submit"}    {button: type="cancel"}
+
+{page: id="summary": title="Summary"}
+
+# All Done, {id:guestName}!
+
+- **Style:** {id:favTheme}
+- **Summary:** {id:computedSummary}
+
+{button: type="back"}    {button: type="ok": text="Close"}
+`````
+
+---
+
+<a id="related"></a>
+## Related Documentation
+
+- [index.md — Documentation Index](index.md)
+- [macros.md — Macros, Placeholders & Formatting](macros.md)
+- [schema.md — File Formats & Schemas](schema.md)
+- [bashmenu.md — Main Menu Engine](bashmenu.md)

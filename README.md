@@ -16,7 +16,7 @@
 
 This started as a Bash menu script to create reproducible installs for my home-lab, then a Python version, and finally a Rust version. While I throw as much as I can at it, it should still be considered to be in an alpha state. In addition to being a script launcher, over time I've incorporated a built-in text editor (because why not), a visual theme editor, a keyboard shortcuts editor (defaulting to a `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu editor, a custom pager that does a decent job of rendering basic Markdown and HTML in a terminal, a cheatsheet management tool (list, search, etc.) that uses the built-in pager to display Markdown, an interactive Markdown/HTML engine for easily creating forms (using almost any scripting language), and a collection of small utility scripts.
 
-BashMenu (`bm`) uses curly braces (`{}`) to include environment variables, custom scripts, macros, dynamic data, and more. All `{}` placeholders/macros can be used in scripts, commands, the status gutter, plugins, etc. View [bashmenu.md](assets/bashmenu.md) for more details on the included placeholders/macros.
+BashMenu (`bm`) uses curly braces (`{}`) to include environment variables, custom scripts, macros, dynamic data, and more. All `{}` placeholders/macros can be used in scripts, commands, the status gutter, plugins, etc.
 
 Installation is fairly simple if you already have Rust installed. Just clone this GitHub repository, then run the `install.sh` script. The script copies binaries and symlinks to `~/.local/bin/`. Configuration files are stored in `~/.config/bashmenu`, while cache files are stored in `~/.cache/bashmenu`. A utility script, `uninstall.sh`, is included in the repository root to remove binaries and symlinks from `~/.local/bin` and optionally remove configuration and cache files from `~/.config/bashmenu` and `~/.cache/bashmenu`. The repository itself is not removed when running `uninstall.sh`.
 
@@ -184,7 +184,7 @@ crates/
 ```
 
 For full architectural details, see [ARCHITECTURE.md](ARCHITECTURE.md).  
-For the complete user manual and specification, see [assets/bashmenu.md](assets/bashmenu.md).
+For the complete user manual, tool guides, and specifications, see the [BashMenu Documentation](assets/docs/index.md).
 
 ---
 
