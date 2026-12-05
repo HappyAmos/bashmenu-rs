@@ -1,6 +1,6 @@
 # Contributing to BashMenu-RS
 
-Thank you for your interest in contributing to **BashMenu-RS**! We welcome contributions from developers of all backgrounds, whether you're fixing a bug, adding a new theme or cheatsheet, improving terminal performance, or translating the application.
+Thank you for your interest in contributing to **BashMenu-RS**! We welcome contributions from developers of all backgrounds, whether you're fixing a bug, adding a new theme or layout, improving terminal performance, or translating the application.
 
 Please take a moment to review this guide before submitting issues or pull requests.
 
@@ -135,8 +135,13 @@ Quick summary:
 
 ## Submitting Pull Requests
 
-1. **Fork & Branch:** Create a feature or bugfix branch with a descriptive name (e.g. `feat/new-theme`, `fix/pager-osc8-wrap`).
-2. **Verify Locally:** Run `make verify` before submitting. Pull requests must pass `cargo fmt`, `cargo clippy`, all workspace tests, and `shellcheck`.
+1. **Fork & Branch:** Create a branch with a descriptive name (e.g.,
+   `feat/new-theme`, `fix/pager-osc8-wrap`, `docs/fix-readme`). See
+   [Branching & Release Cycle](#branching--release-cycle) for when to target
+   `dev` versus `main`.
+2. **Verify Locally:** Run `make verify` before submitting code changes. Pull
+   requests must pass `cargo fmt`, `cargo clippy`, all workspace tests, and
+   `shellcheck` (docs-only PRs fast-track Rust checks in CI).
 3. **Write Clear Commit Messages:** Use concise, conventional commit prefixes (e.g., `feat:`, `fix:`, `docs:`, `refactor:`, `test:`).
 4. **Interactive Testing:** Test your changes in a real terminal emulator (e.g., Alacritty, Kitty, WezTerm, tmux) to verify visual rendering and keyboard navigation.
 5. **Open a PR:** Fill out the [Pull Request Template](.github/PULL_REQUEST_TEMPLATE.md) and link any relevant issues.
@@ -145,13 +150,62 @@ Quick summary:
 
 ## Branching & Release Cycle
 
-BashMenu-RS uses a **`dev` → `main` two-branch model** and [Semantic Versioning](https://semver.org/):
+BashMenu-RS uses a **`dev` → `main` two-branch model** and
+[Semantic Versioning](https://semver.org/):
 
-- **`main` is the stable release branch:** `main` strictly tracks published releases so users cloning the default branch always receive the latest stable version.
-- **`dev` is the active integration branch:** All feature, bug-fix, documentation, and dependency PRs should branch from and target **`dev`**. Every PR merged into `dev` passes full CI checks (Linux, macOS, Windows, and ShellCheck).
-- **Weekly Friday Evening Release PRs:** Every Friday at `23:00 UTC` (6:00 PM EST / 7:00 PM EDT), [`.github/workflows/weekly-release.yml`](.github/workflows/weekly-release.yml) inspects `dev` for new user-facing commits (`feat:`, `fix:`, `perf:`, `refactor:`) since the latest `v*.*.*` tag.
-  - If none exist, the week is skipped automatically (no empty releases).
-  - If releasable changes exist, the workflow bumps version files (`Cargo.toml`, `Cargo.lock`, `assets/bashmenu.md`, `assets/bashmenu.1`), updates [`CHANGELOG.md`](CHANGELOG.md), and opens a `chore(release): prepare vX.Y.Z` PR into **`main`** for review.
-- **Automated Tagging & Publishing:** Merging a Release PR into `main` automatically creates and pushes the immutable `vX.Y.Z` tag and runs [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish release archives with `SHA256SUMS.txt`. Published release tags are never moved retroactively.
+- **`main` is the stable release branch:** `main` strictly tracks published
+  releases so users cloning the default branch always receive the latest
+  stable version.
+- **`dev` is the active integration branch:** Feature, bug-fix, dependency, and
+  unreleased-feature documentation PRs branch from and target **`dev`**. Code
+  PRs merged into `dev` pass full CI checks (Linux, macOS, Windows, and
+  ShellCheck).
+- **Weekly Friday Evening Release PRs:** Every Friday at `23:00 UTC` (6:00 PM
+  EST / 7:00 PM EDT),
+  [`.github/workflows/weekly-release.yml`](.github/workflows/weekly-release.yml)
+  inspects `dev` for new user-facing commits (`feat:`, `fix:`, `perf:`,
+  `refactor:`) since the latest `v*.*.*` tag.
+  - If none exist, or if only documentation files changed, the week is skipped
+    automatically (no empty releases or accidental version bumps).
+  - If releasable code changes exist, the workflow bumps version files
+    (`Cargo.toml`, `Cargo.lock`, `assets/bashmenu.md`, `assets/bashmenu.1`),
+    updates [`CHANGELOG.md`](CHANGELOG.md), and opens a
+    `chore(release): prepare vX.Y.Z` PR into **`main`** for review.
+- **Automated Tagging & Publishing:** Merging a Release PR into `main`
+  automatically creates and pushes the immutable `vX.Y.Z` tag and runs
+  [`.github/workflows/release.yml`](.github/workflows/release.yml) to build
+  and publish release archives with `SHA256SUMS.txt`. Published release tags
+  are never moved retroactively.
+
+### Docs-Only Fast-Track CI & Sync Workflow
+
+Documentation PRs use a fast-track CI path in
+[`.github/workflows/rust-app.yml`](.github/workflows/rust-app.yml) and an
+automated sync workflow in
+[`.github/workflows/docs-sync.yml`](.github/workflows/docs-sync.yml):
+
+- **Docs-Only Fast-Track (~10 seconds):** PRs that modify *only* safe
+  documentation paths (`*.md`, `*.txt`, `assets/bashmenu.1`, `assets/images/*`,
+  `docs/*`, `assets/docs/*`) automatically fast-track `Build, Test & Lint`
+  without compiling Rust and skip macOS/Windows runners. Branch protection and
+  `ShellCheck Lint` remain intact.
+- **HTML Caveat:** `defaults/layouts/*.html` and `assets/imh_demo.html` are
+  *not* treated as docs-only because the Rust layout and IMH engines parse
+  them; edits to those files always run full CI. Static `.html` documentation
+  inside `docs/` or `assets/docs/` is fast-tracked.
+- **Targeting `main` vs. `dev` for Docs:**
+  - **Published release fixes:** For immediate documentation or typo fixes on
+    the current release, branch from **`main`** (e.g., `docs/fix-readme`) and
+    open a PR into **`main`** so no unreleased code from `dev` leaks into
+    `main`. After merge, `docs-sync.yml` automatically opens or updates a
+    `chore/sync-docs-to-dev` PR into `dev` to bring the doc change back without
+    touching unreleased `dev` work (bot-opened PRs require a **Close → Reopen**
+    to trigger CI).
+  - **Unreleased `dev` features:** For documentation describing an unreleased
+    feature in `dev`, branch from **`dev`** and open a PR into **`dev`**.
+- **No Accidental Version Bumps:** Documentation-only changes never trigger the
+  weekly Friday release or bump the version in `weekly-release.yml` (even if a
+  commit message uses `fix:` or `feat:`), unless `force: true` is manually
+  specified.
 
 Thank you for helping make BashMenu-RS better!
