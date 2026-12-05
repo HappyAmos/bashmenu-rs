@@ -174,6 +174,8 @@ Used as dynamic templates for code generation, settings, or block injections:
 | `F3` / `CTRL+A` | View ASCII character table. |
 | `F4` / `CTRL+N` | Search Nerd Font & Emoji glyphs. |
 | `F5` / `CTRL+P` | View available placeholders and macros modal. |
+| `F6` | Import items or a submenu from a `.mnu` file (clickable `[F6] Import` footer button). |
+| `F7` | Export selected folder, item, or full menu to `.mnu` (clickable `[F7] Export` footer button). |
 | `s` / `CTRL+S` | Save changes to `bashmenu.mnu`. |
 | `ESC` / `q` | Exit editor (prompts if unsaved changes exist). |
 
@@ -190,6 +192,18 @@ Used as dynamic templates for code generation, settings, or block injections:
 | `ESC` | Cancel changes and close dialog. |
 
 *Note on Menu Focus Synchronization & Property Inspector Previews:* When launching `menuedit` from `bashmenu` (via `F4` or menu item action), the editor tree automatically synchronizes active keyboard focus and selection directly on the item that was selected in `bashmenu`, so pressing `e` or `ENTER` immediately opens the `ItemEditModal` dialog for that exact item. The Property Inspector side panel features a real-time visual `Preview:` section for all item types (commands, submenus, scripts, dividers, etc.) showing exactly how the item will appear in the main menu (including resolved Nerd Font/emoji icons, placeholders, and right-aligned shortcut brackets). Additionally, the `ItemEditModal` dialog dynamically updates its preview box in real-time as title or icon fields are edited.
+
+#### Importing & Exporting Menu Files (`F6` / `F7`)
+- **Import (`F6` / `[F6] Import`):** Opens a file picker to select any valid
+  `.mnu` file, validates it, and opens a placement dialog showing the file's
+  title and item count. You can insert the entries into the currently selected
+  submenu folder or directly below the selected item, either unwrapped as items
+  or wrapped as a new subfolder. Importing marks the menu as modified until
+  saved with `Ctrl+S` (or `s`).
+- **Export (`F7` / `[F7] Export`):** Opens a scope dialog asking whether to
+  export only the currently selected folder or item or the entire menu, then
+  opens a Save As file picker pre-filled with a slugified `.mnu` filename
+  derived from the title and writes a valid standalone `.mnu` YAML file.
 
 #### Interactive Menu Merge Mode (`menuedit --merge` & `install.sh --merge`)
 When upgrading BashMenu or adopting upstream additions, `menuedit` includes an interactive semantic merge engine:
@@ -212,6 +226,7 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `-l`, `--line <N>` | Jump to 1-based line number `<N>` on open. |
 | `-t`, `--theme <NAME>` | Override active color theme. |
 | `--local` | Load configuration and theme files from current working directory. |
+| `--spell` | Enable live inline spell checking at startup (off by default; toggle with `F10`). |
 
 | Keybinding | Action |
 | :--- | :--- |
@@ -224,6 +239,8 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `F7` / `Alt+N` | Toggle line numbers gutter display. |
 | `F8` | View Markdown syntax quick reference modal. |
 | `F9` / `Alt+W` | Toggle soft-wrap text display. |
+| `F10` | Toggle live inline red-underlined spell checking (off by default; displays `SPELL` / `SPL` status badge when active). |
+| `F12` | Open interactive Spell Check / Fix Suggestions modal (also clickable as `F12 Fix`, first on the second row of the help gutter; displays quoted context excerpts with smart leading/trailing `...` ellipses, `1`–`8` suggestions, `[R]eplace`, Replace `[A]ll`, `[E]dit` inline custom replacement via `E` or click, `[I]gnore`, `I[g]nore All`, and Add to Personal `[D]ict+`). |
 | `Alt+I` | Toggle auto-indent on `Enter` (enabled by default; bypassed on paste). |
 | `Alt+H` | Toggle `syntect` syntax highlighting (auto-detected by file/shebang; custom `.sublime-syntax` files supported in `~/.config/bashmenu/syntaxes/`). |
 | `Shift+Tab` | Unindent current line or active selection by one indent level. |
@@ -236,6 +253,7 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `Alt+Left` / `Alt+Right` | Switch to previous / next tab. |
 | `Alt+]` / `Ctrl+Tab` | Switch to next tab. |
 | `Alt+[` / `Ctrl+Shift+Tab` | Switch to previous tab. |
+| `Ctrl+G` | Toggle / collapse the 2-line help gutter legend and its divider to reclaim 3 extra rows for the editor canvas. |
 | `Ctrl+W` | Where Is (search document text). |
 | `Shift+Arrows` / `Shift+Home/End` | Select text range (desktop selection). |
 | `Ctrl+Left` / `Ctrl+Right` | Move word left / right. |
@@ -245,6 +263,8 @@ When upgrading BashMenu or adopting upstream additions, `menuedit` includes an i
 | `Ctrl+C` | Copy line or active selection block. |
 | `Ctrl+V` | Paste cutbuffer / clipboard text. |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo edit operations. |
+
+*Built-In Pure-Rust Spell Checker:* `bashedit` bundles a ~73k-word English dictionary paired with a personal wordlist at `~/.config/bashmenu/dictionary.txt` (respecting `--repo` and `--local` isolation). Live checking (`F10` or `--spell`) and the `F12` fix modal are Markdown- and code-aware, automatically skipping URLs, file paths, `{macros}`, BBCode tags, inline code, fenced code blocks, acronyms, and `snake_case` / `camelCase` identifiers.
 
 ### 3.4 Visual Theme Editor (`themeedit`)
 

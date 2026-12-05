@@ -8,16 +8,17 @@ use bashmenu_core::{
 };
 use bashmenu_tui::{
     compute_modal_inner, get_marquee_slice, install_panic_hook, AsciiGridModal, ConfirmModal,
-    FilePickerModal, HelpModal, InputModal, MarqueeTracker, ResolvedThemeStyles, TerminalGuard,
-    ThemeActivity, ToastRack,
+    FilePickerModal, HelpModal, InputModal, MarqueeTracker, RadioModal, ResolvedThemeStyles,
+    TerminalGuard, ThemeActivity, ToastRack,
 };
 use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use menuedit_cli::{
-    delete_item, find_item_mut, find_node_path, flatten_tree, format_inspector_text,
-    get_type_badge, indent_item, insert_item_after, move_down_sibling, move_up_sibling,
-    mutate_item_type, outdent_item, toggle_all_nodes, BrowseTarget, ItemEditModal, ItemEditResult,
-    ItemTypePickerModal, ITEM_EDIT_HELP_TEXT,
+    delete_item, export_menu_schema, find_item_mut, find_node_path, flatten_tree,
+    format_inspector_text, get_type_badge, import_menu_schema, indent_item, insert_item_after,
+    move_down_sibling, move_up_sibling, mutate_item_type, outdent_item, slugify_export_filename,
+    toggle_all_nodes, BrowseTarget, ExportScope, ImportPlacement, ImportWrapMode, ItemEditModal,
+    ItemEditResult, ItemTypePickerModal, ITEM_EDIT_HELP_TEXT,
 };
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -41,6 +42,10 @@ enum MenuEditFooterAction {
     Glyphs,
     /// Open dynamic macro placeholders reference
     Placeholders,
+    /// Import menu items from an external `.mnu` file (F6)
+    Import,
+    /// Export selected folder/item or entire menu to a `.mnu` file (F7)
+    Export,
     /// Add a new menu item
     Add,
     /// Duplicate selected menu item in-place below it
@@ -182,9 +187,17 @@ enum ActiveModal {
     AsciiPicker(AsciiGridModal),
     /// Glyph search input modal.
     GlyphSearch(InputModal),
+    /// Export scope chooser (`SelectedNode` vs `EntireMenu`).
+    ExportScopePicker(RadioModal),
+    /// Export destination Save As file picker with staged schema.
+    ExportFilePicker(FilePickerModal, MenuSchema),
+    /// Import source `.mnu` file picker.
+    ImportFilePicker(FilePickerModal),
+    /// Import placement & wrap mode chooser with parsed schema.
+    ImportPlacementPicker(RadioModal, MenuSchema),
 }
 
-fn get_footer_items() -> [(String, MenuEditFooterAction); 17] {
+fn get_footer_items() -> [(String, MenuEditFooterAction); 19] {
     [
         (
             format!("[F1] {}", t!("common.gutters.help")),
@@ -205,6 +218,14 @@ fn get_footer_items() -> [(String, MenuEditFooterAction); 17] {
         (
             format!("[F5] {}", t!("menuedit.gutter_placeholders")),
             MenuEditFooterAction::Placeholders,
+        ),
+        (
+            format!("[F6] {}", t!("menuedit.gutter_import")),
+            MenuEditFooterAction::Import,
+        ),
+        (
+            format!("[F7] {}", t!("menuedit.gutter_export")),
+            MenuEditFooterAction::Export,
         ),
         (
             format!("[a] {}", t!("menuedit.gutter_add")),
@@ -768,6 +789,18 @@ fn main() -> Result<()> {
                 ActiveModal::GlyphSearch(modal) => {
                     modal.render(area, &modal_styles, buf);
                 }
+                ActiveModal::ExportScopePicker(modal) => {
+                    modal.render(area, &modal_styles, buf);
+                }
+                ActiveModal::ExportFilePicker(modal, _) => {
+                    modal.render(area, &modal_styles, buf);
+                }
+                ActiveModal::ImportFilePicker(modal) => {
+                    modal.render(area, &modal_styles, buf);
+                }
+                ActiveModal::ImportPlacementPicker(modal, _) => {
+                    modal.render(area, &modal_styles, buf);
+                }
             }
 
             // Render floating toast notifications atop everything
@@ -1178,6 +1211,262 @@ fn main() -> Result<()> {
                     }
                     _ => {}
                 },
+                ActiveModal::ExportScopePicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(opt_scope) = chosen {
+                        if let Some(scope_val) = opt_scope {
+                            let scope = if scope_val == "entire" {
+                                ExportScope::EntireMenu
+                            } else {
+                                ExportScope::SelectedNode
+                            };
+                            let sel_path = visible_nodes
+                                .get(selected_node_idx)
+                                .map(|n| n.path.as_slice())
+                                .unwrap_or(&[]);
+                            let schema = export_menu_schema(&menu, sel_path, scope);
+                            let default_fname = slugify_export_filename(&schema.title);
+                            let start_dir = menu_path
+                                .parent()
+                                .filter(|p| !p.as_os_str().is_empty())
+                                .map(Path::to_path_buf)
+                                .unwrap_or_else(|| {
+                                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                                });
+                            let picker = FilePickerModal::new(
+                                t!("menuedit.export_file_title"),
+                                &start_dir,
+                                false,
+                            )
+                            .with_save_as(true)
+                            .with_file_name(&default_fname);
+                            active_modal = ActiveModal::ExportFilePicker(picker, schema);
+                        } else {
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                }
+                ActiveModal::ExportFilePicker(modal, schema) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key_with_modifiers(k.code, k.modifiers),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        Event::Paste(text) => {
+                            modal.handle_paste(&text);
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_path) = chosen {
+                        if let Some(mut target_path) = opt_path {
+                            if target_path.extension().is_none() {
+                                target_path.set_extension("mnu");
+                            }
+                            let count = schema.items.len();
+                            match save_menu(&target_path, schema) {
+                                Ok(_) => {
+                                    let count_s = count.to_string();
+                                    let fname = target_path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| target_path.display().to_string());
+                                    toast_rack.add(ToastNotification::new(
+                                        t!(
+                                            "menuedit.export_success",
+                                            count => &count_s,
+                                            file => &fname
+                                        ),
+                                        Some(t!("menuedit.export_title")),
+                                        3.0,
+                                    ));
+                                }
+                                Err(e) => {
+                                    let err_s = e.to_string();
+                                    let mut toast = ToastNotification::new(
+                                        t!("menuedit.export_failed", err => &err_s),
+                                        Some(t!("menuedit.export_title")),
+                                        4.0,
+                                    );
+                                    toast.severity = ToastSeverity::Error;
+                                    toast_rack.add(toast);
+                                }
+                            }
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::ImportFilePicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key_with_modifiers(k.code, k.modifiers),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        Event::Paste(text) => {
+                            modal.handle_paste(&text);
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_path) = chosen {
+                        if let Some(src_path) = opt_path {
+                            match load_menu(&src_path) {
+                                Ok(imported) => {
+                                    if imported.items.is_empty() {
+                                        let mut toast = ToastNotification::new(
+                                            t!("menuedit.import_empty"),
+                                            Some(t!("menuedit.import_title")),
+                                            3.0,
+                                        );
+                                        toast.severity = ToastSeverity::Warning;
+                                        toast_rack.add(toast);
+                                        active_modal = ActiveModal::None;
+                                    } else {
+                                        let imp_title = if imported.title.trim().is_empty() {
+                                            src_path
+                                                .file_stem()
+                                                .map(|s| s.to_string_lossy().to_string())
+                                                .unwrap_or_else(|| "Imported".to_string())
+                                        } else {
+                                            imported.title.clone()
+                                        };
+                                        let count_s = imported.items.len().to_string();
+                                        let prompt = t!(
+                                            "menuedit.import_placement_prompt",
+                                            title => &imp_title,
+                                            count => &count_s
+                                        );
+                                        let mut options: Vec<(String, String)> = Vec::new();
+                                        if let Some(sel) = visible_nodes.get(selected_node_idx) {
+                                            let target_lbl = sel.item.label.clone();
+                                            if sel.item.submenu.is_some() {
+                                                options.push((
+                                                    "into_unwrap".to_string(),
+                                                    t!(
+                                                        "menuedit.import_opt_into_items",
+                                                        target => &target_lbl
+                                                    ),
+                                                ));
+                                                options.push((
+                                                    "into_wrap".to_string(),
+                                                    t!(
+                                                        "menuedit.import_opt_into_folder",
+                                                        target => &target_lbl,
+                                                        folder => &imp_title
+                                                    ),
+                                                ));
+                                            }
+                                            options.push((
+                                                "below_unwrap".to_string(),
+                                                t!(
+                                                    "menuedit.import_opt_below_items",
+                                                    target => &target_lbl
+                                                ),
+                                            ));
+                                            options.push((
+                                                "below_wrap".to_string(),
+                                                t!(
+                                                    "menuedit.import_opt_below_folder",
+                                                    target => &target_lbl,
+                                                    folder => &imp_title
+                                                ),
+                                            ));
+                                        } else {
+                                            options.push((
+                                                "below_unwrap".to_string(),
+                                                t!("menuedit.import_opt_root_items"),
+                                            ));
+                                            options.push((
+                                                "below_wrap".to_string(),
+                                                t!(
+                                                    "menuedit.import_opt_root_folder",
+                                                    folder => &imp_title
+                                                ),
+                                            ));
+                                        }
+                                        let default_opt = options[0].0.clone();
+                                        active_modal = ActiveModal::ImportPlacementPicker(
+                                            RadioModal::new(
+                                                t!("menuedit.import_title"),
+                                                prompt,
+                                                options,
+                                                default_opt,
+                                            ),
+                                            imported,
+                                        );
+                                    }
+                                }
+                                Err(e) => {
+                                    let err_s = e.to_string();
+                                    let mut toast = ToastNotification::new(
+                                        t!("menuedit.import_failed", err => &err_s),
+                                        Some(t!("menuedit.import_title")),
+                                        4.0,
+                                    );
+                                    toast.severity = ToastSeverity::Error;
+                                    toast_rack.add(toast);
+                                    active_modal = ActiveModal::None;
+                                }
+                            }
+                        } else {
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                }
+                ActiveModal::ImportPlacementPicker(modal, imported) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(opt_mode) = chosen {
+                        if let Some(mode_val) = opt_mode {
+                            let (placement, wrap) = match mode_val.as_str() {
+                                "into_unwrap" => {
+                                    (ImportPlacement::IntoSubmenu, ImportWrapMode::UnwrapItems)
+                                }
+                                "into_wrap" => {
+                                    (ImportPlacement::IntoSubmenu, ImportWrapMode::WrapAsSubmenu)
+                                }
+                                "below_wrap" => (
+                                    ImportPlacement::BelowSelected,
+                                    ImportWrapMode::WrapAsSubmenu,
+                                ),
+                                _ => (ImportPlacement::BelowSelected, ImportWrapMode::UnwrapItems),
+                            };
+                            let sel_path = visible_nodes
+                                .get(selected_node_idx)
+                                .map(|n| n.path.clone())
+                                .unwrap_or_default();
+                            if placement == ImportPlacement::IntoSubmenu && !sel_path.is_empty() {
+                                expanded_paths.insert(sel_path.clone());
+                            }
+                            let (first_path, count) = import_menu_schema(
+                                &mut menu,
+                                &sel_path,
+                                imported.clone(),
+                                placement,
+                                wrap,
+                            );
+                            if count > 0 {
+                                is_modified = true;
+                                let updated_nodes = flatten_tree(&menu, &expanded_paths);
+                                if let Some(new_idx) =
+                                    updated_nodes.iter().position(|n| n.path == first_path)
+                                {
+                                    selected_node_idx = new_idx;
+                                }
+                                let count_s = count.to_string();
+                                toast_rack.add(ToastNotification::new(
+                                    t!("menuedit.import_success", count => &count_s),
+                                    Some(t!("menuedit.import_title")),
+                                    3.0,
+                                ));
+                            }
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
                 ActiveModal::None => {
                     match ev {
                         Event::Mouse(m) => {
@@ -1250,6 +1539,75 @@ fn main() -> Result<()> {
                                                 )
                                                 .with_value_marquee(true),
                                             );
+                                        }
+                                        MenuEditFooterAction::Import => {
+                                            let start_dir = menu_path
+                                                .parent()
+                                                .filter(|p| !p.as_os_str().is_empty())
+                                                .map(Path::to_path_buf)
+                                                .unwrap_or_else(|| {
+                                                    std::env::current_dir()
+                                                        .unwrap_or_else(|_| PathBuf::from("."))
+                                                });
+                                            active_modal = ActiveModal::ImportFilePicker(
+                                                FilePickerModal::new(
+                                                    t!("menuedit.import_file_title"),
+                                                    &start_dir,
+                                                    false,
+                                                ),
+                                            );
+                                        }
+                                        MenuEditFooterAction::Export => {
+                                            if let Some(sel) = visible_nodes.get(selected_node_idx)
+                                            {
+                                                let lbl = sel.item.label.clone();
+                                                let selected_opt_label = if sel
+                                                    .item
+                                                    .submenu
+                                                    .is_some()
+                                                {
+                                                    t!("menuedit.export_opt_folder", name => &lbl)
+                                                } else {
+                                                    t!("menuedit.export_opt_item", name => &lbl)
+                                                };
+                                                let options = vec![
+                                                    ("selected".to_string(), selected_opt_label),
+                                                    (
+                                                        "entire".to_string(),
+                                                        t!("menuedit.export_opt_entire"),
+                                                    ),
+                                                ];
+                                                active_modal = ActiveModal::ExportScopePicker(
+                                                    RadioModal::new(
+                                                        t!("menuedit.export_title"),
+                                                        t!("menuedit.export_scope_prompt"),
+                                                        options,
+                                                        "selected",
+                                                    ),
+                                                );
+                                            } else {
+                                                let default_fname =
+                                                    slugify_export_filename(&menu.title);
+                                                let start_dir = menu_path
+                                                    .parent()
+                                                    .filter(|p| !p.as_os_str().is_empty())
+                                                    .map(Path::to_path_buf)
+                                                    .unwrap_or_else(|| {
+                                                        std::env::current_dir()
+                                                            .unwrap_or_else(|_| PathBuf::from("."))
+                                                    });
+                                                let picker = FilePickerModal::new(
+                                                    t!("menuedit.export_file_title"),
+                                                    &start_dir,
+                                                    false,
+                                                )
+                                                .with_save_as(true)
+                                                .with_file_name(&default_fname);
+                                                active_modal = ActiveModal::ExportFilePicker(
+                                                    picker,
+                                                    menu.clone(),
+                                                );
+                                            }
                                         }
                                         MenuEditFooterAction::Add => {
                                             active_modal = ActiveModal::TypePicker(
@@ -1630,6 +1988,65 @@ fn main() -> Result<()> {
                                             .with_value_marquee(true),
                                     );
                                 }
+                                KeyCode::F(6) => {
+                                    let start_dir = menu_path
+                                        .parent()
+                                        .filter(|p| !p.as_os_str().is_empty())
+                                        .map(Path::to_path_buf)
+                                        .unwrap_or_else(|| {
+                                            std::env::current_dir()
+                                                .unwrap_or_else(|_| PathBuf::from("."))
+                                        });
+                                    active_modal =
+                                        ActiveModal::ImportFilePicker(FilePickerModal::new(
+                                            t!("menuedit.import_file_title"),
+                                            &start_dir,
+                                            false,
+                                        ));
+                                }
+                                KeyCode::F(7) => {
+                                    if let Some(sel) = visible_nodes.get(selected_node_idx) {
+                                        let lbl = sel.item.label.clone();
+                                        let selected_opt_label = if sel.item.submenu.is_some() {
+                                            t!("menuedit.export_opt_folder", name => &lbl)
+                                        } else {
+                                            t!("menuedit.export_opt_item", name => &lbl)
+                                        };
+                                        let options = vec![
+                                            ("selected".to_string(), selected_opt_label),
+                                            (
+                                                "entire".to_string(),
+                                                t!("menuedit.export_opt_entire"),
+                                            ),
+                                        ];
+                                        active_modal =
+                                            ActiveModal::ExportScopePicker(RadioModal::new(
+                                                t!("menuedit.export_title"),
+                                                t!("menuedit.export_scope_prompt"),
+                                                options,
+                                                "selected",
+                                            ));
+                                    } else {
+                                        let default_fname = slugify_export_filename(&menu.title);
+                                        let start_dir = menu_path
+                                            .parent()
+                                            .filter(|p| !p.as_os_str().is_empty())
+                                            .map(Path::to_path_buf)
+                                            .unwrap_or_else(|| {
+                                                std::env::current_dir()
+                                                    .unwrap_or_else(|_| PathBuf::from("."))
+                                            });
+                                        let picker = FilePickerModal::new(
+                                            t!("menuedit.export_file_title"),
+                                            &start_dir,
+                                            false,
+                                        )
+                                        .with_save_as(true)
+                                        .with_file_name(&default_fname);
+                                        active_modal =
+                                            ActiveModal::ExportFilePicker(picker, menu.clone());
+                                    }
+                                }
                                 KeyCode::Char('a') | KeyCode::Char('A') | KeyCode::Insert => {
                                     active_modal = ActiveModal::TypePicker(
                                         ItemTypePickerModal::new("command"),
@@ -1823,6 +2240,10 @@ fn main() -> Result<()> {
                     modal.tick_marquee();
                 }
                 ActiveModal::TypePicker(modal, _) => {
+                    modal.tick_marquee();
+                }
+                ActiveModal::ExportScopePicker(modal)
+                | ActiveModal::ImportPlacementPicker(modal, _) => {
                     modal.tick_marquee();
                 }
                 ActiveModal::ItemEdit(_, _, Some(child)) => match child.as_mut() {

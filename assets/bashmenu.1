@@ -262,6 +262,12 @@ Search Nerd Font & Emoji glyphs modal.
 .B F5, CTRL+P
 View available placeholders and macros modal.
 .TP
+.B F6
+Import items or a submenu from another .mnu file (also clickable as \fB[F6] Import\fR in the footer).
+.TP
+.B F7
+Export the selected folder, item, or entire menu to a standalone .mnu file (also clickable as \fB[F7] Export\fR in the footer).
+.TP
 .B s, CTRL+S
 Save changes to bashmenu.mnu.
 .TP
@@ -276,10 +282,21 @@ F2 / CTRL+S (OK / apply item changes), CTRL+T (Change item type), CTRL+A / F3 (A
 .B Menu Focus Synchronization & Property Inspector Previews:
 When launching menuedit from bashmenu (via F4 or menu item action), the editor tree automatically synchronizes active keyboard focus and selection directly on the item that was selected in bashmenu, so pressing e or ENTER immediately opens the ItemEditModal dialog for that exact item. The Property Inspector side panel features a real-time visual Preview section for all item types (commands, submenus, scripts, dividers, etc.) showing exactly how the item will appear in the main menu (including resolved Nerd Font/emoji icons, placeholders, and right-aligned shortcut brackets). Additionally, the ItemEditModal dialog dynamically updates its preview box in real-time as title or icon fields are edited.
 .PP
+.B Importing & Exporting Menu Files (F6 / F7):
+Pressing \fBF6\fR (or clicking \fB[F6] Import\fR) opens a file picker to
+select any valid .mnu file, validates it, and opens a placement dialog showing
+the file's title and item count so you can insert into the selected submenu
+folder or directly below the selected entry (either unwrapped as items or
+wrapped as a new subfolder); importing marks the menu modified until saved with
+\fBCtrl+S\fR (or \fBs\fR). Pressing \fBF7\fR (or clicking \fB[F7] Export\fR)
+opens a scope dialog to export either the currently selected folder/item or the
+entire menu, then opens a Save As file picker pre-filled with a slugified .mnu
+filename and writes a valid standalone .mnu YAML file.
+.PP
 .B Interactive Menu Merge Mode:
 When upgrading BashMenu or adopting upstream additions, menuedit provides an interactive semantic merge engine: \fBmenuedit --merge\fR [--user-menu FILE] [--vanilla-menu FILE] [--output-menu FILE] [--backup FILE] [-y|--yes]. The installer also exposes \fB./install.sh --merge\fR to automatically reconcile existing user menus with new upstream templates, saving a .bak backup and running schema validation via \fBymlcheck -m\fR.
 .SS Built-in Text Editor (bashedit)
-The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--local] [FILE].
+The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, pure-Rust spell checking, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--local] [--spell] [FILE].
 .TP
 .B F1
 View BashEdit keybindings manual modal dialog.
@@ -307,6 +324,12 @@ View Markdown syntax quick reference modal.
 .TP
 .B F9, Alt+W
 Toggle soft-wrap text display.
+.TP
+.B F10
+Toggle live inline red-underlined spell checking (defaults to off on startup; opt-in via \fB\-\-spell\fR; displays \fBSPELL\fR / \fBSPL\fR badge in the status bar when active).
+.TP
+.B F12
+Open interactive Spell Check / Fix Suggestions modal (also clickable as \fBF12 Fix\fR, the first item on the second row of the help gutter). Displays a quoted context excerpt with smart leading/trailing \fB...\fR ellipses, numbered \fB1\fR\-\fB8\fR suggestions, \fB[R]eplace\fR, Replace \fB[A]ll\fR, \fB[E]dit\fR (press \fBE\fR or click to type a custom replacement word inline), \fB[I]gnore\fR, \fBI[g]nore All\fR, and \fB[D]ict+\fR (Add to Personal Dictionary).
 .TP
 .B Alt+I
 Toggle automatic indentation on Enter (enabled by default; bypassed on bracketed paste).
@@ -338,6 +361,9 @@ Create a new empty document tab.
 .B Alt+Left, Alt+Right / Alt+], Alt+[ / Ctrl+Tab, Ctrl+Shift+Tab
 Switch to next or previous document tab.
 .TP
+.B Ctrl+G
+Toggle or collapse the 2-line help gutter legend and its divider to reclaim 3 extra rows for the editor canvas.
+.TP
 .B Ctrl+W
 Where Is (search text within active buffer).
 .TP
@@ -364,6 +390,9 @@ Paste cutbuffer or system clipboard text at cursor.
 .TP
 .B Ctrl+Z, Ctrl+Y
 Undo or redo edit operations.
+.PP
+.B Pure-Rust Spell Checker:
+bashedit includes a bundled ~73k-word English dictionary plus a personal wordlist at ~/.config/bashmenu/dictionary.txt (respecting \fB\-\-repo\fR and \fB\-\-local\fR isolation). Spell checking is Markdown- and code-aware, automatically skipping URLs, file paths, {macros}, BBCode tags, inline code, fenced code blocks, acronyms, and snake_case / camelCase identifiers.
 .SS Visual Theme Editor (themeedit)
 Interactive split-screen theme designer with a collapsible token tree (Theme:, Colors:, Borders:) and a 7-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--local].
 .TP

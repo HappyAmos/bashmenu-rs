@@ -2460,3 +2460,109 @@ fn test_item_edit_modal_preview_box_uses_theme_border_color() {
         "Preview box top corners and side bars must use theme border color"
     );
 }
+
+#[test]
+fn test_menuedit_export_and_import_roundtrip() {
+    use bashmenu_core::{load_menu, save_menu, MenuItem, MenuItemType, MenuSchema, Submenu};
+    use menuedit_cli::{
+        export_menu_schema, import_menu_schema, slugify_export_filename, ExportScope,
+        ImportPlacement, ImportWrapMode,
+    };
+
+    assert_eq!(
+        slugify_export_filename("Applications [Apps]"),
+        "applications.mnu"
+    );
+    assert_eq!(
+        slugify_export_filename("Dev Tools & More!"),
+        "dev-tools-more.mnu"
+    );
+    assert_eq!(slugify_export_filename("   "), "menu-export.mnu");
+
+    let mut root = MenuSchema {
+        title: "Main Menu".to_string(),
+        items: vec![
+            MenuItem {
+                label: "Applications".to_string(),
+                r#type: MenuItemType::Submenu,
+                submenu: Some(Submenu {
+                    title: "Applications".to_string(),
+                    items: vec![
+                        MenuItem {
+                            label: "Editor".to_string(),
+                            r#type: MenuItemType::Command,
+                            command: Some("vim".to_string()),
+                            ..MenuItem::default()
+                        },
+                        MenuItem {
+                            label: "Browser".to_string(),
+                            r#type: MenuItemType::Command,
+                            command: Some("firefox".to_string()),
+                            ..MenuItem::default()
+                        },
+                    ],
+                }),
+                ..MenuItem::default()
+            },
+            MenuItem {
+                label: "Terminal".to_string(),
+                r#type: MenuItemType::Command,
+                command: Some("bash".to_string()),
+                ..MenuItem::default()
+            },
+        ],
+        ..MenuSchema::default()
+    };
+
+    // 1. Export selected submenu folder -> standalone valid .mnu file
+    let exported_folder = export_menu_schema(&root, &[0], ExportScope::SelectedNode);
+    assert_eq!(exported_folder.title, "Applications");
+    assert_eq!(exported_folder.items.len(), 2);
+
+    // 2. Export selected leaf item -> 1-item standalone .mnu
+    let exported_leaf = export_menu_schema(&root, &[1], ExportScope::SelectedNode);
+    assert_eq!(exported_leaf.title, "Terminal");
+    assert_eq!(exported_leaf.items.len(), 1);
+
+    // 3. Export entire menu -> round-trip through save_menu / load_menu
+    let exported_all = export_menu_schema(&root, &[0], ExportScope::EntireMenu);
+    let tmp_path =
+        std::env::temp_dir().join(format!("menuedit_export_test_{}.mnu", std::process::id()));
+    save_menu(&tmp_path, &exported_folder).expect("save exported folder");
+    let reloaded = load_menu(&tmp_path).expect("reload exported folder");
+    let _ = std::fs::remove_file(&tmp_path);
+    assert_eq!(reloaded.title, "Applications");
+    assert_eq!(reloaded.items.len(), 2);
+    assert_eq!(exported_all.items.len(), 2);
+
+    // 4. Import unwrapped items into Applications submenu
+    let (first_path, count) = import_menu_schema(
+        &mut root,
+        &[0],
+        exported_leaf.clone(),
+        ImportPlacement::IntoSubmenu,
+        ImportWrapMode::UnwrapItems,
+    );
+    assert_eq!(count, 1);
+    assert_eq!(first_path, vec![0, 2]);
+    assert_eq!(root.items[0].submenu.as_ref().unwrap().items.len(), 3);
+    assert_eq!(
+        root.items[0].submenu.as_ref().unwrap().items[2].label,
+        "Terminal"
+    );
+
+    // 5. Import wrapped as subfolder below Terminal (index 1 -> inserted at index 2)
+    let (sub_path, sub_count) = import_menu_schema(
+        &mut root,
+        &[1],
+        reloaded,
+        ImportPlacement::BelowSelected,
+        ImportWrapMode::WrapAsSubmenu,
+    );
+    assert_eq!(sub_count, 1);
+    assert_eq!(sub_path, vec![2]);
+    assert_eq!(root.items.len(), 3);
+    assert_eq!(root.items[2].label, "Applications");
+    assert_eq!(root.items[2].r#type, MenuItemType::Submenu);
+    assert_eq!(root.items[2].submenu.as_ref().unwrap().items.len(), 2);
+}

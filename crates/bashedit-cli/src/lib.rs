@@ -1,5 +1,6 @@
 //! Core text buffer management, swap file persistence, and keyboard commands for BashEdit.
 
+pub mod spell;
 pub mod swap;
 
 use anyhow::Result;
