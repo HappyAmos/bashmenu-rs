@@ -222,8 +222,8 @@ impl SpellChecker {
         let mut scored: Vec<(usize, u8, u8, usize, &str)> = Vec::new();
         let first_char = target[0];
 
-        for l in min_l..=max_l {
-            for cand in &self.by_len[l] {
+        for (l, bucket) in self.by_len.iter().enumerate().take(max_l + 1).skip(min_l) {
+            for cand in bucket {
                 if cand == &lower {
                     continue;
                 }
