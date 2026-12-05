@@ -176,6 +176,14 @@ bashedit:
   whitespace_display: "Whitespace display {status}"
   line_numbers_display: "Line numbers {status}"
   soft_wrap_display: "Soft wrap {status}"
+  help_gutter_display: "Help gutter {status}"
+  spell_display: "Spell check {status}"
+  spell_modal_title: "Spell Check"
+  spell_modal_hint: "1-8/Enter: Replace | R/A/E/I/G/D: Actions | Esc: Close"
+  spell_no_suggestions: "(No suggestions found)"
+  spell_no_issues: "No spelling issues found"
+  spell_complete: "Spell check complete"
+  spell_added_dict: "Added '{word}' to personal dictionary"
   auto_indent_display: "Auto-indent {status}"
   syntax_display: "Syntax highlighting {status}"
   selected_all: "Selected All"
@@ -202,6 +210,28 @@ menuedit:
   gutter_ascii: "ASCII"
   gutter_glyphs: "Glyphs"
   gutter_placeholders: "Placeholders"
+  gutter_import: "Import"
+  gutter_export: "Export"
+  export_title: "Export Menu"
+  export_scope_prompt: "Choose what to export as a standalone .mnu file:"
+  export_opt_folder: "Export folder \"{name}\""
+  export_opt_item: "Export item \"{name}\""
+  export_opt_entire: "Export entire menu"
+  export_file_title: "Export Menu As"
+  export_success: "Exported {count} item(s) to {file}"
+  export_failed: "Export failed: {err}"
+  import_title: "Import Menu"
+  import_file_title: "Select Menu File to Import"
+  import_empty: "Selected menu file has no items to import"
+  import_failed: "Import failed: {err}"
+  import_placement_prompt: "Import \"{title}\" ({count} items):"
+  import_opt_into_items: "Into \"{target}\" (as items)"
+  import_opt_into_folder: "Into \"{target}\" (as subfolder \"{folder}\")"
+  import_opt_below_items: "Below \"{target}\" (as items)"
+  import_opt_below_folder: "Below \"{target}\" (as subfolder \"{folder}\")"
+  import_opt_root_items: "Insert into menu (as items)"
+  import_opt_root_folder: "Insert as subfolder \"{folder}\""
+  import_success: "Imported {count} item(s) (press Ctrl+S to save)"
   gutter_add: "Add"
   gutter_duplicate: "Duplicate"
   gutter_type: "Type"
@@ -741,6 +771,9 @@ help:
     | `F7` / `Alt+N` | Toggle Line Numbers |
     | `F8` | Show Markdown Syntax Quick Reference |
     | `F9` / `Alt+W` | Toggle Soft-Wrap |
+    | `F10` | Toggle Live Inline Spell Check (off by default) |
+    | `F12` | Open Interactive Spell Check / Fix Suggestions Modal |
+    | `^G` | Toggle / Collapse Help Gutter Legend |
     | `Alt+I` | Toggle Auto-Indent on Enter (enabled by default) |
     | `Alt+H` | Toggle Syntax Highlighting (auto-detected by file/shebang) |
     | `Shift+Tab` | Unindent Current Line or Active Selection |
@@ -800,6 +833,7 @@ cli:
     no_auto_indent: "Disable automatic indentation on Enter"
     syntax: "Explicit syntax highlighting language (e.g. \"rust\", \"markdown\", \"bash\", \"plain\")"
     no_syntax: "Disable syntax highlighting"
+    spell: "Enable live inline spell checking on startup (defaults to off)"
     line: "Initial line number to jump to"
     theme: "Theme override name"
     local: "Load and save configuration files in current working directory"

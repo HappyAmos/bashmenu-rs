@@ -1192,6 +1192,81 @@ fn test_radio_modal_interaction() {
 }
 
 #[test]
+fn test_radio_modal_overflow_marquee_and_ellipsis() {
+    let options = vec![
+        (
+            "below_items".to_string(),
+            "Below \"Notes [{notebooks_dir}/notes.yml]\" (as items)".to_string(),
+        ),
+        (
+            "below_folder".to_string(),
+            "Below \"Notes [{notebooks_dir}/notes.yml]\" (as subfolder)".to_string(),
+        ),
+    ];
+    let mut modal = RadioModal::new(
+        "Import Menu",
+        "Import \"New submenu\" (9 items):",
+        options,
+        "below_items",
+    );
+    let styles = ResolvedThemeStyles::default();
+    let area = Rect::new(0, 0, 80, 24);
+
+    let row_text = |buf: &Buffer, y: u16, x_start: u16, x_end: u16| -> String {
+        (x_start..x_end)
+            .map(|x| buf[(x, y)].symbol())
+            .collect::<String>()
+    };
+
+    // Initial render at offset 0
+    let mut buf0 = Buffer::empty(area);
+    let inner = modal.render(area, &styles, &mut buf0);
+    let opt0_y = inner.y + 3;
+    let opt1_y = inner.y + 4;
+    let right_border_x = inner.x + inner.width;
+
+    // Unfocused overflowing row 2 should be cleanly truncated with an ellipsis
+    let row1_before = row_text(&buf0, opt1_y, inner.x, right_border_x);
+    assert!(
+        row1_before.contains('…'),
+        "Unfocused overflowing option should end with ellipsis, got: {row1_before:?}"
+    );
+    // Border must remain intact
+    assert_eq!(buf0[(right_border_x, opt0_y)].symbol(), "│");
+    assert_eq!(buf0[(right_border_x, opt1_y)].symbol(), "│");
+
+    let row0_before = row_text(&buf0, opt0_y, inner.x, right_border_x);
+    assert!(
+        row0_before.contains("(●) 1. "),
+        "Radio prefix must remain visible, got: {row0_before:?}"
+    );
+
+    // Tick marquee past initial pause (default 4 ticks) plus several scroll steps
+    for _ in 0..12 {
+        modal.tick_marquee();
+    }
+    assert!(modal.marquee.offset > 0);
+
+    let mut buf1 = Buffer::empty(area);
+    modal.render(area, &styles, &mut buf1);
+    let row0_after = row_text(&buf1, opt0_y, inner.x, right_border_x);
+    assert!(
+        row0_after.contains("(●) 1. "),
+        "Radio prefix must stay pinned while label marquees, got: {row0_after:?}"
+    );
+    assert_ne!(
+        row0_before, row0_after,
+        "Highlighted overflowing option must scroll via marquee"
+    );
+    assert_eq!(buf1[(right_border_x, opt0_y)].symbol(), "│");
+
+    // Moving cursor resets marquee offset to 0
+    modal.handle_key(KeyCode::Down);
+    assert_eq!(modal.cursor_idx, 1);
+    assert_eq!(modal.marquee.offset, 0);
+}
+
+#[test]
 fn test_note_editor_initial_cursor_and_ctrl_word_navigation() {
     use crossterm::event::KeyModifiers;
 

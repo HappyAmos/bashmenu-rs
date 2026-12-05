@@ -1457,13 +1457,25 @@ fn main() -> Result<()> {
             last_plugin_check = Instant::now();
         }
 
-        // Periodic check to advance marquee ticker (only when a visible row overflows)
+        // Periodic check to advance marquee ticker (only when a visible row or radio modal overflows)
         let marquee_interval = config.settings.marquee_speed_duration();
-        let marquee_active = matches!(active_modal, ActiveModal::None)
+        let radio_modal_open = matches!(
+            active_modal,
+            ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+        );
+        let marquee_active = (matches!(active_modal, ActiveModal::None)
             && !shortcut_dispatcher.is_leader_pending()
-            && menu_view.has_active_marquee();
+            && menu_view.has_active_marquee())
+            || radio_modal_open;
         if marquee_active && last_marquee_tick.elapsed() >= marquee_interval {
-            if menu_view.tick_marquee() {
+            let ticked = match &mut active_modal {
+                ActiveModal::None => menu_view.tick_marquee(),
+                ActiveModal::Radio(_, modal) | ActiveModal::LayoutPicker(modal) => {
+                    modal.tick_marquee()
+                }
+                _ => false,
+            };
+            if ticked {
                 need_redraw = true;
             }
             last_marquee_tick = Instant::now();
@@ -1648,10 +1660,13 @@ fn main() -> Result<()> {
         }
 
         let gutter_remaining = gutter_interval.saturating_sub(last_plugin_check.elapsed());
-        let marquee_remaining = if matches!(active_modal, ActiveModal::None)
+        let marquee_remaining = if (matches!(active_modal, ActiveModal::None)
             && !shortcut_dispatcher.is_leader_pending()
-            && menu_view.has_active_marquee()
-        {
+            && menu_view.has_active_marquee())
+            || matches!(
+                active_modal,
+                ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+            ) {
             Some(marquee_interval.saturating_sub(last_marquee_tick.elapsed()))
         } else {
             None

@@ -617,3 +617,77 @@ fn test_shared_layout_picker_placeholder_and_builtin_macro() {
     let deserialized: MenuItemType = serde_json::from_str(&serialized).expect("deserialize");
     assert_eq!(deserialized, MenuItemType::LayoutPicker);
 }
+
+#[test]
+fn test_ctrl_g_help_gutter_expansion_in_compact_and_full_menu_layouts() {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema, ShortcutEntry};
+    use bashmenu_tui::{MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    let defaults_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults");
+    let (compact, warn) =
+        load_named_menu_layout(Some("menu-compact"), Some(defaults_dir.as_path()), None);
+    assert!(warn.is_none(), "unexpected warning: {warn:?}");
+
+    // Build a menu with enough items to fill the viewport completely + many shortcuts so help wraps
+    let items: Vec<MenuItem> = (1..=20)
+        .map(|i| MenuItem {
+            label: format!("Item {i}"),
+            r#type: MenuItemType::Command,
+            command: Some(format!("echo {i}")),
+            ..MenuItem::default()
+        })
+        .collect();
+    let shortcuts: Vec<ShortcutEntry> = (1..=12)
+        .map(|i| ShortcutEntry {
+            key: format!("F{i}"),
+            description: format!("Action{i}"),
+            show_in_gutter: true,
+            enabled: true,
+            ..ShortcutEntry::default()
+        })
+        .collect();
+
+    let mut view = MenuView::new(
+        MenuSchema {
+            title: "Compact Full".to_string(),
+            items,
+            ..MenuSchema::default()
+        },
+        ResolvedThemeStyles::default(),
+        false,
+        "HOST: demo".to_string(),
+    )
+    .with_layout(compact)
+    .with_shortcuts(shortcuts);
+
+    let area = Rect::new(0, 0, 80, 18);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+    let collapsed_h = view
+        .hit_map()
+        .help_gutter_rect()
+        .expect("help gutter hit rect")
+        .height;
+    assert_eq!(
+        collapsed_h, 1,
+        "menu-compact should start at 1-row help gutter"
+    );
+
+    // Toggle expansion via Ctrl+G (toggle_help_gutter)
+    assert!(
+        view.toggle_help_gutter(area),
+        "Ctrl+G must expand hidden help tokens in menu-compact"
+    );
+    let mut buf_exp = Buffer::empty(area);
+    view.render(area, &mut buf_exp);
+    let expanded_h = view
+        .hit_map()
+        .help_gutter_rect()
+        .expect("expanded help gutter hit rect")
+        .height;
+    assert!(
+        expanded_h > collapsed_h,
+        "expected expanded help gutter height > {collapsed_h}, got {expanded_h}"
+    );
+}

@@ -174,6 +174,14 @@ bashedit:
   whitespace_display: "Visualización de espacios en blanco {status}"
   line_numbers_display: "Números de línea {status}"
   soft_wrap_display: "Ajuste de línea {status}"
+  help_gutter_display: "Barra de ayuda {status}"
+  spell_display: "Corrector ortográfico {status}"
+  spell_modal_title: "Corrector ortográfico"
+  spell_modal_hint: "1-8/Enter: Reemplazar | R/A/E/I/G/D: Acciones | Esc: Cerrar"
+  spell_no_suggestions: "(Sin sugerencias)"
+  spell_no_issues: "No se encontraron errores ortográficos"
+  spell_complete: "Revisión ortográfica completada"
+  spell_added_dict: "Se añadió '{word}' al diccionario personal"
   auto_indent_display: "Sangría automática {status}"
   syntax_display: "Resaltado de sintaxis {status}"
   selected_all: "Todo seleccionado"
@@ -200,6 +208,28 @@ menuedit:
   gutter_ascii: "ASCII"
   gutter_glyphs: "Glifos"
   gutter_placeholders: "Marcadores"
+  gutter_import: "Importar"
+  gutter_export: "Exportar"
+  export_title: "Exportar menú"
+  export_scope_prompt: "Elige qué exportar como archivo .mnu independiente:"
+  export_opt_folder: "Exportar carpeta \"{name}\""
+  export_opt_item: "Exportar elemento \"{name}\""
+  export_opt_entire: "Exportar menú completo"
+  export_file_title: "Exportar menú como"
+  export_success: "Se exportaron {count} elemento(s) a {file}"
+  export_failed: "Error al exportar: {err}"
+  import_title: "Importar menú"
+  import_file_title: "Seleccionar archivo de menú a importar"
+  import_empty: "El archivo de menú seleccionado no tiene elementos"
+  import_failed: "Error al importar: {err}"
+  import_placement_prompt: "Importar \"{title}\" ({count} elementos):"
+  import_opt_into_items: "Dentro de \"{target}\" (como elementos)"
+  import_opt_into_folder: "Dentro de \"{target}\" (como subcarpeta \"{folder}\")"
+  import_opt_below_items: "Debajo de \"{target}\" (como elementos)"
+  import_opt_below_folder: "Debajo de \"{target}\" (como subcarpeta \"{folder}\")"
+  import_opt_root_items: "Insertar en el menú (como elementos)"
+  import_opt_root_folder: "Insertar como subcarpeta \"{folder}\""
+  import_success: "Se importaron {count} elemento(s) (pulsa Ctrl+S para guardar)"
   gutter_add: "Añadir"
   gutter_duplicate: "Duplicar"
   gutter_type: "Tipo"
@@ -739,6 +769,9 @@ help:
     | `F7` / `Alt+N` | Alternar números de línea |
     | `F8` | Mostrar referencia rápida de sintaxis Markdown |
     | `F9` / `Alt+W` | Alternar ajuste de línea (Soft-Wrap) |
+    | `F10` | Alternar corrector ortográfico en vivo (desactivado por defecto) |
+    | `F12` | Abrir diálogo interactivo de corrección y sugerencias |
+    | `^G` | Mostrar / ocultar la barra de ayuda inferior |
     | `Alt+I` | Alternar sangría automática al pulsar Enter (activa por defecto) |
     | `Alt+H` | Alternar resaltado de sintaxis (detectado por archivo/shebang) |
     | `Shift+Tab` | Reducir sangría de la línea actual o selección |
@@ -798,6 +831,7 @@ cli:
     no_auto_indent: "Desactivar la sangría automática al pulsar Enter"
     syntax: "Lenguaje explícito de resaltado de sintaxis (ej. \"rust\", \"markdown\", \"bash\", \"plain\")"
     no_syntax: "Desactivar el resaltado de sintaxis"
+    spell: "Activar el corrector ortográfico en vivo al iniciar (desactivado por defecto)"
     line: "Número de línea inicial al que saltar"
     theme: "Nombre del tema a sobrescribir"
     local: "Cargar y guardar archivos de configuración en el directorio actual"

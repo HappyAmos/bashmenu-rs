@@ -221,6 +221,22 @@ impl MenuView {
             .unwrap_or(2)
     }
 
+    fn gutter_expanded_max_rows(&self, win_h: usize, normal_rows: usize) -> usize {
+        let hard_cap = win_h.saturating_sub(4).max(normal_rows);
+        let spec_cap = self
+            .layout
+            .section_by_id("help")
+            .or_else(|| self.layout.section_by_id("gutter"))
+            .and_then(|s| s.expanded_max_height)
+            .and_then(|spec| match spec {
+                SizeSpec::Percent(p) if p > 0 => Some((win_h * p as usize) / 100),
+                SizeSpec::Fixed(n) if n > 0 => Some(n as usize),
+                _ => None,
+            })
+            .unwrap_or(win_h / 2);
+        spec_cap.clamp(normal_rows, hard_cap)
+    }
+
     fn effective_borders(&self) -> ResolvedWindowBorders {
         match self.layout.body.border {
             BorderSpec::Theme => self.styles.borders.clone(),
@@ -549,7 +565,11 @@ impl MenuView {
         normal_rows: usize,
         help_token_refs: &[&str],
     ) -> (usize, Vec<crate::gutter::GutterLineLayout>) {
-        let content_start_y = area.y + 2;
+        let max_gutter_rows = self.gutter_max_rows();
+        let status_on_top = self.layout.has_status_gutter()
+            && self.layout.gutter_mode() == GutterLayoutMode::TopStatusBottomHelp;
+        let top_header_rows: u16 = if status_on_top { 3 } else { 1 };
+        let content_start_y = area.y + top_header_rows + self.layout.body.padding.top;
         let normal_gutter_border_y = area.y + area.height.saturating_sub(2 + normal_rows as u16);
         let content_avail_h = normal_gutter_border_y.saturating_sub(content_start_y) as usize;
 
@@ -569,14 +589,18 @@ impl MenuView {
         let menu_bottom_y = content_start_y + menu_needed_h as u16;
 
         let bot_y = area.y + area.height.saturating_sub(1);
-        let max_allowed = if bot_y > menu_bottom_y + 1 {
+        let free_below_menu = if bot_y > menu_bottom_y + 1 {
             ((bot_y - menu_bottom_y - 1) as usize).max(normal_rows)
         } else {
             normal_rows
         };
+        let layout_cap = self.gutter_expanded_max_rows(area.height as usize, normal_rows);
+        // Allow expanding into free/plugin rows below the menu, or up to the
+        // layout's `expanded-max-height` (default 50%) when the menu fills the pane.
+        let max_allowed = free_below_menu.max(layout_cap);
 
         let is_expanded = self.gutter_hover.is_expanded()
-            && has_hidden_gutter_text(help_token_refs, left_gutter_w, 2)
+            && has_hidden_gutter_text(help_token_refs, left_gutter_w, max_gutter_rows)
             && area.height >= 7;
 
         if is_expanded && max_allowed > normal_rows {

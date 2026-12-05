@@ -2199,8 +2199,18 @@ fn main() -> Result<()> {
         }
 
         if last_marquee_tick.elapsed() >= marquee_interval {
-            if matches!(active_modal, ActiveModal::None) && marquee_tracker.tick() {
-                need_redraw = true;
+            match &mut active_modal {
+                ActiveModal::None => {
+                    if marquee_tracker.tick() {
+                        need_redraw = true;
+                    }
+                }
+                ActiveModal::LayoutPicker(modal) => {
+                    if modal.tick_marquee() {
+                        need_redraw = true;
+                    }
+                }
+                _ => {}
             }
             last_marquee_tick = std::time::Instant::now();
         }

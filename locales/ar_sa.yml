@@ -175,6 +175,14 @@ bashedit:
   whitespace_display: "عرض المسافات البيضاء {status}"
   line_numbers_display: "أرقام الأسطر {status}"
   soft_wrap_display: "التفاف الأسطر {status}"
+  help_gutter_display: "شريط المساعدة {status}"
+  spell_display: "التدقيق الإملائي {status}"
+  spell_modal_title: "التدقيق الإملائي"
+  spell_modal_hint: "1-8/Enter: استبدال | R/A/E/I/G/D: إجراءات | Esc: إغلاق"
+  spell_no_suggestions: "(لا توجد اقتراحات)"
+  spell_no_issues: "لم يتم العثور على أخطاء إملائية"
+  spell_complete: "اكتمل التدقيق الإملائي"
+  spell_added_dict: "تمت إضافة '{word}' إلى القاموس الشخصي"
   auto_indent_display: "الإزاحة التلقائية {status}"
   syntax_display: "تمييز الصيغة {status}"
   selected_all: "تم تحديد الكل"
@@ -201,6 +209,28 @@ menuedit:
   gutter_ascii: "ASCII"
   gutter_glyphs: "الرموز"
   gutter_placeholders: "العناصر النائبة"
+  gutter_import: "استيراد"
+  gutter_export: "تصدير"
+  export_title: "تصدير القائمة"
+  export_scope_prompt: "اختر ما تريد تصديره كملف .mnu مستقل:"
+  export_opt_folder: "تصدير المجلد \"{name}\""
+  export_opt_item: "تصدير العنصر \"{name}\""
+  export_opt_entire: "تصدير القائمة بالكامل"
+  export_file_title: "تصدير القائمة باسم"
+  export_success: "تم تصدير {count} عنصر إلى {file}"
+  export_failed: "فشل التصدير: {err}"
+  import_title: "استيراد القائمة"
+  import_file_title: "اختر ملف قائمة للاستيراد"
+  import_empty: "ملف القائمة المحدد لا يحتوي على عناصر للاستيراد"
+  import_failed: "فشل الاستيراد: {err}"
+  import_placement_prompt: "استيراد \"{title}\" ({count} عناصر):"
+  import_opt_into_items: "داخل \"{target}\" (كعناصر)"
+  import_opt_into_folder: "داخل \"{target}\" (كمجلد فرعي \"{folder}\")"
+  import_opt_below_items: "أسفل \"{target}\" (كعناصر)"
+  import_opt_below_folder: "أسفل \"{target}\" (كمجلد فرعي \"{folder}\")"
+  import_opt_root_items: "إدراج في القائمة (كعناصر)"
+  import_opt_root_folder: "إدراج كمجلد فرعي \"{folder}\""
+  import_success: "تم استيراد {count} عنصر (اضغط Ctrl+S للحفظ)"
   gutter_add: "إضافة"
   gutter_duplicate: "تكرار"
   gutter_type: "النوع"
@@ -740,6 +770,9 @@ help:
     | `F7` / `Alt+N` | تبديل أرقام الأسطر |
     | `F8` | إظهار مرجع صيغة Markdown السريع |
     | `F9` / `Alt+W` | تبديل الالتفاف المرن للأسطر |
+    | `F10` | تبديل التدقيق الإملائي المباشر (معطّل افتراضياً) |
+    | `F12` | فتح نافذة تصحيح الإملاء والاقتراحات التفاعلية |
+    | `^G` | إظهار / إخفاء شريط المساعدة السفلي |
     | `Alt+I` | تبديل الإزاحة التلقائية عند Enter (مفعّلة افتراضياً) |
     | `Alt+H` | تبديل تمييز الصيغة (يُكتشف تلقائياً حسب الملف/shebang) |
     | `Shift+Tab` | تقليل إزاحة السطر الحالي أو التحديد النشط |
@@ -799,6 +832,7 @@ cli:
     no_auto_indent: "تعطيل الإزاحة التلقائية عند الضغط على Enter"
     syntax: "لغة تمييز الصيغة الصريحة (مثل \"rust\" أو \"markdown\" أو \"bash\" أو \"plain\")"
     no_syntax: "تعطيل تمييز الصيغة"
+    spell: "تفعيل التدقيق الإملائي المباشر عند البدء (معطّل افتراضياً)"
     line: "رقم السطر الابتدائي للانتقال إليه"
     theme: "اسم السمة لتجاوز السمة النشطة"
     local: "تحميل وحفظ ملفات الإعدادات في المجلد الحالي"

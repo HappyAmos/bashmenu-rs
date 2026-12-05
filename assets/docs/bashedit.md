@@ -7,6 +7,7 @@
 - [Command-Line Options](#cli-options)
 - [Keyboard Shortcuts and Mouse Controls](#shortcuts)
 - [Built-In Tools and Modals](#tools)
+- [Spell Checking](#spell-checking)
 - [Crash Recovery and Swap Files](#swap-files)
 
 ---
@@ -45,6 +46,7 @@ bashedit path/to/file.txt
 | `--local` | `false` | Use configs in current working directory. |
 | `--repo` | `false` | Use configs from repository `defaults/`. |
 | `-L`, `--locale <CODE>` | Auto | Override active display locale. |
+| `--spell` | `false` | Enable live inline spell checking (`F10` toggles). |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
@@ -59,8 +61,14 @@ bashedit path/to/file.txt
 - **Editing:** `Ctrl+A` (Select All), `Shift+Tab` (Unindent), `Alt+I`
   (Toggle Auto-Indent), `Alt+H` (Toggle Syntax Highlighting), Search, and
   Undo.
+- **View & Layout:** `Ctrl+G` (Collapse or expand the 2-line help gutter
+  legend and divider to reclaim 3 extra rows for the editor canvas).
+- **Spell Check:** `F10` (Toggle live spell check), `F12` (Open the Spell
+  Check / Fix Suggestions modal; also clickable as `F12 Fix` first on the
+  second row of the help gutter).
 - **Mouse:** Click to place the cursor, scroll the viewport, switch tabs,
-  or click actions in the bottom footer bar.
+  or click actions in the bottom footer bar (starting with `F12 Fix` on
+  row 2).
 
 <!-- TODO: insert keyboard shortcut reference table or screenshot -->
 
@@ -77,6 +85,9 @@ bashedit path/to/file.txt
 - **Placeholders Reference:** Live macro reference table.
 - **Markdown Reference & Preview:** Quick formatting reference and live
   preview rendered in `bmpager`.
+- **Spell Check Modal (`F12`):** Interactive misspelling fixer with quoted
+  context excerpts, ranked `1`–`8` suggestions, inline `[E]dit` custom word
+  entry, and personal dictionary actions.
 
 <!-- TODO: insert screenshot of built-in modals -->
 
@@ -90,3 +101,30 @@ While you edit a file, `bashedit` writes a colocated swap file named
 reopening the file detects the swap file, checks whether the original
 process ID (PID) is still running, and prompts you to recover or discard
 the unsaved buffer.
+
+---
+
+<a id="spell-checking"></a>
+## Spell Checking
+
+`bashedit` includes a built-in, pure-Rust English spell checker with no
+external dependencies:
+
+- **Live Inline Highlighting (`F10`):** Off by default on startup (opt in with
+  `--spell`). Press `F10` or click `F10 Spell` in the footer to toggle red
+  underlined misspellings. When active, the status bar shows `SPELL` (or `SPL`
+  on terminals narrower than 96 columns).
+- **Interactive Fix Modal (`F12`):** Scans from the cursor (wrapping around)
+  and opens the Spell Check modal (also opened by clicking `F12 Fix`, the
+  first item on the second row of the help gutter). Shows a quoted context
+  excerpt with smart leading/trailing `...` ellipses, up to 8 ranked
+  suggestions (`1`–`8` or `Enter` to replace), `[R]eplace`, Replace `[A]ll`,
+  `[E]dit` (press `E` or click to type a custom replacement word inline),
+  `[I]gnore` once, `I[g]nore All` (for the session), and Add to Personal
+  `[D]ict+`.
+- **Dictionaries:** Bundles a ~73k-word English wordlist plus your personal
+  `~/.config/bashmenu/dictionary.txt` (respecting `--repo` and `--local`
+  isolation).
+- **Smart Markdown & Code Awareness:** Skips URLs, file paths, `{macros}`,
+  BBCode tags, inline `` `code` ``, fenced code blocks (```` ``` ```` and
+  `~~~`), ALL-CAPS acronyms, and `snake_case` / `camelCase` identifiers.
