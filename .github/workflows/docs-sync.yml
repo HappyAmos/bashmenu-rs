@@ -1,0 +1,97 @@
+name: Sync Docs to Dev
+
+on:
+  push:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-main
+  cancel-in-progress: false
+
+jobs:
+  sync-docs-to-dev:
+    name: Sync Docs-Only Main Push to Dev
+    # Skip release commits (handled separately)
+    if: "!startsWith(github.event.head_commit.message, 'chore(release): prepare v')"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Check if main push was docs-only
+        id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          git fetch origin main dev
+
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$BEFORE..$AFTER")
+          if [ -z "$CHANGED" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DOCS_ONLY="true"
+          while IFS= read -r file; do
+            case "$file" in
+              *.md|*.txt|assets/bashmenu.1|assets/images/*|docs/*|assets/docs/*)
+                ;;
+              *)
+                DOCS_ONLY="false"
+                break
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          echo "docs_only=${DOCS_ONLY}" >> "$GITHUB_OUTPUT"
+          echo "Docs-only main push: ${DOCS_ONLY}"
+
+      - name: Open or update sync PR into dev
+        if: steps.check.outputs.docs_only == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Exit early if dev already contains main
+          if git merge-base --is-ancestor origin/main origin/dev; then
+            echo "dev already contains origin/main; nothing to sync."
+            exit 0
+          fi
+
+          BRANCH="chore/sync-docs-to-dev"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH" origin/dev
+
+          if ! git merge --no-edit origin/main; then
+            git merge --abort
+            echo "::error::Merge conflict syncing docs from main to dev; please resolve manually."
+            exit 1
+          fi
+
+          git push --force origin "$BRANCH"
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --base dev --state open --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING_PR" ]; then
+            gh pr create --base dev --head "$BRANCH" \
+              --title "docs: sync main documentation updates to dev" \
+              --body "Automatically syncs docs-only updates merged into \`main\` back to \`dev\` so branches stay aligned without touching unreleased code in \`dev\`.
+
+          > Note: Because GitHub does not auto-run CI on bot-opened PRs, close & reopen this PR (or let your agent do it) to trigger the 10-second docs fast-track check."
+          else
+            echo "Updated existing docs sync PR #${EXISTING_PR}"
+          fi

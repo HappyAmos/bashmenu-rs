@@ -68,6 +68,29 @@ jobs:
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+
+            CHANGED_FILES=$(git diff --name-only "${LAST_TAG}..HEAD")
+            DOCS_ONLY="true"
+            if [ -z "$CHANGED_FILES" ]; then
+              DOCS_ONLY="false"
+            else
+              while IFS= read -r file; do
+                case "$file" in
+                  *.md|*.txt|assets/bashmenu.1|assets/images/*|docs/*|assets/docs/*)
+                    ;;
+                  *)
+                    DOCS_ONLY="false"
+                    break
+                    ;;
+                esac
+              done <<< "$CHANGED_FILES"
+            fi
+
+            if [ "$DOCS_ONLY" = "true" ]; then
+              echo "Only documentation files changed since ${LAST_TAG}; skipping version bump."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
 
           CUR_VER=$(grep -m1 '^version = "' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
