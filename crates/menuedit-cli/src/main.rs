@@ -341,10 +341,8 @@ fn main() -> Result<()> {
             resolve_menu_path(u, cli.local)
         } else if let Some(ref f) = cli.file {
             resolve_menu_path(f, cli.local)
-        } else if cli.local {
-            PathBuf::from("./bashmenu.mnu")
         } else {
-            bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
+            bashmenu_core::resolve_app_path("bashmenu.mnu")
         };
 
         let vanilla_menu = if let Some(ref v) = cli.vanilla_menu {
@@ -380,20 +378,13 @@ fn main() -> Result<()> {
     }
     let menu_path = if let Some(ref f) = cli.file {
         resolve_menu_path(f, cli.local)
-    } else if cli.local {
-        PathBuf::from("./bashmenu.mnu")
     } else {
-        bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
+        bashmenu_core::resolve_app_path("bashmenu.mnu")
     };
     let mut menu = if menu_path.exists() {
-        load_menu(&menu_path).unwrap_or_default()
+        load_menu(&menu_path).unwrap_or_else(|_| MenuSchema::minimal_default())
     } else {
-        let vanilla_menu = bashmenu_core::resolve_app_path("bashmenu.mnu");
-        if vanilla_menu.exists() && vanilla_menu != menu_path {
-            load_menu(&vanilla_menu).unwrap_or_default()
-        } else {
-            MenuSchema::default()
-        }
+        MenuSchema::minimal_default()
     };
 
     let themes_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"));

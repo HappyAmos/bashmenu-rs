@@ -205,7 +205,10 @@ fn test_framebuffer_default_character_and_image_mode_rendering() {
     use ratatui::buffer::Buffer;
 
     let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let prev_mode = bashmenu_core::get_runtime_path_mode();
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+        dev_dir: repo_root.clone(),
+    });
     let menu_path = repo_root.join("defaults/bashmenu.mnu");
     let schema = load_menu(&menu_path).expect("bashmenu.mnu must load");
 
@@ -287,4 +290,5 @@ fn test_framebuffer_default_character_and_image_mode_rendering() {
     // Pixel (0, 0) corresponds to transparent margin cell (0, 0) -> preserves full-res wallpaper
     let px0 = u32::from_ne_bytes(target_fb[0..4].try_into().unwrap());
     assert_eq!(px0, format_pixel_32(12, 210, 45, 16, 8, 0));
+    bashmenu_core::set_runtime_path_mode(prev_mode);
 }

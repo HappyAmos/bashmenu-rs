@@ -372,30 +372,13 @@ impl ThemeEditorState {
                 }
             };
 
-            // Try reading active theme from bashmenu.yml respecting active RuntimePathMode
+            // Try reading active theme from bashmenu.yml strictly respecting active RuntimePathMode
             let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
-            if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
-                if let Some(name) = check_cfg(&cfg) {
-                    return Some(name);
-                }
-            }
-            if matches!(
-                bashmenu_core::get_runtime_path_mode(),
-                bashmenu_core::RuntimePathMode::Standard
-            ) {
-                if let Ok(home) = std::env::var("HOME") {
-                    let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
-                    if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
-                        if let Some(name) = check_cfg(&cfg) {
-                            return Some(name);
-                        }
+            if !cfg_path.as_os_str().is_empty() {
+                if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
+                    if let Some(name) = check_cfg(&cfg) {
+                        return Some(name);
                     }
-                }
-            }
-            let cur_cfg = PathBuf::from("bashmenu.yml");
-            if let Ok(cfg) = bashmenu_core::load_config(&cur_cfg) {
-                if let Some(name) = check_cfg(&cfg) {
-                    return Some(name);
                 }
             }
             if themes.contains_key("dracula") {
@@ -3567,83 +3550,60 @@ pub fn get_token_preview_spans(
 }
 
 /// Returns the default directory when looking for wallpaper images.
-///
-/// Prioritizes the repository's `assets/wallpapers` directory across multiple discovery
-/// strategies:
-/// 1. `$BASHMENU_DIR/assets/wallpapers` if `$BASHMENU_DIR` environment variable is set.
-/// 2. Ancestor traversal from the current working directory (`CWD`) looking for `assets/wallpapers`.
-/// 3. Ancestor traversal from the current executable looking for `assets/wallpapers`.
-/// 4. Compile-time `$CARGO_MANIFEST_DIR` ancestor traversal.
-/// 5. Standard user config (`~/.config/bashmenu/assets/wallpapers` or `~/.config/bashmenu/wallpapers`)
-///    and system share directories (`/usr/local/share/bashmenu/assets/wallpapers`, `/opt/bashmenu/assets/wallpapers`).
-/// 6. Falls back to CWD if no wallpapers directory is found.
+/// Returns the default directory to open in the wallpaper file picker,
+/// strictly respecting the active [`bashmenu_core::RuntimePathMode`]:
+/// - `--repo`: `<dev_dir>/assets/wallpapers`
+/// - `--local`: `<config_dir>/assets/wallpapers` (or `<config_dir>/wallpapers`, else `<config_dir>`)
+/// - `--no-config`: `<cwd>`
+/// - Standard: `~/.config/bashmenu/assets/wallpapers` (or `~/.config/bashmenu/wallpapers`,
+///   `/usr/local/share/bashmenu/assets/wallpapers`, `/opt/bashmenu/assets/wallpapers`,
+///   else `~/.config/bashmenu`).
 pub fn default_wallpaper_dir() -> PathBuf {
-    use std::path::Path;
-
-    // 1. Check $BASHMENU_DIR/assets/wallpapers
-    if let Ok(bdir) = std::env::var("BASHMENU_DIR") {
-        let p = PathBuf::from(bdir).join("assets/wallpapers");
-        if p.is_dir() {
-            return p;
-        }
-    }
-
-    // 2. Search upward from current working directory
-    if let Ok(cwd) = std::env::current_dir() {
-        let mut cur: Option<&Path> = Some(&cwd);
-        while let Some(dir) = cur {
-            let p = dir.join("assets/wallpapers");
-            if p.is_dir() {
-                return p;
+    match bashmenu_core::get_runtime_path_mode() {
+        bashmenu_core::RuntimePathMode::Repo { dev_dir } => {
+            let repo_wp = dev_dir.join("assets/wallpapers");
+            if repo_wp.is_dir() {
+                return repo_wp;
             }
-            cur = dir.parent();
-        }
-    }
-
-    // 3. Search upward from current executable directory
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cur = exe.parent();
-        while let Some(dir) = cur {
-            let p = dir.join("assets/wallpapers");
-            if p.is_dir() {
-                return p;
+            let defaults_wp = dev_dir.join("defaults/assets/wallpapers");
+            if defaults_wp.is_dir() {
+                return defaults_wp;
             }
-            cur = dir.parent();
+            dev_dir.join("defaults")
         }
-    }
-
-    // 4. Compile-time CARGO_MANIFEST_DIR fallback (for developer builds / checkouts)
-    if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
-        let mut cur = Path::new(manifest).parent();
-        while let Some(dir) = cur {
-            let p = dir.join("assets/wallpapers");
-            if p.is_dir() {
-                return p;
+        bashmenu_core::RuntimePathMode::Local { config_dir } => {
+            let local_wp = config_dir.join("assets/wallpapers");
+            if local_wp.is_dir() {
+                return local_wp;
             }
-            cur = dir.parent();
+            let alt_local_wp = config_dir.join("wallpapers");
+            if alt_local_wp.is_dir() {
+                return alt_local_wp;
+            }
+            config_dir
+        }
+        bashmenu_core::RuntimePathMode::NoConfig { cwd } => cwd,
+        bashmenu_core::RuntimePathMode::Standard => {
+            let user_cfg = bashmenu_core::get_user_config_dir();
+            let user_wp = user_cfg.join("assets/wallpapers");
+            if user_wp.is_dir() {
+                return user_wp;
+            }
+            let alt_user_wp = user_cfg.join("wallpapers");
+            if alt_user_wp.is_dir() {
+                return alt_user_wp;
+            }
+            let share_wp = PathBuf::from("/usr/local/share/bashmenu/assets/wallpapers");
+            if share_wp.is_dir() {
+                return share_wp;
+            }
+            let opt_wp = PathBuf::from("/opt/bashmenu/assets/wallpapers");
+            if opt_wp.is_dir() {
+                return opt_wp;
+            }
+            user_cfg
         }
     }
-
-    // 5. User config & system installation directories
-    let user_wp = bashmenu_core::get_user_config_dir().join("assets/wallpapers");
-    if user_wp.is_dir() {
-        return user_wp;
-    }
-    let alt_user_wp = bashmenu_core::get_user_config_dir().join("wallpapers");
-    if alt_user_wp.is_dir() {
-        return alt_user_wp;
-    }
-    let share_wp = PathBuf::from("/usr/local/share/bashmenu/assets/wallpapers");
-    if share_wp.is_dir() {
-        return share_wp;
-    }
-    let opt_wp = PathBuf::from("/opt/bashmenu/assets/wallpapers");
-    if opt_wp.is_dir() {
-        return opt_wp;
-    }
-
-    // 6. Final fallback to current directory
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 /// Formats a picked image path into an appropriate representation for storing in a theme.

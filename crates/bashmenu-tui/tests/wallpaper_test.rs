@@ -10,6 +10,29 @@ use std::path::PathBuf;
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+struct RepoModeGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev: bashmenu_core::RuntimePathMode,
+}
+
+impl RepoModeGuard {
+    fn enter() -> (Self, PathBuf) {
+        let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = bashmenu_core::get_runtime_path_mode();
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+            dev_dir: repo_root.clone(),
+        });
+        (Self { _lock: lock, prev }, repo_root)
+    }
+}
+
+impl Drop for RepoModeGuard {
+    fn drop(&mut self) {
+        bashmenu_core::set_runtime_path_mode(self.prev.clone());
+    }
+}
+
 #[test]
 fn test_color_to_rgb() {
     assert_eq!(color_to_rgb(Color::Rgb(10, 20, 30)), (10, 20, 30));
@@ -20,6 +43,7 @@ fn test_color_to_rgb() {
 
 #[test]
 fn test_resolve_wallpaper_path() {
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     let resolved = resolve_wallpaper_path("assets/wallpapers/alaska-mountain.png");
     assert!(resolved.is_some(), "alaska-mountain.png should be resolved");
     let p = resolved.unwrap();
@@ -34,6 +58,7 @@ fn test_resolve_wallpaper_path() {
 
 #[test]
 fn test_wallpaper_compositor_get_grid_and_caching() {
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     let config = WallpaperConfig {
         enabled: true,
         image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
@@ -143,9 +168,7 @@ fn test_composite_buffer_padding_and_glyphs() {
 
 #[test]
 fn test_menu_view_renders_with_wallpaper() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, repo_root) = RepoModeGuard::enter();
 
     let themes_path = repo_root.join("defaults/bashmenu.themes");
     let themes = load_themes(&themes_path).expect("load themes");
@@ -225,9 +248,7 @@ fn test_menu_view_renders_with_wallpaper() {
 
 #[test]
 fn test_wallpaper_scaling_modes() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
 
     let modes = ["cover", "fit", "stretch", "center", "tile"];
     for mode in modes {
@@ -256,9 +277,7 @@ fn test_wallpaper_scaling_modes() {
 
 #[test]
 fn test_resolve_wallpaper_user_overrides() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, repo_root) = RepoModeGuard::enter();
 
     let themes = load_themes(repo_root.join("defaults/bashmenu.themes")).expect("load themes");
     let theme = themes
@@ -355,9 +374,7 @@ fn test_downsample_palette_to_16_and_8() {
 
 #[test]
 fn test_wallpaper_compositor_quarterblock_mode() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     std::env::set_var("BASHMENU_QUADRANT_BLOCKS", "1");
 
     let config = WallpaperConfig {
@@ -403,9 +420,7 @@ fn test_wallpaper_compositor_quarterblock_mode() {
 
 #[test]
 fn test_wallpaper_compositor_console_fallback_to_halfblock() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     // Explicitly simulate Linux console lacking Unicode quadrant blocks
     std::env::set_var("BASHMENU_QUADRANT_BLOCKS", "0");
 
@@ -440,9 +455,7 @@ fn test_wallpaper_compositor_console_fallback_to_halfblock() {
 
 #[test]
 fn test_wallpaper_compositor_color_tier_downsampling() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
 
     let config = WallpaperConfig {
         enabled: true,
@@ -519,9 +532,7 @@ fn test_color_tier_detect_priority() {
 
 #[test]
 fn test_wallpaper_compositor_clustering() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
 
     let unclustered_cfg = WallpaperConfig {
         enabled: true,
@@ -571,7 +582,6 @@ fn test_resolve_wallpaper_path_repo_mode_isolation() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let prev_mode = bashmenu_core::get_runtime_path_mode();
-    let prev_bdir = std::env::var("BASHMENU_DIR").ok();
     let prev_home = std::env::var("HOME").ok();
 
     let tmp_root =
@@ -587,7 +597,6 @@ fn test_resolve_wallpaper_path_repo_mode_isolation() {
     std::fs::write(&repo_img, b"fake").unwrap();
     std::fs::write(&home_img, b"fake").unwrap();
 
-    std::env::remove_var("BASHMENU_DIR");
     std::env::set_var("HOME", &fake_home);
     bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
         dev_dir: fake_repo.clone(),
@@ -607,10 +616,6 @@ fn test_resolve_wallpaper_path_repo_mode_isolation() {
 
     // Restore process-wide state
     bashmenu_core::set_runtime_path_mode(prev_mode);
-    match prev_bdir {
-        Some(v) => std::env::set_var("BASHMENU_DIR", v),
-        None => std::env::remove_var("BASHMENU_DIR"),
-    }
     match prev_home {
         Some(v) => std::env::set_var("HOME", v),
         None => std::env::remove_var("HOME"),

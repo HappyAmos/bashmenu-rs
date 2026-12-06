@@ -813,6 +813,7 @@ cli:
     directory: "Mostrar la ruta del directorio de hojas de trucos configurado."
     web: "Obtener hoja de trucos desde https://cheat.sh usando curl (omita la consulta para el documento estándar de https://cheat.sh)."
     tty: "Imprimir la salida directamente en stdout en lugar de abrirla en bmpager."
+    ttyf: "Imprimir Markdown/HTML formateado directamente en stdout y salir."
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
   bashmenu:
     about: "Sistema moderno de menús de terminal de alto rendimiento en Rust"

@@ -770,6 +770,100 @@ impl MenuSchema {
     pub fn set_icon(&mut self, icon: Option<String>) {
         self.icon = icon.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     }
+
+    /// Constructs a pure in-memory minimal fallback menu containing
+    /// **Options & Settings**, **Help**, and **Exit** (never reading any files
+    /// from disk or `{dev_dir}`).
+    ///
+    /// Used when `--no-config` is passed or when the active mode's `bashmenu.mnu`
+    /// cannot be found.
+    pub fn minimal_default() -> Self {
+        let settings_items = vec![
+            MenuItem {
+                label: "Change Layout [{layout}]".to_string(),
+                r#type: MenuItemType::LayoutPicker,
+                icon: Some("{nf:>:#ebeb}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Change Theme [{theme}]".to_string(),
+                r#type: MenuItemType::ThemeSelector,
+                icon: Some("{nf:>:#f050e}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Configuration File [{bashmenu_yml}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#f1de}".to_string()),
+                action: Some("{bashmenu_yml}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Menu File [{bashmenu_mnu}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#f0279}".to_string()),
+                action: Some("{bashmenu_mnu}".to_string()),
+                file: Some("{bashmenu_mnu}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Shortcuts File [{shortcuts_file}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#f11c}".to_string()),
+                action: Some("{shortcuts_file}".to_string()),
+                file: Some("{shortcuts_file}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Themes File [{bashmenu_themes}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#e22b}".to_string()),
+                action: Some("{bashmenu_themes}".to_string()),
+                file: Some("{bashmenu_themes}".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let options_submenu = MenuItem {
+            label: "[b]Options & Settings[/b]".to_string(),
+            r#type: MenuItemType::Submenu,
+            icon: Some("{nf::#f423:}".to_string()),
+            submenu: Some(Submenu {
+                title: "[b]Options & Settings[/b]".to_string(),
+                items: settings_items,
+            }),
+            ..Default::default()
+        };
+
+        let divider = MenuItem {
+            label: "{divider}".to_string(),
+            r#type: MenuItemType::Divider,
+            ..Default::default()
+        };
+
+        let help_item = MenuItem {
+            label: "Help".to_string(),
+            r#type: MenuItemType::Command,
+            icon: Some("{nf::#f059}".to_string()),
+            action: Some("{help}".to_string()),
+            ..Default::default()
+        };
+
+        let exit_item = MenuItem {
+            label: "Exit Menu".to_string(),
+            r#type: MenuItemType::Exit,
+            icon: Some("{nf::#f0a48}".to_string()),
+            ..Default::default()
+        };
+
+        Self {
+            version: default_version(),
+            title: default_title(),
+            icon: None,
+            items: vec![options_submenu, divider, help_item, exit_item],
+            extra: HashMap::new(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1143,9 +1237,11 @@ pub fn resolve_linked_menu_path(
     if cfg_cand.exists() {
         return cfg_cand;
     }
-    let dev_cand = ctx.dev_dir.join(&path);
-    if dev_cand.exists() {
-        return dev_cand;
+    if ctx.repo_mode {
+        let dev_cand = ctx.dev_dir.join(&path);
+        if dev_cand.exists() {
+            return dev_cand;
+        }
     }
 
     if let Some(parent) = parent_menu_dir {

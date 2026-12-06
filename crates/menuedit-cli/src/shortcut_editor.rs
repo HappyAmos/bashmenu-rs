@@ -38,7 +38,7 @@ pub struct ShortcutEditorState {
 impl ShortcutEditorState {
     /// Initializes state with the provided shortcuts configuration.
     pub fn new(config: ShortcutsConfig) -> Self {
-        let cfg_path = bashmenu_core::get_user_config_dir().join("bashmenu.yml");
+        let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
         let delay_secs = bashmenu_core::load_config(&cfg_path)
             .ok()
             .map(|c| c.help_gutter_delay())

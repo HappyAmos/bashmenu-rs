@@ -136,57 +136,6 @@ fn resolve_configured_theme<'a>(
     }
 }
 
-/// Displays an interactive 3-button confirmation modal (`<Yes> <No> <Cancel>`)
-/// when `bashmenu --local` is launched in a directory containing no configuration files.
-fn prompt_local_workspace_init(local_dir: &Path) -> Result<ConfirmChoice> {
-    use std::io::IsTerminal;
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Ok(ConfirmChoice::Yes);
-    }
-
-    let mut guard = TerminalGuard::init()?;
-    let styles = ResolvedThemeStyles::builtin_default();
-    let dir_str = local_dir.display().to_string();
-    let title = t!("bashmenu.local_init_title");
-    let message = t!("bashmenu.local_init_message", dir => &dir_str);
-    let mut modal = ConfirmModal::new(title, message);
-    let mut last_area = ratatui::layout::Rect::default();
-
-    loop {
-        guard.draw(|f| {
-            let area = f.area();
-            last_area = area;
-            modal.render(area, &styles, f.buffer_mut());
-        })?;
-
-        if event::poll(Duration::from_millis(50))? {
-            match event::read()? {
-                Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
-                    if key.code == KeyCode::Char('c')
-                        && key
-                            .modifiers
-                            .contains(crossterm::event::KeyModifiers::CONTROL)
-                    {
-                        return Ok(ConfirmChoice::Cancel);
-                    }
-                    if let Some(choice) = modal.handle_key(key.code) {
-                        return Ok(choice);
-                    }
-                }
-                Event::Mouse(mouse) => {
-                    if let Some(choice) = modal.handle_mouse(mouse, last_area) {
-                        return Ok(choice);
-                    }
-                }
-                Event::Resize(_, _) => {
-                    guard.request_clear();
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
 /// Command-line argument schema for the main `bashmenu` executable.
 #[derive(Parser, Debug)]
 #[command(
@@ -629,25 +578,9 @@ fn resolve_file_path(target: &Path, local: bool) -> PathBuf {
 }
 
 /// Discovers the path to companion tools (`menuedit`, `themeedit`, `bashedit`,
-/// `bmpager`) across executable directory, `BASHMENU_DIR`, and `~/.local/bin`.
+/// `bmpager`) across the executable directory and `~/.local/bin`.
 fn locate_tool(name: &str) -> PathBuf {
-    let found = bashmenu_core::locate_companion_tool(name);
-    if found.is_file() {
-        return found;
-    }
-    if let Ok(dir) = std::env::var("BASHMENU_DIR") {
-        let candidate = PathBuf::from(&dir).join("target/release").join(name);
-        if candidate.is_file() {
-            return candidate;
-        }
-        let script_cand = PathBuf::from(&dir)
-            .join("scripts")
-            .join(format!("{}.sh", name));
-        if script_cand.is_file() {
-            return script_cand;
-        }
-    }
-    found
+    bashmenu_core::locate_companion_tool(name)
 }
 
 /// Builds the localized `clap::Command` for `bashmenu`.
@@ -704,15 +637,12 @@ fn main() -> Result<()> {
         cli.imarkdown = cli.imh.take();
     }
 
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/"));
-    let user_cfg_dir = bashmenu_core::get_user_config_dir();
-    let dev_dir = bashmenu_core::resolve_dev_dir(&home, &user_cfg_dir);
-    let defaults_dir = dev_dir.join("defaults");
-
     let repo_dir = if cli.repo {
-        Some(dev_dir.clone())
+        let home = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/"));
+        let user_cfg_dir = bashmenu_core::get_user_config_dir();
+        Some(bashmenu_core::resolve_dev_dir(&home, &user_cfg_dir))
     } else {
         None
     };
@@ -732,20 +662,6 @@ fn main() -> Result<()> {
         std::env::set_var("BASHMENU_LOCAL_DIR", &local_cwd);
         std::env::remove_var("BASHMENU_REPO_DIR");
         std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
-        if !bashmenu_core::has_any_local_config(&local_cwd) {
-            bashmenu_core::init_locale_from_env(cli.locale.as_deref(), None);
-            match prompt_local_workspace_init(&local_cwd)? {
-                ConfirmChoice::Yes => {
-                    let _ = bashmenu_core::seed_local_dir_from_defaults(&local_cwd, &defaults_dir);
-                }
-                ConfirmChoice::No => {
-                    let _ = bashmenu_core::seed_local_dir_minimal(&local_cwd, &defaults_dir);
-                }
-                ConfirmChoice::Cancel => {
-                    return Ok(());
-                }
-            }
-        }
     } else if cli.no_config {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::NoConfig {
@@ -754,9 +670,14 @@ fn main() -> Result<()> {
         std::env::set_var("BASHMENU_NO_CONFIG_DIR", &cwd);
         std::env::remove_var("BASHMENU_REPO_DIR");
         std::env::remove_var("BASHMENU_LOCAL_DIR");
+    } else {
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Standard);
+        std::env::remove_var("BASHMENU_REPO_DIR");
+        std::env::remove_var("BASHMENU_LOCAL_DIR");
+        std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
     }
 
-    // 2. Load Configuration and Menus
+    // 2. Load Configuration and Menus (strictly from the active mode — zero fallbacks)
     let config_path = if cli.no_config {
         PathBuf::new()
     } else if let Some(ref cp) = cli.config {
@@ -777,33 +698,11 @@ fn main() -> Result<()> {
             Err(e) => {
                 startup_config_err =
                     Some(format!("Failed to parse {}: {}", config_path.display(), e));
-                let dev_cfg = defaults_dir.join("bashmenu.yml");
-                if dev_cfg.exists() && dev_cfg != config_path {
-                    load_config(&dev_cfg).unwrap_or_default()
-                } else {
-                    BashMenuConfig::default()
-                }
-            }
-        }
-    } else if cli.local {
-        let def_cfg = defaults_dir.join("bashmenu.yml");
-        if def_cfg.is_file() {
-            load_config(&def_cfg).unwrap_or_default()
-        } else {
-            BashMenuConfig::default()
-        }
-    } else {
-        let vanilla_cfg = bashmenu_core::resolve_app_path("bashmenu.yml");
-        if vanilla_cfg.exists() && vanilla_cfg != config_path {
-            if let Ok(c) = load_config(&vanilla_cfg) {
-                let _ = bashmenu_core::save_config(&config_path, &c);
-                c
-            } else {
                 BashMenuConfig::default()
             }
-        } else {
-            BashMenuConfig::default()
         }
+    } else {
+        BashMenuConfig::default()
     };
 
     bashmenu_core::init_locale_from_env(cli.locale.as_deref(), config.settings.locale.as_deref());
@@ -824,28 +723,11 @@ fn main() -> Result<()> {
         bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
     };
     let menu = if cli.no_config && cli.menu.is_none() {
-        MenuSchema::default()
+        MenuSchema::minimal_default()
     } else if menu_path.exists() {
-        load_menu(&menu_path).unwrap_or_default()
-    } else if cli.local {
-        let def_menu = defaults_dir.join("bashmenu.mnu");
-        if def_menu.is_file() {
-            load_menu(&def_menu).unwrap_or_default()
-        } else {
-            MenuSchema::default()
-        }
+        load_menu(&menu_path).unwrap_or_else(|_| MenuSchema::minimal_default())
     } else {
-        let vanilla_menu = bashmenu_core::resolve_app_path("bashmenu.mnu");
-        if vanilla_menu.exists() && vanilla_menu != menu_path {
-            if let Ok(m) = load_menu(&vanilla_menu) {
-                let _ = bashmenu_core::save_menu(&menu_path, &m);
-                m
-            } else {
-                MenuSchema::default()
-            }
-        } else {
-            MenuSchema::default()
-        }
+        MenuSchema::minimal_default()
     };
 
     let shortcuts_path = if cli.no_config && cli.shortcuts.is_none() {
@@ -861,13 +743,6 @@ fn main() -> Result<()> {
         ShortcutsConfig::default()
     } else if shortcuts_path.exists() {
         load_shortcuts(&shortcuts_path).unwrap_or_default()
-    } else if cli.local {
-        let def_sc = defaults_dir.join("shortcuts.yml");
-        if def_sc.is_file() {
-            load_shortcuts(&def_sc).unwrap_or_default()
-        } else {
-            ShortcutsConfig::default()
-        }
     } else {
         ShortcutsConfig::default()
     };
@@ -881,24 +756,12 @@ fn main() -> Result<()> {
     } else if cli.local {
         PathBuf::from("./bashmenu.themes")
     } else {
-        let user_themes = bashmenu_core::get_user_config_dir().join("bashmenu.themes");
-        if user_themes.exists() {
-            user_themes
-        } else {
-            resolve_file_path(Path::new("bashmenu.themes"), false)
-        }
+        bashmenu_core::get_user_config_dir().join("bashmenu.themes")
     };
     let mut themes = if cli.no_config {
         Default::default()
     } else if themes_path.exists() {
         load_themes(&themes_path).unwrap_or_default()
-    } else if cli.local {
-        let def_themes = defaults_dir.join("bashmenu.themes");
-        if def_themes.is_file() {
-            load_themes(&def_themes).unwrap_or_default()
-        } else {
-            Default::default()
-        }
     } else {
         Default::default()
     };
@@ -910,12 +773,7 @@ fn main() -> Result<()> {
     } else if cli.local {
         PathBuf::from("./cheat.yml")
     } else {
-        let user_cheat = bashmenu_core::get_user_config_dir().join("cheat.yml");
-        if user_cheat.exists() {
-            user_cheat
-        } else {
-            bashmenu_core::resolve_app_path(Path::new("cheat.yml"))
-        }
+        bashmenu_core::get_user_config_dir().join("cheat.yml")
     };
 
     // Direct Linux Framebuffer (/dev/fb0) detection, desktop terminal guard, & setup
@@ -3688,15 +3546,12 @@ fn main() -> Result<()> {
                     match action {
                         MenuAction::Help => {
                             let ctx = make_macro_ctx!(&config);
-                            let cfg_dir = ctx.effective_config_dir();
-                            let asset_cand = cfg_dir.join("assets/docs/index.md");
-                            let dev_cand = ctx.dev_dir.join("assets/docs/index.md");
-                            let doc_path = if asset_cand.exists() {
-                                asset_cand
-                            } else if dev_cand.exists() {
-                                dev_cand
+                            let doc_path = if cli.repo {
+                                ctx.dev_dir.join("assets/docs/index.md")
+                            } else if cli.no_config {
+                                PathBuf::new()
                             } else {
-                                resolve_file_path(Path::new("assets/docs/index.md"), cli.local)
+                                ctx.effective_config_dir().join("assets/docs/index.md")
                             };
                             if doc_path.exists() {
                                 let pager_bin = locate_tool("bmpager");

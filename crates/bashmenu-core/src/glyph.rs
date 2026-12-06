@@ -187,36 +187,31 @@ fn resolve_script_path_in_roots(script_name: &str, roots: &[PathBuf]) -> Option<
 pub fn resolve_script_path(script_name: &str) -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
 
-    if let Ok(dir) = std::env::var("BASHMENU_DIR") {
-        let trimmed = dir.trim();
-        if !trimmed.is_empty() {
-            roots.push(PathBuf::from(trimmed).join("scripts"));
+    match crate::macro_engine::get_runtime_path_mode() {
+        crate::macro_engine::RuntimePathMode::Repo { dev_dir } => {
+            roots.push(dev_dir.join("defaults/scripts"));
+            roots.push(dev_dir.join("scripts"));
         }
-    }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            roots.push(PathBuf::from(trimmed).join("bashmenu/scripts"));
+        crate::macro_engine::RuntimePathMode::Local { config_dir } => {
+            roots.push(config_dir.join("scripts"));
         }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            roots.push(PathBuf::from(trimmed).join(".config/bashmenu/scripts"));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            roots.push(exe_dir.join("scripts"));
-            if let Some(parent) = exe_dir.parent() {
-                roots.push(parent.join("share/bashmenu/scripts"));
+        crate::macro_engine::RuntimePathMode::NoConfig { .. } => {}
+        crate::macro_engine::RuntimePathMode::Standard => {
+            roots.push(crate::config::get_user_config_dir().join("scripts"));
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(exe_dir) = exe.parent() {
+                    roots.push(exe_dir.join("scripts"));
+                    if let Some(parent) = exe_dir.parent() {
+                        roots.push(parent.join("share/bashmenu/scripts"));
+                    }
+                }
+            }
+            #[cfg(unix)]
+            {
+                roots.push(PathBuf::from("/usr/local/share/bashmenu/scripts"));
+                roots.push(PathBuf::from("/usr/share/bashmenu/scripts"));
             }
         }
-    }
-    #[cfg(unix)]
-    {
-        roots.push(PathBuf::from("/usr/local/share/bashmenu/scripts"));
-        roots.push(PathBuf::from("/usr/share/bashmenu/scripts"));
     }
 
     resolve_script_path_in_roots(script_name, &roots)

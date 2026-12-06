@@ -1721,7 +1721,12 @@ fn test_menu_view_help_gutter_localization() {
         en_tokens
     );
 
-    // Switch to Spanish
+    // Switch to Spanish (load from repo locales/ via explicit Repo mode)
+    let prev_mode = bashmenu_core::get_runtime_path_mode();
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+        dev_dir: repo_root,
+    });
     let _ = bashmenu_core::set_locale("es_ES");
     let es_tokens = view.get_help_tokens();
     assert!(
@@ -1745,8 +1750,9 @@ fn test_menu_view_help_gutter_localization() {
         es_tokens
     );
 
-    // Restore to en_US
+    // Restore to en_US and previous runtime mode
     let _ = bashmenu_core::set_locale("en_US");
+    bashmenu_core::set_runtime_path_mode(prev_mode);
 }
 
 #[test]

@@ -27,6 +27,8 @@ pub struct PagerArgs {
     pub start_pattern: Option<String>,
     /// Whether to render input source with Markdown formatting
     pub markdown: bool,
+    /// Print formatted/highlighted output directly to stdout and exit (skip interactive pager)
+    pub tty: bool,
     /// Whether to soft-wrap non-markdown plain/ANSI text to terminal width
     pub wrap_text: bool,
     /// Whether to download and cache remote `http(s)://` Markdown images (opt-in)
@@ -62,6 +64,7 @@ impl Default for PagerArgs {
             start_line: None,
             start_pattern: None,
             markdown: false,
+            tty: false,
             wrap_text: false,
             remote_images: false,
             base_dir: None,
@@ -103,6 +106,8 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             || arg == "-m"
         {
             args.markdown = true;
+        } else if arg == "-t" || arg == "--tty" {
+            args.tty = true;
         } else if arg == "-w" || arg == "--wrap" || arg == "--wrap-text" {
             args.wrap_text = true;
         } else if arg == "--remote-images" {

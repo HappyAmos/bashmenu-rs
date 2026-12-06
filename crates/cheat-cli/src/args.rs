@@ -45,9 +45,13 @@ pub struct CliArgs {
     )]
     pub web: Option<String>,
 
-    /// Print output directly to stdout instead of opening in bmpager.
+    /// Print raw output directly to stdout instead of opening in bmpager.
     #[arg(short = 't', long = "tty")]
     pub tty: bool,
+
+    /// Print formatted Markdown/HTML directly to stdout via bmpager and exit.
+    #[arg(short = 'T', long = "ttyf")]
+    pub ttyf: bool,
 
     /// Load cheat.yml from the current working directory.
     #[arg(long)]
