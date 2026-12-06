@@ -137,6 +137,7 @@ pub const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("{user_gutter}", "common.gutters.gutter"),
     ("{theme_editor}", "common.gutters.themeedit"),
     ("{shortcut_editor}", "common.gutters.shortcutedit"),
+    ("{env}", "common.gutters.env"),
     ("{back}", "common.gutters.back"),
     ("{select}", "common.gutters.select"),
     ("{toggle_gutter}", "common.gutters.expand"),

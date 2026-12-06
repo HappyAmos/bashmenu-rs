@@ -48,6 +48,7 @@ common:
     gutter: "Gutter"
     themeedit: "ThemeEdit"
     shortcutedit: "ShortcutEdit"
+    env: "Environment"
     back: "Back"
     quit: "Quit"
     select: "Select"

@@ -47,6 +47,7 @@ common:
     gutter: "الشريط"
     themeedit: "محرر السمات"
     shortcutedit: "محرر الاختصارات"
+    env: "البيئة"
     back: "رجوع"
     quit: "خروج"
     select: "اختيار"

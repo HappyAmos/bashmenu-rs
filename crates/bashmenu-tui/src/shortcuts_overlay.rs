@@ -2,7 +2,7 @@
 
 use crate::modals::{compute_modal_inner, is_close_button_clicked, render_modal_frame};
 use crate::style::ResolvedThemeStyles;
-use bashmenu_core::{normalize_key_spec, ShortcutEntry, ShortcutsConfig};
+use bashmenu_core::{normalize_key_spec, MenuItemType, ShortcutEntry, ShortcutsConfig};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -179,6 +179,27 @@ impl ShortcutDispatcher {
             .collect()
     }
 
+    /// Returns `true` if `shortcuts.yml` explicitly declares a `<leader> space`
+    /// entry (whether enabled or disabled), overriding the built-in fallback.
+    fn has_explicit_leader_space(&self) -> bool {
+        self.config.shortcuts.iter().any(|s| {
+            s.leader_chord_key()
+                .is_some_and(|k| chord_keys_match(&k, "space"))
+        })
+    }
+
+    /// Builds the built-in overridable `<leader> space` fallback entry that opens
+    /// the keyboard shortcuts editor (`{shortcut_editor}`).
+    fn default_leader_space_entry() -> ShortcutEntry {
+        ShortcutEntry {
+            key: "<leader> space".to_string(),
+            description: "Shortcuts".to_string(),
+            r#type: MenuItemType::Builtin,
+            action: Some("{shortcut_editor}".to_string()),
+            ..Default::default()
+        }
+    }
+
     /// Processes a [`KeyEvent`] when no blocking modal is active.
     pub fn handle_key(&mut self, key: KeyEvent) -> ShortcutDispatchResult {
         let Some(token) = key_event_to_token(key) else {
@@ -202,6 +223,17 @@ impl ShortcutDispatcher {
                     }
                 }
             }
+
+            // Built-in overridable `<leader> space` fallback -> open Shortcut Editor
+            // (matches both plain `space` and `ctrl+space` if user kept holding Ctrl).
+            if !self.has_explicit_leader_space()
+                && (token.eq_ignore_ascii_case("space") || token.eq_ignore_ascii_case("ctrl+space"))
+            {
+                return ShortcutDispatchResult::Matched(Box::new(
+                    Self::default_leader_space_entry(),
+                ));
+            }
+
             return ShortcutDispatchResult::LeaderUnbound(token);
         }
 
@@ -296,7 +328,11 @@ impl ShortcutDispatcher {
         let list_rows = inner.height.saturating_sub(2) as usize;
 
         if entries.is_empty() {
-            let msg = "No <leader> shortcuts configured. Press 'F9' to add.";
+            let msg = if self.has_explicit_leader_space() {
+                "No <leader> shortcuts configured."
+            } else {
+                "No <leader> shortcuts configured. Press <space> again to add."
+            };
             let clipped_msg: String = msg
                 .chars()
                 .take(inner.width.saturating_sub(2) as usize)
@@ -441,5 +477,98 @@ mod tests {
             matches!(res_t, ShortcutDispatchResult::Matched(ref e) if e.description == "Terminal")
         );
         assert!(!disp.is_leader_pending());
+    }
+
+    #[test]
+    fn test_default_leader_space_fallback_and_user_override() {
+        // 1. Empty config: `<leader> space` and `<leader> ctrl+space` launch `{shortcut_editor}`
+        let mut disp = ShortcutDispatcher::new(ShortcutsConfig::default());
+        assert_eq!(
+            disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL)),
+            ShortcutDispatchResult::LeaderActivated
+        );
+
+        // Verify empty-state leader popup message
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let styles = ResolvedThemeStyles::builtin_default();
+        disp.render_leader_popup(area, &styles, &mut buf);
+        let rendered: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            rendered.contains("No <leader> shortcuts configured. Press <space> again to add."),
+            "Leader popup must prompt user to press <space> again:\n{}",
+            rendered
+        );
+
+        // Press plain Space
+        let res = disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(matches!(
+            res,
+            ShortcutDispatchResult::Matched(ref e)
+                if e.r#type == MenuItemType::Builtin
+                    && e.action.as_deref() == Some("{shortcut_editor}")
+        ));
+
+        // Press Ctrl+Space twice (holding Ctrl)
+        assert_eq!(
+            disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL)),
+            ShortcutDispatchResult::LeaderActivated
+        );
+        let res_ctrl = disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        assert!(matches!(
+            res_ctrl,
+            ShortcutDispatchResult::Matched(ref e)
+                if e.action.as_deref() == Some("{shortcut_editor}")
+        ));
+
+        // 2. User override of `<leader> space` wins over built-in fallback
+        let custom_cfg = ShortcutsConfig {
+            shortcuts: vec![ShortcutEntry {
+                key: "<leader> space".to_string(),
+                description: "Custom Action".to_string(),
+                r#type: MenuItemType::Command,
+                action: Some("echo hi".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut custom_disp = ShortcutDispatcher::new(custom_cfg);
+        assert_eq!(
+            custom_disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL)),
+            ShortcutDispatchResult::LeaderActivated
+        );
+        let res_custom =
+            custom_disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(matches!(
+            res_custom,
+            ShortcutDispatchResult::Matched(ref e) if e.description == "Custom Action"
+        ));
+
+        // 3. User disabling `<leader> space` explicitly suppresses the fallback
+        let disabled_cfg = ShortcutsConfig {
+            shortcuts: vec![ShortcutEntry {
+                key: "<leader> space".to_string(),
+                description: "Disabled".to_string(),
+                enabled: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut disabled_disp = ShortcutDispatcher::new(disabled_cfg);
+        assert_eq!(
+            disabled_disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL)),
+            ShortcutDispatchResult::LeaderActivated
+        );
+        assert_eq!(
+            disabled_disp.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            ShortcutDispatchResult::LeaderUnbound("space".to_string())
+        );
     }
 }

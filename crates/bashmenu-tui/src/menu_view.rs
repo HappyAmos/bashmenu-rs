@@ -55,6 +55,8 @@ pub enum MenuAction {
     LaunchThemeEditor,
     /// Launch keyboard shortcut editor (F9)
     LaunchShortcutEditor,
+    /// Display environment & configuration overview modal (`{env}`)
+    ShowEnv,
     /// Toggle help gutter expansion (Ctrl+G / `{toggle_gutter}`)
     ToggleHelpGutter,
     /// Activate leader-key chord popup overlay
@@ -1088,6 +1090,7 @@ impl MenuView {
             "{user_gutter}" => Some(MenuAction::ConfigureGutter),
             "{theme_editor}" => Some(MenuAction::LaunchThemeEditor),
             "{shortcut_editor}" => Some(MenuAction::LaunchShortcutEditor),
+            "{env}" | "{environment}" => Some(MenuAction::ShowEnv),
             "{back}" => Some(self.go_back()),
             "{select}" => Some(self.activate_selected()),
             "{toggle_gutter}" => Some(MenuAction::ToggleHelpGutter),
@@ -1527,6 +1530,14 @@ impl MenuView {
             MenuItemType::Back => self.go_back(),
             MenuItemType::Exit => MenuAction::Exit,
             MenuItemType::ThemeSelector => MenuAction::ThemeSelector,
+            MenuItemType::Builtin => {
+                if let Some(ref act) = item.action {
+                    if let Some(action) = self.action_for_builtin_macro(act) {
+                        return action;
+                    }
+                }
+                MenuAction::Execute(Box::new(item))
+            }
             MenuItemType::Other(ref s) if s == "notebook" => {
                 MenuAction::OpenNotebook(Box::new(item))
             }

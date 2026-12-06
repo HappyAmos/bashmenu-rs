@@ -723,11 +723,11 @@ fn main() -> Result<()> {
         bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
     };
     let menu = if cli.no_config && cli.menu.is_none() {
-        MenuSchema::minimal_default()
+        MenuSchema::default()
     } else if menu_path.exists() {
-        load_menu(&menu_path).unwrap_or_else(|_| MenuSchema::minimal_default())
+        load_menu(&menu_path).unwrap_or_default()
     } else {
-        MenuSchema::minimal_default()
+        MenuSchema::default()
     };
 
     let shortcuts_path = if cli.no_config && cli.shortcuts.is_none() {
@@ -3802,33 +3802,59 @@ fn main() -> Result<()> {
                             pending_action = Some(MenuAction::Reload);
                         }
                         MenuAction::LaunchShortcutEditor => {
-                            let shortcutedit_bin = locate_tool("shortcutedit");
-                            let menuedit_bin = locate_tool("menuedit");
-                            let eff =
-                                TransitionEffect::parse(config.settings.transition.as_deref());
-                            if eff != TransitionEffect::None && eff != TransitionEffect::Instant {
-                                let _ = guard.draw_with_transition_out(eff, trans_speed, |f| {
-                                    menu_view.render(f.area(), f.buffer_mut());
-                                });
-                            }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&shortcutedit_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                let status = cmd.arg("-f").arg(&shortcuts_path).status();
-                                if status.is_err() {
-                                    let mut fallback = Command::new(&menuedit_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut fallback);
-                                    let _ = fallback
-                                        .arg("--shortcuts")
-                                        .arg("-f")
-                                        .arg(&shortcuts_path)
-                                        .status();
+                            if shortcuts_path.as_os_str().is_empty() {
+                                push_error_toast(
+                                    &mut toast_rack,
+                                    "Shortcut Editor",
+                                    "Unavailable in --no-config mode (no shortcuts.yml path)."
+                                        .to_string(),
+                                    4.0,
+                                );
+                            } else {
+                                let shortcutedit_bin = locate_tool("shortcutedit");
+                                let menuedit_bin = locate_tool("menuedit");
+                                let eff =
+                                    TransitionEffect::parse(config.settings.transition.as_deref());
+                                if eff != TransitionEffect::None && eff != TransitionEffect::Instant
+                                {
+                                    let _ = guard.draw_with_transition_out(eff, trans_speed, |f| {
+                                        menu_view.render(f.area(), f.buffer_mut());
+                                    });
                                 }
-                                Ok(())
-                            });
-                            last_interaction = Instant::now();
-                            pending_transition = true;
-                            pending_action = Some(MenuAction::Reload);
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&shortcutedit_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    let status = cmd.arg("-f").arg(&shortcuts_path).status();
+                                    if status.is_err() {
+                                        let mut fallback = Command::new(&menuedit_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut fallback);
+                                        let _ = fallback
+                                            .arg("--shortcuts")
+                                            .arg("-f")
+                                            .arg(&shortcuts_path)
+                                            .status();
+                                    }
+                                    Ok(())
+                                });
+                                last_interaction = Instant::now();
+                                pending_transition = true;
+                                pending_action = Some(MenuAction::Reload);
+                            }
+                        }
+                        MenuAction::ShowEnv => {
+                            let mut ctx = make_macro_ctx!(&config);
+                            let size = guard.terminal_mut().size()?;
+                            ctx.window_width = size.width as usize;
+                            ctx.window_height = size.height as usize;
+                            ctx.screen_width = size.width as usize;
+                            let (fm, env_info) = ctx.render_env_about_full();
+                            let env_title = fm
+                                .title
+                                .unwrap_or_else(|| "Current Bashmenu Environment".to_string());
+                            active_modal = ActiveModal::Message(
+                                MessageModal::new(env_title, env_info)
+                                    .with_dimensions(fm.width, fm.height),
+                            );
                         }
                         MenuAction::OpenExternalMenu(item) => {
                             let max_depth = config.settings.effective_max_menu_depth();
