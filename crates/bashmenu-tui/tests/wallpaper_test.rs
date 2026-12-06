@@ -617,3 +617,135 @@ fn test_resolve_wallpaper_path_repo_mode_isolation() {
     }
     let _ = std::fs::remove_dir_all(&tmp_root);
 }
+
+#[test]
+fn test_derive_palette_from_image_uses_only_image_colors_and_covers_syntax() {
+    use bashmenu_tui::derive_palette_from_image;
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "bashmenu_derive_blue_only_{}.png",
+        std::process::id()
+    ));
+    // Create a 16x16 PNG with 4 distinct blue tones (dark navy, mid blue, bright cyan-blue, ice blue)
+    let mut img = image::RgbImage::new(16, 16);
+    for y in 0..16 {
+        for x in 0..16 {
+            let rgb = match (y / 4) % 4 {
+                0 => image::Rgb([0, 0, 95]),      // xterm 17 (dark navy)
+                1 => image::Rgb([0, 95, 175]),    // xterm 25 (mid blue)
+                2 => image::Rgb([0, 175, 255]),   // xterm 39 (sky blue)
+                _ => image::Rgb([175, 215, 255]), // xterm 153 (ice blue)
+            };
+            img.put_pixel(x, y, rgb);
+        }
+    }
+    img.save(&tmp_path).expect("save synthetic png");
+
+    let derived = derive_palette_from_image(&tmp_path).expect("derive palette");
+    let _ = std::fs::remove_file(&tmp_path);
+
+    // Every derived color must be one of the 4 quantized blue shades from the image (or -1 inherit)
+    // and never any of the old hardcoded non-image fallbacks (196, 203, 214, 234, 236, 255).
+    let allowed: std::collections::HashSet<i64> = [
+        -1,
+        bashmenu_tui::rgb_to_xterm256(0, 0, 95) as i64,
+        bashmenu_tui::rgb_to_xterm256(0, 95, 175) as i64,
+        bashmenu_tui::rgb_to_xterm256(0, 175, 255) as i64,
+        bashmenu_tui::rgb_to_xterm256(175, 215, 255) as i64,
+    ]
+    .into_iter()
+    .collect();
+    for (k, v) in &derived {
+        if v.is_object() {
+            continue; // activity override sub-tables
+        }
+        if let Some(n) = v.as_i64() {
+            assert!(
+                allowed.contains(&n),
+                "Token '{}' used non-image color {} (allowed: {:?})",
+                k,
+                n,
+                allowed
+            );
+        } else if let Some(arr) = v.as_array() {
+            for elem in arr {
+                if let Some(n) = elem.as_i64() {
+                    assert!(
+                        allowed.contains(&n),
+                        "Token '{}' used non-image color {} in {:?} (allowed: {:?})",
+                        k,
+                        n,
+                        arr,
+                        allowed
+                    );
+                }
+            }
+        }
+    }
+
+    // Verify YES and NO buttons match each other and window_close_button matches scrollbar fg
+    assert_eq!(
+        derived.get("modal_yes_button"),
+        derived.get("modal_no_button"),
+        "Derived modal_yes_button and modal_no_button must match"
+    );
+    assert_eq!(
+        derived
+            .get("window_close_button")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first()),
+        derived
+            .get("scrollbar")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first()),
+        "Derived window_close_button must match scrollbar foreground color"
+    );
+
+    // Verify all 18 syntax tokens live inside the `syntax:` sub-table (NOT at top-level)
+    // and use strictly image-derived colors.
+    let syn_obj = derived
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .expect("derived palette must contain `syntax` sub-table");
+    for syn_key in [
+        "comment",
+        "keyword",
+        "type_name",
+        "function",
+        "string",
+        "number",
+        "constant",
+        "variable",
+        "operator",
+        "attribute",
+        "heading",
+        "heading_2",
+        "heading_3",
+        "emphasis",
+        "code",
+        "link",
+        "quote",
+        "punctuation",
+    ] {
+        assert!(
+            !derived.contains_key(syn_key),
+            "Syntax token '{}' must live inside `syntax:`, not top-level",
+            syn_key
+        );
+        let val = syn_obj
+            .get(syn_key)
+            .unwrap_or_else(|| panic!("Missing syntax token '{}' inside `syntax:`", syn_key));
+        let arr = val.as_array().expect("syntax token must be [fg, bg] pair");
+        for elem in arr {
+            if let Some(n) = elem.as_i64() {
+                assert!(
+                    allowed.contains(&n),
+                    "Syntax token '{}' used non-image color {} (allowed: {:?})",
+                    syn_key,
+                    n,
+                    allowed
+                );
+            }
+        }
+    }
+}

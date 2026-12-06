@@ -944,13 +944,13 @@ pub fn derive_palette_from_image(
         .collect();
 
     ranked.sort_by_key(|a| std::cmp::Reverse(a.count));
-    ranked.truncate(24);
+    ranked.truncate(48);
 
     if ranked.is_empty() {
         return Err("Could not extract any colors from image".to_string());
     }
 
-    // 1. Background color (darkest dominant shade)
+    // 1. Background color (darkest dominant shade actually present in the image)
     let dark_cands: Vec<ExtractedColor> = ranked.iter().copied().filter(|c| c.lum < 55.0).collect();
     let (bg_color, bg_lum) = if let Some(darkest) = dark_cands.iter().min_by(|a, b| {
         a.lum
@@ -958,11 +958,62 @@ pub fn derive_palette_from_image(
             .unwrap_or(std::cmp::Ordering::Equal)
     }) {
         (darkest.idx, darkest.lum)
+    } else if let Some(darkest_any) = ranked.iter().min_by(|a, b| {
+        a.lum
+            .partial_cmp(&b.lum)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    }) {
+        if darkest_any.lum <= 100.0 {
+            (darkest_any.idx, darkest_any.lum)
+        } else {
+            (16u8, 0.0)
+        }
     } else {
         (16u8, 0.0)
     };
 
-    // 2. Score candidates for accents (balancing saturation, contrast with background, and prevalence)
+    // 2. Dark surface tones from the image (for input boxes, shadow, scrollbar track)
+    let pick_closest_lum = |target_lum: f64, exclude: &[u8]| -> Option<u8> {
+        ranked
+            .iter()
+            .filter(|c| !exclude.contains(&c.idx))
+            .min_by(|a, b| {
+                (a.lum - target_lum)
+                    .abs()
+                    .partial_cmp(&(b.lum - target_lum).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|c| c.idx)
+    };
+    let surface_dark = pick_closest_lum((bg_lum + 14.0).min(65.0), &[bg_color]).unwrap_or(bg_color);
+    let surface_mid = pick_closest_lum((bg_lum + 28.0).min(85.0), &[bg_color, surface_dark])
+        .unwrap_or(surface_dark);
+
+    // 3. Readable light text color from the image (low-to-moderate saturation high-lum tone)
+    let text_fg: u8 = ranked
+        .iter()
+        .copied()
+        .filter(|c| c.lum >= 165.0 && c.s <= 0.45)
+        .max_by(|a, b| {
+            a.lum
+                .partial_cmp(&b.lum)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .or_else(|| {
+            ranked
+                .iter()
+                .copied()
+                .filter(|c| c.lum >= 150.0)
+                .max_by(|a, b| {
+                    a.lum
+                        .partial_cmp(&b.lum)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        })
+        .map(|c| c.idx)
+        .unwrap_or(255);
+
+    // 4. Score candidates for accents (balancing saturation, contrast with background, and prevalence)
     let mut scored: Vec<(ExtractedColor, f64)> = ranked
         .iter()
         .copied()
@@ -976,40 +1027,62 @@ pub fn derive_palette_from_image(
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
-    let primary = scored
+    // Greedily select up to 6 distinct accents directly from the image
+    let mut accents: Vec<ExtractedColor> = Vec::with_capacity(6);
+    if let Some(first) = scored
         .iter()
         .find(|(c, _)| c.lum >= 45.0)
         .or_else(|| scored.first())
         .map(|(c, _)| *c)
-        .unwrap_or(ranked[0]);
-    let primary_accent = primary.idx;
+    {
+        accents.push(first);
+    } else {
+        accents.push(ranked[0]);
+    }
+    for (cand, _) in &scored {
+        if accents.len() >= 6 {
+            break;
+        }
+        if cand.lum < 45.0 {
+            continue;
+        }
+        let distinct = accents.iter().all(|a| {
+            a.idx != cand.idx
+                && (hue_distance(cand.h, a.h) > 0.07 || (cand.lum - a.lum).abs() > 22.0)
+        });
+        if distinct {
+            accents.push(*cand);
+        }
+    }
+    // Relax distinctness if image has narrow hue range so we still stay strictly inside image palette
+    for (cand, _) in &scored {
+        if accents.len() >= 6 {
+            break;
+        }
+        if accents.iter().all(|a| a.idx != cand.idx) {
+            accents.push(*cand);
+        }
+    }
 
-    let secondary_accent = scored
-        .iter()
-        .map(|(c, _)| *c)
-        .find(|c| {
-            c.idx != primary_accent
-                && (hue_distance(c.h, primary.h) > 0.08 || (c.lum - primary.lum).abs() > 25.0)
-        })
-        .or_else(|| {
-            scored
-                .iter()
-                .map(|(c, _)| *c)
-                .find(|c| c.idx != primary_accent)
-        })
-        .map(|c| c.idx)
-        .unwrap_or(primary_accent);
+    let primary = accents[0];
+    let accent_at = |i: usize| -> u8 { accents[i % accents.len()].idx };
+    let primary_accent = accent_at(0);
+    let secondary_accent = accent_at(1);
+    let tertiary_accent = accent_at(2);
+    let accent_3 = accent_at(3);
+    let accent_4 = accent_at(4);
+    let accent_5 = accent_at(5);
 
-    // 3. Borders and structural lines (mid-tones)
+    // 5. Borders and structural lines (mid-tones from the image)
     let mut border_cands: Vec<ExtractedColor> = ranked
         .iter()
         .copied()
-        .filter(|c| (40.0..=150.0).contains(&c.lum) && c.idx != bg_color)
+        .filter(|c| (45.0..=155.0).contains(&c.lum) && c.idx != bg_color)
         .collect();
     border_cands.sort_by(|a, b| {
-        (a.lum - 85.0)
+        (a.lum - 90.0)
             .abs()
-            .partial_cmp(&(b.lum - 85.0).abs())
+            .partial_cmp(&(b.lum - 90.0).abs())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let border_color = border_cands
@@ -1017,34 +1090,62 @@ pub fn derive_palette_from_image(
         .map(|c| c.idx)
         .unwrap_or(primary_accent);
 
-    // 4. Dimmer gutter/whitespace tone
+    // 6. Dimmer gutter/whitespace/comment tone from the image
     let mut gutter_cands: Vec<ExtractedColor> = ranked
         .iter()
         .copied()
-        .filter(|c| (25.0..=100.0).contains(&c.lum) && c.idx != bg_color && c.idx != border_color)
+        .filter(|c| (30.0..=115.0).contains(&c.lum) && c.idx != bg_color && c.idx != border_color)
         .collect();
     gutter_cands.sort_by(|a, b| {
-        a.lum
-            .partial_cmp(&b.lum)
+        (a.lum - 60.0)
+            .abs()
+            .partial_cmp(&(b.lum - 60.0).abs())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let gutter_color = gutter_cands.first().map(|c| c.idx).unwrap_or(238);
+    let gutter_color = gutter_cands.first().map(|c| c.idx).unwrap_or(border_color);
 
-    // 5. Contrast foreground for selection/highlight
-    let selection_fg: u8 = if primary.lum > 135.0 { 16 } else { 255 };
-    let text_fg: u8 = 255;
+    // 7. Contrast foreground for selection/highlight
+    let selection_fg: u8 = if primary.lum > 135.0 {
+        if bg_lum < 40.0 {
+            bg_color
+        } else {
+            16
+        }
+    } else {
+        text_fg
+    };
 
-    // 6. Semantic alert accents from image if available
+    // 8. Semantic alert/close accents strictly from the image's own palette
     let toast_err = ranked
         .iter()
-        .find(|c| (c.h >= 0.94 || c.h <= 0.06) && c.s >= 0.35)
+        .copied()
+        .filter(|c| {
+            c.idx != bg_color && c.lum >= 55.0 && c.s >= 0.25 && (c.h >= 0.90 || c.h <= 0.08)
+        })
+        .min_by(|a, b| {
+            hue_distance(a.h, 0.0)
+                .partial_cmp(&hue_distance(b.h, 0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .map(|c| c.idx)
-        .unwrap_or(196);
+        .unwrap_or(tertiary_accent);
     let toast_warn = ranked
         .iter()
-        .find(|c| (0.06..=0.20).contains(&c.h) && c.s >= 0.30)
+        .copied()
+        .filter(|c| {
+            c.idx != bg_color
+                && c.idx != toast_err
+                && c.lum >= 65.0
+                && c.s >= 0.25
+                && (0.06..=0.22).contains(&c.h)
+        })
+        .min_by(|a, b| {
+            hue_distance(a.h, 0.12)
+                .partial_cmp(&hue_distance(b.h, 0.12))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .map(|c| c.idx)
-        .unwrap_or(214);
+        .unwrap_or(secondary_accent);
 
     let make_pair = |fg: i64, bg: i64| -> serde_json::Value {
         serde_json::Value::Array(vec![
@@ -1060,6 +1161,10 @@ pub fn derive_palette_from_image(
     );
     colors.insert("title".to_string(), make_pair(primary_accent as i64, -1));
     colors.insert("border".to_string(), make_pair(border_color as i64, -1));
+    colors.insert(
+        "inner_border".to_string(),
+        make_pair(gutter_color as i64, -1),
+    );
     colors.insert("text".to_string(), make_pair(text_fg as i64, -1));
     colors.insert(
         "highlight".to_string(),
@@ -1084,14 +1189,17 @@ pub fn derive_palette_from_image(
         "selected_tab_text".to_string(),
         serde_json::Value::Number((selection_fg as i64).into()),
     );
-    colors.insert("input_box".to_string(), make_pair(text_fg as i64, 236));
+    colors.insert(
+        "input_box".to_string(),
+        make_pair(text_fg as i64, surface_mid as i64),
+    );
     colors.insert(
         "input_box_text".to_string(),
         serde_json::Value::Number((text_fg as i64).into()),
     );
     colors.insert(
         "input_box_unfocused".to_string(),
-        make_pair(gutter_color as i64, 234),
+        make_pair(gutter_color as i64, surface_dark as i64),
     );
     colors.insert(
         "input_box_unfocused_text".to_string(),
@@ -1114,18 +1222,49 @@ pub fn derive_palette_from_image(
         "help_text".to_string(),
         make_pair(secondary_accent as i64, -1),
     );
-    colors.insert("plugin".to_string(), make_pair(secondary_accent as i64, -1));
-    colors.insert("window_close_button".to_string(), make_pair(203, -1));
+    colors.insert("plugin".to_string(), make_pair(tertiary_accent as i64, -1));
+    // 8b. Modal YES/NO button color: subtly lower luminance than border & scrollbar
+    let (br, bg_g, bb) = indexed_to_rgb(border_color);
+    let border_lum = color_luminance(br, bg_g, bb);
+    let ref_lum = border_lum.min(primary.lum);
+    let min_btn_lum = (bg_lum + 35.0).min(55.0);
+    let modal_action_btn = ranked
+        .iter()
+        .copied()
+        .filter(|c| {
+            c.idx != bg_color
+                && c.idx != border_color
+                && c.idx != primary_accent
+                && c.lum >= min_btn_lum
+                && c.lum < ref_lum
+        })
+        .min_by(|a, b| {
+            let target = (ref_lum - 18.0).max(min_btn_lum);
+            (a.lum - target)
+                .abs()
+                .partial_cmp(&(b.lum - target).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|c| c.idx)
+        .unwrap_or(secondary_accent);
+
     colors.insert(
-        "scrollbar".to_string(),
-        make_pair(primary_accent as i64, 236),
-    );
-    colors.insert("shadow".to_string(), make_pair(236, -1));
-    colors.insert(
-        "modal_yes_button".to_string(),
+        "window_close_button".to_string(),
         make_pair(primary_accent as i64, -1),
     );
-    colors.insert("modal_no_button".to_string(), make_pair(203, -1));
+    colors.insert(
+        "scrollbar".to_string(),
+        make_pair(primary_accent as i64, surface_mid as i64),
+    );
+    colors.insert("shadow".to_string(), make_pair(surface_dark as i64, -1));
+    colors.insert(
+        "modal_yes_button".to_string(),
+        make_pair(modal_action_btn as i64, -1),
+    );
+    colors.insert(
+        "modal_no_button".to_string(),
+        make_pair(modal_action_btn as i64, -1),
+    );
     colors.insert(
         "modal_cancel_button".to_string(),
         make_pair(gutter_color as i64, -1),
@@ -1144,7 +1283,383 @@ pub fn derive_palette_from_image(
         make_pair(toast_warn as i64, -1),
     );
     colors.insert("toast_error".to_string(), make_pair(toast_err as i64, -1));
+
+    // 9. Populate default activity override maps (-1 inherit) and fill the `syntax:` sub-table
+    //    with all 18 image-derived syntax & Markdown highlighting tokens.
     colors.extend(bashmenu_core::default_activity_overrides_map());
+    let mut syn_map = serde_json::Map::new();
+    syn_map.insert("text".to_string(), make_pair(text_fg as i64, -1));
+    syn_map.insert("comment".to_string(), make_pair(gutter_color as i64, -1));
+    syn_map.insert("keyword".to_string(), make_pair(primary_accent as i64, -1));
+    syn_map.insert(
+        "type_name".to_string(),
+        make_pair(secondary_accent as i64, -1),
+    );
+    syn_map.insert(
+        "function".to_string(),
+        make_pair(tertiary_accent as i64, -1),
+    );
+    syn_map.insert("string".to_string(), make_pair(accent_3 as i64, -1));
+    syn_map.insert("number".to_string(), make_pair(accent_4 as i64, -1));
+    syn_map.insert("constant".to_string(), make_pair(accent_5 as i64, -1));
+    syn_map.insert("variable".to_string(), make_pair(text_fg as i64, -1));
+    syn_map.insert(
+        "operator".to_string(),
+        make_pair(secondary_accent as i64, -1),
+    );
+    syn_map.insert("attribute".to_string(), make_pair(accent_4 as i64, -1));
+    syn_map.insert("heading".to_string(), make_pair(primary_accent as i64, -1));
+    syn_map.insert(
+        "heading_2".to_string(),
+        make_pair(secondary_accent as i64, -1),
+    );
+    syn_map.insert(
+        "heading_3".to_string(),
+        make_pair(tertiary_accent as i64, -1),
+    );
+    syn_map.insert("emphasis".to_string(), make_pair(accent_3 as i64, -1));
+    syn_map.insert("code".to_string(), make_pair(accent_4 as i64, -1));
+    syn_map.insert("link".to_string(), make_pair(accent_5 as i64, -1));
+    syn_map.insert("quote".to_string(), make_pair(gutter_color as i64, -1));
+    syn_map.insert(
+        "punctuation".to_string(),
+        make_pair(border_color as i64, -1),
+    );
+    colors.insert("syntax".to_string(), serde_json::Value::Object(syn_map));
+
+    Ok(colors)
+}
+
+/// Core Main Menu color token keys checked when determining whether a theme
+/// has an authored Main Menu palette to derive from.
+const MAIN_MENU_PALETTE_KEYS: &[&str] = &[
+    "background",
+    "title",
+    "text",
+    "highlight",
+    "highlight_text",
+    "border",
+    "divider",
+    "accent",
+    "shortcut_key",
+    "help_text",
+    "plugin",
+    "gutter",
+    "footer",
+];
+
+/// Returns `true` if `theme` has at least two concrete (non-inherited) Main Menu
+/// color tokens assigned across its palette tiers.
+pub fn theme_has_main_menu_colors(theme: &bashmenu_core::Theme) -> bool {
+    let tier_map = theme
+        .colors_256
+        .as_ref()
+        .or(theme.colors_16.as_ref())
+        .or(theme.colors_8.as_ref());
+    let Some(map) = tier_map else {
+        return false;
+    };
+    let mut concrete_count = 0usize;
+    for &key in MAIN_MENU_PALETTE_KEYS {
+        if let Some(val) = map.get(key) {
+            if !crate::is_inherited_color_value(val) {
+                concrete_count += 1;
+                if concrete_count >= 2 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Derives a complete, harmonious 256-color palette (all UI tokens + `syntax:` sub-table)
+/// from a theme's existing Main Menu color palette, preserving the Main Menu's own tokens.
+pub fn derive_palette_from_main_menu(
+    theme: &bashmenu_core::Theme,
+) -> Result<std::collections::HashMap<String, serde_json::Value>, String> {
+    if !theme_has_main_menu_colors(theme) {
+        return Err("No Main Menu colors configured on this theme".to_string());
+    }
+
+    let styles = crate::ResolvedThemeStyles::from_theme_for_activity(
+        theme,
+        true,
+        crate::ThemeActivity::MainMenu,
+    );
+
+    let to_idx = |c: Color, fallback: u8| -> u8 {
+        match c {
+            Color::Reset => fallback,
+            Color::Indexed(i) => i,
+            other => {
+                let (r, g, b) = color_to_rgb(other);
+                rgb_to_xterm256(r, g, b)
+            }
+        }
+    };
+
+    let bg_color = to_idx(styles.background, 16);
+    let text_fg = to_idx(styles.text.fg.unwrap_or(Color::Indexed(255)), 255);
+    let title_fg = to_idx(styles.title.fg.unwrap_or(Color::Indexed(text_fg)), text_fg);
+    let border_fg = to_idx(styles.border, title_fg);
+    let divider_fg = to_idx(
+        styles.divider.fg.unwrap_or(Color::Indexed(border_fg)),
+        border_fg,
+    );
+    let accent_fg = to_idx(
+        styles.accent.fg.unwrap_or(Color::Indexed(title_fg)),
+        title_fg,
+    );
+    let shortcut_fg = to_idx(
+        styles.shortcut_key.fg.unwrap_or(Color::Indexed(accent_fg)),
+        accent_fg,
+    );
+    let help_fg = to_idx(
+        styles.help_text.fg.unwrap_or(Color::Indexed(accent_fg)),
+        accent_fg,
+    );
+    let plugin_fg = to_idx(
+        styles.plugin.fg.unwrap_or(Color::Indexed(accent_fg)),
+        accent_fg,
+    );
+    let gutter_fg = to_idx(
+        styles.gutter.fg.unwrap_or(Color::Indexed(border_fg)),
+        border_fg,
+    );
+    let footer_fg = to_idx(
+        styles.footer.fg.unwrap_or(Color::Indexed(gutter_fg)),
+        gutter_fg,
+    );
+    let hl_bg = to_idx(
+        styles.highlight.bg.unwrap_or(Color::Indexed(title_fg)),
+        title_fg,
+    );
+    let hl_fg = to_idx(
+        styles.highlight.fg.unwrap_or(Color::Indexed(bg_color)),
+        bg_color,
+    );
+
+    // Subtle background-tinted surface tones derived from bg + border/gutter
+    let blend_rgb = |c1: u8, c2: u8, t: f64| -> u8 {
+        let (r1, g1, b1) = indexed_to_rgb(c1);
+        let (r2, g2, b2) = indexed_to_rgb(c2);
+        let r = ((r1 as f64) * (1.0 - t) + (r2 as f64) * t).round() as u8;
+        let g = ((g1 as f64) * (1.0 - t) + (g2 as f64) * t).round() as u8;
+        let b = ((b1 as f64) * (1.0 - t) + (b2 as f64) * t).round() as u8;
+        rgb_to_xterm256(r, g, b)
+    };
+    let surface_dark = blend_rgb(bg_color, gutter_fg, 0.14);
+    let surface_mid = blend_rgb(bg_color, border_fg, 0.24);
+    let inner_border_fg = if gutter_fg != border_fg {
+        gutter_fg
+    } else {
+        divider_fg
+    };
+
+    // Collect distinct accents from the Main Menu's own palette
+    let mut accent_pool: Vec<u8> = Vec::new();
+    for cand in [
+        title_fg,
+        accent_fg,
+        shortcut_fg,
+        plugin_fg,
+        help_fg,
+        hl_bg,
+        border_fg,
+        divider_fg,
+    ] {
+        if cand != bg_color && !accent_pool.contains(&cand) {
+            accent_pool.push(cand);
+        }
+    }
+    if accent_pool.is_empty() {
+        accent_pool.push(text_fg);
+    }
+    let accent_at = |i: usize| -> u8 { accent_pool[i % accent_pool.len()] };
+
+    // Pick warmest / red-closest and yellow-closest accents strictly from the Main Menu palette
+    let pick_nearest_hue = |target_h: f64, exclude: Option<u8>, fallback: u8| -> u8 {
+        accent_pool
+            .iter()
+            .copied()
+            .filter(|&idx| Some(idx) != exclude)
+            .min_by(|&a, &b| {
+                let (ra, ga, ba) = indexed_to_rgb(a);
+                let (rb, gb, bb) = indexed_to_rgb(b);
+                let (ha, sa, _) = rgb_to_hsv(ra, ga, ba);
+                let (hb, sb, _) = rgb_to_hsv(rb, gb, bb);
+                let da = hue_distance(ha, target_h) + if sa < 0.15 { 0.5 } else { 0.0 };
+                let db = hue_distance(hb, target_h) + if sb < 0.15 { 0.5 } else { 0.0 };
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or(fallback)
+    };
+    let toast_err = pick_nearest_hue(0.0, None, accent_at(1));
+    let toast_warn = pick_nearest_hue(0.12, Some(toast_err), accent_at(2));
+
+    let make_pair = |fg: i64, bg: i64| -> serde_json::Value {
+        serde_json::Value::Array(vec![
+            serde_json::Value::Number(fg.into()),
+            serde_json::Value::Number(bg.into()),
+        ])
+    };
+
+    let mut colors = std::collections::HashMap::new();
+    colors.insert(
+        "background".to_string(),
+        serde_json::Value::Number((bg_color as i64).into()),
+    );
+    colors.insert("title".to_string(), make_pair(title_fg as i64, -1));
+    colors.insert("border".to_string(), make_pair(border_fg as i64, -1));
+    colors.insert(
+        "inner_border".to_string(),
+        make_pair(inner_border_fg as i64, -1),
+    );
+    colors.insert("text".to_string(), make_pair(text_fg as i64, -1));
+    colors.insert(
+        "highlight".to_string(),
+        make_pair(hl_fg as i64, hl_bg as i64),
+    );
+    colors.insert(
+        "highlight_text".to_string(),
+        serde_json::Value::Number((hl_fg as i64).into()),
+    );
+    colors.insert("accent".to_string(), make_pair(accent_fg as i64, -1));
+    colors.insert("footer".to_string(), make_pair(footer_fg as i64, -1));
+    colors.insert("gutter".to_string(), make_pair(gutter_fg as i64, -1));
+    colors.insert(
+        "selection".to_string(),
+        make_pair(hl_fg as i64, hl_bg as i64),
+    );
+    colors.insert(
+        "selected_tab".to_string(),
+        make_pair(hl_fg as i64, hl_bg as i64),
+    );
+    colors.insert(
+        "selected_tab_text".to_string(),
+        serde_json::Value::Number((hl_fg as i64).into()),
+    );
+    colors.insert(
+        "input_box".to_string(),
+        make_pair(text_fg as i64, surface_mid as i64),
+    );
+    colors.insert(
+        "input_box_text".to_string(),
+        serde_json::Value::Number((text_fg as i64).into()),
+    );
+    colors.insert(
+        "input_box_unfocused".to_string(),
+        make_pair(gutter_fg as i64, surface_dark as i64),
+    );
+    colors.insert(
+        "input_box_unfocused_text".to_string(),
+        serde_json::Value::Number((gutter_fg as i64).into()),
+    );
+    colors.insert(
+        "unselected_tab".to_string(),
+        make_pair(gutter_fg as i64, -1),
+    );
+    colors.insert(
+        "shortcut_key".to_string(),
+        make_pair(shortcut_fg as i64, -1),
+    );
+    colors.insert("key_color".to_string(), make_pair(shortcut_fg as i64, -1));
+    colors.insert("divider".to_string(), make_pair(divider_fg as i64, -1));
+    colors.insert("help_text".to_string(), make_pair(help_fg as i64, -1));
+    colors.insert("plugin".to_string(), make_pair(plugin_fg as i64, -1));
+    // Modal YES/NO button color: subtly lower luminance than border & scrollbar
+    let lum_of = |idx: u8| -> f64 {
+        let (r, g, b) = indexed_to_rgb(idx);
+        color_luminance(r, g, b)
+    };
+    let bg_lum = lum_of(bg_color);
+    let ref_lum = lum_of(border_fg).min(lum_of(title_fg));
+    let min_btn_lum = (bg_lum + 35.0).min(55.0);
+    let modal_action_btn = accent_pool
+        .iter()
+        .copied()
+        .filter(|&idx| {
+            let l = lum_of(idx);
+            idx != bg_color
+                && idx != border_fg
+                && idx != title_fg
+                && l >= min_btn_lum
+                && l < ref_lum
+        })
+        .min_by(|&a, &b| {
+            let target = (ref_lum - 18.0).max(min_btn_lum);
+            (lum_of(a) - target)
+                .abs()
+                .partial_cmp(&(lum_of(b) - target).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .unwrap_or_else(|| blend_rgb(border_fg, bg_color, 0.20));
+
+    colors.insert(
+        "window_close_button".to_string(),
+        make_pair(title_fg as i64, -1),
+    );
+    colors.insert(
+        "scrollbar".to_string(),
+        make_pair(title_fg as i64, surface_mid as i64),
+    );
+    colors.insert("shadow".to_string(), make_pair(surface_dark as i64, -1));
+    colors.insert(
+        "modal_yes_button".to_string(),
+        make_pair(modal_action_btn as i64, -1),
+    );
+    colors.insert(
+        "modal_no_button".to_string(),
+        make_pair(modal_action_btn as i64, -1),
+    );
+    colors.insert(
+        "modal_cancel_button".to_string(),
+        make_pair(gutter_fg as i64, -1),
+    );
+    colors.insert("whitespace".to_string(), make_pair(gutter_fg as i64, -1));
+    colors.insert("line_numbers".to_string(), make_pair(gutter_fg as i64, -1));
+    colors.insert("toast_info".to_string(), make_pair(title_fg as i64, -1));
+    colors.insert(
+        "toast_warning".to_string(),
+        make_pair(toast_warn as i64, -1),
+    );
+    colors.insert("toast_error".to_string(), make_pair(toast_err as i64, -1));
+
+    // Preserve exact authored Main Menu values (e.g. TrueColor `#RRGGBB` or named constants)
+    if let Some(orig_256) = &theme.colors_256 {
+        for &key in MAIN_MENU_PALETTE_KEYS {
+            if let Some(orig_val) = orig_256.get(key) {
+                if !crate::is_inherited_color_value(orig_val) {
+                    colors.insert(key.to_string(), orig_val.clone());
+                }
+            }
+        }
+    }
+
+    // Activity override maps (-1 inherit) + image/main-menu-derived `syntax:` sub-table
+    colors.extend(bashmenu_core::default_activity_overrides_map());
+    let mut syn_map = serde_json::Map::new();
+    syn_map.insert("text".to_string(), make_pair(text_fg as i64, -1));
+    syn_map.insert("comment".to_string(), make_pair(gutter_fg as i64, -1));
+    syn_map.insert("keyword".to_string(), make_pair(accent_at(0) as i64, -1));
+    syn_map.insert("type_name".to_string(), make_pair(accent_at(1) as i64, -1));
+    syn_map.insert("function".to_string(), make_pair(accent_at(2) as i64, -1));
+    syn_map.insert("string".to_string(), make_pair(accent_at(3) as i64, -1));
+    syn_map.insert("number".to_string(), make_pair(accent_at(4) as i64, -1));
+    syn_map.insert("constant".to_string(), make_pair(accent_at(5) as i64, -1));
+    syn_map.insert("variable".to_string(), make_pair(text_fg as i64, -1));
+    syn_map.insert("operator".to_string(), make_pair(accent_at(1) as i64, -1));
+    syn_map.insert("attribute".to_string(), make_pair(accent_at(4) as i64, -1));
+    syn_map.insert("heading".to_string(), make_pair(accent_at(0) as i64, -1));
+    syn_map.insert("heading_2".to_string(), make_pair(accent_at(1) as i64, -1));
+    syn_map.insert("heading_3".to_string(), make_pair(accent_at(2) as i64, -1));
+    syn_map.insert("emphasis".to_string(), make_pair(accent_at(3) as i64, -1));
+    syn_map.insert("code".to_string(), make_pair(accent_at(4) as i64, -1));
+    syn_map.insert("link".to_string(), make_pair(accent_at(5) as i64, -1));
+    syn_map.insert("quote".to_string(), make_pair(gutter_fg as i64, -1));
+    syn_map.insert("punctuation".to_string(), make_pair(border_fg as i64, -1));
+    colors.insert("syntax".to_string(), serde_json::Value::Object(syn_map));
 
     Ok(colors)
 }

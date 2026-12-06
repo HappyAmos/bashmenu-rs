@@ -58,6 +58,7 @@ const VALID_BASE_COLOR_TOKENS: &[&str] = &[
     "highlight",
     "highlight_text",
     "border",
+    "inner_border",
     "divider",
     "accent",
     "selection",

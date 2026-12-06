@@ -1255,18 +1255,19 @@ pub fn render_preview_pane_with_layout(
             let tree_rect = Rect::new(p_inner_x, panels_y, left_w, panels_h);
             let insp_rect = Rect::new(p_inner_x + left_w, panels_y, right_w, panels_h);
 
-            // Left Panel: Tree with interior borders in accent style
+            // Left Panel: Tree with interior borders in inner_border style
+            let inner_border_style = Style::default().fg(preview_styles.inner_border);
             let tree_block = Block::default()
                 .borders(Borders::ALL)
                 .title("─[ Menu Structure ]")
-                .border_style(preview_styles.accent);
+                .border_style(inner_border_style);
             tree_block.render(tree_rect, buf);
 
-            // Right Panel: Property Inspector with interior borders in accent style
+            // Right Panel: Property Inspector with interior borders in inner_border style
             let insp_block = Block::default()
                 .borders(Borders::ALL)
                 .title("───[ Property Inspector ]")
-                .border_style(preview_styles.accent);
+                .border_style(inner_border_style);
             insp_block.render(insp_rect, buf);
 
             // Left Pane: Tree Content
@@ -2037,16 +2038,17 @@ fn render_theme_editor_preview(
             );
         }
 
-        // 2. Left panel token tree box
+        // 2. Left panel token tree box (inner border)
+        let inner_border_style = Style::default().fg(preview_styles.inner_border);
         let tree_rect = layout.tree_rect;
         if tree_rect.height >= 3 {
             Block::default()
                 .borders(Borders::ALL)
                 .title(Line::from(vec![
-                    Span::styled("─", border_style),
+                    Span::styled("─", inner_border_style),
                     Span::styled("[ Tokens ]", preview_styles.title),
                 ]))
-                .border_style(border_style)
+                .border_style(inner_border_style)
                 .style(Style::default().bg(preview_styles.background))
                 .render(tree_rect, buf);
 
@@ -2083,10 +2085,10 @@ fn render_theme_editor_preview(
             }
         }
 
-        // 3. Right panel faux preview frame with miniature tab bar
+        // 3. Right panel faux preview frame with miniature tab bar (inner border)
         let tabs_rect = layout.tabs_rect;
         let mut tab_title_spans = Vec::with_capacity(layout.faux_tabs.len() * 2 + 3);
-        tab_title_spans.push(Span::styled("─", border_style));
+        tab_title_spans.push(Span::styled("─", inner_border_style));
         if !layout.faux_tabs.is_empty() {
             tab_title_spans.push(Span::styled("[ ", preview_styles.title));
             for (idx, tab) in layout.faux_tabs.iter().enumerate() {
@@ -2105,22 +2107,20 @@ fn render_theme_editor_preview(
         Block::default()
             .borders(Borders::ALL)
             .title(Line::from(tab_title_spans))
-            .border_style(border_style)
+            .border_style(inner_border_style)
             .style(Style::default().bg(preview_styles.background))
             .render(tabs_rect, buf);
 
-        // 4. Nested miniature Main Menu inside the faux preview pane
+        // 4. Nested miniature Main Menu inside the faux preview pane (inner border)
         if layout.has_sample {
             let sample_rect = layout.sample_rect;
-            let sample_border_style =
-                Style::default().fg(preview_styles.accent.fg.unwrap_or(preview_styles.border));
             Block::default()
                 .borders(Borders::ALL)
                 .title(Line::from(vec![
-                    Span::styled("─", sample_border_style),
+                    Span::styled("─", inner_border_style),
                     Span::styled("[ Main Menu ]", preview_styles.title),
                 ]))
-                .border_style(sample_border_style)
+                .border_style(inner_border_style)
                 .style(Style::default().bg(preview_styles.background))
                 .render(sample_rect, buf);
 
@@ -2166,27 +2166,22 @@ fn render_theme_editor_preview(
                     sample_rect.x,
                     s_div_y,
                     &b.gutter_left_tee,
-                    sample_border_style,
+                    inner_border_style,
                 );
                 buf.set_string(
                     sample_rect.right() - 1,
                     s_div_y,
                     &b.gutter_right_tee,
-                    sample_border_style,
+                    inner_border_style,
                 );
-                buf.set_string(sx, s_div_y, "─".repeat(sw), sample_border_style);
-                buf.set_string(sep_col, s_div_y, &b.gutter_top_tee, sample_border_style);
-                buf.set_string(
-                    sep_col,
-                    s_gutter_y,
-                    &b.gutter_separator,
-                    sample_border_style,
-                );
+                buf.set_string(sx, s_div_y, "─".repeat(sw), inner_border_style);
+                buf.set_string(sep_col, s_div_y, &b.gutter_top_tee, inner_border_style);
+                buf.set_string(sep_col, s_gutter_y, &b.gutter_separator, inner_border_style);
                 buf.set_string(
                     sep_col,
                     sample_rect.bottom() - 1,
                     &b.gutter_bottom_tee,
-                    sample_border_style,
+                    inner_border_style,
                 );
 
                 // Bottom-left help gutter
