@@ -467,7 +467,7 @@ full file path of the active live HTML layout file (for example,
 | `<title>` | — | Window title template (e.g., `{menu.title}`). |
 | `<body>` | `dir`, `border` (`theme`/`single`/`none`), `shadow` (`theme`/`true`/`false`), `padding` (`1`, `v h`, or `t r b l`), `max-width`, `max-height`, `align`, `title` | Outer window container. |
 | `<table>` | `width`, `height` | Container grouping vertical `<tbody>` bands. |
-| `<tbody>` | `id` (`menu`, `plugins`, `gutter`, `status`, `help`), `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `scroll` (`vertical`/`none`), `data-if`, `token` | Vertical layout section. |
+| `<tbody>` | `id` (`menu`, `active_tag`, `plugins`, `gutter`, `status`, `help`), `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `scroll` (`vertical`/`vertical-carousel`/`horizontal-carousel`/`none`), `wrap` (`true`/`false`), `item-width`, `visible-siblings` (`siblings`), `data-if`, `token` | Vertical layout section. |
 | `<widget />` | `id` (required), `height`, `flex`, `min-height`, `max-height`, `data-if`, `token` | Native widget mount point. |
 | `<row>` / `<tr>` | `id`, `data-for` (`item`/`plugin`), `data-when` (`item`/`divider`), `data-if`, `token`, `active-token` | Row template (standalone `<row>` or inside `<tbody>`). |
 | `<td>` / `<th>` / `<col>` | `id`, `data-slot`, `colspan`, `width`, `flex`, `max-width`, `align`, `overflow` (`truncate`/`marquee`/`wrap`), `priority` (`high`), `data-if`, `token` | Cell template. |
@@ -476,7 +476,7 @@ full file path of the active live HTML layout file (for example,
 ### Data Slots, Predicates, and Validation
 
 - **Built-in `data-slot` names:** `indicator`, `icon`, `shortcut`, `label`,
-  `tag`, `plugin_row`, `help`, `status`.
+  `tag`, `active_tag`, `plugin_row`, `help`, `status`.
 - **Built-in `data-if` predicates:** `has_tag`, `has_plugins`.
 - **Gutter modes:** Placing `<tbody id="status">` before `<tbody id="menu">`
   activates `TopStatusBottomHelp`; otherwise `SplitBottom` (`<tbody id="gutter">`)
@@ -512,6 +512,61 @@ full file path of the active live HTML layout file (for example,
   </table>
 </body>
 </html>
+```
+
+### Carousel Layouts and Active-Tag Band
+
+Set `scroll` on `<tbody id="menu">` to switch from a standard list to a
+centered carousel:
+
+- **`scroll="vertical-carousel"`:** Vertically centered carousel where the
+  selected item stays pinned in the middle and sibling items roll past above
+  and below.
+- **`scroll="horizontal-carousel"`:** Horizontally centered carousel where the
+  selected item stays pinned in the middle and sibling items extend left and
+  right. Supports `Left`/`Right` arrow keys in addition to `Up`/`Down`,
+  scroll wheel, and click-to-center / click-center-to-activate. Divider items
+  render as slim non-selectable `┃` separators while adjacent siblings use `│`.
+
+Optional `<tbody id="menu">` carousel attributes:
+
+| Attribute | Values | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `wrap` | `true` / `false` | `true` (carousel), `false` (`vertical`) | Continuous wrap-around navigation. |
+| `item-width` | integer (`>= 6`) | `24` | Target slot width in columns for `horizontal-carousel`. |
+| `visible-siblings` | integer (`>= 0`) | Auto-fill | Max visible siblings per side (e.g., `1` = 3 items, `2` = 5 items); alias `siblings`. |
+
+Place a dedicated `<tbody id="active_tag" height="1">` band above or below
+`<tbody id="menu">` to show the active item's `[...]` tag separately from
+carousel slots:
+
+- Add a `<td data-slot="active_tag">` cell (typically with `align="center"`,
+  `token="accent"`, and `overflow="marquee"`).
+- Renders the selected item's `[...]` tag with outer brackets stripped
+  (preserving any inner BBCode) and marquee scrolling on overflow. Omitting
+  `data-slot="tag"` from `#menu` keeps carousel slots compact.
+
+Built-in shipped carousel presets:
+
+- `defaults/layouts/menu-carousel-v.html` (vertical carousel)
+- `defaults/layouts/menu-carousel-h.html` (horizontal carousel)
+
+```html
+<tbody id="menu" flex="1" scroll="horizontal-carousel" wrap="true" item-width="24" visible-siblings="2">
+  <tr data-for="item" data-when="item" token="text" active-token="highlight">
+    <td data-slot="icon" width="4"></td>
+    <td data-slot="shortcut" width="4"></td>
+    <td data-slot="label" flex="1" overflow="marquee"></td>
+  </tr>
+  <tr data-for="item" data-when="divider" token="divider">
+    <td colspan="3"><hr char="┃" length="1" /></td>
+  </tr>
+</tbody>
+<tbody id="active_tag" height="1">
+  <tr>
+    <td colspan="3" data-slot="active_tag" align="center" token="accent" overflow="marquee"></td>
+  </tr>
+</tbody>
 ```
 
 ### Note Layouts (`note-layout.html`)

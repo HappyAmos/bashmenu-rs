@@ -86,14 +86,27 @@ pub enum OverflowMode {
     Wrap,
 }
 
-/// Vertical scrolling mode for dynamic container sections.
+/// Scrolling and viewport presentation mode for dynamic container sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrollMode {
     /// Non-scrolling section.
     #[default]
     None,
-    /// Vertically scrollable viewport (e.g. menu item list).
+    /// Standard vertically scrollable viewport (e.g. menu item list).
     Vertical,
+    /// Vertically centered carousel where the selected item stays pinned in the
+    /// middle and siblings roll past above and below.
+    VerticalCarousel,
+    /// Horizontally centered carousel where the selected item stays pinned in
+    /// the middle and siblings extend to the left and right.
+    HorizontalCarousel,
+}
+
+impl ScrollMode {
+    /// Returns `true` for either vertical or horizontal carousel modes.
+    pub fn is_carousel(self) -> bool {
+        matches!(self, Self::VerticalCarousel | Self::HorizontalCarousel)
+    }
 }
 
 /// Horizontal rule definition (`<hr char="..." length="..." />`).
@@ -182,8 +195,16 @@ pub struct SectionDef {
     pub max_height: Option<SizeSpec>,
     /// Optional maximum height cap when expanded (`expanded-max-height="..."`).
     pub expanded_max_height: Option<SizeSpec>,
-    /// Vertical scrolling mode.
+    /// Scrolling / carousel mode (`scroll="vertical|vertical-carousel|horizontal-carousel"`).
     pub scroll: ScrollMode,
+    /// Optional explicit wrap-around navigation override (`wrap="true|false"`).
+    /// Defaults to `true` for carousel modes and `false` for standard lists.
+    pub wrap: Option<bool>,
+    /// Optional per-item column width for horizontal carousels (`item-width="24"`).
+    pub item_width: Option<u16>,
+    /// Optional number of visible siblings on each side of the centered item
+    /// in carousel modes (`visible-siblings="2"` or `siblings="2"`).
+    pub visible_siblings: Option<usize>,
     /// Conditional visibility predicate (`data-if="has_plugins"`).
     pub data_if: Option<String>,
     /// Optional section-level theme color token.
@@ -226,6 +247,19 @@ pub struct LayoutTemplate {
     pub title: Option<String>,
     /// Root `<body>` definition and vertical sections.
     pub body: BodyDef,
+}
+
+/// Placement of the decoupled active-item `[...]` tag readout band
+/// (`<tbody id="active_tag">`) relative to `<tbody id="menu">`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActiveTagPosition {
+    /// No dedicated active-tag band declared.
+    #[default]
+    None,
+    /// Declared above `<tbody id="menu">`.
+    AboveMenu,
+    /// Declared below `<tbody id="menu">`.
+    BelowMenu,
 }
 
 /// Gutter arrangement derived from the HTML template's `<tbody>` sections.
@@ -341,5 +375,77 @@ impl LayoutTemplate {
             }
         }
         GutterLayoutMode::SplitBottom
+    }
+
+    /// Returns the scrolling/carousel mode declared on `<tbody id="menu">`.
+    pub fn menu_scroll_mode(&self) -> ScrollMode {
+        self.section_by_id("menu")
+            .map(|s| s.scroll)
+            .unwrap_or(ScrollMode::Vertical)
+    }
+
+    /// Returns whether navigation should wrap continuously across the first
+    /// and last selectable items.
+    ///
+    /// Defaults to `true` for carousel modes and `false` for standard lists,
+    /// unless explicitly overridden via `wrap="true|false"` on `<tbody id="menu">`.
+    pub fn menu_wrap(&self) -> bool {
+        let Some(sec) = self.section_by_id("menu") else {
+            return false;
+        };
+        sec.wrap.unwrap_or_else(|| sec.scroll.is_carousel())
+    }
+
+    /// Returns the target slot width (in columns) for horizontal carousel items
+    /// (`item-width="..."`, minimum 6, default 24).
+    pub fn menu_item_width(&self) -> u16 {
+        self.section_by_id("menu")
+            .and_then(|s| s.item_width)
+            .filter(|&w| w >= 6)
+            .unwrap_or(24)
+    }
+
+    /// Returns the optional cap on visible siblings on each side of the
+    /// centered carousel item (`visible-siblings="..."` / `siblings="..."`).
+    ///
+    /// When `None`, the carousel auto-fills as many siblings as fit in the viewport.
+    pub fn menu_visible_siblings(&self) -> Option<usize> {
+        self.section_by_id("menu").and_then(|s| s.visible_siblings)
+    }
+
+    /// Returns whether `<tbody id="active_tag">` is declared above or below
+    /// `<tbody id="menu">`.
+    pub fn active_tag_position(&self) -> ActiveTagPosition {
+        let Some(tag_idx) = self.section_index_by_id("active_tag") else {
+            return ActiveTagPosition::None;
+        };
+        let Some(menu_idx) = self.section_index_by_id("menu") else {
+            return ActiveTagPosition::BelowMenu;
+        };
+        if tag_idx < menu_idx {
+            ActiveTagPosition::AboveMenu
+        } else {
+            ActiveTagPosition::BelowMenu
+        }
+    }
+
+    /// Returns `(token, align)` styling metadata for `<tbody id="active_tag">`.
+    ///
+    /// Defaults to `(Some("accent"), Align::Center)` when not explicitly set.
+    pub fn active_tag_style_meta(&self) -> (Option<&str>, Align) {
+        let Some(sec) = self.section_by_id("active_tag") else {
+            return (Some("accent"), Align::Center);
+        };
+        if let SectionKind::TableBody(rows) = &sec.kind {
+            if let Some(cell) = rows.first().and_then(|r| r.cells.first()) {
+                let token = cell
+                    .token
+                    .as_deref()
+                    .or(sec.token.as_deref())
+                    .or(Some("accent"));
+                return (token, cell.align);
+            }
+        }
+        (sec.token.as_deref().or(Some("accent")), Align::Center)
     }
 }
