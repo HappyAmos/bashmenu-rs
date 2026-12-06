@@ -815,6 +815,7 @@ cli:
     directory: "Print the configured cheatsheets directory path."
     web: "Fetch cheatsheet from https://cheat.sh via curl (omit query for the standard https://cheat.sh document)."
     tty: "Print output directly to stdout instead of opening in bmpager."
+    ttyf: "Print formatted Markdown/HTML directly to stdout and exit."
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
   bashmenu:
     about: "Modern, high-performance terminal menu system in Rust"

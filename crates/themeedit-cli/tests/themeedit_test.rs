@@ -4,6 +4,31 @@ use std::fs;
 use std::path::PathBuf;
 use themeedit_cli::ThemeEditorState;
 
+static MODE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct RepoModeGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev: bashmenu_core::RuntimePathMode,
+}
+
+impl RepoModeGuard {
+    fn enter() -> Self {
+        let lock = MODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = bashmenu_core::get_runtime_path_mode();
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+            dev_dir: repo_root,
+        });
+        Self { _lock: lock, prev }
+    }
+}
+
+impl Drop for RepoModeGuard {
+    fn drop(&mut self) {
+        bashmenu_core::set_runtime_path_mode(self.prev.clone());
+    }
+}
+
 fn get_fixture_path(filename: &str) -> PathBuf {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let defaults_path = manifest_dir.join("../../defaults").join(filename);
@@ -771,6 +796,7 @@ fn test_themeedit_token_preview_spans_and_flash() {
 
 #[test]
 fn test_modals_and_toast_preview_wallpaper_compositing() {
+    let _repo_guard = RepoModeGuard::enter();
     use bashmenu_core::WallpaperConfig;
     use bashmenu_tui::{ResolvedThemeStyles, WallpaperCompositor};
     use ratatui::buffer::Buffer;
@@ -1124,6 +1150,7 @@ fn test_derive_colors_from_wallpaper() {
         .is_some_and(|s| s.contains_key("keyword") && s.contains_key("comment")));
 
     // 2. Theme with configured wallpaper ("alaska-mountain") derives harmonious 256-color palette
+    let _repo_guard = RepoModeGuard::enter();
     let mut state_wp = ThemeEditorState::new(fixture_path, Some("alaska-mountain".to_string()));
     state_wp.is_modified = false;
     let derived_file = state_wp
@@ -1555,7 +1582,8 @@ fn test_default_wallpaper_dir_and_path_relativization() {
     use std::path::PathBuf;
     use themeedit_cli::{default_wallpaper_dir, relativize_wallpaper_path};
 
-    // 1. default_wallpaper_dir resolves to repo's assets/wallpapers
+    // 1. In --repo mode, default_wallpaper_dir resolves strictly to repo's assets/wallpapers
+    let _repo_guard = RepoModeGuard::enter();
     let wp_dir = default_wallpaper_dir();
     assert!(
         wp_dir.is_dir(),
@@ -1594,28 +1622,17 @@ fn test_default_wallpaper_dir_and_path_relativization() {
         "/tmp/custom_background.png"
     );
 
-    // 4. Test BASHMENU_DIR environment override (serialized + RAII cleanup)
-    struct EnvRestore(Option<String>);
-    impl Drop for EnvRestore {
-        fn drop(&mut self) {
-            match &self.0 {
-                Some(v) => std::env::set_var("BASHMENU_DIR", v),
-                None => std::env::remove_var("BASHMENU_DIR"),
-            }
-        }
-    }
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = EnvRestore(std::env::var("BASHMENU_DIR").ok());
+    // 4. In --local mode, default_wallpaper_dir resolves strictly to local assets/wallpapers
     let temp_path = std::env::temp_dir().join(format!("bashmenu_wp_test_{}", std::process::id()));
     let custom_wp = temp_path.join("assets/wallpapers");
     std::fs::create_dir_all(&custom_wp).expect("create custom wallpapers dir");
-    std::env::set_var("BASHMENU_DIR", &temp_path);
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Local {
+        config_dir: temp_path.clone(),
+    });
 
-    let resolved_override = default_wallpaper_dir();
-    assert_eq!(resolved_override, custom_wp);
+    let resolved_local = default_wallpaper_dir();
+    assert_eq!(resolved_local, custom_wp);
 
-    drop(_restore);
     let _ = std::fs::remove_dir_all(&temp_path);
 }
 
@@ -2835,6 +2852,7 @@ fn test_menuedit_preview_help_gutter_and_color_reset_inherit() {
 
 #[test]
 fn test_derive_colors_confirmation_modal_and_execution() {
+    let _repo_guard = RepoModeGuard::enter();
     use bashmenu_tui::ConfirmModal;
     use crossterm::event::KeyCode;
 

@@ -362,8 +362,8 @@ pub fn resolve_user_dictionary_path() -> Option<PathBuf> {
     let dir = match bashmenu_core::get_runtime_path_mode() {
         bashmenu_core::RuntimePathMode::Repo { dev_dir } => dev_dir.join("defaults"),
         bashmenu_core::RuntimePathMode::Local { config_dir } => config_dir,
-        bashmenu_core::RuntimePathMode::Standard
-        | bashmenu_core::RuntimePathMode::NoConfig { .. } => bashmenu_core::get_user_config_dir(),
+        bashmenu_core::RuntimePathMode::NoConfig { .. } => return None,
+        bashmenu_core::RuntimePathMode::Standard => bashmenu_core::get_user_config_dir(),
     };
     Some(dir.join("dictionary.txt"))
 }

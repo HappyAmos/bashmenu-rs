@@ -85,6 +85,7 @@ fn main() {
     let term_width = (cols as usize).clamp(20, 500);
 
     let is_tty = stdout().is_terminal();
+    let is_interactive = is_tty && !args.tty;
 
     // 6. Format and split content into lines
     let source_path = args
@@ -102,7 +103,7 @@ fn main() {
     let mut md_anchors = std::collections::HashMap::new();
     let mut lazy_syntax: Option<pager::LazySyntaxHighlighter> = None;
     let mut lines: Vec<String> = if is_markdown {
-        let gif_mode = if is_tty {
+        let gif_mode = if is_interactive {
             markdown::GifDecodeMode::BackgroundStream
         } else {
             markdown::GifDecodeMode::StaticFirstFrame
@@ -136,7 +137,7 @@ fn main() {
             None
         };
 
-        if is_tty {
+        if is_interactive {
             // Interactive TTY: defer syntax highlighting lazily to visible lines
             // via `bashmenu_core::DocumentHighlighter` (same architecture as `bashedit`).
             if args.wrap_text {
@@ -187,8 +188,8 @@ fn main() {
         truncated = true;
     }
 
-    // 6. Passthrough mode if stdout is not a TTY
-    if !is_tty {
+    // 6. Passthrough mode if stdout is not a TTY or --tty was requested
+    if !is_interactive {
         use std::io::{BufWriter, ErrorKind, Write};
         let mut out = BufWriter::new(stdout().lock());
         for line in &lines {

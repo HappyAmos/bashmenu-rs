@@ -68,7 +68,8 @@ fn resolve_theme_preview_layout(state: &ThemeEditorState) -> LayoutTemplate {
     let layouts_base = match bashmenu_core::get_runtime_path_mode() {
         bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
         bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
-        _ => Some(bashmenu_core::get_user_config_dir()),
+        bashmenu_core::RuntimePathMode::NoConfig { .. } => None,
+        bashmenu_core::RuntimePathMode::Standard => Some(bashmenu_core::get_user_config_dir()),
     };
     let (tpl, _) = load_named_menu_layout(
         state.current_theme.layout.as_deref(),
@@ -399,17 +400,8 @@ fn main() -> Result<()> {
 
     let themes_path = if let Some(ref f) = cli.file {
         resolve_themes_path(f, cli.local)
-    } else if cli.local {
-        PathBuf::from("./bashmenu.themes")
-    } else if cli.repo {
-        bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"))
     } else {
-        let user_themes = bashmenu_core::get_user_config_dir().join("bashmenu.themes");
-        if user_themes.exists() {
-            user_themes
-        } else {
-            resolve_themes_path(Path::new("bashmenu.themes"), false)
-        }
+        bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"))
     };
     let mut state = ThemeEditorState::new(themes_path, cli.theme);
     let mut chrome_theme =

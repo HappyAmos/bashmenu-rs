@@ -1,7 +1,6 @@
 //! Configuration definitions and persistence for `bashmenu.yml`.
 
 use crate::error::{BashMenuError, Result};
-use crate::macro_engine::resolve_dev_dir;
 use crate::theme::{Theme, WallpaperConfig, WallpaperSetting};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -720,22 +719,23 @@ pub fn get_user_config_dir() -> PathBuf {
     PathBuf::from(".config/bashmenu")
 }
 
-/// Resolves a configuration, menu, or theme file path according to the standard
-/// BashMenu single-source-of-truth rules:
+/// Resolves a configuration, menu, or theme file path according to the strict
+/// BashMenu 4-mode isolation rules (with zero silent fallbacks):
 ///
 /// 1. If `target` is absolute, return it directly.
 /// 2. If `target` contains directory components (e.g. `./local.yml`),
 ///    treat it as an explicit relative path.
-/// 3. Standard User Configuration Path:
-///    Look in `get_user_config_dir().join(target)`. If it exists, return it.
-/// 4. Environment override (`$BASHMENU_DIR`):
-///    If set and `$BASHMENU_DIR/<target>` exists, return it.
-/// 5. Repository defaults/assets/root fallback:
-///    If the file exists in `<dev_dir>/defaults/`, `<dev_dir>/assets/`, or
-///    `<dev_dir>/` (`resolve_dev_dir`), return it.
-/// 6. Default fallback:
-///    Return `get_user_config_dir().join(target)`. This ensures saved files
-///    always persist to `~/.config/bashmenu/` regardless of working directory.
+/// 3. `--repo` (`RuntimePathMode::Repo`):
+///    Look strictly in `<dev_dir>/defaults/<target>`, `<dev_dir>/assets/<target>`,
+///    or `<dev_dir>/<target>` (defaulting to `<dev_dir>/defaults/<target>`).
+/// 4. `--local` (`RuntimePathMode::Local`):
+///    Return `<config_dir>/<target>` strictly (no fallback to `~/.config/bashmenu`
+///    or `{dev_dir}`).
+/// 5. `--no-config` (`RuntimePathMode::NoConfig`):
+///    Return an empty non-existent path so no disk configuration is read or written.
+/// 6. Standard (`RuntimePathMode::Standard`):
+///    Return `get_user_config_dir().join(target)` strictly (`~/.config/bashmenu/<target>`),
+///    with zero fallback to CWD or `{dev_dir}`.
 pub fn resolve_app_path<P: AsRef<Path>>(target: P) -> PathBuf {
     let target = target.as_ref();
     if target.is_absolute() {
@@ -759,68 +759,12 @@ pub fn resolve_app_path<P: AsRef<Path>>(target: P) -> PathBuf {
             if dev_path.exists() {
                 return dev_path;
             }
-            return defaults_path;
+            defaults_path
         }
-        crate::macro_engine::RuntimePathMode::Local { config_dir } => {
-            let local_path = config_dir.join(target);
-            if local_path.exists() {
-                return local_path;
-            }
-            let home = std::env::var("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("/"));
-            let user_cfg_dir = get_user_config_dir();
-            let dev_dir = resolve_dev_dir(&home, &user_cfg_dir);
-            let defaults_path = dev_dir.join("defaults").join(target);
-            if defaults_path.exists() {
-                return defaults_path;
-            }
-            let assets_path = dev_dir.join("assets").join(target);
-            if assets_path.exists() {
-                return assets_path;
-            }
-            return local_path;
-        }
-        crate::macro_engine::RuntimePathMode::Standard
-        | crate::macro_engine::RuntimePathMode::NoConfig { .. } => {}
+        crate::macro_engine::RuntimePathMode::Local { config_dir } => config_dir.join(target),
+        crate::macro_engine::RuntimePathMode::NoConfig { .. } => PathBuf::new(),
+        crate::macro_engine::RuntimePathMode::Standard => get_user_config_dir().join(target),
     }
-
-    let user_cfg_dir = get_user_config_dir();
-    let user_path = user_cfg_dir.join(target);
-    if user_path.exists() {
-        return user_path;
-    }
-
-    if let Ok(dir) = std::env::var("BASHMENU_DIR") {
-        let candidate = PathBuf::from(dir).join(target);
-        if candidate.exists() {
-            return candidate;
-        }
-    }
-
-    if target.exists() {
-        return target.to_path_buf();
-    }
-
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/"));
-    let dev_dir = resolve_dev_dir(&home, &user_cfg_dir);
-    let defaults_path = dev_dir.join("defaults").join(target);
-    if defaults_path.exists() {
-        return defaults_path;
-    }
-    let assets_path = dev_dir.join("assets").join(target);
-    if assets_path.exists() {
-        return assets_path;
-    }
-    let dev_path = dev_dir.join(target);
-    if dev_path.exists() {
-        return dev_path;
-    }
-
-    // Default to the single source of truth in ~/.config/bashmenu/
-    user_path
 }
 
 /// Canonical configuration filenames checked for local workspace initialization.

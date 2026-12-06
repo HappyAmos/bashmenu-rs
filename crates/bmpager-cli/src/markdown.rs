@@ -2232,8 +2232,12 @@ fn resolve_markdown_image_path(raw: &str, base_dir: Option<&Path>) -> PathBuf {
 
 /// Resolves the `{cache_dir}/images` directory used to cache downloaded web images.
 fn resolve_image_cache_dir() -> PathBuf {
-    let cfg_dir = bashmenu_core::get_user_config_dir();
-    let cfg_path = cfg_dir.join("bashmenu.yml");
+    let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
+    let cfg_dir = cfg_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(bashmenu_core::get_user_config_dir);
     let base_cache = bashmenu_core::load_config(&cfg_path)
         .ok()
         .and_then(|cfg| {

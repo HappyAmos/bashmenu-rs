@@ -48,6 +48,9 @@ fn runtime_path_mode_lock() -> &'static RwLock<RuntimePathMode> {
     MODE.get_or_init(|| RwLock::new(RuntimePathMode::Standard))
 }
 
+#[cfg(test)]
+pub(crate) static RUNTIME_MODE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Sets the process-wide [`RuntimePathMode`] inherited by [`MacroContext::new`].
 pub fn set_runtime_path_mode(mode: RuntimePathMode) {
     if let Ok(mut guard) = runtime_path_mode_lock().write() {
@@ -424,113 +427,60 @@ impl<'a> MacroContext<'a> {
     /// (e.g. `~/.config/bashmenu/layouts/menu-minimal.html`).
     pub fn resolve_layout_path(&self) -> PathBuf {
         let filename = format!("{}.html", self.resolve_layout_name());
-        let p = self.effective_config_dir().join("layouts").join(&filename);
-        if p.exists() || self.repo_mode || self.local_mode {
-            p
-        } else {
-            let def = self.defaults_dir().join("layouts").join(&filename);
-            if def.exists() {
-                def
-            } else {
-                p
-            }
-        }
+        self.effective_config_dir().join("layouts").join(&filename)
     }
 
     /// Resolves the current path to bashmenu.yml.
     pub fn resolve_config_path(&self) -> PathBuf {
-        self.config_path.clone().unwrap_or_else(|| {
-            let p = self.effective_config_dir().join("bashmenu.yml");
-            if p.exists() {
-                p
-            } else {
-                let def = self.defaults_dir().join("bashmenu.yml");
-                if def.exists() {
-                    def
-                } else {
-                    p
-                }
-            }
-        })
+        self.config_path
+            .clone()
+            .unwrap_or_else(|| self.effective_config_dir().join("bashmenu.yml"))
     }
 
     /// Resolves the current path to bashmenu.mnu.
     pub fn resolve_menu_path(&self) -> PathBuf {
-        self.menu_path.clone().unwrap_or_else(|| {
-            let p = self.effective_config_dir().join("bashmenu.mnu");
-            if p.exists() {
-                p
-            } else {
-                let def = self.defaults_dir().join("bashmenu.mnu");
-                if def.exists() {
-                    def
-                } else {
-                    p
-                }
-            }
-        })
+        self.menu_path
+            .clone()
+            .unwrap_or_else(|| self.effective_config_dir().join("bashmenu.mnu"))
     }
 
     /// Resolves the current path to bashmenu.themes.
     pub fn resolve_themes_path(&self) -> PathBuf {
-        self.themes_path.clone().unwrap_or_else(|| {
-            let p = self.effective_config_dir().join("bashmenu.themes");
-            if p.exists() {
-                p
-            } else {
-                let def = self.defaults_dir().join("bashmenu.themes");
-                if def.exists() {
-                    def
-                } else {
-                    p
-                }
-            }
-        })
+        self.themes_path
+            .clone()
+            .unwrap_or_else(|| self.effective_config_dir().join("bashmenu.themes"))
     }
 
     /// Resolves the current path to shortcuts.yml.
     pub fn resolve_shortcuts_path(&self) -> PathBuf {
-        self.shortcuts_path.clone().unwrap_or_else(|| {
-            let p = self.effective_config_dir().join("shortcuts.yml");
-            if p.exists() {
-                p
-            } else {
-                let def = self.defaults_dir().join("shortcuts.yml");
-                if def.exists() {
-                    def
-                } else {
-                    p
-                }
-            }
-        })
+        self.shortcuts_path
+            .clone()
+            .unwrap_or_else(|| self.effective_config_dir().join("shortcuts.yml"))
     }
 
     /// Resolves the current path to cheat.yml.
     pub fn resolve_cheat_path(&self) -> PathBuf {
-        self.cheat_path.clone().unwrap_or_else(|| {
-            let p = self.effective_config_dir().join("cheat.yml");
-            if p.exists() {
-                p
-            } else {
-                let def = self.defaults_dir().join("cheat.yml");
-                if def.exists() {
-                    def
-                } else {
-                    p
-                }
-            }
-        })
+        self.cheat_path
+            .clone()
+            .unwrap_or_else(|| self.effective_config_dir().join("cheat.yml"))
     }
 
-    /// Resolves the path to `assets/about.md` if present on disk.
+    /// Resolves the path to `assets/about.md` if present on disk, strictly
+    /// respecting the active runtime mode (never consulting `dev_dir` unless
+    /// `--repo` is active).
     pub fn resolve_about_md_path(&self) -> Option<PathBuf> {
-        let candidates = [
-            self.dev_dir.join("assets/about.md"),
-            self.effective_config_dir().join("assets/about.md"),
-            PathBuf::from("assets/about.md"),
-            PathBuf::from("/usr/local/share/bashmenu/assets/about.md"),
-            PathBuf::from("/opt/bashmenu/assets/about.md"),
-        ];
+        let mut candidates = Vec::new();
+        if self.repo_mode {
+            candidates.push(self.dev_dir.join("assets/about.md"));
+        } else if self.local_mode {
+            candidates.push(self.effective_config_dir().join("assets/about.md"));
+        } else if matches!(get_runtime_path_mode(), RuntimePathMode::NoConfig { .. }) {
+            return None;
+        } else {
+            candidates.push(self.effective_config_dir().join("assets/about.md"));
+            candidates.push(PathBuf::from("/usr/local/share/bashmenu/assets/about.md"));
+            candidates.push(PathBuf::from("/opt/bashmenu/assets/about.md"));
+        }
         candidates.into_iter().find(|p| p.is_file())
     }
 
@@ -568,25 +518,25 @@ impl<'a> MacroContext<'a> {
     }
 
     /// Resolves an `{info:<path>}` file path expression (expanding placeholders
-    /// and leading `~`) against the filesystem, `config_dir`, and `dev_dir`.
+    /// and leading `~`) against `config_dir` (and `dev_dir` strictly when `--repo`
+    /// is active).
     pub fn resolve_info_file_path(&self, path_expr: &str) -> PathBuf {
         let expanded_expr = interpolate_placeholders(path_expr.trim(), self);
         let candidate = expand_tilde_path(&expanded_expr, &self.home_dir);
-        if candidate.is_absolute() || candidate.is_file() {
-            candidate
-        } else {
-            let in_cfg = self.effective_config_dir().join(&candidate);
-            if in_cfg.is_file() {
-                in_cfg
-            } else {
-                let in_dev = self.dev_dir.join(&candidate);
-                if in_dev.is_file() {
-                    in_dev
-                } else {
-                    candidate
-                }
+        if candidate.is_absolute() {
+            return candidate;
+        }
+        let in_cfg = self.effective_config_dir().join(&candidate);
+        if in_cfg.is_file() {
+            return in_cfg;
+        }
+        if self.repo_mode {
+            let in_dev = self.dev_dir.join(&candidate);
+            if in_dev.is_file() {
+                return in_dev;
             }
         }
+        in_cfg
     }
 
     /// Loads a user-specified Markdown file with optional YAML frontmatter
@@ -2491,7 +2441,7 @@ const ESCAPED_RBRACE_SENTINEL: &str = "\u{FDD1}";
 
 /// Masks doubled curly braces (`{{` / `}}`) with internal sentinels so literal
 /// braces survive macro interpolation passes untouched, while preserving nested
-/// single-brace macros such as `{command:echo {home}}` and `{info:{bashmenu_dir}/info.md}`.
+/// single-brace macros such as `{command:echo {home}}` and `{info:{config_dir}/info.md}`.
 fn mask_escaped_braces(text: &str) -> String {
     if !text.contains("{{") && !text.contains("}}") {
         return text.to_string();
@@ -2564,7 +2514,7 @@ fn unmask_escaped_braces(text: &str) -> String {
 /// - Environment variables: `{env:VAR_NAME}`
 /// - Adaptive glyphs: `{nf:[char]:[nerd_hex]:[emoji]}`
 /// - ASCII byte translations: `{ascii:NNN}`
-/// - Builtin system paths: `{home}`, `{bashmenu_dir}`, `{dev_dir}`, `{scripts_dir}`, `{notebooks_dir}`, `{shortcuts_file}`, etc.
+/// - Builtin system paths: `{home}`, `{config_dir}`, `{dev_dir}`, `{scripts_dir}`, `{notebooks_dir}`, `{shortcuts_file}`, etc.
 /// - System stats & badges: `{time_24}`, `{date}`, `{user}`, `{host}`, `{localip}`, `{battery}`
 /// - Dot-notation config paths: `{user.<key>}`, `{settings.<key>}`, `{app.theme}`
 /// - Command substitutions: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cache)
@@ -2996,6 +2946,9 @@ mod tests {
             serde_json::Value::String("49079".to_string()),
         );
 
+        let _mode_lock = RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut ctx = MacroContext::new(&config);
         ctx.config_dir = PathBuf::from("/opt/bashmenu");
         ctx.home_dir = PathBuf::from("/home/user");
@@ -3042,6 +2995,9 @@ mod tests {
 
     #[test]
     fn test_location_placeholder_inheritance_standard_repo_and_local() {
+        let _mode_lock = RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut config = BashMenuConfig::default();
         config.settings.scripts_dir = Some("{config_dir}/scripts".to_string());
         config.settings.templates_dir = Some("{config_dir}/templates".to_string());
@@ -3228,6 +3184,9 @@ Body text
     #[test]
     fn test_concat_macro_basic_nested_and_with_placeholders() {
         let config = BashMenuConfig::default();
+        let _mode_lock = RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut ctx = MacroContext::new(&config);
         ctx.extra_vars
             .insert("os".to_string(), "Ubuntu".to_string());

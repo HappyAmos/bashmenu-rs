@@ -36,9 +36,7 @@
 //! # }
 //! ```
 
-use crate::config::get_user_config_dir;
 use crate::error::{BashMenuError, Result};
-use crate::macro_engine::resolve_dev_dir;
 use crate::menu::{ExecutionMode, MenuItem, MenuItemType};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -639,39 +637,14 @@ pub fn validate_key_spec(raw: &str, is_leader_def: bool) -> std::result::Result<
     Ok(norm)
 }
 
-/// Resolves the active `shortcuts.yml` path following the Single Source of Truth hierarchy.
+/// Resolves the active `shortcuts.yml` path strictly following the active
+/// [`crate::RuntimePathMode`] with zero silent fallbacks.
 pub fn resolve_shortcuts_path(local_override: bool) -> PathBuf {
     let filename = Path::new("shortcuts.yml");
     if local_override {
         return filename.to_path_buf();
     }
-    let user_cfg = get_user_config_dir();
-    let user_path = user_cfg.join(filename);
-    if user_path.exists() {
-        return user_path;
-    }
-    if let Ok(bm_dir) = std::env::var("BASHMENU_DIR") {
-        let p = PathBuf::from(bm_dir).join(filename);
-        if p.exists() {
-            return p;
-        }
-    }
-    if filename.exists() {
-        return filename.to_path_buf();
-    }
-    let home_dir = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/"));
-    let dev_dir = resolve_dev_dir(&home_dir, &user_cfg);
-    let defaults_path = dev_dir.join("defaults").join(filename);
-    if defaults_path.exists() {
-        return defaults_path;
-    }
-    let dev_path = dev_dir.join(filename);
-    if dev_path.exists() {
-        return dev_path;
-    }
-    user_path
+    crate::config::resolve_app_path(filename)
 }
 
 /// Loads and parses `shortcuts.yml` from the specified path.
