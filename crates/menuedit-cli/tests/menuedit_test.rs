@@ -1654,12 +1654,13 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    // Verify all 21 items exist (including menu, info, imarkdown, layout_picker & builtin) and {divider} is at the end
-    assert_eq!(ITEM_TYPES.len(), 21);
+    // Verify all 22 items exist (including menu, info, imarkdown, layout_picker, note_layout_picker & builtin) and {divider} is at the end
+    assert_eq!(ITEM_TYPES.len(), 22);
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "menu"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "info"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "imarkdown"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "layout_picker"));
+    assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "note_layout_picker"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "builtin"));
     assert_eq!(ITEM_TYPES.last().unwrap().0, "{divider}");
 

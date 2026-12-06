@@ -74,6 +74,8 @@ pub enum TokenKind {
     Layout,
     /// Active selection indicator symbol
     Indicator,
+    /// Optional HTML note layout template name associated with this theme (`note_layout: ...`)
+    NoteLayout,
     /// Default menu item icon glyph definition (e.g., "{nf:>:#f105}")
     DefaultIcon,
     /// Section divider rule character
@@ -124,6 +126,7 @@ impl TokenItem {
             | TokenKind::WallpaperClustering
             | TokenKind::WallpaperQuantization
             | TokenKind::Layout
+            | TokenKind::NoteLayout
             | TokenKind::Indicator
             | TokenKind::DefaultIcon
             | TokenKind::DividerChar
@@ -411,6 +414,10 @@ impl ThemeEditorState {
                 kind: TokenKind::Layout,
             },
             TokenItem {
+                label: "Note Layout".to_string(),
+                kind: TokenKind::NoteLayout,
+            },
+            TokenItem {
                 label: "Indicator".to_string(),
                 kind: TokenKind::Indicator,
             },
@@ -584,6 +591,10 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Whitespace Color".to_string(),
                 kind: TokenKind::Color("whitespace".to_string()),
+            },
+            TokenItem {
+                label: "Column Ruler".to_string(),
+                kind: TokenKind::Color("column_ruler".to_string()),
             },
             // Syntax Highlighting Tokens
             TokenItem {
@@ -816,6 +827,13 @@ impl ThemeEditorState {
             TokenKind::Layout => self
                 .current_theme
                 .layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::NoteLayout => self
+                .current_theme
+                .note_layout
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("[ default ]")
@@ -1091,6 +1109,10 @@ impl ThemeEditorState {
             TokenKind::Layout => {
                 self.set_layout(None);
                 Some("Layout reset to default".to_string())
+            }
+            TokenKind::NoteLayout => {
+                self.set_note_layout(None);
+                Some("Note layout reset to default".to_string())
             }
             TokenKind::Indicator => {
                 let default_ind = Self::create_default_theme()
@@ -1460,6 +1482,20 @@ impl ThemeEditorState {
         self.status_message = match cleaned {
             Some(name) => format!("Updated layout to '{}'", name),
             None => "Reset layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML note layout template associated with this theme (`None`
+    /// clears the override so the theme inherits the default/configured note layout).
+    pub fn set_note_layout(&mut self, note_layout: Option<String>) {
+        let cleaned = note_layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.note_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated note layout to '{}'", name),
+            None => "Reset note layout to [ default ]".to_string(),
         };
     }
 
@@ -1936,6 +1972,7 @@ impl ThemeEditorState {
                 TokenKind::Color(k) => k == key,
                 TokenKind::Border(k) => k == key,
                 TokenKind::Layout => key == "layout",
+                TokenKind::NoteLayout => key == "note_layout",
                 TokenKind::Indicator => {
                     key == "indicator" || key == "selection_indicator" || key == "cursor_indicator"
                 }
@@ -1997,6 +2034,10 @@ impl ThemeEditorState {
                                 && (key == "ws"
                                     || key == "whitespace_color"
                                     || key == "indent_guide"))
+                            || (k == "column_ruler"
+                                && (key == "column_ruler"
+                                    || key == "ruler"
+                                    || key == "colorcolumn"))
                             || (k == "shadow" && (key == "shadow_color" || key == "drop_shadow"))
                             || (k == "modal_yes_button"
                                 && (key == "yes_button" || key == "modal_yes"))
@@ -2324,6 +2365,11 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
         "unselected_tab" => styles.unselected_tab.fg.unwrap_or(Color::Reset),
         "line_numbers" => styles.line_numbers.fg.unwrap_or(Color::Reset),
         "whitespace" => styles.whitespace.fg.unwrap_or(Color::Reset),
+        "column_ruler" => styles
+            .column_ruler
+            .fg
+            .or(styles.column_ruler.bg)
+            .unwrap_or(Color::Reset),
         "border" => styles.border,
         "inner_border" => styles.inner_border,
         "divider" => styles.divider.fg.unwrap_or(Color::Reset),
@@ -3010,6 +3056,17 @@ pub fn get_token_preview_spans(
                     sep_x + 1,
                     right_area.x + right_area.width.saturating_sub(2),
                 ));
+            }
+        }
+        TokenKind::Color(key) if key == "column_ruler" => {
+            if mode == PreviewMode::TextEditor {
+                let rows_end = bot_y.saturating_sub(4);
+                let ruler_x = p_inner_x + 40u16.min(p_avail_w.saturating_sub(2));
+                if ruler_x > p_inner_x + 5 && ruler_x < p_inner_x + p_avail_w {
+                    for y in (content_start_y + 2)..rows_end {
+                        spans.push((y, ruler_x, ruler_x + 1));
+                    }
+                }
             }
         }
         TokenKind::Color(key) if key == "text" => match mode {

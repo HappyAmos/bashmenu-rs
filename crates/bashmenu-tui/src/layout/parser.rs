@@ -11,6 +11,11 @@ use std::fmt;
 pub const BUILTIN_DEFAULT_MENU_LAYOUT: &str =
     include_str!("../../../../defaults/layouts/menu.html");
 
+/// Compiled-in primary note layout used as the immutable built-in fallback for
+/// `NoteViewerModal` and `NoteEditorModal`.
+pub const BUILTIN_DEFAULT_NOTE_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/note-layout.html");
+
 /// Error returned when parsing an HTML layout template fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutParseError {
@@ -447,6 +452,66 @@ pub fn validate_menu_layout_html(
 pub fn load_default_menu_layout() -> LayoutTemplate {
     parse_layout_template("menu", BUILTIN_DEFAULT_MENU_LAYOUT)
         .expect("compiled-in defaults/layouts/menu.html must be valid")
+}
+
+/// Performs a cursory structural lint verifying that `html` is a valid
+/// BashMenu note layout template (distinct from main menu layouts).
+///
+/// Requires a parseable `<body>` containing a `<tbody id="content">` section
+/// with at least one cell defining `data-slot="body"`.
+pub fn validate_note_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    let has_content_section = tpl
+        .section_by_id("content")
+        .is_some_and(|sec| match &sec.kind {
+            SectionKind::TableBody(rows) => rows.iter().any(|r| {
+                r.cells.iter().any(|c| {
+                    c.slot
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("body"))
+                })
+            }),
+            SectionKind::Widget { .. } => true,
+        });
+
+    if !has_content_section {
+        return Err(LayoutParseError::new(format!(
+            "note layout '{}' must define a <tbody id=\"content\"> section with a data-slot=\"body\" cell",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
+/// Loads the compiled-in default note layout template.
+pub fn load_default_note_layout() -> LayoutTemplate {
+    validate_note_layout_html("note-layout", BUILTIN_DEFAULT_NOTE_LAYOUT)
+        .expect("compiled-in defaults/layouts/note-layout.html must be valid")
+}
+
+/// Parses an optional custom note layout HTML string, falling back cleanly to
+/// the compiled-in default note layout if parsing or validation fails.
+pub fn load_note_layout_with_fallback(
+    name: &str,
+    custom_html: Option<&str>,
+) -> (LayoutTemplate, Option<String>) {
+    let Some(html) = custom_html else {
+        return (load_default_note_layout(), None);
+    };
+    match validate_note_layout_html(name, html) {
+        Ok(tpl) => (tpl, None),
+        Err(err) => (
+            load_default_note_layout(),
+            Some(format!(
+                "Note layout '{name}' error ({err}); fell back to built-in default"
+            )),
+        ),
+    }
 }
 
 /// Parses an optional custom layout HTML string, falling back cleanly to the

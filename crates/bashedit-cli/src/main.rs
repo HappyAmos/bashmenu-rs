@@ -135,8 +135,10 @@ enum FooterAction {
     SaveFile,
     /// Open Save As file browser dialog
     SaveFileAs,
-    /// Open text search input prompt
+    /// Open text search input prompt (`Ctrl+F`)
     Search,
+    /// Toggle 80-column vertical ruler (`Alt+|`)
+    ToggleColumnRuler,
     /// Undo last editing action
     Undo,
     /// Switch focus to the next open tab
@@ -486,6 +488,7 @@ fn main() -> Result<()> {
     let mut show_line_numbers = true;
     let mut show_whitespace = cli.show_whitespace;
     let mut soft_wrap = cli.wrap;
+    let mut show_column_ruler = false;
     let tab_to_spaces = cli.tab_to_spaces;
     let mut auto_indent = !cli.no_auto_indent;
     let mut syntax_enabled = !cli.no_syntax;
@@ -960,6 +963,45 @@ fn main() -> Result<()> {
                 }
             }
 
+            if show_column_ruler {
+                const COLUMN_RULER_COL: usize = 80;
+                let ruler_doc_col = COLUMN_RULER_COL - 1;
+                let scroll_col = if soft_wrap { 0 } else { active_tab.scroll_col };
+                if ruler_doc_col >= scroll_col {
+                    let view_col = ruler_doc_col - scroll_col;
+                    if view_col < text_w {
+                        let ruler_x = inner_x + line_num_w as u16 + view_col as u16;
+                        let ruler_style = styles.column_ruler;
+                        let ruler_bg = ruler_style
+                            .bg
+                            .filter(|&c| c != Color::Reset)
+                            .or_else(|| ruler_style.fg.filter(|&c| c != Color::Reset));
+                        let sel_bg = styles.selection.bg;
+                        for r_idx in 0..editor_canvas_h {
+                            let y = editor_canvas_y + r_idx as u16;
+                            let cell = &mut buf[(ruler_x, y)];
+                            if cell.modifier.contains(Modifier::REVERSED)
+                                || (sel_bg.is_some()
+                                    && sel_bg != Some(Color::Reset)
+                                    && Some(cell.bg) == sel_bg)
+                            {
+                                continue;
+                            }
+                            if cell.symbol().trim().is_empty() {
+                                let mut st = ruler_style;
+                                if st.bg.is_none() || st.bg == Some(Color::Reset) {
+                                    st = st.bg(styles.background);
+                                }
+                                cell.set_symbol("│");
+                                cell.set_style(st);
+                            } else if let Some(bg) = ruler_bg {
+                                cell.set_bg(bg);
+                            }
+                        }
+                    }
+                }
+            }
+
             if show_help_gutter {
                 // 4. Divider Line (Row H - 4)
                 buf.set_string(
@@ -1011,7 +1053,8 @@ fn main() -> Result<()> {
                     ("^O Open", FooterAction::OpenFile),
                     ("^S Save", FooterAction::SaveFile),
                     ("^⇧S SaveAs", FooterAction::SaveFileAs),
-                    ("^W Search", FooterAction::Search),
+                    ("^F Find", FooterAction::Search),
+                    ("Alt+| Ruler", FooterAction::ToggleColumnRuler),
                     ("^Z Undo", FooterAction::Undo),
                     ("Alt+←/→ Tab", FooterAction::NextTab),
                     ("^Q/ESC Exit", FooterAction::Exit),
@@ -1388,7 +1431,7 @@ fn main() -> Result<()> {
                                 );
                                 continue;
                             }
-                            KeyCode::Char('w') => {
+                            KeyCode::Char('f') => {
                                 active_modal = ActiveModal::Search(InputModal::new(
                                     t!("bashedit.search_title"),
                                     t!("bashedit.search_prompt"),
@@ -1561,6 +1604,15 @@ fn main() -> Result<()> {
                                         t!("bashedit.status_disabled")
                                     }
                                 );
+                                continue;
+                            }
+                            KeyCode::Char('|') | KeyCode::Char('\\') => {
+                                show_column_ruler = !show_column_ruler;
+                                tabs[active_tab_idx].status_message = if show_column_ruler {
+                                    "80-column ruler: ON".to_string()
+                                } else {
+                                    "80-column ruler: OFF".to_string()
+                                };
                                 continue;
                             }
                             KeyCode::Char('w') => {
@@ -2009,6 +2061,14 @@ fn main() -> Result<()> {
                                             t!("bashedit.search_prompt"),
                                             "",
                                         ));
+                                    }
+                                    FooterAction::ToggleColumnRuler => {
+                                        show_column_ruler = !show_column_ruler;
+                                        tabs[active_tab_idx].status_message = if show_column_ruler {
+                                            "80-column ruler: ON".to_string()
+                                        } else {
+                                            "80-column ruler: OFF".to_string()
+                                        };
                                     }
                                     FooterAction::Undo => {
                                         tabs[active_tab_idx].undo();

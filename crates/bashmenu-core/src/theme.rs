@@ -47,6 +47,7 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "unselected_tab",
             "line_numbers",
             "whitespace",
+            "column_ruler",
             "gutter",
             "help_text",
             "footer",
@@ -491,6 +492,11 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
 
+    /// Optional HTML note layout template name associated with this theme
+    /// (e.g. `"note-layout"`). Can be overridden by `settings.note_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_layout: Option<String>,
+
     /// Selection indicator symbol
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator: Option<String>,
@@ -669,6 +675,7 @@ impl Theme {
         colors.insert("unselected_tab".to_string(), make_pair(245, -1));
         colors.insert("line_numbers".to_string(), make_pair(242, -1));
         colors.insert("whitespace".to_string(), make_pair(242, -1));
+        colors.insert("column_ruler".to_string(), make_pair(238, 236));
         colors.insert("gutter".to_string(), make_pair(242, -1));
         colors.insert("footer".to_string(), make_pair(245, -1));
         colors.insert("help_text".to_string(), make_pair(250, -1));

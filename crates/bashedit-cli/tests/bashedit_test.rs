@@ -304,7 +304,8 @@ fn test_editor_legend_row_spread() {
         "^O Open",
         "^S Save",
         "^⇧S SaveAs",
-        "^W Search",
+        "^F Find",
+        "Alt+| Ruler",
         "^Z Undo",
         "Alt+←/→ Tab",
         "^Q/ESC Exit",
@@ -318,12 +319,12 @@ fn test_editor_legend_row_spread() {
     assert_eq!(bashmenu_tui::gutter_text_width(&line_r2), avail_w);
 
     assert_eq!(ranges_r1.len(), 9);
-    assert_eq!(ranges_r2.len(), 8);
+    assert_eq!(ranges_r2.len(), 9);
 
     assert_eq!(ranges_r1[0].0, 0);
     assert_eq!(ranges_r1[8].1, avail_w);
     assert_eq!(ranges_r2[0].0, 0);
-    assert_eq!(ranges_r2[7].1, avail_w);
+    assert_eq!(ranges_r2[8].1, avail_w);
 }
 
 #[test]

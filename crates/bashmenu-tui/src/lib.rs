@@ -39,12 +39,15 @@ pub use gutter::{
     wrap_spread_help_gutter_layout, HelpGutterHover,
 };
 pub use layout::{
-    build_layout_picker_modal, discover_valid_menu_layouts, load_default_menu_layout,
-    load_layout_with_fallback, load_named_menu_layout, parse_layout_template, resolve_layout_token,
-    solve_inner_rect, solve_row_cells, solve_vertical_sections, solve_window_rect,
-    validate_menu_layout_html, BodyDef, BorderSpec, CellDef, CellEval, GutterLayoutMode, HitMap,
-    HitTarget, HrDef, LayoutParseError, LayoutTemplate, OverflowMode, Padding, RowTemplate,
-    ScrollMode, SectionDef, SectionEval, SectionKind, SizeSpec, BUILTIN_DEFAULT_MENU_LAYOUT,
+    build_layout_picker_modal, build_note_layout_picker_modal, discover_valid_menu_layouts,
+    discover_valid_note_layouts, load_default_menu_layout, load_default_note_layout,
+    load_layout_with_fallback, load_named_menu_layout, load_named_note_layout,
+    load_note_layout_with_fallback, parse_layout_template, resolve_layout_token, solve_inner_rect,
+    solve_note_layout, solve_row_cells, solve_vertical_sections, solve_window_rect,
+    validate_menu_layout_html, validate_note_layout_html, BodyDef, BorderSpec, CellDef, CellEval,
+    GutterLayoutMode, HitMap, HitTarget, HrDef, LayoutParseError, LayoutTemplate,
+    NoteLayoutGeometry, OverflowMode, Padding, RowTemplate, ScrollMode, SectionDef, SectionEval,
+    SectionKind, SizeSpec, BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};

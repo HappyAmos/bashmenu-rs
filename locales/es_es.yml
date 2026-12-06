@@ -39,6 +39,7 @@ common:
     help: "Ayuda"
     themes: "Temas"
     layout: "Diseño"
+    note_layout: "Diseño de Nota"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"
@@ -790,7 +791,8 @@ help:
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cambiar pestaña (Anterior / Siguiente) |
     | `Ctrl+Left` / `Ctrl+Right` | Mover palabra izquierda / derecha |
     | `Ctrl+Up` / `Ctrl+Down` | Mover párrafo arriba / abajo |
-    | `^W` | Buscar texto |
+    | `^F` | Buscar texto |
+    | `Alt+\|` | Alternar regla vertical en columna 80 |
     | `^X` | Cortar selección o línea actual |
     | `^C` | Copiar selección o línea actual |
     | `^V` | Pegar portapapeles |

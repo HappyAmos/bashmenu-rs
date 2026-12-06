@@ -41,6 +41,7 @@ common:
     help: "Help"
     themes: "Themes"
     layout: "Layout"
+    note_layout: "Note Layout"
     editor: "Editor"
     edit: "Edit"
     refresh: "Refresh"
@@ -157,7 +158,7 @@ bashedit:
   status_read_only: "[RO]"
   status_modified: "[+]"
   status_legend: "Line {line}, Col {col} | Char {char}"
-  search_title: "Where Is (Search)"
+  search_title: "Find"
   search_prompt: "Search for text:"
   open_file_title: "Open File"
   saved_file: "Saved '{file}' to disk"
@@ -792,7 +793,8 @@ help:
     | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch Tabs (Prev / Next) |
     | `Ctrl+Left` / `Ctrl+Right` | Move Word Left / Right |
     | `Ctrl+Up` / `Ctrl+Down` | Move Paragraph Up / Down |
-    | `^W` | Where Is (Search text) |
+    | `^F` | Find (Search text) |
+    | `Alt+\|` | Toggle 80-column vertical ruler |
     | `^X` | Cut Selection or Current Line |
     | `^C` | Copy Selection or Current Line |
     | `^V` | Paste Buffer / Clipboard |

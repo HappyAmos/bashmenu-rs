@@ -167,6 +167,8 @@ pub struct MacroContext<'a> {
     pub tty_mode: Option<String>,
     /// Active live HTML layout filename override (e.g. "menu.html", "menu-minimal.html")
     pub layout: Option<String>,
+    /// Active live HTML note layout filename override (e.g. "note-layout.html")
+    pub note_layout: Option<String>,
     /// Application release version from Cargo.toml workspace.package.version
     pub version: String,
     /// Whether running in repository isolation mode (`--repo`)
@@ -241,6 +243,7 @@ impl<'a> MacroContext<'a> {
             color_mode: None,
             tty_mode: None,
             layout: None,
+            note_layout: None,
             version,
             repo_mode,
             local_mode,
@@ -427,6 +430,43 @@ impl<'a> MacroContext<'a> {
     /// (e.g. `~/.config/bashmenu/layouts/menu-minimal.html`).
     pub fn resolve_layout_path(&self) -> PathBuf {
         let filename = format!("{}.html", self.resolve_layout_name());
+        self.effective_config_dir().join("layouts").join(&filename)
+    }
+
+    /// Sets the active live HTML note layout name for `{note_layout}` and `{note_layout_file}`.
+    pub fn with_note_layout(mut self, layout: impl Into<String>) -> Self {
+        self.note_layout = Some(layout.into());
+        self
+    }
+
+    /// Resolves the active HTML note layout name (without `.html` extension),
+    /// defaulting to `"note-layout"`.
+    pub fn resolve_note_layout_name(&self) -> String {
+        let raw = self
+            .note_layout
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.config
+                    .settings
+                    .note_layout
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("note-layout");
+        if raw.len() > 5 && raw[raw.len() - 5..].eq_ignore_ascii_case(".html") {
+            raw[..raw.len() - 5].to_string()
+        } else {
+            raw.to_string()
+        }
+    }
+
+    /// Resolves the full file path to the active HTML note layout file
+    /// (e.g. `~/.config/bashmenu/layouts/note-layout.html`).
+    pub fn resolve_note_layout_path(&self) -> PathBuf {
+        let filename = format!("{}.html", self.resolve_note_layout_name());
         self.effective_config_dir().join("layouts").join(&filename)
     }
 
@@ -2808,6 +2848,15 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
         direct_map.insert(
             "{layout_file}",
             full_file_location(&ctx.resolve_layout_path()),
+        );
+    }
+    if res.contains("{note_layout}") {
+        direct_map.insert("{note_layout}", ctx.resolve_note_layout_name());
+    }
+    if res.contains("{note_layout_file}") {
+        direct_map.insert(
+            "{note_layout_file}",
+            full_file_location(&ctx.resolve_note_layout_path()),
         );
     }
     if res.contains("{locale}") {

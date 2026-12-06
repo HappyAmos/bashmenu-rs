@@ -84,6 +84,7 @@ impl ThemeActivity {
                 "unselected_tab",
                 "line_numbers",
                 "whitespace",
+                "column_ruler",
                 "shortcut_key",
                 "key_color",
                 "help_text",
@@ -407,6 +408,8 @@ pub struct ResolvedThemeStyles {
     pub line_numbers: Style,
     /// Visible whitespace glyph style in text editors
     pub whitespace: Style,
+    /// Vertical 80-column ruler style in text editors (renders behind text)
+    pub column_ruler: Style,
     /// Resolved syntax highlighting token palette for `bashedit` and `bmpager`
     pub syntax: ResolvedSyntaxPalette,
     /// Active terminal color capability tier
@@ -480,6 +483,7 @@ impl Default for ResolvedThemeStyles {
                 .add_modifier(Modifier::DIM),
             line_numbers: Style::default().fg(Color::DarkGray),
             whitespace: Style::default().fg(Color::DarkGray),
+            column_ruler: Style::default().fg(Color::DarkGray),
             syntax: ResolvedSyntaxPalette::default(),
             tier: ColorTier::TrueColor,
             use_unfocused_input_brackets: false,
@@ -533,6 +537,7 @@ impl ResolvedThemeStyles {
             unselected_tab: Style::default().add_modifier(Modifier::DIM),
             line_numbers: Style::default().add_modifier(Modifier::DIM),
             whitespace: Style::default().add_modifier(Modifier::DIM),
+            column_ruler: Style::default().add_modifier(Modifier::DIM),
             syntax: ResolvedSyntaxPalette::builtin_default(),
             tier: ColorTier::detect(),
             use_unfocused_input_brackets: true,
@@ -864,6 +869,9 @@ impl ResolvedThemeStyles {
             if !is_override && !has_concrete("line_numbers") {
                 self.line_numbers = merged;
             }
+            if !is_override && !has_concrete("column_ruler") {
+                self.column_ruler = merged;
+            }
         }
         if let Some(st) = p
             .get("line_numbers")
@@ -878,6 +886,13 @@ impl ResolvedThemeStyles {
             .and_then(|v| parse_style_pair_with_tier(Some(v), tier))
         {
             self.whitespace = merge_style_pair(self.whitespace, st, None);
+        }
+        if let Some(st) = p
+            .get("column_ruler")
+            .filter(|v| !is_inherited_color_value(v))
+            .and_then(|v| parse_style_pair_with_tier(Some(v), tier))
+        {
+            self.column_ruler = merge_style_pair(self.column_ruler, st, None);
         }
         if let Some(st) = p
             .get("help_text")

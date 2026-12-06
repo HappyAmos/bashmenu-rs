@@ -985,7 +985,10 @@ pub fn render_preview_pane_with_layout(
                 Line::from(vec![
                     Span::styled(" 6 │ ", preview_styles.line_numbers),
                     Span::styled("··", preview_styles.whitespace),
-                    Span::styled("preferred_width_pct: 90", preview_styles.text),
+                    Span::styled(
+                        "preferred_width_pct: 90  # 80-col ruler",
+                        preview_styles.text,
+                    ),
                 ]),
                 Line::from(vec![
                     Span::styled(" ~ │ ", preview_styles.line_numbers),
@@ -999,6 +1002,30 @@ pub fn render_preview_pane_with_layout(
                     break;
                 }
                 buf.set_line(p_inner_x, y, &full_line, p_avail_w);
+            }
+
+            // 2b. Vertical 80-Column Ruler preview behind text (2:Editor tab)
+            let ruler_x = p_inner_x + 40u16.min(p_avail_w.saturating_sub(2));
+            if ruler_x > p_inner_x + 5 && ruler_x < p_inner_x + p_avail_w {
+                let ruler_style = preview_styles.column_ruler;
+                let ruler_bg = ruler_style
+                    .bg
+                    .filter(|&c| c != Color::Reset)
+                    .or_else(|| ruler_style.fg.filter(|&c| c != Color::Reset));
+                for y in (p_inner_y + 2)..rows_area_end {
+                    let cell = &mut buf[(ruler_x, y)];
+                    let sym = cell.symbol().trim();
+                    if sym.is_empty() {
+                        let mut st = ruler_style;
+                        if st.bg.is_none() || st.bg == Some(Color::Reset) {
+                            st = st.bg(preview_styles.background);
+                        }
+                        cell.set_symbol("│");
+                        cell.set_style(st);
+                    } else if let Some(bg) = ruler_bg {
+                        cell.set_bg(bg);
+                    }
+                }
             }
 
             // 3. Bottom Divider above Help Gutter (matches real bashedit Row H - 4)
@@ -1030,7 +1057,13 @@ pub fn render_preview_pane_with_layout(
             }
             if help_r2_y > p_inner_y + 1 {
                 let r2_items = [
-                    "F12 Fix", "^N Tab", "^O Open", "^S Save", "^W Find", "^Q Exit",
+                    "F12 Fix",
+                    "^N Tab",
+                    "^O Open",
+                    "^S Save",
+                    "^F Find",
+                    "Alt+| Ruler",
+                    "^Q Exit",
                 ];
                 let (line_r2, _) =
                     bashmenu_tui::spread_gutter_line_layout(&r2_items, p_avail_w as usize);

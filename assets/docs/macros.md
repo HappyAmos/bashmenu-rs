@@ -126,6 +126,8 @@ plugins, modals, and `[IMH]` documents.
 | `{theme}` | Active color theme name from `bashmenu.yml`. |
 | `{layout}` | Active HTML layout name without `.html` (e.g., `menu`, `top-status`). |
 | `{layout_file}` | Full path to the active HTML layout file. |
+| `{note_layout}` | Active HTML note layout name without `.html` (e.g., `note-layout`). |
+| `{note_layout_file}` | Full path to the active HTML note layout file. |
 | `{version}` | Application version string. |
 | `{color_mode}` | Detected terminal color depth (`8 color`, `16 color`, `256 color`, `truecolor`). |
 | `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, or `serial console (tty)`). |
@@ -148,12 +150,25 @@ plugins, modals, and `[IMH]` documents.
 
 ### Built-In Action Macros
 
-Use these in `shortcuts.yml` (`type: builtin`) or menu items:
+Use these in `shortcuts.yml` (`type: builtin`) or `bashmenu.mnu` (`type: builtin`):
 
-`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
-`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, and
-`{toggle_gutter}`.
+| Macro | Action |
+| :--- | :--- |
+| `{help}` | Open contextual help modal. |
+| `{theme_picker}` | Open the interactive theme selector modal. |
+| `{layout_picker}` | Open the HTML menu layout picker modal. |
+| `{note_layout_picker}` | Open the HTML note layout picker modal. |
+| `{text_editor}` | Launch `bashedit` text editor. |
+| `{menu_editor}` | Launch `menuedit` menu editor. |
+| `{refresh}` | Refresh menu, plugins, and command cache. |
+| `{keys_toggle}` | Toggle menu shortcut hints. |
+| `{user_gutter}` | Toggle user-configured status gutter. |
+| `{theme_editor}` | Launch `themeedit` theme editor. |
+| `{shortcut_editor}` | Launch `shortcutedit` keyboard shortcut editor. |
+| `{env}` | Open the environment overview modal. |
+| `{back}` | Return to the parent menu. |
+| `{select}` | Activate the highlighted menu item. |
+| `{toggle_gutter}` | Expand or collapse the bottom help gutter. |
 
 ---
 
