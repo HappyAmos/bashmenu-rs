@@ -14,8 +14,8 @@
 <a id="purpose"></a>
 ## Purpose
 
-`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and menu
-layout HTML templates from the command line.
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and menu or
+note layout HTML templates from the command line.
 
 It exists to catch typos, missing keys, out-of-range settings and color
 values, unknown menu item types, invalid shortcut bindings, malformed
@@ -40,7 +40,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
 | `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
-| `-H`, `--layout` | `--html` | Validate as a menu layout HTML template (`layouts/*.html`). |
+| `-H`, `--layout` | `--html` | Validate as a menu or note layout HTML template (`layouts/*.html`). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
@@ -61,9 +61,10 @@ mutually exclusive.
   `modal_animation_speed`, `marquee_speed`, `framebuffer`, `nerd_font_width`,
   `background` options, and `plugins` fields).
 - **`-m` / `--menu`:** Checks `bashmenu.mnu` hierarchy and verifies every
-  item `type` (including `theme_selector` and `layout_picker`),
-  `execution_mode`, `window_percent`, `tabstop`, `submenu` block, `radio`
-  `key` or `action`, and `inject_block` `template` and `target` fields.
+  item `type` (including `theme_selector`, `layout_picker`,
+  `note_layout_picker`, and `builtin`), `execution_mode`, `window_percent`,
+  `tabstop`, `submenu` block, `radio` `key` or `action`, and `inject_block`
+  `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, and `toast.style`.
@@ -75,8 +76,10 @@ mutually exclusive.
   non-empty title.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
-- **`-H` / `--layout`:** Checks a menu layout HTML template
-  (`layouts/*.html`) for valid layout structure and sections.
+- **`-H` / `--layout`:** Checks a layout HTML template (`layouts/*.html`)
+  as either a menu layout (`<tbody id="menu">` with `data-for`/`data-slot`
+  rows or a `<widget>` mount) or a note layout (`<tbody id="content">` with a
+  `data-slot="body"` cell).
 - **`-l` / `--locale`:** Checks a translation file (such as
   `locales/es_es.yml`) for key parity and placeholder variable parity against
   the default `en_US` catalog.
@@ -103,6 +106,7 @@ ymlcheck -t defaults/bashmenu.themes
 ymlcheck -s defaults/shortcuts.yml
 ymlcheck -n notes.yml
 ymlcheck -C cheat.yml
-ymlcheck -H layouts/default.html
+ymlcheck -H layouts/menu.html
+ymlcheck -H layouts/note-layout.html
 ymlcheck -l locales/es_es.yml
 ```

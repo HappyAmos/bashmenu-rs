@@ -75,6 +75,11 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
 
+    /// Optional HTML note layout template name (e.g. `"note-layout"` or a
+    /// custom note layout file in `layouts/`). Overrides theme `note_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,

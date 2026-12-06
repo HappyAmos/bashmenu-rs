@@ -34,6 +34,10 @@ pub const ITEM_TYPES: &[(&str, &str)] = &[
     ("theme_selector", "Theme Selector (dynamic theme menu)"),
     ("layout_picker", "Layout Picker (select HTML layout)"),
     (
+        "note_layout_picker",
+        "Note Layout Picker (select note HTML layout)",
+    ),
+    (
         "builtin",
         "Built-in Action (help, env, editors, pickers, etc.)",
     ),

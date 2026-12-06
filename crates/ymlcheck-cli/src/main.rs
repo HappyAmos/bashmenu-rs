@@ -137,6 +137,7 @@ const VALID_OPTION_TYPES: &[&str] = &[
     "inject_block",
     "theme_selector",
     "layout_picker",
+    "note_layout_picker",
     "notebook",
     "toast",
     "builtin",
@@ -1135,10 +1136,11 @@ fn validate_cheat_file(path: &Path) -> bool {
     }
 }
 
-/// Validates a menu layout HTML template (`layouts/*.html`) via
-/// `bashmenu_tui::validate_menu_layout_html`.
+/// Validates a menu or note layout HTML template (`layouts/*.html`) via
+/// `bashmenu_tui::validate_menu_layout_html` or
+/// `bashmenu_tui::validate_note_layout_html`.
 fn validate_layout_file(path: &Path) -> bool {
-    println!("Validating menu layout HTML {}...", path.display());
+    println!("Validating layout HTML {}...", path.display());
     let content = match fs::read_to_string(path) {
         Ok(c) => c,
         Err(e) => {
@@ -1150,21 +1152,26 @@ fn validate_layout_file(path: &Path) -> bool {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("layout");
+    if let Ok(tpl) = bashmenu_tui::validate_menu_layout_html(name, &content) {
+        println!(
+            "SUCCESS: Menu layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_note_layout_html(name, &content) {
+        println!(
+            "SUCCESS: Note layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
     match bashmenu_tui::validate_menu_layout_html(name, &content) {
-        Ok(tpl) => {
-            println!(
-                "SUCCESS: Menu layout '{}' is valid ({} section(s))!",
-                tpl.name,
-                tpl.body.sections.len()
-            );
-            true
-        }
+        Ok(_) => true,
         Err(e) => {
-            println!(
-                "\n[ERROR] Invalid menu layout HTML '{}': {}",
-                path.display(),
-                e
-            );
+            println!("\n[ERROR] Invalid layout HTML '{}': {}", path.display(), e);
             false
         }
     }

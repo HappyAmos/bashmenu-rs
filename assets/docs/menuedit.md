@@ -89,10 +89,10 @@ linked `.mnu` file directly in `menuedit`.
 ## Changing Item Types
 
 Press `t` (or `Ctrl+T`) on any item to open the type picker (including
-`menu` (`[MNU]`), `theme_selector`, and `layout_picker`, which opens the
-shared HTML layout picker). Changing an item's type migrates its main
-payload (`action`, `command`, `script`, `file`, or `key`) and prunes fields
-that no longer apply.
+`menu` (`[MNU]`), `theme_selector`, `layout_picker` for menu HTML layouts,
+`note_layout_picker` for note HTML layouts, and `builtin` for built-in action
+macros). Changing an item's type migrates its main payload (`action`,
+`command`, `script`, `file`, or `key`) and prunes fields that no longer apply.
 
 ---
 

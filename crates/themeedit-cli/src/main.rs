@@ -89,6 +89,8 @@ enum ActiveModal {
     AsciiPicker(String, AsciiGridModal),
     /// Interactive HTML layout template picker dialog.
     LayoutPicker(RadioModal),
+    /// HTML note layout template picker modal (`note_layout` token in Theme category)
+    NoteLayoutPicker(RadioModal),
     /// Selection indicator configuration dialog.
     IndicatorInput(InputModal),
     /// Default menu item icon configuration dialog.
@@ -720,7 +722,7 @@ fn main() -> Result<()> {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
                     }
-                    ActiveModal::LayoutPicker(modal) => {
+                    ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::IndicatorInput(modal) => {
@@ -917,6 +919,49 @@ fn main() -> Result<()> {
                                 toast_rack.add(ToastNotification {
                                     title: Some("Theme Editor".to_string()),
                                     message: format!("Layout set to '{}'", display),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
+                ActiveModal::NoteLayoutPicker(modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(val) = res {
+                                let opt = if val.is_empty() { None } else { Some(val) };
+                                state.set_note_layout(opt);
+                                let display = state
+                                    .current_theme
+                                    .note_layout
+                                    .as_deref()
+                                    .unwrap_or("[ default ]");
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: format!("Note layout set to '{}'", display),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 2.0,
+                                });
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                let opt = if val.is_empty() { None } else { Some(val) };
+                                state.set_note_layout(opt);
+                                let display = state
+                                    .current_theme
+                                    .note_layout
+                                    .as_deref()
+                                    .unwrap_or("[ default ]");
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Theme Editor".to_string()),
+                                    message: format!("Note layout set to '{}'", display),
                                     severity: ToastSeverity::Information,
                                     timeout_secs: 2.0,
                                 });
@@ -2280,7 +2325,7 @@ fn main() -> Result<()> {
                         need_redraw = true;
                     }
                 }
-                ActiveModal::LayoutPicker(modal) => {
+                ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
                     if modal.tick_marquee() {
                         need_redraw = true;
                     }
@@ -2404,7 +2449,10 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             let layouts_base = match bashmenu_core::get_runtime_path_mode() {
                 bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
                 bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
-                _ => Some(bashmenu_core::get_user_config_dir()),
+                bashmenu_core::RuntimePathMode::NoConfig { .. } => None,
+                bashmenu_core::RuntimePathMode::Standard => {
+                    Some(bashmenu_core::get_user_config_dir())
+                }
             };
             *active_modal = ActiveModal::LayoutPicker(build_layout_picker_modal(
                 "Select Theme Layout",
@@ -2413,6 +2461,24 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 layouts_base.as_deref(),
                 None,
             ));
+        }
+        TokenKind::NoteLayout => {
+            let layouts_base = match bashmenu_core::get_runtime_path_mode() {
+                bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
+                bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
+                bashmenu_core::RuntimePathMode::NoConfig { .. } => None,
+                bashmenu_core::RuntimePathMode::Standard => {
+                    Some(bashmenu_core::get_user_config_dir())
+                }
+            };
+            *active_modal =
+                ActiveModal::NoteLayoutPicker(bashmenu_tui::build_note_layout_picker_modal(
+                    "Select Note Layout",
+                    "Choose an HTML note layout template for this theme:",
+                    state.current_theme.note_layout.as_deref(),
+                    layouts_base.as_deref(),
+                    None,
+                ));
         }
         TokenKind::Indicator => {
             let current_val = state.current_theme.indicator.as_deref().unwrap_or("> ");
@@ -2948,6 +3014,10 @@ fn hit_test_preview_with_layout(
             if row >= p_inner_y + 2 && row < divider_y {
                 if col >= p_inner_x && col < p_inner_x + 5 {
                     return Some(("line_numbers", row, p_inner_x, p_inner_x + 5));
+                }
+                let ruler_x = p_inner_x + 40u16.min(p_avail_w.saturating_sub(2));
+                if ruler_x > p_inner_x + 5 && ruler_x < max_x && col == ruler_x {
+                    return Some(("column_ruler", row, ruler_x, ruler_x + 1));
                 }
                 let line_idx = row - (p_inner_y + 2);
                 match line_idx {

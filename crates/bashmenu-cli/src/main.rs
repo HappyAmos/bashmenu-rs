@@ -442,6 +442,8 @@ enum ActiveModal {
     ThemePicker(ThemePickerModal),
     /// Interactive HTML layout selection dialog.
     LayoutPicker(RadioModal),
+    /// Interactive HTML note layout template picker modal (`{note_layout_picker}`)
+    NoteLayoutPicker(RadioModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -524,7 +526,9 @@ impl ActiveModal {
             ActiveModal::None => return None,
             ActiveModal::Help(m) => m.dialog_dimensions(area),
             ActiveModal::ThemePicker(m) => m.dialog_dimensions(area),
-            ActiveModal::LayoutPicker(m) => m.dialog_dimensions(area),
+            ActiveModal::LayoutPicker(m) | ActiveModal::NoteLayoutPicker(m) => {
+                m.dialog_dimensions(area)
+            }
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -566,6 +570,26 @@ fn resolve_layout_name<'a>(
         .or_else(|| {
             theme
                 .and_then(|t| t.layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+}
+
+/// Resolves the effective HTML note layout template name using precedence:
+/// user `settings.note_layout` (when non-empty) > active `theme.note_layout` > `None`
+/// (which falls back to the built-in `"note-layout"` template).
+fn resolve_note_layout_name<'a>(
+    cfg: &'a BashMenuConfig,
+    theme: Option<&'a bashmenu_core::Theme>,
+) -> Option<&'a str> {
+    cfg.settings
+        .note_layout
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            theme
+                .and_then(|t| t.note_layout.as_deref())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         })
@@ -849,6 +873,21 @@ fn main() -> Result<()> {
     let (initial_layout, initial_layout_warn) = resolve_layout(&config, active_theme);
     let mut active_layout_name = initial_layout.name.clone();
 
+    let resolve_note_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
+        if cli.no_config {
+            return (bashmenu_tui::load_default_note_layout(), None);
+        }
+        let note_layout_name = resolve_note_layout_name(cfg, theme);
+        bashmenu_tui::load_named_note_layout(
+            note_layout_name,
+            Some(active_config_dir.as_path()),
+            None,
+        )
+    };
+    let (mut active_note_layout, _initial_note_layout_warn) =
+        resolve_note_layout(&config, active_theme);
+    let mut active_note_layout_name = active_note_layout.name.clone();
+
     macro_rules! make_macro_ctx {
         ($cfg:expr) => {{
             let mut ctx = MacroContext::new($cfg)
@@ -864,7 +903,8 @@ fn main() -> Result<()> {
                 )
                 .with_color_mode(active_color_mode)
                 .with_tty_mode(active_tty_mode.clone())
-                .with_layout(active_layout_name.clone());
+                .with_layout(active_layout_name.clone())
+                .with_note_layout(active_note_layout_name.clone());
             if let Some(ref rdir) = repo_dir {
                 ctx = ctx.with_dev_dir(rdir.clone());
             }
@@ -1363,7 +1403,9 @@ fn main() -> Result<()> {
         let marquee_interval = config.settings.marquee_speed_duration();
         let radio_modal_open = matches!(
             active_modal,
-            ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+            ActiveModal::Radio(_, _)
+                | ActiveModal::LayoutPicker(_)
+                | ActiveModal::NoteLayoutPicker(_)
         );
         let marquee_active = (matches!(active_modal, ActiveModal::None)
             && !shortcut_dispatcher.is_leader_pending()
@@ -1372,9 +1414,9 @@ fn main() -> Result<()> {
         if marquee_active && last_marquee_tick.elapsed() >= marquee_interval {
             let ticked = match &mut active_modal {
                 ActiveModal::None => menu_view.tick_marquee(),
-                ActiveModal::Radio(_, modal) | ActiveModal::LayoutPicker(modal) => {
-                    modal.tick_marquee()
-                }
+                ActiveModal::Radio(_, modal)
+                | ActiveModal::LayoutPicker(modal)
+                | ActiveModal::NoteLayoutPicker(modal) => modal.tick_marquee(),
                 _ => false,
             };
             if ticked {
@@ -1461,16 +1503,18 @@ fn main() -> Result<()> {
                     ActiveModal::ThemePicker(modal) => {
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
-                    ActiveModal::LayoutPicker(modal) => {
+                    ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
                     ActiveModal::Input(modal) => {
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
                     ActiveModal::NoteViewer(modal) => {
+                        modal.layout = active_note_layout.clone();
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
                     ActiveModal::NoteEditor(modal) => {
+                        modal.layout = active_note_layout.clone();
                         modal.render(f.area(), &modal_styles, f.buffer_mut());
                     }
                     ActiveModal::NoteMarkdownRef { help, .. } => {
@@ -1567,7 +1611,9 @@ fn main() -> Result<()> {
             && menu_view.has_active_marquee())
             || matches!(
                 active_modal,
-                ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+                ActiveModal::Radio(_, _)
+                    | ActiveModal::LayoutPicker(_)
+                    | ActiveModal::NoteLayoutPicker(_)
             ) {
             Some(marquee_interval.saturating_sub(last_marquee_tick.elapsed()))
         } else {
@@ -1709,6 +1755,10 @@ fn main() -> Result<()> {
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
                             menu_view.set_layout(new_layout);
+                            let (new_note_layout, _) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
                             if let Some(ref tmpl) = config.settings.status_gutter {
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
@@ -1752,6 +1802,10 @@ fn main() -> Result<()> {
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
                             menu_view.set_layout(new_layout);
+                            let (new_note_layout, _) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
                             if let Some(ref tmpl) = config.settings.status_gutter {
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
@@ -1772,6 +1826,44 @@ fn main() -> Result<()> {
                                         layout => display_name
                                     ),
                                     Some(t!("bashmenu.layout_picker_title")),
+                                    config.settings.toast_timeout.unwrap_or(3.0),
+                                ));
+                            }
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::NoteLayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => None,
+                    };
+                    if let Some(opt_layout) = chosen {
+                        if let Some(selected) = opt_layout {
+                            let trimmed = selected.trim();
+                            config.settings.note_layout = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed.to_string())
+                            };
+                            save_config_or_toast(&config_path, &config, &mut toast_rack);
+                            menu_view.set_config(config.clone());
+                            let (new_note_layout, layout_warn) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Note Layout", warn_msg, 6.0);
+                            } else {
+                                let display_name = if trimmed.is_empty() {
+                                    format!("[ default ] ({active_note_layout_name}.html)")
+                                } else {
+                                    format!("{active_note_layout_name}.html")
+                                };
+                                toast_rack.add(ToastNotification::new(
+                                    format!("Note layout set to {display_name}"),
+                                    Some("Select Note Layout".to_string()),
                                     config.settings.toast_timeout.unwrap_or(3.0),
                                 ));
                             }
@@ -3596,6 +3688,17 @@ fn main() -> Result<()> {
                                     None,
                                 ));
                         }
+                        MenuAction::NoteLayoutPicker => {
+                            active_modal = ActiveModal::NoteLayoutPicker(
+                                bashmenu_tui::build_note_layout_picker_modal(
+                                    "Select Note Layout",
+                                    "Choose an HTML layout template for notes:",
+                                    config.settings.note_layout.as_deref(),
+                                    Some(active_config_dir.as_path()),
+                                    None,
+                                ),
+                            );
+                        }
                         MenuAction::LaunchEditor => {
                             let editor_bin = locate_tool("bashedit");
                             let eff =
@@ -3710,6 +3813,10 @@ fn main() -> Result<()> {
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
                             menu_view.set_layout(new_layout);
+                            let (new_note_layout, _) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
                             if let Some(warn_msg) = layout_warn {
                                 push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                             }
@@ -4293,6 +4400,18 @@ fn main() -> Result<()> {
                                         t!("bashmenu.layout_picker_title"),
                                         t!("bashmenu.layout_picker_prompt"),
                                         config.settings.layout.as_deref(),
+                                        Some(active_config_dir.as_path()),
+                                        None,
+                                    ),
+                                );
+                            } else if item.r#type == MenuItemType::NoteLayoutPicker
+                                || matches!(item.r#type, MenuItemType::Other(ref s) if s == "note_layout_picker")
+                            {
+                                active_modal = ActiveModal::NoteLayoutPicker(
+                                    bashmenu_tui::build_note_layout_picker_modal(
+                                        "Select Note Layout",
+                                        "Choose an HTML layout template for notes:",
+                                        config.settings.note_layout.as_deref(),
                                         Some(active_config_dir.as_path()),
                                         None,
                                     ),

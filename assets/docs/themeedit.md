@@ -77,9 +77,11 @@ to sample a cell color with the eyedropper.
 - **ASCII Picker:** 16x16 CP437 grid for borders, dividers, and shadows.
 - **Glyph Search (`Ctrl+P`):** Searches Nerd Font and Emoji glyphs for
   icons and indicators.
-- **Layout Picker:** Selects a validated `.html` layout for `theme.layout`
-  from `layouts/` (overridden by `settings.layout` in `bashmenu.yml` unless
-  set to `"[ default ] (inherit)"`).
+- **Layout & Note Layout Pickers:** Select validated `.html` templates from
+  `layouts/` for `Layout` (`theme.layout`) and `Note Layout`
+  (`theme.note_layout`). Both are overridden by `settings.layout` and
+  `settings.note_layout` in `bashmenu.yml` unless set to
+  `"[ default ] (inherit)"`.
 
 <!-- TODO: insert screenshot of ColorPickerModal -->
 

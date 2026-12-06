@@ -41,6 +41,8 @@ pub enum MenuAction {
     ThemeSelector,
     /// Open HTML layout picker modal (`{layout_picker}`)
     LayoutPicker,
+    /// Open HTML note layout picker modal (`{note_layout_picker}`)
+    NoteLayoutPicker,
     /// Launch text editor (F3)
     LaunchEditor,
     /// Launch menu editor (F4)
@@ -1083,6 +1085,7 @@ impl MenuView {
             "{help}" => Some(MenuAction::Help),
             "{theme_picker}" => Some(MenuAction::ThemeSelector),
             "{layout_picker}" => Some(MenuAction::LayoutPicker),
+            "{note_layout_picker}" => Some(MenuAction::NoteLayoutPicker),
             "{text_editor}" => Some(MenuAction::LaunchEditor),
             "{menu_editor}" => Some(MenuAction::EditMenu),
             "{refresh}" => Some(MenuAction::Reload),
@@ -1530,6 +1533,8 @@ impl MenuView {
             MenuItemType::Back => self.go_back(),
             MenuItemType::Exit => MenuAction::Exit,
             MenuItemType::ThemeSelector => MenuAction::ThemeSelector,
+            MenuItemType::LayoutPicker => MenuAction::LayoutPicker,
+            MenuItemType::NoteLayoutPicker => MenuAction::NoteLayoutPicker,
             MenuItemType::Builtin => {
                 if let Some(ref act) = item.action {
                     if let Some(action) = self.action_for_builtin_macro(act) {

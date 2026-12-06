@@ -130,6 +130,7 @@ pub const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("{help}", "common.gutters.help"),
     ("{theme_picker}", "common.gutters.themes"),
     ("{layout_picker}", "common.gutters.layout"),
+    ("{note_layout_picker}", "common.gutters.note_layout"),
     ("{text_editor}", "common.gutters.editor"),
     ("{menu_editor}", "common.gutters.edit"),
     ("{refresh}", "common.gutters.refresh"),
@@ -263,6 +264,9 @@ impl ShortcutEntry {
         if self.r#type == MenuItemType::LayoutPicker {
             return Some("{layout_picker}");
         }
+        if self.r#type == MenuItemType::NoteLayoutPicker {
+            return Some("{note_layout_picker}");
+        }
         let raw = self
             .action
             .as_deref()
@@ -391,6 +395,7 @@ impl ShortcutEntry {
             MenuItemType::Notebook => "[NBK]",
             MenuItemType::ThemeSelector => "[THM]",
             MenuItemType::LayoutPicker => "[LAY]",
+            MenuItemType::NoteLayoutPicker => "[NLY]",
             MenuItemType::Other(s) if s == "toast" => "[TST]",
             _ => match self.execution_mode.unwrap_or(ExecutionMode::Console) {
                 ExecutionMode::Streaming => "[STR]",

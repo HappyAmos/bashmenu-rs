@@ -944,6 +944,7 @@ impl ItemEditModal {
             MenuItemType::Back => "back".to_string(),
             MenuItemType::ThemeSelector => "theme_selector".to_string(),
             MenuItemType::LayoutPicker => "layout_picker".to_string(),
+            MenuItemType::NoteLayoutPicker => "note_layout_picker".to_string(),
             MenuItemType::Builtin => "builtin".to_string(),
             MenuItemType::Other(s) => s.clone(),
             _ => {
@@ -985,7 +986,14 @@ impl ItemEditModal {
     pub fn is_nav_type(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "submenu" | "menu" | "notebook" | "theme_selector" | "layout_picker" | "back" | "exit"
+            "submenu"
+                | "menu"
+                | "notebook"
+                | "theme_selector"
+                | "layout_picker"
+                | "note_layout_picker"
+                | "back"
+                | "exit"
         )
     }
 
@@ -1028,7 +1036,12 @@ impl ItemEditModal {
             && self.current_type != "inject_block"
             && !matches!(
                 self.current_type.as_str(),
-                "submenu" | "theme_selector" | "layout_picker" | "back" | "exit"
+                "submenu"
+                    | "theme_selector"
+                    | "layout_picker"
+                    | "note_layout_picker"
+                    | "back"
+                    | "exit"
             )
     }
 
@@ -1163,6 +1176,7 @@ impl ItemEditModal {
                 "back" => MenuItemType::Back,
                 "theme_selector" => MenuItemType::ThemeSelector,
                 "layout_picker" => MenuItemType::LayoutPicker,
+                "note_layout_picker" => MenuItemType::NoteLayoutPicker,
                 "builtin" => MenuItemType::Builtin,
                 other => MenuItemType::Other(other.to_string()),
             };
@@ -1301,6 +1315,7 @@ impl ItemEditModal {
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
             "layout_picker" => "[LAY]",
+            "note_layout_picker" => "[NLY]",
             "builtin" => "[BLT]",
             "back" => "[BCK]",
             "exit" => "[EXT]",
@@ -1325,6 +1340,7 @@ impl ItemEditModal {
             "inject_block" => "Inject Block",
             "theme_selector" => "Theme Selector",
             "layout_picker" => "Layout Picker",
+            "note_layout_picker" => "Note Layout Picker",
             "builtin" => "Built-in Action",
             "back" => "Back Button",
             "exit" => "Exit Button",

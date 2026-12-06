@@ -41,6 +41,7 @@ Top-level YAML keys:
 | `tabstop` | uint | — | Tab width in spaces. |
 | `show_menu_shortcuts` | bool | — | Show item hotkeys in menu rows. |
 | `layout` | string | Inherit | HTML layout in `layouts/` (overrides `theme.layout`; unset inherits `theme.layout`, then `menu.html`). |
+| `note_layout` | string | Inherit | HTML note layout in `layouts/` (overrides `theme.note_layout`; unset inherits `theme.note_layout`, then `note-layout.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
 | `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`). |
 | `status_gutter` | string | — | Template string for bottom status gutter. |
@@ -111,11 +112,17 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 `command` (default), `script`, `submenu`, `menu`, `editor`, `config`, `toggle`,
 `radio`, `config_radio`, `confirm`, `message`, `popup`, `info`, `imarkdown`,
 `imh`, `ihtml`, `python`, `inject_block`, `theme_selector`, `layout_picker`,
-`notebook`, `toast`, `{divider}`, `builtin`, `back`, `exit`, `action`.
+`note_layout_picker`, `notebook`, `toast`, `{divider}`, `builtin`, `back`,
+`exit`, `action`.
 
 - **`menu`:** Links an external `.mnu` file (via `file`, `action`, or
   `command`) as a live submenu loaded lazily on open and rendered verbatim
   without auto-injected navigation items.
+- **`note_layout_picker`:** Opens the shared HTML note layout picker modal to
+  choose `settings.note_layout` (or `"[ default ] (inherit)"`).
+- **`builtin`:** Executes a built-in BashMenu action macro specified in
+  `action` (for example, `{help}`, `{theme_picker}`, `{layout_picker}`,
+  `{note_layout_picker}`, or `{env}`).
 
 ### Common Item Properties
 
@@ -151,6 +158,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | Key | Type | Description |
 | :--- | :--- | :--- |
 | `layout` | string | Optional HTML layout in `layouts/` (overridden by `settings.layout`). |
+| `note_layout` | string | Optional HTML note layout in `layouts/` (overridden by `settings.note_layout`). |
 | `indicator` | string | Selection indicator symbol (e.g., `"> "`). |
 | `default_icon` | string | Fallback icon when item has no `icon`. |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
@@ -320,7 +328,7 @@ my_theme:
 | :--- | :--- | :--- | :--- |
 | `key` | string | required | Direct combo (`F1`, `ctrl+g`) or `<leader> x`. |
 | `description` | string | Auto | Label in gutter and leader popup. |
-| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`, `layout_picker`. |
+| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`, `layout_picker`, `note_layout_picker`. |
 | `action` | string | — | Command, built-in macro, or target path. |
 | `command` / `script` / `file` | string | — | Explicit type-specific target aliases. |
 | `title` / `message` / `prompt` | string | — | Modal or toast text overrides. |
@@ -336,13 +344,13 @@ my_theme:
 
 ### Built-In Action Macros (`type: builtin`)
 
-When `type: builtin` is set, `action` accepts any of these 13 macros (and
+When `type: builtin` is set, `action` accepts any of these 15 macros (and
 omitting `description` auto-fills the localized label):
 
-`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
-`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`,
-`{toggle_gutter}`.
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
+`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
+`{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
+`{select}`, `{toggle_gutter}`.
 
 ### Example `shortcuts.yml`
 
@@ -499,6 +507,90 @@ full file path of the active live HTML layout file (for example,
       <tr>
         <td id="gutter-help" data-slot="help" flex="1" max-width="50%" overflow="wrap" token="help_text"></td>
         <td id="gutter-status" data-slot="status" width="auto" max-width="50%" align="end" priority="high" token="gutter"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>
+```
+
+### Note Layouts (`note-layout.html`)
+
+Note layouts customize the pop-up Markdown viewer and in-modal note editor
+using the same HTML template engine. The default template ships at
+`defaults/layouts/note-layout.html` and installs to
+`~/.config/bashmenu/layouts/note-layout.html`.
+
+Note layout lookup enforces strict 4-mode directory isolation:
+
+- **Standard mode:** `~/.config/bashmenu/layouts/`
+- **`--local` mode:** `<cwd>/layouts/`
+- **`--repo` mode:** `{dev_dir}/defaults/layouts/`
+- **Fallback / `--no-config`:** Compiled-in `note-layout.html`
+
+**Resolution precedence:** `settings.note_layout` in `bashmenu.yml` overrides
+`note_layout` in `bashmenu.themes`, which falls back to the built-in
+`"note-layout"` template. Selecting `"[ default ] (inherit)"` in the note
+layout picker (`type: note_layout_picker` or `{note_layout_picker}`) clears
+`settings.note_layout` so the active theme's `note_layout` is inherited. The
+`{note_layout}` macro resolves to the active note layout name without `.html`,
+and `{note_layout_file}` resolves to its full file path.
+
+#### Supported `<body>` Attributes
+
+| Attribute | Values | Purpose |
+| :--- | :--- | :--- |
+| `max-width` | integer columns | Maximum outer dialog width (default `78`). |
+| `max-height` | integer rows | Maximum outer dialog height (default `28`). |
+| `align` | `start` / `center` / `end` | Horizontal dialog alignment in the terminal. |
+| `border` | `theme` / `single` / `none` | Outer modal border style. |
+| `shadow` | `theme` / `true` / `false` | Drop shadow behind the modal frame. |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding cells inside the border. |
+| `dir` | `ltr` / `rtl` / `{locale.dir}` | Reading direction override. |
+
+#### Supported `<tbody id="...">` Sections and `data-if` Predicates
+
+| Section ID | Required | Attributes & Slots | Purpose |
+| :--- | :--- | :--- | :--- |
+| `header` | No | `data-slot="meta"`, default `token="gutter"` | Optional metadata bar above content. |
+| `content` | **Yes** | `flex="1" scroll="vertical"`, must contain a `data-slot="body"` cell | Primary scrollable note viewer or editor viewport. |
+| `divider` | No | `<hr char="..." />` | Optional horizontal divider row. |
+| `footer` | No | `data-slot="actions"`, default `token="help_text"` | Optional clickable action footer. |
+
+You can conditionally show or hide sections with `data-if` using these
+predicates:
+
+- `is_viewer` / `viewer`: Visible only in the Markdown note viewer.
+- `is_editor` / `editor`: Visible only in the in-modal note editor.
+- `has_meta` / `meta`: Visible only when the note has a file path or metadata.
+
+```html
+<!DOCTYPE html>
+<html lang="en" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{note.title}</title>
+</head>
+<body max-width="78" max-height="28" align="center" border="theme" shadow="theme" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <tbody id="header" height="1" data-if="is_viewer">
+      <tr>
+        <td data-slot="meta" flex="1" token="gutter"></td>
+      </tr>
+    </tbody>
+    <tbody id="content" flex="1" scroll="vertical">
+      <tr>
+        <td data-slot="body" flex="1" token="text"></td>
+      </tr>
+    </tbody>
+    <tbody id="divider" height="1" data-if="is_editor">
+      <tr>
+        <td><hr char="{theme.divider.char}" length="100%" /></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="auto" min-height="1" max-height="3" data-if="is_editor">
+      <tr>
+        <td data-slot="actions" flex="1" align="center" overflow="wrap" token="help_text"></td>
       </tr>
     </tbody>
   </table>
