@@ -90,7 +90,17 @@ fn parse_overflow(attr: Option<&str>) -> OverflowMode {
 fn parse_scroll(attr: Option<&str>) -> ScrollMode {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("vertical") | Some("y") | Some("auto") => ScrollMode::Vertical,
+        Some("vertical-carousel") | Some("carousel-v") => ScrollMode::VerticalCarousel,
+        Some("horizontal-carousel") | Some("carousel-h") => ScrollMode::HorizontalCarousel,
         _ => ScrollMode::None,
+    }
+}
+
+fn parse_optional_bool_attr(attr: Option<&str>) -> Option<bool> {
+    match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("true") | Some("1") | Some("yes") => Some(true),
+        Some("false") | Some("0") | Some("no") => Some(false),
+        _ => None,
     }
 }
 
@@ -192,6 +202,12 @@ pub fn parse_layout_template(
                             "expanded-max-height",
                         )),
                         scroll: parse_scroll(html_attr(&attrs, "scroll")),
+                        wrap: parse_optional_bool_attr(html_attr(&attrs, "wrap")),
+                        item_width: html_attr(&attrs, "item-width")
+                            .and_then(|v| v.trim().parse::<u16>().ok()),
+                        visible_siblings: html_attr(&attrs, "visible-siblings")
+                            .or_else(|| html_attr(&attrs, "siblings"))
+                            .and_then(|v| v.trim().parse::<usize>().ok()),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                     };
@@ -223,6 +239,9 @@ pub fn parse_layout_template(
                             "expanded-max-height",
                         )),
                         scroll: ScrollMode::None,
+                        wrap: None,
+                        item_width: None,
+                        visible_siblings: None,
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                     });
@@ -245,6 +264,9 @@ pub fn parse_layout_template(
                                 "expanded-max-height",
                             )),
                             scroll: ScrollMode::None,
+                            wrap: None,
+                            item_width: None,
+                            visible_siblings: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                         };
@@ -270,6 +292,9 @@ pub fn parse_layout_template(
                             max_height: None,
                             expanded_max_height: None,
                             scroll: ScrollMode::None,
+                            wrap: None,
+                            item_width: None,
+                            visible_siblings: None,
                             data_if: None,
                             token: None,
                         });
