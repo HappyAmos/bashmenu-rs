@@ -220,7 +220,7 @@ struct Cli {
     #[arg(short, long)]
     repo: bool,
 
-    /// Start with zero configuration files (in-memory defaults and monochrome [ default ] theme)
+    /// Start with zero configuration files (in-memory defaults and monochrome `[ default ]` theme)
     #[arg(long = "no-config", conflicts_with_all = ["repo", "local"])]
     no_config: bool,
 
