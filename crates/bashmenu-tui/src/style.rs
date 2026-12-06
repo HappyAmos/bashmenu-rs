@@ -75,6 +75,7 @@ impl ThemeActivity {
                 "highlight",
                 "highlight_text",
                 "border",
+                "inner_border",
                 "divider",
                 "accent",
                 "selection",
@@ -330,6 +331,8 @@ pub struct ResolvedThemeStyles {
     pub background: Color,
     /// Window frame and border line color
     pub border: Color,
+    /// Interior panel/frame border color (e.g. nested panes in MenuEdit / ThemeEdit)
+    pub inner_border: Color,
     /// Header/title bar style
     pub title: Style,
     /// Standard body text style
@@ -419,6 +422,7 @@ impl Default for ResolvedThemeStyles {
         Self {
             background: Color::Reset,
             border: Color::Cyan,
+            inner_border: Color::Cyan,
             title: Style::default()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD),
@@ -491,6 +495,7 @@ impl ResolvedThemeStyles {
         Self {
             background: Color::Reset,
             border: Color::Reset,
+            inner_border: Color::Reset,
             title: Style::default().add_modifier(Modifier::BOLD),
             text: Style::default(),
             highlight: Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
@@ -550,6 +555,7 @@ impl ResolvedThemeStyles {
         Self {
             background: Color::Reset,
             border: Color::Gray,
+            inner_border: Color::Gray,
             title: Style::default()
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
@@ -774,6 +780,18 @@ impl ResolvedThemeStyles {
         {
             if let Some(fg) = st.fg {
                 self.border = fg;
+                if !is_override && !p.contains_key("inner_border") {
+                    self.inner_border = fg;
+                }
+            }
+        }
+        if let Some(st) = p
+            .get("inner_border")
+            .filter(|v| !is_inherited_color_value(v))
+            .and_then(|v| parse_style_pair_with_tier(Some(v), tier))
+        {
+            if let Some(fg) = st.fg {
+                self.inner_border = fg;
             }
         }
         if let Some(st) = p
@@ -1057,6 +1075,7 @@ impl ResolvedThemeStyles {
             };
             if tier == ColorTier::Color8 {
                 r.border = Color::Cyan;
+                r.inner_border = Color::Cyan;
                 r.toast_info = Color::Green;
                 r.toast_warning = Color::Yellow;
                 r.toast_error = Color::Red;

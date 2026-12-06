@@ -74,11 +74,11 @@ pub use transition::{
     dim_color, interpolate_zoom_rect, ModalAnimation, TransitionEffect, TransitionSpeed,
 };
 pub use wallpaper::{
-    color_to_rgb, composite_buffer, derive_palette_from_image, downsample_color_value_to_16,
-    downsample_color_value_to_8, downsample_palette_to_16, downsample_palette_to_8,
-    extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name, rgb_to_ansi8_name,
-    rgb_to_xterm256, supports_quadrant_blocks, WallpaperCell, WallpaperCompositor, WallpaperGrid,
-    ANSI16_NAMES, ANSI8_NAMES,
+    color_to_rgb, composite_buffer, derive_palette_from_image, derive_palette_from_main_menu,
+    downsample_color_value_to_16, downsample_color_value_to_8, downsample_palette_to_16,
+    downsample_palette_to_8, extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name,
+    rgb_to_ansi8_name, rgb_to_xterm256, supports_quadrant_blocks, theme_has_main_menu_colors,
+    WallpaperCell, WallpaperCompositor, WallpaperGrid, ANSI16_NAMES, ANSI8_NAMES,
 };
 
 use std::io::Write;

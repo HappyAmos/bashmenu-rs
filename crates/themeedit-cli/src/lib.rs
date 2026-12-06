@@ -519,6 +519,10 @@ impl ThemeEditorState {
                 kind: TokenKind::Color("border".to_string()),
             },
             TokenItem {
+                label: "Inner Border".to_string(),
+                kind: TokenKind::Color("inner_border".to_string()),
+            },
+            TokenItem {
                 label: "Divider Color".to_string(),
                 kind: TokenKind::Color("divider".to_string()),
             },
@@ -951,6 +955,28 @@ impl ThemeEditorState {
         }
     }
 
+    /// Returns the resolved color for a color token's sidebar swatch (`Some(Color::Reset)`
+    /// for transparent/default tokens, `None` for non-color tokens).
+    pub fn get_token_swatch_color(&self, token: &TokenItem) -> Option<Color> {
+        let TokenKind::Color(key) = &token.kind else {
+            return None;
+        };
+        let raw_disp = if self.is_color_token_inherited(key) {
+            resolve_activity_display(&self.current_theme, ThemeActivity::MainMenu, key)
+        } else {
+            resolve_activity_display(&self.current_theme, self.active_activity(), key)
+        };
+        if raw_disp.eq_ignore_ascii_case("Transparent") || raw_disp.eq_ignore_ascii_case("Default")
+        {
+            return Some(Color::Reset);
+        }
+        Some(resolve_activity_color(
+            &self.current_theme,
+            self.active_activity(),
+            key,
+        ))
+    }
+
     /// Updates a 256-color palette token entry with the specified color index.
     pub fn set_color_token(&mut self, key: &str, color_idx: u8) {
         self.set_color_token_value(key, Color::Indexed(color_idx));
@@ -1331,58 +1357,55 @@ impl ThemeEditorState {
         }
     }
 
-    /// Auto-derives theme colors based on the colors of the configured background wallpaper image.
+    /// Returns `true` if the current theme has Main Menu color tokens configured
+    /// that can be used as a fallback derivation source when no wallpaper image is set.
+    pub fn has_main_menu_colors(&self) -> bool {
+        bashmenu_tui::theme_has_main_menu_colors(&self.current_theme)
+    }
+
+    /// Auto-derives theme colors from the configured background wallpaper image, or
+    /// falls back to deriving from the theme's existing Main Menu color palette when
+    /// no wallpaper image is set.
     pub fn derive_colors_from_wallpaper(&mut self) -> std::result::Result<String, String> {
-        let img_str = self
+        let img_opt = self
             .current_theme
             .wallpaper_config()
             .and_then(|wp| wp.image)
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "No background wallpaper image configured on this theme".to_string())?;
+            .filter(|s| !s.is_empty());
 
-        let resolved_path = bashmenu_tui::resolve_wallpaper_path(&img_str)
-            .ok_or_else(|| format!("Wallpaper image file not found: {}", img_str))?;
+        let (mut derived, source_label) = if let Some(img_str) = img_opt {
+            let resolved_path = bashmenu_tui::resolve_wallpaper_path(&img_str)
+                .ok_or_else(|| format!("Wallpaper image file not found: {}", img_str))?;
+            let derived = bashmenu_tui::derive_palette_from_image(&resolved_path)?;
+            let fname = resolved_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&img_str)
+                .to_string();
+            (derived, fname)
+        } else if self.has_main_menu_colors() {
+            let derived = bashmenu_tui::derive_palette_from_main_menu(&self.current_theme)?;
+            (derived, "Main Menu palette".to_string())
+        } else {
+            return Err("No background wallpaper image configured on this theme".to_string());
+        };
 
-        let derived = bashmenu_tui::derive_palette_from_image(&resolved_path)?;
-        let c_map = self
-            .current_theme
-            .colors_256
-            .get_or_insert_with(HashMap::new);
-
-        for (k, v) in derived {
-            c_map.insert(k, v);
-        }
-        // Clear legacy sub-table keys and reset all 6 activity override maps to -1
-        for legacy_key in [
-            "menu_editor",
-            "editor",
-            "modals",
-            "button_primary",
-            "button_error",
-            "button_cancel",
-            "button_success",
-        ] {
-            c_map.remove(legacy_key);
-        }
+        // Replace colors_256 wholesale so no stale tokens from the prior theme leak through,
+        // while preserving any populated activity sub-table (e.g. `syntax:`).
         for (act_key, act_map) in default_activity_overrides_map() {
-            c_map.insert(act_key, act_map);
+            derived.entry(act_key).or_insert(act_map);
         }
-
         // Also derive harmonious 16-color and 8-color fallback palette tiers
-        let c_map_16 = bashmenu_tui::downsample_palette_to_16(c_map);
-        let c_map_8 = bashmenu_tui::downsample_palette_to_8(c_map);
+        let c_map_16 = bashmenu_tui::downsample_palette_to_16(&derived);
+        let c_map_8 = bashmenu_tui::downsample_palette_to_8(&derived);
+        self.current_theme.colors_256 = Some(derived);
         self.current_theme.colors_16 = Some(c_map_16);
         self.current_theme.colors_8 = Some(c_map_8);
 
         self.is_modified = true;
-        let fname = resolved_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&img_str)
-            .to_string();
-        self.status_message = format!("Derived theme colors from '{}'", fname);
-        Ok(fname)
+        self.status_message = format!("Derived theme colors from '{}'", source_label);
+        Ok(source_label)
     }
 
     /// Retrieves the current 8-bit color index for a palette token key.
@@ -2310,6 +2333,7 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
         "line_numbers" => styles.line_numbers.fg.unwrap_or(Color::DarkGray),
         "whitespace" => styles.whitespace.fg.unwrap_or(Color::DarkGray),
         "border" => styles.border,
+        "inner_border" => styles.inner_border,
         "divider" => styles.divider.fg.unwrap_or(Color::Cyan),
         "accent" => styles.accent.fg.unwrap_or(Color::LightCyan),
         "shortcut_key" => styles.shortcut_key.fg.unwrap_or(Color::Yellow),
@@ -2623,6 +2647,45 @@ pub fn get_token_preview_spans(
                     right_area.x + right_area.width.saturating_sub(1),
                     right_area.x + right_area.width,
                 ));
+            }
+        }
+        TokenKind::Color(key) if key == "inner_border" => {
+            let push_box = |spans: &mut Vec<(u16, u16, u16)>, r: Rect| {
+                if r.width < 2 || r.height < 2 {
+                    return;
+                }
+                let by = r.bottom().saturating_sub(1);
+                spans.push((r.y, r.x, r.right()));
+                spans.push((by, r.x, r.right()));
+                for y in (r.y + 1)..by {
+                    spans.push((y, r.x, r.x + 1));
+                    spans.push((y, r.right().saturating_sub(1), r.right()));
+                }
+            };
+            match mode {
+                PreviewMode::MenuEditor => {
+                    let footer_y = bot_y.saturating_sub(1);
+                    let panels_y = content_start_y;
+                    let panels_h = footer_y.saturating_sub(panels_y);
+                    let left_w = p_avail_w / 2;
+                    let right_w = p_avail_w.saturating_sub(left_w);
+                    push_box(&mut spans, Rect::new(p_inner_x, panels_y, left_w, panels_h));
+                    push_box(
+                        &mut spans,
+                        Rect::new(p_inner_x + left_w, panels_y, right_w, panels_h),
+                    );
+                }
+                PreviewMode::ThemeEditor => {
+                    let layout = preview::theme_editor_preview_layout(right_area);
+                    if layout.has_split {
+                        push_box(&mut spans, layout.tree_rect);
+                        push_box(&mut spans, layout.tabs_rect);
+                        if layout.has_sample {
+                            push_box(&mut spans, layout.sample_rect);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         TokenKind::Border(key) if key == "border_horizontal" => {

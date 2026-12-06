@@ -118,24 +118,29 @@ enum ActiveModal {
 /// `(x, y, length)` spans).
 type FlashHighlight = (std::time::Instant, Vec<(u16, u16, u16)>);
 
-/// Formats an unselected sidebar token row so `val_str` (color code/value) is
-/// preserved intact instead of being clipped mid-code when `label` is long.
-fn format_sidebar_row_preserving_value(
-    cursor: &str,
-    label: &str,
-    val_str: &str,
-    max_width: usize,
-) -> String {
-    let cursor_w = unicode_width::UnicodeWidthStr::width(cursor);
-    let val_w = unicode_width::UnicodeWidthStr::width(val_str);
-    let avail_label = max_width.saturating_sub(cursor_w + 1 + val_w);
-    if avail_label < 6 {
-        return format!("{}{:<20} {}", cursor, label, val_str);
+/// Computes the left sidebar outer width (including borders) from total terminal width.
+fn sidebar_width(total_width: u16) -> u16 {
+    (total_width * 45 / 100).clamp(30, 50)
+}
+
+/// Truncates `text` to at most `max_cols` visual columns, appending `'…'` when clipped,
+/// and right-pads with spaces to exactly `max_cols` visual columns.
+fn fit_text_to_width(text: &str, max_cols: usize, use_ellipsis: bool) -> String {
+    if max_cols == 0 {
+        return String::new();
+    }
+    let vis = unicode_width::UnicodeWidthStr::width(text);
+    if vis <= max_cols {
+        return format!("{}{}", text, " ".repeat(max_cols - vis));
     }
     let mut clipped = String::new();
     let mut used = 0usize;
-    let limit = avail_label.saturating_sub(1); // reserve 1 col for '…'
-    for ch in label.chars() {
+    let limit = if use_ellipsis && max_cols > 1 {
+        max_cols - 1
+    } else {
+        max_cols
+    };
+    for ch in text.chars() {
         let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
         if used + cw > limit {
             break;
@@ -143,8 +148,97 @@ fn format_sidebar_row_preserving_value(
         clipped.push(ch);
         used += cw;
     }
-    clipped.push('…');
-    format!("{}{} {}", cursor, clipped, val_str)
+    if use_ellipsis && max_cols > 1 {
+        clipped.push('…');
+        used += 1;
+    }
+    if used < max_cols {
+        clipped.push_str(&" ".repeat(max_cols - used));
+    }
+    clipped
+}
+
+/// Builds a sidebar token row `Line` with a fixed-alignment value column, label-only
+/// marquee/truncation, and an optional right-pinned 2-cell color swatch (`██` or `░░`).
+#[allow(clippy::too_many_arguments)]
+fn build_sidebar_token_line(
+    cursor: &str,
+    label: &str,
+    val_str: &str,
+    max_width: usize,
+    is_sel: bool,
+    marquee_offset: usize,
+    marquee_char: &str,
+    marquee_gap: usize,
+    row_style: Style,
+    swatch_color: Option<Color>,
+) -> Line<'static> {
+    const BASE_VAL_COL_W: usize = 11;
+    const MIN_LABEL_W: usize = 6;
+
+    let cursor_w = unicode_width::UnicodeWidthStr::width(cursor);
+    let val_vis = unicode_width::UnicodeWidthStr::width(val_str);
+    let swatch_w = if swatch_color.is_some() { 3 } else { 0 }; // " " + "██"
+
+    let max_val_w = max_width.saturating_sub(cursor_w + MIN_LABEL_W + 1 + swatch_w);
+    let val_col_w = val_vis.max(BASE_VAL_COL_W).min(max_val_w);
+    let label_col_w = max_width.saturating_sub(cursor_w + 1 + val_col_w + swatch_w);
+
+    let label_vis = unicode_width::UnicodeWidthStr::width(label);
+    let fitted_label = if is_sel && label_vis > label_col_w && label_col_w > 0 {
+        let sliced = get_marquee_slice(
+            label,
+            label_col_w,
+            marquee_offset,
+            marquee_char,
+            marquee_gap,
+        );
+        fit_text_to_width(&sliced, label_col_w, false)
+    } else {
+        fit_text_to_width(label, label_col_w, true)
+    };
+    let fitted_val = fit_text_to_width(val_str, val_col_w, true);
+
+    let prefix = format!("{}{} {}", cursor, fitted_label, fitted_val);
+    let mut spans = vec![Span::styled(prefix, row_style)];
+    if let Some(col) = swatch_color {
+        spans.push(Span::styled(" ", row_style));
+        if col == Color::Reset {
+            spans.push(Span::styled("░░", row_style.add_modifier(Modifier::DIM)));
+        } else {
+            spans.push(Span::styled("██", row_style.fg(col)));
+        }
+    }
+    Line::from(spans)
+}
+
+/// Formats an unselected sidebar token row so `val_str` (color code/value) is
+/// preserved intact instead of being clipped mid-code when `label` is long.
+#[cfg(test)]
+fn format_sidebar_row_preserving_value(
+    cursor: &str,
+    label: &str,
+    val_str: &str,
+    max_width: usize,
+) -> String {
+    let line = build_sidebar_token_line(
+        cursor,
+        label,
+        val_str,
+        max_width,
+        false,
+        0,
+        " ",
+        4,
+        Style::default(),
+        None,
+    );
+    line.spans
+        .into_iter()
+        .map(|s| s.content.into_owned())
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 /// Triggers confirmation dialog or diagnostic toast for deriving theme colors from wallpaper.
@@ -183,6 +277,15 @@ fn trigger_derive_colors(
                 timeout_secs: 3.0,
             });
         }
+    } else if state.has_main_menu_colors() {
+        *active_modal = ActiveModal::ConfirmDerive(ConfirmModal::new(
+            t!("themeedit.derive_colors_title"),
+            t!(
+                "themeedit.derive_colors_confirm",
+                file => "Main Menu palette",
+                theme => &state.current_name
+            ),
+        ));
     } else {
         toast_rack.add(ToastNotification {
             title: Some(t!("themeedit.derive_colors_title")),
@@ -403,7 +506,7 @@ fn main() -> Result<()> {
                 let panel_y = area.y + 2;
                 let panel_h = gt_y.saturating_sub(panel_y);
 
-                let left_w = (area.width * 45 / 100).clamp(30, 42);
+                let left_w = sidebar_width(area.width);
                 let left_area = Rect::new(area.x + 2, panel_y, left_w - 3, panel_h);
                 let right_x = area.x + left_w + 1;
                 let right_w = (area.x + area.width).saturating_sub(right_x + 2);
@@ -518,40 +621,26 @@ fn main() -> Result<()> {
                         TreeRow::Token(t_idx) => {
                             let token = &state.tokens[t_idx];
                             let val_str = state.get_token_value_display(token);
+                            let swatch_color = state.get_token_swatch_color(token);
                             let cursor = if is_sel { "  ▶ " } else { "    " };
                             let row_style = if is_sel {
                                 themeedit_styles.highlight
                             } else {
                                 themeedit_styles.text
                             };
-                            let label_text = format!("{}{:<20} {}", cursor, token.label, val_str);
-                            let label_vis =
-                                unicode_width::UnicodeWidthStr::width(label_text.as_str());
-                            let max_w = left_area.width as usize;
-                            let disp_text = if is_sel && label_vis > max_w && max_w > 0 {
-                                get_marquee_slice(
-                                    &label_text,
-                                    max_w,
-                                    marquee_tracker.offset,
-                                    &themeedit_styles.marquee_char,
-                                    themeedit_styles.marquee_gap,
-                                )
-                            } else if !is_sel && label_vis > max_w && max_w > 0 {
-                                format_sidebar_row_preserving_value(
-                                    cursor,
-                                    &token.label,
-                                    &val_str,
-                                    max_w,
-                                )
-                            } else {
-                                label_text
-                            };
-                            buf.set_line(
-                                left_area.x,
-                                row_y,
-                                &Line::from(vec![Span::styled(disp_text, row_style)]),
-                                left_area.width,
+                            let line = build_sidebar_token_line(
+                                cursor,
+                                &token.label,
+                                &val_str,
+                                left_area.width as usize,
+                                is_sel,
+                                marquee_tracker.offset,
+                                &themeedit_styles.marquee_char,
+                                themeedit_styles.marquee_gap,
+                                row_style,
+                                swatch_color,
                             );
+                            buf.set_line(left_area.x, row_y, &line, left_area.width);
                         }
                     }
                 }
@@ -1358,7 +1447,7 @@ fn main() -> Result<()> {
                     let panel_y = area.y + 2;
                     let panel_h = gt_y.saturating_sub(panel_y);
 
-                    let left_w = (area.width * 45 / 100).clamp(30, 42);
+                    let left_w = sidebar_width(area.width);
                     let left_area = Rect::new(area.x + 2, panel_y, left_w - 3, panel_h);
                     let right_x = area.x + left_w + 1;
                     let right_w = (area.x + area.width).saturating_sub(right_x + 2);
@@ -2953,12 +3042,12 @@ fn hit_test_preview_with_layout(
                 ));
             }
 
-            // Interior panel borders -> Accent color
+            // Interior panel borders -> Inner Border color
             if (row == panels_y || row == panels_y + panels_h.saturating_sub(1))
                 && col >= p_inner_x
                 && col < p_inner_x + p_avail_w
             {
-                return Some(("accent", row, p_inner_x, p_inner_x + p_avail_w));
+                return Some(("inner_border", row, p_inner_x, p_inner_x + p_avail_w));
             }
             if (col == tree_rect.x
                 || col == tree_rect.x + tree_rect.width.saturating_sub(1)
@@ -2967,7 +3056,7 @@ fn hit_test_preview_with_layout(
                 && row >= panels_y
                 && row < panels_y + panels_h
             {
-                return Some(("accent", row, col, col + 1));
+                return Some(("inner_border", row, col, col + 1));
             }
 
             // Inside Tree panel
@@ -3190,7 +3279,7 @@ fn hit_test_preview_with_layout(
                                 layout.tree_title_end,
                             ));
                         }
-                        return Some(("border", row, tree_rect.x, tree_rect.right()));
+                        return Some(("inner_border", row, tree_rect.x, tree_rect.right()));
                     }
                     if tree_rect.height > 4
                         && row == tree_rect.y + 2
@@ -3207,7 +3296,7 @@ fn hit_test_preview_with_layout(
                         || col == tree_rect.x
                         || col == tree_rect.right().saturating_sub(1)
                     {
-                        return Some(("border", row, col, col + 1));
+                        return Some(("inner_border", row, col, col + 1));
                     }
 
                     // Inner rows of [ Tokens ]:
@@ -3263,13 +3352,13 @@ fn hit_test_preview_with_layout(
                                 layout.tabs_bracket_end,
                             ));
                         }
-                        return Some(("border", row, tabs_rect.x, tabs_rect.right()));
+                        return Some(("inner_border", row, tabs_rect.x, tabs_rect.right()));
                     }
                     if row == tabs_rect.bottom().saturating_sub(1)
                         || col == tabs_rect.x
                         || col == tabs_rect.right().saturating_sub(1)
                     {
-                        return Some(("border", row, col, col + 1));
+                        return Some(("inner_border", row, col, col + 1));
                     }
 
                     // 4. Nested miniature [ Main Menu ] inside tabs_rect
@@ -3289,13 +3378,18 @@ fn hit_test_preview_with_layout(
                                         layout.sample_title_end,
                                     ));
                                 }
-                                return Some(("accent", row, sample_rect.x, sample_rect.right()));
+                                return Some((
+                                    "inner_border",
+                                    row,
+                                    sample_rect.x,
+                                    sample_rect.right(),
+                                ));
                             }
                             if row == sample_rect.bottom().saturating_sub(1)
                                 || col == sample_rect.x
                                 || col == sample_rect.right().saturating_sub(1)
                             {
-                                return Some(("accent", row, col, col + 1));
+                                return Some(("inner_border", row, col, col + 1));
                             }
 
                             let inner_start = sample_rect.x + 1;
@@ -4166,6 +4260,106 @@ mod tests {
             row_hex
         );
         assert!(unicode_width::UnicodeWidthStr::width(row_hex.as_str()) <= 32);
+    }
+
+    #[test]
+    fn test_sidebar_token_line_alignment_marquee_and_swatch() {
+        assert_eq!(sidebar_width(80), 36);
+        assert_eq!(sidebar_width(120), 50);
+
+        let max_w = 39;
+        let line_short = build_sidebar_token_line(
+            "    ",
+            "Modal Cancel Button",
+            "Color 8",
+            max_w,
+            false,
+            0,
+            " ",
+            4,
+            Style::default(),
+            Some(Color::Indexed(8)),
+        );
+        let line_long_unsel = build_sidebar_token_line(
+            "    ",
+            "Input Box Unfocused Text",
+            "Color 244",
+            max_w,
+            false,
+            0,
+            " ",
+            4,
+            Style::default(),
+            Some(Color::Indexed(244)),
+        );
+        let line_long_sel_t0 = build_sidebar_token_line(
+            "  ▶ ",
+            "Input Box Unfocused Text",
+            "Color 244",
+            max_w,
+            true,
+            0,
+            " ",
+            4,
+            Style::default(),
+            Some(Color::Indexed(244)),
+        );
+        let line_long_sel_t5 = build_sidebar_token_line(
+            "  ▶ ",
+            "Input Box Unfocused Text",
+            "Color 244",
+            max_w,
+            true,
+            5,
+            " ",
+            4,
+            Style::default(),
+            Some(Color::Indexed(244)),
+        );
+
+        let text_of = |l: &Line| -> String { l.spans.iter().map(|s| s.content.as_ref()).collect() };
+        let s_short = text_of(&line_short);
+        let s_unsel = text_of(&line_long_unsel);
+        let s_sel0 = text_of(&line_long_sel_t0);
+        let s_sel5 = text_of(&line_long_sel_t5);
+
+        // Values start at the exact same visual column across short and long labels
+        let vis_col = |s: &str, needle: &str| -> usize {
+            let idx = s.find(needle).expect("needle not found");
+            unicode_width::UnicodeWidthStr::width(&s[..idx])
+        };
+        assert_eq!(
+            vis_col(&s_short, "Color 8"),
+            vis_col(&s_unsel, "Color 244"),
+            "Color values must align vertically:\n{}\n{}",
+            s_short,
+            s_unsel
+        );
+        // Selected marquee scrolls ONLY the label; cursor, value, and swatch stay fixed
+        assert_eq!(vis_col(&s_sel0, "Color 244"), vis_col(&s_sel5, "Color 244"));
+        assert!(s_sel0.starts_with("  ▶ ") && s_sel5.starts_with("  ▶ "));
+        assert!(s_sel0.ends_with(" ██") && s_sel5.ends_with(" ██"));
+        assert_ne!(s_sel0, s_sel5, "Selected long label should marquee");
+
+        // Swatch span carries the token's resolved foreground color
+        let swatch_span = line_long_sel_t0.spans.last().unwrap();
+        assert_eq!(swatch_span.content.as_ref(), "██");
+        assert_eq!(swatch_span.style.fg, Some(Color::Indexed(244)));
+
+        // Transparent (Color::Reset) renders ░░
+        let line_trans = build_sidebar_token_line(
+            "    ",
+            "Background",
+            "Transparent",
+            max_w,
+            false,
+            0,
+            " ",
+            4,
+            Style::default(),
+            Some(Color::Reset),
+        );
+        assert_eq!(line_trans.spans.last().unwrap().content.as_ref(), "░░");
     }
 
     #[test]

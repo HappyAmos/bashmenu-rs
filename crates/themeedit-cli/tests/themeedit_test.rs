@@ -1082,12 +1082,46 @@ fn test_name_input_text_editing() {
 fn test_derive_colors_from_wallpaper() {
     let fixture_path = get_fixture_path("bashmenu.themes");
 
-    // 1. Theme without wallpaper returns descriptive error
-    let mut state_no_wp = ThemeEditorState::new(fixture_path.clone(), Some("dracula".to_string()));
-    state_no_wp.set_wallpaper_image(None);
-    state_no_wp.is_modified = false;
-    assert!(state_no_wp.derive_colors_from_wallpaper().is_err());
-    assert!(!state_no_wp.is_modified);
+    // 1a. Blank/monochrome theme without wallpaper OR Main Menu colors returns descriptive error
+    let mut state_blank = ThemeEditorState::new(fixture_path.clone(), Some("dracula".to_string()));
+    state_blank.set_wallpaper_image(None);
+    state_blank.current_theme.colors_256 = None;
+    state_blank.current_theme.colors_16 = None;
+    state_blank.current_theme.colors_8 = None;
+    state_blank.is_modified = false;
+    assert!(state_blank.derive_colors_from_wallpaper().is_err());
+    assert!(!state_blank.is_modified);
+
+    // 1b. Theme without wallpaper but WITH Main Menu colors derives from its Main Menu palette
+    let mut state_main_menu =
+        ThemeEditorState::new(fixture_path.clone(), Some("dracula".to_string()));
+    state_main_menu.set_wallpaper_image(None);
+    let orig_bg = state_main_menu
+        .current_theme
+        .colors_256
+        .as_ref()
+        .and_then(|m| m.get("background").cloned());
+    state_main_menu.is_modified = false;
+    let derived_src = state_main_menu
+        .derive_colors_from_wallpaper()
+        .expect("should derive colors from Main Menu palette when no wallpaper is set");
+    assert_eq!(derived_src, "Main Menu palette");
+    assert!(state_main_menu.is_modified);
+    let mm_c256 = state_main_menu
+        .current_theme
+        .colors_256
+        .as_ref()
+        .expect("colors_256 must exist");
+    assert_eq!(
+        mm_c256.get("background").cloned(),
+        orig_bg,
+        "Main Menu background color must be preserved"
+    );
+    assert!(mm_c256.contains_key("inner_border"));
+    assert!(mm_c256
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .is_some_and(|s| s.contains_key("keyword") && s.contains_key("comment")));
 
     // 2. Theme with configured wallpaper ("alaska-mountain") derives harmonious 256-color palette
     let mut state_wp = ThemeEditorState::new(fixture_path, Some("alaska-mountain".to_string()));
@@ -1118,10 +1152,48 @@ fn test_derive_colors_from_wallpaper() {
         "toast_info",
         "toast_warning",
         "toast_error",
+        "inner_border",
+        "window_close_button",
+        "modal_no_button",
     ] {
         assert!(
             c256.contains_key(key),
             "Derived palette must contain token '{}'",
+            key
+        );
+    }
+    let syn256 = c256
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .expect("Derived 256-color palette must have `syntax` sub-table");
+    for key in [
+        "comment",
+        "keyword",
+        "type_name",
+        "function",
+        "string",
+        "number",
+        "constant",
+        "variable",
+        "operator",
+        "attribute",
+        "heading",
+        "heading_2",
+        "heading_3",
+        "emphasis",
+        "code",
+        "link",
+        "quote",
+        "punctuation",
+    ] {
+        assert!(
+            syn256.contains_key(key),
+            "Derived 256-color `syntax:` sub-table must contain token '{}'",
+            key
+        );
+        assert!(
+            !c256.contains_key(key),
+            "Syntax token '{}' must live inside `syntax:`, not top-level colors_256",
             key
         );
     }
@@ -1153,6 +1225,9 @@ fn test_derive_colors_from_wallpaper() {
         "toast_info",
         "toast_warning",
         "toast_error",
+        "inner_border",
+        "window_close_button",
+        "modal_no_button",
     ] {
         assert!(
             c16.contains_key(key),
@@ -1162,6 +1237,36 @@ fn test_derive_colors_from_wallpaper() {
         assert!(
             c8.contains_key(key),
             "8-color palette must contain token '{}'",
+            key
+        );
+    }
+    let syn16 = c16
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .expect("Derived 16-color palette must have `syntax` sub-table");
+    for key in [
+        "comment",
+        "keyword",
+        "type_name",
+        "function",
+        "string",
+        "number",
+        "constant",
+        "variable",
+        "operator",
+        "attribute",
+        "heading",
+        "heading_2",
+        "heading_3",
+        "emphasis",
+        "code",
+        "link",
+        "quote",
+        "punctuation",
+    ] {
+        assert!(
+            syn16.contains_key(key),
+            "Derived 16-color `syntax:` sub-table must contain token '{}'",
             key
         );
     }
