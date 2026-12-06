@@ -7,7 +7,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen, SetTitle,
 };
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use ratatui::buffer::{Buffer, Cell};
@@ -30,6 +30,49 @@ use crate::transition::{
 /// Capacity (64 KiB) for buffered stdout writes so full TrueColor frames flush
 /// inside DEC Mode 2026 synchronized output in minimal `write()` syscalls.
 const STDOUT_BUF_CAPACITY: usize = 64 * 1024;
+
+/// Returns the terminal window title to display for the active
+/// [`bashmenu_core::RuntimePathMode`]:
+/// - `--repo`: `REPO: <dev_dir>/defaults`
+/// - `--local`: `Local: <config_dir>`
+/// - `--no-config`: `UNCONFIGURED - <cwd>`
+/// - Standard (normal): `User: <user_config_dir>`
+pub fn runtime_window_title() -> String {
+    match bashmenu_core::get_runtime_path_mode() {
+        bashmenu_core::RuntimePathMode::Repo { dev_dir } => {
+            format!("REPO: {}", dev_dir.join("defaults").display())
+        }
+        bashmenu_core::RuntimePathMode::Local { config_dir } => {
+            format!("Local: {}", config_dir.display())
+        }
+        bashmenu_core::RuntimePathMode::NoConfig { cwd } => {
+            format!("UNCONFIGURED - {}", cwd.display())
+        }
+        bashmenu_core::RuntimePathMode::Standard => {
+            format!("User: {}", bashmenu_core::get_user_config_dir().display())
+        }
+    }
+}
+
+/// Saves the current terminal window title on the xterm/VTE title stack
+/// (`CSI 22 ; 0 t`) and sets the window title via OSC 0/2 (`SetTitle`).
+pub fn push_window_title<W: Write>(out: &mut W, title: &str) {
+    let _ = out.write_all(b"\x1b[22;0t");
+    let _ = execute!(out, SetTitle(title));
+}
+
+/// Sets the terminal window title via OSC 0/2 (`SetTitle`) without pushing
+/// onto the title stack (used when re-applying after suspend/resume or in
+/// child TUIs that share the parent's alternate screen).
+pub fn set_window_title<W: Write>(out: &mut W, title: &str) {
+    let _ = execute!(out, SetTitle(title));
+}
+
+/// Restores the previously saved terminal window title from the xterm/VTE
+/// title stack (`CSI 23 ; 0 t`).
+pub fn pop_window_title<W: Write>(out: &mut W) {
+    let _ = out.write_all(b"\x1b[23;0t");
+}
 
 /// Enables modern terminal keyboard reporting (Kitty
 /// `DISAMBIGUATE_ESCAPE_CODES` plus xterm `modifyOtherKeys=1` on Unix) so
@@ -108,6 +151,8 @@ pub struct TerminalGuard {
     keep_alt_on_drop: bool,
     /// Whether Kitty keyboard enhancement flags were pushed and must be popped
     keyboard_enhanced: bool,
+    /// Runtime window title (`User: ...`, `Local: ...`, or `REPO: ...`) to maintain and restore on drop
+    window_title: String,
 }
 
 impl TerminalGuard {
@@ -133,10 +178,12 @@ impl TerminalGuard {
     /// [`FramebufferDevice`].
     pub fn init_with_framebuffer(fb_device: Option<FramebufferDevice>) -> io::Result<Self> {
         let keep_alt_on_drop = std::env::var("BASHMENU_CHILD_ALT").as_deref() == Ok("1");
+        let window_title = runtime_window_title();
         enable_raw_mode()?;
         let mut stdout = BufWriter::with_capacity(STDOUT_BUF_CAPACITY, io::stdout());
         if keep_alt_on_drop {
             execute!(stdout, EnableBracketedPaste, EnableMouseCapture, Hide)?;
+            set_window_title(&mut stdout, &window_title);
         } else {
             execute!(
                 stdout,
@@ -145,6 +192,7 @@ impl TerminalGuard {
                 EnableMouseCapture,
                 Hide
             )?;
+            push_window_title(&mut stdout, &window_title);
         }
         let keyboard_enhanced = enable_keyboard_enhancement(&mut stdout);
         let _ = stdout.flush();
@@ -158,6 +206,7 @@ impl TerminalGuard {
             default_bg: Color::Black,
             keep_alt_on_drop,
             keyboard_enhanced,
+            window_title,
         };
         if keep_alt_on_drop {
             guard.request_clear();
@@ -433,6 +482,7 @@ impl TerminalGuard {
             Hide
         )?;
         self.keyboard_enhanced = enable_keyboard_enhancement(self.terminal.backend_mut());
+        set_window_title(self.terminal.backend_mut(), &self.window_title);
         if had_fb {
             let _ = self
                 .terminal
@@ -489,6 +539,7 @@ impl TerminalGuard {
             Hide
         )?;
         self.keyboard_enhanced = enable_keyboard_enhancement(self.terminal.backend_mut());
+        set_window_title(self.terminal.backend_mut(), &self.window_title);
         if had_fb {
             let _ = self
                 .terminal
@@ -971,6 +1022,7 @@ impl Drop for TerminalGuard {
                 DisableMouseCapture
             );
         } else {
+            pop_window_title(self.terminal.backend_mut());
             let _ = execute!(
                 self.terminal.backend_mut(),
                 LeaveAlternateScreen,
@@ -1180,5 +1232,46 @@ mod tests {
             false,
         );
         assert_eq!(resized.area, Rect::new(0, 0, 10, 4));
+    }
+
+    #[test]
+    fn test_runtime_window_title_and_escape_sequences() {
+        let prev = bashmenu_core::get_runtime_path_mode();
+
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Standard);
+        assert_eq!(
+            runtime_window_title(),
+            format!("User: {}", bashmenu_core::get_user_config_dir().display())
+        );
+
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Local {
+            config_dir: std::path::PathBuf::from("/tmp/local-cfg"),
+        });
+        assert_eq!(runtime_window_title(), "Local: /tmp/local-cfg");
+
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+            dev_dir: std::path::PathBuf::from("/home/user/bashmenu-rs"),
+        });
+        assert_eq!(
+            runtime_window_title(),
+            "REPO: /home/user/bashmenu-rs/defaults"
+        );
+
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::NoConfig {
+            cwd: std::path::PathBuf::from("/tmp/scratch"),
+        });
+        assert_eq!(runtime_window_title(), "UNCONFIGURED - /tmp/scratch");
+
+        bashmenu_core::set_runtime_path_mode(prev);
+
+        let mut buf = Vec::new();
+        push_window_title(&mut buf, "REPO: /home/user/bashmenu-rs/defaults");
+        let pushed = String::from_utf8_lossy(&buf);
+        assert!(pushed.starts_with("\x1b[22;0t"));
+        assert!(pushed.contains("REPO: /home/user/bashmenu-rs/defaults"));
+
+        let mut pop_buf = Vec::new();
+        pop_window_title(&mut pop_buf);
+        assert_eq!(pop_buf, b"\x1b[23;0t");
     }
 }

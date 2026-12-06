@@ -362,7 +362,8 @@ pub fn resolve_user_dictionary_path() -> Option<PathBuf> {
     let dir = match bashmenu_core::get_runtime_path_mode() {
         bashmenu_core::RuntimePathMode::Repo { dev_dir } => dev_dir.join("defaults"),
         bashmenu_core::RuntimePathMode::Local { config_dir } => config_dir,
-        bashmenu_core::RuntimePathMode::Standard => bashmenu_core::get_user_config_dir(),
+        bashmenu_core::RuntimePathMode::Standard
+        | bashmenu_core::RuntimePathMode::NoConfig { .. } => bashmenu_core::get_user_config_dir(),
     };
     Some(dir.join("dictionary.txt"))
 }
@@ -911,9 +912,15 @@ impl SpellCheckModal {
             Span::styled("Word: ", styles.text),
             Span::styled(
                 self.misspelling.word.clone(),
-                Style::default()
-                    .fg(Color::Red)
-                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                if styles.toast_error != Color::Reset {
+                    Style::default()
+                        .fg(styles.toast_error)
+                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                } else {
+                    styles
+                        .text
+                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                },
             ),
             Span::styled(format!("  ({loc})"), styles.help_text),
         ]);
@@ -950,7 +957,7 @@ impl SpellCheckModal {
                 let ch = chars.get(idx).copied().unwrap_or(' ');
                 let is_cur = idx == self.custom_input.cursor;
                 let cell_style = if is_cur {
-                    input_style.add_modifier(Modifier::REVERSED)
+                    ResolvedThemeStyles::cursor_style_for(input_style)
                 } else {
                     input_style
                 };

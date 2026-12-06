@@ -35,6 +35,12 @@ pub enum RuntimePathMode {
         /// Local working directory used as `{config_dir}`.
         config_dir: PathBuf,
     },
+    /// Unconfigured in-memory defaults mode (`--no-config`): no disk config is
+    /// read or written, and the terminal window title displays `UNCONFIGURED - <cwd>`.
+    NoConfig {
+        /// Current working directory captured when `--no-config` was launched.
+        cwd: PathBuf,
+    },
 }
 
 fn runtime_path_mode_lock() -> &'static RwLock<RuntimePathMode> {
@@ -89,6 +95,15 @@ pub fn init_runtime_path_mode(local: bool, repo: bool) -> RuntimePathMode {
         } else {
             RuntimePathMode::Standard
         }
+    } else if let Ok(ncdir) = std::env::var("BASHMENU_NO_CONFIG_DIR") {
+        let trimmed = ncdir.trim();
+        if !trimmed.is_empty() {
+            RuntimePathMode::NoConfig {
+                cwd: PathBuf::from(trimmed),
+            }
+        } else {
+            RuntimePathMode::Standard
+        }
     } else {
         RuntimePathMode::Standard
     };
@@ -105,11 +120,18 @@ pub fn apply_runtime_mode_args(cmd: &mut std::process::Command) {
             cmd.arg("--repo");
             cmd.env("BASHMENU_REPO_DIR", dev_dir);
             cmd.env_remove("BASHMENU_LOCAL_DIR");
+            cmd.env_remove("BASHMENU_NO_CONFIG_DIR");
         }
         RuntimePathMode::Local { config_dir } => {
             cmd.arg("--local");
             cmd.env("BASHMENU_LOCAL_DIR", config_dir);
             cmd.env_remove("BASHMENU_REPO_DIR");
+            cmd.env_remove("BASHMENU_NO_CONFIG_DIR");
+        }
+        RuntimePathMode::NoConfig { cwd } => {
+            cmd.env("BASHMENU_NO_CONFIG_DIR", cwd);
+            cmd.env_remove("BASHMENU_REPO_DIR");
+            cmd.env_remove("BASHMENU_LOCAL_DIR");
         }
         RuntimePathMode::Standard => {}
     }
@@ -188,7 +210,7 @@ impl<'a> MacroContext<'a> {
         let default_cfg_dir = crate::config::get_user_config_dir();
         let (config_dir, dev_dir, repo_mode, local_mode, allow_command_macros) =
             match get_runtime_path_mode() {
-                RuntimePathMode::Standard => {
+                RuntimePathMode::Standard | RuntimePathMode::NoConfig { .. } => {
                     let dev = resolve_dev_dir(&home_dir, &default_cfg_dir);
                     (default_cfg_dir, dev, false, false, true)
                 }

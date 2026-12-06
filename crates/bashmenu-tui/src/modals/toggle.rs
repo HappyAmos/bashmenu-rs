@@ -179,17 +179,17 @@ impl ToggleModal {
         };
 
         let true_style = if self.focused_idx == 0 {
-            styles.accent.add_modifier(Modifier::REVERSED)
+            styles.highlight.add_modifier(Modifier::BOLD)
         } else {
             styles.modal_yes_button
         };
         let false_style = if self.focused_idx == 1 {
-            styles.accent.add_modifier(Modifier::REVERSED)
+            styles.highlight.add_modifier(Modifier::BOLD)
         } else {
             styles.modal_no_button
         };
         let cancel_style = if self.focused_idx == 2 {
-            styles.accent.add_modifier(Modifier::REVERSED)
+            styles.highlight.add_modifier(Modifier::BOLD)
         } else {
             styles.modal_cancel_button
         };

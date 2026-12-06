@@ -824,6 +824,7 @@ cli:
     shortcuts: "Path to custom keyboard shortcuts file (shortcuts.yml)"
     local: "Load and save configuration files in current working directory"
     repo: "Load configuration files from the repository defaults directory"
+    no_config: "Start with zero configuration files (in-memory defaults and monochrome [ default ] theme)"
     image: "Render full-resolution TrueColor background images directly via framebuffer"
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
     imarkdown: "Run an interactive Markdown/HTML ([IMH]) document directly as a standalone TUI"

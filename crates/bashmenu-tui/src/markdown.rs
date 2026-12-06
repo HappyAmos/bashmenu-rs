@@ -270,14 +270,12 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     let marker = if checked { "- [x] " } else { "- [ ] " };
                     let cb_style = if checked {
                         self.bg_style(
-                            Style::default()
-                                .fg(Color::Green)
+                            syn.style_for_token(SyntaxToken::String)
                                 .add_modifier(Modifier::BOLD),
                         )
                     } else {
                         self.bg_style(
-                            Style::default()
-                                .fg(Color::Yellow)
+                            syn.style_for_token(SyntaxToken::Emphasis)
                                 .add_modifier(Modifier::BOLD),
                         )
                     };

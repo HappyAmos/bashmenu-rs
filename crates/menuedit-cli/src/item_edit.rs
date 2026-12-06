@@ -2567,12 +2567,7 @@ impl ItemEditModal {
 
         // Divider under type header
         let div_line = "─".repeat(inner.width.saturating_sub(2) as usize);
-        buf.set_string(
-            inner.x + 1,
-            inner.y + 1,
-            &div_line,
-            Style::default().fg(styles.border),
-        );
+        buf.set_string(inner.x + 1, inner.y + 1, &div_line, styles.divider);
 
         // 2. Scrollable Viewport bounds
         let form_start_y = inner.y + 2;
@@ -2632,7 +2627,7 @@ impl ItemEditModal {
                 inner.x + inner.width.saturating_sub(3),
                 form_start_y,
                 "▲",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
         if scroll + form_h < form_lines.len() {
@@ -2640,7 +2635,7 @@ impl ItemEditModal {
                 inner.x + inner.width.saturating_sub(3),
                 form_start_y + form_h as u16 - 1,
                 "▼",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
 
@@ -2842,12 +2837,7 @@ impl FormRow {
                                 let rel = idx - scroll;
                                 let cur_x = inner.x + 3 + rel as u16;
                                 if cur_x < inner.x + inner.width - 2 {
-                                    buf[(cur_x, y)].set_style(
-                                        Style::default()
-                                            .fg(Color::Black)
-                                            .bg(Color::White)
-                                            .add_modifier(Modifier::REVERSED),
-                                    );
+                                    buf[(cur_x, y)].set_style(styles.selection);
                                 }
                             }
                         }
@@ -2857,7 +2847,8 @@ impl FormRow {
                         let rel = safe_cursor - scroll;
                         let cur_x = inner.x + 3 + rel as u16;
                         if cur_x < inner.x + inner.width - 2 {
-                            buf[(cur_x, y)].set_style(box_style.add_modifier(Modifier::REVERSED));
+                            buf[(cur_x, y)]
+                                .set_style(ResolvedThemeStyles::cursor_style_for(box_style));
                         }
                     }
                 }
@@ -2933,12 +2924,7 @@ impl FormRow {
                                 let rel = idx - scroll_col;
                                 let cur_x = inner.x + 3 + rel as u16;
                                 if cur_x < inner.x + 2 + content_w as u16 + 1 {
-                                    buf[(cur_x, y)].set_style(
-                                        Style::default()
-                                            .fg(Color::Black)
-                                            .bg(Color::White)
-                                            .add_modifier(Modifier::REVERSED),
-                                    );
+                                    buf[(cur_x, y)].set_style(styles.selection);
                                 }
                             }
                         }
@@ -2953,7 +2939,7 @@ impl FormRow {
                             let cur_x = inner.x + 3 + rel as u16;
                             if cur_x < inner.x + 2 + content_w as u16 + 1 {
                                 buf[(cur_x, y)]
-                                    .set_style(box_style.add_modifier(Modifier::REVERSED));
+                                    .set_style(ResolvedThemeStyles::cursor_style_for(box_style));
                             }
                         }
                     }
@@ -3015,12 +3001,7 @@ impl FormRow {
                                 let rel = idx - scroll;
                                 let cur_x = inner.x + 3 + rel as u16;
                                 if cur_x < inner.x + 2 + inp_w as u16 + 2 {
-                                    buf[(cur_x, y)].set_style(
-                                        Style::default()
-                                            .fg(Color::Black)
-                                            .bg(Color::White)
-                                            .add_modifier(Modifier::REVERSED),
-                                    );
+                                    buf[(cur_x, y)].set_style(styles.selection);
                                 }
                             }
                         }
@@ -3030,7 +3011,8 @@ impl FormRow {
                         let rel = safe_cursor - scroll;
                         let cur_x = inner.x + 3 + rel as u16;
                         if cur_x < inner.x + 2 + inp_w as u16 + 2 {
-                            buf[(cur_x, y)].set_style(inp_style.add_modifier(Modifier::REVERSED));
+                            buf[(cur_x, y)]
+                                .set_style(ResolvedThemeStyles::cursor_style_for(inp_style));
                         }
                     }
                 }
@@ -3052,7 +3034,7 @@ impl FormRow {
                 let style = if *is_active {
                     styles.highlight.add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(styles.border)
+                    styles.text
                 };
                 let clipped_mode: String = mode_str.chars().take(avail_w).collect();
                 buf.set_string(inner.x + 2, y, &clipped_mode, style);

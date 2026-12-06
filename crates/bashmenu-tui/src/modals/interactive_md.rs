@@ -1445,10 +1445,17 @@ impl InteractiveMarkdownModal {
         }
 
         let base_style = styles.text.bg(styles.background);
-        let warning_style = Style::default()
-            .fg(Color::Yellow)
-            .bg(styles.background)
-            .add_modifier(Modifier::BOLD);
+        let warning_style = if styles.toast_warning != Color::Reset {
+            Style::default()
+                .fg(styles.toast_warning)
+                .bg(styles.background)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            styles
+                .accent
+                .bg(styles.background)
+                .add_modifier(Modifier::BOLD)
+        };
 
         let mut vrows: Vec<VirtualRow> = Vec::new();
         if !self.error_banners.is_empty() {
@@ -2540,7 +2547,7 @@ Hello {id:guest}!
                 .collect();
             if let Some(col) = row_text.find("Error: Exit Code 2") {
                 found_warning = true;
-                assert_eq!(buf[(inner.x + col as u16, y)].fg, Color::Yellow);
+                assert_eq!(buf[(inner.x + col as u16, y)].fg, styles.toast_warning);
             }
         }
         assert!(found_warning, "Expected warning banner at top of document");

@@ -125,9 +125,10 @@ impl ToastRack {
         let max_w = ((area.width as usize * 50) / 100).clamp(28, 60);
         let mut curr_bottom_y = area.y + area.height.saturating_sub(3);
 
-        // Toast background color: inherit from theme background if non-reset, or dark slate panel
+        // Toast background color: honor theme background (stay Reset on `[ default ]` no-color theme)
         let bg_color = match styles.background {
-            Color::Reset => Color::Rgb(52, 63, 73),
+            Color::Reset if styles.use_unfocused_input_brackets => Color::Reset,
+            Color::Reset => crate::downsample_color_to_tier(Color::Rgb(52, 63, 73), styles.tier),
             c => c,
         };
 
@@ -185,9 +186,7 @@ impl ToastRack {
                 .fg(indicator_color)
                 .bg(bg_color)
                 .add_modifier(Modifier::BOLD);
-            let text_style = Style::default()
-                .fg(styles.text.fg.unwrap_or(Color::White))
-                .bg(bg_color);
+            let text_style = styles.text.bg(bg_color);
 
             if is_framed {
                 let horiz_w = toast_w.saturating_sub(2);

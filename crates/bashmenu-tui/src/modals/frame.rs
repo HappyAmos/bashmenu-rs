@@ -206,17 +206,11 @@ pub(crate) fn render_modal_scrollbar(
         return;
     }
 
-    let sb_fg = styles
-        .scrollbar
-        .fg
-        .unwrap_or(styles.accent.fg.unwrap_or(Color::Cyan));
     let sb_bg = styles.background;
-    let arrow_style = Style::default()
-        .fg(sb_fg)
-        .bg(sb_bg)
-        .add_modifier(Modifier::BOLD);
-    let thumb_style = Style::default().fg(sb_fg).bg(sb_bg);
-    let track_style = Style::default().fg(Color::DarkGray).bg(sb_bg);
+    let base_sb = styles.scrollbar.bg(sb_bg);
+    let arrow_style = base_sb.add_modifier(Modifier::BOLD);
+    let thumb_style = base_sb;
+    let track_style = styles.gutter.bg(sb_bg).add_modifier(Modifier::DIM);
 
     let max_scroll = total_lines.saturating_sub(content_h);
     let eff_scroll = scroll_offset.min(max_scroll);

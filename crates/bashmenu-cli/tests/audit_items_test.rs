@@ -240,6 +240,11 @@ fn test_bashmenu_repo_flag_in_help_and_parsing() {
         stdout
     );
     assert!(
+        stdout.contains("--no-config"),
+        "Help output must document --no-config flag: {}",
+        stdout
+    );
+    assert!(
         stdout.contains("-i, --image"),
         "Help output must document -i, --image flag: {}",
         stdout

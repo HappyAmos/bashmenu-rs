@@ -1240,12 +1240,7 @@ impl ColorPickerModal {
 
         // Divider under tab bar
         let div_w = inner.width as usize;
-        buf.set_string(
-            inner.x,
-            inner.y + 1,
-            "─".repeat(div_w),
-            Style::default().fg(Color::DarkGray),
-        );
+        buf.set_string(inner.x, inner.y + 1, "─".repeat(div_w), styles.divider);
 
         // 2. Render Active Tab View
         match self.tab {
@@ -1361,9 +1356,7 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 1,
                 "[Inherit]",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
+                styles.shortcut_key.add_modifier(Modifier::BOLD),
             );
             buf.set_string(
                 info_x,
@@ -1371,12 +1364,7 @@ impl ColorPickerModal {
                 "Index:  -1",
                 styles.accent.add_modifier(Modifier::BOLD),
             );
-            buf.set_string(
-                info_x,
-                info_y + 4,
-                "Value: Inherit",
-                Style::default().fg(Color::White),
-            );
+            buf.set_string(info_x, info_y + 4, "Value: Inherit", styles.text);
         } else {
             buf.set_string(
                 info_x,
@@ -1394,7 +1382,7 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 4,
                 format!("Hex: #{r:02x}{g:02x}{b:02x}"),
-                Style::default().fg(Color::White),
+                styles.text,
             );
             buf.set_string(
                 info_x,
@@ -1410,9 +1398,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 8,
             btn_inherit,
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            styles.shortcut_key.add_modifier(Modifier::BOLD),
         );
 
         // Bottom status hint
@@ -1420,12 +1406,7 @@ impl ColorPickerModal {
         let badge_line = Line::from(vec![
             Span::styled(" [", styles.border),
             if self.current_color == Color::Reset {
-                Span::styled(
-                    "-1",
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                )
+                Span::styled("-1", styles.shortcut_key.add_modifier(Modifier::BOLD))
             } else {
                 Span::styled("██", Style::default().fg(Color::Indexed(self.selected_256)))
             },
@@ -1507,16 +1488,9 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 1,
                 "[Inherit]",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
+                styles.shortcut_key.add_modifier(Modifier::BOLD),
             );
-            buf.set_string(
-                info_x,
-                info_y + 3,
-                "Value: Inherit",
-                Style::default().fg(Color::White),
-            );
+            buf.set_string(info_x, info_y + 3, "Value: Inherit", styles.text);
         } else {
             buf.set_string(
                 info_x,
@@ -1548,9 +1522,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 8,
             "[ Inherit (-1) ]",
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            styles.shortcut_key.add_modifier(Modifier::BOLD),
         );
 
         let badge_y = inner.y + inner.height.saturating_sub(1);
@@ -1622,16 +1594,9 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 1,
                 "[Inherit]",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
+                styles.shortcut_key.add_modifier(Modifier::BOLD),
             );
-            buf.set_string(
-                info_x,
-                info_y + 3,
-                "Value: Inherit",
-                Style::default().fg(Color::White),
-            );
+            buf.set_string(info_x, info_y + 3, "Value: Inherit", styles.text);
         } else {
             buf.set_string(
                 info_x,
@@ -1664,9 +1629,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 8,
             "[ Inherit (-1) ]",
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            styles.shortcut_key.add_modifier(Modifier::BOLD),
         );
 
         let badge_y = inner.y + inner.height.saturating_sub(1);
@@ -1775,9 +1738,7 @@ impl ColorPickerModal {
                     hue_x + hue_w,
                     hue_y + hy,
                     "◀",
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
+                    styles.accent.add_modifier(Modifier::BOLD),
                 );
             }
         }
@@ -1811,7 +1772,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 5,
             format!("R:{:<3} G:{:<3} B:{:<3}", r, g, b),
-            Style::default().fg(Color::White),
+            styles.text,
         );
         buf.set_string(
             info_x,
@@ -1905,7 +1866,7 @@ impl ColorPickerModal {
             center_x + 14,
             start_y + 2,
             "[ Clear ]",
-            styles.text.add_modifier(Modifier::BOLD),
+            styles.modal_cancel_button.add_modifier(Modifier::BOLD),
         );
         buf.set_string(
             center_x + 25,
@@ -1917,7 +1878,7 @@ impl ColorPickerModal {
             center_x + 36,
             start_y + 2,
             "[ Select ]",
-            styles.accent.add_modifier(Modifier::BOLD),
+            styles.modal_yes_button.add_modifier(Modifier::BOLD),
         );
 
         let (r, g, b) = color_to_rgb(self.current_color);
@@ -1944,7 +1905,7 @@ impl ColorPickerModal {
             center_x,
             start_y + 9,
             format!("RGB Channels:  Red: {:3}  Green: {:3}  Blue: {:3}", r, g, b),
-            Style::default().fg(Color::White),
+            styles.text,
         );
         buf.set_string(
             center_x,

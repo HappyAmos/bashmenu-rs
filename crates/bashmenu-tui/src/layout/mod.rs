@@ -37,13 +37,32 @@ pub fn resolve_layout_token(styles: &ResolvedThemeStyles, token: Option<&str>) -
         Some("highlight") | Some("highlight_text") | Some("selected") => styles.highlight,
         Some("title") => styles.title,
         Some("border") => Style::default().fg(styles.border).bg(styles.background),
+        Some("inner_border") => Style::default()
+            .fg(styles.inner_border)
+            .bg(styles.background),
         Some("divider") => styles.divider,
         Some("accent") => styles.accent,
+        Some("selection") => styles.selection,
+        Some("selected_tab") | Some("selected_tab_text") => styles.selected_tab,
+        Some("unselected_tab") => styles.unselected_tab,
+        Some("input_box") | Some("input_box_text") => styles.input_box,
+        Some("input_box_unfocused") | Some("input_box_unfocused_text") => {
+            styles.input_box_unfocused
+        }
+        Some("line_numbers") => styles.line_numbers,
+        Some("whitespace") => styles.whitespace,
         Some("shortcut_key") => styles.shortcut_key,
+        Some("key_color") => styles.key_color,
         Some("help_text") => styles.help_text,
         Some("plugin") => styles.plugin,
         Some("gutter") | Some("status_text") => styles.gutter,
         Some("footer") => styles.footer,
+        Some("window_close_button") => styles.window_close_button,
+        Some("scrollbar") => styles.scrollbar,
+        Some("shadow") => styles.shadow,
+        Some("modal_yes_button") => styles.modal_yes_button,
+        Some("modal_no_button") => styles.modal_no_button,
+        Some("modal_cancel_button") => styles.modal_cancel_button,
         Some("background") => Style::default().bg(styles.background),
         _ => styles.text,
     }

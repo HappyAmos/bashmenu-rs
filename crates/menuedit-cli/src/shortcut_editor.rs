@@ -627,7 +627,7 @@ impl LeaderSettingsModal {
 
         let base_bg = styles.background;
         let label_style = styles.text.bg(base_bg);
-        let active_style = styles.text.bg(base_bg).add_modifier(Modifier::REVERSED);
+        let active_style = styles.highlight.add_modifier(Modifier::BOLD);
         let hint_style = styles.help_text.bg(base_bg);
         let err_style = Style::default()
             .fg(styles.toast_error)
@@ -692,12 +692,12 @@ impl LeaderSettingsModal {
         let save_style = if self.focus_idx == 4 {
             active_style
         } else {
-            styles.shortcut_key.bg(base_bg)
+            styles.modal_yes_button.bg(base_bg)
         };
         let cancel_style = if self.focus_idx == 5 {
             active_style
         } else {
-            styles.help_text.bg(base_bg)
+            styles.modal_cancel_button.bg(base_bg)
         };
         let center_x = inner.x + inner.width / 2;
         let right_bound = inner.x + inner.width;
@@ -1294,7 +1294,7 @@ impl ShortcutEditModal {
 
         let base_bg = styles.background;
         let label_style = styles.text.bg(base_bg);
-        let active_style = styles.text.bg(base_bg).add_modifier(Modifier::REVERSED);
+        let active_style = styles.highlight.add_modifier(Modifier::BOLD);
         let hint_style = styles.help_text.bg(base_bg);
         let err_style = Style::default()
             .fg(styles.toast_error)
@@ -1568,12 +1568,12 @@ impl ShortcutEditModal {
         let save_style = if self.focus_idx == 13 {
             active_style
         } else {
-            styles.shortcut_key.bg(base_bg)
+            styles.modal_yes_button.bg(base_bg)
         };
         let cancel_style = if self.focus_idx == 14 {
             active_style
         } else {
-            styles.help_text.bg(base_bg)
+            styles.modal_cancel_button.bg(base_bg)
         };
         let center_x = inner.x + inner.width / 2;
         let save_x = center_x.saturating_sub(24).max(inner.x + 1);
@@ -2631,7 +2631,7 @@ pub fn render_shortcut_editor_screen(
     buf.set_string(2, 2, &clipped_hdr, hdr_style);
     if left_w > 4 {
         let sep = "─".repeat(left_w.saturating_sub(4) as usize);
-        buf.set_string(2, 3, &sep, Style::default().fg(styles.border).bg(base_bg));
+        buf.set_string(2, 3, &sep, styles.divider.bg(base_bg));
     }
 
     // Left pane list (reserving 1 row above bottom border per invariant)
@@ -2692,13 +2692,13 @@ pub fn render_shortcut_editor_screen(
             for r in 0..list_avail_rows {
                 buf[(sb_x, list_start_y + r as u16)]
                     .set_symbol("│")
-                    .set_style(Style::default().fg(styles.border).bg(base_bg));
+                    .set_style(styles.scrollbar.bg(base_bg).add_modifier(Modifier::DIM));
             }
             let thumb_pos = (state.selected_idx * list_avail_rows.saturating_sub(1))
                 / total.saturating_sub(1).max(1);
             buf[(sb_x, list_start_y + thumb_pos as u16)]
                 .set_symbol("█")
-                .set_style(styles.shortcut_key.bg(base_bg));
+                .set_style(styles.scrollbar.bg(base_bg));
         }
     }
 
@@ -2710,9 +2710,9 @@ pub fn render_shortcut_editor_screen(
         let y = 2 + i as u16;
         let clipped: String = line.chars().take(right_avail_w).collect();
         let st = if line.ends_with("Configuration") || line.ends_with("Properties") {
-            styles.shortcut_key.bg(base_bg).add_modifier(Modifier::BOLD)
+            styles.title.bg(base_bg).add_modifier(Modifier::BOLD)
         } else if line.starts_with('─') {
-            Style::default().fg(styles.border).bg(base_bg)
+            styles.divider.bg(base_bg)
         } else {
             styles.text.bg(base_bg)
         };
@@ -2817,7 +2817,7 @@ fn draw_input(
         let ch = input.chars.get(idx).copied().unwrap_or(' ');
         let mut st = base;
         if sel.is_some_and(|(a, b)| idx >= a && idx < b) {
-            st = cursor_st;
+            st = styles.selection;
         }
         if focused && idx == input.cursor {
             st = cursor_st;

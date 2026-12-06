@@ -67,7 +67,10 @@ pub use style::{
     parse_style_pair_with_tier, ColorTier, ResolvedSyntaxPalette, ResolvedThemeStyles,
     ThemeActivity,
 };
-pub use terminal::{ensure_terminal_sane, TerminalGuard, TerminalOutput};
+pub use terminal::{
+    ensure_terminal_sane, pop_window_title, push_window_title, runtime_window_title,
+    set_window_title, TerminalGuard, TerminalOutput,
+};
 pub use text_input::TextInput;
 pub use toast::{ActiveToast, ToastRack};
 pub use transition::{
@@ -94,6 +97,7 @@ pub fn install_panic_hook() {
             std::io::stdout(),
             crossterm::event::PopKeyboardEnhancementFlags
         );
+        pop_window_title(&mut std::io::stdout());
         let _ = crossterm::execute!(
             std::io::stdout(),
             crossterm::terminal::LeaveAlternateScreen,

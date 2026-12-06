@@ -822,6 +822,7 @@ cli:
     shortcuts: "Ruta al archivo de atajos de teclado personalizados (shortcuts.yml)"
     local: "Cargar y guardar archivos de configuración en el directorio actual"
     repo: "Cargar archivos de configuración desde el directorio defaults del repositorio"
+    no_config: "Iniciar sin archivos de configuración (valores predeterminados en memoria y tema monocromático [ default ])"
     image: "Renderizar imágenes de fondo TrueColor directamente mediante framebuffer"
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
     imarkdown: "Ejecutar un documento Markdown/HTML interactivo ([IMH]) directamente como TUI independiente"
