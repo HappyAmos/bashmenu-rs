@@ -33,6 +33,10 @@ pub const ITEM_TYPES: &[(&str, &str)] = &[
     ("inject_block", "Inject Block (dynamic code block template)"),
     ("theme_selector", "Theme Selector (dynamic theme menu)"),
     ("layout_picker", "Layout Picker (select HTML layout)"),
+    (
+        "builtin",
+        "Built-in Action (help, env, editors, pickers, etc.)",
+    ),
     ("back", "Back Button (returns to parent menu)"),
     ("exit", "Exit Button (terminates application)"),
     ("{divider}", "Visual Divider Line (aesthetic separator)"),

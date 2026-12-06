@@ -775,8 +775,8 @@ impl MenuSchema {
     /// **Options & Settings**, **Help**, and **Exit** (never reading any files
     /// from disk or `{dev_dir}`).
     ///
-    /// Used when `--no-config` is passed or when the active mode's `bashmenu.mnu`
-    /// cannot be found.
+    /// Used when the active mode's `bashmenu.mnu` cannot be found (e.g. Standard,
+    /// `--local`, or `--repo`). `--no-config` uses `MenuSchema::default()` (zero items).
     pub fn minimal_default() -> Self {
         let settings_items = vec![
             MenuItem {

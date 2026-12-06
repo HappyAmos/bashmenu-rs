@@ -944,6 +944,7 @@ impl ItemEditModal {
             MenuItemType::Back => "back".to_string(),
             MenuItemType::ThemeSelector => "theme_selector".to_string(),
             MenuItemType::LayoutPicker => "layout_picker".to_string(),
+            MenuItemType::Builtin => "builtin".to_string(),
             MenuItemType::Other(s) => s.clone(),
             _ => {
                 if item.submenu.is_some() {
@@ -1162,8 +1163,20 @@ impl ItemEditModal {
                 "back" => MenuItemType::Back,
                 "theme_selector" => MenuItemType::ThemeSelector,
                 "layout_picker" => MenuItemType::LayoutPicker,
+                "builtin" => MenuItemType::Builtin,
                 other => MenuItemType::Other(other.to_string()),
             };
+        }
+        if new_type == "builtin" {
+            let cur = self.action_input.as_string();
+            let cur_trimmed = cur.trim();
+            let is_known = bashmenu_core::BUILTIN_ACTIONS
+                .iter()
+                .any(|(m, _)| m.eq_ignore_ascii_case(cur_trimmed));
+            if !is_known {
+                self.action_input
+                    .set_text(bashmenu_core::BUILTIN_ACTIONS[0].0);
+            }
         }
         if new_type == "confirm"
             && self.on_yes_input.as_string().is_empty()
@@ -1262,6 +1275,7 @@ impl ItemEditModal {
             "config" | "toggle" | "radio" => t!("menuedit.action_lbl_config"),
             "python" => t!("menuedit.action_lbl_python"),
             "submenu" => t!("menuedit.action_lbl_submenu"),
+            "builtin" => "Built-in Action (Left/Right/Space to cycle):".to_string(),
             _ => t!("menuedit.action_lbl_generic"),
         }
     }
@@ -1287,6 +1301,7 @@ impl ItemEditModal {
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
             "layout_picker" => "[LAY]",
+            "builtin" => "[BLT]",
             "back" => "[BCK]",
             "exit" => "[EXT]",
             _ => "[???]",
@@ -1310,6 +1325,7 @@ impl ItemEditModal {
             "inject_block" => "Inject Block",
             "theme_selector" => "Theme Selector",
             "layout_picker" => "Layout Picker",
+            "builtin" => "Built-in Action",
             "back" => "Back Button",
             "exit" => "Exit Button",
             other => other,
@@ -1400,6 +1416,29 @@ impl ItemEditModal {
             FocusControl::ChangeTypeBtn => {
                 if matches!(code, KeyCode::Enter | KeyCode::Char(' ')) {
                     return ItemEditResult::ChangeType;
+                }
+            }
+            FocusControl::ActionInput if self.current_type == "builtin" => {
+                let len = bashmenu_core::BUILTIN_ACTIONS.len();
+                let cur = self.action_input.as_string();
+                let cur_idx = bashmenu_core::BUILTIN_ACTIONS
+                    .iter()
+                    .position(|(m, _)| m.eq_ignore_ascii_case(cur.trim()))
+                    .unwrap_or(0);
+                match code {
+                    KeyCode::Left | KeyCode::Char('h') => {
+                        let next_idx = (cur_idx + len - 1) % len;
+                        self.action_input
+                            .set_text(bashmenu_core::BUILTIN_ACTIONS[next_idx].0);
+                        return ItemEditResult::Continue;
+                    }
+                    KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') | KeyCode::Enter => {
+                        let next_idx = (cur_idx + 1) % len;
+                        self.action_input
+                            .set_text(bashmenu_core::BUILTIN_ACTIONS[next_idx].0);
+                        return ItemEditResult::Continue;
+                    }
+                    _ => return ItemEditResult::Continue,
                 }
             }
             FocusControl::SaveBtn => {
@@ -2283,6 +2322,21 @@ impl ItemEditModal {
                         selection: self.action_input.selection_range(),
                         btn_ctrl: FocusControl::ActionBrowseBtn,
                         scroll_offset: self.action_input.scroll_offset,
+                    });
+                } else if self.current_type == "builtin" {
+                    let cur = self.action_input.as_string();
+                    let cur_idx = bashmenu_core::BUILTIN_ACTIONS
+                        .iter()
+                        .position(|(m, _)| m.eq_ignore_ascii_case(cur.trim()))
+                        .unwrap_or(0);
+                    let (macro_str, loc_key) = bashmenu_core::BUILTIN_ACTIONS[cur_idx];
+                    let display = format!("< {} ({}) >", macro_str, t!(loc_key));
+                    form_lines.push(FormRow::Input {
+                        ctrl: FocusControl::ActionInput,
+                        text: display,
+                        cursor: 0,
+                        selection: None,
+                        scroll_offset: 0,
                     });
                 } else {
                     form_lines.push(FormRow::Input {

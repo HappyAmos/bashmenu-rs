@@ -382,9 +382,9 @@ fn main() -> Result<()> {
         bashmenu_core::resolve_app_path("bashmenu.mnu")
     };
     let mut menu = if menu_path.exists() {
-        load_menu(&menu_path).unwrap_or_else(|_| MenuSchema::minimal_default())
+        load_menu(&menu_path).unwrap_or_default()
     } else {
-        MenuSchema::minimal_default()
+        MenuSchema::default()
     };
 
     let themes_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"));

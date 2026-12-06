@@ -46,6 +46,7 @@ common:
     gutter: "Panel"
     themeedit: "EditorTemas"
     shortcutedit: "EditorAtajos"
+    env: "Entorno"
     back: "Atrás"
     quit: "Salir"
     select: "Seleccionar"
