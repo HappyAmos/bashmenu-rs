@@ -773,6 +773,8 @@ impl ResolvedThemeStyles {
                 self.background = bg;
             }
         }
+        let has_concrete =
+            |key: &str| -> bool { p.get(key).is_some_and(|v| !is_inherited_color_value(v)) };
         if let Some(st) = p
             .get("border")
             .filter(|v| !is_inherited_color_value(v))
@@ -780,7 +782,7 @@ impl ResolvedThemeStyles {
         {
             if let Some(fg) = st.fg {
                 self.border = fg;
-                if !is_override && !p.contains_key("inner_border") {
+                if !is_override && !has_concrete("inner_border") {
                     self.inner_border = fg;
                 }
             }
@@ -808,10 +810,10 @@ impl ResolvedThemeStyles {
         {
             let merged = merge_style_pair(self.text, st, None);
             self.text = merged;
-            if !is_override && !p.contains_key("plugin") {
+            if !is_override && !has_concrete("plugin") {
                 self.plugin = merged;
             }
-            if !is_override && !p.contains_key("unselected_tab") {
+            if !is_override && !has_concrete("unselected_tab") {
                 self.unselected_tab = merged.add_modifier(Modifier::DIM);
             }
         }
@@ -838,7 +840,7 @@ impl ResolvedThemeStyles {
         {
             let merged = merge_style_pair(self.accent, st, None);
             self.accent = merged;
-            if !is_override && !p.contains_key("modal_yes_button") {
+            if !is_override && !has_concrete("modal_yes_button") {
                 self.modal_yes_button = merged.add_modifier(Modifier::BOLD);
             }
         }
@@ -856,10 +858,10 @@ impl ResolvedThemeStyles {
         {
             let merged = merge_style_pair(self.gutter, st, None);
             self.gutter = merged;
-            if !is_override && !p.contains_key("whitespace") {
+            if !is_override && !has_concrete("whitespace") {
                 self.whitespace = merged;
             }
-            if !is_override && !p.contains_key("line_numbers") {
+            if !is_override && !has_concrete("line_numbers") {
                 self.line_numbers = merged;
             }
         }
@@ -898,7 +900,7 @@ impl ResolvedThemeStyles {
         {
             let merged = merge_style_pair(self.selection, st, None);
             self.selection = merged;
-            if !is_override && !p.contains_key("selected_tab") {
+            if !is_override && !has_concrete("selected_tab") {
                 self.selected_tab = merged.add_modifier(Modifier::BOLD);
             }
         }
@@ -914,7 +916,9 @@ impl ResolvedThemeStyles {
             .filter(|v| !is_inherited_color_value(v))
             .and_then(|v| parse_color_value_with_tier(v, tier))
         {
-            self.selected_tab = self.selected_tab.fg(fg);
+            if fg != Color::Reset {
+                self.selected_tab = self.selected_tab.fg(fg);
+            }
         }
         if let Some(st) = p
             .get("input_box")
@@ -923,7 +927,7 @@ impl ResolvedThemeStyles {
         {
             let merged = merge_style_pair(self.input_box, st, None);
             self.input_box = merged;
-            if !is_override && !p.contains_key("input_box_unfocused") {
+            if !is_override && !has_concrete("input_box_unfocused") {
                 self.input_box_unfocused = merged.add_modifier(Modifier::DIM);
             }
         }
@@ -932,10 +936,12 @@ impl ResolvedThemeStyles {
             .filter(|v| !is_inherited_color_value(v))
             .and_then(|v| parse_color_value_with_tier(v, tier))
         {
-            self.input_box = self.input_box.fg(fg);
-            if !is_override && !p.contains_key("input_box_unfocused_text") {
-                self.input_box_unfocused =
-                    self.input_box_unfocused.fg(fg).add_modifier(Modifier::DIM);
+            if fg != Color::Reset {
+                self.input_box = self.input_box.fg(fg);
+                if !is_override && !has_concrete("input_box_unfocused_text") {
+                    self.input_box_unfocused =
+                        self.input_box_unfocused.fg(fg).add_modifier(Modifier::DIM);
+                }
             }
         }
         if let Some(st) = p
@@ -950,7 +956,9 @@ impl ResolvedThemeStyles {
             .filter(|v| !is_inherited_color_value(v))
             .and_then(|v| parse_color_value_with_tier(v, tier))
         {
-            self.input_box_unfocused = self.input_box_unfocused.fg(fg);
+            if fg != Color::Reset {
+                self.input_box_unfocused = self.input_box_unfocused.fg(fg);
+            }
         }
         if let Some(st) = p
             .get("unselected_tab")
@@ -966,7 +974,7 @@ impl ResolvedThemeStyles {
         {
             let merged = merge_style_pair(self.shortcut_key, st, Some(Modifier::BOLD));
             self.shortcut_key = merged;
-            if !is_override && !p.contains_key("key_color") {
+            if !is_override && !has_concrete("key_color") {
                 self.key_color = merged;
             }
         }
@@ -1073,17 +1081,44 @@ impl ResolvedThemeStyles {
                 tier,
                 ..Default::default()
             };
-            if tier == ColorTier::Color8 {
-                r.border = Color::Cyan;
-                r.inner_border = Color::Cyan;
-                r.toast_info = Color::Green;
-                r.toast_warning = Color::Yellow;
-                r.toast_error = Color::Red;
-                r.accent = Style::default().fg(Color::Cyan);
-            } else if tier == ColorTier::Color16 {
-                r.toast_info = Color::LightGreen;
-                r.toast_warning = Color::LightYellow;
-                r.toast_error = Color::LightRed;
+            if matches!(tier, ColorTier::Color8 | ColorTier::Color16) {
+                let ds = |c: Color| downsample_color_to_tier(c, tier);
+                let ds_st = |s: Style| {
+                    let mut out = s;
+                    if let Some(fg) = out.fg {
+                        out = out.fg(ds(fg));
+                    }
+                    if let Some(bg) = out.bg {
+                        out = out.bg(ds(bg));
+                    }
+                    out
+                };
+                r.border = ds(r.border);
+                r.inner_border = ds(r.inner_border);
+                r.accent = ds_st(r.accent);
+                r.footer = ds_st(r.footer);
+                r.gutter = ds_st(r.gutter);
+                r.shadow = ds_st(r.shadow);
+                r.input_box = ds_st(r.input_box);
+                r.input_box_unfocused = ds_st(r.input_box_unfocused);
+                r.unselected_tab = ds_st(r.unselected_tab);
+                r.line_numbers = ds_st(r.line_numbers);
+                r.whitespace = ds_st(r.whitespace);
+                r.modal_yes_button = ds_st(r.modal_yes_button);
+                r.modal_no_button = ds_st(r.modal_no_button);
+                r.modal_cancel_button = ds_st(r.modal_cancel_button);
+                if tier == ColorTier::Color8 {
+                    r.border = Color::Cyan;
+                    r.inner_border = Color::Cyan;
+                    r.toast_info = Color::Green;
+                    r.toast_warning = Color::Yellow;
+                    r.toast_error = Color::Red;
+                    r.accent = Style::default().fg(Color::Cyan);
+                } else {
+                    r.toast_info = Color::LightGreen;
+                    r.toast_warning = Color::LightYellow;
+                    r.toast_error = Color::LightRed;
+                }
             }
             r
         };

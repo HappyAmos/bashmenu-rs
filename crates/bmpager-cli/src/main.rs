@@ -74,9 +74,9 @@ fn main() {
     // 4. Markdown rendering is strictly opt-in via `--markdown` / `-m`
     let is_markdown = args.markdown;
 
-    // 5. Resolve active BashMenu theme syntax palette only when colors/syntax are active
-    let syntax_palette = if args.strip_colors || (!is_markdown && args.no_syntax) {
-        bashmenu_tui::ResolvedSyntaxPalette::default()
+    // 5. Resolve active BashMenu theme syntax palette (using monochrome default under --strip-colors)
+    let syntax_palette = if args.strip_colors {
+        bashmenu_tui::ResolvedSyntaxPalette::builtin_default()
     } else {
         load_active_syntax_palette(args.theme.as_deref())
     };

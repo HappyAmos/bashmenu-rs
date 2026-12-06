@@ -804,7 +804,7 @@ impl FilePickerModal {
         if self.is_save_as {
             let sep_y = inner.y + inner.height.saturating_sub(4);
             let sep_w = inner.width.saturating_sub(2) as usize;
-            buf.set_string(inner.x + 1, sep_y, "─".repeat(sep_w), styles.footer);
+            buf.set_string(inner.x + 1, sep_y, "─".repeat(sep_w), styles.divider);
 
             let input_y = inner.y + inner.height.saturating_sub(3);
             let is_input_focused = self.focused_control == FilePickerFocus::FileNameInput;
@@ -836,14 +836,18 @@ impl FilePickerModal {
                     String::new()
                 };
 
-                input_spans.push(Span::styled(pre, styles.highlight));
+                let inp_st = styles.input_box;
+                input_spans.push(Span::styled(pre, inp_st));
                 input_spans.push(Span::styled(
                     cursor_ch.to_string(),
-                    styles.highlight.add_modifier(Modifier::REVERSED),
+                    ResolvedThemeStyles::cursor_style_for(inp_st),
                 ));
-                input_spans.push(Span::styled(post, styles.highlight));
+                input_spans.push(Span::styled(post, inp_st));
             } else {
-                input_spans.push(Span::styled(&self.file_name_input, styles.text));
+                input_spans.push(Span::styled(
+                    &self.file_name_input,
+                    styles.input_box_unfocused,
+                ));
             }
             input_spans.push(Span::styled(
                 " ]",
@@ -869,7 +873,7 @@ impl FilePickerModal {
             let save_style = if save_focused {
                 styles.highlight.add_modifier(Modifier::BOLD)
             } else {
-                styles.accent.add_modifier(Modifier::BOLD)
+                styles.modal_yes_button
             };
             let cancel_style = if cancel_focused {
                 styles.highlight.add_modifier(Modifier::BOLD)
@@ -890,7 +894,7 @@ impl FilePickerModal {
             };
             let hidden_x = (inner.x + inner.width).saturating_sub(hidden_tag.len() as u16 + 2);
             if hidden_x > inner.x + 25 {
-                buf.set_string(hidden_x, btn_y, &hidden_tag, styles.gutter);
+                buf.set_string(hidden_x, btn_y, &hidden_tag, styles.help_text);
             }
         } else {
             let btn_y = inner.y + inner.height.saturating_sub(1);
@@ -904,7 +908,7 @@ impl FilePickerModal {
                     )
                 );
                 let clipped_prompt: String = prompt.chars().take(ctrl_w).collect();
-                buf.set_string(inner.x + 2, btn_y, &clipped_prompt, styles.highlight);
+                buf.set_string(inner.x + 2, btn_y, &clipped_prompt, styles.input_box);
             } else {
                 let hidden_tag = if self.show_hidden {
                     format!("[h] {}", t!("common.dialogs.hide_hidden"))
@@ -923,7 +927,7 @@ impl FilePickerModal {
                     format!("{}   {}   {}", select_hint, hidden_tag, cancel_hint)
                 };
                 let clipped_bottom: String = bottom_str.chars().take(ctrl_w).collect();
-                buf.set_string(inner.x + 2, btn_y, &clipped_bottom, styles.gutter);
+                buf.set_string(inner.x + 2, btn_y, &clipped_bottom, styles.help_text);
             }
         }
 

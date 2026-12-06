@@ -564,7 +564,7 @@ fn main() -> Result<()> {
                 }
 
                 // Sub-divider under theme name
-                let sep_style = Style::default().fg(Color::DarkGray);
+                let sep_style = themeedit_styles.divider;
                 let div_w = left_area.width as usize;
                 buf.set_string(left_area.x, left_area.y + 1, "─".repeat(div_w), sep_style);
 
@@ -695,13 +695,7 @@ fn main() -> Result<()> {
                             &b.border_vertical_right,
                             border_style,
                         );
-                        buf.set_string(
-                            area.x + 2,
-                            y,
-                            line,
-                            Style::default()
-                                .fg(themeedit_styles.help_text.fg.unwrap_or(Color::White)),
-                        );
+                        buf.set_string(area.x + 2, y, line, themeedit_styles.help_text);
                     }
                 } else {
                     buf.set_string(area.x, footer_y, &b.border_vertical_left, border_style);
@@ -717,7 +711,7 @@ fn main() -> Result<()> {
                         area.x + 2,
                         footer_y,
                         bottom_spread,
-                        Style::default().fg(themeedit_styles.help_text.fg.unwrap_or(Color::White)),
+                        themeedit_styles.help_text,
                     );
                 }
 

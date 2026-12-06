@@ -1724,7 +1724,7 @@ impl MenuView {
         let title_cap_len = b.title_left_cap.chars().count() + b.title_right_cap.chars().count();
         let max_body_w = w.saturating_sub(6 + title_cap_len);
         let title_vis = visible_text_len(&title_body);
-        let title_base_style = self.styles.text.add_modifier(Modifier::BOLD);
+        let title_base_style = self.styles.title.add_modifier(Modifier::BOLD);
         let (title_spans, title_body_vis) = if title_vis > max_body_w && max_body_w > 0 {
             marquee_overflow = true;
             let stripped = strip_bbcode(&title_body);

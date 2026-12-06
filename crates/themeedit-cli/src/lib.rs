@@ -999,10 +999,32 @@ impl ThemeEditorState {
         let Some(c_map) = &self.current_theme.colors_256 else {
             return true;
         };
-        match find_tier_token_value(c_map, activity, key) {
+        let scalar_inherited = match find_tier_token_value(c_map, activity, key) {
             None => true,
             Some(val) => is_token_value_inherited_for_key(key, val),
+        };
+        if !scalar_inherited {
+            return false;
         }
+        // Paired `*_text` tokens also inherit from their paired array's fg slot (`seq[0]`)
+        // in the same activity map if that slot is concrete.
+        let pair_key = match key {
+            "highlight_text" => Some("highlight"),
+            "selected_tab_text" => Some("selected_tab"),
+            "input_box_text" => Some("input_box"),
+            "input_box_unfocused_text" => Some("input_box_unfocused"),
+            _ => None,
+        };
+        if let Some(pk) = pair_key {
+            if let Some(val) = find_tier_token_value(c_map, activity, pk) {
+                if let Some(fg) = val.as_array().and_then(|s| s.first()) {
+                    if !is_inherited_color_value(fg) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Resets an activity override token to `-1` (or `[-1, -1]`) across tiers.
@@ -2161,9 +2183,7 @@ fn format_yaml_token_display(
                         return Some(s);
                     }
                 }
-                if matches!(key, "highlight" | "input_box" | "input_box_unfocused") {
-                    return None;
-                }
+                return None;
             }
             if let Some(fg_val) = seq.first() {
                 if let Some(s) = format_yaml_scalar_value(fg_val) {
@@ -2271,17 +2291,6 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
                                 }
                             }
                         }
-                        if key == "selection" || key == "selected_tab" {
-                            if let Some(fg) = seq.first() {
-                                if !is_inherited_color_value(fg) {
-                                    if let Some(c) = bashmenu_tui::parse_color_value(fg) {
-                                        if c != Color::Reset {
-                                            return Some(c);
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 return None;
@@ -2310,66 +2319,66 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
 
     match key {
         "background" => styles.background,
-        "title" => styles.title.fg.unwrap_or(Color::White),
-        "text" => styles.text.fg.unwrap_or(Color::White),
-        "highlight" => styles.highlight.bg.unwrap_or(Color::Cyan),
-        "highlight_text" => styles.highlight.fg.unwrap_or(Color::Black),
+        "title" => styles.title.fg.unwrap_or(Color::Reset),
+        "text" => styles.text.fg.unwrap_or(Color::Reset),
+        "highlight" => styles.highlight.bg.unwrap_or(Color::Reset),
+        "highlight_text" => styles.highlight.fg.unwrap_or(Color::Reset),
         "selection" => styles
             .selection
             .bg
             .or(styles.selection.fg)
-            .unwrap_or(Color::Cyan),
+            .unwrap_or(Color::Reset),
         "selected_tab" => styles
             .selected_tab
             .bg
             .or(styles.selected_tab.fg)
-            .unwrap_or(Color::Cyan),
-        "selected_tab_text" => styles.selected_tab.fg.unwrap_or(Color::Black),
-        "input_box" => styles.input_box.bg.unwrap_or(Color::Indexed(236)),
-        "input_box_text" => styles.input_box.fg.unwrap_or(Color::Indexed(254)),
-        "input_box_unfocused" => styles.input_box_unfocused.bg.unwrap_or(Color::Indexed(234)),
-        "input_box_unfocused_text" => styles.input_box_unfocused.fg.unwrap_or(Color::Indexed(244)),
-        "unselected_tab" => styles.unselected_tab.fg.unwrap_or(Color::DarkGray),
-        "line_numbers" => styles.line_numbers.fg.unwrap_or(Color::DarkGray),
-        "whitespace" => styles.whitespace.fg.unwrap_or(Color::DarkGray),
+            .unwrap_or(Color::Reset),
+        "selected_tab_text" => styles.selected_tab.fg.unwrap_or(Color::Reset),
+        "input_box" => styles.input_box.bg.unwrap_or(Color::Reset),
+        "input_box_text" => styles.input_box.fg.unwrap_or(Color::Reset),
+        "input_box_unfocused" => styles.input_box_unfocused.bg.unwrap_or(Color::Reset),
+        "input_box_unfocused_text" => styles.input_box_unfocused.fg.unwrap_or(Color::Reset),
+        "unselected_tab" => styles.unselected_tab.fg.unwrap_or(Color::Reset),
+        "line_numbers" => styles.line_numbers.fg.unwrap_or(Color::Reset),
+        "whitespace" => styles.whitespace.fg.unwrap_or(Color::Reset),
         "border" => styles.border,
         "inner_border" => styles.inner_border,
-        "divider" => styles.divider.fg.unwrap_or(Color::Cyan),
-        "accent" => styles.accent.fg.unwrap_or(Color::LightCyan),
-        "shortcut_key" => styles.shortcut_key.fg.unwrap_or(Color::Yellow),
-        "key_color" => styles.key_color.fg.unwrap_or(Color::Yellow),
-        "help_text" => styles.help_text.fg.unwrap_or(Color::Cyan),
-        "plugin" => styles.plugin.fg.unwrap_or(Color::Cyan),
-        "gutter" => styles.gutter.fg.unwrap_or(Color::DarkGray),
-        "footer" => styles.footer.fg.unwrap_or(Color::DarkGray),
-        "window_close_button" => styles.window_close_button.fg.unwrap_or(Color::Red),
-        "scrollbar" => styles.scrollbar.fg.unwrap_or(Color::Cyan),
-        "shadow" => styles.shadow.fg.unwrap_or(Color::DarkGray),
-        "modal_yes_button" => styles.modal_yes_button.fg.unwrap_or(Color::LightCyan),
-        "modal_no_button" => styles.modal_no_button.fg.unwrap_or(Color::LightRed),
-        "modal_cancel_button" => styles.modal_cancel_button.fg.unwrap_or(Color::DarkGray),
+        "divider" => styles.divider.fg.unwrap_or(Color::Reset),
+        "accent" => styles.accent.fg.unwrap_or(Color::Reset),
+        "shortcut_key" => styles.shortcut_key.fg.unwrap_or(Color::Reset),
+        "key_color" => styles.key_color.fg.unwrap_or(Color::Reset),
+        "help_text" => styles.help_text.fg.unwrap_or(Color::Reset),
+        "plugin" => styles.plugin.fg.unwrap_or(Color::Reset),
+        "gutter" => styles.gutter.fg.unwrap_or(Color::Reset),
+        "footer" => styles.footer.fg.unwrap_or(Color::Reset),
+        "window_close_button" => styles.window_close_button.fg.unwrap_or(Color::Reset),
+        "scrollbar" => styles.scrollbar.fg.unwrap_or(Color::Reset),
+        "shadow" => styles.shadow.fg.unwrap_or(Color::Reset),
+        "modal_yes_button" => styles.modal_yes_button.fg.unwrap_or(Color::Reset),
+        "modal_no_button" => styles.modal_no_button.fg.unwrap_or(Color::Reset),
+        "modal_cancel_button" => styles.modal_cancel_button.fg.unwrap_or(Color::Reset),
         "toast_info" => styles.toast_info,
         "toast_warning" => styles.toast_warning,
         "toast_error" => styles.toast_error,
-        "comment" => styles.syntax.comment.fg.unwrap_or(Color::DarkGray),
-        "keyword" => styles.syntax.keyword.fg.unwrap_or(Color::Magenta),
-        "type_name" => styles.syntax.type_name.fg.unwrap_or(Color::Yellow),
-        "function" => styles.syntax.function.fg.unwrap_or(Color::LightBlue),
-        "string" => styles.syntax.string.fg.unwrap_or(Color::Green),
-        "number" => styles.syntax.number.fg.unwrap_or(Color::LightRed),
-        "constant" => styles.syntax.constant.fg.unwrap_or(Color::LightMagenta),
-        "variable" => styles.syntax.variable.fg.unwrap_or(Color::White),
-        "operator" => styles.syntax.operator.fg.unwrap_or(Color::Cyan),
-        "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::LightYellow),
-        "heading" => styles.syntax.heading.fg.unwrap_or(Color::Cyan),
-        "heading_2" => styles.syntax.heading_2.fg.unwrap_or(Color::Cyan),
-        "heading_3" => styles.syntax.heading_3.fg.unwrap_or(Color::LightYellow),
-        "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::LightYellow),
-        "code" => styles.syntax.code.fg.unwrap_or(Color::Green),
-        "link" => styles.syntax.link.fg.unwrap_or(Color::LightBlue),
-        "quote" => styles.syntax.quote.fg.unwrap_or(Color::DarkGray),
-        "punctuation" => styles.syntax.punctuation.fg.unwrap_or(Color::Gray),
-        _ => Color::White,
+        "comment" => styles.syntax.comment.fg.unwrap_or(Color::Reset),
+        "keyword" => styles.syntax.keyword.fg.unwrap_or(Color::Reset),
+        "type_name" => styles.syntax.type_name.fg.unwrap_or(Color::Reset),
+        "function" => styles.syntax.function.fg.unwrap_or(Color::Reset),
+        "string" => styles.syntax.string.fg.unwrap_or(Color::Reset),
+        "number" => styles.syntax.number.fg.unwrap_or(Color::Reset),
+        "constant" => styles.syntax.constant.fg.unwrap_or(Color::Reset),
+        "variable" => styles.syntax.variable.fg.unwrap_or(Color::Reset),
+        "operator" => styles.syntax.operator.fg.unwrap_or(Color::Reset),
+        "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::Reset),
+        "heading" => styles.syntax.heading.fg.unwrap_or(Color::Reset),
+        "heading_2" => styles.syntax.heading_2.fg.unwrap_or(Color::Reset),
+        "heading_3" => styles.syntax.heading_3.fg.unwrap_or(Color::Reset),
+        "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::Reset),
+        "code" => styles.syntax.code.fg.unwrap_or(Color::Reset),
+        "link" => styles.syntax.link.fg.unwrap_or(Color::Reset),
+        "quote" => styles.syntax.quote.fg.unwrap_or(Color::Reset),
+        "punctuation" => styles.syntax.punctuation.fg.unwrap_or(Color::Reset),
+        _ => Color::Reset,
     }
 }
 

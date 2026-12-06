@@ -244,12 +244,16 @@ pub struct Pager {
 /// on drop.
 struct PagerTerminalGuard {
     keep_alt: bool,
+    restore_title: bool,
 }
 
 impl Drop for PagerTerminalGuard {
     fn drop(&mut self) {
         let mut out = stdout();
         let _ = execute!(out, DisableMouseCapture);
+        if self.restore_title {
+            bashmenu_tui::pop_window_title(&mut out);
+        }
         if !self.keep_alt {
             let _ = execute!(out, Show, LeaveAlternateScreen);
         }
@@ -685,15 +689,21 @@ impl Pager {
     /// Runs the interactive pager event loop until the user exits.
     pub fn run(&mut self) -> anyhow::Result<()> {
         let keep_alt = std::env::var("BASHMENU_CHILD_ALT").as_deref() == Ok("1");
+        let window_title = bashmenu_tui::runtime_window_title();
         enable_raw_mode()?;
         let mut out = stdout();
         if keep_alt {
             execute!(out, EnableMouseCapture, Hide)?;
+            bashmenu_tui::set_window_title(&mut out, &window_title);
         } else {
             execute!(out, EnterAlternateScreen, EnableMouseCapture, Hide)?;
+            bashmenu_tui::push_window_title(&mut out, &window_title);
         }
         out.flush()?;
-        let _guard = PagerTerminalGuard { keep_alt };
+        let _guard = PagerTerminalGuard {
+            keep_alt,
+            restore_title: !keep_alt,
+        };
 
         let prev_cols = self.cols;
         self.query_size();
@@ -1285,9 +1295,23 @@ impl Pager {
                 }
 
                 if d_idx == sel {
+                    let sel_esc = if self.args.strip_colors {
+                        "\x1b[7m".to_string()
+                    } else {
+                        format!(
+                            "{}\x1b[7m",
+                            self.syntax_palette.ansi_escape_for_token(
+                                bashmenu_core::SyntaxToken::Heading,
+                                true,
+                                false,
+                                false,
+                                false
+                            )
+                        )
+                    };
                     modal_frame.push_str(&format!(
-                        "\x1b[{};1H\x1b[1;37;44m>{}\x1b[0m\x1b[K\n",
-                        row, display_str
+                        "\x1b[{};1H{}>{}\x1b[0m\x1b[K\n",
+                        row, sel_esc, display_str
                     ));
                 } else {
                     modal_frame
@@ -1693,6 +1717,8 @@ impl Pager {
         bashmenu_tui::ensure_terminal_sane();
         enable_raw_mode()?;
         execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, Hide)?;
+        let window_title = bashmenu_tui::runtime_window_title();
+        bashmenu_tui::set_window_title(&mut stdout(), &window_title);
         stdout().flush()?;
 
         if let Some(err) = err_msg {

@@ -310,7 +310,7 @@ impl RadioModal {
             };
 
             let row_style = if is_cursor {
-                styles.accent.add_modifier(Modifier::REVERSED)
+                styles.highlight.add_modifier(Modifier::BOLD)
             } else if is_checked {
                 styles.accent
             } else {
@@ -342,12 +342,12 @@ impl RadioModal {
         };
 
         let ok_style = if ok_focused {
-            styles.accent.add_modifier(Modifier::REVERSED)
+            styles.highlight.add_modifier(Modifier::BOLD)
         } else {
             styles.modal_yes_button
         };
         let cancel_style = if cancel_focused {
-            styles.accent.add_modifier(Modifier::REVERSED)
+            styles.highlight.add_modifier(Modifier::BOLD)
         } else {
             styles.modal_cancel_button
         };

@@ -2709,10 +2709,13 @@ fn test_notebook_viewer_and_editor_ui_bugfixes() {
     let einner2 = editor2.render(area, &styles, &mut ebuf2);
     // Trailing cursor cell at (einner2.x + 2 + wrap_w, einner2.y + 1) must have cursor bg (non-Reset/non-background)
     let cursor_cell = &ebuf2[(einner2.x + 2 + wrap_w as u16, einner2.y + 1)];
-    assert_eq!(
-        cursor_cell.bg,
-        styles.text.fg.unwrap_or(Color::White),
-        "Cursor at end of full-width line must remain visible"
+    assert!(
+        cursor_cell
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+            || cursor_cell.bg == styles.text.fg.unwrap_or(Color::White),
+        "Cursor at end of full-width line must remain visible (cell={:?})",
+        cursor_cell
     );
 
     let e_has_tees = (einner2.y + 1..einner2.y + einner2.height).any(|y| {

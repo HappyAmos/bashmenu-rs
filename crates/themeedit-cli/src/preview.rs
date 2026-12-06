@@ -1221,7 +1221,14 @@ pub fn render_preview_pane_with_layout(
             buf.set_string(mod_x, m_div_y, &b.left_tee, border_style);
             buf.set_string(mod_x + mod_w - 1, m_div_y, &b.right_tee, border_style);
             let m_div_str = "─".repeat(mod_w.saturating_sub(2) as usize);
-            buf.set_string(mod_x + 1, m_div_y, &m_div_str, border_style);
+            let m_div_style = if preview_styles.divider.bg.is_none()
+                || preview_styles.divider.bg == Some(Color::Reset)
+            {
+                preview_styles.divider.bg(preview_styles.background)
+            } else {
+                preview_styles.divider
+            };
+            buf.set_string(mod_x + 1, m_div_y, &m_div_str, m_div_style);
 
             // Modal Help Gutter Text
             let m_gutter_y = mod_y + mod_h.saturating_sub(2);
@@ -1233,7 +1240,7 @@ pub fn render_preview_pane_with_layout(
                     mod_x + mod_w - 2 - m_stat.len() as u16,
                     m_gutter_y,
                     m_stat,
-                    preview_styles.help_text,
+                    preview_styles.gutter,
                 );
             }
 

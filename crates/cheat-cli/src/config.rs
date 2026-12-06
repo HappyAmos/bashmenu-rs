@@ -47,7 +47,8 @@ pub fn get_config_path() -> Result<PathBuf> {
                 return Ok(p);
             }
         }
-        bashmenu_core::RuntimePathMode::Standard => {}
+        bashmenu_core::RuntimePathMode::Standard
+        | bashmenu_core::RuntimePathMode::NoConfig { .. } => {}
     }
 
     let user_cfg = bashmenu_core::get_user_config_dir().join("cheat.yml");

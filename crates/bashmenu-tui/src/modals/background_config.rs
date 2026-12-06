@@ -11,7 +11,7 @@ use bashmenu_core::{t, WallpaperConfig};
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 
 /// Focusable interactive control fields in the background configuration modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -505,45 +505,15 @@ impl BackgroundConfigModal {
         let (inner_area, dialog_w, dialog_h) = self.compute_layout(area);
         render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
 
-        let label_style = if styles.use_unfocused_input_brackets {
-            styles.accent.add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(styles.accent.fg.unwrap_or(Color::Cyan))
-                .add_modifier(Modifier::BOLD)
-        };
+        let label_style = styles.accent.add_modifier(Modifier::BOLD);
         let normal_input_style = styles.input_box_unfocused;
         let focused_input_style = styles.input_box.add_modifier(Modifier::BOLD);
-        let btn_normal = if styles.use_unfocused_input_brackets {
-            styles.text
-        } else {
-            Style::default()
-                .fg(styles.text.fg.unwrap_or(Color::White))
-                .bg(Color::Rgb(45, 48, 58))
-        };
-        let btn_focused = if styles.use_unfocused_input_brackets {
-            styles.highlight.add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
-        };
-        let btn_danger = if styles.use_unfocused_input_brackets {
-            styles.modal_no_button
-        } else {
-            Style::default()
-                .fg(Color::White)
-                .bg(Color::Rgb(160, 40, 40))
-        };
-        let btn_danger_focused = if styles.use_unfocused_input_brackets {
-            styles.highlight.add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::LightRed)
-                .add_modifier(Modifier::BOLD)
-        };
+        let btn_normal = styles.input_box_unfocused;
+        let btn_focused = styles.highlight.add_modifier(Modifier::BOLD);
+        let btn_danger = styles.modal_no_button;
+        let btn_danger_focused = styles
+            .modal_no_button
+            .add_modifier(Modifier::REVERSED | Modifier::BOLD);
 
         let y_start = inner_area.y + 1;
         let left_x = inner_area.x + 2;
@@ -687,7 +657,7 @@ impl BackgroundConfigModal {
         let b_apply_st = if self.focus == BackgroundFocus::Apply {
             btn_focused
         } else {
-            btn_normal
+            styles.modal_yes_button
         };
         let b_remove_st = if self.focus == BackgroundFocus::Remove {
             btn_danger_focused

@@ -1018,16 +1018,15 @@ impl NoteEditorModal {
                 buf.set_string(inner.x + 2, y, " ".repeat(vline.indent_margin), line_style);
             }
 
-            let fg = line_style.fg.unwrap_or(Color::White);
-            let bg = line_style.bg.unwrap_or(styles.background);
-            let cursor_style = Style::default().fg(bg).bg(fg).add_modifier(Modifier::BOLD);
+            let cursor_style =
+                ResolvedThemeStyles::cursor_style_for(line_style).add_modifier(Modifier::BOLD);
 
             for (col_idx, &c) in vline.chars.iter().enumerate() {
                 let logical_col = vline.start_col + col_idx;
                 let is_selected = self.is_pos_selected(vline.logical_row, logical_col);
                 let is_cursor = vline.cursor_col_in_chunk == Some(col_idx);
                 let cell_style = if is_selected {
-                    line_style.add_modifier(Modifier::REVERSED)
+                    styles.selection
                 } else if is_cursor {
                     cursor_style
                 } else {
@@ -1039,12 +1038,7 @@ impl NoteEditorModal {
             // If cursor is at or beyond end of line chunk
             if let Some(c_col) = vline.cursor_col_in_chunk {
                 if c_col >= vline.chars.len() && vline.indent_margin + c_col < inner_w {
-                    buf.set_string(
-                        line_start_x + c_col as u16,
-                        y,
-                        " ",
-                        Style::default().fg(bg).bg(fg),
-                    );
+                    buf.set_string(line_start_x + c_col as u16, y, " ", cursor_style);
                 }
             }
         }

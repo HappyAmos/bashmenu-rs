@@ -129,7 +129,8 @@ pub fn resolve_wallpaper_path(path_str: &str) -> Option<PathBuf> {
                 candidates.push(PathBuf::from(bdir).join(&expanded_path));
             }
         }
-        bashmenu_core::RuntimePathMode::Standard => {
+        bashmenu_core::RuntimePathMode::Standard
+        | bashmenu_core::RuntimePathMode::NoConfig { .. } => {
             if p.is_file() {
                 return Some(p.to_path_buf());
             }

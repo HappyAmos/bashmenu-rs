@@ -256,7 +256,7 @@ impl ItemTypePickerModal {
                 inner.x + inner.width.saturating_sub(3),
                 inner.y + 1,
                 "▲",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
         if self.scroll_offset + content_h < ITEM_TYPES.len() {
@@ -264,7 +264,7 @@ impl ItemTypePickerModal {
                 inner.x + inner.width.saturating_sub(3),
                 inner.y + content_h as u16,
                 "▼",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
 
@@ -282,7 +282,7 @@ impl ItemTypePickerModal {
             footer_x.max(inner.x + 1),
             footer_y,
             &clipped_footer,
-            styles.gutter.add_modifier(Modifier::DIM),
+            styles.help_text,
         );
 
         inner

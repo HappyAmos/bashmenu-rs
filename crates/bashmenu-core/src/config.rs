@@ -781,7 +781,8 @@ pub fn resolve_app_path<P: AsRef<Path>>(target: P) -> PathBuf {
             }
             return local_path;
         }
-        crate::macro_engine::RuntimePathMode::Standard => {}
+        crate::macro_engine::RuntimePathMode::Standard
+        | crate::macro_engine::RuntimePathMode::NoConfig { .. } => {}
     }
 
     let user_cfg_dir = get_user_config_dir();

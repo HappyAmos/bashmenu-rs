@@ -6,7 +6,7 @@ use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Modifier;
 
 /// Conflict resolution choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,12 +233,10 @@ impl NoteConflictModal {
         let labels = self.button_labels(inner.width);
         let right_bound = inner.x + inner.width;
 
-        let normal_style = styles.text;
         let focused_style = styles.highlight.add_modifier(Modifier::BOLD);
-        let danger_focused = Style::default()
-            .fg(Color::Black)
-            .bg(Color::LightRed)
-            .add_modifier(Modifier::BOLD);
+        let danger_focused = styles
+            .modal_no_button
+            .add_modifier(Modifier::REVERSED | Modifier::BOLD);
 
         for (idx, (start_x, _)) in positions.into_iter().enumerate() {
             if start_x >= right_bound {
@@ -255,7 +253,11 @@ impl NoteConflictModal {
                     focused_style
                 }
             } else {
-                normal_style
+                match idx {
+                    0 => styles.modal_yes_button,
+                    1 => styles.modal_no_button,
+                    _ => styles.modal_cancel_button,
+                }
             };
             buf.set_string(start_x, btn_y, &clipped_label, st);
         }

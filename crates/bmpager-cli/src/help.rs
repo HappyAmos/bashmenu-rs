@@ -90,9 +90,17 @@ pub fn show_help_modal(
         }
 
         let (b_style, t_style, r_style) = if strip_colors {
-            ("", "", "")
+            (String::new(), String::new(), String::new())
         } else {
-            ("\x1b[1;36m", "\x1b[1;37;44m", "\x1b[0m")
+            let border_esc = syntax_palette.ansi_escape_for_token(
+                bashmenu_core::SyntaxToken::Heading,
+                true,
+                false,
+                false,
+                false,
+            );
+            let title_esc = format!("{}\x1b[7m", border_esc);
+            (border_esc, title_esc, "\x1b[0m".to_string())
         };
 
         let mut out = String::from("\x1b[2J");

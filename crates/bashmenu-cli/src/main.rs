@@ -61,6 +61,9 @@ fn push_error_toast(toast_rack: &mut ToastRack, title: &str, message: String, ti
 /// Persists `config` to `path`, surfacing any save block or I/O failure as an
 /// error toast.
 fn save_config_or_toast(path: &Path, config: &BashMenuConfig, toast_rack: &mut ToastRack) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
     if let Err(e) = save_config(path, config) {
         let title = t!("bashmenu.toast_config_save_blocked");
         push_error_toast(toast_rack, &title, e.to_string(), 6.0);
@@ -216,6 +219,10 @@ struct Cli {
     /// Load configuration files from the repository defaults directory
     #[arg(short, long)]
     repo: bool,
+
+    /// Start with zero configuration files (in-memory defaults and monochrome `[ default ]` theme)
+    #[arg(long = "no-config", conflicts_with_all = ["repo", "local"])]
+    no_config: bool,
 
     /// Render full-resolution TrueColor background images directly via framebuffer
     #[arg(short, long)]
@@ -657,6 +664,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("shortcuts", |a| a.help(t!("cli.bashmenu.shortcuts")))
         .mut_arg("local", |a| a.help(t!("cli.bashmenu.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
+        .mut_arg("no_config", |a| a.help(t!("cli.bashmenu.no_config")))
         .mut_arg("image", |a| a.help(t!("cli.bashmenu.image")))
         .mut_arg("locale", |a| a.help(t!("cli.bashmenu.locale")))
         .mut_arg("imarkdown", |a| a.help(t!("cli.bashmenu.imarkdown")))
@@ -715,6 +723,7 @@ fn main() -> Result<()> {
         });
         std::env::set_var("BASHMENU_REPO_DIR", rdir);
         std::env::remove_var("BASHMENU_LOCAL_DIR");
+        std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
     } else if cli.local {
         let local_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Local {
@@ -722,6 +731,7 @@ fn main() -> Result<()> {
         });
         std::env::set_var("BASHMENU_LOCAL_DIR", &local_cwd);
         std::env::remove_var("BASHMENU_REPO_DIR");
+        std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
         if !bashmenu_core::has_any_local_config(&local_cwd) {
             bashmenu_core::init_locale_from_env(cli.locale.as_deref(), None);
             match prompt_local_workspace_init(&local_cwd)? {
@@ -736,10 +746,20 @@ fn main() -> Result<()> {
                 }
             }
         }
+    } else if cli.no_config {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::NoConfig {
+            cwd: cwd.clone(),
+        });
+        std::env::set_var("BASHMENU_NO_CONFIG_DIR", &cwd);
+        std::env::remove_var("BASHMENU_REPO_DIR");
+        std::env::remove_var("BASHMENU_LOCAL_DIR");
     }
 
     // 2. Load Configuration and Menus
-    let config_path = if let Some(ref cp) = cli.config {
+    let config_path = if cli.no_config {
+        PathBuf::new()
+    } else if let Some(ref cp) = cli.config {
         resolve_file_path(cp, cli.local)
     } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/bashmenu.yml")
@@ -749,7 +769,9 @@ fn main() -> Result<()> {
         bashmenu_core::get_user_config_dir().join("bashmenu.yml")
     };
     let mut startup_config_err: Option<String> = None;
-    let mut config = if config_path.exists() {
+    let mut config = if cli.no_config {
+        BashMenuConfig::default()
+    } else if config_path.exists() {
         match load_config(&config_path) {
             Ok(c) => c,
             Err(e) => {
@@ -790,7 +812,9 @@ fn main() -> Result<()> {
         config.theme = t;
     }
 
-    let menu_path = if let Some(ref mp) = cli.menu {
+    let menu_path = if cli.no_config && cli.menu.is_none() {
+        PathBuf::new()
+    } else if let Some(ref mp) = cli.menu {
         resolve_file_path(mp, cli.local)
     } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/bashmenu.mnu")
@@ -799,7 +823,9 @@ fn main() -> Result<()> {
     } else {
         bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
     };
-    let menu = if menu_path.exists() {
+    let menu = if cli.no_config && cli.menu.is_none() {
+        MenuSchema::default()
+    } else if menu_path.exists() {
         load_menu(&menu_path).unwrap_or_default()
     } else if cli.local {
         let def_menu = defaults_dir.join("bashmenu.mnu");
@@ -822,14 +848,18 @@ fn main() -> Result<()> {
         }
     };
 
-    let shortcuts_path = if let Some(ref sp) = cli.shortcuts {
+    let shortcuts_path = if cli.no_config && cli.shortcuts.is_none() {
+        PathBuf::new()
+    } else if let Some(ref sp) = cli.shortcuts {
         resolve_file_path(sp, cli.local)
     } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/shortcuts.yml")
     } else {
         resolve_shortcuts_path(cli.local)
     };
-    let shortcuts_cfg = if shortcuts_path.exists() {
+    let shortcuts_cfg = if cli.no_config && cli.shortcuts.is_none() {
+        ShortcutsConfig::default()
+    } else if shortcuts_path.exists() {
         load_shortcuts(&shortcuts_path).unwrap_or_default()
     } else if cli.local {
         let def_sc = defaults_dir.join("shortcuts.yml");
@@ -844,7 +874,9 @@ fn main() -> Result<()> {
     let mut shortcut_dispatcher = ShortcutDispatcher::new(shortcuts_cfg.clone());
 
     // 3. Load Themes
-    let themes_path = if let Some(ref rdir) = repo_dir {
+    let themes_path = if cli.no_config {
+        PathBuf::new()
+    } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/bashmenu.themes")
     } else if cli.local {
         PathBuf::from("./bashmenu.themes")
@@ -856,7 +888,9 @@ fn main() -> Result<()> {
             resolve_file_path(Path::new("bashmenu.themes"), false)
         }
     };
-    let mut themes = if themes_path.exists() {
+    let mut themes = if cli.no_config {
+        Default::default()
+    } else if themes_path.exists() {
         load_themes(&themes_path).unwrap_or_default()
     } else if cli.local {
         let def_themes = defaults_dir.join("bashmenu.themes");
@@ -869,7 +903,9 @@ fn main() -> Result<()> {
         Default::default()
     };
 
-    let cheat_path = if let Some(ref rdir) = repo_dir {
+    let cheat_path = if cli.no_config {
+        PathBuf::new()
+    } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/cheat.yml")
     } else if cli.local {
         PathBuf::from("./cheat.yml")
@@ -942,6 +978,9 @@ fn main() -> Result<()> {
     };
 
     let resolve_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
+        if cli.no_config {
+            return (bashmenu_tui::load_default_menu_layout(), None);
+        }
         let layout_name = resolve_layout_name(cfg, theme);
         // Strict mode isolation:
         // - Normal mode: ~/.config/bashmenu/layouts/
@@ -1530,7 +1569,7 @@ fn main() -> Result<()> {
                 let _ = guard.animate_modal_grow(
                     modal_anchor,
                     target_rect,
-                    &styles,
+                    &modal_styles,
                     modal_speed,
                     |f| menu_view.render(f.area(), f.buffer_mut()),
                 );
@@ -4963,7 +5002,7 @@ fn main() -> Result<()> {
                         let _ = guard.animate_modal_shrink(
                             modal_anchor,
                             source_rect,
-                            &styles,
+                            &modal_styles,
                             modal_speed,
                             |f| menu_view.render(f.area(), f.buffer_mut()),
                         );

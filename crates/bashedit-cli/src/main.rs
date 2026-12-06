@@ -17,9 +17,8 @@ use bashmenu_core::{
     render_placeholder_help_text, t, MacroContext, ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
-    color_to_rgb, install_panic_hook, AsciiGridModal, ColorGridModal, ConfirmModal,
-    FilePickerModal, HelpModal, InputModal, ResolvedThemeStyles, TerminalGuard, ThemeActivity,
-    ToastRack,
+    install_panic_hook, AsciiGridModal, ColorGridModal, ConfirmModal, FilePickerModal, HelpModal,
+    InputModal, ResolvedThemeStyles, TerminalGuard, ThemeActivity, ToastRack,
 };
 use clap::Parser;
 use crossterm::event::{
@@ -648,18 +647,9 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|| "Untitled".to_string());
             let header_title = format!("  BashEdit - {}  ", active_name);
 
-            // Fill header bar background
-            let (br, bg_g, bb) = color_to_rgb(styles.border);
-            let border_lum = (br as u32 * 299 + bg_g as u32 * 587 + bb as u32 * 114) / 1000;
-            let header_fg = if border_lum > 128 {
-                Color::Black
-            } else {
-                Color::White
-            };
-            let header_bg_style = Style::default()
-                .bg(styles.border)
-                .fg(header_fg)
-                .add_modifier(Modifier::BOLD);
+            // Fill header bar using theme title token
+            let header_bg = styles.title.bg.unwrap_or(styles.background);
+            let header_bg_style = styles.title.bg(header_bg).add_modifier(Modifier::BOLD);
 
             for x in area.x..area.x + area.width {
                 buf[(x, header_y)].set_style(header_bg_style);
@@ -670,25 +660,18 @@ fn main() -> Result<()> {
 
             let close_btn_label = " [X] ";
             let close_btn_x = area.x + area.width.saturating_sub(close_btn_label.len() as u16);
-            let close_fg = styles
-                .window_close_button
-                .fg
-                .filter(|&c| c != styles.border)
-                .unwrap_or(header_fg);
             buf.set_string(
                 close_btn_x,
                 header_y,
                 close_btn_label,
-                Style::default()
-                    .bg(styles.border)
-                    .fg(close_fg)
+                styles
+                    .window_close_button
+                    .bg(header_bg)
                     .add_modifier(Modifier::BOLD),
             );
 
             // 2. Tab Bar (Row 1): Multiple document tabs with active highlight, [x] close, and [+]
-            let tab_bar_style = Style::default()
-                .bg(styles.background)
-                .fg(styles.footer.fg.unwrap_or(Color::DarkGray));
+            let tab_bar_style = styles.unselected_tab.bg(styles.background);
 
             for x in area.x..area.x + area.width {
                 buf[(x, tab_bar_y)].set_style(tab_bar_style);
@@ -761,7 +744,7 @@ fn main() -> Result<()> {
             } else {
                 Vec::new()
             };
-            let spell_err_fg = Color::Red;
+            let spell_err_fg = styles.toast_error;
             let mut ch_buf = [0u8; 4];
 
             for view_row in 0..editor_canvas_h {
@@ -854,7 +837,10 @@ fn main() -> Result<()> {
                                 && !is_selected
                                 && is_col_in_spans(row_spell_spans, doc_col)
                             {
-                                style = style.fg(spell_err_fg).add_modifier(Modifier::UNDERLINED);
+                                if spell_err_fg != Color::Reset {
+                                    style = style.fg(spell_err_fg);
+                                }
+                                style = style.add_modifier(Modifier::UNDERLINED);
                             }
 
                             buf.set_string(
@@ -873,9 +859,7 @@ fn main() -> Result<()> {
                     {
                         let cursor_view_col = slice_len;
                         if cursor_view_col < text_w {
-                            let text_fg = styles.text.fg.unwrap_or(Color::White);
-                            let text_bg = styles.text.bg.unwrap_or(styles.background);
-                            let cursor_style = Style::default().fg(text_bg).bg(text_fg);
+                            let cursor_style = ResolvedThemeStyles::cursor_style_for(styles.text);
                             let screen_x = text_start_x + cursor_view_col as u16;
                             buf.set_string(screen_x, screen_y, " ", cursor_style);
                         }
@@ -949,7 +933,10 @@ fn main() -> Result<()> {
                             && !is_selected
                             && is_col_in_spans(&row_spell_spans, doc_col)
                         {
-                            style = style.fg(spell_err_fg).add_modifier(Modifier::UNDERLINED);
+                            if spell_err_fg != Color::Reset {
+                                style = style.fg(spell_err_fg);
+                            }
+                            style = style.add_modifier(Modifier::UNDERLINED);
                         }
 
                         buf.set_string(
@@ -965,9 +952,7 @@ fn main() -> Result<()> {
                         let cursor_view_col =
                             active_tab.cursor_col.saturating_sub(active_tab.scroll_col);
                         if cursor_view_col < text_w {
-                            let text_fg = styles.text.fg.unwrap_or(Color::White);
-                            let text_bg = styles.text.bg.unwrap_or(styles.background);
-                            let cursor_style = Style::default().fg(text_bg).bg(text_fg);
+                            let cursor_style = ResolvedThemeStyles::cursor_style_for(styles.text);
                             let screen_x = text_start_x + cursor_view_col as u16;
                             buf.set_string(screen_x, screen_y, " ", cursor_style);
                         }
@@ -2169,13 +2154,8 @@ fn editor_cell_appearance(
     } else {
         raw_ch
     };
-    let text_fg = styles.text.fg.unwrap_or(Color::White);
-    let text_bg = styles.text.bg.unwrap_or(styles.background);
     let style = if is_cursor {
-        Style::default()
-            .fg(text_bg)
-            .bg(text_fg)
-            .add_modifier(Modifier::BOLD)
+        ResolvedThemeStyles::cursor_style_for(styles.text).add_modifier(Modifier::BOLD)
     } else if is_selected {
         styles.selection
     } else if is_ws {

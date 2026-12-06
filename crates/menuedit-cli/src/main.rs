@@ -515,6 +515,7 @@ fn main() -> Result<()> {
             let root_block = Block::default()
                 .borders(Borders::ALL)
                 .title(title)
+                .title_style(styles.title)
                 .border_style(Style::default().fg(styles.border))
                 .style(Style::default().bg(styles.background));
             root_block.render(area, buf);
@@ -542,6 +543,7 @@ fn main() -> Result<()> {
             let tree_block = Block::default()
                 .borders(Borders::ALL)
                 .title("─[ Menu Structure ]")
+                .title_style(styles.title)
                 .border_style(Style::default().fg(styles.inner_border));
             let tree_rect = Rect::new(inner_x, inner_y, left_w, avail_h.saturating_sub(1));
             tree_block.render(tree_rect, buf);
@@ -639,6 +641,7 @@ fn main() -> Result<()> {
             let insp_block = Block::default()
                 .borders(Borders::ALL)
                 .title(insp_title.as_str())
+                .title_style(styles.title)
                 .border_style(Style::default().fg(styles.inner_border));
             insp_block.render(insp_rect, buf);
 

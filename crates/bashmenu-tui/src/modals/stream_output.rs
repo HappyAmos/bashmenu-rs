@@ -580,17 +580,11 @@ impl StreamOutputModal {
         if header_rows == 1 {
             let avail_cmd_w = inner.width.saturating_sub(2) as usize;
             let prefix = "$ ";
-            let prefix_style = Style::default()
-                .fg(styles.accent.fg.unwrap_or(Color::Cyan))
+            let prefix_style = styles
+                .accent
                 .bg(styles.background)
                 .add_modifier(Modifier::BOLD);
-            let cmd_style = Style::default()
-                .fg(styles
-                    .help_text
-                    .fg
-                    .or(styles.text.fg)
-                    .unwrap_or(Color::Gray))
-                .bg(styles.background);
+            let cmd_style = styles.help_text.bg(styles.background);
             buf.set_string(inner.x + 1, inner.y, prefix, prefix_style);
             let max_cmd_chars = avail_cmd_w.saturating_sub(prefix.len());
             let cmd_chars: Vec<char> = self.command.chars().collect();
@@ -704,8 +698,8 @@ impl StreamOutputModal {
 
         // 3. Render Status Footer
         let footer_y = inner.y + inner.height - 1;
-        let footer_style = Style::default()
-            .fg(styles.accent.fg.unwrap_or(Color::Cyan))
+        let footer_style = styles
+            .help_text
             .bg(styles.background)
             .add_modifier(Modifier::BOLD);
 
