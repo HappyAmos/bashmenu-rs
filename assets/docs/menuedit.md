@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Tree Editing and Property Inspector](#tree-editing)
@@ -57,7 +58,7 @@ menuedit
 
 | Key | Action |
 | :--- | :--- |
-| `F1` | Open contextual help modal. |
+| `F1` | Open `menuedit.md` in `bmpager` (falls back to help modal). |
 | `F2` | Expand or collapse all submenus. |
 | `F3` | Open ASCII character picker. |
 | `F4` | Open Nerd Font and Emoji glyph search. |
@@ -131,4 +132,4 @@ conflicts interactively, and save a backup before writing changes.
 ## Related Documentation
 
 - [schema.md — `bashmenu.mnu`](schema.md#bashmenu-mnu)
-- [shortcuts.md — `shortcutedit`](shortcuts.md)
+- [shortcutedit.md — `shortcutedit`](shortcutedit.md)

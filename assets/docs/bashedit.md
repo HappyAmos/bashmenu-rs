@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Keyboard Shortcuts and Mouse Controls](#shortcuts)
@@ -79,7 +80,8 @@ bashedit path/to/file.txt
 
 `bashedit` includes popup tools accessible from the footer and function keys:
 
-- **Help Manual:** Full in-editor reference modal.
+- **Help Manual (`F1`):** Opens `bashedit.md` in `bmpager` (with a built-in
+  help modal fallback if `bmpager` fails to launch).
 - **ASCII Table Picker:** 16x16 CP437 character grid.
 - **256-Color Viewer:** Interactive terminal color palette viewer.
 - **Placeholders Reference:** Live macro reference table.

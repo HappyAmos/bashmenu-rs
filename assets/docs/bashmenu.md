@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Navigation and Mouse Controls](#navigation)

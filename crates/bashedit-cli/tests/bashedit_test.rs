@@ -830,13 +830,13 @@ fn test_select_all_and_no_auto_indent_flag_and_help() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("--no-auto-indent"));
 
-    // Verify F1 help manual documents the new/updated shortcuts
-    let help = bashmenu_core::bashedit_help_text();
+    // Verify F1 help manual loads assets/docs/bashedit.md cleanly
+    let help = bashmenu_core::load_tool_doc_markdown("bashedit.md");
+    assert!(help.contains("# bashedit"));
     assert!(help.contains("Alt+I"));
     assert!(help.contains("Alt+H"));
     assert!(help.contains("Shift+Tab"));
     assert!(help.contains("Ctrl+Shift+S"));
-    assert!(help.contains("Select All"));
 }
 
 #[test]

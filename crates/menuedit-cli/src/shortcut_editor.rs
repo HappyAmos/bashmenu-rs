@@ -1750,6 +1750,7 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
         }
 
         let help_items = [
+            "[F1] Help",
             "[a] Add",
             "[e/ENTER] Edit",
             "[c/F2] Capture Key",
@@ -2488,15 +2489,18 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
                                 }
                             }
                         }
-                        // [F1] / [?] Placeholders & Macros reference modal
+                        // [F1] / [?] ShortcutEdit Markdown documentation in bmpager
                         KeyCode::F(1) | KeyCode::Char('?') => {
-                            let ph_ctx =
-                                MacroContext::new(&app_config).with_allow_command_macros(false);
-                            let ph_text = render_placeholder_help_text(&ph_ctx);
-                            active_modal = ActiveShortcutModal::Help(
-                                HelpModal::new(t!("bashedit.placeholders_title"), &ph_text)
-                                    .with_value_marquee(true),
-                            );
+                            if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                &mut guard,
+                                "shortcutedit.md",
+                            ) {
+                                let doc = bashmenu_core::load_tool_doc_markdown("shortcutedit.md");
+                                active_modal = ActiveShortcutModal::Help(HelpModal::new(
+                                    "ShortcutEdit Documentation",
+                                    &doc,
+                                ));
+                            }
                         }
                         // [Esc] / [q] Quit application (prompts confirmation if unsaved changes exist)
                         KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
@@ -2571,7 +2575,7 @@ pub fn render_shortcut_editor_screen(
         }
     }
 
-    let help_raw = "[a] Add | [e/ENTER] Edit | [c/F2] Capture Key | [l] Leader Key | [SPACE] On/Off | [d] Delete | [m/M] Move | [Ctrl+P] Macros | [s/Ctrl+S] Save | [ESC/q] Exit";
+    let help_raw = "[F1] Help | [a] Add | [e/ENTER] Edit | [c/F2] Capture Key | [l] Leader Key | [SPACE] On/Off | [d] Delete | [m/M] Move | [Ctrl+P] Macros | [s/Ctrl+S] Save | [ESC/q] Exit";
     let inner_w = area.width.saturating_sub(4) as usize;
     let help_items: Vec<&str> = help_raw.split(" | ").collect();
     let normal_lines = wrap_spread_help_gutter_layout(&help_items, inner_w, 2);

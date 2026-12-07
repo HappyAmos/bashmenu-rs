@@ -763,41 +763,6 @@ help:
     | `---` or `***` | Línea divisoria horizontal | [dim]────────────[/dim] |
     | ```` ```bash ```` | Bloque de código delimitado | [color=yellow]echo "hi"[/color] |
     | `\| Col 1 \| Col 2 \|` | Tabla Markdown delimitada por barras | ┌─┬─┐ │A│B│ └─┴─┘ |
-  bashedit_controls: |-
-    # Atajos y controles de BashEdit
-
-    | Atajo / Tecla | Descripción / Acción |
-    | :--- | :--- |
-    | `F1` | Manual de ayuda |
-    | `F2` | Alternar visualización de espacios y tabulaciones |
-    | `F3` | Ver tabla de caracteres ASCII |
-    | `F4` | Ver colores de terminal |
-    | `F5` | Mostrar marcadores y macros disponibles |
-    | `F6` | Vista previa Markdown (vía bmpager --markdown) |
-    | `F7` / `Alt+N` | Alternar números de línea |
-    | `F8` | Mostrar referencia rápida de sintaxis Markdown |
-    | `F9` / `Alt+W` | Alternar ajuste de línea (Soft-Wrap) |
-    | `F10` | Alternar corrector ortográfico en vivo (desactivado por defecto) |
-    | `F12` | Abrir diálogo interactivo de corrección y sugerencias |
-    | `^G` | Mostrar / ocultar la barra de ayuda inferior |
-    | `Alt+I` | Alternar sangría automática al pulsar Enter (activa por defecto) |
-    | `Alt+H` | Alternar resaltado de sintaxis (detectado por archivo/shebang) |
-    | `Shift+Tab` | Reducir sangría de la línea actual o selección |
-    | `^O` / `^R` | Abrir selector de archivos |
-    | `^S` | Guardar archivo |
-    | `Ctrl+Shift+S` / `Alt+S` | Guardar archivo como (nuevo nombre) |
-    | `^A` | Seleccionar todo |
-    | `^N` / `^E` / `[ + ]` | Nueva pestaña / Nuevo archivo |
-    | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cambiar pestaña (Anterior / Siguiente) |
-    | `Ctrl+Left` / `Ctrl+Right` | Mover palabra izquierda / derecha |
-    | `Ctrl+Up` / `Ctrl+Down` | Mover párrafo arriba / abajo |
-    | `^F` | Buscar texto |
-    | `Alt+\|` | Alternar regla vertical en columna 80 |
-    | `^X` | Cortar selección o línea actual |
-    | `^C` | Copiar selección o línea actual |
-    | `^V` | Pegar portapapeles |
-    | `^Z` / `^Y` | Deshacer / Rehacer |
-    | `^Q` / `ESC` | Salir del editor |
 
 cli:
   help_template: |-

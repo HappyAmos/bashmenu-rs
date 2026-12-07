@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Editing Shortcuts and Leader Chords](#editing)
@@ -55,6 +56,11 @@ shortcutedit
 You can capture keystrokes interactively, configure `leader_key`,
 `leader_timeout_ms`, and `show_leader_hint`, and toggle whether each entry
 appears in the `bashmenu` help gutter (`show_in_gutter`).
+
+Press `F1` or `?` (or click `[F1] Help` in the bottom gutter) to open
+`shortcutedit.md` in `bmpager` (falling back to the built-in help modal
+if `bmpager` fails to launch). Press `Ctrl+P` to open the Placeholders &
+Macros reference.
 
 <!-- TODO: insert screenshot of KeyCaptureModal and LeaderSettingsModal -->
 

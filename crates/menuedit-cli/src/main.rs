@@ -19,7 +19,7 @@ use menuedit_cli::{
     insert_item_into_submenu, move_down_sibling, move_up_sibling, mutate_item_type, outdent_item,
     slugify_export_filename, toggle_all_nodes, truncate_left_with_ellipsis, BrowseTarget,
     ExportScope, ImportPlacement, ImportWrapMode, ItemEditModal, ItemEditResult,
-    ItemTypePickerModal, ITEM_EDIT_HELP_TEXT,
+    ItemTypePickerModal,
 };
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -1054,10 +1054,16 @@ fn main() -> Result<()> {
                                 )));
                             }
                             ItemEditResult::ShowHelp => {
-                                *child_opt = Some(Box::new(ChildModal::Help(HelpModal::new(
-                                    "Item Properties Guide",
-                                    ITEM_EDIT_HELP_TEXT,
-                                ))));
+                                if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                    &mut guard,
+                                    "menuedit.md",
+                                ) {
+                                    let doc = bashmenu_core::load_tool_doc_markdown("menuedit.md");
+                                    *child_opt = Some(Box::new(ChildModal::Help(HelpModal::new(
+                                        "Visual Menu Editor Guide",
+                                        &doc,
+                                    ))));
+                                }
                             }
                             ItemEditResult::ShowAscii => {
                                 *child_opt =
@@ -1597,10 +1603,18 @@ fn main() -> Result<()> {
                                 }) {
                                     match hit.action {
                                         MenuEditFooterAction::Help => {
-                                            active_modal = ActiveModal::Help(HelpModal::new(
-                                                "Visual Menu Editor Guide",
-                                                ITEM_EDIT_HELP_TEXT,
-                                            ));
+                                            if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                                &mut guard,
+                                                "menuedit.md",
+                                            ) {
+                                                let doc = bashmenu_core::load_tool_doc_markdown(
+                                                    "menuedit.md",
+                                                );
+                                                active_modal = ActiveModal::Help(HelpModal::new(
+                                                    "Visual Menu Editor Guide",
+                                                    &doc,
+                                                ));
+                                            }
                                         }
                                         MenuEditFooterAction::ToggleAll => {
                                             toggle_all_nodes(&menu, &mut expanded_paths);
@@ -2050,10 +2064,17 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::F(1) => {
-                                    active_modal = ActiveModal::Help(HelpModal::new(
-                                        "Visual Menu Editor Guide",
-                                        ITEM_EDIT_HELP_TEXT,
-                                    ));
+                                    if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                        &mut guard,
+                                        "menuedit.md",
+                                    ) {
+                                        let doc =
+                                            bashmenu_core::load_tool_doc_markdown("menuedit.md");
+                                        active_modal = ActiveModal::Help(HelpModal::new(
+                                            "Visual Menu Editor Guide",
+                                            &doc,
+                                        ));
+                                    }
                                 }
                                 KeyCode::F(2) => {
                                     toggle_all_nodes(&menu, &mut expanded_paths);

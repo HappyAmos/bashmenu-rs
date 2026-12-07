@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [1. `bashmenu.yml` (Application Settings)](#bashmenu-yml)
 - [2. `bashmenu.mnu` (Menu Hierarchy)](#bashmenu-mnu)
 - [3. `bashmenu.themes` (Themes and Palettes)](#bashmenu-themes)

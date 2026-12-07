@@ -339,8 +339,9 @@ fn apply_theme_picker_result(
     }
 }
 
-fn get_bottom_items() -> [String; 11] {
+fn get_bottom_items() -> [String; 12] {
     [
+        format!("[F1] {}", t!("common.gutters.help")),
         format!("[F2] {}", t!("themeedit.gutter_themes")),
         format!("[F5] {}", t!("themeedit.gutter_derive")),
         format!("[F6] {}", t!("themeedit.gutter_new")),
@@ -1703,7 +1704,23 @@ fn main() -> Result<()> {
                                         .position(|&(s, e)| rel_col >= s && rel_col < e)
                                     {
                                         if let Some(item_str) = bottom_items_str.get(idx) {
-                                            if item_str.contains("[F2]") {
+                                            if item_str.contains("[F1]") {
+                                                if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                                    &mut guard,
+                                                    "themeedit.md",
+                                                ) {
+                                                    let doc = bashmenu_core::load_tool_doc_markdown(
+                                                        "themeedit.md",
+                                                    );
+                                                    active_modal =
+                                                        ActiveModal::Help(HelpModal::new(
+                                                            "ThemeEdit Documentation",
+                                                            &doc,
+                                                        ));
+                                                }
+                                                need_redraw = true;
+                                                continue;
+                                            } else if item_str.contains("[F2]") {
                                                 // [F2] Themes
                                                 active_modal = ActiveModal::ThemePicker(
                                                     open_theme_picker(&state),
@@ -2008,6 +2025,21 @@ fn main() -> Result<()> {
                             }
 
                             match k.code {
+                                KeyCode::F(1) => {
+                                    // F1 opens ThemeEdit Markdown documentation in bmpager
+                                    if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                        &mut guard,
+                                        "themeedit.md",
+                                    ) {
+                                        let doc =
+                                            bashmenu_core::load_tool_doc_markdown("themeedit.md");
+                                        active_modal = ActiveModal::Help(HelpModal::new(
+                                            "ThemeEdit Documentation",
+                                            &doc,
+                                        ));
+                                    }
+                                    need_redraw = true;
+                                }
                                 KeyCode::F(2) => {
                                     // F2 opens interactive theme selector modal
                                     active_modal =
@@ -3886,8 +3918,13 @@ mod tests {
     fn test_bottom_gutter_includes_f2_themes_shortcut() {
         let items = get_bottom_items();
         assert!(
-            items[0].starts_with("[F2] "),
-            "Expected [F2] Themes as first gutter item, got: {:?}",
+            items[0].starts_with("[F1] "),
+            "Expected [F1] Help as first gutter item, got: {:?}",
+            items
+        );
+        assert!(
+            items[1].starts_with("[F2] "),
+            "Expected [F2] Themes as second gutter item, got: {:?}",
             items
         );
         assert!(items.iter().any(|s| s.starts_with("[F5] ")));

@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Dynamic Input Directives](#input-directives)
 - [Picker Path Modifiers](#picker-modifiers)
 - [System, Path & Built-In Placeholders](#placeholders)

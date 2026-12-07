@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Preview Views and Activity Overrides](#preview-views)
@@ -103,6 +104,7 @@ to sample a cell color with the eyedropper.
 
 | Key | Action |
 | :--- | :--- |
+| `F1` | Open `themeedit.md` in `bmpager` (`[F1] Help`; modal fallback). |
 | `F2` | Open interactive theme picker modal. |
 | `F5` | Derive theme colors from wallpaper image. |
 | `F6` | Create a new theme. |
