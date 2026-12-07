@@ -65,7 +65,7 @@ pub fn solve_window_rect(outer: Rect, body: &BodyDef, dir: TextDir) -> Rect {
 pub fn solve_inner_rect(window: Rect, body: &BodyDef) -> Rect {
     let border_inset: u16 = match body.border {
         BorderSpec::None => 0,
-        BorderSpec::Theme | BorderSpec::Single => 1,
+        BorderSpec::Theme | BorderSpec::Single | BorderSpec::Double | BorderSpec::Rounded => 1,
     };
 
     let inset_left = border_inset.saturating_add(body.padding.left);

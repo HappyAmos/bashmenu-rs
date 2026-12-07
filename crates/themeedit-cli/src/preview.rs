@@ -3,9 +3,8 @@
 use crate::PreviewMode;
 use bashmenu_core::{Align, TextDir};
 use bashmenu_tui::{
-    composite_buffer, draw_box_drop_shadow, format_spread_gutter_line, load_default_menu_layout,
-    parse_bbcode_spans, rgb_to_xterm256, visible_text_len, BorderSpec, GutterLayoutMode,
-    LayoutTemplate, ResolvedThemeStyles, ResolvedWindowBorders, WallpaperCompositor,
+    composite_buffer, draw_box_drop_shadow, load_default_menu_layout, rgb_to_xterm256,
+    GutterLayoutMode, LayoutTemplate, ResolvedThemeStyles, WallpaperCompositor,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -236,61 +235,6 @@ impl MenuPreviewGeometry {
     }
 }
 
-fn preview_effective_borders(
-    styles: &ResolvedThemeStyles,
-    spec: BorderSpec,
-) -> ResolvedWindowBorders {
-    match spec {
-        BorderSpec::Theme => styles.borders.clone(),
-        BorderSpec::Single => ResolvedWindowBorders {
-            border_top_left: "┌".to_string(),
-            border_top_right: "┐".to_string(),
-            border_bottom_left: "└".to_string(),
-            border_bottom_right: "┘".to_string(),
-            border_horizontal_top: "─".to_string(),
-            border_horizontal_bottom: "─".to_string(),
-            border_vertical_left: "│".to_string(),
-            border_vertical_right: "│".to_string(),
-            title_left_cap: "┤".to_string(),
-            title_right_cap: "├".to_string(),
-            left_tee: "├".to_string(),
-            right_tee: "┤".to_string(),
-            top_tee: "┬".to_string(),
-            bottom_tee: "┴".to_string(),
-            gutter_border: "─".to_string(),
-            gutter_left_tee: "├".to_string(),
-            gutter_right_tee: "┤".to_string(),
-            gutter_top_tee: "┬".to_string(),
-            gutter_bottom_tee: "┴".to_string(),
-            gutter_separator: "│".to_string(),
-            shadow_char: styles.borders.shadow_char.clone(),
-        },
-        BorderSpec::None => ResolvedWindowBorders {
-            border_top_left: " ".to_string(),
-            border_top_right: " ".to_string(),
-            border_bottom_left: " ".to_string(),
-            border_bottom_right: " ".to_string(),
-            border_horizontal_top: " ".to_string(),
-            border_horizontal_bottom: " ".to_string(),
-            border_vertical_left: " ".to_string(),
-            border_vertical_right: " ".to_string(),
-            title_left_cap: " ".to_string(),
-            title_right_cap: " ".to_string(),
-            left_tee: " ".to_string(),
-            right_tee: " ".to_string(),
-            top_tee: " ".to_string(),
-            bottom_tee: " ".to_string(),
-            gutter_border: "─".to_string(),
-            gutter_left_tee: " ".to_string(),
-            gutter_right_tee: " ".to_string(),
-            gutter_top_tee: "┬".to_string(),
-            gutter_bottom_tee: "┴".to_string(),
-            gutter_separator: "│".to_string(),
-            shadow_char: styles.borders.shadow_char.clone(),
-        },
-    }
-}
-
 /// Computes `(toast_x, toast_w, [(y, h); 3])` for the 3 stacked sample toasts.
 pub fn toast_preview_boxes(
     right_area: Rect,
@@ -423,6 +367,183 @@ pub fn render_preview_pane_with_chrome(
     );
 }
 
+/// Computes the canvas rectangle passed to [`bashmenu_tui::MenuView::render`]
+/// for the `1:Menu` preview and whether the layout renders as a floating inset card.
+pub fn menu_preview_canvas(right_area: Rect, menu_layout: &LayoutTemplate) -> (Rect, bool) {
+    let is_inset_card =
+        menu_layout.body.max_width.is_some() || menu_layout.body.max_height.is_some();
+    let menu_canvas = if is_inset_card {
+        Rect::new(
+            right_area.x + 1,
+            right_area.y + 1,
+            right_area.width.saturating_sub(2),
+            right_area.height.saturating_sub(2),
+        )
+    } else {
+        right_area
+    };
+    (menu_canvas, is_inset_card)
+}
+
+/// Builds the live sample [`bashmenu_tui::MenuView`] used for both rendering
+/// and click-to-token hit-testing of ThemeEdit's `1:Menu` preview pane.
+pub fn build_menu_preview_view(
+    preview_styles: &ResolvedThemeStyles,
+    menu_layout: &LayoutTemplate,
+) -> bashmenu_tui::MenuView {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema, PluginDisplayRow, ShortcutEntry};
+    use bashmenu_tui::MenuView;
+
+    let sample_schema = MenuSchema {
+        title: "Main Menu".to_string(),
+        items: vec![
+            MenuItem {
+                label: "Launch Application [Active Tag]".to_string(),
+                icon: Some("\u{f135}".to_string()),
+                r#type: MenuItemType::Command,
+                action: Some("echo launch".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Browse Directory".to_string(),
+                icon: Some("\u{f07b}".to_string()),
+                r#type: MenuItemType::Submenu,
+                ..Default::default()
+            },
+            MenuItem {
+                label: "System Configuration".to_string(),
+                icon: None,
+                r#type: MenuItemType::Command,
+                action: Some("echo config".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "---".to_string(),
+                r#type: MenuItemType::Divider,
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Exit to Terminal".to_string(),
+                icon: Some("\u{f08b}".to_string()),
+                r#type: MenuItemType::Exit,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    let status_text = "16:56:00 | 49079 | Host: desktop".to_string();
+    let mut preview_menu = MenuView::new(sample_schema, preview_styles.clone(), true, status_text)
+        .with_allow_command_macros(false)
+        .with_layout(menu_layout.clone());
+
+    preview_menu.set_show_indicator(preview_styles.display_indicators);
+    preview_menu.set_show_icon(preview_styles.display_icons);
+    preview_menu.set_show_shortcuts(preview_styles.display_shortcuts);
+    preview_menu.set_show_dividers(preview_styles.display_dividers);
+
+    let sample_shortcuts: Vec<ShortcutEntry> = [
+        ("ENTER", "Select"),
+        ("F1", "Help"),
+        ("F2", "Themes"),
+        ("F3", "Editor"),
+        ("F4", "Edit"),
+        ("F5", "Refresh"),
+        ("F6", "Keys"),
+        ("F7", "Gutter"),
+        ("F8", "ThemeEdit"),
+        ("F9", "ShortcutEdit"),
+    ]
+    .into_iter()
+    .map(|(k, desc)| ShortcutEntry {
+        key: k.to_string(),
+        description: desc.to_string(),
+        enabled: true,
+        show_in_gutter: true,
+        ..Default::default()
+    })
+    .collect();
+    preview_menu.set_shortcuts(sample_shortcuts);
+    preview_menu.set_leader_key(String::new());
+
+    preview_menu.set_plugin_rows(vec![
+        PluginDisplayRow {
+            text: String::new(),
+            is_divider: true,
+        },
+        PluginDisplayRow {
+            text: " ☁️  Weather: +59°F Overcast  │  Alienware: Online".to_string(),
+            is_divider: false,
+        },
+        PluginDisplayRow {
+            text: " \u{f108}  CPU: 12%  │  Mem: 3.8G/16G  │  Pi-3B: Online".to_string(),
+            is_divider: false,
+        },
+    ]);
+
+    preview_menu
+}
+
+/// Resolves the exact clicked theme token `(token_key, row, x_start, x_end)`
+/// in the `1:Menu` preview by querying the real [`bashmenu_tui::MenuView`]
+/// render regions for any HTML layout and display-flag combination.
+pub fn hit_test_menu_preview(
+    col: u16,
+    row: u16,
+    right_area: Rect,
+    preview_styles: &ResolvedThemeStyles,
+    menu_layout: &LayoutTemplate,
+) -> Option<(&'static str, u16, u16, u16)> {
+    let (menu_canvas, is_inset_card) = menu_preview_canvas(right_area, menu_layout);
+
+    // Handle outer preview frame top row (corners / close button / horizontal border)
+    // when not an inset card, because ThemeEdit's clickable preview tab bar sits on right_area.y.
+    if !is_inset_card && row == right_area.y {
+        let close_x = right_area.x + right_area.width.saturating_sub(4);
+        if col >= close_x && col < close_x + 3 {
+            return Some(("window_close_button", row, close_x, close_x + 3));
+        }
+        if col == right_area.x {
+            return Some(("border_top_left", row, col, col + 1));
+        }
+        if col == right_area.x + right_area.width.saturating_sub(1) {
+            return Some(("border_top_right", row, col, col + 1));
+        }
+        return Some((
+            "border_horizontal",
+            row,
+            right_area.x + 1,
+            right_area.x + right_area.width.saturating_sub(1),
+        ));
+    }
+
+    if is_inset_card
+        && (col < menu_canvas.x
+            || col >= menu_canvas.x + menu_canvas.width
+            || row < menu_canvas.y
+            || row >= menu_canvas.y + menu_canvas.height)
+    {
+        return Some((
+            "background",
+            row,
+            right_area.x + 1,
+            right_area.x + right_area.width.saturating_sub(1),
+        ));
+    }
+
+    let mut preview_menu =
+        build_menu_preview_view(preview_styles, menu_layout).with_token_region_recording(true);
+    let mut scratch = Buffer::empty(menu_canvas);
+    preview_menu.render(menu_canvas, &mut scratch);
+
+    preview_menu
+        .token_regions()
+        .iter()
+        .rev()
+        .find(|(r, _)| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height)
+        .map(|(r, tok)| (*tok, row, r.x, r.x + r.width))
+}
+
 /// Renders the preview pane with an explicit compiled HTML [`LayoutTemplate`]
 /// applied to `PreviewMode::Menu`.
 #[allow(clippy::too_many_arguments)]
@@ -479,447 +600,29 @@ pub fn render_preview_pane_with_layout(
 
     match mode {
         PreviewMode::Menu => {
-            let ind_w = preview_styles.indicator_symbol.width().max(2) as u16;
-            let geom = MenuPreviewGeometry::compute(right_area, menu_layout, ind_w);
-            let win = geom.win;
-            let w = win.width as usize;
-            let b = preview_effective_borders(preview_styles, menu_layout.body.border);
+            let (menu_canvas, is_inset_card) = menu_preview_canvas(right_area, menu_layout);
 
-            let left_seg_len = geom.sep_x.saturating_sub(1);
-            let right_seg_len = w.saturating_sub(2 + geom.sep_x);
-            let bot_y = geom.bot_y;
-            let gy = geom.gy;
-            let gt_y = geom.gt_y;
+            // Save the top tab-bar row (right_area.y) rendered by `preview_block` so
+            // full-pane MenuView rendering never clobbers the clickable preview tabs.
+            let saved_tab_row: Vec<ratatui::buffer::Cell> = (right_area.x
+                ..right_area.x + right_area.width)
+                .map(|x| buf[(x, right_area.y)].clone())
+                .collect();
 
-            // If rendering an inset floating card (e.g. menu-centered.html), draw
-            // its own outer frame and optional drop shadow inside right_area.
-            if geom.is_inset_card {
-                let top_line = format!(
-                    "{}{}{}",
-                    b.border_top_left,
-                    b.border_horizontal_top.repeat(w.saturating_sub(2)),
-                    b.border_top_right
-                );
-                buf.set_string(win.x, win.y, &top_line, border_style);
-                for y in (win.y + 1)..bot_y {
-                    buf.set_string(win.x, y, &b.border_vertical_left, border_style);
-                    buf.set_string(
-                        win.x + win.width - 1,
-                        y,
-                        &b.border_vertical_right,
-                        border_style,
-                    );
-                }
-                if menu_layout.body.shadow {
-                    draw_box_drop_shadow(win, right_area, preview_styles, buf);
-                }
-            } else if menu_layout.body.border != BorderSpec::Theme {
-                // Override side borders when layout requests Single or None
-                for y in (win.y + 1)..bot_y {
-                    buf.set_string(win.x, y, &b.border_vertical_left, border_style);
-                    buf.set_string(
-                        win.x + win.width - 1,
-                        y,
-                        &b.border_vertical_right,
-                        border_style,
-                    );
-                }
-            }
+            let mut preview_menu = build_menu_preview_view(preview_styles, menu_layout);
+            preview_menu.render(menu_canvas, buf);
 
-            // 2. Window Bottom Border & Gutter Rendering
-            let help_items = [
-                "[ENTER]: Select",
-                "[F1]: Help",
-                "[F2]: Themes",
-                "[F3]: Editor",
-                "[F4]: Edit",
-                "[F5]: Refresh",
-                "[F6]: Keys",
-                "[F7]: Gutter",
-                "[F8]: ThemeEdit",
-                "[F9]: ShortcutEdit",
-            ];
-            let status_text = "16:56:00 | 49079 | Host: desktop";
-
-            let has_bottom_status = geom.has_status_gutter && !geom.top_status_mode;
-            let has_bottom_gutter = geom.has_help_gutter || has_bottom_status;
-            let split_bottom = geom.has_help_gutter && has_bottom_status;
-
-            if geom.top_status_mode {
-                // Top full-width status bar + divider
-                if let (Some(sy), Some(sdiv_y)) = (geom.top_status_y, geom.top_status_div_y) {
-                    buf.set_string(win.x, sy, &b.border_vertical_left, border_style);
-                    buf.set_string(
-                        win.x + win.width - 1,
-                        sy,
-                        &b.border_vertical_right,
-                        border_style,
-                    );
-                    let s_avail = w.saturating_sub(4);
-                    let s_vis = visible_text_len(status_text);
-                    let s_pad = s_avail.saturating_sub(s_vis) / 2;
-                    let mut s_spans = vec![Span::styled(" ".repeat(s_pad), preview_styles.gutter)];
-                    s_spans.append(&mut parse_bbcode_spans(status_text, preview_styles.gutter));
-                    buf.set_line(win.x + 2, sy, &Line::from(s_spans), s_avail as u16);
-
-                    let top_div = format!(
-                        "{}{}{}",
-                        b.gutter_left_tee,
-                        b.gutter_border.repeat(w.saturating_sub(2)),
-                        b.gutter_right_tee,
-                    );
-                    buf.set_string(win.x, sdiv_y, &top_div, border_style);
-                }
-            }
-
-            if !has_bottom_gutter {
-                // Solid bottom window border only (no gutters declared in layout)
-                let bot_line = format!(
-                    "{}{}{}",
-                    b.border_bottom_left,
-                    b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
-                    b.border_bottom_right,
-                );
-                buf.set_string(win.x, bot_y, &bot_line, border_style);
-            } else if !split_bottom && geom.has_help_gutter {
-                // Solid bottom window border (no vertical gutter tee)
-                let bot_line = format!(
-                    "{}{}{}",
-                    b.border_bottom_left,
-                    b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
-                    b.border_bottom_right,
-                );
-                buf.set_string(win.x, bot_y, &bot_line, border_style);
-
-                // Full-width bottom help divider & content row
-                let gt_line = format!(
-                    "{}{}{}",
-                    b.gutter_left_tee,
-                    b.gutter_border.repeat(w.saturating_sub(2)),
-                    b.gutter_right_tee,
-                );
-                buf.set_string(win.x, gt_y, &gt_line, border_style);
-
-                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
-                buf.set_string(
-                    win.x + win.width - 1,
-                    gy,
-                    &b.border_vertical_right,
-                    border_style,
-                );
-                let full_help_w = w.saturating_sub(4);
-                let help_spread = format_spread_gutter_line(&help_items, full_help_w);
-                let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
-                buf.set_line(win.x + 2, gy, &Line::from(help_spans), full_help_w as u16);
-            } else if !split_bottom && has_bottom_status {
-                // Solid bottom window border + full-width status gutter
-                let bot_line = format!(
-                    "{}{}{}",
-                    b.border_bottom_left,
-                    b.border_horizontal_bottom.repeat(w.saturating_sub(2)),
-                    b.border_bottom_right,
-                );
-                buf.set_string(win.x, bot_y, &bot_line, border_style);
-
-                let gt_line = format!(
-                    "{}{}{}",
-                    b.gutter_left_tee,
-                    b.gutter_border.repeat(w.saturating_sub(2)),
-                    b.gutter_right_tee,
-                );
-                buf.set_string(win.x, gt_y, &gt_line, border_style);
-
-                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
-                buf.set_string(
-                    win.x + win.width - 1,
-                    gy,
-                    &b.border_vertical_right,
-                    border_style,
-                );
-                let s_avail = w.saturating_sub(4);
-                let s_vis = visible_text_len(status_text);
-                let s_pad = s_avail.saturating_sub(s_vis);
-                let mut s_spans = vec![Span::styled(" ".repeat(s_pad), preview_styles.gutter)];
-                s_spans.append(&mut parse_bbcode_spans(status_text, preview_styles.gutter));
-                buf.set_line(win.x + 2, gy, &Line::from(s_spans), s_avail as u16);
-            } else {
-                let bot_line = format!(
-                    "{}{}{}{}{}",
-                    b.border_bottom_left,
-                    b.border_horizontal_bottom.repeat(left_seg_len),
-                    b.gutter_bottom_tee,
-                    b.border_horizontal_bottom.repeat(right_seg_len),
-                    b.border_bottom_right,
-                );
-                buf.set_string(win.x, bot_y, &bot_line, border_style);
-
-                // 3. Gutter Content Row (LTR: Help left / Status right; RTL: mirrored)
-                buf.set_string(win.x, gy, &b.border_vertical_left, border_style);
-                buf.set_string(
-                    win.x + geom.sep_x as u16,
-                    gy,
-                    &b.gutter_separator,
-                    border_style,
-                );
-                buf.set_string(
-                    win.x + win.width - 1,
-                    gy,
-                    &b.border_vertical_right,
-                    border_style,
-                );
-
-                let left_cell_w = geom.sep_x.saturating_sub(3);
-                let right_cell_w = right_seg_len.saturating_sub(2);
-
-                if geom.dir == TextDir::Rtl {
-                    // Status on left, Help on right
-                    let status_spans = parse_bbcode_spans(status_text, preview_styles.gutter);
-                    buf.set_line(win.x + 2, gy, &Line::from(status_spans), left_cell_w as u16);
-
-                    let help_spread = format_spread_gutter_line(&help_items, right_cell_w);
-                    let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
-                    buf.set_line(
-                        win.x + geom.sep_x as u16 + 2,
-                        gy,
-                        &Line::from(help_spans),
-                        right_cell_w as u16,
-                    );
-                } else {
-                    let help_spread = format_spread_gutter_line(&help_items, left_cell_w);
-                    let help_spans = parse_bbcode_spans(&help_spread, preview_styles.help_text);
-                    buf.set_line(win.x + 2, gy, &Line::from(help_spans), left_cell_w as u16);
-
-                    let status_vis = visible_text_len(status_text);
-                    let status_pad = right_cell_w.saturating_sub(status_vis);
-                    let mut s_spans =
-                        vec![Span::styled(" ".repeat(status_pad), preview_styles.gutter)];
-                    s_spans.append(&mut parse_bbcode_spans(status_text, preview_styles.gutter));
-                    buf.set_line(
-                        win.x + geom.sep_x as u16 + 2,
-                        gy,
-                        &Line::from(s_spans),
-                        right_cell_w as u16,
-                    );
-                }
-
-                // 4. Gutter Top Border
-                let gt_line = format!(
-                    "{}{}{}{}{}",
-                    b.gutter_left_tee,
-                    b.gutter_border.repeat(left_seg_len),
-                    b.gutter_top_tee,
-                    b.gutter_border.repeat(right_seg_len),
-                    b.gutter_right_tee,
-                );
-                buf.set_string(win.x, gt_y, &gt_line, border_style);
-            }
-
-            // 5. Menu Items
-            let content_start_y = geom.content_start_y;
-            let content_avail_h = geom.content_avail_h;
-            let row_x = geom.inner_x;
-            let row_w = geom.avail_w;
-
-            // Helper to format a row respecting LTR vs RTL direction
-            fn align_preview_row<'a>(
-                mut spans: Vec<Span<'a>>,
-                pad_style: Style,
-                dir: TextDir,
-                row_w: u16,
-            ) -> Line<'a> {
-                if dir == TextDir::Rtl {
-                    spans.reverse();
-                    let vis: usize = spans.iter().map(|s| visible_text_len(&s.content)).sum();
-                    let pad = (row_w as usize).saturating_sub(vis);
-                    if pad > 0 {
-                        spans.insert(0, Span::styled(" ".repeat(pad), pad_style));
-                    }
-                } else {
-                    let vis: usize = spans.iter().map(|s| visible_text_len(&s.content)).sum();
-                    let pad = (row_w as usize).saturating_sub(vis);
-                    if pad > 0 {
-                        spans.push(Span::styled(" ".repeat(pad), pad_style));
+            if !is_inset_card {
+                // Restore the clickable tab bar on right_area.y while keeping the
+                // layout's outer left/right top corners intact.
+                for (i, cell) in saved_tab_row.into_iter().enumerate() {
+                    if i > 0 && i + 1 < right_area.width as usize {
+                        buf[(right_area.x + i as u16, right_area.y)] = cell;
                     }
                 }
-                Line::from(spans)
             }
 
-            // Active item: shortcut text adopts highlight text color matching bashmenu
-            let ind = &preview_styles.indicator_symbol;
-            let active_sc_style = preview_styles.highlight.add_modifier(Modifier::BOLD);
-            let item1_icon = bashmenu_core::format_icon_slot(Some("\u{f135}"), true);
-            let mut active_spans: Vec<Span<'_>> = Vec::new();
-            if geom.show_indicator {
-                active_spans.push(Span::styled(ind, preview_styles.highlight));
-            }
-            if geom.show_icon {
-                active_spans.push(Span::styled(item1_icon, preview_styles.highlight));
-            }
-            if geom.show_shortcut {
-                active_spans.push(Span::styled("1. ", active_sc_style));
-            }
-            if geom.show_label {
-                active_spans.push(Span::styled("Launch Application", preview_styles.highlight));
-            }
-            let active_line =
-                align_preview_row(active_spans, preview_styles.highlight, geom.dir, row_w);
-            buf.set_line(row_x, content_start_y, &active_line, row_w);
-
-            // Ensure unbroken margin-to-margin highlight bar across all cells
-            if let Some(bg) = preview_styles.highlight.bg {
-                for x in row_x..(row_x + row_w) {
-                    buf[(x, content_start_y)].bg = bg;
-                }
-            }
-
-            // Inactive item 2
-            let item2_icon = bashmenu_core::format_icon_slot(Some("\u{f07b}"), true);
-            let sub_arrow = if geom.dir == TextDir::Rtl {
-                "«  "
-            } else {
-                "  »"
-            };
-            let mut normal_spans: Vec<Span<'_>> = Vec::new();
-            if geom.show_indicator {
-                normal_spans.push(Span::raw("  "));
-            }
-            if geom.show_icon {
-                normal_spans.push(Span::styled(item2_icon, preview_styles.text));
-            }
-            if geom.show_shortcut {
-                normal_spans.push(Span::styled("2. ", preview_styles.shortcut_key));
-            }
-            if geom.show_label {
-                normal_spans.push(Span::styled("Browse Directory", preview_styles.text));
-            }
-            normal_spans.push(Span::styled(sub_arrow, preview_styles.accent));
-            let normal_line = align_preview_row(normal_spans, preview_styles.text, geom.dir, row_w);
-            buf.set_line(row_x, content_start_y + 1, &normal_line, row_w);
-
-            // Inactive item 3: uses theme default icon for items without an explicit icon
-            let item3_icon =
-                bashmenu_core::format_icon_slot(Some(&preview_styles.default_icon), true);
-            let mut normal_spans2: Vec<Span<'_>> = Vec::new();
-            if geom.show_indicator {
-                normal_spans2.push(Span::raw("  "));
-            }
-            if geom.show_icon {
-                normal_spans2.push(Span::styled(item3_icon, preview_styles.text));
-            }
-            if geom.show_shortcut {
-                normal_spans2.push(Span::styled("3. ", preview_styles.shortcut_key));
-            }
-            if geom.show_label {
-                normal_spans2.push(Span::styled("System Configuration", preview_styles.text));
-            }
-            let normal_line2 =
-                align_preview_row(normal_spans2, preview_styles.text, geom.dir, row_w);
-            buf.set_line(row_x, content_start_y + 2, &normal_line2, row_w);
-
-            // Divider row
-            let div_char = &preview_styles.divider_char;
-            if preview_styles.divider_is_screen_width {
-                buf.set_string(win.x, content_start_y + 3, &b.left_tee, border_style);
-                buf.set_string(
-                    win.x + win.width - 1,
-                    content_start_y + 3,
-                    &b.right_tee,
-                    border_style,
-                );
-                let div_w = win.width.saturating_sub(2) as usize;
-                let div_str = div_char.repeat(div_w);
-                buf.set_line(
-                    win.x + 1,
-                    content_start_y + 3,
-                    &Line::from(vec![Span::styled(div_str, preview_styles.divider)]),
-                    div_w as u16,
-                );
-            } else {
-                let div_str = div_char.repeat(row_w as usize);
-                buf.set_line(
-                    row_x,
-                    content_start_y + 3,
-                    &Line::from(vec![Span::styled(div_str, preview_styles.divider)]),
-                    row_w,
-                );
-            }
-
-            // Exit item
-            let exit_icon = bashmenu_core::format_icon_slot(Some("\u{f08b}"), true);
-            let mut exit_spans: Vec<Span<'_>> = Vec::new();
-            if geom.show_indicator {
-                exit_spans.push(Span::raw("  "));
-            }
-            if geom.show_icon {
-                exit_spans.push(Span::styled(exit_icon, preview_styles.text));
-            }
-            if geom.show_shortcut {
-                exit_spans.push(Span::styled("4. ", preview_styles.shortcut_key));
-            }
-            if geom.show_label {
-                exit_spans.push(Span::styled("Exit to Terminal", preview_styles.text));
-            }
-            let exit_line = align_preview_row(exit_spans, preview_styles.text, geom.dir, row_w);
-            buf.set_line(row_x, content_start_y + 4, &exit_line, row_w);
-
-            // 6. Pseudo Plugins pinned above gutter (only when layout includes plugins)
-            if geom.has_plugins_section && content_avail_h >= 8 {
-                let plugin_start_y = geom.plugin_start_y;
-                if preview_styles.divider_is_screen_width {
-                    buf.set_string(win.x, plugin_start_y, &b.left_tee, border_style);
-                    buf.set_string(
-                        win.x + win.width - 1,
-                        plugin_start_y,
-                        &b.right_tee,
-                        border_style,
-                    );
-                    let div_w = win.width.saturating_sub(2) as usize;
-                    let p_div = div_char.repeat(div_w);
-                    buf.set_line(
-                        win.x + 1,
-                        plugin_start_y,
-                        &Line::from(vec![Span::styled(p_div, preview_styles.divider)]),
-                        div_w as u16,
-                    );
-                } else {
-                    let p_div = div_char.repeat(row_w as usize);
-                    buf.set_line(
-                        row_x,
-                        plugin_start_y,
-                        &Line::from(vec![Span::styled(p_div, preview_styles.divider)]),
-                        row_w,
-                    );
-                }
-
-                let plugin_row1 = Line::from(vec![
-                    Span::styled(" ☁️  Weather: ", preview_styles.plugin),
-                    Span::styled("+59°F Overcast", preview_styles.plugin),
-                    Span::styled("  │  Alienware: ", preview_styles.plugin),
-                    Span::styled("Online", preview_styles.plugin),
-                ]);
-                buf.set_line(row_x, plugin_start_y + 1, &plugin_row1, row_w);
-
-                let plugin_row2 = Line::from(vec![
-                    Span::styled(" \u{f108}  CPU: ", preview_styles.plugin),
-                    Span::styled("12%", preview_styles.plugin),
-                    Span::styled("  │  Mem: ", preview_styles.plugin),
-                    Span::styled("3.8G/16G", preview_styles.plugin),
-                    Span::styled("  │  Pi-3B: ", preview_styles.plugin),
-                    Span::styled("Online", preview_styles.plugin),
-                ]);
-                buf.set_line(row_x, plugin_start_y + 2, &plugin_row2, row_w);
-            } else if geom.has_plugins_section && content_avail_h >= 6 {
-                let plugin_y = gt_y.saturating_sub(1);
-                let plugin_row = Line::from(vec![
-                    Span::styled(" ☁️  Weather: ", preview_styles.plugin),
-                    Span::styled("+59°F Overcast", preview_styles.plugin),
-                    Span::styled("  │  Alienware: ", preview_styles.plugin),
-                    Span::styled("Online", preview_styles.plugin),
-                ]);
-                buf.set_line(row_x, plugin_y, &plugin_row, row_w);
-            }
-
-            // 7. Wallpaper overlay
+            // Wallpaper overlay
             if let Some(comp) = wp_compositor {
                 if let Some(grid) = comp.get_grid(
                     right_area.width as usize,
@@ -1679,6 +1382,40 @@ pub const SYNTAX_PREVIEW_ROWS: &[&[(&str, Option<&str>)]] = &[
         ("\"Hello from fenced code\"", Some("string")),
     ],
     &[("```", Some("punctuation"))],
+    &[],
+    &[("<!-- HTML layout preview -->", Some("comment"))],
+    &[
+        ("<", Some("punctuation")),
+        ("tbody", Some("attribute")),
+        (" ", None),
+        ("id", Some("attribute")),
+        ("=", Some("punctuation")),
+        ("\"menu\"", Some("string")),
+        (" ", None),
+        ("scroll", Some("attribute")),
+        ("=", Some("punctuation")),
+        ("\"horizontal-carousel\"", Some("string")),
+        (">", Some("punctuation")),
+    ],
+    &[
+        ("  ", None),
+        ("<", Some("punctuation")),
+        ("td", Some("attribute")),
+        (" ", None),
+        ("data-slot", Some("attribute")),
+        ("=", Some("punctuation")),
+        ("\"label\"", Some("string")),
+        (">", Some("punctuation")),
+        ("BashMenu", Some("text")),
+        ("</", Some("punctuation")),
+        ("td", Some("attribute")),
+        (">", Some("punctuation")),
+    ],
+    &[
+        ("</", Some("punctuation")),
+        ("tbody", Some("attribute")),
+        (">", Some("punctuation")),
+    ],
 ];
 
 /// Hit-tests `(col, row)` against the exact token segment columns in `SYNTAX_PREVIEW_ROWS`.

@@ -2,7 +2,7 @@
 
 use super::ast::{
     BodyDef, BorderSpec, CellDef, HrDef, LayoutTemplate, OverflowMode, Padding, RowTemplate,
-    ScrollMode, SectionDef, SectionKind, SizeSpec,
+    ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec,
 };
 use bashmenu_core::{extract_html_align, extract_html_dir, html_attr, tokenize_html, HtmlToken};
 use std::fmt;
@@ -75,7 +75,21 @@ fn parse_border_spec(attr: Option<&str>) -> BorderSpec {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("none") | Some("false") | Some("0") => BorderSpec::None,
         Some("single") => BorderSpec::Single,
+        Some("double") => BorderSpec::Double,
+        Some("rounded") | Some("round") => BorderSpec::Rounded,
         _ => BorderSpec::Theme,
+    }
+}
+
+fn parse_section_border(attr: Option<&str>) -> SectionBorder {
+    match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("theme") | Some("true") | Some("1") | Some("box") => SectionBorder::Theme,
+        Some("single") => SectionBorder::Single,
+        Some("double") => SectionBorder::Double,
+        Some("rounded") | Some("round") => SectionBorder::Rounded,
+        Some("top") => SectionBorder::Top,
+        Some("bottom") => SectionBorder::Bottom,
+        _ => SectionBorder::None,
     }
 }
 
@@ -208,6 +222,8 @@ pub fn parse_layout_template(
                         visible_siblings: html_attr(&attrs, "visible-siblings")
                             .or_else(|| html_attr(&attrs, "siblings"))
                             .and_then(|v| v.trim().parse::<usize>().ok()),
+                        border: parse_section_border(html_attr(&attrs, "border")),
+                        align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                     };
@@ -242,6 +258,8 @@ pub fn parse_layout_template(
                         wrap: None,
                         item_width: None,
                         visible_siblings: None,
+                        border: parse_section_border(html_attr(&attrs, "border")),
+                        align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                     });
@@ -267,6 +285,8 @@ pub fn parse_layout_template(
                             wrap: None,
                             item_width: None,
                             visible_siblings: None,
+                            border: parse_section_border(html_attr(&attrs, "border")),
+                            align: extract_html_align(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                         };
@@ -295,6 +315,8 @@ pub fn parse_layout_template(
                             wrap: None,
                             item_width: None,
                             visible_siblings: None,
+                            border: SectionBorder::None,
+                            align: None,
                             data_if: None,
                             token: None,
                         });

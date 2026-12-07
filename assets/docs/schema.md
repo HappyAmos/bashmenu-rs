@@ -39,7 +39,10 @@ Top-level YAML keys:
 | `help_gutter_delay` | float | `4.0` | Hover delay (seconds) to expand gutter. |
 | `tab_to_spaces` | bool | — | Convert tabs to spaces in `bashedit`. |
 | `tabstop` | uint | — | Tab width in spaces. |
-| `show_menu_shortcuts` | bool | — | Show item hotkeys in menu rows. |
+| `display_indicators` | bool / `"theme"` | `"theme"` | Show selection indicators (`true`, `false`, or `"theme"` to inherit). |
+| `display_icons` | bool / `"theme"` | `"theme"` | Show menu item icons (`true`, `false`, or `"theme"` to inherit). |
+| `display_shortcuts` | bool / `"theme"` | `"theme"` | Show item hotkeys (`true`, `false`, or `"theme"` to inherit). |
+| `display_dividers` | bool / `"theme"` | `"theme"` | Show user menu dividers (`{divider}` items in `#menu`; `true`, `false`, or `"theme"` to inherit). |
 | `layout` | string | Inherit | HTML layout in `layouts/` (overrides `theme.layout`; unset inherits `theme.layout`, then `menu.html`). |
 | `note_layout` | string | Inherit | HTML note layout in `layouts/` (overrides `theme.note_layout`; unset inherits `theme.note_layout`, then `note-layout.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
@@ -58,6 +61,13 @@ Top-level YAML keys:
 | `framebuffer` | string | — | `"auto"`, `"true"`, or `"false"`. |
 | `locale` | string | — | Locale code (e.g., `"en_US"`, `"es_ES"`). |
 | `max_menu_depth` | int | `16` (min `1`) | Maximum allowed nesting depth for linked external menus and submenus. |
+
+Each `display_*` setting defaults to `"theme"`, inheriting from the active
+theme, while `true` or `false` overrides it. `display_dividers` applies only
+to user menu divider items in `#menu`; standalone layout `<hr />` dividers and
+plugin divider rows in `#plugins` remain visible even when `display_dividers`
+is `false`. Pressing `F6` (`{keys_toggle}`) toggles shortcuts for the current
+session only without overwriting `bashmenu.yml`.
 
 ### `settings.plugins` Keys
 
@@ -161,12 +171,23 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `note_layout` | string | Optional HTML note layout in `layouts/` (overridden by `settings.note_layout`). |
 | `indicator` | string | Selection indicator symbol (e.g., `"> "`). |
 | `default_icon` | string | Fallback icon when item has no `icon`. |
+| `display_indicators` | bool | Show selection indicators by default (`true` when omitted). |
+| `display_icons` | bool | Show menu item icons by default (`true` when omitted). |
+| `display_shortcuts` | bool | Show menu hotkeys by default (`true` when omitted). |
+| `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
 | `toast` | map | `{ style: "bar"|"framed", char: "▌", timeout }`. |
 | `window` | map | Border, tee, cap, gutter, and `shadow_char` keys. |
 | `background` | str / map | Wallpaper path or `WallpaperConfig` map. |
 | `"256"` / `"16"` / `"8"` | map | Color palette tiers for terminal depths. |
+
+Each `display_*` key defaults to `true` when omitted. An element renders only
+when both its HTML `layout` slot is present and its effective display flag
+is `true`, so omitting a slot in the HTML layout still hides it.
+`display_dividers` applies only to user menu divider items in `#menu`;
+standalone layout `<hr />` dividers and plugin divider rows in `#plugins`
+remain visible even when `display_dividers` is `false`.
 
 ### `window` Keys (23 Supported)
 
@@ -465,9 +486,9 @@ full file path of the active live HTML layout file (for example,
 | :--- | :--- | :--- |
 | `<html>` | `lang`, `dir` (`ltr`/`rtl`/`{locale.dir}`) | Document root and default reading direction. |
 | `<title>` | — | Window title template (e.g., `{menu.title}`). |
-| `<body>` | `dir`, `border` (`theme`/`single`/`none`), `shadow` (`theme`/`true`/`false`), `padding` (`1`, `v h`, or `t r b l`), `max-width`, `max-height`, `align`, `title` | Outer window container. |
+| `<body>` | `dir`, `border` (`theme`/`single`/`double`/`rounded`/`none`), `shadow` (`theme`/`true`/`false`), `padding` (`1`, `v h`, or `t r b l`), `max-width`, `max-height`, `align`, `title` | Outer window container. |
 | `<table>` | `width`, `height` | Container grouping vertical `<tbody>` bands. |
-| `<tbody>` | `id` (`menu`, `active_tag`, `plugins`, `gutter`, `status`, `help`), `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `scroll` (`vertical`/`vertical-carousel`/`horizontal-carousel`/`none`), `wrap` (`true`/`false`), `item-width`, `visible-siblings` (`siblings`), `data-if`, `token` | Vertical layout section. |
+| `<tbody>` | `id` (`menu`, `active_tag`, `plugins`, `gutter`, `status`, `help`), `border` (`theme`/`single`/`double`/`rounded`/`top`/`bottom`/`none`), `align` (`left`/`center`/`right`/`start`/`end`), `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `scroll` (`vertical`/`vertical-carousel`/`horizontal-carousel`/`none`), `wrap` (`true`/`false`), `item-width`, `visible-siblings` (`siblings`), `data-if`, `token` | Vertical layout section. |
 | `<widget />` | `id` (required), `height`, `flex`, `min-height`, `max-height`, `data-if`, `token` | Native widget mount point. |
 | `<row>` / `<tr>` | `id`, `data-for` (`item`/`plugin`), `data-when` (`item`/`divider`), `data-if`, `token`, `active-token` | Row template (standalone `<row>` or inside `<tbody>`). |
 | `<td>` / `<th>` / `<col>` | `id`, `data-slot`, `colspan`, `width`, `flex`, `max-width`, `align`, `overflow` (`truncate`/`marquee`/`wrap`), `priority` (`high`), `data-if`, `token` | Cell template. |
@@ -479,8 +500,8 @@ full file path of the active live HTML layout file (for example,
   `tag`, `active_tag`, `plugin_row`, `help`, `status`.
 - **Built-in `data-if` predicates:** `has_tag`, `has_plugins`.
 - **Gutter modes:** Placing `<tbody id="status">` before `<tbody id="menu">`
-  activates `TopStatusBottomHelp`; otherwise `SplitBottom` (`<tbody id="gutter">`)
-  is used.
+  activates `TopStatusBottomHelp`; otherwise `SplitBottom`
+  (`<tbody id="gutter">`) is used.
 - **Validation rule:** Every layout must include `<body>` and either a
   `<tbody id="menu">` containing `data-for`/`data-slot` rows or at least
   one `<widget id="..." />`.
@@ -513,6 +534,41 @@ full file path of the active live HTML layout file (for example,
 </body>
 </html>
 ```
+
+### Section Borders, Band Ordering, and Slot Ordering
+
+- **`<body>` `border` attribute:** Optional
+  `border="theme|single|double|rounded|none"` (default `theme`) on `<body>`:
+  `theme` uses the active theme's border glyphs, `single` (`┌─┐`), `double`
+  (`╔═╗`), and `rounded` (`╭─╮`) draw built-in Unicode frames, and `none` omits
+  outer borders.
+- **Per-`<tbody>` `border` attribute:** Optional
+  `border="theme|single|double|rounded|top|bottom|none"` (default `none`) on
+  `<tbody>`:
+  - `theme` / `single` / `double` / `rounded`: Draws a framed inner box around
+    the section (`theme` uses the active theme's border glyphs; `single` uses
+    `┌─┐`; `double` uses `╔═╗`; `rounded` uses `╭─╮`), adding 2 rows of
+    vertical height.
+  - `top` / `bottom`: Draws a 1-row gutter-style horizontal tee-divider
+    (`├────┤`) directly above or below the section.
+- **Automatic T-junction resolution:** Screen-width dividers (`<hr />` and
+  item/plugin dividers) and `border="top|bottom"` tee-dividers automatically
+  resolve the exact Unicode T-junction (`├`/`╟`/`╞`/`╠` on the left,
+  `┤`/`╢`/`╡`/`╣` on the right) when intersecting single (`│`) or double (`║`)
+  outer window borders.
+- **Free-form `<tbody>` section ordering:** Content sections (`menu`,
+  `active_tag`, `plugins`, and standalone `<hr />` divider sections without
+  `data-for`) render in exact HTML document order. Place `#plugins` or
+  `#active_tag` above `#menu`, or insert a standalone divider band such as
+  `<tbody id="sep" height="1"><tr><td><hr char="=" /></td></tr></tbody>`
+  between any two bands.
+- **Custom `<td>` slot ordering inside `<tbody id="menu">`:** Menu item slots
+  (`indicator`, `icon`, `shortcut`, `label`, `tag`) render in the exact `<td>`
+  order declared in `<tr data-for="item" data-when="item">` (and mirror
+  automatically when `dir="rtl"`).
+- **Per-`<tbody>` `align` attribute:** Optional
+  `align="left|center|right|start|end"` on `<tbody>` horizontally aligns the
+  content of `#menu`, `#active_tag`, `#plugins`, and top `#status` sections.
 
 ### Carousel Layouts and Active-Tag Band
 
@@ -549,7 +605,11 @@ carousel slots:
 Built-in shipped carousel presets:
 
 - `defaults/layouts/menu-carousel-v.html` (vertical carousel)
+- `defaults/layouts/menu-carousel-v-centered.html` (centered vertical carousel
+  with `border="theme"` on `#active_tag`)
 - `defaults/layouts/menu-carousel-h.html` (horizontal carousel)
+- `defaults/layouts/menu-carousel-h-centered.html` (horizontal carousel with
+  `border="theme"` on `#active_tag`)
 
 ```html
 <tbody id="menu" flex="1" scroll="horizontal-carousel" wrap="true" item-width="24" visible-siblings="2">
@@ -598,7 +658,7 @@ and `{note_layout_file}` resolves to its full file path.
 | `max-width` | integer columns | Maximum outer dialog width (default `78`). |
 | `max-height` | integer rows | Maximum outer dialog height (default `28`). |
 | `align` | `start` / `center` / `end` | Horizontal dialog alignment in the terminal. |
-| `border` | `theme` / `single` / `none` | Outer modal border style. |
+| `border` | `theme` / `single` / `double` / `rounded` / `none` | Outer modal border style. |
 | `shadow` | `theme` / `true` / `false` | Drop shadow behind the modal frame. |
 | `padding` | `n`, `v h`, or `t r b l` | Inner padding cells inside the border. |
 | `dir` | `ltr` / `rtl` / `{locale.dir}` | Reading direction override. |

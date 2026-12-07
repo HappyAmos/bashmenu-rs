@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use themeedit_cli::{
     default_wallpaper_dir, extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    get_token_preview_spans, preview_tab_bar_layout, relativize_wallpaper_path,
-    render_preview_pane_with_layout, render_root_frame, toast_preview_boxes, EditorChromeTheme,
-    MenuPreviewGeometry, PreviewMode, ThemeEditorState, TokenKind, TreeRow,
+    get_token_preview_spans, hit_test_menu_preview, preview_tab_bar_layout,
+    relativize_wallpaper_path, render_preview_pane_with_layout, render_root_frame,
+    toast_preview_boxes, EditorChromeTheme, PreviewMode, ThemeEditorState, TokenKind, TreeRow,
 };
 
 /// Command-line argument configuration for the Theme Editor (`themeedit`).
@@ -1649,13 +1649,12 @@ fn main() -> Result<()> {
                                 {
                                     let click_layout = resolve_theme_preview_layout(&state);
                                     if let Some((key, fy, fx_start, fx_end)) =
-                                        hit_test_preview_with_layout(
+                                        hit_test_preview_with_styles(
                                             m.column,
                                             m.row,
                                             right_area,
                                             state.preview_mode,
-                                            preview_styles.divider_is_screen_width,
-                                            preview_styles.toast_style,
+                                            &preview_styles,
                                             &click_layout,
                                         )
                                     {
@@ -2496,6 +2495,18 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 current_val,
             ));
         }
+        TokenKind::DisplayIndicators => {
+            state.toggle_display_indicators();
+        }
+        TokenKind::DisplayIcons => {
+            state.toggle_display_icons();
+        }
+        TokenKind::DisplayShortcuts => {
+            state.toggle_display_shortcuts();
+        }
+        TokenKind::DisplayDividers => {
+            state.toggle_display_dividers();
+        }
         TokenKind::DividerChar => {
             *active_modal = ActiveModal::AsciiPicker(
                 "divider_char".to_string(),
@@ -2563,229 +2574,42 @@ fn hit_test_preview_with_style(
 
 /// Maps mouse coordinates within the preview area, aware of both the active
 /// toast layout style and the theme's active HTML [`LayoutTemplate`].
+#[allow(dead_code)]
 fn hit_test_preview_with_layout(
     col: u16,
     row: u16,
     right_area: Rect,
     mode: PreviewMode,
-    _is_screen_width: bool,
+    is_screen_width: bool,
     toast_style: ToastStyle,
+    menu_layout: &LayoutTemplate,
+) -> Option<(&'static str, u16, u16, u16)> {
+    let styles = ResolvedThemeStyles {
+        divider_is_screen_width: is_screen_width,
+        toast_style,
+        ..Default::default()
+    };
+    hit_test_preview_with_styles(col, row, right_area, mode, &styles, menu_layout)
+}
+
+/// Maps mouse coordinates within the preview area using the live resolved theme
+/// styles and active HTML [`LayoutTemplate`].
+fn hit_test_preview_with_styles(
+    col: u16,
+    row: u16,
+    right_area: Rect,
+    mode: PreviewMode,
+    preview_styles: &ResolvedThemeStyles,
     menu_layout: &LayoutTemplate,
 ) -> Option<(&'static str, u16, u16, u16)> {
     let p_inner_x = right_area.x + 2;
     let p_inner_y = right_area.y + 2;
     let p_avail_w = right_area.width.saturating_sub(4);
+    let toast_style = preview_styles.toast_style;
 
     match mode {
         PreviewMode::Menu => {
-            let geom = MenuPreviewGeometry::compute(right_area, menu_layout, 2);
-            let win = geom.win;
-            let sep_x = geom.sep_x;
-            let m_gt_y = geom.gt_y;
-            let m_bot_y = geom.bot_y;
-            let m_inner_x = geom.inner_x;
-            let m_avail_w = geom.avail_w;
-            let m_start_y = geom.content_start_y;
-            let m_avail_h = geom.content_avail_h;
-            let m_plugin_y = if m_avail_h >= 8 {
-                geom.plugin_start_y
-            } else {
-                m_gt_y.saturating_sub(1)
-            };
-
-            // If clicking outside an inset floating card (e.g. menu-centered.html),
-            // treat outer canvas clicks as background.
-            if geom.is_inset_card
-                && (col < win.x
-                    || col >= win.x + win.width
-                    || row < win.y
-                    || row >= win.y + win.height)
-            {
-                return Some((
-                    "background",
-                    row,
-                    right_area.x + 1,
-                    right_area.x + right_area.width.saturating_sub(1),
-                ));
-            }
-
-            // 1. Top border
-            if row == win.y {
-                if !geom.is_inset_card {
-                    let close_x = win.x + win.width.saturating_sub(4);
-                    if col >= close_x && col < close_x + 3 {
-                        return Some(("window_close_button", row, close_x, close_x + 3));
-                    }
-                }
-                if col == win.x {
-                    return Some(("border_top_left", row, col, col + 1));
-                }
-                if col == win.x + win.width - 1 {
-                    return Some(("border_top_right", row, col, col + 1));
-                }
-                return Some(("border_horizontal", row, win.x + 1, win.x + win.width - 1));
-            }
-            // 2. Bottom border
-            if row == m_bot_y {
-                if col == win.x {
-                    return Some(("border_bottom_left", row, col, col + 1));
-                }
-                if col == win.x + win.width - 1 {
-                    return Some(("border_bottom_right", row, col, col + 1));
-                }
-                if !geom.top_status_mode && col == win.x + sep_x as u16 {
-                    return Some(("gutter_bottom_tee", row, col, col + 1));
-                }
-                return Some(("border_horizontal", row, win.x + 1, win.x + win.width - 1));
-            }
-            // 2b. Optional full-width Top Status bar & divider (top-status.html)
-            if geom.top_status_mode {
-                if Some(row) == geom.top_status_y {
-                    if col == win.x || col == win.x + win.width - 1 {
-                        return Some(("border_vertical", row, col, col + 1));
-                    }
-                    return Some(("gutter", row, win.x + 2, win.x + win.width - 2));
-                }
-                if Some(row) == geom.top_status_div_y {
-                    if col == win.x {
-                        return Some(("gutter_left_tee", row, col, col + 1));
-                    }
-                    if col == win.x + win.width - 1 {
-                        return Some(("gutter_right_tee", row, col, col + 1));
-                    }
-                    return Some(("gutter_border", row, win.x + 1, win.x + win.width - 1));
-                }
-            }
-            // 3. Left border
-            if col == win.x {
-                if row == m_start_y + 3 {
-                    return Some(("left_tee", row, col, col + 1));
-                }
-                if m_avail_h >= 6 && row == m_plugin_y {
-                    return Some(("left_tee", row, col, col + 1));
-                }
-                if row == m_gt_y {
-                    return Some(("gutter_left_tee", row, col, col + 1));
-                }
-                return Some(("border_vertical", row, col, col + 1));
-            }
-            // 4. Right border
-            if col == win.x + win.width - 1 {
-                if row == m_start_y + 3 {
-                    return Some(("right_tee", row, col, col + 1));
-                }
-                if m_avail_h >= 6 && row == m_plugin_y {
-                    return Some(("right_tee", row, col, col + 1));
-                }
-                if row == m_gt_y {
-                    return Some(("gutter_right_tee", row, col, col + 1));
-                }
-                return Some(("border_vertical", row, col, col + 1));
-            }
-            // 5. Gutter top border
-            if row == m_gt_y {
-                if !geom.top_status_mode && col == win.x + sep_x as u16 {
-                    return Some(("gutter_top_tee", row, col, col + 1));
-                }
-                if col == win.x {
-                    return Some(("gutter_left_tee", row, col, col + 1));
-                }
-                if col == win.x + win.width - 1 {
-                    return Some(("gutter_right_tee", row, col, col + 1));
-                }
-                return Some(("gutter_border", row, win.x + 1, win.x + win.width - 1));
-            }
-            // 6. Gutter content row (top-status: full-width help; split: LTR/RTL)
-            if row > m_gt_y && row < m_bot_y {
-                if geom.top_status_mode {
-                    return Some(("help_text", row, win.x + 2, win.x + win.width - 2));
-                }
-                if col == win.x + sep_x as u16 {
-                    return Some(("gutter_separator", row, col, col + 1));
-                }
-                let is_left_side = col < win.x + sep_x as u16;
-                let is_help = if geom.dir == bashmenu_core::TextDir::Rtl {
-                    !is_left_side
-                } else {
-                    is_left_side
-                };
-                let (sx, ex) = if is_left_side {
-                    (win.x + 2, win.x + sep_x as u16)
-                } else {
-                    (win.x + sep_x as u16 + 1, win.x + win.width - 1)
-                };
-                if is_help {
-                    return Some(("help_text", row, sx, ex));
-                }
-                return Some(("gutter", row, sx, ex));
-            }
-            // 7. Menu content (using layout-solved LTR/RTL X spans)
-            let (ind_s, ind_e) = geom.indicator_x;
-            let (icon_s, icon_e) = geom.default_icon_x;
-            let (sc_s, sc_e) = geom.shortcut_x;
-            let (hl_s, hl_e) = geom.highlight_text_x;
-            let (acc_s, acc_e) = geom.accent_x;
-
-            if row == m_start_y {
-                // Active menu row
-                if col >= ind_s && col < ind_e {
-                    return Some(("indicator", row, ind_s, ind_e));
-                }
-                if col >= sc_s && col < sc_e {
-                    return Some(("shortcut_key", row, sc_s, sc_e));
-                }
-                if col >= hl_s && col < hl_e {
-                    return Some(("highlight_text", row, hl_s, hl_e));
-                }
-                return Some(("highlight", row, m_inner_x, m_inner_x + m_avail_w));
-            }
-            if row == m_start_y + 1 {
-                // Item 2: Browse Directory » / «
-                if col >= sc_s && col < sc_e {
-                    return Some(("shortcut_key", row, sc_s, sc_e));
-                }
-                if (col >= acc_s && col < acc_e)
-                    || (geom.dir == bashmenu_core::TextDir::Ltr
-                        && col >= win.x + win.width.saturating_sub(6))
-                {
-                    return Some(("accent", row, acc_s, acc_e));
-                }
-                return Some(("text", row, m_inner_x, m_inner_x + m_avail_w));
-            }
-            if row == m_start_y + 2 {
-                // Item 3: System Configuration (icon slot uses default_icon)
-                if col >= icon_s && col < icon_e {
-                    return Some(("default_icon", row, icon_s, icon_e));
-                }
-                if col >= sc_s && col < sc_e {
-                    return Some(("shortcut_key", row, sc_s, sc_e));
-                }
-                return Some(("text", row, m_inner_x, m_inner_x + m_avail_w));
-            }
-            if row == m_start_y + 3 {
-                // Divider row
-                return Some(("divider", row, m_inner_x, m_inner_x + m_avail_w));
-            }
-            if row == m_start_y + 4 {
-                // Item 4: Exit
-                if col >= sc_s && col < sc_e {
-                    return Some(("shortcut_key", row, sc_s, sc_e));
-                }
-                return Some(("text", row, m_inner_x, m_inner_x + m_avail_w));
-            }
-            // Pseudo plugins
-            if m_avail_h >= 6 && row >= m_plugin_y {
-                if m_avail_h >= 8 && row == m_plugin_y {
-                    return Some(("divider", row, m_inner_x, m_inner_x + m_avail_w));
-                }
-                return Some(("plugin", row, m_inner_x, m_inner_x + m_avail_w));
-            }
-            Some((
-                "background",
-                row,
-                win.x + 1,
-                win.x + win.width.saturating_sub(1),
-            ))
+            hit_test_menu_preview(col, row, right_area, preview_styles, menu_layout)
         }
         PreviewMode::Modals => {
             let p_avail_w = right_area.width.saturating_sub(4);
@@ -4425,7 +4249,28 @@ mod tests {
         let styles = ResolvedThemeStyles::default();
         let mut wp = None;
 
-        // 1. RTL layout: indicator and help gutter mirror to the right side
+        let find_substr = |buf: &Buffer, needle: &str| -> (u16, u16) {
+            for y in area.y..area.y + area.height {
+                let mut row_str = String::new();
+                let mut col_starts: Vec<(usize, u16)> = Vec::new();
+                for x in area.x..area.x + area.width {
+                    col_starts.push((row_str.len(), x));
+                    row_str.push_str(buf[(x, y)].symbol());
+                }
+                if let Some(byte_idx) = row_str.find(needle) {
+                    let x = col_starts
+                        .iter()
+                        .rev()
+                        .find(|(b, _)| *b <= byte_idx)
+                        .map(|(_, x)| *x)
+                        .unwrap_or(area.x);
+                    return (x, y);
+                }
+            }
+            panic!("Could not find {needle:?} in rendered preview buffer");
+        };
+
+        // 1. RTL layout: indicator mirrors to the right side, « mirrors to left
         let (rtl, warn) =
             load_named_menu_layout(Some("menu-rtl"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
@@ -4440,48 +4285,36 @@ mod tests {
             &mut wp,
             &rtl,
         );
-        let rtl_geom = MenuPreviewGeometry::compute(area, &rtl, 2);
-        let row1: String = (area.x..area.x + area.width)
-            .map(|x| rtl_buf[(x, rtl_geom.content_start_y + 1)].symbol())
-            .collect();
-        assert!(row1.contains('«'), "RTL preview must mirror arrow: {row1}");
+        let (arrow_x, arrow_y) = find_substr(&rtl_buf, "«");
         assert_eq!(
-            hit_test_preview_with_layout(
-                rtl_geom.indicator_x.0,
-                rtl_geom.content_start_y,
-                area,
-                PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
-                &rtl,
-            )
-            .map(|(k, ..)| k),
+            hit_test_preview_with_styles(arrow_x, arrow_y, area, PreviewMode::Menu, &styles, &rtl)
+                .map(|(k, ..)| k),
+            Some("accent")
+        );
+        let ind_sym = styles.indicator_symbol.trim();
+        let (ind_x, ind_y) = find_substr(&rtl_buf, ind_sym);
+        assert_eq!(
+            hit_test_preview_with_styles(ind_x, ind_y, area, PreviewMode::Menu, &styles, &rtl)
+                .map(|(k, ..)| k),
             Some("indicator")
         );
+        let (status_x, status_y) = find_substr(&rtl_buf, "16:56:00");
         assert_eq!(
-            hit_test_preview_with_layout(
-                rtl_geom.win.x + 4,
-                rtl_geom.gy,
+            hit_test_preview_with_styles(
+                status_x,
+                status_y,
                 area,
                 PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
-                &rtl,
+                &styles,
+                &rtl
             )
             .map(|(k, ..)| k),
             Some("gutter")
         );
+        let (help_x, help_y) = find_substr(&rtl_buf, "[ENTER]");
         assert_eq!(
-            hit_test_preview_with_layout(
-                rtl_geom.win.x + rtl_geom.sep_x as u16 + 3,
-                rtl_geom.gy,
-                area,
-                PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
-                &rtl,
-            )
-            .map(|(k, ..)| k),
+            hit_test_preview_with_styles(help_x, help_y, area, PreviewMode::Menu, &styles, &rtl)
+                .map(|(k, ..)| k),
             Some("help_text")
         );
 
@@ -4489,29 +4322,49 @@ mod tests {
         let (centered, warn) =
             load_named_menu_layout(Some("menu-centered"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
-        let c_geom = MenuPreviewGeometry::compute(area, &centered, 2);
-        assert!(c_geom.is_inset_card);
+        let wide_area = Rect::new(30, 0, 100, 30);
+        let mut c_buf = Buffer::empty(wide_area);
+        render_preview_pane_with_layout(
+            wide_area,
+            &mut c_buf,
+            PreviewMode::Menu,
+            &styles,
+            &styles,
+            &styles,
+            &mut wp,
+            &centered,
+        );
+        let mut c_ind_pos = None;
+        for y in wide_area.y..wide_area.y + wide_area.height {
+            let row_str: String = (wide_area.x..wide_area.x + wide_area.width)
+                .map(|x| c_buf[(x, y)].symbol())
+                .collect();
+            if let Some(byte_idx) = row_str.find(ind_sym) {
+                let col_off = row_str[..byte_idx].chars().count() as u16;
+                c_ind_pos = Some((wide_area.x + col_off, y));
+                break;
+            }
+        }
+        let (c_ind_x, c_ind_y) = c_ind_pos.expect("indicator must render inside centered card");
         assert_eq!(
-            hit_test_preview_with_layout(
-                area.x + 1,
-                c_geom.content_start_y,
-                area,
+            hit_test_preview_with_styles(
+                wide_area.x + 2,
+                c_ind_y,
+                wide_area,
                 PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
+                &styles,
                 &centered,
             )
             .map(|(k, ..)| k),
             Some("background")
         );
         assert_eq!(
-            hit_test_preview_with_layout(
-                c_geom.indicator_x.0,
-                c_geom.content_start_y,
-                area,
+            hit_test_preview_with_styles(
+                c_ind_x,
+                c_ind_y,
+                wide_area,
                 PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
+                &styles,
                 &centered,
             )
             .map(|(k, ..)| k),
@@ -4522,16 +4375,26 @@ mod tests {
         let (compact, warn) =
             load_named_menu_layout(Some("menu-compact"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
-        let cmp_geom = MenuPreviewGeometry::compute(area, &compact, 2);
-        assert_eq!(cmp_geom.content_start_y, area.y + 1);
+        let mut cmp_buf = Buffer::empty(area);
+        render_preview_pane_with_layout(
+            area,
+            &mut cmp_buf,
+            PreviewMode::Menu,
+            &styles,
+            &styles,
+            &styles,
+            &mut wp,
+            &compact,
+        );
+        let (cmp_ind_x, cmp_ind_y) = find_substr(&cmp_buf, ind_sym);
+        assert_eq!(cmp_ind_y, area.y + 1);
         assert_eq!(
-            hit_test_preview_with_layout(
-                cmp_geom.indicator_x.0,
-                area.y + 1,
+            hit_test_preview_with_styles(
+                cmp_ind_x,
+                cmp_ind_y,
                 area,
                 PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
+                &styles,
                 &compact,
             )
             .map(|(k, ..)| k),
@@ -4542,47 +4405,98 @@ mod tests {
         let (top_status, warn) =
             load_named_menu_layout(Some("top-status"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
-        let ts_geom = MenuPreviewGeometry::compute(area, &top_status, 2);
-        assert!(ts_geom.top_status_mode);
-        assert_eq!(ts_geom.top_status_y, Some(area.y + 1));
+        let mut ts_buf = Buffer::empty(area);
+        render_preview_pane_with_layout(
+            area,
+            &mut ts_buf,
+            PreviewMode::Menu,
+            &styles,
+            &styles,
+            &styles,
+            &mut wp,
+            &top_status,
+        );
+        let (ts_status_x, ts_status_y) = find_substr(&ts_buf, "16:56:00");
+        assert_eq!(ts_status_y, area.y + 1);
         assert_eq!(
-            hit_test_preview_with_layout(
-                area.x + 10,
-                area.y + 1,
+            hit_test_preview_with_styles(
+                ts_status_x,
+                ts_status_y,
                 area,
                 PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
+                &styles,
                 &top_status,
             )
             .map(|(k, ..)| k),
             Some("gutter")
         );
+        let (ts_ind_x, ts_ind_y) = find_substr(&ts_buf, ind_sym);
         assert_eq!(
-            hit_test_preview_with_layout(
-                ts_geom.indicator_x.0,
-                ts_geom.content_start_y,
+            hit_test_preview_with_styles(
+                ts_ind_x,
+                ts_ind_y,
                 area,
                 PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
+                &styles,
                 &top_status,
             )
             .map(|(k, ..)| k),
             Some("indicator")
         );
+        let (ts_help_x, ts_help_y) = find_substr(&ts_buf, "[ENTER]");
         assert_eq!(
-            hit_test_preview_with_layout(
-                area.x + area.width - 5,
-                ts_geom.gy,
+            hit_test_preview_with_styles(
+                ts_help_x,
+                ts_help_y,
                 area,
                 PreviewMode::Menu,
-                false,
-                ToastStyle::Bar,
+                &styles,
                 &top_status,
             )
             .map(|(k, ..)| k),
             Some("help_text")
+        );
+
+        // 5. Horizontal carousel layout: active item, decoupled Active Tag, and │ divider
+        let (carousel_h, warn) =
+            load_named_menu_layout(Some("menu-carousel-h"), Some(defaults_dir.as_path()), None);
+        assert!(warn.is_none());
+        let mut ch_buf = Buffer::empty(area);
+        render_preview_pane_with_layout(
+            area,
+            &mut ch_buf,
+            PreviewMode::Menu,
+            &styles,
+            &styles,
+            &styles,
+            &mut wp,
+            &carousel_h,
+        );
+        let (ch_hl_x, ch_hl_y) = find_substr(&ch_buf, "Launch");
+        assert_eq!(
+            hit_test_preview_with_styles(
+                ch_hl_x,
+                ch_hl_y,
+                area,
+                PreviewMode::Menu,
+                &styles,
+                &carousel_h,
+            )
+            .map(|(k, ..)| k),
+            Some("highlight_text")
+        );
+        let (ch_tag_x, ch_tag_y) = find_substr(&ch_buf, "Active Tag");
+        assert_eq!(
+            hit_test_preview_with_styles(
+                ch_tag_x,
+                ch_tag_y,
+                area,
+                PreviewMode::Menu,
+                &styles,
+                &carousel_h,
+            )
+            .map(|(k, ..)| k),
+            Some("accent")
         );
     }
 }

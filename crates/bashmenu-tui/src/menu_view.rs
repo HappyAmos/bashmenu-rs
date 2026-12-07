@@ -9,8 +9,9 @@ use crate::gutter::{
     HelpGutterHover,
 };
 use crate::layout::{
-    load_default_menu_layout, resolve_layout_token, solve_window_rect, ActiveTagPosition,
-    BorderSpec, GutterLayoutMode, HitMap, HitTarget, LayoutTemplate, ScrollMode, SizeSpec,
+    load_default_menu_layout, resolve_layout_token, solve_window_rect, BorderSpec,
+    GutterLayoutMode, HitMap, HitTarget, LayoutTemplate, MenuSlotKind, ScrollMode, SectionBorder,
+    SizeSpec,
 };
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::modals::draw_box_drop_shadow;
@@ -111,6 +112,8 @@ struct MenuRenderContext<'a> {
     inner_x: u16,
     avail_w: usize,
     dir: TextDir,
+    align: Option<Align>,
+    slot_order: &'a [MenuSlotKind],
     show_indicator: bool,
     show_icon: bool,
     show_shortcut_slot: bool,
@@ -131,8 +134,14 @@ pub struct MenuView {
     use_nerd_fonts: bool,
     /// Raw un-interpolated template string for the status gutter
     status_gutter: String,
-    /// Whether to show shortcut keys on the help gutter
+    /// Whether to show selection indicator on menu items
+    show_indicator: bool,
+    /// Whether to show icons on menu items
+    show_icon: bool,
+    /// Whether to show shortcut keys on menu items
     show_shortcuts: bool,
+    /// Whether to show user menu divider items (layout and plugin dividers remain visible)
+    show_dividers: bool,
     /// Formatted plugin output rows displayed above the help gutter
     plugin_rows: Vec<PluginDisplayRow>,
     /// Active runtime configuration parameters
@@ -159,6 +168,11 @@ pub struct MenuView {
     layout: LayoutTemplate,
     /// Screen-space hit-testing map populated on every `render()` call
     hit_map: HitMap,
+    /// When true, records exact semantic theme-token hit regions during `render()`
+    /// for ThemeEdit's `1:Menu` live preview click-to-token selection.
+    record_token_regions: bool,
+    /// Coarse-to-specific `(Rect, token_key)` regions recorded on the last `render()`.
+    token_regions: Vec<(Rect, &'static str)>,
 }
 
 impl MenuView {
@@ -190,7 +204,10 @@ impl MenuView {
             styles,
             use_nerd_fonts,
             status_gutter,
+            show_indicator: true,
+            show_icon: true,
             show_shortcuts: true,
+            show_dividers: true,
             plugin_rows: Vec::new(),
             config,
             wallpaper: None,
@@ -203,6 +220,8 @@ impl MenuView {
             allow_command_macros: true,
             layout: load_default_menu_layout(),
             hit_map: HitMap::new(),
+            record_token_regions: false,
+            token_regions: Vec::new(),
         };
         view.ensure_selectable();
         view
@@ -212,6 +231,19 @@ impl MenuView {
     pub fn set_layout(&mut self, layout: LayoutTemplate) {
         self.layout = layout;
         self.hit_map.clear();
+    }
+
+    /// Enables recording semantic theme-token hit regions during `render()`
+    /// (used by ThemeEdit's `1:Menu` live preview for exact click-to-token hit-testing).
+    pub fn with_token_region_recording(mut self, enabled: bool) -> Self {
+        self.record_token_regions = enabled;
+        self
+    }
+
+    /// Returns the semantic `(Rect, token_key)` regions recorded during the last `render()`.
+    /// Ordered coarse-to-specific so reverse iteration yields the topmost clicked token.
+    pub fn token_regions(&self) -> &[(Rect, &'static str)] {
+        &self.token_regions
     }
 
     /// Builder helper attaching a custom compiled HTML layout template.
@@ -273,6 +305,52 @@ impl MenuView {
                 border_top_right: "┐".to_string(),
                 border_bottom_left: "└".to_string(),
                 border_bottom_right: "┘".to_string(),
+                border_horizontal_top: "─".to_string(),
+                border_horizontal_bottom: "─".to_string(),
+                border_vertical_left: "│".to_string(),
+                border_vertical_right: "│".to_string(),
+                title_left_cap: "┤".to_string(),
+                title_right_cap: "├".to_string(),
+                left_tee: "├".to_string(),
+                right_tee: "┤".to_string(),
+                top_tee: "┬".to_string(),
+                bottom_tee: "┴".to_string(),
+                gutter_border: "─".to_string(),
+                gutter_left_tee: "├".to_string(),
+                gutter_right_tee: "┤".to_string(),
+                gutter_top_tee: "┬".to_string(),
+                gutter_bottom_tee: "┴".to_string(),
+                gutter_separator: "│".to_string(),
+                shadow_char: self.styles.borders.shadow_char.clone(),
+            },
+            BorderSpec::Double => ResolvedWindowBorders {
+                border_top_left: "╔".to_string(),
+                border_top_right: "╗".to_string(),
+                border_bottom_left: "╚".to_string(),
+                border_bottom_right: "╝".to_string(),
+                border_horizontal_top: "═".to_string(),
+                border_horizontal_bottom: "═".to_string(),
+                border_vertical_left: "║".to_string(),
+                border_vertical_right: "║".to_string(),
+                title_left_cap: "╣".to_string(),
+                title_right_cap: "╠".to_string(),
+                left_tee: "╠".to_string(),
+                right_tee: "╣".to_string(),
+                top_tee: "╦".to_string(),
+                bottom_tee: "╩".to_string(),
+                gutter_border: "═".to_string(),
+                gutter_left_tee: "╠".to_string(),
+                gutter_right_tee: "╣".to_string(),
+                gutter_top_tee: "╦".to_string(),
+                gutter_bottom_tee: "╩".to_string(),
+                gutter_separator: "║".to_string(),
+                shadow_char: self.styles.borders.shadow_char.clone(),
+            },
+            BorderSpec::Rounded => ResolvedWindowBorders {
+                border_top_left: "╭".to_string(),
+                border_top_right: "╮".to_string(),
+                border_bottom_left: "╰".to_string(),
+                border_bottom_right: "╯".to_string(),
                 border_horizontal_top: "─".to_string(),
                 border_horizontal_bottom: "─".to_string(),
                 border_vertical_left: "│".to_string(),
@@ -423,9 +501,39 @@ impl MenuView {
         }
     }
 
+    /// Sets whether selection indicators are displayed
+    pub fn set_show_indicator(&mut self, show: bool) {
+        self.show_indicator = show;
+    }
+
+    /// Whether selection indicators are currently enabled
+    pub fn show_indicator(&self) -> bool {
+        self.show_indicator
+    }
+
+    /// Sets whether menu item icons are displayed
+    pub fn set_show_icon(&mut self, show: bool) {
+        self.show_icon = show;
+    }
+
+    /// Whether menu item icons are currently enabled
+    pub fn show_icon(&self) -> bool {
+        self.show_icon
+    }
+
     /// Sets whether shortcut numbers/letters are displayed
     pub fn set_show_shortcuts(&mut self, show: bool) {
         self.show_shortcuts = show;
+    }
+
+    /// Sets whether menu dividers are displayed
+    pub fn set_show_dividers(&mut self, show: bool) {
+        self.show_dividers = show;
+    }
+
+    /// Whether menu dividers are currently enabled
+    pub fn show_dividers(&self) -> bool {
+        self.show_dividers
     }
 
     /// Toggles shortcut display on/off
@@ -1052,6 +1160,9 @@ impl MenuView {
             KeyCode::PageUp => {
                 self.page_up(10);
                 MenuAction::None
+            }
+            KeyCode::Char('g') | KeyCode::Char('G') if has_ctrl && !has_alt => {
+                MenuAction::ToggleHelpGutter
             }
             KeyCode::Enter => self.activate_selected(),
             KeyCode::Esc | KeyCode::Backspace => self.go_back(),
@@ -1696,6 +1807,17 @@ impl MenuView {
         }
 
         self.hit_map.clear();
+        let mut tok_regions: Option<Vec<(Rect, &'static str)>> =
+            self.record_token_regions.then(Vec::new);
+        let push_tok =
+            |regs: &mut Option<Vec<(Rect, &'static str)>>, r: Rect, tok: &'static str| {
+                if let Some(v) = regs.as_mut() {
+                    if r.width > 0 && r.height > 0 {
+                        v.push((r, tok));
+                    }
+                }
+            };
+        push_tok(&mut tok_regions, area, "background");
         let dir = self
             .layout
             .effective_dir(bashmenu_core::active_locale_dir());
@@ -1717,9 +1839,9 @@ impl MenuView {
         let has_bottom_gutter = has_help || has_bottom_status;
         let split_bottom = has_help && has_bottom_status;
         let has_plugins = self.layout.has_plugins_section();
-        let show_indicator = self.layout.has_menu_slot("indicator");
-        let show_icon = self.layout.has_menu_slot("icon");
-        let show_shortcut_slot = self.layout.has_menu_slot("shortcut");
+        let show_indicator = self.show_indicator && self.layout.has_menu_slot("indicator");
+        let show_icon = self.show_icon && self.layout.has_menu_slot("icon");
+        let show_shortcut_slot = self.show_shortcuts && self.layout.has_menu_slot("shortcut");
         let show_label = self.layout.has_menu_slot("label");
         let show_tag = self.layout.has_menu_slot("tag");
 
@@ -1847,6 +1969,58 @@ impl MenuView {
             &Line::from(title_spans),
             title_body_vis as u16,
         );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(win.x + 1, win.y, win.width.saturating_sub(2), 1),
+            "border_horizontal",
+        );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(win.x + 1, bot_y, win.width.saturating_sub(2), 1),
+            "border_horizontal",
+        );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(win.x, win.y + 1, 1, win.height.saturating_sub(2)),
+            "border_vertical",
+        );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(
+                win.x + win.width - 1,
+                win.y + 1,
+                1,
+                win.height.saturating_sub(2),
+            ),
+            "border_vertical",
+        );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(win.x, win.y, 1, 1),
+            "border_top_left",
+        );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(win.x + win.width - 1, win.y, 1, 1),
+            "border_top_right",
+        );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(win.x, bot_y, 1, 1),
+            "border_bottom_left",
+        );
+        push_tok(
+            &mut tok_regions,
+            Rect::new(win.x + win.width - 1, bot_y, 1, 1),
+            "border_bottom_right",
+        );
+        if title_body_vis > 0 {
+            push_tok(
+                &mut tok_regions,
+                Rect::new(title_start_x, win.y, title_body_vis as u16, 1),
+                "title",
+            );
+        }
 
         // 3. Optional Full-Width Top Status Gutter + Top Padding rows
         let mut content_origin_y = win.y + 1;
@@ -1868,7 +2042,12 @@ impl MenuView {
             let s_avail = w.saturating_sub(6);
             let s_text = truncate_to_width(&s_joined, s_avail);
             let s_vis = visible_text_len(&s_text);
-            let s_pad_left = s_avail.saturating_sub(s_vis) / 2;
+            let s_align = self
+                .layout
+                .section_by_id("status")
+                .and_then(|s| s.align)
+                .unwrap_or(Align::Center);
+            let s_pad_left = Self::compute_align_pad_left(s_align, dir, s_avail, s_vis);
             let mut s_spans = vec![Span::styled(" ".repeat(s_pad_left), self.styles.gutter)];
             s_spans.append(&mut parse_bbcode_spans(&s_text, self.styles.gutter));
             buf.set_line(win.x + 3, status_y, &Line::from(s_spans), s_avail as u16);
@@ -1880,6 +2059,26 @@ impl MenuView {
                 b.gutter_right_tee
             );
             buf.set_string(win.x, status_div_y, &top_div_line, border_style);
+            push_tok(
+                &mut tok_regions,
+                Rect::new(win.x + 1, status_y, win.width.saturating_sub(2), 1),
+                "gutter",
+            );
+            push_tok(
+                &mut tok_regions,
+                Rect::new(win.x + 1, status_div_y, win.width.saturating_sub(2), 1),
+                "gutter_border",
+            );
+            push_tok(
+                &mut tok_regions,
+                Rect::new(win.x, status_div_y, 1, 1),
+                "gutter_left_tee",
+            );
+            push_tok(
+                &mut tok_regions,
+                Rect::new(win.x + win.width - 1, status_div_y, 1, 1),
+                "gutter_right_tee",
+            );
             content_origin_y = win.y + 3;
         }
 
@@ -1914,465 +2113,785 @@ impl MenuView {
 
         let inner_x = win.x + 1 + pad_left;
         let avail_w = w.saturating_sub((2 + pad_left + pad_right) as usize);
-
         let scroll_mode = self.layout.menu_scroll_mode();
-        let active_tag_pos = self.layout.active_tag_position();
-        let reserve_active_tag = active_tag_pos != ActiveTagPosition::None && content_avail_h >= 2;
-        let menu_plus_plugins_h = if reserve_active_tag {
-            content_avail_h.saturating_sub(1)
-        } else {
-            content_avail_h
+        let slot_order = self.layout.menu_slot_order();
+
+        // Collect content-area sections in exact HTML document order
+        #[derive(Clone)]
+        enum ContentBandKind {
+            Menu {
+                border: SectionBorder,
+                align: Option<Align>,
+            },
+            ActiveTag {
+                border: SectionBorder,
+            },
+            Plugins {
+                border: SectionBorder,
+                align: Option<Align>,
+            },
+            Divider {
+                char_expr: Option<String>,
+                token: Option<String>,
+            },
+        }
+
+        let border_extra = |border: SectionBorder| -> usize {
+            match border {
+                SectionBorder::Theme
+                | SectionBorder::Single
+                | SectionBorder::Double
+                | SectionBorder::Rounded => 2,
+                SectionBorder::Top | SectionBorder::Bottom => 1,
+                SectionBorder::None => 0,
+            }
         };
-        let menu_start_y = if reserve_active_tag && active_tag_pos == ActiveTagPosition::AboveMenu {
-            content_start_y + 1
-        } else {
-            content_start_y
-        };
+
+        let mut bands: Vec<ContentBandKind> = Vec::new();
+        let mut saw_menu_band = false;
+        for sec in &self.layout.body.sections {
+            let id_lower = sec
+                .id
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            match id_lower.as_str() {
+                "menu" => {
+                    saw_menu_band = true;
+                    bands.push(ContentBandKind::Menu {
+                        border: sec.border,
+                        align: sec.align,
+                    });
+                }
+                "active_tag" => {
+                    bands.push(ContentBandKind::ActiveTag { border: sec.border });
+                }
+                "plugins" => {
+                    bands.push(ContentBandKind::Plugins {
+                        border: sec.border,
+                        align: sec.align,
+                    });
+                }
+                "gutter" | "help" | "status" => {}
+                _ => {
+                    if let Some(hr) = sec.standalone_hr() {
+                        bands.push(ContentBandKind::Divider {
+                            char_expr: hr.char_expr.clone(),
+                            token: sec.token.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        if !saw_menu_band {
+            bands.push(ContentBandKind::Menu {
+                border: SectionBorder::None,
+                align: None,
+            });
+        }
+
+        // Pass 1: allocate fixed content bands (active_tag, standalone <hr /> dividers)
+        // while always reserving at least 1 row for #menu
+        let mut band_heights: Vec<usize> = vec![0; bands.len()];
+        let mut fixed_h = 0usize;
+        for (i, band) in bands.iter().enumerate() {
+            let want = match band {
+                ContentBandKind::ActiveTag { border } => 1 + border_extra(*border),
+                ContentBandKind::Divider { .. } => 1,
+                _ => 0,
+            };
+            if want > 0 && content_avail_h.saturating_sub(fixed_h + want) >= 1 {
+                band_heights[i] = want;
+                fixed_h += want;
+            }
+        }
+
+        let menu_plus_plugins_h = content_avail_h.saturating_sub(fixed_h);
+        let menu_border_extra = bands
+            .iter()
+            .find_map(|b| match b {
+                ContentBandKind::Menu { border, .. } => Some(border_extra(*border)),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let plugins_border_extra = bands
+            .iter()
+            .find_map(|b| match b {
+                ContentBandKind::Plugins { border, .. } => Some(border_extra(*border)),
+                _ => None,
+            })
+            .unwrap_or(0);
 
         // Calculate scroll offset (used in standard vertical scroll mode)
         let selected = level.selected_idx;
         let mut offset = level.scroll_offset;
+        let scroll_view_h = menu_plus_plugins_h.saturating_sub(menu_border_extra);
         if !scroll_mode.is_carousel() {
             if selected < offset {
                 offset = selected;
-            } else if selected >= offset + menu_plus_plugins_h {
-                offset = selected.saturating_sub(menu_plus_plugins_h.saturating_sub(1));
+            } else if scroll_view_h > 0 && selected >= offset + scroll_view_h {
+                offset = selected.saturating_sub(scroll_view_h.saturating_sub(1));
             }
             self.current_level_mut().scroll_offset = offset;
         }
 
         let level = self.current_level();
 
-        // Reserve space for plugins if height permits (menu priority over plugins invariant)
-        let menu_needed_h = match scroll_mode {
-            ScrollMode::HorizontalCarousel => 1.min(menu_plus_plugins_h),
+        // Pass 2: reserve space for plugins if height permits (menu priority over plugins invariant)
+        let visible_menu_items = if self.show_dividers {
+            level.items.len()
+        } else {
+            level.items.iter().filter(|it| !it.is_divider()).count()
+        };
+        let menu_needed_inner = match scroll_mode {
+            ScrollMode::HorizontalCarousel => 1.min(scroll_view_h),
             ScrollMode::VerticalCarousel => {
                 if let Some(sibs) = self.layout.menu_visible_siblings() {
                     (sibs.saturating_mul(2).saturating_add(1))
-                        .min(level.items.len().max(1))
-                        .min(menu_plus_plugins_h)
+                        .min(visible_menu_items.max(1))
+                        .min(scroll_view_h)
                 } else {
-                    level.items.len().min(menu_plus_plugins_h)
-                }
-            }
-            _ => level
-                .items
-                .len()
-                .saturating_sub(offset)
-                .min(menu_plus_plugins_h),
-        };
-        let remaining_h = menu_plus_plugins_h.saturating_sub(menu_needed_h);
-        let active_plugin_rows = if has_plugins && remaining_h > 0 && !self.plugin_rows.is_empty() {
-            remaining_h.min(self.plugin_rows.len())
-        } else {
-            0
-        };
-        let menu_display_h = menu_plus_plugins_h.saturating_sub(active_plugin_rows);
-
-        let render_ctx = MenuRenderContext {
-            win,
-            inner_x,
-            avail_w,
-            dir,
-            show_indicator,
-            show_icon,
-            show_shortcut_slot,
-            show_label,
-            show_tag,
-            borders: &b,
-            border_style,
-            macro_ctx: &macro_ctx,
-        };
-
-        let selectable_nums = Self::compute_selectable_nums(&level.items);
-        let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
-
-        match scroll_mode {
-            ScrollMode::VerticalCarousel => {
-                if !level.items.is_empty() && menu_display_h > 0 {
-                    let n = level.items.len();
-                    let sel = level.selected_idx.min(n - 1);
-                    let wrap = self.layout.menu_wrap();
-                    let max_siblings = self.layout.menu_visible_siblings();
-                    let center_row = menu_display_h / 2;
-                    let center_y = menu_start_y + center_row as u16;
-
-                    let other_selectable = level
-                        .items
-                        .iter()
-                        .enumerate()
-                        .filter(|&(i, it)| i != sel && !it.is_divider())
-                        .count();
-                    let up_budget = if wrap {
-                        max_siblings.unwrap_or(center_row).min(other_selectable / 2)
-                    } else {
-                        max_siblings.unwrap_or(center_row)
-                    };
-                    let down_budget = if wrap {
-                        max_siblings
-                            .unwrap_or(menu_display_h)
-                            .min(other_selectable.saturating_sub(up_budget))
-                    } else {
-                        max_siblings.unwrap_or(menu_display_h)
-                    };
-
-                    // Render centered selected item
-                    let center_item = &level.items[sel];
-                    if !center_item.is_divider() {
-                        item_hit_rects.push((Rect::new(inner_x, center_y, avail_w as u16, 1), sel));
-                    }
-                    self.render_vertical_menu_row(
-                        &render_ctx,
-                        center_item,
-                        selectable_nums[sel],
-                        true,
-                        center_y,
-                        buf,
-                        &mut marquee_overflow,
-                    );
-
-                    let mut seen = std::collections::HashSet::new();
-                    seen.insert(sel);
-
-                    // Walk upward from center
-                    let mut cur = sel;
-                    let mut row_off = 1usize;
-                    let mut sibs_drawn = 0usize;
-                    while row_off <= center_row && sibs_drawn < up_budget {
-                        let next = if cur > 0 {
-                            cur - 1
-                        } else if wrap {
-                            n - 1
-                        } else {
-                            break;
-                        };
-                        if !seen.insert(next) {
-                            break;
-                        }
-                        cur = next;
-                        let item = &level.items[cur];
-                        let row_y = center_y - row_off as u16;
-                        if !item.is_divider() {
-                            item_hit_rects
-                                .push((Rect::new(inner_x, row_y, avail_w as u16, 1), cur));
-                            sibs_drawn += 1;
-                        }
-                        self.render_vertical_menu_row(
-                            &render_ctx,
-                            item,
-                            selectable_nums[cur],
-                            false,
-                            row_y,
-                            buf,
-                            &mut marquee_overflow,
-                        );
-                        row_off += 1;
-                    }
-
-                    // Walk downward from center
-                    let max_down_rows = menu_display_h.saturating_sub(1 + center_row);
-                    let mut cur = sel;
-                    let mut row_off = 1usize;
-                    let mut sibs_drawn = 0usize;
-                    while row_off <= max_down_rows && sibs_drawn < down_budget {
-                        let next = if cur + 1 < n {
-                            cur + 1
-                        } else if wrap {
-                            0
-                        } else {
-                            break;
-                        };
-                        if !seen.insert(next) {
-                            break;
-                        }
-                        cur = next;
-                        let item = &level.items[cur];
-                        let row_y = center_y + row_off as u16;
-                        if row_y >= gutter_border_y {
-                            break;
-                        }
-                        if !item.is_divider() {
-                            item_hit_rects
-                                .push((Rect::new(inner_x, row_y, avail_w as u16, 1), cur));
-                            sibs_drawn += 1;
-                        }
-                        self.render_vertical_menu_row(
-                            &render_ctx,
-                            item,
-                            selectable_nums[cur],
-                            false,
-                            row_y,
-                            buf,
-                            &mut marquee_overflow,
-                        );
-                        row_off += 1;
-                    }
-                }
-            }
-            ScrollMode::HorizontalCarousel => {
-                if !level.items.is_empty() && menu_display_h > 0 && avail_w >= 6 {
-                    let n = level.items.len();
-                    let sel = level.selected_idx.min(n - 1);
-                    let wrap = self.layout.menu_wrap();
-                    let max_siblings = self.layout.menu_visible_siblings();
-                    let center_y = menu_start_y + (menu_display_h / 2) as u16;
-                    let slot_w = (self.layout.menu_item_width() as usize).min(avail_w).max(6);
-                    let center_x = inner_x + (avail_w.saturating_sub(slot_w) / 2) as u16;
-
-                    let other_selectable = level
-                        .items
-                        .iter()
-                        .enumerate()
-                        .filter(|&(i, it)| i != sel && !it.is_divider())
-                        .count();
-                    let left_budget = if wrap {
-                        max_siblings.unwrap_or(usize::MAX).min(other_selectable / 2)
-                    } else {
-                        max_siblings.unwrap_or(usize::MAX)
-                    };
-                    let right_budget = if wrap {
-                        max_siblings
-                            .unwrap_or(usize::MAX)
-                            .min(other_selectable.saturating_sub(left_budget))
-                    } else {
-                        max_siblings.unwrap_or(usize::MAX)
-                    };
-
-                    // Render centered selected item
-                    let center_item = &level.items[sel];
-                    if !center_item.is_divider() {
-                        item_hit_rects.push((Rect::new(center_x, center_y, slot_w as u16, 1), sel));
-                    }
-                    self.render_horizontal_carousel_slot(
-                        &render_ctx,
-                        center_item,
-                        selectable_nums[sel],
-                        true,
-                        center_x,
-                        center_y,
-                        slot_w,
-                        buf,
-                        &mut marquee_overflow,
-                    );
-
-                    let mut seen = std::collections::HashSet::new();
-                    seen.insert(sel);
-
-                    // Walk leftward from center
-                    let mut cursor_x = center_x;
-                    let mut cur = sel;
-                    let mut sibs_drawn = 0usize;
-                    let mut saw_divider = false;
-                    while sibs_drawn < left_budget {
-                        let next = if cur > 0 {
-                            cur - 1
-                        } else if wrap {
-                            n - 1
-                        } else {
-                            break;
-                        };
-                        if !seen.insert(next) {
-                            break;
-                        }
-                        cur = next;
-                        let item = &level.items[cur];
-                        if item.is_divider() {
-                            saw_divider = true;
-                            continue;
-                        }
-                        let sep_str = if saw_divider { " ┃ " } else { " │ " };
-                        saw_divider = false;
-                        let sep_w = 3usize;
-                        let rem = cursor_x.saturating_sub(inner_x) as usize;
-                        if rem < sep_w + 6 {
-                            break;
-                        }
-                        let sep_x = cursor_x - sep_w as u16;
-                        buf.set_string(sep_x, center_y, sep_str, self.styles.divider);
-
-                        let sib_w = slot_w.min(rem - sep_w);
-                        let sib_x = sep_x - sib_w as u16;
-                        item_hit_rects.push((Rect::new(sib_x, center_y, sib_w as u16, 1), cur));
-                        self.render_horizontal_carousel_slot(
-                            &render_ctx,
-                            item,
-                            selectable_nums[cur],
-                            false,
-                            sib_x,
-                            center_y,
-                            sib_w,
-                            buf,
-                            &mut marquee_overflow,
-                        );
-                        cursor_x = sib_x;
-                        sibs_drawn += 1;
-                    }
-
-                    // Walk rightward from center
-                    let right_bound = inner_x + avail_w as u16;
-                    let mut cursor_x = center_x + slot_w as u16;
-                    let mut cur = sel;
-                    let mut sibs_drawn = 0usize;
-                    let mut saw_divider = false;
-                    while sibs_drawn < right_budget {
-                        let next = if cur + 1 < n {
-                            cur + 1
-                        } else if wrap {
-                            0
-                        } else {
-                            break;
-                        };
-                        if !seen.insert(next) {
-                            break;
-                        }
-                        cur = next;
-                        let item = &level.items[cur];
-                        if item.is_divider() {
-                            saw_divider = true;
-                            continue;
-                        }
-                        let sep_str = if saw_divider { " ┃ " } else { " │ " };
-                        saw_divider = false;
-                        let sep_w = 3usize;
-                        let rem = right_bound.saturating_sub(cursor_x) as usize;
-                        if rem < sep_w + 6 {
-                            break;
-                        }
-                        buf.set_string(cursor_x, center_y, sep_str, self.styles.divider);
-
-                        let sib_w = slot_w.min(rem - sep_w);
-                        let sib_x = cursor_x + sep_w as u16;
-                        item_hit_rects.push((Rect::new(sib_x, center_y, sib_w as u16, 1), cur));
-                        self.render_horizontal_carousel_slot(
-                            &render_ctx,
-                            item,
-                            selectable_nums[cur],
-                            false,
-                            sib_x,
-                            center_y,
-                            sib_w,
-                            buf,
-                            &mut marquee_overflow,
-                        );
-                        cursor_x = sib_x + sib_w as u16;
-                        sibs_drawn += 1;
-                    }
+                    visible_menu_items.min(scroll_view_h)
                 }
             }
             _ => {
-                for (idx, item) in level
-                    .items
-                    .iter()
-                    .enumerate()
-                    .skip(offset)
-                    .take(menu_display_h)
-                {
-                    let row_y = menu_start_y + (idx - offset) as u16;
-                    if row_y >= gutter_border_y {
-                        break;
-                    }
-                    if !item.is_divider() {
-                        item_hit_rects.push((Rect::new(inner_x, row_y, avail_w as u16, 1), idx));
-                    }
-                    self.render_vertical_menu_row(
-                        &render_ctx,
-                        item,
-                        selectable_nums[idx],
-                        idx == level.selected_idx,
-                        row_y,
-                        buf,
-                        &mut marquee_overflow,
-                    );
-                }
+                let tail_visible = if self.show_dividers {
+                    level.items.len().saturating_sub(offset)
+                } else {
+                    level
+                        .items
+                        .iter()
+                        .skip(offset)
+                        .filter(|it| !it.is_divider())
+                        .count()
+                };
+                tail_visible.min(scroll_view_h)
             }
-        }
-
-        // Render decoupled active-item `[...]` tag band if declared
-        if reserve_active_tag {
-            let tag_row_y = match active_tag_pos {
-                ActiveTagPosition::AboveMenu => content_start_y,
-                ActiveTagPosition::BelowMenu => menu_start_y + menu_display_h as u16,
-                ActiveTagPosition::None => content_start_y,
+        };
+        let menu_needed_total = (menu_needed_inner + menu_border_extra).min(menu_plus_plugins_h);
+        let remaining_h = menu_plus_plugins_h.saturating_sub(menu_needed_total);
+        let active_plugin_rows =
+            if has_plugins && remaining_h > plugins_border_extra && !self.plugin_rows.is_empty() {
+                (remaining_h - plugins_border_extra).min(self.plugin_rows.len())
+            } else {
+                0
             };
-            if tag_row_y < gutter_border_y {
-                let sel_item = level.items.get(level.selected_idx);
-                self.render_active_tag_band(
-                    &render_ctx,
-                    sel_item,
-                    tag_row_y,
-                    buf,
-                    &mut marquee_overflow,
-                );
+        let plugins_band_h = if active_plugin_rows > 0 {
+            active_plugin_rows + plugins_border_extra
+        } else {
+            0
+        };
+        let menu_band_h = menu_plus_plugins_h.saturating_sub(plugins_band_h);
+
+        for (i, band) in bands.iter().enumerate() {
+            match band {
+                ContentBandKind::Menu { .. } => band_heights[i] = menu_band_h,
+                ContentBandKind::Plugins { .. } => band_heights[i] = plugins_band_h,
+                _ => {}
             }
         }
 
-        self.hit_map.push(
-            Rect::new(inner_x, menu_start_y, avail_w as u16, menu_display_h as u16),
-            HitTarget::MenuViewport,
-        );
-        for (rect, idx) in item_hit_rects {
-            self.hit_map.push(rect, HitTarget::MenuItem(idx));
-        }
+        let selectable_nums = Self::compute_selectable_nums(&level.items);
+        let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
+        let mut pending_hits: Vec<(Rect, HitTarget)> = Vec::new();
+        let mut cur_y = content_start_y;
 
-        // Render plugins pinned at the bottom of the content area
-        if active_plugin_rows > 0 {
-            let plugin_start_y =
-                (content_start_y + content_avail_h as u16) - active_plugin_rows as u16;
-            for (p_idx, prow) in self.plugin_rows.iter().take(active_plugin_rows).enumerate() {
-                let py = plugin_start_y + p_idx as u16;
-                self.hit_map.push(
-                    Rect::new(inner_x, py, avail_w as u16, 1),
-                    HitTarget::PluginRow(p_idx),
-                );
-                if prow.is_divider {
-                    let div_char = &self.styles.divider_char;
+        for (band, &band_h) in bands.iter().zip(band_heights.iter()) {
+            if band_h == 0 || cur_y >= gutter_border_y {
+                continue;
+            }
+            let clamped_h = band_h.min(gutter_border_y.saturating_sub(cur_y) as usize);
+            match band {
+                ContentBandKind::Menu { border, align } => {
+                    let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(
+                        *border,
+                        cur_y,
+                        clamped_h as u16,
+                        win,
+                        inner_x,
+                        avail_w,
+                        &b,
+                        border_style,
+                        buf,
+                    );
+                    let menu_start_y = sec_y;
+                    let menu_display_h = sec_h as usize;
+                    let render_ctx = MenuRenderContext {
+                        win,
+                        inner_x: sec_x,
+                        avail_w: sec_w,
+                        dir,
+                        align: *align,
+                        slot_order: &slot_order,
+                        show_indicator,
+                        show_icon,
+                        show_shortcut_slot,
+                        show_label,
+                        show_tag,
+                        borders: &b,
+                        border_style,
+                        macro_ctx: &macro_ctx,
+                    };
+
+                    match scroll_mode {
+                        ScrollMode::VerticalCarousel => {
+                            if !level.items.is_empty() && menu_display_h > 0 {
+                                let n = level.items.len();
+                                let sel = level.selected_idx.min(n - 1);
+                                let wrap = self.layout.menu_wrap();
+                                let max_siblings = self.layout.menu_visible_siblings();
+                                let center_row = menu_display_h / 2;
+                                let center_y = menu_start_y + center_row as u16;
+
+                                let other_selectable = level
+                                    .items
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|&(i, it)| i != sel && !it.is_divider())
+                                    .count();
+                                let up_budget = if wrap {
+                                    max_siblings.unwrap_or(center_row).min(other_selectable / 2)
+                                } else {
+                                    max_siblings.unwrap_or(center_row)
+                                };
+                                let down_budget = if wrap {
+                                    max_siblings
+                                        .unwrap_or(menu_display_h)
+                                        .min(other_selectable.saturating_sub(up_budget))
+                                } else {
+                                    max_siblings.unwrap_or(menu_display_h)
+                                };
+
+                                let center_item = &level.items[sel];
+                                if !center_item.is_divider() {
+                                    item_hit_rects
+                                        .push((Rect::new(sec_x, center_y, sec_w as u16, 1), sel));
+                                }
+                                self.render_vertical_menu_row(
+                                    &render_ctx,
+                                    center_item,
+                                    selectable_nums[sel],
+                                    true,
+                                    center_y,
+                                    buf,
+                                    &mut marquee_overflow,
+                                    tok_regions.as_mut(),
+                                );
+
+                                let mut seen = std::collections::HashSet::new();
+                                seen.insert(sel);
+
+                                let mut cur = sel;
+                                let mut row_off = 1usize;
+                                let mut sibs_drawn = 0usize;
+                                while row_off <= center_row && sibs_drawn < up_budget {
+                                    let next = if cur > 0 {
+                                        cur - 1
+                                    } else if wrap {
+                                        n - 1
+                                    } else {
+                                        break;
+                                    };
+                                    if !seen.insert(next) {
+                                        break;
+                                    }
+                                    cur = next;
+                                    let item = &level.items[cur];
+                                    if item.is_divider() && !self.show_dividers {
+                                        continue;
+                                    }
+                                    let row_y = center_y - row_off as u16;
+                                    if !item.is_divider() {
+                                        item_hit_rects
+                                            .push((Rect::new(sec_x, row_y, sec_w as u16, 1), cur));
+                                        sibs_drawn += 1;
+                                    }
+                                    self.render_vertical_menu_row(
+                                        &render_ctx,
+                                        item,
+                                        selectable_nums[cur],
+                                        false,
+                                        row_y,
+                                        buf,
+                                        &mut marquee_overflow,
+                                        tok_regions.as_mut(),
+                                    );
+                                    row_off += 1;
+                                }
+
+                                let max_down_rows = menu_display_h.saturating_sub(1 + center_row);
+                                let mut cur = sel;
+                                let mut row_off = 1usize;
+                                let mut sibs_drawn = 0usize;
+                                while row_off <= max_down_rows && sibs_drawn < down_budget {
+                                    let next = if cur + 1 < n {
+                                        cur + 1
+                                    } else if wrap {
+                                        0
+                                    } else {
+                                        break;
+                                    };
+                                    if !seen.insert(next) {
+                                        break;
+                                    }
+                                    cur = next;
+                                    let item = &level.items[cur];
+                                    if item.is_divider() && !self.show_dividers {
+                                        continue;
+                                    }
+                                    let row_y = center_y + row_off as u16;
+                                    if row_y >= menu_start_y + menu_display_h as u16 {
+                                        break;
+                                    }
+                                    if !item.is_divider() {
+                                        item_hit_rects
+                                            .push((Rect::new(sec_x, row_y, sec_w as u16, 1), cur));
+                                        sibs_drawn += 1;
+                                    }
+                                    self.render_vertical_menu_row(
+                                        &render_ctx,
+                                        item,
+                                        selectable_nums[cur],
+                                        false,
+                                        row_y,
+                                        buf,
+                                        &mut marquee_overflow,
+                                        tok_regions.as_mut(),
+                                    );
+                                    row_off += 1;
+                                }
+                            }
+                        }
+                        ScrollMode::HorizontalCarousel => {
+                            if !level.items.is_empty() && menu_display_h > 0 && sec_w >= 6 {
+                                let n = level.items.len();
+                                let sel = level.selected_idx.min(n - 1);
+                                let wrap = self.layout.menu_wrap();
+                                let max_siblings = self.layout.menu_visible_siblings();
+                                let center_y = menu_start_y + (menu_display_h / 2) as u16;
+                                let slot_w =
+                                    (self.layout.menu_item_width() as usize).min(sec_w).max(6);
+                                let center_x = sec_x + (sec_w.saturating_sub(slot_w) / 2) as u16;
+
+                                let other_selectable = level
+                                    .items
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|&(i, it)| i != sel && !it.is_divider())
+                                    .count();
+                                let left_budget = if wrap {
+                                    max_siblings.unwrap_or(usize::MAX).min(other_selectable / 2)
+                                } else {
+                                    max_siblings.unwrap_or(usize::MAX)
+                                };
+                                let right_budget = if wrap {
+                                    max_siblings
+                                        .unwrap_or(usize::MAX)
+                                        .min(other_selectable.saturating_sub(left_budget))
+                                } else {
+                                    max_siblings.unwrap_or(usize::MAX)
+                                };
+
+                                let center_item = &level.items[sel];
+                                if !center_item.is_divider() {
+                                    item_hit_rects.push((
+                                        Rect::new(center_x, center_y, slot_w as u16, 1),
+                                        sel,
+                                    ));
+                                }
+                                self.render_horizontal_carousel_slot(
+                                    &render_ctx,
+                                    center_item,
+                                    selectable_nums[sel],
+                                    true,
+                                    center_x,
+                                    center_y,
+                                    slot_w,
+                                    buf,
+                                    &mut marquee_overflow,
+                                    tok_regions.as_mut(),
+                                );
+
+                                let mut seen = std::collections::HashSet::new();
+                                seen.insert(sel);
+
+                                let mut cursor_x = center_x;
+                                let mut cur = sel;
+                                let mut sibs_drawn = 0usize;
+                                let mut saw_divider = false;
+                                while sibs_drawn < left_budget {
+                                    let next = if cur > 0 {
+                                        cur - 1
+                                    } else if wrap {
+                                        n - 1
+                                    } else {
+                                        break;
+                                    };
+                                    if !seen.insert(next) {
+                                        break;
+                                    }
+                                    cur = next;
+                                    let item = &level.items[cur];
+                                    if item.is_divider() {
+                                        if self.show_dividers {
+                                            saw_divider = true;
+                                        }
+                                        continue;
+                                    }
+                                    let sep_str = if saw_divider { " ┃ " } else { " │ " };
+                                    saw_divider = false;
+                                    let sep_w = 3usize;
+                                    let rem = cursor_x.saturating_sub(sec_x) as usize;
+                                    if rem < sep_w + 6 {
+                                        break;
+                                    }
+                                    let sep_x = cursor_x - sep_w as u16;
+                                    buf.set_string(sep_x, center_y, sep_str, self.styles.divider);
+                                    push_tok(
+                                        &mut tok_regions,
+                                        Rect::new(sep_x, center_y, sep_w as u16, 1),
+                                        "divider",
+                                    );
+
+                                    let sib_w = slot_w.min(rem - sep_w);
+                                    let sib_x = sep_x - sib_w as u16;
+                                    item_hit_rects
+                                        .push((Rect::new(sib_x, center_y, sib_w as u16, 1), cur));
+                                    self.render_horizontal_carousel_slot(
+                                        &render_ctx,
+                                        item,
+                                        selectable_nums[cur],
+                                        false,
+                                        sib_x,
+                                        center_y,
+                                        sib_w,
+                                        buf,
+                                        &mut marquee_overflow,
+                                        tok_regions.as_mut(),
+                                    );
+                                    cursor_x = sib_x;
+                                    sibs_drawn += 1;
+                                }
+
+                                let right_bound = sec_x + sec_w as u16;
+                                let mut cursor_x = center_x + slot_w as u16;
+                                let mut cur = sel;
+                                let mut sibs_drawn = 0usize;
+                                let mut saw_divider = false;
+                                while sibs_drawn < right_budget {
+                                    let next = if cur + 1 < n {
+                                        cur + 1
+                                    } else if wrap {
+                                        0
+                                    } else {
+                                        break;
+                                    };
+                                    if !seen.insert(next) {
+                                        break;
+                                    }
+                                    cur = next;
+                                    let item = &level.items[cur];
+                                    if item.is_divider() {
+                                        if self.show_dividers {
+                                            saw_divider = true;
+                                        }
+                                        continue;
+                                    }
+                                    let sep_str = if saw_divider { " ┃ " } else { " │ " };
+                                    saw_divider = false;
+                                    let sep_w = 3usize;
+                                    let rem = right_bound.saturating_sub(cursor_x) as usize;
+                                    if rem < sep_w + 6 {
+                                        break;
+                                    }
+                                    buf.set_string(
+                                        cursor_x,
+                                        center_y,
+                                        sep_str,
+                                        self.styles.divider,
+                                    );
+                                    push_tok(
+                                        &mut tok_regions,
+                                        Rect::new(cursor_x, center_y, sep_w as u16, 1),
+                                        "divider",
+                                    );
+
+                                    let sib_w = slot_w.min(rem - sep_w);
+                                    let sib_x = cursor_x + sep_w as u16;
+                                    item_hit_rects
+                                        .push((Rect::new(sib_x, center_y, sib_w as u16, 1), cur));
+                                    self.render_horizontal_carousel_slot(
+                                        &render_ctx,
+                                        item,
+                                        selectable_nums[cur],
+                                        false,
+                                        sib_x,
+                                        center_y,
+                                        sib_w,
+                                        buf,
+                                        &mut marquee_overflow,
+                                        tok_regions.as_mut(),
+                                    );
+                                    cursor_x = sib_x + sib_w as u16;
+                                    sibs_drawn += 1;
+                                }
+                            }
+                        }
+                        _ => {
+                            let mut vis_row = 0usize;
+                            for (idx, item) in level.items.iter().enumerate().skip(offset) {
+                                if vis_row >= menu_display_h {
+                                    break;
+                                }
+                                if item.is_divider() && !self.show_dividers {
+                                    continue;
+                                }
+                                let row_y = menu_start_y + vis_row as u16;
+                                if row_y >= menu_start_y + menu_display_h as u16 {
+                                    break;
+                                }
+                                if !item.is_divider() {
+                                    item_hit_rects
+                                        .push((Rect::new(sec_x, row_y, sec_w as u16, 1), idx));
+                                }
+                                self.render_vertical_menu_row(
+                                    &render_ctx,
+                                    item,
+                                    selectable_nums[idx],
+                                    idx == level.selected_idx,
+                                    row_y,
+                                    buf,
+                                    &mut marquee_overflow,
+                                    tok_regions.as_mut(),
+                                );
+                                vis_row += 1;
+                            }
+                        }
+                    }
+
+                    pending_hits.push((
+                        Rect::new(sec_x, menu_start_y, sec_w as u16, menu_display_h as u16),
+                        HitTarget::MenuViewport,
+                    ));
+                }
+                ContentBandKind::ActiveTag { border } => {
+                    let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(
+                        *border,
+                        cur_y,
+                        clamped_h as u16,
+                        win,
+                        inner_x,
+                        avail_w,
+                        &b,
+                        border_style,
+                        buf,
+                    );
+                    if sec_h > 0 {
+                        let tag_ctx = MenuRenderContext {
+                            win,
+                            inner_x: sec_x,
+                            avail_w: sec_w,
+                            dir,
+                            align: None,
+                            slot_order: &slot_order,
+                            show_indicator,
+                            show_icon,
+                            show_shortcut_slot,
+                            show_label,
+                            show_tag,
+                            borders: &b,
+                            border_style,
+                            macro_ctx: &macro_ctx,
+                        };
+                        let sel_item = level.items.get(level.selected_idx);
+                        self.render_active_tag_band(
+                            &tag_ctx,
+                            sel_item,
+                            sec_y,
+                            buf,
+                            &mut marquee_overflow,
+                        );
+                        push_tok(
+                            &mut tok_regions,
+                            Rect::new(sec_x, sec_y, sec_w as u16, 1),
+                            "accent",
+                        );
+                    }
+                }
+                ContentBandKind::Plugins { border, align } => {
+                    let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(
+                        *border,
+                        cur_y,
+                        clamped_h as u16,
+                        win,
+                        inner_x,
+                        avail_w,
+                        &b,
+                        border_style,
+                        buf,
+                    );
+                    let rows_to_draw = active_plugin_rows.min(sec_h as usize);
+                    for (p_idx, prow) in self.plugin_rows.iter().take(rows_to_draw).enumerate() {
+                        let py = sec_y + p_idx as u16;
+                        pending_hits.push((
+                            Rect::new(sec_x, py, sec_w as u16, 1),
+                            HitTarget::PluginRow(p_idx),
+                        ));
+                        if prow.is_divider {
+                            let div_char = &self.styles.divider_char;
+                            if self.styles.divider_is_screen_width && *border == SectionBorder::None
+                            {
+                                let lt = ResolvedWindowBorders::resolve_left_tee(
+                                    &b.border_vertical_left,
+                                    div_char,
+                                    &b.left_tee,
+                                );
+                                let rt = ResolvedWindowBorders::resolve_right_tee(
+                                    &b.border_vertical_right,
+                                    div_char,
+                                    &b.right_tee,
+                                );
+                                buf.set_string(win.x, py, lt, border_style);
+                                buf.set_string(win.x + win.width - 1, py, rt, border_style);
+                                let div_w = win.width.saturating_sub(2) as usize;
+                                let div_line = div_char.repeat(div_w);
+                                buf.set_line(
+                                    win.x + 1,
+                                    py,
+                                    &Line::from(vec![Span::styled(div_line, self.styles.divider)]),
+                                    div_w as u16,
+                                );
+                                push_tok(
+                                    &mut tok_regions,
+                                    Rect::new(win.x + 1, py, div_w as u16, 1),
+                                    "divider",
+                                );
+                                push_tok(&mut tok_regions, Rect::new(win.x, py, 1, 1), "left_tee");
+                                push_tok(
+                                    &mut tok_regions,
+                                    Rect::new(win.x + win.width - 1, py, 1, 1),
+                                    "right_tee",
+                                );
+                            } else {
+                                let div_line = div_char.repeat(sec_w);
+                                buf.set_line(
+                                    sec_x,
+                                    py,
+                                    &Line::from(vec![Span::styled(div_line, self.styles.divider)]),
+                                    sec_w as u16,
+                                );
+                                push_tok(
+                                    &mut tok_regions,
+                                    Rect::new(sec_x, py, sec_w as u16, 1),
+                                    "divider",
+                                );
+                            }
+                        } else {
+                            let text_vis = visible_text_len(&prow.text);
+                            let text_to_render = if text_vis > sec_w && sec_w > 0 {
+                                marquee_overflow = true;
+                                get_marquee_slice(
+                                    &prow.text,
+                                    sec_w,
+                                    self.marquee_tracker.offset,
+                                    &self.styles.marquee_char,
+                                    self.styles.marquee_gap,
+                                )
+                            } else {
+                                prow.text.clone()
+                            };
+                            let mut spans = parse_bbcode_spans(&text_to_render, self.styles.plugin);
+                            let used_w: usize =
+                                spans.iter().map(|s| visible_text_len(&s.content)).sum();
+                            let eff_align = align.unwrap_or(if dir == TextDir::Rtl {
+                                Align::Right
+                            } else {
+                                Align::Left
+                            });
+                            let pad_start =
+                                Self::compute_align_pad_left(eff_align, dir, sec_w, used_w);
+                            if pad_start > 0 {
+                                spans.insert(
+                                    0,
+                                    Span::styled(" ".repeat(pad_start), self.styles.plugin),
+                                );
+                            }
+                            buf.set_line(sec_x, py, &Line::from(spans), sec_w as u16);
+                            push_tok(
+                                &mut tok_regions,
+                                Rect::new(sec_x, py, sec_w as u16, 1),
+                                "plugin",
+                            );
+                        }
+                    }
+                }
+                ContentBandKind::Divider { char_expr, token } => {
+                    let div_char = char_expr
+                        .as_deref()
+                        .map(|expr| interpolate_placeholders(expr, &macro_ctx))
+                        .filter(|s| !s.is_empty() && !s.contains("{theme.divider.char}"))
+                        .unwrap_or_else(|| self.styles.divider_char.clone());
+                    let div_style = if token.is_some() {
+                        resolve_layout_token(&self.styles, token.as_deref())
+                    } else {
+                        self.styles.divider
+                    };
                     if self.styles.divider_is_screen_width {
-                        buf.set_string(win.x, py, &b.left_tee, border_style);
-                        buf.set_string(win.x + win.width - 1, py, &b.right_tee, border_style);
+                        let lt = ResolvedWindowBorders::resolve_left_tee(
+                            &b.border_vertical_left,
+                            &div_char,
+                            &b.left_tee,
+                        );
+                        let rt = ResolvedWindowBorders::resolve_right_tee(
+                            &b.border_vertical_right,
+                            &div_char,
+                            &b.right_tee,
+                        );
+                        buf.set_string(win.x, cur_y, lt, border_style);
+                        buf.set_string(win.x + win.width - 1, cur_y, rt, border_style);
                         let div_w = win.width.saturating_sub(2) as usize;
                         let div_line = div_char.repeat(div_w);
                         buf.set_line(
                             win.x + 1,
-                            py,
-                            &Line::from(vec![Span::styled(div_line, self.styles.divider)]),
+                            cur_y,
+                            &Line::from(vec![Span::styled(div_line, div_style)]),
                             div_w as u16,
+                        );
+                        push_tok(
+                            &mut tok_regions,
+                            Rect::new(win.x + 1, cur_y, div_w as u16, 1),
+                            "divider",
+                        );
+                        push_tok(&mut tok_regions, Rect::new(win.x, cur_y, 1, 1), "left_tee");
+                        push_tok(
+                            &mut tok_regions,
+                            Rect::new(win.x + win.width - 1, cur_y, 1, 1),
+                            "right_tee",
                         );
                     } else {
                         let div_line = div_char.repeat(avail_w);
                         buf.set_line(
                             inner_x,
-                            py,
-                            &Line::from(vec![Span::styled(div_line, self.styles.divider)]),
+                            cur_y,
+                            &Line::from(vec![Span::styled(div_line, div_style)]),
                             avail_w as u16,
                         );
+                        push_tok(
+                            &mut tok_regions,
+                            Rect::new(inner_x, cur_y, avail_w as u16, 1),
+                            "divider",
+                        );
                     }
-                } else {
-                    let text_vis = visible_text_len(&prow.text);
-                    let text_to_render = if text_vis > avail_w && avail_w > 0 {
-                        marquee_overflow = true;
-                        get_marquee_slice(
-                            &prow.text,
-                            avail_w,
-                            self.marquee_tracker.offset,
-                            &self.styles.marquee_char,
-                            self.styles.marquee_gap,
-                        )
-                    } else {
-                        prow.text.clone()
-                    };
-                    let mut spans = parse_bbcode_spans(&text_to_render, self.styles.plugin);
-                    if dir == TextDir::Rtl {
-                        let used_w: usize =
-                            spans.iter().map(|s| visible_text_len(&s.content)).sum();
-                        let pad_start = avail_w.saturating_sub(used_w);
-                        if pad_start > 0 {
-                            spans
-                                .insert(0, Span::styled(" ".repeat(pad_start), self.styles.plugin));
-                        }
-                    }
-                    buf.set_line(inner_x, py, &Line::from(spans), avail_w as u16);
                 }
             }
+            cur_y = cur_y.saturating_add(clamped_h as u16);
+        }
+
+        for (rect, target) in pending_hits {
+            self.hit_map.push(rect, target);
+        }
+        for (rect, idx) in item_hit_rects {
+            self.hit_map.push(rect, HitTarget::MenuItem(idx));
         }
 
         self.has_marquee_overflow = marquee_overflow;
@@ -2425,6 +2944,32 @@ impl MenuView {
             );
         }
 
+        let gutter_lt = ResolvedWindowBorders::resolve_left_tee(
+            &b.border_vertical_left,
+            &b.gutter_border,
+            &b.gutter_left_tee,
+        );
+        let gutter_rt = ResolvedWindowBorders::resolve_right_tee(
+            &b.border_vertical_right,
+            &b.gutter_border,
+            &b.gutter_right_tee,
+        );
+        let gutter_tt = ResolvedWindowBorders::resolve_top_tee(
+            &b.gutter_border,
+            &b.gutter_separator,
+            &b.gutter_top_tee,
+        );
+        let gutter_bt = ResolvedWindowBorders::resolve_bottom_tee(
+            &b.border_horizontal_bottom,
+            &b.gutter_separator,
+            &b.gutter_bottom_tee,
+        );
+        let sep_lt = ResolvedWindowBorders::resolve_left_tee(
+            &b.gutter_separator,
+            &b.gutter_border,
+            &b.left_tee,
+        );
+
         // 5. Render Gutter Borders and Content
         if !has_bottom_gutter {
             // Template omits both bottom gutters; menu content extends down to bot_y
@@ -2432,9 +2977,9 @@ impl MenuView {
             // Full-width bottom help gutter (supports vertical expansion cleanly)
             let full_bar = format!(
                 "{}{}{}",
-                b.gutter_left_tee,
+                gutter_lt,
                 b.gutter_border.repeat(w.saturating_sub(2)),
-                b.gutter_right_tee
+                gutter_rt
             );
             buf.set_string(win.x, help_border_y, &full_bar, border_style);
 
@@ -2462,9 +3007,9 @@ impl MenuView {
             // Full-width bottom status gutter (no help gutter in template)
             let full_bar = format!(
                 "{}{}{}",
-                b.gutter_left_tee,
+                gutter_lt,
                 b.gutter_border.repeat(w.saturating_sub(2)),
-                b.gutter_right_tee
+                gutter_rt
             );
             buf.set_string(win.x, normal_gutter_border_y, &full_bar, border_style);
 
@@ -2498,7 +3043,7 @@ impl MenuView {
             }
         } else if help_rows > normal_rows {
             // 5a. Render help gutter top border at help_border_y
-            buf.set_string(win.x, help_border_y, &b.gutter_left_tee, border_style);
+            buf.set_string(win.x, help_border_y, gutter_lt, border_style);
             buf.set_string(
                 win.x + 1,
                 help_border_y,
@@ -2554,7 +3099,7 @@ impl MenuView {
             buf.set_string(
                 win.x + sep_x as u16,
                 normal_gutter_border_y,
-                &b.left_tee,
+                sep_lt,
                 border_style,
             );
             // Right side: status gutter top border (completely untouched and in normal position!)
@@ -2567,7 +3112,7 @@ impl MenuView {
             buf.set_string(
                 win.x + win.width - 1,
                 normal_gutter_border_y,
-                &b.gutter_right_tee,
+                gutter_rt,
                 border_style,
             );
 
@@ -2615,11 +3160,11 @@ impl MenuView {
             // Normal unexpanded gutter rendering
             let gt_line = format!(
                 "{}{}{}{}{}",
-                b.gutter_left_tee,
+                gutter_lt,
                 b.gutter_border.repeat(left_seg_len),
-                b.gutter_top_tee,
+                gutter_tt,
                 b.gutter_border.repeat(right_seg_len),
-                b.gutter_right_tee
+                gutter_rt
             );
             buf.set_string(win.x, normal_gutter_border_y, &gt_line, border_style);
 
@@ -2670,7 +3215,7 @@ impl MenuView {
                 "{}{}{}{}{}",
                 b.border_bottom_left,
                 b.border_horizontal_bottom.repeat(left_seg_len),
-                b.gutter_bottom_tee,
+                gutter_bt,
                 b.border_horizontal_bottom.repeat(right_seg_len),
                 b.border_bottom_right
             )
@@ -2683,6 +3228,91 @@ impl MenuView {
             )
         };
         buf.set_string(win.x, bot_y, &bot_line, border_style);
+
+        if has_bottom_gutter {
+            let gt_y = if !split_bottom && has_help {
+                help_border_y
+            } else {
+                normal_gutter_border_y
+            };
+            push_tok(
+                &mut tok_regions,
+                Rect::new(win.x + 1, gt_y, win.width.saturating_sub(2), 1),
+                "gutter_border",
+            );
+            push_tok(
+                &mut tok_regions,
+                Rect::new(win.x, gt_y, 1, 1),
+                "gutter_left_tee",
+            );
+            push_tok(
+                &mut tok_regions,
+                Rect::new(win.x + win.width - 1, gt_y, 1, 1),
+                "gutter_right_tee",
+            );
+            if split_bottom {
+                push_tok(
+                    &mut tok_regions,
+                    Rect::new(win.x + sep_x as u16, gt_y, 1, 1),
+                    "gutter_top_tee",
+                );
+                push_tok(
+                    &mut tok_regions,
+                    Rect::new(win.x + sep_x as u16, bot_y, 1, 1),
+                    "gutter_bottom_tee",
+                );
+                push_tok(
+                    &mut tok_regions,
+                    Rect::new(win.x + sep_x as u16, gt_y + 1, 1, normal_rows as u16),
+                    "gutter_separator",
+                );
+                push_tok(
+                    &mut tok_regions,
+                    Rect::new(
+                        win.x + 1,
+                        help_border_y + 1,
+                        sep_x.saturating_sub(1) as u16,
+                        help_rows as u16,
+                    ),
+                    "help_text",
+                );
+                push_tok(
+                    &mut tok_regions,
+                    Rect::new(
+                        win.x + sep_x as u16 + 1,
+                        gt_y + 1,
+                        right_seg_len as u16,
+                        normal_rows as u16,
+                    ),
+                    "gutter",
+                );
+            } else if has_help {
+                push_tok(
+                    &mut tok_regions,
+                    Rect::new(
+                        win.x + 1,
+                        help_border_y + 1,
+                        win.width.saturating_sub(2),
+                        help_rows as u16,
+                    ),
+                    "help_text",
+                );
+            } else if has_bottom_status {
+                push_tok(
+                    &mut tok_regions,
+                    Rect::new(
+                        win.x + 1,
+                        gt_y + 1,
+                        win.width.saturating_sub(2),
+                        normal_rows as u16,
+                    ),
+                    "gutter",
+                );
+            }
+        }
+        if let Some(regs) = tok_regions {
+            self.token_regions = regs;
+        }
 
         // Draw optional drop shadow when layout window is inset inside terminal area
         if self.layout.body.shadow && (win.width < area.width || win.height < area.height) {
@@ -2714,6 +3344,139 @@ impl MenuView {
                 self.styles.background,
             ) {
                 composite_buffer(area, buf, grid, self.styles.background);
+            }
+        }
+    }
+
+    /// Draws an optional per-`<tbody>` border (`border="theme|single|top|bottom|none"`)
+    /// and returns the inset `(content_x, content_y, content_w, content_h)` for the section.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_section_border(
+        border: SectionBorder,
+        sec_y: u16,
+        sec_h: u16,
+        win: Rect,
+        inner_x: u16,
+        avail_w: usize,
+        borders: &ResolvedWindowBorders,
+        border_style: ratatui::style::Style,
+        buf: &mut Buffer,
+    ) -> (u16, u16, usize, u16) {
+        match border {
+            SectionBorder::None => (inner_x, sec_y, avail_w, sec_h),
+            SectionBorder::Top => {
+                if sec_h < 2 {
+                    return (inner_x, sec_y, avail_w, sec_h);
+                }
+                let lt = ResolvedWindowBorders::resolve_left_tee(
+                    &borders.border_vertical_left,
+                    &borders.gutter_border,
+                    &borders.gutter_left_tee,
+                );
+                let rt = ResolvedWindowBorders::resolve_right_tee(
+                    &borders.border_vertical_right,
+                    &borders.gutter_border,
+                    &borders.gutter_right_tee,
+                );
+                let line = format!(
+                    "{}{}{}",
+                    lt,
+                    borders
+                        .gutter_border
+                        .repeat(win.width.saturating_sub(2) as usize),
+                    rt
+                );
+                buf.set_string(win.x, sec_y, &line, border_style);
+                (inner_x, sec_y + 1, avail_w, sec_h.saturating_sub(1))
+            }
+            SectionBorder::Bottom => {
+                if sec_h < 2 {
+                    return (inner_x, sec_y, avail_w, sec_h);
+                }
+                let bot_y = sec_y + sec_h - 1;
+                let lt = ResolvedWindowBorders::resolve_left_tee(
+                    &borders.border_vertical_left,
+                    &borders.gutter_border,
+                    &borders.gutter_left_tee,
+                );
+                let rt = ResolvedWindowBorders::resolve_right_tee(
+                    &borders.border_vertical_right,
+                    &borders.gutter_border,
+                    &borders.gutter_right_tee,
+                );
+                let line = format!(
+                    "{}{}{}",
+                    lt,
+                    borders
+                        .gutter_border
+                        .repeat(win.width.saturating_sub(2) as usize),
+                    rt
+                );
+                buf.set_string(win.x, bot_y, &line, border_style);
+                (inner_x, sec_y, avail_w, sec_h.saturating_sub(1))
+            }
+            SectionBorder::Theme
+            | SectionBorder::Single
+            | SectionBorder::Double
+            | SectionBorder::Rounded => {
+                if sec_h < 3 || avail_w < 4 {
+                    return (inner_x, sec_y, avail_w, sec_h);
+                }
+                let (tl, tr, bl, br, ht, hb, vl, vr) = match border {
+                    SectionBorder::Single => ("┌", "┐", "└", "┘", "─", "─", "│", "│"),
+                    SectionBorder::Double => ("╔", "╗", "╚", "╝", "═", "═", "║", "║"),
+                    SectionBorder::Rounded => ("╭", "╮", "╰", "╯", "─", "─", "│", "│"),
+                    _ => (
+                        borders.border_top_left.as_str(),
+                        borders.border_top_right.as_str(),
+                        borders.border_bottom_left.as_str(),
+                        borders.border_bottom_right.as_str(),
+                        borders.border_horizontal_top.as_str(),
+                        borders.border_horizontal_bottom.as_str(),
+                        borders.border_vertical_left.as_str(),
+                        borders.border_vertical_right.as_str(),
+                    ),
+                };
+                let inner_span = avail_w.saturating_sub(2);
+                let top_line = format!("{tl}{}{tr}", ht.repeat(inner_span));
+                let bot_line = format!("{bl}{}{br}", hb.repeat(inner_span));
+                let bot_y = sec_y + sec_h - 1;
+                buf.set_string(inner_x, sec_y, &top_line, border_style);
+                buf.set_string(inner_x, bot_y, &bot_line, border_style);
+                for y in (sec_y + 1)..bot_y {
+                    buf.set_string(inner_x, y, vl, border_style);
+                    buf.set_string(inner_x + avail_w as u16 - 1, y, vr, border_style);
+                }
+                (
+                    inner_x + 2,
+                    sec_y + 1,
+                    avail_w.saturating_sub(4),
+                    sec_h.saturating_sub(2),
+                )
+            }
+        }
+    }
+
+    /// Computes leading horizontal padding in columns for `align` within `avail_w`.
+    fn compute_align_pad_left(align: Align, dir: TextDir, avail_w: usize, used_w: usize) -> usize {
+        let rem = avail_w.saturating_sub(used_w);
+        match align {
+            Align::Center => rem / 2,
+            Align::Right => rem,
+            Align::Left => 0,
+            Align::End => {
+                if dir == TextDir::Rtl {
+                    0
+                } else {
+                    rem
+                }
+            }
+            Align::Start => {
+                if dir == TextDir::Rtl {
+                    rem
+                } else {
+                    0
+                }
             }
         }
     }
@@ -2766,6 +3529,7 @@ impl MenuView {
 
     /// Renders a single vertical menu item row (or horizontal divider row).
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn render_vertical_menu_row(
         &self,
         ctx: &MenuRenderContext<'_>,
@@ -2775,17 +3539,23 @@ impl MenuView {
         row_y: u16,
         buf: &mut Buffer,
         marquee_overflow: &mut bool,
+        token_regions: Option<&mut Vec<(Rect, &'static str)>>,
     ) {
         if item.is_divider() {
             let div_char = &self.styles.divider_char;
             if self.styles.divider_is_screen_width {
-                buf.set_string(ctx.win.x, row_y, &ctx.borders.left_tee, ctx.border_style);
-                buf.set_string(
-                    ctx.win.x + ctx.win.width - 1,
-                    row_y,
-                    &ctx.borders.right_tee,
-                    ctx.border_style,
+                let lt = ResolvedWindowBorders::resolve_left_tee(
+                    &ctx.borders.border_vertical_left,
+                    div_char,
+                    &ctx.borders.left_tee,
                 );
+                let rt = ResolvedWindowBorders::resolve_right_tee(
+                    &ctx.borders.border_vertical_right,
+                    div_char,
+                    &ctx.borders.right_tee,
+                );
+                buf.set_string(ctx.win.x, row_y, lt, ctx.border_style);
+                buf.set_string(ctx.win.x + ctx.win.width - 1, row_y, rt, ctx.border_style);
                 let div_w = ctx.win.width.saturating_sub(2) as usize;
                 let div_line = div_char.repeat(div_w);
                 buf.set_line(
@@ -2794,6 +3564,14 @@ impl MenuView {
                     &Line::from(vec![Span::styled(div_line, self.styles.divider)]),
                     div_w as u16,
                 );
+                if let Some(regs) = token_regions {
+                    regs.push((Rect::new(ctx.win.x + 1, row_y, div_w as u16, 1), "divider"));
+                    regs.push((Rect::new(ctx.win.x, row_y, 1, 1), "left_tee"));
+                    regs.push((
+                        Rect::new(ctx.win.x + ctx.win.width - 1, row_y, 1, 1),
+                        "right_tee",
+                    ));
+                }
             } else {
                 let div_line = div_char.repeat(ctx.avail_w);
                 buf.set_line(
@@ -2802,6 +3580,12 @@ impl MenuView {
                     &Line::from(vec![Span::styled(div_line, self.styles.divider)]),
                     ctx.avail_w as u16,
                 );
+                if let Some(regs) = token_regions {
+                    regs.push((
+                        Rect::new(ctx.inner_x, row_y, ctx.avail_w as u16, 1),
+                        "divider",
+                    ));
+                }
             }
             return;
         }
@@ -3012,47 +3796,152 @@ impl MenuView {
         };
 
         let mut spans: Vec<Span<'static>> = Vec::new();
-        if ctx.dir == TextDir::Rtl {
-            if let Some(sub) = submenu_span {
-                spans.push(sub);
-            }
-            spans.append(&mut content_spans);
-            if let Some(sc) = shortcut_span {
-                spans.push(sc);
-            }
-            if let Some(ic) = icon_span {
-                spans.push(ic);
-            }
-            if let Some(ind) = indicator_span {
-                spans.push(ind);
-            }
-            let used_w: usize = spans.iter().map(|s| visible_text_len(&s.content)).sum();
-            let pad_start = ctx.avail_w.saturating_sub(used_w);
-            if pad_start > 0 {
-                spans.insert(0, Span::styled(" ".repeat(pad_start), item_style));
-            }
+        let mut indicator_opt = indicator_span;
+        let mut icon_opt = icon_span;
+        let mut shortcut_opt = shortcut_span;
+        let mut submenu_opt = submenu_span;
+        let mut content_emitted = false;
+
+        let ordered_slots: Vec<MenuSlotKind> = if ctx.dir == TextDir::Rtl {
+            ctx.slot_order.iter().rev().copied().collect()
         } else {
-            if let Some(ind) = indicator_span {
-                spans.push(ind);
-            }
-            if let Some(ic) = icon_span {
-                spans.push(ic);
-            }
-            if let Some(sc) = shortcut_span {
-                spans.push(sc);
-            }
-            spans.append(&mut content_spans);
-            if let Some(sub) = submenu_span {
+            ctx.slot_order.to_vec()
+        };
+
+        // Check if any fixed slot appears after the content (Label/Tag) in LTR so
+        // we pad content_spans to avail_for_content and align trailing columns cleanly
+        let last_content_pos = ordered_slots
+            .iter()
+            .rposition(|s| matches!(s, MenuSlotKind::Label | MenuSlotKind::Tag));
+        let has_trailing_fixed_in_ltr = ctx.dir != TextDir::Rtl
+            && last_content_pos.is_some_and(|pos| {
+                ordered_slots[pos + 1..].iter().any(|s| {
+                    matches!(
+                        s,
+                        MenuSlotKind::Indicator | MenuSlotKind::Icon | MenuSlotKind::Shortcut
+                    )
+                })
+            });
+
+        let uses_default_icon = item
+            .icon
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .is_none();
+        let mut slot_tags: Vec<(usize, Option<&'static str>)> = Vec::new();
+        let record_slots = token_regions.is_some();
+
+        if ctx.dir == TextDir::Rtl {
+            if let Some(sub) = submenu_opt.take() {
+                if record_slots {
+                    slot_tags.push((visible_text_len(&sub.content), Some("accent")));
+                }
                 spans.push(sub);
-            }
-            let used_w: usize = spans.iter().map(|s| visible_text_len(&s.content)).sum();
-            let pad_end = ctx.avail_w.saturating_sub(used_w);
-            if pad_end > 0 {
-                spans.push(Span::styled(" ".repeat(pad_end), item_style));
             }
         }
 
+        for slot in &ordered_slots {
+            match slot {
+                MenuSlotKind::Indicator => {
+                    if let Some(ind) = indicator_opt.take() {
+                        if record_slots {
+                            let tok = if is_active { Some("indicator") } else { None };
+                            slot_tags.push((visible_text_len(&ind.content), tok));
+                        }
+                        spans.push(ind);
+                    }
+                }
+                MenuSlotKind::Icon => {
+                    if let Some(ic) = icon_opt.take() {
+                        if record_slots {
+                            let tok = if uses_default_icon {
+                                Some("default_icon")
+                            } else {
+                                None
+                            };
+                            slot_tags.push((visible_text_len(&ic.content), tok));
+                        }
+                        spans.push(ic);
+                    }
+                }
+                MenuSlotKind::Shortcut => {
+                    if let Some(sc) = shortcut_opt.take() {
+                        if record_slots {
+                            slot_tags.push((visible_text_len(&sc.content), Some("shortcut_key")));
+                        }
+                        spans.push(sc);
+                    }
+                }
+                MenuSlotKind::Label | MenuSlotKind::Tag => {
+                    if !content_emitted {
+                        content_emitted = true;
+                        let content_w: usize = content_spans
+                            .iter()
+                            .map(|s| visible_text_len(&s.content))
+                            .sum();
+                        if record_slots {
+                            let tok = if is_active { "highlight_text" } else { "text" };
+                            slot_tags.push((content_w, Some(tok)));
+                        }
+                        spans.append(&mut content_spans);
+                        if has_trailing_fixed_in_ltr {
+                            let pad = avail_for_content.saturating_sub(content_w);
+                            if pad > 0 {
+                                if record_slots {
+                                    slot_tags.push((pad, None));
+                                }
+                                spans.push(Span::styled(" ".repeat(pad), item_style));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if ctx.dir != TextDir::Rtl {
+            if let Some(sub) = submenu_opt.take() {
+                if record_slots {
+                    slot_tags.push((visible_text_len(&sub.content), Some("accent")));
+                }
+                spans.push(sub);
+            }
+        }
+
+        let used_w: usize = spans.iter().map(|s| visible_text_len(&s.content)).sum();
+        let eff_align = ctx.align.unwrap_or(if ctx.dir == TextDir::Rtl {
+            Align::Right
+        } else {
+            Align::Left
+        });
+        let pad_start = Self::compute_align_pad_left(eff_align, ctx.dir, ctx.avail_w, used_w);
+        if pad_start > 0 {
+            spans.insert(0, Span::styled(" ".repeat(pad_start), item_style));
+        }
+        let pad_end = ctx.avail_w.saturating_sub(used_w + pad_start);
+        if pad_end > 0 {
+            spans.push(Span::styled(" ".repeat(pad_end), item_style));
+        }
+
         buf.set_line(ctx.inner_x, row_y, &Line::from(spans), ctx.avail_w as u16);
+
+        if let Some(regs) = token_regions {
+            let row_tok = if is_active { "highlight" } else { "text" };
+            regs.push((
+                Rect::new(ctx.inner_x, row_y, ctx.avail_w as u16, 1),
+                row_tok,
+            ));
+            let row_end = ctx.inner_x.saturating_add(ctx.avail_w as u16);
+            let mut cur_x = ctx.inner_x.saturating_add(pad_start as u16);
+            for (w, tok) in slot_tags {
+                let clamped_w = (w as u16).min(row_end.saturating_sub(cur_x));
+                if let Some(t) = tok {
+                    if clamped_w > 0 {
+                        regs.push((Rect::new(cur_x, row_y, clamped_w, 1), t));
+                    }
+                }
+                cur_x = cur_x.saturating_add(w as u16);
+            }
+        }
 
         // Ensure unbroken highlight bar across all cells (including wide glyph continuation cells)
         if is_active {
@@ -3077,6 +3966,7 @@ impl MenuView {
         slot_w: usize,
         buf: &mut Buffer,
         marquee_overflow: &mut bool,
+        token_regions: Option<&mut Vec<(Rect, &'static str)>>,
     ) {
         if slot_w == 0 || item.is_divider() {
             return;
@@ -3152,20 +4042,65 @@ impl MenuView {
             combined_label
         };
 
+        let uses_default_icon = item
+            .icon
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .is_none();
+        let record_slots = token_regions.is_some();
+        let mut slot_tags: Vec<(usize, Option<&'static str>)> = Vec::new();
+
         let mut core_spans: Vec<Span<'static>> = Vec::new();
-        if !icon_slot.is_empty() {
-            core_spans.push(Span::styled(icon_slot, item_style));
-        }
-        if !shortcut.is_empty() {
-            let sc_style = if is_active {
-                self.styles.highlight.add_modifier(Modifier::BOLD)
-            } else {
-                self.styles.shortcut_key
-            };
-            core_spans.push(Span::styled(shortcut, sc_style));
-        }
-        if !label_text.is_empty() {
-            core_spans.append(&mut parse_bbcode_spans(&label_text, item_style));
+        let mut icon_opt = (!icon_slot.is_empty()).then_some(icon_slot);
+        let mut shortcut_opt = (!shortcut.is_empty()).then_some(shortcut);
+        let mut label_opt = (!label_text.is_empty()).then_some(label_text);
+        let ordered_slots: Vec<MenuSlotKind> = if ctx.dir == TextDir::Rtl {
+            ctx.slot_order.iter().rev().copied().collect()
+        } else {
+            ctx.slot_order.to_vec()
+        };
+        for slot in &ordered_slots {
+            match slot {
+                MenuSlotKind::Icon => {
+                    if let Some(ic) = icon_opt.take() {
+                        if record_slots {
+                            let tok = if uses_default_icon {
+                                Some("default_icon")
+                            } else {
+                                None
+                            };
+                            slot_tags.push((visible_text_len(&ic), tok));
+                        }
+                        core_spans.push(Span::styled(ic, item_style));
+                    }
+                }
+                MenuSlotKind::Shortcut => {
+                    if let Some(sc) = shortcut_opt.take() {
+                        if record_slots {
+                            slot_tags.push((visible_text_len(&sc), Some("shortcut_key")));
+                        }
+                        let sc_style = if is_active {
+                            self.styles.highlight.add_modifier(Modifier::BOLD)
+                        } else {
+                            self.styles.shortcut_key
+                        };
+                        core_spans.push(Span::styled(sc, sc_style));
+                    }
+                }
+                MenuSlotKind::Label | MenuSlotKind::Tag => {
+                    if let Some(lbl) = label_opt.take() {
+                        let parsed = parse_bbcode_spans(&lbl, item_style);
+                        if record_slots {
+                            let w: usize =
+                                parsed.iter().map(|s| visible_text_len(&s.content)).sum();
+                            let tok = if is_active { "highlight_text" } else { "text" };
+                            slot_tags.push((w, Some(tok)));
+                        }
+                        core_spans.extend(parsed);
+                    }
+                }
+                MenuSlotKind::Indicator => {}
+            }
         }
         if !submenu_str.is_empty() {
             let sub_style = if is_active {
@@ -3173,6 +4108,9 @@ impl MenuView {
             } else {
                 self.styles.accent
             };
+            if record_slots {
+                slot_tags.push((visible_text_len(submenu_str), Some("accent")));
+            }
             core_spans.push(Span::styled(submenu_str, sub_style));
         }
 
@@ -3194,6 +4132,22 @@ impl MenuView {
         }
 
         buf.set_line(slot_x, row_y, &Line::from(spans), slot_w as u16);
+
+        if let Some(regs) = token_regions {
+            let slot_tok = if is_active { "highlight" } else { "text" };
+            regs.push((Rect::new(slot_x, row_y, slot_w as u16, 1), slot_tok));
+            let slot_end = slot_x.saturating_add(slot_w as u16);
+            let mut cur_x = slot_x.saturating_add(left_pad as u16);
+            for (w, tok) in slot_tags {
+                let clamped_w = (w as u16).min(slot_end.saturating_sub(cur_x));
+                if let Some(t) = tok {
+                    if clamped_w > 0 {
+                        regs.push((Rect::new(cur_x, row_y, clamped_w, 1), t));
+                    }
+                }
+                cur_x = cur_x.saturating_add(w as u16);
+            }
+        }
 
         if is_active {
             if let Some(bg) = item_style.bg {
@@ -3499,6 +4453,7 @@ fn wrap_gutter_tokens(tokens: &[&str], max_w: usize, max_lines: usize) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::ActiveTagPosition;
 
     #[test]
     fn test_reload_menu_preserves_navigation_and_selection() {
@@ -4085,6 +5040,426 @@ mod tests {
         assert!(
             matches!(act2, MenuAction::Execute(ref item) if item.label == "Gamma [Third Info]"),
             "Second click on centered carousel item should activate it, got: {act2:?}"
+        );
+    }
+
+    #[test]
+    fn test_section_order_driven_layout_borders_dividers_and_custom_slot_order() {
+        let schema = MenuSchema {
+            title: "CustomOrder".to_string(),
+            items: vec![MenuItem {
+                label: "Deploy [Prod Cluster]".to_string(),
+                r#type: MenuItemType::Command,
+                action: Some("echo deploy".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        // Custom HTML order: plugins -> standalone <hr /> -> boxed active_tag -> menu (with label BEFORE shortcut)
+        let custom_html = r#"<!DOCTYPE html><html><body border="single" padding="0 1 0 1">
+          <table>
+            <tbody id="plugins" height="auto" data-if="has_plugins">
+              <tr data-for="plugin"><td data-slot="plugin_row"></td></tr>
+            </tbody>
+            <tbody id="sep" height="1">
+              <tr><td><hr char="=" /></td></tr>
+            </tbody>
+            <tbody id="active_tag" height="1" border="single">
+              <tr><td data-slot="active_tag" align="center" token="accent"></td></tr>
+            </tbody>
+            <tbody id="menu" flex="1" scroll="vertical">
+              <tr data-for="item" data-when="item">
+                <td data-slot="label" flex="1"></td>
+                <td data-slot="shortcut" width="4"></td>
+              </tr>
+            </tbody>
+          </table>
+        </body></html>"#;
+
+        let tpl = crate::layout::validate_menu_layout_html("custom-order", custom_html).unwrap();
+        assert_eq!(
+            tpl.menu_slot_order(),
+            vec![MenuSlotKind::Label, MenuSlotKind::Shortcut]
+        );
+        assert_eq!(
+            tpl.section_by_id("active_tag").unwrap().border,
+            SectionBorder::Single
+        );
+
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "TOP_PLUGIN_ROW".to_string(),
+            is_divider: false,
+        }]);
+
+        let area = Rect::new(0, 0, 50, 14);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+
+        let plugin_y = rows
+            .iter()
+            .position(|r| r.contains("TOP_PLUGIN_ROW"))
+            .expect("plugins should render");
+        let div_y = rows
+            .iter()
+            .position(|r| r.contains("===="))
+            .expect("standalone <hr char=\"=\"> divider should render");
+        let tag_y = rows
+            .iter()
+            .position(|r| r.contains("Prod Cluster"))
+            .expect("boxed active_tag should render");
+        let menu_y = rows
+            .iter()
+            .position(|r| r.contains("Deploy"))
+            .expect("menu item should render");
+
+        // Verify exact vertical document order: plugins < divider < active_tag < menu
+        assert!(plugin_y < div_y, "plugins must appear above divider");
+        assert!(div_y < tag_y, "divider must appear above active_tag");
+        assert!(tag_y < menu_y, "active_tag must appear above menu");
+
+        // Verify active_tag has a single-line box border above and below its text row
+        assert!(
+            rows[tag_y - 1].contains('┌') && rows[tag_y - 1].contains('┐'),
+            "expected top box border above active_tag: {:?}",
+            rows[tag_y - 1]
+        );
+        assert!(
+            rows[tag_y + 1].contains('└') && rows[tag_y + 1].contains('┘'),
+            "expected bottom box border below active_tag: {:?}",
+            rows[tag_y + 1]
+        );
+
+        // Verify custom <td> slot order: `Deploy` appears BEFORE `1.`
+        let menu_row = &rows[menu_y];
+        let deploy_col = menu_row.find("Deploy").unwrap();
+        let shortcut_col = menu_row.find("1.").unwrap();
+        assert!(
+            deploy_col < shortcut_col,
+            "Expected label 'Deploy' before shortcut '1.' in custom slot order, got: {menu_row:?}"
+        );
+    }
+
+    #[test]
+    fn test_double_and_rounded_borders_and_smart_tee_junctions() {
+        // 1. Direct unit check on all 4x4 Unicode single/double T-junction combinations
+        assert_eq!(ResolvedWindowBorders::resolve_left_tee("│", "─", "?"), "├");
+        assert_eq!(ResolvedWindowBorders::resolve_left_tee("║", "─", "?"), "╟");
+        assert_eq!(ResolvedWindowBorders::resolve_left_tee("│", "═", "?"), "╞");
+        assert_eq!(ResolvedWindowBorders::resolve_left_tee("║", "═", "?"), "╠");
+        assert_eq!(ResolvedWindowBorders::resolve_left_tee("|", "-", "+"), "+");
+
+        assert_eq!(ResolvedWindowBorders::resolve_right_tee("│", "─", "?"), "┤");
+        assert_eq!(ResolvedWindowBorders::resolve_right_tee("║", "─", "?"), "╢");
+        assert_eq!(ResolvedWindowBorders::resolve_right_tee("│", "═", "?"), "╡");
+        assert_eq!(ResolvedWindowBorders::resolve_right_tee("║", "═", "?"), "╣");
+
+        assert_eq!(ResolvedWindowBorders::resolve_top_tee("─", "│", "?"), "┬");
+        assert_eq!(ResolvedWindowBorders::resolve_top_tee("═", "│", "?"), "╤");
+        assert_eq!(ResolvedWindowBorders::resolve_top_tee("─", "║", "?"), "╥");
+        assert_eq!(ResolvedWindowBorders::resolve_top_tee("═", "║", "?"), "╦");
+
+        assert_eq!(
+            ResolvedWindowBorders::resolve_bottom_tee("─", "│", "?"),
+            "┴"
+        );
+        assert_eq!(
+            ResolvedWindowBorders::resolve_bottom_tee("═", "│", "?"),
+            "╧"
+        );
+        assert_eq!(
+            ResolvedWindowBorders::resolve_bottom_tee("─", "║", "?"),
+            "╨"
+        );
+        assert_eq!(
+            ResolvedWindowBorders::resolve_bottom_tee("═", "║", "?"),
+            "╩"
+        );
+
+        // 2. Live render: double outer border (║) meeting single <hr char="─" /> => ╟──╢
+        //    plus double-bordered active_tag (╔══╗ / ╚══╝)
+        let schema = MenuSchema {
+            title: "DoubleBox".to_string(),
+            items: vec![MenuItem {
+                label: "Launch [Ready]".to_string(),
+                r#type: MenuItemType::Command,
+                action: Some("echo go".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let double_html = r#"<!DOCTYPE html><html><body border="double" padding="0 1 0 1">
+          <table>
+            <tbody id="menu" flex="1" scroll="vertical">
+              <tr data-for="item" data-when="item"><td data-slot="label" flex="1"></td></tr>
+            </tbody>
+            <tbody id="sep" height="1"><tr><td><hr char="─" /></td></tr></tbody>
+            <tbody id="active_tag" height="1" border="double">
+              <tr><td data-slot="active_tag" align="center" token="accent"></td></tr>
+            </tbody>
+          </table>
+        </body></html>"#;
+        let tpl = crate::layout::validate_menu_layout_html("double-test", double_html).unwrap();
+        assert_eq!(tpl.body.border, BorderSpec::Double);
+        assert_eq!(
+            tpl.section_by_id("active_tag").unwrap().border,
+            SectionBorder::Double
+        );
+
+        let styles = ResolvedThemeStyles {
+            divider_is_screen_width: true,
+            ..Default::default()
+        };
+        let mut view =
+            MenuView::new(schema.clone(), styles.clone(), false, String::new()).with_layout(tpl);
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        // Outer top border uses double corners
+        assert!(rows[0].starts_with('╔') && rows[0].ends_with('╗'));
+        // Single <hr char="─" /> intersecting double outer border uses ╟ and ╢
+        let sep_row = rows
+            .iter()
+            .find(|r| r.contains("────"))
+            .expect("single divider row must render");
+        assert!(
+            sep_row.starts_with('╟') && sep_row.ends_with('╢'),
+            "Expected ╟...╢ where single divider meets double outer border, got: {sep_row:?}"
+        );
+        // Double-bordered active_tag box
+        let tag_y = rows.iter().position(|r| r.contains("Ready")).unwrap();
+        assert!(rows[tag_y - 1].contains('╔') && rows[tag_y - 1].contains('╗'));
+        assert!(rows[tag_y + 1].contains('╚') && rows[tag_y + 1].contains('╝'));
+
+        // 3. Live render: single outer border (│) meeting double <hr char="═" /> => ╞══╡
+        //    plus rounded active_tag box (╭──╮ / ╰──╯)
+        let mixed_html = r#"<!DOCTYPE html><html><body border="single" padding="0 1 0 1">
+          <table>
+            <tbody id="menu" flex="1" scroll="vertical">
+              <tr data-for="item" data-when="item"><td data-slot="label" flex="1"></td></tr>
+            </tbody>
+            <tbody id="sep" height="1"><tr><td><hr char="═" /></td></tr></tbody>
+            <tbody id="active_tag" height="1" border="rounded">
+              <tr><td data-slot="active_tag" align="center" token="accent"></td></tr>
+            </tbody>
+          </table>
+        </body></html>"#;
+        let tpl2 = crate::layout::validate_menu_layout_html("mixed-test", mixed_html).unwrap();
+        let mut view2 = MenuView::new(schema, styles, false, String::new()).with_layout(tpl2);
+        let mut buf2 = Buffer::empty(area);
+        view2.render(area, &mut buf2);
+
+        let rows2: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf2[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let sep_row2 = rows2
+            .iter()
+            .find(|r| r.contains("════"))
+            .expect("double divider row must render");
+        assert!(
+            sep_row2.starts_with('╞') && sep_row2.ends_with('╡'),
+            "Expected ╞...╡ where double divider meets single outer border, got: {sep_row2:?}"
+        );
+        let tag_y2 = rows2.iter().position(|r| r.contains("Ready")).unwrap();
+        assert!(rows2[tag_y2 - 1].contains('╭') && rows2[tag_y2 - 1].contains('╮'));
+        assert!(rows2[tag_y2 + 1].contains('╰') && rows2[tag_y2 + 1].contains('╯'));
+    }
+
+    #[test]
+    fn test_tbody_align_left_center_right() {
+        let schema = MenuSchema {
+            title: "Aligned".to_string(),
+            items: vec![MenuItem {
+                label: "CenterMe [RightTag]".to_string(),
+                r#type: MenuItemType::Command,
+                action: Some("echo ok".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let html = r#"<!DOCTYPE html><html><body border="single" padding="0 1 0 1">
+          <table>
+            <tbody id="menu" flex="1" scroll="vertical" align="center">
+              <tr data-for="item" data-when="item"><td data-slot="label" flex="1"></td></tr>
+            </tbody>
+            <tbody id="active_tag" height="1" align="right">
+              <tr><td data-slot="active_tag" token="accent"></td></tr>
+            </tbody>
+            <tbody id="plugins" height="auto" align="center" data-if="has_plugins">
+              <tr data-for="plugin"><td data-slot="plugin_row"></td></tr>
+            </tbody>
+          </table>
+        </body></html>"#;
+
+        let tpl = crate::layout::validate_menu_layout_html("align-test", html).unwrap();
+        assert_eq!(
+            tpl.section_by_id("menu").unwrap().align,
+            Some(Align::Center)
+        );
+        assert_eq!(
+            tpl.section_by_id("active_tag").unwrap().align,
+            Some(Align::Right)
+        );
+        assert_eq!(
+            tpl.section_by_id("plugins").unwrap().align,
+            Some(Align::Center)
+        );
+
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "PLUG".to_string(),
+            is_divider: false,
+        }]);
+
+        let area = Rect::new(0, 0, 50, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+
+        let menu_row = rows.iter().find(|r| r.contains("CenterMe")).unwrap();
+        let menu_col = menu_row[..menu_row.find("CenterMe").unwrap()]
+            .chars()
+            .count();
+        assert!(
+            (15..=27).contains(&menu_col),
+            "Expected 'CenterMe' centered in 50-col window, got col {menu_col}: {menu_row:?}"
+        );
+
+        let tag_row = rows.iter().find(|r| r.contains("RightTag")).unwrap();
+        let tag_col = tag_row[..tag_row.find("RightTag").unwrap()].chars().count();
+        assert!(
+            tag_col >= 35,
+            "Expected 'RightTag' right-aligned in 50-col window, got col {tag_col}: {tag_row:?}"
+        );
+
+        let plug_row = rows.iter().find(|r| r.contains("PLUG")).unwrap();
+        let plug_col = plug_row[..plug_row.find("PLUG").unwrap()].chars().count();
+        assert!(
+            (18..=28).contains(&plug_col),
+            "Expected 'PLUG' centered in 50-col window, got col {plug_col}: {plug_row:?}"
+        );
+    }
+
+    #[test]
+    fn test_show_dividers_false_hides_only_user_menu_dividers() {
+        let schema = MenuSchema {
+            items: vec![
+                MenuItem {
+                    label: "Alpha".to_string(),
+                    command: Some("echo a".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    r#type: bashmenu_core::MenuItemType::Divider,
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Beta".to_string(),
+                    command: Some("echo b".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let html = r#"<!DOCTYPE html>
+        <html lang="en"><body>
+          <table>
+            <tbody id="menu" height="1*">
+              <tr data-for="item">
+                <td data-slot="label"></td>
+              </tr>
+            </tbody>
+            <tbody><tr><td><hr char="=" /></td></tr></tbody>
+            <tbody id="plugins" height="auto" data-if="has_plugins">
+              <tr data-for="plugin"><td data-slot="plugin_row"></td></tr>
+            </tbody>
+          </table>
+        </body></html>"#;
+
+        let tpl = crate::layout::validate_menu_layout_html("div-scope-test", html).unwrap();
+        let styles = ResolvedThemeStyles {
+            divider_char: "-".to_string(),
+            ..Default::default()
+        };
+
+        let mut view = MenuView::new(schema, styles, false, String::new()).with_layout(tpl);
+        view.set_plugin_rows(vec![
+            PluginDisplayRow {
+                text: String::new(),
+                is_divider: true,
+            },
+            PluginDisplayRow {
+                text: "PLUG".to_string(),
+                is_divider: false,
+            },
+        ]);
+        view.set_show_dividers(false);
+
+        let area = Rect::new(0, 0, 30, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // User menu divider between Alpha and Beta must be hidden (adjacent rows)
+        let alpha_y = rows.iter().position(|r| r.contains("Alpha")).unwrap();
+        let beta_y = rows.iter().position(|r| r.contains("Beta")).unwrap();
+        assert_eq!(
+            beta_y,
+            alpha_y + 1,
+            "User menu divider must be hidden when show_dividers=false:\n{joined}"
+        );
+
+        // Standalone layout <hr char="=" /> divider must STILL be rendered
+        assert!(
+            rows.iter().any(|r| r.contains("=====")),
+            "Layout <hr /> divider must stay visible when show_dividers=false:\n{joined}"
+        );
+
+        // Plugin divider row must STILL be rendered above PLUG
+        let plug_y = rows.iter().position(|r| r.contains("PLUG")).unwrap();
+        assert!(
+            rows[plug_y - 1].contains("-----"),
+            "Plugin divider row must stay visible when show_dividers=false:\n{joined}"
         );
     }
 }
