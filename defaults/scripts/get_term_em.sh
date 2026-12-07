@@ -17,4 +17,4 @@ while [ "$p" -gt 1 ]; do
     esac
     p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
 done
-echo $BMTERM
+echo "$BMTERM"

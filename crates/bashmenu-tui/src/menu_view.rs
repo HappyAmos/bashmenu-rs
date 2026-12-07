@@ -3529,7 +3529,6 @@ impl MenuView {
 
     /// Renders a single vertical menu item row (or horizontal divider row).
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn render_vertical_menu_row(
         &self,
         ctx: &MenuRenderContext<'_>,
