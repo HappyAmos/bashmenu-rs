@@ -33,55 +33,6 @@ pub use tree::{
 };
 pub use type_picker::{ItemTypePickerModal, ITEM_TYPES};
 
-/// Detailed help reference text displayed in the item properties editor help modal.
-pub const ITEM_EDIT_HELP_TEXT: &str = "\
-BashMenu Item Properties (Editor Help)
-
-── 1. Text Fields ──
-
-Title / Label (title | label)
-  Visible text of the menu entry, aligned at column 11
-  after the fixed 4-column icon slot.
-
-Icon / Glyph (icon | glyph)
-  Leading glyph drawn in a 4-column slot.
-  Adaptive form {nf:<char>:<nerd_hex>:<emoji>}.
-  Press F4 / CTRL+N to search Nerd Font & Emoji glyphs.
-
-Action / Command / Script / File / Key
-  Payload executed when the entry is selected.
-  Type-specific key: command->command, script->script,
-  editor->file, notebook->file, toggle/config->key, python->python.
-  Can embed dynamic directives: {file_picker}, {param}, {dir_picker}.
-
-Notebook File Path (file) [notebook]
-  Path to YAML notebook notes file. Defaults to {notebooks_dir}/notes.yml.
-
-Message / Prompt Text (message | prompt)
-  Text shown to user, or prompt displayed for input/confirm modals.
-
-Radio Options (options) [radio]
-  Selectable choices presented in a radio dialog modal.
-
-Template Path (template) [inject_block]
-  Source file whose contents are injected.
-
-Target Path (target) [inject_block]
-  Destination file edited on install or removal.
-
-── 2. Execution Modes & Flags ──
-
-Streaming Mode: Live output inside floating popup window (interactive=false, stream=true)
-Interactive Mode: Floating interactive window above menu (interactive=true, floating=true)
-Console Mode: Full-screen terminal in dedicated alternate buffer; quiet flag controls pause
-Window Size %: Percentage of screen dimensions used by floating windows (20-100)
-Alt Buffer: Run command inside alternate screen buffer (alt_buffer=true)
-No Formatting: Disable BBCode parsing in title/message (no_formatting=true)
-Quiet: Return immediately without pause prompt (quiet=true)
-Show Whitespace: Display visible tabs and spaces in editor (show_whitespace=true)
-External: Execute outside terminal sandbox (external=true)
-";
-
 pub use bashmenu_core::placeholder_help_text;
 
 /// Returns the 5-character badge identifying an item's type

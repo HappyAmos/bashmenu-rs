@@ -150,4 +150,56 @@ impl ResolvedWindowBorders {
                 .unwrap_or_else(|| "░".to_string()),
         }
     }
+
+    /// Resolves the exact Unicode left T-junction (`├`, `╟`, `╞`, `╠`) where a
+    /// vertical outer left border (`│`/`║`) meets a horizontal stroke (`─`/`═`).
+    /// Falls back to `fallback` for non-standard or ASCII strokes.
+    pub fn resolve_left_tee<'a>(vert_left: &str, horiz: &str, fallback: &'a str) -> &'a str {
+        match (vert_left.trim(), horiz.trim()) {
+            ("│", "─") => "├",
+            ("║", "─") => "╟",
+            ("│", "═") => "╞",
+            ("║", "═") => "╠",
+            _ => fallback,
+        }
+    }
+
+    /// Resolves the exact Unicode right T-junction (`┤`, `╢`, `╡`, `╣`) where a
+    /// vertical outer right border (`│`/`║`) meets a horizontal stroke (`─`/`═`).
+    /// Falls back to `fallback` for non-standard or ASCII strokes.
+    pub fn resolve_right_tee<'a>(vert_right: &str, horiz: &str, fallback: &'a str) -> &'a str {
+        match (vert_right.trim(), horiz.trim()) {
+            ("│", "─") => "┤",
+            ("║", "─") => "╢",
+            ("│", "═") => "╡",
+            ("║", "═") => "╣",
+            _ => fallback,
+        }
+    }
+
+    /// Resolves the exact Unicode top T-junction (`┬`, `╤`, `╥`, `╦`) where a
+    /// horizontal stroke (`─`/`═`) meets a downward vertical separator (`│`/`║`).
+    /// Falls back to `fallback` for non-standard or ASCII strokes.
+    pub fn resolve_top_tee<'a>(horiz: &str, vert_sep: &str, fallback: &'a str) -> &'a str {
+        match (horiz.trim(), vert_sep.trim()) {
+            ("─", "│") => "┬",
+            ("═", "│") => "╤",
+            ("─", "║") => "╥",
+            ("═", "║") => "╦",
+            _ => fallback,
+        }
+    }
+
+    /// Resolves the exact Unicode bottom T-junction (`┴`, `╧`, `╨`, `╩`) where a
+    /// horizontal bottom border (`─`/`═`) meets an upward vertical separator (`│`/`║`).
+    /// Falls back to `fallback` for non-standard or ASCII strokes.
+    pub fn resolve_bottom_tee<'a>(horiz_bot: &str, vert_sep: &str, fallback: &'a str) -> &'a str {
+        match (horiz_bot.trim(), vert_sep.trim()) {
+            ("─", "│") => "┴",
+            ("═", "│") => "╧",
+            ("─", "║") => "╨",
+            ("═", "║") => "╩",
+            _ => fallback,
+        }
+    }
 }

@@ -21,7 +21,10 @@ settings:
   help_gutter_delay: 2.0
   tab_to_spaces: true
   tabstop: 4
-  show_menu_shortcuts: true
+  display_indicators: theme
+  display_icons: theme
+  display_shortcuts: theme
+  display_dividers: theme
   use_nerd_fonts: true
   nerd_font_width: auto
   status_gutter: "| Theme: {theme} | {user} | Battery: {battery} ({battery_stat}) | Version: {version} | {localip} | [b]{date_time_24_short}[/b]"

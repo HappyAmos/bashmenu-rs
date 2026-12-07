@@ -71,8 +71,8 @@ pub use style::{
     ThemeActivity,
 };
 pub use terminal::{
-    ensure_terminal_sane, pop_window_title, push_window_title, runtime_window_title,
-    set_window_title, TerminalGuard, TerminalOutput,
+    ensure_terminal_sane, open_tool_doc_in_bmpager, pop_window_title, push_window_title,
+    runtime_window_title, set_window_title, TerminalGuard, TerminalOutput,
 };
 pub use text_input::TextInput;
 pub use toast::{ActiveToast, ToastRack};

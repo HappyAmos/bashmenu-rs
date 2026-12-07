@@ -13,7 +13,8 @@ pub mod solver;
 
 pub use ast::{
     ActiveTagPosition, BodyDef, BorderSpec, CellDef, GutterLayoutMode, HrDef, LayoutTemplate,
-    OverflowMode, Padding, RowTemplate, ScrollMode, SectionDef, SectionKind, SizeSpec,
+    MenuSlotKind, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder, SectionDef,
+    SectionKind, SizeSpec,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{

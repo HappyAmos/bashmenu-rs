@@ -1087,6 +1087,83 @@ pub fn ensure_terminal_sane() {
 #[cfg(not(unix))]
 pub fn ensure_terminal_sane() {}
 
+/// Opens a tool's Markdown manual (`assets/docs/<doc_filename>`) in `bmpager`
+/// with `--markdown` and `--remote-images` enabled, suspending and resuming the
+/// parent TUI cleanly via [`TerminalGuard::suspend_keep_alt`].
+///
+/// - When the documentation file exists on disk for the active runtime path mode
+///   (`--repo`, `--local`, or standard), passes its real path directly so relative
+///   Markdown links and images resolve natively.
+/// - When no on-disk file is present (e.g. `--no-config`), writes the compile-time
+///   embedded Markdown manual to a temporary file (`0600` on Unix), passes
+///   `--no-file`, and removes the temp file after `bmpager` exits.
+///
+/// Returns `true` if `bmpager` launched and exited cleanly, or `false` if launching
+/// `bmpager` failed (allowing callers to fall back to an inline modal).
+pub fn open_tool_doc_in_bmpager(guard: &mut TerminalGuard, doc_filename: &str) -> bool {
+    let pager_bin = bashmenu_core::locate_companion_tool("bmpager");
+    if let Some(doc_path) = bashmenu_core::resolve_tool_doc_path(doc_filename) {
+        return guard
+            .suspend_keep_alt(|| {
+                let mut cmd = std::process::Command::new(&pager_bin);
+                bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                cmd.arg("--markdown").arg("--remote-images").arg(&doc_path);
+                let ok = cmd.status().is_ok();
+                Ok(ok)
+            })
+            .unwrap_or(false);
+    }
+
+    // Fallback (e.g. --no-config): materialize embedded doc into a temporary file
+    let content = bashmenu_core::load_tool_doc_markdown(doc_filename);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let safe_name = doc_filename.replace(['/', '\\'], "_");
+    let temp_path = std::env::temp_dir().join(format!(
+        "bashmenu_doc_{}_{}_{}",
+        std::process::id(),
+        stamp,
+        safe_name
+    ));
+    let write_ok = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp_path)
+                .and_then(|mut f| f.write_all(content.as_bytes()))
+                .is_ok()
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&temp_path, content.as_bytes()).is_ok()
+        }
+    };
+    if !write_ok {
+        return false;
+    }
+
+    let launched = guard
+        .suspend_keep_alt(|| {
+            let mut cmd = std::process::Command::new(&pager_bin);
+            bashmenu_core::apply_runtime_mode_args(&mut cmd);
+            cmd.arg("--markdown")
+                .arg("--remote-images")
+                .arg("--no-file")
+                .arg(&temp_path);
+            let ok = cmd.status().is_ok();
+            Ok(ok)
+        })
+        .unwrap_or(false);
+    let _ = std::fs::remove_file(&temp_path);
+    launched
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

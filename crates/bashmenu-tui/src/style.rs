@@ -372,6 +372,14 @@ pub struct ResolvedThemeStyles {
     pub indicator_symbol: String,
     /// Default menu item icon glyph definition (e.g. `"{nf:>:#f105}"`)
     pub default_icon: String,
+    /// Whether menu selection indicators are shown by default for this theme
+    pub display_indicators: bool,
+    /// Whether menu item icons are shown by default for this theme
+    pub display_icons: bool,
+    /// Whether menu hotkey shortcuts are shown by default for this theme
+    pub display_shortcuts: bool,
+    /// Whether menu dividers are shown by default for this theme
+    pub display_dividers: bool,
     /// Resolved box-drawing glyphs for window borders
     pub borders: ResolvedWindowBorders,
     /// Visual layout style for toast notification popups
@@ -454,6 +462,10 @@ impl Default for ResolvedThemeStyles {
             window_close_button: Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
             indicator_symbol: "► ".to_string(),
             default_icon: bashmenu_core::DEFAULT_ITEM_ICON.to_string(),
+            display_indicators: true,
+            display_icons: true,
+            display_shortcuts: true,
+            display_dividers: true,
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -519,6 +531,10 @@ impl ResolvedThemeStyles {
             window_close_button: Style::default().add_modifier(Modifier::BOLD),
             indicator_symbol: "> ".to_string(),
             default_icon: bashmenu_core::DEFAULT_ITEM_ICON.to_string(),
+            display_indicators: true,
+            display_icons: true,
+            display_shortcuts: true,
+            display_dividers: true,
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -1151,6 +1167,10 @@ impl ResolvedThemeStyles {
         }
 
         resolved.default_icon = theme.resolved_default_icon().to_string();
+        resolved.display_indicators = theme.display_indicators.unwrap_or(true);
+        resolved.display_icons = theme.display_icons.unwrap_or(true);
+        resolved.display_shortcuts = theme.display_shortcuts.unwrap_or(true);
+        resolved.display_dividers = theme.display_dividers.unwrap_or(true);
 
         // Divider configuration
         if let Some(div) = &theme.divider {

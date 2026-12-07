@@ -19,7 +19,7 @@ pub mod theme;
 pub use config::{
     get_user_config_dir, has_any_local_config, load_config, locate_companion_tool,
     resolve_app_path, resolve_path_with_local, save_config, seed_local_dir_from_defaults,
-    seed_local_dir_minimal, BashMenuConfig, Settings, CONFIG_HEADER,
+    seed_local_dir_minimal, BashMenuConfig, Settings, ThemeBoolSetting, CONFIG_HEADER,
 };
 pub use constants::*;
 pub use error::{BashMenuError, Result};

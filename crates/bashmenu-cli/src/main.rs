@@ -558,6 +558,39 @@ impl ActiveModal {
 /// Resolves the effective HTML layout name with precedence:
 /// user `settings.layout` (when non-empty) > active `theme.layout` > `None`
 /// (which falls back to the built-in `"menu"` layout).
+/// Resolves and applies the effective menu display flags (`display_indicators`,
+/// `display_icons`, `display_shortcuts`) from user settings with theme fallback.
+fn apply_menu_display_flags(
+    menu_view: &mut MenuView,
+    config: &BashMenuConfig,
+    theme: Option<&bashmenu_core::Theme>,
+) {
+    let show_ind = config
+        .settings
+        .display_indicators
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_indicators), true);
+    let show_icon = config
+        .settings
+        .display_icons
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_icons), true);
+    let show_sc = config
+        .settings
+        .display_shortcuts
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_shortcuts), true);
+    let show_div = config
+        .settings
+        .display_dividers
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_dividers), true);
+    menu_view.set_show_indicator(show_ind);
+    menu_view.set_show_icon(show_icon);
+    menu_view.set_show_shortcuts(show_sc);
+    menu_view.set_show_dividers(show_div);
+}
+
 fn resolve_layout_name<'a>(
     cfg: &'a BashMenuConfig,
     theme: Option<&'a bashmenu_core::Theme>,
@@ -945,9 +978,7 @@ fn main() -> Result<()> {
     menu_view.set_root_source_file(root_menu_canonical);
     let initial_wallpaper = config.resolve_wallpaper(active_theme);
     menu_view.set_wallpaper(initial_wallpaper.clone());
-    if let Some(show) = config.settings.show_menu_shortcuts {
-        menu_view.set_show_shortcuts(show);
-    }
+    apply_menu_display_flags(&mut menu_view, &config, active_theme);
     let mut active_modal = ActiveModal::None;
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
@@ -1681,7 +1712,9 @@ fn main() -> Result<()> {
                 }
             }
             if let Event::Key(k) = &ev {
-                if k.kind == crossterm::event::KeyEventKind::Release {
+                if k.kind == crossterm::event::KeyEventKind::Release
+                    || matches!(k.code, KeyCode::Modifier(_))
+                {
                     continue;
                 }
                 let is_ctrl_g = matches!(active_modal, ActiveModal::None)
@@ -1751,6 +1784,7 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            apply_menu_display_flags(&mut menu_view, &config, resolved_t);
                             let (new_layout, layout_warn) =
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
@@ -3047,6 +3081,21 @@ fn main() -> Result<()> {
                                     push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                                 }
                             }
+                            if matches!(
+                                key_path.as_str(),
+                                "settings.display_indicators"
+                                    | "settings.display_icons"
+                                    | "settings.display_shortcuts"
+                                    | "settings.display_dividers"
+                            ) {
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                apply_menu_display_flags(&mut menu_view, &config, resolved_t);
+                            }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
                                     config.settings.status_gutter.clone().unwrap_or_default();
@@ -3114,6 +3163,21 @@ fn main() -> Result<()> {
                                 if let Some(warn_msg) = layout_warn {
                                     push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                                 }
+                            }
+                            if matches!(
+                                key_path.as_str(),
+                                "settings.display_indicators"
+                                    | "settings.display_icons"
+                                    | "settings.display_shortcuts"
+                                    | "settings.display_dividers"
+                            ) {
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                apply_menu_display_flags(&mut menu_view, &config, resolved_t);
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -3782,9 +3846,6 @@ fn main() -> Result<()> {
                                 && !guard.has_framebuffer();
                             menu_view.set_use_nerd_fonts(use_nerd);
                             menu_view.set_config(config.clone());
-                            menu_view.set_show_shortcuts(
-                                config.settings.show_menu_shortcuts.unwrap_or(true),
-                            );
 
                             if let Ok(new_menu) = load_menu(&menu_path) {
                                 menu_view.reload_menu(new_menu);
@@ -3809,6 +3870,7 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            apply_menu_display_flags(&mut menu_view, &config, active_theme);
                             let (new_layout, layout_warn) =
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
@@ -3860,10 +3922,7 @@ fn main() -> Result<()> {
                             need_redraw = true;
                         }
                         MenuAction::ToggleShortcuts => {
-                            let show = menu_view.toggle_shortcuts();
-                            config.settings.show_menu_shortcuts = Some(show);
-                            save_config_or_toast(&config_path, &config, &mut toast_rack);
-                            menu_view.set_config(config.clone());
+                            let _ = menu_view.toggle_shortcuts();
                         }
                         MenuAction::ConfigureGutter => {
                             let eff =

@@ -2,12 +2,12 @@
 
 pub mod preview;
 pub use preview::{
-    extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    hit_test_syntax_preview, preview_tab_bar_layout, render_preview_pane,
-    render_preview_pane_with_base, render_preview_pane_with_chrome,
-    render_preview_pane_with_layout, syntax_preview_token_spans, theme_editor_preview_layout,
-    toast_preview_boxes, FauxTabSpan, MenuPreviewGeometry, PreviewTabSpan,
-    ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
+    build_menu_preview_view, extract_preview_cell_color, extract_preview_color_at,
+    format_color_code, hit_test_menu_preview, hit_test_syntax_preview, menu_preview_canvas,
+    preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
+    render_preview_pane_with_chrome, render_preview_pane_with_layout, syntax_preview_token_spans,
+    theme_editor_preview_layout, toast_preview_boxes, FauxTabSpan, MenuPreviewGeometry,
+    PreviewTabSpan, ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
 use anyhow::Result;
@@ -78,6 +78,14 @@ pub enum TokenKind {
     NoteLayout,
     /// Default menu item icon glyph definition (e.g., "{nf:>:#f105}")
     DefaultIcon,
+    /// Whether menu selection indicators are displayed by default for this theme
+    DisplayIndicators,
+    /// Whether menu item icons are displayed by default for this theme
+    DisplayIcons,
+    /// Whether menu hotkey shortcuts are displayed by default for this theme
+    DisplayShortcuts,
+    /// Whether menu dividers are displayed by default for this theme
+    DisplayDividers,
     /// Section divider rule character
     DividerChar,
     /// Section divider rule length expression
@@ -129,6 +137,10 @@ impl TokenItem {
             | TokenKind::NoteLayout
             | TokenKind::Indicator
             | TokenKind::DefaultIcon
+            | TokenKind::DisplayIndicators
+            | TokenKind::DisplayIcons
+            | TokenKind::DisplayShortcuts
+            | TokenKind::DisplayDividers
             | TokenKind::DividerChar
             | TokenKind::DividerLength
             | TokenKind::MarqueeChar
@@ -424,6 +436,22 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Default Icon".to_string(),
                 kind: TokenKind::DefaultIcon,
+            },
+            TokenItem {
+                label: "Display Indicator".to_string(),
+                kind: TokenKind::DisplayIndicators,
+            },
+            TokenItem {
+                label: "Display Icon".to_string(),
+                kind: TokenKind::DisplayIcons,
+            },
+            TokenItem {
+                label: "Display Shortcut".to_string(),
+                kind: TokenKind::DisplayShortcuts,
+            },
+            TokenItem {
+                label: "Display Divider".to_string(),
+                kind: TokenKind::DisplayDividers,
             },
             TokenItem {
                 label: "Wallpaper Image".to_string(),
@@ -856,6 +884,34 @@ impl ThemeEditorState {
                     format!("'{}'", raw)
                 }
             }
+            TokenKind::DisplayIndicators => {
+                if self.current_theme.display_indicators.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::DisplayIcons => {
+                if self.current_theme.display_icons.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::DisplayShortcuts => {
+                if self.current_theme.display_shortcuts.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::DisplayDividers => {
+                if self.current_theme.display_dividers.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
             TokenKind::DividerChar => {
                 let raw = self
                     .current_theme
@@ -1127,6 +1183,26 @@ impl ThemeEditorState {
                     "Default icon reset to '{}'",
                     bashmenu_core::DEFAULT_ITEM_ICON
                 ))
+            }
+            TokenKind::DisplayIndicators => {
+                self.current_theme.display_indicators = None;
+                self.is_modified = true;
+                Some("Display Indicator reset to default (true)".to_string())
+            }
+            TokenKind::DisplayIcons => {
+                self.current_theme.display_icons = None;
+                self.is_modified = true;
+                Some("Display Icon reset to default (true)".to_string())
+            }
+            TokenKind::DisplayShortcuts => {
+                self.current_theme.display_shortcuts = None;
+                self.is_modified = true;
+                Some("Display Shortcut reset to default (true)".to_string())
+            }
+            TokenKind::DisplayDividers => {
+                self.current_theme.display_dividers = None;
+                self.is_modified = true;
+                Some("Display Divider reset to default (true)".to_string())
             }
             TokenKind::Border(ref key) => {
                 let mono = Self::create_default_theme();
@@ -1604,6 +1680,42 @@ impl ThemeEditorState {
         }
     }
 
+    /// Toggles `display_indicators` default on the active theme.
+    pub fn toggle_display_indicators(&mut self) -> bool {
+        let next = !self.current_theme.display_indicators.unwrap_or(true);
+        self.current_theme.display_indicators = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Indicator set to {next}");
+        next
+    }
+
+    /// Toggles `display_icons` default on the active theme.
+    pub fn toggle_display_icons(&mut self) -> bool {
+        let next = !self.current_theme.display_icons.unwrap_or(true);
+        self.current_theme.display_icons = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Icon set to {next}");
+        next
+    }
+
+    /// Toggles `display_shortcuts` default on the active theme.
+    pub fn toggle_display_shortcuts(&mut self) -> bool {
+        let next = !self.current_theme.display_shortcuts.unwrap_or(true);
+        self.current_theme.display_shortcuts = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Shortcut set to {next}");
+        next
+    }
+
+    /// Toggles `display_dividers` default on the active theme.
+    pub fn toggle_display_dividers(&mut self) -> bool {
+        let next = !self.current_theme.display_dividers.unwrap_or(true);
+        self.current_theme.display_dividers = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Divider set to {next}");
+        next
+    }
+
     /// Toggles the toast layout style between Bar and Framed.
     pub fn toggle_toast_style(&mut self) -> ToastStyle {
         let next = self.get_toast_style().toggle();
@@ -1979,6 +2091,10 @@ impl ThemeEditorState {
                 TokenKind::DefaultIcon => {
                     key == "default_icon" || key == "icon" || key == "menu_icon"
                 }
+                TokenKind::DisplayIndicators => key == "display_indicators",
+                TokenKind::DisplayIcons => key == "display_icons",
+                TokenKind::DisplayShortcuts => key == "display_shortcuts",
+                TokenKind::DisplayDividers => key == "display_dividers",
                 TokenKind::DividerChar => key == "divider_char",
                 TokenKind::DividerLength => key == "divider_length",
                 TokenKind::MarqueeChar => key == "marquee_char",
@@ -2915,10 +3031,12 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 1, p_inner_x + 1, p_inner_x + left_w - 1));
             }
             _ => {
+                let menu_x = right_area.x + 3;
+                let menu_w = right_area.width.saturating_sub(6);
                 if key == "highlight_text" {
-                    spans.push((content_start_y, p_inner_x + 2, p_inner_x + 28));
+                    spans.push((content_start_y, menu_x + 2, menu_x + 28));
                 } else {
-                    spans.push((content_start_y, p_inner_x, p_inner_x + p_avail_w));
+                    spans.push((content_start_y, menu_x, menu_x + menu_w));
                 }
             }
         },
@@ -3309,17 +3427,38 @@ pub fn get_token_preview_spans(
             }
             _ => {
                 // Shortcut keys in inactive menu items (active item shortcut adopts highlight_text)
-                spans.push((content_start_y + 1, p_inner_x + 6, p_inner_x + 9));
-                spans.push((content_start_y + 2, p_inner_x + 6, p_inner_x + 9));
-                spans.push((content_start_y + 4, p_inner_x + 6, p_inner_x + 9));
+                // `menu.html` uses padding="1 2 0 2" -> inner_x = right_area.x + 3
+                let menu_x = right_area.x + 3;
+                spans.push((content_start_y + 1, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 2, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 4, menu_x + 6, menu_x + 9));
             }
         },
-        TokenKind::Indicator => {
-            let ind_w = preview_styles.indicator_symbol.width().max(2) as u16;
-            spans.push((content_start_y, p_inner_x, p_inner_x + ind_w));
+        TokenKind::Indicator | TokenKind::DisplayIndicators => {
+            if preview_styles.display_indicators {
+                let menu_x = right_area.x + 3;
+                let ind_w = preview_styles.indicator_symbol.width().max(2) as u16;
+                spans.push((content_start_y, menu_x, menu_x + ind_w));
+            }
         }
-        TokenKind::DefaultIcon => {
-            spans.push((content_start_y + 2, p_inner_x + 2, p_inner_x + 6));
+        TokenKind::DefaultIcon | TokenKind::DisplayIcons => {
+            if preview_styles.display_icons {
+                let menu_x = right_area.x + 3;
+                spans.push((content_start_y + 2, menu_x + 2, menu_x + 6));
+            }
+        }
+        TokenKind::DisplayShortcuts => {
+            if preview_styles.display_shortcuts {
+                let menu_x = right_area.x + 3;
+                spans.push((content_start_y + 1, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 2, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 4, menu_x + 6, menu_x + 9));
+            }
+        }
+        TokenKind::DisplayDividers => {
+            if preview_styles.display_dividers {
+                spans.push((content_start_y + 3, p_inner_x, p_inner_x + p_avail_w));
+            }
         }
         TokenKind::Color(key) if key == "divider" => match mode {
             PreviewMode::TextEditor => {

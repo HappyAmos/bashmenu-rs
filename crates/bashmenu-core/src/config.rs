@@ -27,6 +27,100 @@ pub struct InactivityTimeout {
     pub command: Option<String>,
 }
 
+/// Tri-state boolean setting in `bashmenu.yml` that can either inherit the
+/// active theme's default (`"theme"`) or explicitly force `true` / `false`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeBoolSetting {
+    /// Inherit the active theme's configured default (`"theme"`).
+    #[default]
+    Theme,
+    /// Explicitly force enabled (`true`), overriding the theme.
+    True,
+    /// Explicitly force disabled (`false`), overriding the theme.
+    False,
+}
+
+impl ThemeBoolSetting {
+    /// Parses a JSON/YAML value (`true`, `false`, or `"theme"`/`"default"`/`"inherit"`).
+    pub fn from_json_value(value: &serde_json::Value) -> Option<Self> {
+        match value {
+            serde_json::Value::Bool(true) => Some(Self::True),
+            serde_json::Value::Bool(false) => Some(Self::False),
+            serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => Some(Self::True),
+                "false" | "0" | "no" | "off" => Some(Self::False),
+                "theme" | "default" | "inherit" | "" => Some(Self::Theme),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Resolves the effective boolean given the active theme's optional default
+    /// and a built-in fallback.
+    pub fn resolve(self, theme_default: Option<bool>, fallback: bool) -> bool {
+        match self {
+            Self::True => true,
+            Self::False => false,
+            Self::Theme => theme_default.unwrap_or(fallback),
+        }
+    }
+}
+
+impl Serialize for ThemeBoolSetting {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Theme => serializer.serialize_str("theme"),
+            Self::True => serializer.serialize_bool(true),
+            Self::False => serializer.serialize_bool(false),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ThemeBoolSetting {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ThemeBoolVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ThemeBoolVisitor {
+            type Value = ThemeBoolSetting;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boolean (true/false) or the string \"theme\"")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Self::Value, E> {
+                Ok(if v {
+                    ThemeBoolSetting::True
+                } else {
+                    ThemeBoolSetting::False
+                })
+            }
+
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" | "on" => Ok(ThemeBoolSetting::True),
+                    "false" | "0" | "no" | "off" => Ok(ThemeBoolSetting::False),
+                    "theme" | "default" | "inherit" | "" => Ok(ThemeBoolSetting::Theme),
+                    other => Err(E::custom(format!(
+                        "invalid display setting '{other}': expected true, false, or \"theme\""
+                    ))),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(ThemeBoolVisitor)
+    }
+}
+
 /// Application settings section in bashmenu.yml
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Settings {
@@ -66,9 +160,21 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabstop: Option<usize>,
 
-    /// Show menu hotkey shortcuts
+    /// Show menu selection indicator (`true`, `false`, or `"theme"` to inherit)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub show_menu_shortcuts: Option<bool>,
+    pub display_indicators: Option<ThemeBoolSetting>,
+
+    /// Show menu item icons (`true`, `false`, or `"theme"` to inherit)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_icons: Option<ThemeBoolSetting>,
+
+    /// Show menu hotkey shortcuts (`true`, `false`, or `"theme"` to inherit)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_shortcuts: Option<ThemeBoolSetting>,
+
+    /// Show menu dividers (`true`, `false`, or `"theme"` to inherit)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_dividers: Option<ThemeBoolSetting>,
 
     /// Optional HTML layout template name (e.g. `"menu"`, `"menu-rtl"`,
     /// `"menu-compact"`, `"menu-centered"`, or a custom file in `layouts/`).
@@ -408,12 +514,17 @@ impl BashMenuConfig {
                     _ => None,
                 };
             }
-            "settings.show_menu_shortcuts" => {
-                self.settings.show_menu_shortcuts = match &value {
-                    serde_json::Value::Bool(b) => Some(*b),
-                    serde_json::Value::String(s) => Some(s.eq_ignore_ascii_case("true")),
-                    _ => None,
-                };
+            "settings.display_indicators" => {
+                self.settings.display_indicators = ThemeBoolSetting::from_json_value(&value);
+            }
+            "settings.display_icons" => {
+                self.settings.display_icons = ThemeBoolSetting::from_json_value(&value);
+            }
+            "settings.display_shortcuts" => {
+                self.settings.display_shortcuts = ThemeBoolSetting::from_json_value(&value);
+            }
+            "settings.display_dividers" => {
+                self.settings.display_dividers = ThemeBoolSetting::from_json_value(&value);
             }
             "settings.nerd_font_width" => {
                 self.settings.nerd_font_width = match &value {
@@ -1286,7 +1397,7 @@ mod tests {
             "user:\n",
             "  localip:{cmd: \"ip -4 route get 1.1.1.1 | awk '{print $7; exit}'\"}\n",
             "settings:\n",
-            "  show_menu_shortcuts: true\n",
+            "  display_shortcuts: theme\n",
         );
         fs::write(&tmp, broken_yaml).expect("Write broken YAML");
 
@@ -1411,5 +1522,46 @@ mod tests {
         assert!(min_dir.join("cheat.yml").is_file());
 
         let _ = fs::remove_dir_all(&min_dir);
+    }
+
+    #[test]
+    fn test_theme_bool_setting_serde_and_resolution() {
+        let yaml = r#"
+theme: dracula
+settings:
+  display_indicators: theme
+  display_icons: false
+  display_shortcuts: true
+"#;
+        let cfg: BashMenuConfig = serde_saphyr::from_str(yaml).unwrap();
+        assert_eq!(
+            cfg.settings.display_indicators,
+            Some(ThemeBoolSetting::Theme)
+        );
+        assert_eq!(cfg.settings.display_icons, Some(ThemeBoolSetting::False));
+        assert_eq!(cfg.settings.display_shortcuts, Some(ThemeBoolSetting::True));
+
+        // Theme inherits when set to Theme, overrides when True/False
+        assert!(!ThemeBoolSetting::Theme.resolve(Some(false), true));
+        assert!(ThemeBoolSetting::Theme.resolve(Some(true), false));
+        assert!(ThemeBoolSetting::Theme.resolve(None, true));
+        assert!(ThemeBoolSetting::True.resolve(Some(false), false));
+        assert!(!ThemeBoolSetting::False.resolve(Some(true), true));
+
+        // Round-trip serialization preserves `theme`, `false`, `true`
+        let serialized = serde_saphyr::to_string(&cfg).unwrap();
+        assert!(serialized.contains("display_indicators: theme"));
+        assert!(serialized.contains("display_icons: false"));
+        assert!(serialized.contains("display_shortcuts: true"));
+
+        // Dynamic set_value handles both booleans and "theme"
+        let mut cfg2 = cfg;
+        cfg2.set_value("settings.display_indicators", serde_json::json!(false));
+        cfg2.set_value("settings.display_icons", serde_json::json!("theme"));
+        assert_eq!(
+            cfg2.settings.display_indicators,
+            Some(ThemeBoolSetting::False)
+        );
+        assert_eq!(cfg2.settings.display_icons, Some(ThemeBoolSetting::Theme));
     }
 }

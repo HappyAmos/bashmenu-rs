@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [How `[IMH]` Works](#how-it-works)
 - [Launching an `[IMH]` Document](#launching)
 - [YAML Frontmatter](#frontmatter)

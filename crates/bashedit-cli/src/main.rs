@@ -13,7 +13,7 @@ use bashedit_cli::{
     EditorStatusSnapshot, KeyboardLockState, StatusBadge, StatusBadgeKind, SwapHeader, VisualLine,
 };
 use bashmenu_core::{
-    bashedit_help_text, load_config, load_themes, markdown_reference_text,
+    load_config, load_themes, load_tool_doc_markdown, markdown_reference_text,
     render_placeholder_help_text, t, MacroContext, ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
@@ -1252,10 +1252,13 @@ fn main() -> Result<()> {
                     // Handle main editor key events
                     match k.code {
                         KeyCode::F(1) => {
-                            active_modal = ActiveModal::HelpManual(HelpModal::new(
-                                "BashEdit Manual",
-                                &bashedit_help_text(),
-                            ));
+                            if !bashmenu_tui::open_tool_doc_in_bmpager(&mut guard, "bashedit.md") {
+                                let doc = load_tool_doc_markdown("bashedit.md");
+                                active_modal = ActiveModal::HelpManual(HelpModal::new(
+                                    t!("bashedit.help_manual_title"),
+                                    &doc,
+                                ));
+                            }
                             continue;
                         }
                         KeyCode::F(2) => {
@@ -1907,10 +1910,16 @@ fn main() -> Result<()> {
                             if m.row == r.row && m.column >= r.start_x && m.column < r.end_x {
                                 match r.action {
                                     FooterAction::HelpManual => {
-                                        active_modal = ActiveModal::HelpManual(HelpModal::new(
-                                            t!("bashedit.help_manual_title"),
-                                            &bashedit_help_text(),
-                                        ));
+                                        if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                            &mut guard,
+                                            "bashedit.md",
+                                        ) {
+                                            let doc = load_tool_doc_markdown("bashedit.md");
+                                            active_modal = ActiveModal::HelpManual(HelpModal::new(
+                                                t!("bashedit.help_manual_title"),
+                                                &doc,
+                                            ));
+                                        }
                                     }
                                     FooterAction::ToggleWhitespace => {
                                         show_whitespace = !show_whitespace;

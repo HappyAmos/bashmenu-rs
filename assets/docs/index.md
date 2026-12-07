@@ -17,7 +17,7 @@ specification, or feature guide.
 | [menuedit.md](menuedit.md) | `menuedit` | Visual menu tree editor, property inspector, import/export (`F6`/`F7`), and `--merge`. |
 | [bashedit.md](bashedit.md) | `bashedit` | Built-in text editor with syntax highlighting, spell check (`F10`/`F12`), and swap recovery. |
 | [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |
-| [shortcuts.md](shortcuts.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
+| [shortcutedit.md](shortcutedit.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
 | [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, clickable links, and inline images. |
 | [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup. |
 | [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, and locales. |

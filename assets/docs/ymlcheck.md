@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Purpose](#purpose)
 - [Command-Line Options](#cli-options)
 - [Validation Modes](#modes)

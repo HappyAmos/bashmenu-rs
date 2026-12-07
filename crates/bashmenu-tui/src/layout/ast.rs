@@ -68,10 +68,49 @@ pub enum BorderSpec {
     /// Use the active theme's configured window borders.
     #[default]
     Theme,
-    /// Render a lightweight single-line Unicode box border.
+    /// Render a lightweight single-line Unicode box border (`┌─┐`).
     Single,
+    /// Render a double-line Unicode box border (`╔═╗`).
+    Double,
+    /// Render a rounded single-line Unicode box border (`╭─╮`).
+    Rounded,
     /// Omit outer window borders.
     None,
+}
+
+/// Optional border or horizontal separator style for an individual `<tbody>` section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SectionBorder {
+    /// No per-section border (default).
+    #[default]
+    None,
+    /// Framed box around the section using the active theme's border glyphs (`border="theme"`).
+    Theme,
+    /// Framed box around the section using single-line Unicode glyphs (`border="single"`).
+    Single,
+    /// Framed box around the section using double-line Unicode glyphs (`border="double"`).
+    Double,
+    /// Framed box around the section using rounded Unicode glyphs (`border="rounded"`).
+    Rounded,
+    /// Single horizontal tee-divider drawn directly above the section (`border="top"`).
+    Top,
+    /// Single horizontal tee-divider drawn directly below the section (`border="bottom"`).
+    Bottom,
+}
+
+/// Ordered logical slot inside a `<tbody id="menu">` item row (`<td data-slot="...">`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuSlotKind {
+    /// Selection indicator (`data-slot="indicator"`).
+    Indicator,
+    /// Item icon (`data-slot="icon"`).
+    Icon,
+    /// Keyboard shortcut key (`data-slot="shortcut"`).
+    Shortcut,
+    /// Primary item label (`data-slot="label"`).
+    Label,
+    /// Inline `[...]` bracket tag (`data-slot="tag"`).
+    Tag,
 }
 
 /// Overflow handling behavior for text cells exceeding their solved width.
@@ -205,10 +244,29 @@ pub struct SectionDef {
     /// Optional number of visible siblings on each side of the centered item
     /// in carousel modes (`visible-siblings="2"` or `siblings="2"`).
     pub visible_siblings: Option<usize>,
+    /// Optional per-section border or tee-divider (`border="theme|single|double|rounded|top|bottom|none"`).
+    pub border: SectionBorder,
+    /// Optional section-level horizontal alignment (`align="left|center|right|start|end"`).
+    pub align: Option<Align>,
     /// Conditional visibility predicate (`data-if="has_plugins"`).
     pub data_if: Option<String>,
     /// Optional section-level theme color token.
     pub token: Option<String>,
+}
+
+impl SectionDef {
+    /// Returns the `<hr />` definition if this section is a standalone
+    /// horizontal divider band (a `<tbody>` without `data-for` containing an `<hr />`).
+    pub fn standalone_hr(&self) -> Option<&HrDef> {
+        let SectionKind::TableBody(rows) = &self.kind else {
+            return None;
+        };
+        let row = rows.first()?;
+        if row.data_for.is_some() {
+            return None;
+        }
+        row.cells.iter().find_map(|c| c.hr.as_ref())
+    }
 }
 
 /// Root `<body>` container configuration and ordered vertical sections.
@@ -331,6 +389,59 @@ impl LayoutTemplate {
         self.section_by_id("plugins").is_some() || self.has_slot("plugin_row")
     }
 
+    /// Returns the ordered list of menu item slots declared in `<tbody id="menu">`
+    /// (`indicator`, `icon`, `shortcut`, `label`, `tag`) in exact HTML document order.
+    ///
+    /// Defaults to `[Indicator, Icon, Shortcut, Label, Tag]` when no explicit
+    /// `data-slot` cells are present.
+    pub fn menu_slot_order(&self) -> Vec<MenuSlotKind> {
+        let default_order = vec![
+            MenuSlotKind::Indicator,
+            MenuSlotKind::Icon,
+            MenuSlotKind::Shortcut,
+            MenuSlotKind::Label,
+            MenuSlotKind::Tag,
+        ];
+        let Some(menu_sec) = self.section_by_id("menu") else {
+            return default_order;
+        };
+        let SectionKind::TableBody(rows) = &menu_sec.kind else {
+            return default_order;
+        };
+        let item_row = rows.iter().find(|r| {
+            r.data_for
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case("item"))
+                && r.data_when
+                    .as_deref()
+                    .is_none_or(|w| w.eq_ignore_ascii_case("item"))
+        });
+        let Some(row) = item_row else {
+            return default_order;
+        };
+        if !row.cells.iter().any(|c| c.slot.is_some()) {
+            return default_order;
+        }
+        let mut order = Vec::new();
+        for cell in &row.cells {
+            let Some(slot_name) = cell.slot.as_deref() else {
+                continue;
+            };
+            let kind = match slot_name.trim().to_ascii_lowercase().as_str() {
+                "indicator" => MenuSlotKind::Indicator,
+                "icon" => MenuSlotKind::Icon,
+                "shortcut" => MenuSlotKind::Shortcut,
+                "label" => MenuSlotKind::Label,
+                "tag" => MenuSlotKind::Tag,
+                _ => continue,
+            };
+            if !order.contains(&kind) {
+                order.push(kind);
+            }
+        }
+        order
+    }
+
     /// Returns `true` if the `<tbody id="menu">` item template declares a cell
     /// with `data-slot` matching `slot_name` (e.g. `indicator`, `icon`,
     /// `shortcut`, `label`, `tag`).
@@ -443,9 +554,17 @@ impl LayoutTemplate {
                     .as_deref()
                     .or(sec.token.as_deref())
                     .or(Some("accent"));
-                return (token, cell.align);
+                let align = if cell.align != Align::Start {
+                    cell.align
+                } else {
+                    sec.align.unwrap_or(cell.align)
+                };
+                return (token, align);
             }
         }
-        (sec.token.as_deref().or(Some("accent")), Align::Center)
+        (
+            sec.token.as_deref().or(Some("accent")),
+            sec.align.unwrap_or(Align::Center),
+        )
     }
 }

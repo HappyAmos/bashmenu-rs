@@ -505,6 +505,22 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_icon: Option<String>,
 
+    /// Whether menu selection indicators are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_indicators: Option<bool>,
+
+    /// Whether menu item icons are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_icons: Option<bool>,
+
+    /// Whether menu hotkey shortcuts are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_shortcuts: Option<bool>,
+
+    /// Whether menu dividers are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_dividers: Option<bool>,
+
     /// Window borders and frame glyphs
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowBorders>,

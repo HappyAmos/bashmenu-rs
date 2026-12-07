@@ -1706,7 +1706,8 @@ fn test_preview_menu_items_uniform_text_color() {
 
     // Active item (row 2): Entire item label is styled in highlight
     // Row 3: "Browse Directory" is uniformly styled in text (not split into two colors)
-    let p_inner_x = area.x + 2;
+    // `menu.html` declares `padding="1 2 0 2"`, so inner_x = area.x + 1 + 2 = area.x + 3.
+    let p_inner_x = area.x + 3;
     let item2_y = area.y + 3; // content_start_y + 1
 
     // Shortcut "2. " is styled with styles.shortcut_key
@@ -1766,8 +1767,9 @@ fn test_themeedit_highlighter_sets_margin_to_margin_background_bar() {
         &mut compositor,
     );
 
-    let p_inner_x = area.x + 2;
-    let p_avail_w = area.width.saturating_sub(4);
+    // `menu.html` declares `padding="1 2 0 2"`, so inner_x = area.x + 3, avail_w = area.width - 6.
+    let p_inner_x = area.x + 3;
+    let p_avail_w = area.width.saturating_sub(6);
     let content_start_y = area.y + 2;
 
     for x in p_inner_x..(p_inner_x + p_avail_w) {
@@ -1857,8 +1859,8 @@ fn test_themeedit_highlight_text_token_configuration() {
     assert_eq!(spans.len(), 1);
     let (sy, sx1, sx2) = spans[0];
     assert_eq!(sy, right_area.y + 2);
-    assert_eq!(sx1, right_area.x + 4);
-    assert_eq!(sx2, right_area.x + 30);
+    assert_eq!(sx1, right_area.x + 5);
+    assert_eq!(sx2, right_area.x + 31);
 }
 
 #[test]
@@ -1998,34 +2000,49 @@ fn test_preview_faux_plugin_uniform_color_and_shortcuts() {
 
     render_preview_pane(area, &mut buf, PreviewMode::Menu, &styles, &mut compositor);
 
-    let p_inner_x = area.x + 2;
-    let gt_y = area.y + area.height.saturating_sub(3);
-    let plugin_start_y = gt_y.saturating_sub(3);
+    let p_inner_x = area.x + 3;
+    let p_avail_w = area.width.saturating_sub(6);
 
     // 1. Verify faux plugin rows are 100% styled in styles.plugin.fg (no divider color bleed on Alienware/Mem/Pi-3B)
-    for y in (plugin_start_y + 1)..gt_y {
+    let mut found_alienware = false;
+    let mut found_pi3b = false;
+    for y in (area.y + 2)..(area.y + area.height.saturating_sub(2)) {
         let mut row_text = String::new();
-        for x in p_inner_x..(area.x + area.width - 2) {
-            let cell = &buf[(x, y)];
-            row_text.push_str(cell.symbol());
-            // If the cell contains text (e.g. Alienware, Mem, Pi-3B, Weather, CPU, Online), verify it has styles.plugin.fg
-            if !cell.symbol().trim().is_empty() {
-                assert_eq!(
-                    cell.fg,
-                    styles.plugin.fg.unwrap(),
-                    "Cell '{}' at ({}, {}) in faux plugin must have styles.plugin foreground",
-                    cell.symbol(),
-                    x,
-                    y
-                );
+        for x in p_inner_x..(p_inner_x + p_avail_w) {
+            row_text.push_str(buf[(x, y)].symbol());
+        }
+        if row_text.contains("Alienware")
+            || (row_text.contains("Mem") && row_text.contains("Pi-3B"))
+        {
+            if row_text.contains("Alienware") {
+                found_alienware = true;
+            }
+            if row_text.contains("Mem") && row_text.contains("Pi-3B") {
+                found_pi3b = true;
+            }
+            for x in p_inner_x..(p_inner_x + p_avail_w) {
+                let cell = &buf[(x, y)];
+                if !cell.symbol().trim().is_empty() {
+                    assert_eq!(
+                        cell.fg,
+                        styles.plugin.fg.unwrap(),
+                        "Cell '{}' at ({}, {}) in faux plugin must have styles.plugin foreground",
+                        cell.symbol(),
+                        x,
+                        y
+                    );
+                }
             }
         }
-        if y == plugin_start_y + 1 {
-            assert!(row_text.contains("Alienware"));
-        } else if y == plugin_start_y + 2 {
-            assert!(row_text.contains("Mem") && row_text.contains("Pi-3B"));
-        }
     }
+    assert!(
+        found_alienware,
+        "Expected faux plugin row containing 'Alienware'"
+    );
+    assert!(
+        found_pi3b,
+        "Expected faux plugin row containing 'Mem' and 'Pi-3B'"
+    );
 
     // 2. Verify active item shortcut adopts highlight text color, while inactive items use shortcut_key color
     let content_start_y = area.y + 2;
@@ -2176,7 +2193,7 @@ fn test_theme_indicator_token_configuration_and_persistence() {
     let spans = get_token_preview_spans(ind_token, area, PreviewMode::Menu, &styles);
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].0, area.y + 2); // content_start_y
-    assert_eq!(spans[0].1, area.x + 2); // p_inner_x
+    assert_eq!(spans[0].1, area.x + 3); // menu.html inner_x (border + padding-left 2)
 }
 
 #[test]
@@ -2941,8 +2958,8 @@ fn test_theme_default_icon_token_configuration_and_persistence() {
     let spans = get_token_preview_spans(&icon_token, area, PreviewMode::Menu, &styles);
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].0, area.y + 4); // content_start_y + 2
-    assert_eq!(spans[0].1, area.x + 4); // p_inner_x + 2
-    assert_eq!(spans[0].2, area.x + 8); // p_inner_x + 6
+    assert_eq!(spans[0].1, area.x + 5); // menu_x + 2
+    assert_eq!(spans[0].2, area.x + 9); // menu_x + 6
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
@@ -4455,6 +4472,34 @@ fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
         Some("string")
     );
 
+    // Row 23: `<!-- HTML layout preview -->`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 4, y0 + 23, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+    // Row 24: `<tbody id="menu" scroll="horizontal-carousel">`
+    assert_eq!(
+        hit_test_syntax_preview(x0, y0 + 24, x0, y0, w).map(|(k, ..)| k),
+        Some("punctuation")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 24, x0, y0, w).map(|(k, ..)| k),
+        Some("attribute")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 11, y0 + 24, x0, y0, w).map(|(k, ..)| k),
+        Some("string")
+    );
+    // Row 25: `  <td data-slot="label">BashMenu</td>`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 8, y0 + 25, x0, y0, w).map(|(k, ..)| k),
+        Some("attribute")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 25, y0 + 25, x0, y0, w).map(|(k, ..)| k),
+        Some("text")
+    );
+
     // Selecting `keyword` flashes only keyword segments across rows (not entire lines)
     let kw_spans = syntax_preview_token_spans("keyword", x0, y0, w);
     assert!(kw_spans.len() >= 5);
@@ -4597,4 +4642,129 @@ fn test_theme_layout_token_in_theme_category_and_update() {
     state.set_layout(None);
     assert_eq!(state.current_theme.layout, None);
     assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
+}
+
+#[test]
+fn test_theme_display_indicator_icon_shortcut_toggles_and_live_preview() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use themeedit_cli::{render_preview_pane, PreviewMode, TokenCategory, TokenKind};
+
+    let fixture_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(fixture_path, Some("dracula".to_string()));
+
+    let ind_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayIndicators)
+        .expect("Display Indicator token must exist")
+        .clone();
+    let icon_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayIcons)
+        .expect("Display Icon token must exist")
+        .clone();
+    let sc_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayShortcuts)
+        .expect("Display Shortcut token must exist")
+        .clone();
+
+    assert_eq!(ind_tok.category(), TokenCategory::Theme);
+    assert_eq!(icon_tok.category(), TokenCategory::Theme);
+    assert_eq!(sc_tok.category(), TokenCategory::Theme);
+    assert_eq!(state.get_token_value_display(&ind_tok), "true");
+    assert_eq!(state.get_token_value_display(&icon_tok), "true");
+    assert_eq!(state.get_token_value_display(&sc_tok), "true");
+
+    // Toggle all three off
+    assert!(!state.toggle_display_indicators());
+    assert!(!state.toggle_display_icons());
+    assert!(!state.toggle_display_shortcuts());
+    assert_eq!(state.current_theme.display_indicators, Some(false));
+    assert_eq!(state.current_theme.display_icons, Some(false));
+    assert_eq!(state.current_theme.display_shortcuts, Some(false));
+    assert_eq!(state.get_token_value_display(&ind_tok), "false");
+    assert_eq!(state.get_token_value_display(&icon_tok), "false");
+    assert_eq!(state.get_token_value_display(&sc_tok), "false");
+
+    // Render 1:Menu live preview and verify shortcut numbers ("1. ", "2. ") are hidden
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    assert!(!styles.display_indicators);
+    assert!(!styles.display_icons);
+    assert!(!styles.display_shortcuts);
+
+    let area = Rect::new(0, 0, 70, 20);
+    let mut buf = Buffer::empty(area);
+    let mut wp = None;
+    render_preview_pane(area, &mut buf, PreviewMode::Menu, &styles, &mut wp);
+
+    let rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Launch Application"),
+        "Menu label must still render"
+    );
+    assert!(
+        !rendered.contains("1. Launch"),
+        "Shortcut '1. ' must be hidden when display_shortcuts=false:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("2. Browse"),
+        "Shortcut '2. ' must be hidden when display_shortcuts=false:\n{rendered}"
+    );
+
+    // Toggle display_dividers off and verify MenuView live preview hides dividers
+    let div_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayDividers)
+        .expect("Display Divider token must exist")
+        .clone();
+    assert_eq!(state.get_token_value_display(&div_tok), "true");
+    assert!(!state.toggle_display_dividers());
+    assert_eq!(state.current_theme.display_dividers, Some(false));
+    assert_eq!(state.get_token_value_display(&div_tok), "false");
+
+    // Render with menu-carousel-h.html layout and verify real MenuView renders
+    // the horizontal carousel AND decoupled "Active Tag" band!
+    let carousel_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
+    let carousel_tpl =
+        bashmenu_tui::validate_menu_layout_html("menu-carousel-h", carousel_html).unwrap();
+    let carousel_styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    let mut cbuf = Buffer::empty(Rect::new(0, 0, 80, 20));
+    themeedit_cli::render_preview_pane_with_layout(
+        Rect::new(0, 0, 80, 20),
+        &mut cbuf,
+        PreviewMode::Menu,
+        &carousel_styles,
+        &carousel_styles,
+        &carousel_styles,
+        &mut wp,
+        &carousel_tpl,
+    );
+    let c_rendered: String = (0..20)
+        .map(|y| {
+            (0..80)
+                .map(|x| cbuf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        c_rendered.contains("Active Tag"),
+        "Horizontal carousel preview must render decoupled Active Tag:\n{c_rendered}"
+    );
+    assert!(
+        c_rendered.contains("Launch Application") && c_rendered.contains("Browse"),
+        "Horizontal carousel preview must render centered item and sibling:\n{c_rendered}"
+    );
 }

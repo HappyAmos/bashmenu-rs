@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Provided Utility Scripts (`defaults/scripts/`)](#scripts)
 - [Provided Templates (`defaults/templates/`)](#templates)
 - [Modular Block Injection (`type: inject_block`)](#inject-block)

@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Preview Views and Activity Overrides](#preview-views)
@@ -50,7 +51,11 @@ themeedit --theme dracula
 Press `Tab` or `Shift+Tab` (or click a preview tab) to switch between the
 eight live preview views:
 
-1. `1:Menu` (base theme tokens)
+1. `1:Menu` (base theme tokens; uses the real `MenuView` engine for both
+   rendering and click-to-token hit-testing across all HTML layouts,
+   including standard, RTL, compact, centered, top-status, vertical and
+   horizontal carousels, custom `align`/`border`/slot order, and any
+   `display_*` toggle combination)
 2. `2:Editor` (`bashedit` overrides)
 3. `3:Modals` (`modals` overrides)
 4. `4:MenuEdit` (`menuedit` overrides)
@@ -82,6 +87,13 @@ to sample a cell color with the eyedropper.
   (`theme.note_layout`). Both are overridden by `settings.layout` and
   `settings.note_layout` in `bashmenu.yml` unless set to
   `"[ default ] (inherit)"`.
+- **Display Toggles (`Theme` category):** Toggle `Display Indicator`,
+  `Display Icon`, `Display Shortcut`, and `Display Divider` between `true`
+  and `false` to set the theme's menu display defaults live in the
+  `1:Menu` preview, or press `Delete` to reset any toggle to its default
+  (`true`). `Display Divider` (`display_dividers`) affects only user menu
+  divider items in `#menu`; standalone layout `<hr />` dividers and plugin
+  divider rows in `#plugins` remain visible when it is `false`.
 
 <!-- TODO: insert screenshot of ColorPickerModal -->
 
@@ -92,6 +104,7 @@ to sample a cell color with the eyedropper.
 
 | Key | Action |
 | :--- | :--- |
+| `F1` | Open `themeedit.md` in `bmpager` (`[F1] Help`; modal fallback). |
 | `F2` | Open interactive theme picker modal. |
 | `F5` | Derive theme colors from wallpaper image. |
 | `F6` | Create a new theme. |

@@ -765,41 +765,6 @@ help:
     | `---` or `***` | Horizontal divider rule | [dim]────────────[/dim] |
     | ```` ```bash ```` | Fenced code block | [color=yellow]echo "hi"[/color] |
     | `\| Col 1 \| Col 2 \|` | Pipe-delimited Markdown table | ┌─┬─┐ │A│B│ └─┴─┘ |
-  bashedit_controls: |-
-    # BashEdit Keybindings & Controls
-
-    | Keybinding / Shortcut | Description / Action |
-    | :--- | :--- |
-    | `F1` | Help Manual |
-    | `F2` | Toggle Whitespace Display (spaces & tabs) |
-    | `F3` | View ASCII Character Table |
-    | `F4` | View Terminal Colors |
-    | `F5` | Show Available Placeholders & Macros |
-    | `F6` | Markdown Preview (via bmpager --markdown) |
-    | `F7` / `Alt+N` | Toggle Line Numbers |
-    | `F8` | Show Markdown Syntax Quick Reference |
-    | `F9` / `Alt+W` | Toggle Soft-Wrap |
-    | `F10` | Toggle Live Inline Spell Check (off by default) |
-    | `F12` | Open Interactive Spell Check / Fix Suggestions Modal |
-    | `^G` | Toggle / Collapse Help Gutter Legend |
-    | `Alt+I` | Toggle Auto-Indent on Enter (enabled by default) |
-    | `Alt+H` | Toggle Syntax Highlighting (auto-detected by file/shebang) |
-    | `Shift+Tab` | Unindent Current Line or Active Selection |
-    | `^O` / `^R` | Open File Picker |
-    | `^S` | Save File |
-    | `Ctrl+Shift+S` / `Alt+S` | Save File As (Save Under New Name) |
-    | `^A` | Select All |
-    | `^N` / `^E` / `[ + ]` | New Tab / New File |
-    | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch Tabs (Prev / Next) |
-    | `Ctrl+Left` / `Ctrl+Right` | Move Word Left / Right |
-    | `Ctrl+Up` / `Ctrl+Down` | Move Paragraph Up / Down |
-    | `^F` | Find (Search text) |
-    | `Alt+\|` | Toggle 80-column vertical ruler |
-    | `^X` | Cut Selection or Current Line |
-    | `^C` | Copy Selection or Current Line |
-    | `^V` | Paste Buffer / Clipboard |
-    | `^Z` / `^Y` | Undo / Redo |
-    | `^Q` / `ESC` | Exit Editor |
 
 cli:
   help_template: |-

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{menu.title}</title>
+</head>
+<body border="theme" shadow="theme" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <!-- Vertical menu carousel: selected item stays centered; add visible-siblings="2" to cap visible neighbors -->
+    <tbody id="menu" align="center" flex="1" scroll="vertical-carousel" wrap="true" visible-siblings="4">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="indicator" width="0"></td>
+        <td data-slot="icon" width="4"></td>
+        <td data-slot="shortcut" width="6"></td>
+        <td data-slot="label" flex="1" overflow="marquee"></td>
+      </tr>
+      <tr data-for="item" data-when="divider" token="divider">
+        <td colspan="4"><hr char="{theme.divider.char}" length="{theme.divider.length}" /></td>
+      </tr>
+    </tbody>
+
+    <!-- Decoupled active-item [...] tag readout (outer brackets stripped); move above #menu if preferred -->
+    <tbody id="active_tag" border="theme" height="1">
+      <tr>
+        <td colspan="4" data-slot="active_tag" align="center" token="accent" overflow="marquee"></td>
+      </tr>
+    </tbody>
+
+    <!-- Optional user/plugin rows -->
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td colspan="4" data-slot="plugin_row" overflow="marquee"></td>
+      </tr>
+    </tbody>
+
+    <!-- Flexible, vertically expandable Help & Status gutter -->
+    <tbody id="gutter" height="auto" min-height="1" max-height="2" expanded-max-height="50%">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1" max-width="50%" overflow="wrap" token="help_text"></td>
+        <td id="gutter-status" data-slot="status" width="auto" max-width="50%" align="end" priority="high" token="gutter"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>
