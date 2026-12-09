@@ -1,7 +1,7 @@
 //! Interactive Markdown form modal rendering multi-page (`{clear}`) static
 //! Markdown alongside embedded `{input:...}` and `{button:...}` controls.
 
-use super::frame::{is_close_button_clicked, render_modal_frame, render_modal_scrollbar};
+use super::frame::{is_close_button_clicked, render_modal_scrollbar};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::{
     expand_script_args, substitute_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec,
@@ -1396,7 +1396,12 @@ impl InteractiveMarkdownModal {
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let eff_title = self.active_title();
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &eff_title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::frame::render_modal_with_layout(
+            area, dialog_w, dialog_h, &eff_title, styles, buf, &layout, &flags,
+        );
+        let inner = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
         let has_inline_buttons = !self.buttons.is_empty();
         let left_x = inner.x + 2;

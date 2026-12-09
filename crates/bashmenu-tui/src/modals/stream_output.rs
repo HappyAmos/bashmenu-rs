@@ -1,7 +1,7 @@
 //! Modal window displaying real-time streaming output or an embedded VT100
 //! interactive terminal for a running command.
 
-use super::frame::{is_close_button_clicked, render_modal_frame};
+use super::frame::is_close_button_clicked;
 use crate::ansi::ansi_to_line;
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
@@ -566,7 +566,34 @@ impl StreamOutputModal {
     /// Renders the streaming modal output or embedded VT100 screen into `buf`
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
         let (dialog_w, dialog_h) = self.calculate_dialog_dimensions(area);
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let footer_text = if self.is_running {
+            t!("bashmenu.stream_running")
+        } else if let Some(code) = self.exit_code {
+            if code == 0 {
+                t!("bashmenu.stream_completed")
+            } else {
+                t!("bashmenu.stream_failed", code => code)
+            }
+        } else {
+            t!("bashmenu.stream_scroll")
+        };
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default()
+            .with_flag("has_header", self.show_command)
+            .with_flag("has_footer", true)
+            .with_height("header", 1)
+            .with_wrapped_text("footer", footer_text.as_str());
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = geom.inner_rect;
 
         if inner.width < 4 || inner.height < 2 {
             return;
@@ -696,28 +723,26 @@ impl StreamOutputModal {
             }
         }
 
-        // 3. Render Status Footer
-        let footer_y = inner.y + inner.height - 1;
+        // 3. Render Status Footer inside solved modal-footer slot
         let footer_style = styles
             .help_text
             .bg(styles.background)
             .add_modifier(Modifier::BOLD);
-
-        let footer_text = if self.is_running {
-            t!("bashmenu.stream_running")
-        } else if let Some(code) = self.exit_code {
-            if code == 0 {
-                t!("bashmenu.stream_completed")
+        if let Some(footer_rect) = geom.slot("modal-footer") {
+            if footer_rect.height <= 1 {
+                let avail_footer_w = footer_rect.width.saturating_sub(1) as usize;
+                let clipped_footer: String = footer_text.chars().take(avail_footer_w).collect();
+                buf.set_string(footer_rect.x, footer_rect.y, &clipped_footer, footer_style);
             } else {
-                t!("bashmenu.stream_failed", code => code)
+                ratatui::widgets::Widget::render(
+                    ratatui::widgets::Paragraph::new(footer_text.as_str())
+                        .style(footer_style)
+                        .wrap(ratatui::widgets::Wrap { trim: true }),
+                    footer_rect,
+                    buf,
+                );
             }
-        } else {
-            t!("bashmenu.stream_scroll")
-        };
-
-        let avail_footer_w = inner.width.saturating_sub(2) as usize;
-        let clipped_footer: String = footer_text.chars().take(avail_footer_w).collect();
-        buf.set_string(inner.x + 1, footer_y, &clipped_footer, footer_style);
+        }
     }
 }
 

@@ -813,6 +813,7 @@ cli:
     line: "Initial line number to jump to"
     theme: "Theme override name"
     local: "Load and save configuration files in current working directory"
+    layout: "HTML layout template name (e.g. bashedit or custom file in layouts/)"
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
   menuedit:
     about: "Interactive visual menu editor with side-by-side tree and property inspector"
@@ -828,17 +829,20 @@ cli:
     output_menu: "Destination file for merged menu (defaults to user_menu)"
     backup: "Create a backup file at this path before writing merged menu"
     yes: "Automatically accept defaults in non-interactive mode"
+    layout: "HTML layout template name (e.g. menuedit or custom file in layouts/)"
     locale: "Override interface display locale"
   shortcutedit:
     about: "Interactive visual keyboard shortcuts editor for shortcuts.yml"
     file: "Path to shortcuts.yml configuration file"
     local: "Load and save shortcuts.yml in the current working directory"
+    layout: "HTML layout template name (e.g. shortcutedit or custom file in layouts/)"
     locale: "Override interface display locale"
   themeedit:
     about: "Interactive visual theme editor with side-by-side token editing and multi-view previews"
     file: "Path to theme definition file"
     theme: "Name of specific theme to edit"
     local: "Load and save theme files in current working directory"
+    layout: "HTML layout template name (e.g. themeedit or custom file in layouts/)"
     locale: "Override interface display locale"
   ymlcheck:
     about: "YAML and layout validator / schema linter for BashMenu"

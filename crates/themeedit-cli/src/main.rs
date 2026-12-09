@@ -24,8 +24,9 @@ use std::time::Duration;
 use themeedit_cli::{
     default_wallpaper_dir, extract_preview_cell_color, extract_preview_color_at, format_color_code,
     get_token_preview_spans, hit_test_menu_preview, preview_tab_bar_layout,
-    relativize_wallpaper_path, render_preview_pane_with_layout, render_root_frame,
-    toast_preview_boxes, EditorChromeTheme, PreviewMode, ThemeEditorState, TokenKind, TreeRow,
+    relativize_wallpaper_path, render_preview_pane_with_layouts, render_root_frame,
+    theme_editor_preview_layout_with_template, toast_preview_boxes, EditorChromeTheme,
+    PreviewLayouts, PreviewMode, ThemeEditorState, TokenKind, TreeRow,
 };
 
 /// Command-line argument configuration for the Theme Editor (`themeedit`).
@@ -53,6 +54,10 @@ struct Cli {
     #[arg(long)]
     repo: bool,
 
+    /// HTML layout template name (e.g. themeedit or custom file in layouts/)
+    #[arg(long)]
+    layout: Option<String>,
+
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
@@ -62,21 +67,80 @@ fn resolve_themes_path(target: &Path, local: bool) -> PathBuf {
     bashmenu_core::resolve_path_with_local(target, local)
 }
 
-/// Resolves the active HTML layout template for the edited theme, respecting
-/// strict `--repo` / `--local` / user-config directory isolation.
-fn resolve_theme_preview_layout(state: &ThemeEditorState) -> LayoutTemplate {
-    let layouts_base = match bashmenu_core::get_runtime_path_mode() {
-        bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
-        bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
-        bashmenu_core::RuntimePathMode::NoConfig { .. } => None,
-        bashmenu_core::RuntimePathMode::Standard => Some(bashmenu_core::get_user_config_dir()),
-    };
-    let (tpl, _) = load_named_menu_layout(
-        state.current_theme.layout.as_deref(),
-        layouts_base.as_deref(),
+/// Resolves the active HTML layout templates for every program's live preview
+/// tab (`1:Menu`, `2:Editor`, `4:MenuEdit`, `5:Toasts`, `6:ThemeEdit`,
+/// `7:Shortcuts`), respecting strict `--repo` / `--local` / user-config
+/// directory isolation.
+fn resolve_preview_layouts(
+    state: &ThemeEditorState,
+    cfg: Option<&bashmenu_core::BashMenuConfig>,
+) -> PreviewLayouts {
+    let layouts_base = bashmenu_tui::active_layouts_config_dir();
+    let dir = layouts_base.as_deref();
+    let menu_name = state
+        .current_theme
+        .layout
+        .as_deref()
+        .or_else(|| cfg.and_then(|c| c.settings.layout.as_deref()));
+    let bashedit_name = state
+        .current_theme
+        .bashedit_layout
+        .as_deref()
+        .or_else(|| cfg.and_then(|c| c.settings.bashedit_layout.as_deref()));
+    let menuedit_name = state
+        .current_theme
+        .menuedit_layout
+        .as_deref()
+        .or_else(|| cfg.and_then(|c| c.settings.menuedit_layout.as_deref()));
+    let shortcutedit_name = state
+        .current_theme
+        .shortcutedit_layout
+        .as_deref()
+        .or_else(|| cfg.and_then(|c| c.settings.shortcutedit_layout.as_deref()));
+    let themeedit_name = state
+        .current_theme
+        .themeedit_layout
+        .as_deref()
+        .or_else(|| cfg.and_then(|c| c.settings.themeedit_layout.as_deref()));
+
+    let (menu, _) = load_named_menu_layout(menu_name, dir, None);
+    let (bashedit, _) = bashmenu_tui::load_named_bashedit_layout(bashedit_name, dir, None);
+    let (menuedit, _) = bashmenu_tui::load_named_menuedit_layout(menuedit_name, dir, None);
+    let me_probe = bashmenu_tui::solve_menuedit_layout(
+        Rect::new(0, 0, 80, 24),
+        &menuedit,
+        bashmenu_core::TextDir::Ltr,
+        false,
+    );
+    let (menuedit_inspector, _) = bashmenu_tui::load_named_menuedit_inspector_layout(
+        me_probe.inspector_src.as_str(),
+        dir,
         None,
     );
-    tpl
+    let (themeedit, _) = bashmenu_tui::load_named_themeedit_layout(themeedit_name, dir, None);
+    let (shortcutedit, _) =
+        bashmenu_tui::load_named_shortcutedit_layout(shortcutedit_name, dir, None);
+    let modal_name = state
+        .current_theme
+        .modal_layout
+        .as_deref()
+        .or_else(|| cfg.and_then(|c| c.settings.modal_layout.as_deref()));
+    let (modal, _) = bashmenu_tui::load_named_modal_layout_kind(
+        bashmenu_tui::ModalLayoutKind::Universal,
+        modal_name,
+        dir,
+        None,
+    );
+
+    PreviewLayouts {
+        menu,
+        bashedit,
+        menuedit,
+        menuedit_inspector,
+        themeedit,
+        shortcutedit,
+        modal,
+    }
 }
 
 /// Active popup modal dialog in the theme editor.
@@ -91,6 +155,16 @@ enum ActiveModal {
     LayoutPicker(RadioModal),
     /// HTML note layout template picker modal (`note_layout` token in Theme category)
     NoteLayoutPicker(RadioModal),
+    /// HTML `menuedit` layout template picker modal (`menuedit_layout` token)
+    MenuEditLayoutPicker(RadioModal),
+    /// HTML `shortcutedit` layout template picker modal (`shortcutedit_layout` token)
+    ShortcutEditLayoutPicker(RadioModal),
+    /// HTML `bashedit` layout template picker modal (`bashedit_layout` token)
+    BashEditLayoutPicker(RadioModal),
+    /// HTML `themeedit` layout template picker modal (`themeedit_layout` token)
+    ThemeEditLayoutPicker(RadioModal),
+    /// HTML modal layout template picker (`modal_layout`, `modal-filepicker`, etc.)
+    ModalLayoutPicker(bashmenu_tui::ModalLayoutKind, RadioModal),
     /// Selection indicator configuration dialog.
     IndicatorInput(InputModal),
     /// Default menu item icon configuration dialog.
@@ -122,6 +196,7 @@ enum ActiveModal {
 type FlashHighlight = (std::time::Instant, Vec<(u16, u16, u16)>);
 
 /// Computes the left sidebar outer width (including borders) from total terminal width.
+#[cfg_attr(not(test), allow(dead_code))]
 fn sidebar_width(total_width: u16) -> u16 {
     (total_width * 45 / 100).clamp(30, 50)
 }
@@ -348,12 +423,48 @@ fn get_bottom_items() -> [String; 12] {
         format!("[F7] {}", t!("themeedit.gutter_rename")),
         format!("[F8] {}", t!("themeedit.gutter_del")),
         format!("[Ctrl+S] {}", t!("common.buttons.save")),
-        format!("[Ctrl+A] {}", t!("common.buttons.save_as")),
+        format!("[Ctrl+Shift+S] {}", t!("common.buttons.save_as")),
         format!("[Ctrl+P] {}", t!("themeedit.gutter_glyphs")),
         format!("[TAB] {}", t!("themeedit.gutter_view")),
         format!("[R-Click] {}", t!("themeedit.gutter_dropper")),
         format!("[q] {}", t!("common.gutters.quit")),
     ]
+}
+
+/// Returns `true` when the key event matches the Save As shortcut (`Ctrl+Shift+S`).
+fn is_save_as_shortcut(code: KeyCode, modifiers: KeyModifiers) -> bool {
+    match code {
+        KeyCode::Char('S') if modifiers.contains(KeyModifiers::CONTROL) => true,
+        KeyCode::Char('s')
+            if modifiers.contains(KeyModifiers::CONTROL)
+                && modifiers.contains(KeyModifiers::SHIFT) =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Computes preview flash spans for a sidebar token, suppressing flashes for
+/// `Theme` and `Layouts` metadata headings so navigating them stays clean.
+fn sidebar_token_flash(
+    token: &themeedit_cli::TokenItem,
+    right_area: Rect,
+    preview_mode: PreviewMode,
+    preview_styles: &ResolvedThemeStyles,
+) -> Option<FlashHighlight> {
+    if matches!(
+        token.category(),
+        themeedit_cli::TokenCategory::Theme | themeedit_cli::TokenCategory::Layouts
+    ) {
+        return None;
+    }
+    let spans = get_token_preview_spans(token, right_area, preview_mode, preview_styles);
+    if spans.is_empty() {
+        None
+    } else {
+        Some((std::time::Instant::now(), spans))
+    }
 }
 
 /// Builds the localized `clap::Command` for `themeedit`.
@@ -368,6 +479,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("theme", |a| a.help(t!("cli.themeedit.theme")))
         .mut_arg("local", |a| a.help(t!("cli.themeedit.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
+        .mut_arg("layout", |a| a.help(t!("cli.themeedit.layout")))
         .mut_arg("locale", |a| a.help(t!("cli.themeedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -410,6 +522,25 @@ fn main() -> Result<()> {
     let mut chrome_theme =
         EditorChromeTheme::from_state(&state, cfg.as_ref().map(|c| c.theme.as_str()));
 
+    let layouts_base = bashmenu_tui::active_layouts_config_dir();
+    let requested_themeedit_layout = cli
+        .layout
+        .as_deref()
+        .or_else(|| {
+            cfg.as_ref()
+                .and_then(|c| c.settings.themeedit_layout.as_deref())
+        })
+        .or(chrome_theme.theme.themeedit_layout.as_deref());
+    let (themeedit_layout, themeedit_layout_warn) = bashmenu_tui::load_named_themeedit_layout(
+        requested_themeedit_layout,
+        layouts_base.as_deref(),
+        None,
+    );
+    bashmenu_tui::init_active_modal_layouts(
+        cfg.as_ref().map(|c| &c.settings),
+        Some(&chrome_theme.theme),
+    );
+
     let mut guard = TerminalGuard::init()?;
     let mut active_modal = ActiveModal::None;
     let mut last_grid_origin = (0, 0);
@@ -420,6 +551,14 @@ fn main() -> Result<()> {
     let mut need_redraw = true;
     let mut click_flash: Option<FlashHighlight> = None;
     let mut toast_rack = ToastRack::new();
+    if let Some(warn) = themeedit_layout_warn {
+        toast_rack.add(ToastNotification {
+            title: Some("Layout Fallback".to_string()),
+            message: warn,
+            severity: ToastSeverity::Warning,
+            timeout_secs: 4.0,
+        });
+    }
     let mut is_editing_name = false;
     let mut preview_buffer = Buffer::empty(Rect::default());
     let delay_secs = cfg.as_ref().map(|c| c.help_gutter_delay()).unwrap_or(4.0);
@@ -444,6 +583,38 @@ fn main() -> Result<()> {
         let size = guard.terminal_mut().size()?;
         let area = Rect::new(0, 0, size.width, size.height);
 
+        // Solve active HTML layout once per frame for both rendering and mouse hit-testing
+        let bottom_items = get_bottom_items();
+        let bottom_items_str: Vec<&str> = bottom_items.iter().map(|s| s.as_str()).collect();
+        let locale_dir = bashmenu_core::active_locale_dir();
+        let probe_geom =
+            bashmenu_tui::solve_themeedit_layout(area, &themeedit_layout, locale_dir, false);
+        let bottom_avail_w = probe_geom
+            .footer_rect
+            .map(|r| r.width as usize)
+            .unwrap_or_else(|| area.width.saturating_sub(4) as usize);
+        let has_hidden = bashmenu_tui::has_hidden_gutter_text(&bottom_items_str, bottom_avail_w, 1);
+        let is_expanded = footer_hover.is_expanded() && has_hidden && area.height >= 12;
+        let geom = if is_expanded {
+            bashmenu_tui::solve_themeedit_layout(area, &themeedit_layout, locale_dir, true)
+        } else {
+            probe_geom
+        };
+        let win_rect = geom.window_rect;
+        let left_area = if geom.sidebar_rect.width > 12
+            && geom.sidebar_rect.x + geom.sidebar_rect.width == geom.preview_rect.x
+        {
+            Rect::new(
+                geom.sidebar_rect.x,
+                geom.sidebar_rect.y,
+                geom.sidebar_rect.width.saturating_sub(1),
+                geom.sidebar_rect.height,
+            )
+        } else {
+            geom.sidebar_rect
+        };
+        let right_area = geom.preview_rect;
+
         // Derive preview styles from edited theme; isolate editor chrome to configured theme
         let base_styles = ResolvedThemeStyles::from_theme(&state.current_theme, true);
         let preview_styles = ResolvedThemeStyles::from_theme_for_activity(
@@ -467,45 +638,47 @@ fn main() -> Result<()> {
             guard.draw(|f| {
                 let buf = f.buffer_mut();
 
-                render_root_frame(
-                    area,
-                    buf,
-                    &state.current_name,
-                    state.is_modified,
-                    &themeedit_styles,
-                );
+                if !matches!(geom.body_border, bashmenu_tui::BorderSpec::None) {
+                    render_root_frame(
+                        win_rect,
+                        buf,
+                        &state.current_name,
+                        state.is_modified,
+                        &themeedit_styles,
+                    );
+                } else {
+                    for y in win_rect.y..win_rect.y + win_rect.height {
+                        for x in win_rect.x..win_rect.x + win_rect.width {
+                            buf[(x, y)].reset();
+                            buf[(x, y)].set_bg(themeedit_styles.background);
+                        }
+                    }
+                }
 
                 // Universal close button [X] on top right just left of border
-                if area.width > 6 {
-                    let close_x = area.x + area.width - 4;
-                    buf.set_string(close_x, area.y, "[X]", themeedit_styles.window_close_button);
+                if win_rect.width > 6 {
+                    let close_x = win_rect.x + win_rect.width - 4;
+                    buf.set_string(
+                        close_x,
+                        win_rect.y,
+                        "[X]",
+                        themeedit_styles.window_close_button,
+                    );
                 }
 
                 if area.width < 50 || area.height < 15 {
                     return;
                 }
 
-                // Split into Left Panel (Tokens) and Right Panel (Live Preview)
-                // Reserve bottom rows for gutter divider and gutter help bar
-                let bottom_items = get_bottom_items();
-                let bottom_items_str: Vec<&str> = bottom_items.iter().map(|s| s.as_str()).collect();
-                let bottom_avail_w = area.width.saturating_sub(4) as usize;
-                let has_hidden =
-                    bashmenu_tui::has_hidden_gutter_text(&bottom_items_str, bottom_avail_w, 1);
-                let is_expanded = footer_hover.is_expanded() && has_hidden && area.height >= 12;
-                let footer_rows: u16 = if is_expanded { 2 } else { 1 };
-
-                let bot_y = area.y + area.height - 1;
-                let footer_y = bot_y.saturating_sub(1);
-                let gt_y = bot_y.saturating_sub(1 + footer_rows);
-                let panel_y = area.y + 2;
-                let panel_h = gt_y.saturating_sub(panel_y);
-
-                let left_w = sidebar_width(area.width);
-                let left_area = Rect::new(area.x + 2, panel_y, left_w - 3, panel_h);
-                let right_x = area.x + left_w + 1;
-                let right_w = (area.x + area.width).saturating_sub(right_x + 2);
-                let right_area = Rect::new(right_x, panel_y, right_w, panel_h);
+                // Render any custom HTML sections / nested tables / extra sibling <td> cells
+                bashmenu_tui::render_extra_layout_items_in_window(
+                    &geom.extra_items,
+                    geom.dir,
+                    Some(geom.window_rect),
+                    geom.body_border,
+                    &themeedit_styles,
+                    buf,
+                );
 
                 // 1. Render Left Panel: Editable Theme Name & Token List
                 let theme_label = "Theme: ";
@@ -641,9 +814,10 @@ fn main() -> Result<()> {
                 }
 
                 // 2. Render Right Panel: Live Multi-View Preview Block
-                //    (navigable tab bar styled with live configured theme)
-                let preview_layout = resolve_theme_preview_layout(&state);
-                render_preview_pane_with_layout(
+                //    (navigable tab bar styled with live configured theme,
+                //     each tab driven by that program's active HTML layout)
+                let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
+                render_preview_pane_with_layouts(
                     right_area,
                     buf,
                     state.preview_mode,
@@ -651,7 +825,7 @@ fn main() -> Result<()> {
                     &base_styles,
                     &themeedit_styles,
                     &mut wp_compositor,
-                    &preview_layout,
+                    &preview_layouts,
                 );
 
                 preview_buffer = Buffer::empty(right_area);
@@ -663,51 +837,64 @@ fn main() -> Result<()> {
                     }
                 }
 
-                // 3. Render Bottom Help Gutter with dedicated divider
+                // 3. Render Bottom Help Gutter with dedicated divider from HTML layout
                 let b = &themeedit_styles.borders;
                 let border_style = Style::default().fg(themeedit_styles.border);
 
-                // Gutter top border divider
-                buf.set_string(area.x, gt_y, &b.left_tee, border_style);
-                buf.set_string(area.x + area.width - 1, gt_y, &b.right_tee, border_style);
-                let div_w = area.width.saturating_sub(2) as usize;
-                buf.set_string(
-                    area.x + 1,
-                    gt_y,
-                    b.border_horizontal_bottom.repeat(div_w),
-                    border_style,
-                );
-
-                if is_expanded {
-                    let lines =
-                        bashmenu_tui::wrap_spread_help_gutter(&bottom_items_str, bottom_avail_w, 2);
-                    for (r_idx, line) in lines.iter().enumerate() {
-                        let y = footer_y.saturating_sub((lines.len() - 1 - r_idx) as u16);
-                        buf.set_string(area.x, y, &b.border_vertical_left, border_style);
+                if let Some(div_rect) = geom.divider_rect {
+                    let div_ch = geom
+                        .divider_char
+                        .as_deref()
+                        .filter(|s| !s.is_empty() && !s.contains("{theme.divider.char}"))
+                        .unwrap_or(&b.border_horizontal_bottom);
+                    if !matches!(geom.body_border, bashmenu_tui::BorderSpec::None)
+                        && win_rect.width >= 2
+                    {
+                        buf.set_string(win_rect.x, div_rect.y, &b.left_tee, border_style);
                         buf.set_string(
-                            area.x + area.width - 1,
-                            y,
-                            &b.border_vertical_right,
+                            win_rect.x + win_rect.width - 1,
+                            div_rect.y,
+                            &b.right_tee,
                             border_style,
                         );
-                        buf.set_string(area.x + 2, y, line, themeedit_styles.help_text);
+                        let div_w = win_rect.width.saturating_sub(2) as usize;
+                        buf.set_string(
+                            win_rect.x + 1,
+                            div_rect.y,
+                            div_ch.repeat(div_w),
+                            border_style,
+                        );
+                    } else {
+                        buf.set_string(
+                            div_rect.x,
+                            div_rect.y,
+                            div_ch.repeat(div_rect.width as usize),
+                            border_style,
+                        );
                     }
-                } else {
-                    buf.set_string(area.x, footer_y, &b.border_vertical_left, border_style);
-                    buf.set_string(
-                        area.x + area.width - 1,
-                        footer_y,
-                        &b.border_vertical_right,
-                        border_style,
-                    );
-                    let bottom_spread =
-                        bashmenu_tui::format_spread_gutter_line(&bottom_items_str, bottom_avail_w);
-                    buf.set_string(
-                        area.x + 2,
-                        footer_y,
-                        bottom_spread,
-                        themeedit_styles.help_text,
-                    );
+                }
+
+                if let Some(f_rect) = geom.footer_rect {
+                    let f_avail_w = f_rect.width as usize;
+                    let f_style = geom
+                        .footer_token
+                        .as_deref()
+                        .map(|tok| bashmenu_tui::resolve_layout_token(&themeedit_styles, Some(tok)))
+                        .unwrap_or(themeedit_styles.help_text);
+                    if is_expanded && f_rect.height >= 2 {
+                        let lines =
+                            bashmenu_tui::wrap_spread_help_gutter(&bottom_items_str, f_avail_w, 2);
+                        for (r_idx, line) in lines.iter().enumerate() {
+                            let y = f_rect.y + r_idx as u16;
+                            if y < f_rect.y + f_rect.height {
+                                buf.set_string(f_rect.x, y, line, f_style);
+                            }
+                        }
+                    } else if f_rect.height > 0 {
+                        let bottom_spread =
+                            bashmenu_tui::format_spread_gutter_line(&bottom_items_str, f_avail_w);
+                        buf.set_string(f_rect.x, f_rect.y, bottom_spread, f_style);
+                    }
                 }
 
                 // 4. Render Active Toasts (using configured theme's Toasts activity)
@@ -723,7 +910,13 @@ fn main() -> Result<()> {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
                     }
-                    ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
+                    ActiveModal::LayoutPicker(modal)
+                    | ActiveModal::NoteLayoutPicker(modal)
+                    | ActiveModal::MenuEditLayoutPicker(modal)
+                    | ActiveModal::ShortcutEditLayoutPicker(modal)
+                    | ActiveModal::BashEditLayoutPicker(modal)
+                    | ActiveModal::ThemeEditLayoutPicker(modal)
+                    | ActiveModal::ModalLayoutPicker(_, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::IndicatorInput(modal) => {
@@ -794,19 +987,14 @@ fn main() -> Result<()> {
             Duration::from_millis(50)
         };
 
-        let bottom_items = get_bottom_items();
-        let bottom_items_str: Vec<&str> = bottom_items.iter().map(|s| s.as_str()).collect();
-        let bottom_avail_w = area.width.saturating_sub(4) as usize;
-        let has_hidden = bashmenu_tui::has_hidden_gutter_text(&bottom_items_str, bottom_avail_w, 1);
-
         if event::poll(poll_dur)? {
             let ev = event::read()?;
 
             if let Event::Mouse(m) = &ev {
                 if m.kind == MouseEventKind::Moved {
-                    let footer_rows: u16 = if footer_hover.is_expanded() { 2 } else { 1 };
-                    let in_gutter = m.row >= (area.y + area.height).saturating_sub(1 + footer_rows)
-                        && m.row < area.y + area.height - 1;
+                    let in_gutter = geom
+                        .footer_rect
+                        .is_some_and(|r| m.row >= r.y && m.row < r.y + r.height);
                     if matches!(active_modal, ActiveModal::None)
                         && footer_hover.handle_mouse_move(m.column, m.row, in_gutter && has_hidden)
                     {
@@ -816,8 +1004,14 @@ fn main() -> Result<()> {
                 }
                 footer_hover.handle_interaction();
             }
-            if let Event::Key(_) = &ev {
-                footer_hover.handle_interaction();
+            if let Event::Key(k) = &ev {
+                let is_ctrl_g = matches!(active_modal, ActiveModal::None)
+                    && !is_editing_name
+                    && k.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(k.code, KeyCode::Char('g') | KeyCode::Char('G'));
+                if !is_ctrl_g {
+                    footer_hover.handle_interaction();
+                }
             }
 
             need_redraw = true;
@@ -972,6 +1166,132 @@ fn main() -> Result<()> {
                     }
                     _ => {}
                 },
+                ActiveModal::MenuEditLayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = chosen {
+                        if let Some(val) = res {
+                            let opt = if val.is_empty() { None } else { Some(val) };
+                            state.set_menuedit_layout(opt);
+                            let display = state
+                                .current_theme
+                                .menuedit_layout
+                                .as_deref()
+                                .unwrap_or("[ default ]");
+                            toast_rack.add(ToastNotification {
+                                title: Some("Theme Editor".to_string()),
+                                message: format!("MenuEdit layout set to '{}'", display),
+                                severity: ToastSeverity::Information,
+                                timeout_secs: 2.0,
+                            });
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::ShortcutEditLayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = chosen {
+                        if let Some(val) = res {
+                            let opt = if val.is_empty() { None } else { Some(val) };
+                            state.set_shortcutedit_layout(opt);
+                            let display = state
+                                .current_theme
+                                .shortcutedit_layout
+                                .as_deref()
+                                .unwrap_or("[ default ]");
+                            toast_rack.add(ToastNotification {
+                                title: Some("Theme Editor".to_string()),
+                                message: format!("ShortcutEdit layout set to '{}'", display),
+                                severity: ToastSeverity::Information,
+                                timeout_secs: 2.0,
+                            });
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::BashEditLayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = chosen {
+                        if let Some(val) = res {
+                            let opt = if val.is_empty() { None } else { Some(val) };
+                            state.set_bashedit_layout(opt);
+                            let display = state
+                                .current_theme
+                                .bashedit_layout
+                                .as_deref()
+                                .unwrap_or("[ default ]");
+                            toast_rack.add(ToastNotification {
+                                title: Some("Theme Editor".to_string()),
+                                message: format!("BashEdit layout set to '{}'", display),
+                                severity: ToastSeverity::Information,
+                                timeout_secs: 2.0,
+                            });
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::ThemeEditLayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = chosen {
+                        if let Some(val) = res {
+                            let opt = if val.is_empty() { None } else { Some(val) };
+                            state.set_themeedit_layout(opt);
+                            let display = state
+                                .current_theme
+                                .themeedit_layout
+                                .as_deref()
+                                .unwrap_or("[ default ]");
+                            toast_rack.add(ToastNotification {
+                                title: Some("Theme Editor".to_string()),
+                                message: format!("ThemeEdit layout set to '{}'", display),
+                                severity: ToastSeverity::Information,
+                                timeout_secs: 2.0,
+                            });
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::ModalLayoutPicker(kind, modal) => {
+                    let kind = *kind;
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = chosen {
+                        if let Some(val) = res {
+                            let opt = if val.is_empty() { None } else { Some(val) };
+                            state.set_modal_layout(kind, opt);
+                            let display = state.get_modal_layout(kind).unwrap_or("[ default ]");
+                            toast_rack.add(ToastNotification {
+                                title: Some("Theme Editor".to_string()),
+                                message: format!(
+                                    "{} layout set to '{}'",
+                                    kind.display_name(),
+                                    display
+                                ),
+                                severity: ToastSeverity::Information,
+                                timeout_secs: 2.0,
+                            });
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
                 ActiveModal::IndicatorInput(modal) => match ev {
                     Event::Key(k) => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
@@ -1473,18 +1793,6 @@ fn main() -> Result<()> {
                     _ => {}
                 },
                 ActiveModal::None => {
-                    let bot_y = area.y + area.height - 1;
-                    let footer_y = bot_y.saturating_sub(1);
-                    let gt_y = footer_y.saturating_sub(1);
-                    let panel_y = area.y + 2;
-                    let panel_h = gt_y.saturating_sub(panel_y);
-
-                    let left_w = sidebar_width(area.width);
-                    let left_area = Rect::new(area.x + 2, panel_y, left_w - 3, panel_h);
-                    let right_x = area.x + left_w + 1;
-                    let right_w = (area.x + area.width).saturating_sub(right_x + 2);
-                    let right_area = Rect::new(right_x, panel_y, right_w, panel_h);
-
                     match ev {
                         Event::Mouse(m) => {
                             if toast_rack.handle_mouse(m.column, m.row) {
@@ -1513,7 +1821,11 @@ fn main() -> Result<()> {
 
                             if m.kind == MouseEventKind::Down(MouseButton::Left) {
                                 // Universal close button [X]
-                                if m.row == area.y && m.column >= area.x + area.width - 5 {
+                                if m.row == win_rect.y
+                                    && win_rect.width > 5
+                                    && m.column >= win_rect.x + win_rect.width - 5
+                                    && m.column < win_rect.x + win_rect.width
+                                {
                                     if state.is_modified {
                                         active_modal = ActiveModal::ConfirmExit(
                                             ConfirmModal::new(
@@ -1607,14 +1919,12 @@ fn main() -> Result<()> {
                                                 ) {
                                                     state.preview_mode = PreviewMode::Modals;
                                                 }
-                                                let spans = get_token_preview_spans(
+                                                click_flash = sidebar_token_flash(
                                                     &token,
                                                     right_area,
                                                     state.preview_mode,
                                                     &preview_styles,
                                                 );
-                                                click_flash =
-                                                    Some((std::time::Instant::now(), spans));
                                                 need_redraw = true;
 
                                                 // If clicked again on the already selected item, or clicked on the value column, open picker
@@ -1648,15 +1958,16 @@ fn main() -> Result<()> {
                                     && m.row >= right_area.y
                                     && m.row < right_area.y + right_area.height
                                 {
-                                    let click_layout = resolve_theme_preview_layout(&state);
+                                    let click_layouts =
+                                        resolve_preview_layouts(&state, cfg.as_ref());
                                     if let Some((key, fy, fx_start, fx_end)) =
-                                        hit_test_preview_with_styles(
+                                        hit_test_preview_with_layouts(
                                             m.column,
                                             m.row,
                                             right_area,
                                             state.preview_mode,
                                             &preview_styles,
-                                            &click_layout,
+                                            &click_layouts,
                                         )
                                     {
                                         let color_str = extract_preview_color_at(
@@ -1689,59 +2000,66 @@ fn main() -> Result<()> {
                                 }
 
                                 // 4. Click on bottom gutter bar items
-                                if m.row == footer_y
-                                    && m.column >= area.x + 2
-                                    && m.column < area.x + area.width - 2
-                                {
-                                    let rel_col = (m.column - (area.x + 2)) as usize;
-                                    let bottom_avail_w = area.width.saturating_sub(4) as usize;
-                                    let (_, ranges) = bashmenu_tui::spread_gutter_line_layout(
-                                        &bottom_items_str,
-                                        bottom_avail_w,
-                                    );
-                                    if let Some(idx) = ranges
-                                        .iter()
-                                        .position(|&(s, e)| rel_col >= s && rel_col < e)
+                                if let Some(f_rect) = geom.footer_rect {
+                                    if m.row >= f_rect.y
+                                        && m.row < f_rect.y + f_rect.height
+                                        && m.column >= f_rect.x
+                                        && m.column < f_rect.x + f_rect.width
                                     {
-                                        if let Some(item_str) = bottom_items_str.get(idx) {
-                                            if item_str.contains("[F1]") {
-                                                if !bashmenu_tui::open_tool_doc_in_bmpager(
-                                                    &mut guard,
-                                                    "themeedit.md",
-                                                ) {
-                                                    let doc = bashmenu_core::load_tool_doc_markdown(
+                                        let rel_col = (m.column - f_rect.x) as usize;
+                                        let f_avail_w = f_rect.width as usize;
+                                        let (_, ranges) = bashmenu_tui::spread_gutter_line_layout(
+                                            &bottom_items_str,
+                                            f_avail_w,
+                                        );
+                                        if let Some(idx) = ranges
+                                            .iter()
+                                            .position(|&(s, e)| rel_col >= s && rel_col < e)
+                                        {
+                                            if let Some(item_str) = bottom_items_str.get(idx) {
+                                                if item_str.contains("[F1]") {
+                                                    if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                                        &mut guard,
                                                         "themeedit.md",
+                                                        cfg.as_ref().map(|c| c.theme.as_str()),
+                                                    ) {
+                                                        let doc =
+                                                            bashmenu_core::load_tool_doc_markdown(
+                                                                "themeedit.md",
+                                                            );
+                                                        active_modal =
+                                                            ActiveModal::Help(HelpModal::new(
+                                                                "ThemeEdit Documentation",
+                                                                &doc,
+                                                            ));
+                                                    }
+                                                    need_redraw = true;
+                                                    continue;
+                                                } else if item_str.contains("[F2]") {
+                                                    // [F2] Themes
+                                                    active_modal = ActiveModal::ThemePicker(
+                                                        open_theme_picker(&state),
                                                     );
+                                                    continue;
+                                                } else if item_str.contains("[F5]") {
+                                                    // [F5] Derive
+                                                    trigger_derive_colors(
+                                                        &state,
+                                                        &mut active_modal,
+                                                        &mut toast_rack,
+                                                    );
+                                                    continue;
+                                                } else if item_str.contains("[Ctrl+P]") {
                                                     active_modal =
-                                                        ActiveModal::Help(HelpModal::new(
-                                                            "ThemeEdit Documentation",
-                                                            &doc,
+                                                        ActiveModal::GlyphSearch(InputModal::new(
+                                                            t!("common.dialogs.search_glyphs_title"),
+                                                            t!(
+                                                                "common.dialogs.search_glyphs_prompt"
+                                                            ),
+                                                            "",
                                                         ));
+                                                    continue;
                                                 }
-                                                need_redraw = true;
-                                                continue;
-                                            } else if item_str.contains("[F2]") {
-                                                // [F2] Themes
-                                                active_modal = ActiveModal::ThemePicker(
-                                                    open_theme_picker(&state),
-                                                );
-                                                continue;
-                                            } else if item_str.contains("[F5]") {
-                                                // [F5] Derive
-                                                trigger_derive_colors(
-                                                    &state,
-                                                    &mut active_modal,
-                                                    &mut toast_rack,
-                                                );
-                                                continue;
-                                            } else if item_str.contains("[Ctrl+P]") {
-                                                active_modal =
-                                                    ActiveModal::GlyphSearch(InputModal::new(
-                                                        t!("common.dialogs.search_glyphs_title"),
-                                                        t!("common.dialogs.search_glyphs_prompt"),
-                                                        "",
-                                                    ));
-                                                continue;
                                             }
                                         }
                                     }
@@ -1916,8 +2234,30 @@ fn main() -> Result<()> {
                             }
 
                             // Invariant: Ctrl+S saves directly whenever theme_name is set; only untitled diverts to Save As
+                            if is_save_as_shortcut(k.code, k.modifiers) {
+                                // Ctrl+Shift+S opens Save As dialog
+                                let prefill = if state.is_builtin_default() {
+                                    ""
+                                } else {
+                                    state.current_name.as_str()
+                                };
+                                active_modal = ActiveModal::SaveAs(InputModal::new(
+                                    t!("themeedit.save_as_title"),
+                                    t!("themeedit.new_theme_prompt"),
+                                    prefill,
+                                ));
+                                continue;
+                            }
                             if k.modifiers.contains(KeyModifiers::CONTROL) {
                                 match k.code {
+                                    KeyCode::Char('g') | KeyCode::Char('G') => {
+                                        if has_hidden && area.height >= 12 {
+                                            footer_hover.toggle_expanded();
+                                        } else if footer_hover.is_expanded() {
+                                            footer_hover.reset();
+                                        }
+                                        continue;
+                                    }
                                     KeyCode::Char('s') => {
                                         if state.current_name.is_empty()
                                             || state.current_name == "untitled"
@@ -1963,20 +2303,6 @@ fn main() -> Result<()> {
                                                 }
                                             }
                                         }
-                                        continue;
-                                    }
-                                    KeyCode::Char('a') => {
-                                        // Ctrl+A opens Save As dialog
-                                        let prefill = if state.is_builtin_default() {
-                                            ""
-                                        } else {
-                                            state.current_name.as_str()
-                                        };
-                                        active_modal = ActiveModal::SaveAs(InputModal::new(
-                                            t!("themeedit.save_as_title"),
-                                            t!("themeedit.new_theme_prompt"),
-                                            prefill,
-                                        ));
                                         continue;
                                     }
                                     KeyCode::Char('n') => {
@@ -2030,6 +2356,7 @@ fn main() -> Result<()> {
                                     if !bashmenu_tui::open_tool_doc_in_bmpager(
                                         &mut guard,
                                         "themeedit.md",
+                                        cfg.as_ref().map(|c| c.theme.as_str()),
                                     ) {
                                         let doc =
                                             bashmenu_core::load_tool_doc_markdown("themeedit.md");
@@ -2163,13 +2490,12 @@ fn main() -> Result<()> {
                                         if let Some(TreeRow::Token(t_idx)) =
                                             state.visible_rows().get(state.selected_row).copied()
                                         {
-                                            let spans = get_token_preview_spans(
+                                            click_flash = sidebar_token_flash(
                                                 &state.tokens[t_idx],
                                                 right_area,
                                                 state.preview_mode,
                                                 &preview_styles,
                                             );
-                                            click_flash = Some((std::time::Instant::now(), spans));
                                         }
                                     }
                                 }
@@ -2180,13 +2506,12 @@ fn main() -> Result<()> {
                                         if let Some(TreeRow::Token(t_idx)) =
                                             state.visible_rows().get(state.selected_row).copied()
                                         {
-                                            let spans = get_token_preview_spans(
+                                            click_flash = sidebar_token_flash(
                                                 &state.tokens[t_idx],
                                                 right_area,
                                                 state.preview_mode,
                                                 &preview_styles,
                                             );
-                                            click_flash = Some((std::time::Instant::now(), spans));
                                         }
                                     }
                                 }
@@ -2195,13 +2520,12 @@ fn main() -> Result<()> {
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
-                                        let spans = get_token_preview_spans(
+                                        click_flash = sidebar_token_flash(
                                             &state.tokens[t_idx],
                                             right_area,
                                             state.preview_mode,
                                             &preview_styles,
                                         );
-                                        click_flash = Some((std::time::Instant::now(), spans));
                                     }
                                 }
                                 KeyCode::PageDown => {
@@ -2210,13 +2534,12 @@ fn main() -> Result<()> {
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
-                                        let spans = get_token_preview_spans(
+                                        click_flash = sidebar_token_flash(
                                             &state.tokens[t_idx],
                                             right_area,
                                             state.preview_mode,
                                             &preview_styles,
                                         );
-                                        click_flash = Some((std::time::Instant::now(), spans));
                                     }
                                 }
                                 KeyCode::Home => {
@@ -2224,13 +2547,12 @@ fn main() -> Result<()> {
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
-                                        let spans = get_token_preview_spans(
+                                        click_flash = sidebar_token_flash(
                                             &state.tokens[t_idx],
                                             right_area,
                                             state.preview_mode,
                                             &preview_styles,
                                         );
-                                        click_flash = Some((std::time::Instant::now(), spans));
                                     }
                                 }
                                 KeyCode::End => {
@@ -2239,13 +2561,12 @@ fn main() -> Result<()> {
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
-                                        let spans = get_token_preview_spans(
+                                        click_flash = sidebar_token_flash(
                                             &state.tokens[t_idx],
                                             right_area,
                                             state.preview_mode,
                                             &preview_styles,
                                         );
-                                        click_flash = Some((std::time::Instant::now(), spans));
                                     }
                                 }
                                 KeyCode::F(4) | KeyCode::Char('b') => {
@@ -2356,7 +2677,13 @@ fn main() -> Result<()> {
                         need_redraw = true;
                     }
                 }
-                ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
+                ActiveModal::LayoutPicker(modal)
+                | ActiveModal::NoteLayoutPicker(modal)
+                | ActiveModal::MenuEditLayoutPicker(modal)
+                | ActiveModal::ShortcutEditLayoutPicker(modal)
+                | ActiveModal::BashEditLayoutPicker(modal)
+                | ActiveModal::ThemeEditLayoutPicker(modal)
+                | ActiveModal::ModalLayoutPicker(_, modal) => {
                     if modal.tick_marquee() {
                         need_redraw = true;
                     }
@@ -2494,14 +2821,7 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             ));
         }
         TokenKind::NoteLayout => {
-            let layouts_base = match bashmenu_core::get_runtime_path_mode() {
-                bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
-                bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
-                bashmenu_core::RuntimePathMode::NoConfig { .. } => None,
-                bashmenu_core::RuntimePathMode::Standard => {
-                    Some(bashmenu_core::get_user_config_dir())
-                }
-            };
+            let layouts_base = bashmenu_tui::active_layouts_config_dir();
             *active_modal =
                 ActiveModal::NoteLayoutPicker(bashmenu_tui::build_note_layout_picker_modal(
                     "Select Note Layout",
@@ -2510,6 +2830,71 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                     layouts_base.as_deref(),
                     None,
                 ));
+        }
+        TokenKind::MenuEditLayout => {
+            let layouts_base = bashmenu_tui::active_layouts_config_dir();
+            *active_modal = ActiveModal::MenuEditLayoutPicker(
+                bashmenu_tui::build_menuedit_layout_picker_modal(
+                    "Select MenuEdit Layout",
+                    "Choose an HTML layout template for menuedit:",
+                    state.current_theme.menuedit_layout.as_deref(),
+                    layouts_base.as_deref(),
+                    None,
+                ),
+            );
+        }
+        TokenKind::ShortcutEditLayout => {
+            let layouts_base = bashmenu_tui::active_layouts_config_dir();
+            *active_modal = ActiveModal::ShortcutEditLayoutPicker(
+                bashmenu_tui::build_shortcutedit_layout_picker_modal(
+                    "Select ShortcutEdit Layout",
+                    "Choose an HTML layout template for shortcutedit:",
+                    state.current_theme.shortcutedit_layout.as_deref(),
+                    layouts_base.as_deref(),
+                    None,
+                ),
+            );
+        }
+        TokenKind::BashEditLayout => {
+            let layouts_base = bashmenu_tui::active_layouts_config_dir();
+            *active_modal = ActiveModal::BashEditLayoutPicker(
+                bashmenu_tui::build_bashedit_layout_picker_modal(
+                    "Select BashEdit Layout",
+                    "Choose an HTML layout template for bashedit:",
+                    state.current_theme.bashedit_layout.as_deref(),
+                    layouts_base.as_deref(),
+                    None,
+                ),
+            );
+        }
+        TokenKind::ThemeEditLayout => {
+            let layouts_base = bashmenu_tui::active_layouts_config_dir();
+            *active_modal = ActiveModal::ThemeEditLayoutPicker(
+                bashmenu_tui::build_themeedit_layout_picker_modal(
+                    "Select ThemeEdit Layout",
+                    "Choose an HTML layout template for themeedit:",
+                    state.current_theme.themeedit_layout.as_deref(),
+                    layouts_base.as_deref(),
+                    None,
+                ),
+            );
+        }
+        TokenKind::ModalLayout(kind) => {
+            let layouts_base = bashmenu_tui::active_layouts_config_dir();
+            *active_modal = ActiveModal::ModalLayoutPicker(
+                kind,
+                bashmenu_tui::build_modal_layout_picker_modal(
+                    kind,
+                    format!("Select {} Layout", kind.display_name()),
+                    format!(
+                        "Choose an HTML layout template for {}:",
+                        kind.display_name()
+                    ),
+                    state.get_modal_layout(kind),
+                    layouts_base.as_deref(),
+                    None,
+                ),
+            );
         }
         TokenKind::Indicator => {
             let current_val = state.current_theme.indicator.as_deref().unwrap_or("> ");
@@ -2625,7 +3010,8 @@ fn hit_test_preview_with_layout(
 }
 
 /// Maps mouse coordinates within the preview area using the live resolved theme
-/// styles and active HTML [`LayoutTemplate`].
+/// styles and active HTML [`LayoutTemplate`] for `1:Menu`.
+#[allow(dead_code)]
 fn hit_test_preview_with_styles(
     col: u16,
     row: u16,
@@ -2634,14 +3020,62 @@ fn hit_test_preview_with_styles(
     preview_styles: &ResolvedThemeStyles,
     menu_layout: &LayoutTemplate,
 ) -> Option<(&'static str, u16, u16, u16)> {
+    let layouts = PreviewLayouts {
+        menu: menu_layout.clone(),
+        ..PreviewLayouts::default()
+    };
+    hit_test_preview_with_layouts(col, row, right_area, mode, preview_styles, &layouts)
+}
+
+/// Maps mouse coordinates within the preview area using the live resolved theme
+/// styles and active [`PreviewLayouts`] bundle.
+fn hit_test_preview_with_layouts(
+    col: u16,
+    row: u16,
+    right_area: Rect,
+    mode: PreviewMode,
+    preview_styles: &ResolvedThemeStyles,
+    layouts: &PreviewLayouts,
+) -> Option<(&'static str, u16, u16, u16)> {
     let p_inner_x = right_area.x + 2;
     let p_inner_y = right_area.y + 2;
     let p_avail_w = right_area.width.saturating_sub(4);
     let toast_style = preview_styles.toast_style;
+    let locale_dir = bashmenu_core::active_locale_dir();
+
+    // Shared outer preview border hit-testing for framed preview tabs (all 4 sides + 4 corners)
+    if !matches!(mode, PreviewMode::Menu | PreviewMode::Toast)
+        && right_area.width >= 2
+        && right_area.height >= 2
+    {
+        let bot_y = right_area.y + right_area.height - 1;
+        let right_x = right_area.x + right_area.width - 1;
+        if row == right_area.y {
+            if col == right_area.x {
+                return Some(("border_top_left", row, col, col + 1));
+            }
+            if col == right_x {
+                return Some(("border_top_right", row, col, col + 1));
+            }
+            return Some(("border_horizontal", row, right_area.x + 1, right_x));
+        }
+        if row == bot_y {
+            if col == right_area.x {
+                return Some(("border_bottom_left", row, col, col + 1));
+            }
+            if col == right_x {
+                return Some(("border_bottom_right", row, col, col + 1));
+            }
+            return Some(("border_horizontal", row, right_area.x + 1, right_x));
+        }
+        if col == right_area.x || col == right_x {
+            return Some(("border_vertical", row, col, col + 1));
+        }
+    }
 
     match mode {
         PreviewMode::Menu => {
-            hit_test_menu_preview(col, row, right_area, preview_styles, menu_layout)
+            hit_test_menu_preview(col, row, right_area, preview_styles, &layouts.menu)
         }
         PreviewMode::Modals => {
             let p_avail_w = right_area.width.saturating_sub(4);
@@ -2783,10 +3217,6 @@ fn hit_test_preview_with_styles(
         }
         PreviewMode::TextEditor => {
             let bot_y = right_area.y + right_area.height.saturating_sub(1);
-            let status_y = bot_y.saturating_sub(1);
-            let help_r2_y = status_y.saturating_sub(1);
-            let help_r1_y = help_r2_y.saturating_sub(1);
-            let divider_y = help_r1_y.saturating_sub(1);
             let max_x = p_inner_x + p_avail_w;
 
             if row == right_area.y {
@@ -2820,110 +3250,155 @@ fn hit_test_preview_with_styles(
             if col == right_area.x || col == right_area.x + right_area.width - 1 {
                 return Some(("border_vertical", row, col, col + 1));
             }
-            if row == p_inner_y {
-                if col >= p_inner_x && col < p_inner_x + 17 {
-                    return Some(("selected_tab", row, p_inner_x, p_inner_x + 17));
+
+            let be_canvas = Rect::new(
+                p_inner_x,
+                right_area.y + 1,
+                p_avail_w,
+                right_area.height.saturating_sub(2),
+            );
+            let geom = bashmenu_tui::solve_bashedit_layout(
+                be_canvas,
+                &layouts.bashedit,
+                locale_dir,
+                true,
+                true,
+                18,
+            );
+
+            if let Some(hdr) = geom.header_rect {
+                if row == hdr.y && col >= hdr.x && col < hdr.x + hdr.width {
+                    return Some(("title", row, hdr.x, hdr.x + hdr.width));
                 }
-                if col >= p_inner_x + 17 && col < p_inner_x + 30 {
-                    return Some(("unselected_tab", row, p_inner_x + 17, p_inner_x + 30));
-                }
-                if col >= p_inner_x + 30 && col < p_inner_x + 35 {
-                    return Some(("accent", row, p_inner_x + 30, p_inner_x + 35));
-                }
-                return Some(("background", row, p_inner_x, max_x));
             }
-            if row == p_inner_y + 1 {
-                return Some(("divider", row, p_inner_x, max_x));
-            }
-            if row == divider_y && divider_y > p_inner_y + 1 {
-                return Some(("divider", row, p_inner_x, max_x));
-            }
-            if (row == help_r1_y || row == help_r2_y) && row > p_inner_y + 1 {
-                return Some(("help_text", row, p_inner_x, max_x));
-            }
-            if row == status_y {
-                let pos_end = (p_inner_x + 18).min(max_x); // " Line 3/6, Col 12 "
-                if col >= p_inner_x && col < pos_end {
-                    return Some(("text", row, p_inner_x, pos_end));
-                }
-                let total_badges_w: u16 = 17; // "SYN  IND  WS  MOD"
-                if max_x > pos_end + 1 + total_badges_w {
-                    let b0 = max_x.saturating_sub(total_badges_w + 1);
-                    // SYN (b0..b0+3), IND (b0+5..b0+8) -> accent
-                    if col >= b0 && col < b0 + 3 {
-                        return Some(("accent", row, b0, b0 + 3));
+            if let Some(tabs_r) = geom.tabs_rect {
+                if row == tabs_r.y && col >= tabs_r.x && col < tabs_r.x + tabs_r.width {
+                    if col >= tabs_r.x && col < tabs_r.x + 17 {
+                        return Some(("selected_tab", row, tabs_r.x, tabs_r.x + 17));
                     }
-                    if col >= b0 + 5 && col < b0 + 8 {
-                        return Some(("accent", row, b0 + 5, b0 + 8));
+                    if col >= tabs_r.x + 17 && col < tabs_r.x + 30 {
+                        return Some(("unselected_tab", row, tabs_r.x + 17, tabs_r.x + 30));
                     }
-                    // WS (b0+10..b0+12) -> gutter
-                    if col >= b0 + 10 && col < b0 + 12 {
-                        return Some(("gutter", row, b0 + 10, b0 + 12));
+                    if col >= tabs_r.x + 30 && col < tabs_r.x + 35 {
+                        return Some(("accent", row, tabs_r.x + 30, tabs_r.x + 35));
                     }
-                    // MOD (b0+14..b0+17) -> toast_warning
-                    if col >= b0 + 14 && col < b0 + 17 {
-                        return Some(("toast_warning", row, b0 + 14, b0 + 17));
-                    }
+                    return Some(("background", row, tabs_r.x, tabs_r.x + tabs_r.width));
                 }
-                return Some(("background", row, p_inner_x, max_x));
             }
-            if row >= p_inner_y + 2 && row < divider_y {
-                if col >= p_inner_x && col < p_inner_x + 5 {
-                    return Some(("line_numbers", row, p_inner_x, p_inner_x + 5));
+            if let Some(div_r) = geom.divider_rect {
+                if row == div_r.y && col >= div_r.x && col < div_r.x + div_r.width {
+                    return Some(("divider", row, div_r.x, div_r.x + div_r.width));
                 }
-                let ruler_x = p_inner_x + 40u16.min(p_avail_w.saturating_sub(2));
-                if ruler_x > p_inner_x + 5 && ruler_x < max_x && col == ruler_x {
+            }
+            if let Some(help_r) = geom.help_rect {
+                if row >= help_r.y
+                    && row < help_r.y + help_r.height
+                    && col >= help_r.x
+                    && col < help_r.x + help_r.width
+                {
+                    return Some(("help_text", row, help_r.x, help_r.x + help_r.width));
+                }
+            }
+            if let Some(pos_r) = geom.position_rect {
+                if row == pos_r.y && col >= pos_r.x && col < pos_r.x + pos_r.width {
+                    let pos_end = (pos_r.x + 18).min(pos_r.x + pos_r.width);
+                    if col < pos_end {
+                        return Some(("text", row, pos_r.x, pos_end));
+                    }
+                }
+            }
+            if let Some(bdg_r) = geom.badges_rect {
+                if row == bdg_r.y && col >= bdg_r.x && col < bdg_r.x + bdg_r.width {
+                    let total_badges_w: u16 = 17; // "SYN  IND  WS  MOD"
+                    if bdg_r.width >= total_badges_w {
+                        let b0 = (bdg_r.x + bdg_r.width)
+                            .saturating_sub(total_badges_w + 1)
+                            .max(bdg_r.x);
+                        if col >= b0 && col < b0 + 3 {
+                            return Some(("accent", row, b0, b0 + 3));
+                        }
+                        if col >= b0 + 5 && col < b0 + 8 {
+                            return Some(("accent", row, b0 + 5, b0 + 8));
+                        }
+                        if col >= b0 + 10 && col < b0 + 12 {
+                            return Some(("gutter", row, b0 + 10, b0 + 12));
+                        }
+                        if col >= b0 + 14 && col < b0 + 17 {
+                            return Some(("toast_warning", row, b0 + 14, b0 + 17));
+                        }
+                    }
+                    return Some(("background", row, bdg_r.x, bdg_r.x + bdg_r.width));
+                }
+            }
+            if let Some(ln_r) = geom.line_numbers_rect {
+                if row >= ln_r.y
+                    && row < ln_r.y + ln_r.height
+                    && col >= ln_r.x
+                    && col < ln_r.x + ln_r.width
+                {
+                    return Some(("line_numbers", row, ln_r.x, ln_r.x + ln_r.width));
+                }
+            }
+            let canvas_r = geom.canvas_rect;
+            if row >= canvas_r.y
+                && row < canvas_r.y + canvas_r.height
+                && col >= canvas_r.x
+                && col < canvas_r.x + canvas_r.width
+            {
+                let c_max_x = canvas_r.x + canvas_r.width;
+                let ruler_x = canvas_r.x + 35u16.min(canvas_r.width.saturating_sub(2));
+                if ruler_x > canvas_r.x && ruler_x < c_max_x && col == ruler_x {
                     return Some(("column_ruler", row, ruler_x, ruler_x + 1));
                 }
-                let line_idx = row - (p_inner_y + 2);
+                let line_idx = row - canvas_r.y;
                 match line_idx {
                     0 => {
-                        let end = (p_inner_x + 5 + 16).min(max_x);
-                        if col >= p_inner_x + 5 && col < end {
-                            return Some(("text", row, p_inner_x + 5, end));
+                        let end = (canvas_r.x + 16).min(c_max_x);
+                        if col < end {
+                            return Some(("text", row, canvas_r.x, end));
                         }
                     }
                     1 => {
-                        let end = (p_inner_x + 5 + 9).min(max_x);
-                        if col >= p_inner_x + 5 && col < end {
-                            return Some(("text", row, p_inner_x + 5, end));
+                        let end = (canvas_r.x + 9).min(c_max_x);
+                        if col < end {
+                            return Some(("text", row, canvas_r.x, end));
                         }
                     }
                     2 => {
-                        if col >= p_inner_x + 5 && col < p_inner_x + 7 {
-                            return Some(("whitespace", row, p_inner_x + 5, p_inner_x + 7));
+                        if col < canvas_r.x + 2 {
+                            return Some(("whitespace", row, canvas_r.x, canvas_r.x + 2));
                         }
-                        let end = (p_inner_x + 7 + 16).min(max_x);
-                        if col >= p_inner_x + 7 && col < end {
-                            return Some(("highlight", row, p_inner_x + 7, end));
+                        let end = (canvas_r.x + 2 + 16).min(c_max_x);
+                        if col >= canvas_r.x + 2 && col < end {
+                            return Some(("highlight", row, canvas_r.x + 2, end));
                         }
                     }
                     3 => {
-                        if col >= p_inner_x + 5 && col < p_inner_x + 7 {
-                            return Some(("whitespace", row, p_inner_x + 5, p_inner_x + 7));
+                        if col < canvas_r.x + 2 {
+                            return Some(("whitespace", row, canvas_r.x, canvas_r.x + 2));
                         }
-                        let txt_end = (p_inner_x + 7 + 17).min(max_x);
-                        if col >= p_inner_x + 7 && col < txt_end {
-                            return Some(("text", row, p_inner_x + 7, txt_end));
+                        let txt_end = (canvas_r.x + 2 + 17).min(c_max_x);
+                        if col >= canvas_r.x + 2 && col < txt_end {
+                            return Some(("text", row, canvas_r.x + 2, txt_end));
                         }
-                        let sel_end = (p_inner_x + 24 + 4).min(max_x);
-                        if col >= p_inner_x + 24 && col < sel_end {
-                            return Some(("selection", row, p_inner_x + 24, sel_end));
+                        let sel_end = (canvas_r.x + 19 + 4).min(c_max_x);
+                        if col >= canvas_r.x + 19 && col < sel_end {
+                            return Some(("selection", row, canvas_r.x + 19, sel_end));
                         }
                     }
                     4 => {
-                        let end = (p_inner_x + 5 + 5).min(max_x);
-                        if col >= p_inner_x + 5 && col < end {
-                            return Some(("text", row, p_inner_x + 5, end));
+                        let end = (canvas_r.x + 5).min(c_max_x);
+                        if col < end {
+                            return Some(("text", row, canvas_r.x, end));
                         }
                     }
                     5 => {
-                        if col >= p_inner_x + 5 && col < p_inner_x + 7 {
-                            return Some(("whitespace", row, p_inner_x + 5, p_inner_x + 7));
+                        if col < canvas_r.x + 2 {
+                            return Some(("whitespace", row, canvas_r.x, canvas_r.x + 2));
                         }
-                        let end = (p_inner_x + 7 + 23).min(max_x);
-                        if col >= p_inner_x + 7 && col < end {
-                            return Some(("text", row, p_inner_x + 7, end));
+                        let end = (canvas_r.x + 2 + 23).min(c_max_x);
+                        if col >= canvas_r.x + 2 && col < end {
+                            return Some(("text", row, canvas_r.x + 2, end));
                         }
                     }
                     _ => {}
@@ -2933,18 +3408,6 @@ fn hit_test_preview_with_styles(
         }
         PreviewMode::MenuEditor => {
             let bot_y = right_area.y + right_area.height.saturating_sub(1);
-            let footer_y = bot_y.saturating_sub(1);
-            let panels_y = p_inner_y;
-            let panels_h = footer_y.saturating_sub(panels_y);
-            let left_w = p_avail_w / 2;
-            let right_w = p_avail_w.saturating_sub(left_w);
-            let tree_rect = Rect::new(p_inner_x, panels_y, left_w, panels_h);
-            let insp_rect = Rect::new(p_inner_x + left_w, panels_y, right_w, panels_h);
-
-            // Bottom border and footer help gutter
-            if row == footer_y {
-                return Some(("footer", row, p_inner_x, p_inner_x + p_avail_w));
-            }
             if row == bot_y {
                 return Some((
                     "border_horizontal",
@@ -2954,21 +3417,53 @@ fn hit_test_preview_with_styles(
                 ));
             }
 
-            // Interior panel borders -> Inner Border color
-            if (row == panels_y || row == panels_y + panels_h.saturating_sub(1))
-                && col >= p_inner_x
-                && col < p_inner_x + p_avail_w
-            {
-                return Some(("inner_border", row, p_inner_x, p_inner_x + p_avail_w));
+            let geom = bashmenu_tui::solve_menuedit_layout(
+                right_area,
+                &layouts.menuedit,
+                locale_dir,
+                false,
+            );
+            let tree_rect = geom.tree_rect;
+            let insp_rect = geom.inspector_rect;
+
+            if let Some(f_rect) = geom.footer_rect {
+                if row >= f_rect.y
+                    && row < f_rect.y + f_rect.height
+                    && col >= f_rect.x
+                    && col < f_rect.x + f_rect.width
+                {
+                    return Some(("footer", row, f_rect.x, f_rect.x + f_rect.width));
+                }
             }
-            if (col == tree_rect.x
-                || col == tree_rect.x + tree_rect.width.saturating_sub(1)
-                || col == insp_rect.x
-                || col == insp_rect.x + insp_rect.width.saturating_sub(1))
-                && row >= panels_y
-                && row < panels_y + panels_h
-            {
-                return Some(("inner_border", row, col, col + 1));
+
+            // Interior panel borders & clickable pane titles
+            for (pane_idx, pane) in [tree_rect, insp_rect].into_iter().enumerate() {
+                if pane.width >= 2
+                    && pane.height >= 2
+                    && row >= pane.y
+                    && row < pane.y + pane.height
+                    && col >= pane.x
+                    && col < pane.x + pane.width
+                {
+                    if row == pane.y {
+                        let (title_start, title_len) = if pane_idx == 0 {
+                            (pane.x + 2, 18u16) // "[ Menu Structure ]"
+                        } else {
+                            (pane.x + 4, 22u16) // "[ Property Inspector ]"
+                        };
+                        let title_end = (title_start + title_len).min(pane.x + pane.width - 1);
+                        if col >= title_start && col < title_end {
+                            return Some(("title", row, title_start, title_end));
+                        }
+                        return Some(("inner_border", row, pane.x, pane.x + pane.width));
+                    }
+                    if row == pane.y + pane.height - 1 {
+                        return Some(("inner_border", row, pane.x, pane.x + pane.width));
+                    }
+                    if col == pane.x || col == pane.x + pane.width - 1 {
+                        return Some(("inner_border", row, col, col + 1));
+                    }
+                }
             }
 
             // Inside Tree panel
@@ -3007,7 +3502,21 @@ fn hit_test_preview_with_styles(
                 && row > insp_rect.y
                 && row < insp_rect.y + insp_rect.height.saturating_sub(1)
             {
-                if row == insp_rect.y + 1 || row == insp_rect.y + 4 {
+                let insp_inner = Rect::new(
+                    insp_rect.x + 1,
+                    insp_rect.y + 1,
+                    insp_rect.width.saturating_sub(2),
+                    insp_rect.height.saturating_sub(2),
+                );
+                let insp_geom = bashmenu_tui::solve_menuedit_inspector_layout(
+                    insp_inner,
+                    &layouts.menuedit_inspector,
+                    locale_dir,
+                    true,
+                    4,
+                );
+                let py = insp_geom.properties_rect.y;
+                if row == py || row == py + 3 {
                     return Some((
                         "accent",
                         row,
@@ -3015,7 +3524,7 @@ fn hit_test_preview_with_styles(
                         insp_rect.x + insp_rect.width.saturating_sub(1),
                     ));
                 }
-                if row == insp_rect.y + 3 {
+                if row == py + 2 {
                     return Some((
                         "shortcut_key",
                         row,
@@ -3113,7 +3622,7 @@ fn hit_test_preview_with_styles(
             None
         }
         PreviewMode::ThemeEditor => {
-            let layout = themeedit_cli::theme_editor_preview_layout(right_area);
+            let layout = theme_editor_preview_layout_with_template(right_area, &layouts.themeedit);
             if row == layout.div_y {
                 return Some(("divider", row, p_inner_x, p_inner_x + p_avail_w));
             }
@@ -3386,76 +3895,94 @@ fn hit_test_preview_with_styles(
             ))
         }
         PreviewMode::ShortcutEditor => {
-            let bot_y = right_area.y + right_area.height.saturating_sub(1);
-            let footer_y = bot_y.saturating_sub(1);
-            let div_y = footer_y.saturating_sub(1);
-            if row == div_y {
-                return Some(("divider", row, p_inner_x, p_inner_x + p_avail_w));
-            }
-            if row == footer_y {
-                return Some(("help_text", row, p_inner_x, p_inner_x + p_avail_w));
+            let p_avail_h = right_area.height.saturating_sub(2);
+            let se_canvas = Rect::new(p_inner_x, p_inner_y, p_avail_w, p_avail_h);
+            let geom = bashmenu_tui::solve_shortcutedit_layout(
+                se_canvas,
+                &layouts.shortcutedit,
+                locale_dir,
+                2,
+                false,
+            );
+
+            if let Some(f_rect) = geom.footer_rect {
+                if f_rect.height >= 2 && row == f_rect.y {
+                    return Some(("divider", row, f_rect.x, f_rect.x + f_rect.width));
+                }
+                if row >= f_rect.y
+                    && row < f_rect.y + f_rect.height
+                    && col >= f_rect.x
+                    && col < f_rect.x + f_rect.width
+                {
+                    return Some(("help_text", row, f_rect.x, f_rect.x + f_rect.width));
+                }
             }
 
-            let list_h = div_y.saturating_sub(p_inner_y).max(3);
-            let left_w = p_avail_w / 2;
-            let right_w = p_avail_w.saturating_sub(left_w);
-            let list_rect = Rect::new(p_inner_x, p_inner_y, left_w, list_h);
-            let insp_rect = Rect::new(p_inner_x + left_w, p_inner_y, right_w, list_h);
+            let list_rect = geom.shortcuts_rect;
+            let insp_rect = geom.inspector_rect;
 
-            if row == p_inner_y {
+            if row == list_rect.y {
                 let left_title_end = (list_rect.x + 24).min(list_rect.right().saturating_sub(1));
                 if col > list_rect.x && col < left_title_end {
                     return Some(("title", row, list_rect.x + 1, left_title_end));
                 }
+            }
+            if row == insp_rect.y {
                 let right_title_end = (insp_rect.x + 24).min(insp_rect.right().saturating_sub(1));
                 if col > insp_rect.x && col < right_title_end {
                     return Some(("title", row, insp_rect.x + 1, right_title_end));
                 }
             }
-            if row > p_inner_y && row < list_rect.bottom().saturating_sub(1) {
-                if col > list_rect.x && col < list_rect.right().saturating_sub(1) {
-                    if row == p_inner_y + 1 {
-                        return Some((
-                            "highlight",
-                            row,
-                            list_rect.x + 1,
-                            list_rect.right().saturating_sub(1),
-                        ));
-                    }
-                    if col > list_rect.x && col < list_rect.x + 10 {
-                        return Some(("key_color", row, list_rect.x + 1, list_rect.x + 10));
-                    }
+            if row > list_rect.y
+                && row < list_rect.bottom().saturating_sub(1)
+                && col > list_rect.x
+                && col < list_rect.right().saturating_sub(1)
+            {
+                if row == list_rect.y + 1 {
                     return Some((
-                        "text",
+                        "highlight",
                         row,
-                        list_rect.x + 10,
+                        list_rect.x + 1,
                         list_rect.right().saturating_sub(1),
                     ));
                 }
-                if col > insp_rect.x && col < insp_rect.right().saturating_sub(1) {
-                    if row == p_inner_y + 1 || row == p_inner_y + 3 {
-                        return Some((
-                            "accent",
-                            row,
-                            insp_rect.x + 2,
-                            insp_rect.right().saturating_sub(2),
-                        ));
-                    }
-                    if row == p_inner_y + 5 {
-                        return Some((
-                            "help_text",
-                            row,
-                            insp_rect.x + 2,
-                            insp_rect.right().saturating_sub(2),
-                        ));
-                    }
+                if col > list_rect.x && col < list_rect.x + 10 {
+                    return Some(("key_color", row, list_rect.x + 1, list_rect.x + 10));
+                }
+                return Some((
+                    "text",
+                    row,
+                    list_rect.x + 10,
+                    list_rect.right().saturating_sub(1),
+                ));
+            }
+            if row > insp_rect.y
+                && row < insp_rect.bottom().saturating_sub(1)
+                && col > insp_rect.x
+                && col < insp_rect.right().saturating_sub(1)
+            {
+                if row == insp_rect.y + 1 || row == insp_rect.y + 3 {
                     return Some((
-                        "text",
+                        "accent",
                         row,
                         insp_rect.x + 2,
                         insp_rect.right().saturating_sub(2),
                     ));
                 }
+                if row == insp_rect.y + 5 {
+                    return Some((
+                        "help_text",
+                        row,
+                        insp_rect.x + 2,
+                        insp_rect.right().saturating_sub(2),
+                    ));
+                }
+                return Some((
+                    "text",
+                    row,
+                    insp_rect.x + 2,
+                    insp_rect.right().saturating_sub(2),
+                ));
             }
             Some((
                 "background",
@@ -3473,6 +4000,7 @@ fn hit_test_preview_with_styles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use themeedit_cli::render_preview_pane_with_layout;
 
     #[test]
     fn test_hit_test_preview_toast_shortcuts_and_theme_editor() {
@@ -3971,86 +4499,60 @@ mod tests {
         let p_inner_x = right_area.x + 2;
         let p_inner_y = right_area.y + 2;
 
+        let be_canvas = Rect::new(
+            p_inner_x,
+            right_area.y + 1,
+            right_area.width.saturating_sub(4),
+            right_area.height.saturating_sub(2),
+        );
+        let be_geom = bashmenu_tui::solve_bashedit_layout(
+            be_canvas,
+            &bashmenu_tui::load_default_bashedit_layout(),
+            bashmenu_core::TextDir::Ltr,
+            true,
+            true,
+            18,
+        );
+        let cx = be_geom.canvas_rect.x;
+        let cy = be_geom.canvas_rect.y;
+
         // 2:Editor tab: line 1 "theme: \"dracula\"" -> text
         assert_eq!(
-            hit_test_preview(
-                p_inner_x + 6,
-                p_inner_y + 2,
-                right_area,
-                PreviewMode::TextEditor,
-                false
-            )
-            .map(|r| r.0),
+            hit_test_preview(cx + 1, cy, right_area, PreviewMode::TextEditor, false).map(|r| r.0),
             Some("text")
         );
         // 2:Editor tab: line 2 "terminal:" -> text
         assert_eq!(
-            hit_test_preview(
-                p_inner_x + 6,
-                p_inner_y + 3,
-                right_area,
-                PreviewMode::TextEditor,
-                false
-            )
-            .map(|r| r.0),
+            hit_test_preview(cx + 1, cy + 1, right_area, PreviewMode::TextEditor, false)
+                .map(|r| r.0),
             Some("text")
         );
         // 2:Editor tab: line 3 "alt_buffer: true" -> highlight
         assert_eq!(
-            hit_test_preview(
-                p_inner_x + 10,
-                p_inner_y + 4,
-                right_area,
-                PreviewMode::TextEditor,
-                false
-            )
-            .map(|r| r.0),
+            hit_test_preview(cx + 5, cy + 2, right_area, PreviewMode::TextEditor, false)
+                .map(|r| r.0),
             Some("highlight")
         );
         // 2:Editor tab: line 4 "show_whitespace: " -> text, "true" -> selection
         assert_eq!(
-            hit_test_preview(
-                p_inner_x + 10,
-                p_inner_y + 5,
-                right_area,
-                PreviewMode::TextEditor,
-                false
-            )
-            .map(|r| r.0),
+            hit_test_preview(cx + 5, cy + 3, right_area, PreviewMode::TextEditor, false)
+                .map(|r| r.0),
             Some("text")
         );
         assert_eq!(
-            hit_test_preview(
-                p_inner_x + 25,
-                p_inner_y + 5,
-                right_area,
-                PreviewMode::TextEditor,
-                false
-            )
-            .map(|r| r.0),
+            hit_test_preview(cx + 20, cy + 3, right_area, PreviewMode::TextEditor, false)
+                .map(|r| r.0),
             Some("selection")
         );
         // 2:Editor tab: line 5 "menu:" and line 6 "preferred_width_pct: 90" -> text
         assert_eq!(
-            hit_test_preview(
-                p_inner_x + 6,
-                p_inner_y + 6,
-                right_area,
-                PreviewMode::TextEditor,
-                false
-            )
-            .map(|r| r.0),
+            hit_test_preview(cx + 1, cy + 4, right_area, PreviewMode::TextEditor, false)
+                .map(|r| r.0),
             Some("text")
         );
         assert_eq!(
-            hit_test_preview(
-                p_inner_x + 10,
-                p_inner_y + 7,
-                right_area,
-                PreviewMode::TextEditor,
-                false
-            )
-            .map(|r| r.0),
+            hit_test_preview(cx + 5, cy + 5, right_area, PreviewMode::TextEditor, false)
+                .map(|r| r.0),
             Some("text")
         );
         // 2:Editor tab: bottom divider, 2-row help gutter, and bottom status gutter + badges
@@ -4440,7 +4942,7 @@ mod tests {
 
         // 4. Top-status layout: full-width status on top, full-width help on bottom
         let (top_status, warn) =
-            load_named_menu_layout(Some("top-status"), Some(defaults_dir.as_path()), None);
+            load_named_menu_layout(Some("menu-top-status"), Some(defaults_dir.as_path()), None);
         assert!(warn.is_none());
         let mut ts_buf = Buffer::empty(area);
         render_preview_pane_with_layout(

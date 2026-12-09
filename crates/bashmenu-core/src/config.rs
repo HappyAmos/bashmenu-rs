@@ -186,6 +186,64 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_layout: Option<String>,
 
+    /// Optional HTML layout template name for `menuedit` (e.g. `"menuedit"` or
+    /// a custom menuedit layout file in `layouts/`). Overrides theme
+    /// `menuedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menuedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `shortcutedit` (e.g.
+    /// `"shortcutedit"` or a custom file in `layouts/`). Overrides theme
+    /// `shortcutedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcutedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `bashedit` (e.g. `"bashedit"` or
+    /// a custom file in `layouts/`). Overrides theme `bashedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bashedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `themeedit` (e.g. `"themeedit"`
+    /// or a custom file in `layouts/`). Overrides theme `themeedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub themeedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for the universal modal shell (`modal.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modal_layout: Option<String>,
+
+    /// Optional HTML layout template name for 16x16 grid picker modals (`modal-gridpicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gridpicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the color picker modal (`modal-colorpicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colorpicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the file picker modal (`modal-filepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the wallpaper config modal (`modal-background.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_layout: Option<String>,
+
+    /// Optional HTML layout template name for the spellcheck modal (`modal-spellcheck.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spellcheck_layout: Option<String>,
+
+    /// Optional HTML layout template name for the menu item edit modal (`modal-itemedit.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub itemedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for the leader settings modal (`modal-leaders.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaders_layout: Option<String>,
+
+    /// Optional HTML layout template name for the shortcut edit modal (`modal-shortcutedit.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut_modal_layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,

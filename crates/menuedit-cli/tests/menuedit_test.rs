@@ -1654,15 +1654,25 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    // Verify all 22 items exist (including menu, info, imarkdown, layout_picker, note_layout_picker & builtin) and {divider} is at the end
-    assert_eq!(ITEM_TYPES.len(), 22);
+    // Verify all 18 alpha-sorted items exist (python & picker types removed) and {divider} is at the end
+    assert_eq!(ITEM_TYPES.len(), 18);
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "menu"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "info"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "imarkdown"));
-    assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "layout_picker"));
-    assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "note_layout_picker"));
     assert!(ITEM_TYPES.iter().any(|(t, _)| *t == "builtin"));
+    assert!(!ITEM_TYPES.iter().any(|(t, _)| *t == "python"));
+    assert!(!ITEM_TYPES.iter().any(|(t, _)| *t == "theme_selector"));
+    assert!(!ITEM_TYPES.iter().any(|(t, _)| *t == "layout_picker"));
+    assert!(!ITEM_TYPES.iter().any(|(t, _)| *t == "note_layout_picker"));
     assert_eq!(ITEM_TYPES.last().unwrap().0, "{divider}");
+    // Verify alpha-numeric sorting of all non-divider types
+    let names: Vec<&str> = ITEM_TYPES[..ITEM_TYPES.len() - 1]
+        .iter()
+        .map(|(t, _)| *t)
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted, "ITEM_TYPES must be sorted alphabetically");
 
     let mut picker = ItemTypePickerModal::new("command");
     // Initially selected item should match "command"
@@ -1678,7 +1688,7 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
     let act = picker.handle_key(KeyCode::Home);
     assert_eq!(act, None);
     assert_eq!(picker.selected_idx, 0);
-    assert_eq!(ITEM_TYPES[picker.selected_idx].0, "submenu");
+    assert_eq!(ITEM_TYPES[picker.selected_idx].0, "back");
 
     // PageDown moves down by 5
     let act = picker.handle_key(KeyCode::PageDown);

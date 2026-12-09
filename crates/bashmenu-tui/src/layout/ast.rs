@@ -154,8 +154,22 @@ pub struct HrDef {
     /// Optional fill character or macro expression (e.g.
     /// `"{theme.divider.char}"`).
     pub char_expr: Option<String>,
-    /// Optional length expression (e.g. `"{theme.divider.length}"`).
+    /// Optional length expression (e.g. `"{theme.divider.length}"`, `"100%"`,
+    /// `"80%"`, or `"window"` / `"border"` to span across body padding and
+    /// connect to the outer window frame with matching T-junctions).
     pub length_expr: Option<String>,
+}
+
+impl HrDef {
+    /// Returns `true` when this divider should span across `<body>` padding
+    /// from the outer window's left border to its right border with matching
+    /// T-junction connectors (`length="window"` or `length="border"`).
+    pub fn connects_to_window(&self) -> bool {
+        self.length_expr
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| s.eq_ignore_ascii_case("window") || s.eq_ignore_ascii_case("border"))
+    }
 }
 
 /// Single cell definition (`<td>`) within a template row (`<tr>`).
@@ -182,10 +196,22 @@ pub struct CellDef {
     pub data_if: Option<String>,
     /// Theme color token name (`token="help_text"`).
     pub token: Option<String>,
+    /// Active/selected theme color token (`active-token="highlight"`).
+    pub active_token: Option<String>,
+    /// Optional per-cell border style (`border="theme|single|double|rounded|none"`).
+    pub border: SectionBorder,
+    /// Optional pane title override (`title="..."`).
+    pub title: Option<String>,
+    /// Optional sub-layout filename reference (`src="menuedit-inspector.html"`).
+    pub src: Option<String>,
+    /// Optional W3C `<object data="..." />` payload/hint associated with this slot.
+    pub object_data: Option<String>,
     /// Optional embedded `<hr />` divider definition.
     pub hr: Option<HrDef>,
     /// Literal static text inside `<td>...</td>` when no slot or `<hr>` is set.
     pub static_text: Option<String>,
+    /// Nested child sections (e.g. a `<table>` or block elements inside `<td>`).
+    pub children: Vec<SectionDef>,
 }
 
 /// Row template (`<tr>`) inside a `<tbody>` or standalone `<row>`.
@@ -255,6 +281,56 @@ pub struct SectionDef {
 }
 
 impl SectionDef {
+    /// Returns `true` if any cell in this section contains nested child
+    /// sections (e.g. `<td><table>...</table></td>`).
+    pub fn has_nested_children(&self) -> bool {
+        let SectionKind::TableBody(rows) = &self.kind else {
+            return false;
+        };
+        rows.iter()
+            .any(|row| row.cells.iter().any(|c| !c.children.is_empty()))
+    }
+
+    /// Recursively searches this section and any nested `cell.children` for a
+    /// section with `id` matching `target` (case-insensitive).
+    pub fn find_by_id(&self, target: &str) -> Option<&SectionDef> {
+        if self
+            .id
+            .as_deref()
+            .is_some_and(|sid| sid.eq_ignore_ascii_case(target))
+        {
+            return Some(self);
+        }
+        if let SectionKind::TableBody(rows) = &self.kind {
+            for row in rows {
+                for cell in &row.cells {
+                    for child in &cell.children {
+                        if let Some(found) = child.find_by_id(target) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Recursively returns `true` if any cell in this section (or any nested
+    /// `cell.children`) declares `data-slot` matching `slot_name`.
+    pub fn contains_slot(&self, slot_name: &str) -> bool {
+        let SectionKind::TableBody(rows) = &self.kind else {
+            return false;
+        };
+        rows.iter().any(|row| {
+            row.cells.iter().any(|cell| {
+                cell.slot
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(slot_name))
+                    || cell.children.iter().any(|c| c.contains_slot(slot_name))
+            })
+        })
+    }
+
     /// Returns the `<hr />` definition if this section is a standalone
     /// horizontal divider band (a `<tbody>` without `data-for` containing an `<hr />`).
     pub fn standalone_hr(&self) -> Option<&HrDef> {
@@ -340,35 +416,49 @@ impl LayoutTemplate {
         self.body.dir.or(self.dir).unwrap_or(locale_dir)
     }
 
-    /// Finds a section by its `id` attribute (case-insensitive).
+    /// Finds a section by its `id` attribute (case-insensitive), searching
+    /// recursively through nested `<td>` child tables/sections.
     pub fn section_by_id(&self, id: &str) -> Option<&SectionDef> {
-        self.body.sections.iter().find(|s| {
-            s.id.as_deref()
-                .is_some_and(|sid| sid.eq_ignore_ascii_case(id))
-        })
+        self.body.sections.iter().find_map(|s| s.find_by_id(id))
     }
 
-    /// Returns the index of a section by its `id` attribute (case-insensitive).
+    /// Returns the pre-order document index of a section by its `id` attribute
+    /// (case-insensitive), searching recursively through nested `<td>` children.
     pub fn section_index_by_id(&self, id: &str) -> Option<usize> {
-        self.body.sections.iter().position(|s| {
-            s.id.as_deref()
-                .is_some_and(|sid| sid.eq_ignore_ascii_case(id))
-        })
+        fn walk(sections: &[SectionDef], target: &str, counter: &mut usize) -> Option<usize> {
+            for sec in sections {
+                let idx = *counter;
+                *counter += 1;
+                if sec
+                    .id
+                    .as_deref()
+                    .is_some_and(|sid| sid.eq_ignore_ascii_case(target))
+                {
+                    return Some(idx);
+                }
+                if let SectionKind::TableBody(rows) = &sec.kind {
+                    for row in rows {
+                        for cell in &row.cells {
+                            if let Some(found) = walk(&cell.children, target, counter) {
+                                return Some(found);
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        }
+        let mut counter = 0usize;
+        walk(&self.body.sections, id, &mut counter)
     }
 
-    /// Returns `true` if any cell across all sections declares `data-slot`
-    /// matching `slot_name` (case-insensitive).
+    /// Returns `true` if any cell across all sections (including nested `<td>`
+    /// children) declares `data-slot` matching `slot_name` (case-insensitive).
     pub fn has_slot(&self, slot_name: &str) -> bool {
-        self.body.sections.iter().any(|sec| match &sec.kind {
-            SectionKind::TableBody(rows) => rows.iter().any(|row| {
-                row.cells.iter().any(|cell| {
-                    cell.slot
-                        .as_deref()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(slot_name))
-                })
-            }),
-            SectionKind::Widget { .. } => false,
-        })
+        self.body
+            .sections
+            .iter()
+            .any(|s| s.contains_slot(slot_name))
     }
 
     /// Returns `true` if the template declares a help gutter (`<tbody id="help">`

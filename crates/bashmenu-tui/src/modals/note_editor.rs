@@ -984,13 +984,23 @@ impl NoteEditorModal {
         );
         let content_start_y = geom.content_rect.y;
         let content_h = geom.content_rect.height as usize;
+        let side_pad: u16 = if geom.content_rect.width >= 8 { 2 } else { 0 };
+        let content_x = geom.content_rect.x.saturating_add(side_pad);
 
         // Reserve 1 column for trailing end-of-line cursor; increase right margin by 1 when scrollbar is visible
-        let mut inner_w = inner.width.saturating_sub(4).max(2) as usize;
+        let mut inner_w = geom
+            .content_rect
+            .width
+            .saturating_sub(side_pad.saturating_mul(2))
+            .max(2) as usize;
         let mut wrap_w = inner_w.saturating_sub(1).max(1);
         let (mut visual_lines, mut cursor_vis_idx) = self.compute_visual_lines(wrap_w);
         if visual_lines.len() > content_h && content_h > 0 {
-            inner_w = inner.width.saturating_sub(5).max(2) as usize;
+            inner_w = geom
+                .content_rect
+                .width
+                .saturating_sub(side_pad.saturating_mul(2) + 1)
+                .max(2) as usize;
             wrap_w = inner_w.saturating_sub(1).max(1);
             let recomputed = self.compute_visual_lines(wrap_w);
             visual_lines = recomputed.0;
@@ -1016,9 +1026,9 @@ impl NoteEditorModal {
             }
             let meta_text: String = format!("EDIT  {}", self.filepath)
                 .chars()
-                .take(inner.width.saturating_sub(4) as usize)
+                .take(hdr.width.saturating_sub(4) as usize)
                 .collect();
-            buf.set_string(inner.x + 2, hdr.y, &meta_text, hdr_style);
+            buf.set_string(hdr.x + 2, hdr.y, &meta_text, hdr_style);
         }
 
         // Render editor lines without line numbers
@@ -1029,7 +1039,7 @@ impl NoteEditorModal {
             .enumerate()
         {
             let y = content_start_y + i as u16;
-            let line_start_x = inner.x + 2 + vline.indent_margin as u16;
+            let line_start_x = content_x + vline.indent_margin as u16;
             let raw_line = &self.lines[vline.logical_row];
 
             let trimmed_raw = raw_line.trim_start();
@@ -1075,7 +1085,7 @@ impl NoteEditorModal {
             }
 
             if vline.indent_margin > 0 {
-                buf.set_string(inner.x + 2, y, " ".repeat(vline.indent_margin), line_style);
+                buf.set_string(content_x, y, " ".repeat(vline.indent_margin), line_style);
             }
 
             let cursor_style =
@@ -1148,9 +1158,22 @@ impl NoteEditorModal {
             }
         }
 
+        let dir = self
+            .layout
+            .effective_dir(bashmenu_core::active_locale_dir());
+        let win_rect = super::frame::compute_modal_rect(area, geom.dialog_w, geom.dialog_h);
+        crate::layout::render_extra_layout_items_in_window(
+            &geom.extra_items,
+            dir,
+            Some(win_rect),
+            self.layout.body.border,
+            styles,
+            buf,
+        );
+
         // Render scrollbar if note has more lines than window height (content_h)
         super::frame::render_modal_scrollbar(
-            inner.x + inner.width.saturating_sub(1),
+            geom.content_rect.x + geom.content_rect.width.saturating_sub(1),
             content_start_y,
             content_h,
             visual_lines.len(),

@@ -37,6 +37,7 @@ shortcutedit
 | `-f`, `--file` | `<FILE>` | Path to `shortcuts.yml` file. |
 | `--local` | — | Load and save in current directory. |
 | `--repo` | — | Load and save in repository `defaults/`. |
+| `--layout` | `<NAME>` | HTML layout template name (`shortcutedit` or custom). |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
@@ -83,16 +84,16 @@ Macros reference.
 ## Built-In Action Macros
 
 When a shortcut uses `type: builtin`, its `action` can reference any of the
-13 built-in BashMenu actions:
+15 built-in BashMenu actions:
 
-`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
-`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, and
-`{toggle_gutter}`.
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
+`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
+`{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
+`{select}`, and `{toggle_gutter}`.
 
-Shortcuts can also use `type: layout_picker` directly (or `{layout_picker}`
-with `type: builtin` or anywhere macros are used) to open the shared HTML
-layout picker and save the choice to `settings.layout` in `bashmenu.yml`.
+Use `type: builtin` with `{theme_picker}`, `{layout_picker}`, or
+`{note_layout_picker}` to open the theme or HTML layout pickers and save your
+choice to `bashmenu.yml`.
 
 ---
 
@@ -100,4 +101,5 @@ layout picker and save the choice to `settings.layout` in `bashmenu.yml`.
 ## Related Documentation
 
 - [schema.md — `shortcuts.yml`](schema.md#shortcuts-yml)
+- [layouts.md — HTML Layouts Reference](layouts.md)
 - [menuedit.md — `menuedit`](menuedit.md)

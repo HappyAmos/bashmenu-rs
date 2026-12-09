@@ -8,8 +8,21 @@
 
 pub mod ast;
 pub mod hit_map;
+pub mod modal_layouts;
 pub mod parser;
 pub mod solver;
+
+pub use modal_layouts::{
+    active_modal_layout, build_modal_layout_picker_modal, discover_valid_modal_layouts,
+    init_active_modal_layouts, load_default_modal_layout_kind,
+    load_modal_layout_kind_with_fallback, load_named_modal_layout_kind, measure_wrapped_text_rows,
+    set_active_modal_layout, solve_modal_layout_slots, validate_modal_layout_kind, ModalEvalFlags,
+    ModalLayoutGeometry, ModalLayoutKind, BUILTIN_DEFAULT_MODAL_BACKGROUND_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT,
+};
 
 pub use ast::{
     ActiveTagPosition, BodyDef, BorderSpec, CellDef, GutterLayoutMode, HrDef, LayoutTemplate,
@@ -18,14 +31,23 @@ pub use ast::{
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
-    load_default_menu_layout, load_default_note_layout, load_layout_with_fallback,
-    load_note_layout_with_fallback, parse_layout_template, validate_menu_layout_html,
-    validate_note_layout_html, LayoutParseError, BUILTIN_DEFAULT_MENU_LAYOUT,
-    BUILTIN_DEFAULT_NOTE_LAYOUT,
+    load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
+    load_default_menuedit_inspector_layout, load_default_menuedit_layout, load_default_note_layout,
+    load_default_shortcutedit_layout, load_default_themeedit_layout, load_layout_with_fallback,
+    load_menuedit_inspector_layout_with_fallback, load_menuedit_layout_with_fallback,
+    load_note_layout_with_fallback, load_shortcutedit_layout_with_fallback,
+    load_themeedit_layout_with_fallback, parse_layout_template, validate_bashedit_layout_html,
+    validate_menu_layout_html, validate_menuedit_inspector_layout_html,
+    validate_menuedit_layout_html, validate_note_layout_html, validate_shortcutedit_layout_html,
+    validate_themeedit_layout_html, LayoutParseError, BUILTIN_DEFAULT_BASHEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
+    BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use solver::{
-    solve_inner_rect, solve_row_cells, solve_vertical_sections, solve_window_rect, CellEval,
-    SectionEval,
+    section_border_horizontal_overhead, section_border_vertical_overhead, solve_inner_rect,
+    solve_row_cells, solve_section_tree, solve_vertical_sections, solve_window_rect, CellEval,
+    SectionEval, SolvedTreeNode,
 };
 
 use crate::style::ResolvedThemeStyles;
@@ -69,6 +91,525 @@ pub fn resolve_layout_token(styles: &ResolvedThemeStyles, token: Option<&str>) -
         Some("modal_cancel_button") => styles.modal_cancel_button,
         Some("background") => Style::default().bg(styles.background),
         _ => styles.text,
+    }
+}
+
+/// A solved extra generic HTML element (section or leaf cell) emitted by
+/// [`solve_section_tree`] that does not map to an app-specific named slot.
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
+pub enum ExtraLayoutItem {
+    /// A standalone generic section (e.g. `<h1>`, `<p>`, `<div>`, `<tbody>`, `<hr>`).
+    Section {
+        /// Cloned section definition.
+        section: SectionDef,
+        /// Solved screen-space rectangle.
+        rect: ratatui::layout::Rect,
+    },
+    /// A leaf `<td>` cell inside a multi-column container row alongside nested tables.
+    LeafCell {
+        /// Cloned cell definition.
+        cell: CellDef,
+        /// Optional parent row theme token fallback.
+        row_token: Option<String>,
+        /// Optional parent section theme token fallback.
+        section_token: Option<String>,
+        /// Solved screen-space rectangle.
+        rect: ratatui::layout::Rect,
+    },
+    /// A border-only container box (e.g. `<tbody border="theme">` wrapping
+    /// known slots or nested tables).
+    BorderBox {
+        /// Border style to draw around `rect`.
+        border: SectionBorder,
+        /// Outer screen-space rectangle.
+        rect: ratatui::layout::Rect,
+    },
+}
+
+/// Renders a [`SectionBorder`] box around `rect` (using actual `styles.borders`
+/// characters when `border == SectionBorder::Theme`) and returns the inner rect.
+pub fn render_section_border_box(
+    rect: ratatui::layout::Rect,
+    border: SectionBorder,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) -> ratatui::layout::Rect {
+    use ratatui::style::Style;
+    use ratatui::widgets::{Block, BorderType, Borders, Widget};
+
+    if rect.width == 0 || rect.height == 0 {
+        return rect;
+    }
+
+    match border {
+        SectionBorder::None => rect,
+        SectionBorder::Top => {
+            buf.set_string(
+                rect.x,
+                rect.y,
+                styles
+                    .borders
+                    .border_horizontal_top
+                    .repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            ratatui::layout::Rect::new(
+                rect.x,
+                rect.y.saturating_add(1),
+                rect.width,
+                rect.height.saturating_sub(1),
+            )
+        }
+        SectionBorder::Bottom => {
+            buf.set_string(
+                rect.x,
+                rect.y + rect.height.saturating_sub(1),
+                styles
+                    .borders
+                    .border_horizontal_bottom
+                    .repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
+        }
+        SectionBorder::Theme => {
+            let border_st = Style::default()
+                .fg(styles.inner_border)
+                .bg(styles.background);
+            let b = &styles.borders;
+            if rect.width >= 2 && rect.height >= 2 {
+                let right_x = rect.x + rect.width - 1;
+                let bot_y = rect.y + rect.height - 1;
+                let h_span = rect.width.saturating_sub(2) as usize;
+                buf.set_string(rect.x, rect.y, &b.border_top_left, border_st);
+                buf.set_string(right_x, rect.y, &b.border_top_right, border_st);
+                buf.set_string(rect.x, bot_y, &b.border_bottom_left, border_st);
+                buf.set_string(right_x, bot_y, &b.border_bottom_right, border_st);
+                if h_span > 0 {
+                    buf.set_string(
+                        rect.x + 1,
+                        rect.y,
+                        b.border_horizontal_top.repeat(h_span),
+                        border_st,
+                    );
+                    buf.set_string(
+                        rect.x + 1,
+                        bot_y,
+                        b.border_horizontal_bottom.repeat(h_span),
+                        border_st,
+                    );
+                }
+                for y in (rect.y + 1)..bot_y {
+                    buf.set_string(rect.x, y, &b.border_vertical_left, border_st);
+                    buf.set_string(right_x, y, &b.border_vertical_right, border_st);
+                }
+            }
+            ratatui::layout::Rect::new(
+                rect.x.saturating_add(1),
+                rect.y.saturating_add(1),
+                rect.width.saturating_sub(2),
+                rect.height.saturating_sub(2),
+            )
+        }
+        SectionBorder::Single | SectionBorder::Double | SectionBorder::Rounded => {
+            let btype = match border {
+                SectionBorder::Double => BorderType::Double,
+                SectionBorder::Rounded => BorderType::Rounded,
+                _ => BorderType::Plain,
+            };
+            let blk = Block::default()
+                .borders(Borders::ALL)
+                .border_type(btype)
+                .border_style(Style::default().fg(styles.inner_border))
+                .style(Style::default().bg(styles.background));
+            blk.render(rect, buf);
+            ratatui::layout::Rect::new(
+                rect.x.saturating_add(1),
+                rect.y.saturating_add(1),
+                rect.width.saturating_sub(2),
+                rect.height.saturating_sub(2),
+            )
+        }
+    }
+}
+
+/// Renders a horizontal `<hr />` divider.
+///
+/// When `hr.connects_to_window()` is `true` (`length="window"` or
+/// `length="border"`) and a valid `window_rect` is supplied, the divider spans
+/// across `<body>` padding to the outer window's left and right walls and draws
+/// matching T-junction connectors (`├`/`┤`, `╟`/`╢`, `╞`/`╡`, `╠`/`╣`, `+`,
+/// etc.) whenever `body_border` is not [`BorderSpec::None`].
+///
+/// Otherwise, the divider renders inside `div_rect` (centering percentage
+/// lengths `< 100%`, or spanning full `div_rect.width` for `"100%"` / unset).
+pub fn render_hr_divider(
+    div_rect: ratatui::layout::Rect,
+    hr: &HrDef,
+    window_rect: Option<ratatui::layout::Rect>,
+    body_border: BorderSpec,
+    token: Option<&str>,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    if div_rect.width == 0 || div_rect.height == 0 {
+        return;
+    }
+
+    let ch = hr
+        .char_expr
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('{'))
+        .unwrap_or("─");
+
+    let mut line_style = resolve_layout_token(styles, token.or(Some("divider")));
+    if line_style.bg.is_none() || line_style.bg == Some(ratatui::style::Color::Reset) {
+        line_style = line_style.bg(styles.background);
+    }
+
+    if hr.connects_to_window() {
+        if let Some(win_r) = window_rect.filter(|r| r.width > 0 && r.height > 0) {
+            if !matches!(body_border, BorderSpec::None) && win_r.width >= 2 {
+                let b = &styles.borders;
+                let border_style = Style::default().fg(styles.border).bg(styles.background);
+                let lt = crate::borders::ResolvedWindowBorders::resolve_left_tee(
+                    &b.border_vertical_left,
+                    ch,
+                    &b.left_tee,
+                );
+                let rt = crate::borders::ResolvedWindowBorders::resolve_right_tee(
+                    &b.border_vertical_right,
+                    ch,
+                    &b.right_tee,
+                );
+                buf.set_string(win_r.x, div_rect.y, lt, border_style);
+                buf.set_string(win_r.x + win_r.width - 1, div_rect.y, rt, border_style);
+                let span = win_r.width.saturating_sub(2) as usize;
+                if span > 0 {
+                    let rep = ch.repeat(span);
+                    let clipped: String = rep.chars().take(span).collect();
+                    buf.set_string(win_r.x + 1, div_rect.y, &clipped, line_style);
+                }
+            } else {
+                let span = win_r.width as usize;
+                let rep = ch.repeat(span);
+                let clipped: String = rep.chars().take(span).collect();
+                buf.set_string(win_r.x, div_rect.y, &clipped, line_style);
+            }
+            return;
+        }
+    }
+
+    let pct_opt = hr
+        .length_expr
+        .as_deref()
+        .and_then(|s| s.trim().strip_suffix('%'))
+        .and_then(|n| n.trim().parse::<u16>().ok());
+    let (draw_x, draw_w) = match pct_opt {
+        Some(pct) if pct < 100 => {
+            let w = ((u32::from(div_rect.width) * u32::from(pct)) / 100).max(1) as u16;
+            let x = div_rect
+                .x
+                .saturating_add(div_rect.width.saturating_sub(w) / 2);
+            (x, w)
+        }
+        _ => (div_rect.x, div_rect.width),
+    };
+    let rep = ch.repeat(draw_w as usize);
+    let clipped: String = rep.chars().take(draw_w as usize).collect();
+    buf.set_string(draw_x, div_rect.y, &clipped, line_style);
+}
+
+/// Renders all [`ExtraLayoutItem`]s produced by a layout geometry solver.
+pub fn render_extra_layout_items(
+    items: &[ExtraLayoutItem],
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    render_extra_layout_items_in_window(items, dir, None, BorderSpec::None, styles, buf);
+}
+
+/// Renders all [`ExtraLayoutItem`]s with outer window context so any `<hr
+/// length="window" />` divider inside extra sections or leaf cells can span
+/// across `<body>` padding and connect to the outer window frame with matching
+/// T-junctions.
+pub fn render_extra_layout_items_in_window(
+    items: &[ExtraLayoutItem],
+    dir: bashmenu_core::TextDir,
+    window_rect: Option<ratatui::layout::Rect>,
+    body_border: BorderSpec,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    for item in items {
+        match item {
+            ExtraLayoutItem::Section { section, rect } => {
+                render_generic_layout_section_in_window(
+                    *rect,
+                    section,
+                    dir,
+                    window_rect,
+                    body_border,
+                    styles,
+                    buf,
+                );
+            }
+            ExtraLayoutItem::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                render_generic_leaf_cell_in_window(
+                    *rect,
+                    cell,
+                    row_token.as_deref(),
+                    section_token.as_deref(),
+                    dir,
+                    window_rect,
+                    body_border,
+                    styles,
+                    buf,
+                );
+            }
+            ExtraLayoutItem::BorderBox { border, rect } => {
+                let _ = render_section_border_box(*rect, *border, styles, buf);
+            }
+        }
+    }
+}
+
+/// Renders a single leaf `<td>` cell emitted by [`solve_section_tree`] inside
+/// its solved `rect` (supporting borders, `<hr />`, and static text).
+pub fn render_generic_leaf_cell(
+    rect: ratatui::layout::Rect,
+    cell: &CellDef,
+    row_token: Option<&str>,
+    section_token: Option<&str>,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    render_generic_leaf_cell_in_window(
+        rect,
+        cell,
+        row_token,
+        section_token,
+        dir,
+        None,
+        BorderSpec::None,
+        styles,
+        buf,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_generic_leaf_cell_in_window(
+    rect: ratatui::layout::Rect,
+    cell: &CellDef,
+    row_token: Option<&str>,
+    section_token: Option<&str>,
+    dir: bashmenu_core::TextDir,
+    window_rect: Option<ratatui::layout::Rect>,
+    body_border: BorderSpec,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    use unicode_width::UnicodeWidthStr;
+
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+
+    let inner = match cell.border {
+        SectionBorder::None => rect,
+        SectionBorder::Top => {
+            buf.set_string(
+                rect.x,
+                rect.y,
+                "─".repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            ratatui::layout::Rect::new(
+                rect.x,
+                rect.y.saturating_add(1),
+                rect.width,
+                rect.height.saturating_sub(1),
+            )
+        }
+        SectionBorder::Bottom => {
+            buf.set_string(
+                rect.x,
+                rect.y + rect.height.saturating_sub(1),
+                "─".repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
+        }
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => render_section_border_box(rect, cell.border, styles, buf),
+    };
+
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    if let Some(ref hr) = cell.hr {
+        let tok = cell.token.as_deref().or(row_token).or(section_token);
+        render_hr_divider(inner, hr, window_rect, body_border, tok, styles, buf);
+    } else if let Some(ref txt) = cell.static_text {
+        let st = resolve_layout_token(
+            styles,
+            cell.token.as_deref().or(row_token).or(section_token),
+        );
+        let clipped: String = txt.chars().take(inner.width as usize).collect();
+        let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
+        let x = match bashmenu_core::resolve_align(cell.align, dir) {
+            bashmenu_core::ResolvedAlign::Left => inner.x,
+            bashmenu_core::ResolvedAlign::Center => {
+                inner.x.saturating_add(inner.width.saturating_sub(vis) / 2)
+            }
+            bashmenu_core::ResolvedAlign::Right => {
+                inner.x.saturating_add(inner.width.saturating_sub(vis))
+            }
+        };
+        buf.set_string(x, inner.y, &clipped, st);
+    }
+}
+
+/// Renders any generic/non-specialized layout `<tbody>` section (spacers,
+/// standalone `<hr />` dividers, bordered boxes, or static `<td>` text rows)
+/// inside its solved `rect`.
+pub fn render_generic_layout_section(
+    rect: ratatui::layout::Rect,
+    sec: &SectionDef,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    render_generic_layout_section_in_window(rect, sec, dir, None, BorderSpec::None, styles, buf);
+}
+
+fn render_generic_layout_section_in_window(
+    rect: ratatui::layout::Rect,
+    sec: &SectionDef,
+    dir: bashmenu_core::TextDir,
+    window_rect: Option<ratatui::layout::Rect>,
+    body_border: BorderSpec,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    use unicode_width::UnicodeWidthStr;
+
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+
+    if let Some(hr) = sec.standalone_hr() {
+        render_hr_divider(
+            rect,
+            hr,
+            window_rect,
+            body_border,
+            sec.token.as_deref(),
+            styles,
+            buf,
+        );
+        return;
+    }
+
+    let inner = match sec.border {
+        SectionBorder::None => rect,
+        SectionBorder::Top => {
+            buf.set_string(
+                rect.x,
+                rect.y,
+                "─".repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            ratatui::layout::Rect::new(
+                rect.x,
+                rect.y.saturating_add(1),
+                rect.width,
+                rect.height.saturating_sub(1),
+            )
+        }
+        SectionBorder::Bottom => {
+            buf.set_string(
+                rect.x,
+                rect.y + rect.height.saturating_sub(1),
+                "─".repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
+        }
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => render_section_border_box(rect, sec.border, styles, buf),
+    };
+
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let SectionKind::TableBody(rows) = &sec.kind else {
+        return;
+    };
+
+    for (r_idx, row) in rows.iter().take(inner.height as usize).enumerate() {
+        let row_y = inner.y + r_idx as u16;
+        let row_rect = ratatui::layout::Rect::new(inner.x, row_y, inner.width, 1);
+        let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
+            let cw = cell
+                .static_text
+                .as_deref()
+                .map(|t| UnicodeWidthStr::width(t) as u16)
+                .unwrap_or(row_rect.width);
+            CellEval {
+                visible: true,
+                content_width: cw,
+            }
+        });
+        for (c_idx, c_rect) in solved_cells {
+            if c_rect.width == 0 {
+                continue;
+            }
+            let cell = &row.cells[c_idx];
+            if let Some(ref hr) = cell.hr {
+                let tok = cell
+                    .token
+                    .as_deref()
+                    .or(row.token.as_deref())
+                    .or(sec.token.as_deref());
+                render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
+            } else if let Some(ref txt) = cell.static_text {
+                let st = resolve_layout_token(
+                    styles,
+                    cell.token
+                        .as_deref()
+                        .or(row.token.as_deref())
+                        .or(sec.token.as_deref()),
+                );
+                let clipped: String = txt.chars().take(c_rect.width as usize).collect();
+                let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
+                let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                    bashmenu_core::ResolvedAlign::Left => c_rect.x,
+                    bashmenu_core::ResolvedAlign::Center => c_rect
+                        .x
+                        .saturating_add(c_rect.width.saturating_sub(vis) / 2),
+                    bashmenu_core::ResolvedAlign::Right => {
+                        c_rect.x.saturating_add(c_rect.width.saturating_sub(vis))
+                    }
+                };
+                buf.set_string(x, c_rect.y, &clipped, st);
+            }
+        }
     }
 }
 
@@ -364,6 +905,8 @@ pub struct NoteLayoutGeometry {
     pub header_token: Option<String>,
     /// Optional custom divider character from `<hr char="..." />`.
     pub divider_char: Option<String>,
+    /// Any additional generic HTML sections or leaf cells declared in the note layout.
+    pub extra_items: Vec<ExtraLayoutItem>,
 }
 
 /// Evaluates `data-if` predicates for note layout sections.
@@ -407,7 +950,7 @@ pub fn solve_note_layout(
         .min(max_avail_h)
         .max(10.min(max_avail_h));
 
-    // Apply top/bottom body padding inside the modal inner rect (clamping safely)
+    // Apply body padding inside the modal inner rect (clamping safely)
     let pad_top = layout.body.padding.top.min(inner.height.saturating_sub(1));
     let pad_bottom = layout
         .body
@@ -421,7 +964,8 @@ pub fn solve_note_layout(
         inner.height.saturating_sub(pad_top + pad_bottom),
     );
 
-    let solved = solve_vertical_sections(usable, &layout.body.sections, |sec| {
+    let dir = layout.effective_dir(bashmenu_core::active_locale_dir());
+    let eval_sec = |sec: &SectionDef| -> SectionEval {
         let visible = eval_note_data_if(sec.data_if.as_deref(), is_viewer, has_meta);
         let id_lower = sec
             .id
@@ -438,7 +982,9 @@ pub fn solve_note_layout(
             content_height,
             expanded: false,
         }
-    });
+    };
+
+    let solved_nodes = solve_section_tree(usable, &layout.body.sections, dir, &eval_sec);
 
     let mut header_rect = None;
     let mut content_rect = usable;
@@ -447,52 +993,81 @@ pub fn solve_note_layout(
     let mut footer_token = None;
     let mut header_token = None;
     let mut divider_char = None;
+    let mut extra_items = Vec::new();
 
-    for (sec_idx, rect) in solved {
-        if rect.height == 0 {
-            continue;
-        }
-        let sec = &layout.body.sections[sec_idx];
-        let id_lower = sec
-            .id
-            .as_deref()
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
-        match id_lower.as_str() {
-            "header" => {
-                header_rect = Some(rect);
-                if let SectionKind::TableBody(rows) = &sec.kind {
-                    header_token = rows
-                        .first()
-                        .and_then(|r| r.cells.first())
-                        .and_then(|c| c.token.clone())
-                        .or_else(|| sec.token.clone());
+    for node in solved_nodes {
+        match node {
+            SolvedTreeNode::BorderBox { border, rect } => {
+                if rect.width > 0 && rect.height > 0 {
+                    extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
-            "content" => {
-                content_rect = rect;
-            }
-            "divider" => {
-                divider_rect = Some(rect);
-                if let SectionKind::TableBody(rows) = &sec.kind {
-                    divider_char = rows
-                        .first()
-                        .and_then(|r| r.cells.first())
-                        .and_then(|c| c.hr.as_ref())
-                        .and_then(|hr| hr.char_expr.clone());
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                if rect.width > 0 && rect.height > 0 {
+                    extra_items.push(ExtraLayoutItem::LeafCell {
+                        cell: cell.clone(),
+                        row_token: row_token.map(str::to_string),
+                        section_token: section_token.map(str::to_string),
+                        rect,
+                    });
                 }
             }
-            "footer" => {
-                footer_rect = Some(rect);
-                if let SectionKind::TableBody(rows) = &sec.kind {
-                    footer_token = rows
-                        .first()
-                        .and_then(|r| r.cells.first())
-                        .and_then(|c| c.token.clone())
-                        .or_else(|| sec.token.clone());
+            SolvedTreeNode::Section { section: sec, rect } => {
+                if rect.height == 0 || rect.width == 0 {
+                    continue;
+                }
+                let id_lower = sec
+                    .id
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                match id_lower.as_str() {
+                    "header" => {
+                        header_rect = Some(rect);
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            header_token = rows
+                                .first()
+                                .and_then(|r| r.cells.first())
+                                .and_then(|c| c.token.clone())
+                                .or_else(|| sec.token.clone());
+                        }
+                    }
+                    "content" => {
+                        content_rect = rect;
+                    }
+                    "divider" => {
+                        divider_rect = Some(rect);
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            divider_char = rows
+                                .first()
+                                .and_then(|r| r.cells.first())
+                                .and_then(|c| c.hr.as_ref())
+                                .and_then(|hr| hr.char_expr.clone());
+                        }
+                    }
+                    "footer" => {
+                        footer_rect = Some(rect);
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            footer_token = rows
+                                .first()
+                                .and_then(|r| r.cells.first())
+                                .and_then(|c| c.token.clone())
+                                .or_else(|| sec.token.clone());
+                        }
+                    }
+                    _ => {
+                        extra_items.push(ExtraLayoutItem::Section {
+                            section: sec.clone(),
+                            rect,
+                        });
+                    }
                 }
             }
-            _ => {}
         }
     }
 
@@ -506,6 +1081,2079 @@ pub fn solve_note_layout(
         footer_token,
         header_token,
         divider_char,
+        extra_items,
+    }
+}
+
+/// Resolves the active configuration directory whose `layouts/` subdirectory
+/// should be searched, strictly honoring `--repo`, `--local`, and `--no-config`
+/// isolation modes.
+pub fn active_layouts_config_dir() -> Option<PathBuf> {
+    match bashmenu_core::get_runtime_path_mode() {
+        bashmenu_core::RuntimePathMode::Standard => Some(bashmenu_core::get_user_config_dir()),
+        bashmenu_core::RuntimePathMode::Repo { dev_dir } => Some(dev_dir.join("defaults")),
+        bashmenu_core::RuntimePathMode::Local { config_dir } => Some(config_dir),
+        bashmenu_core::RuntimePathMode::NoConfig { .. } => None,
+    }
+}
+
+/// Discovers and loads a named `.html` `menuedit` shell layout file from the
+/// active `layouts/` directory, falling back to the compiled-in default
+/// `menuedit.html` on missing files or validation errors.
+pub fn load_named_menuedit_layout(
+    layout_name: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> (LayoutTemplate, Option<String>) {
+    let raw_name = layout_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("menuedit");
+
+    let file_name = if raw_name.ends_with(".html") {
+        raw_name.to_string()
+    } else {
+        format!("{raw_name}.html")
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(user_dir) = user_config_dir {
+        candidates.push(user_dir.join("layouts").join(&file_name));
+    }
+    if let Some(def_dir) = defaults_dir {
+        candidates.push(def_dir.join("layouts").join(&file_name));
+    }
+
+    for path in candidates {
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(src) => return load_menuedit_layout_with_fallback(raw_name, Some(&src)),
+                Err(err) => {
+                    return (
+                        load_default_menuedit_layout(),
+                        Some(format!(
+                            "Could not read menuedit layout '{}': {err}; fell back to built-in default",
+                            path.display()
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
+    if raw_name.eq_ignore_ascii_case("menuedit") || raw_name.eq_ignore_ascii_case("menuedit.html") {
+        (load_default_menuedit_layout(), None)
+    } else {
+        (
+            load_default_menuedit_layout(),
+            Some(format!(
+                "MenuEdit layout '{raw_name}' not found; fell back to built-in default"
+            )),
+        )
+    }
+}
+
+/// Scans `layouts/` directories for `.html` files matching
+/// [`validate_menuedit_layout_html`] and returns a deduplicated, sorted list of
+/// valid `menuedit` layout names (always including `"menuedit"`).
+pub fn discover_valid_menuedit_layouts(
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    found.insert("menuedit".to_string());
+
+    let dirs: Vec<PathBuf> = [user_config_dir, defaults_dir]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("layouts"))
+        .collect();
+
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_html = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+            if !is_html {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let trimmed = stem.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(src) = std::fs::read_to_string(&path) {
+                if validate_menuedit_layout_html(trimmed, &src).is_ok() {
+                    found.insert(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+/// Discovers and loads the named `.html` property inspector sub-layout
+/// referenced by a `menuedit` layout's `<td data-slot="inspector" src="...">`.
+pub fn load_named_menuedit_inspector_layout(
+    layout_name: &str,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> (LayoutTemplate, Option<String>) {
+    let raw_name = layout_name.trim();
+    if raw_name.is_empty() {
+        return (
+            load_default_menuedit_inspector_layout(),
+            Some("Empty menuedit inspector layout src; fell back to built-in default".to_string()),
+        );
+    }
+
+    let file_name = if raw_name.ends_with(".html") {
+        raw_name.to_string()
+    } else {
+        format!("{raw_name}.html")
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(user_dir) = user_config_dir {
+        candidates.push(user_dir.join("layouts").join(&file_name));
+    }
+    if let Some(def_dir) = defaults_dir {
+        candidates.push(def_dir.join("layouts").join(&file_name));
+    }
+
+    for path in candidates {
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(src) => {
+                    return load_menuedit_inspector_layout_with_fallback(raw_name, Some(&src));
+                }
+                Err(err) => {
+                    return (
+                        load_default_menuedit_inspector_layout(),
+                        Some(format!(
+                            "Could not read menuedit inspector layout '{}': {err}; fell back to built-in default",
+                            path.display()
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
+    if raw_name.eq_ignore_ascii_case("menuedit-inspector")
+        || raw_name.eq_ignore_ascii_case("menuedit-inspector.html")
+    {
+        (load_default_menuedit_inspector_layout(), None)
+    } else {
+        (
+            load_default_menuedit_inspector_layout(),
+            Some(format!(
+                "MenuEdit inspector layout '{raw_name}' not found; fell back to built-in default"
+            )),
+        )
+    }
+}
+
+/// Solved screen-space regions for the `menuedit` outer shell computed from a
+/// compiled [`LayoutTemplate`].
+#[derive(Debug, Clone)]
+pub struct MenuEditLayoutGeometry {
+    /// Outer root window [`ratatui::layout::Rect`].
+    pub window_rect: ratatui::layout::Rect,
+    /// Inner content [`ratatui::layout::Rect`] after root border and padding.
+    pub inner_rect: ratatui::layout::Rect,
+    /// Outer window border specification.
+    pub body_border: BorderSpec,
+    /// Whether the outer window draws a drop shadow.
+    pub body_shadow: bool,
+    /// Solved rectangle for the menu structure tree pane.
+    pub tree_rect: ratatui::layout::Rect,
+    /// Border style for the tree pane.
+    pub tree_border: SectionBorder,
+    /// Optional theme token for tree rows.
+    pub tree_token: Option<String>,
+    /// Optional active/selected theme token for the selected tree row.
+    pub tree_active_token: Option<String>,
+    /// Optional custom title override for the tree pane.
+    pub tree_title: Option<String>,
+    /// Solved rectangle for the property inspector pane.
+    pub inspector_rect: ratatui::layout::Rect,
+    /// Border style for the property inspector pane.
+    pub inspector_border: SectionBorder,
+    /// Required sub-layout filename declared via `src="..."` on the inspector cell.
+    pub inspector_src: String,
+    /// Optional theme token for the inspector pane.
+    pub inspector_token: Option<String>,
+    /// Optional custom title override for the inspector pane.
+    pub inspector_title: Option<String>,
+    /// Optional solved rectangle for the footer help gutter.
+    pub footer_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for the footer help gutter.
+    pub footer_token: Option<String>,
+    /// Any additional generic HTML sections or leaf cells declared in the shell layout.
+    pub extra_items: Vec<ExtraLayoutItem>,
+}
+
+/// Solves outer window, tree pane, property inspector pane, and footer
+/// rectangles for `menuedit` from `layout`.
+///
+/// Supports both side-by-side (`<tr>` with `tree` and `inspector` cells) and
+/// vertically stacked (separate `<tbody>` sections) templates, as well as
+/// automatic `dir="rtl"` mirroring.
+pub fn solve_menuedit_layout(
+    area: ratatui::layout::Rect,
+    layout: &LayoutTemplate,
+    locale_dir: bashmenu_core::TextDir,
+    footer_expanded: bool,
+) -> MenuEditLayoutGeometry {
+    let dir = layout.effective_dir(locale_dir);
+    let window_rect = solve_window_rect(area, &layout.body, dir);
+    let inner_rect = solve_inner_rect(window_rect, &layout.body);
+
+    let eval_sec = |sec: &SectionDef| -> SectionEval {
+        let id_lower = sec
+            .id
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let is_footer = id_lower == "footer" || sec.contains_slot("footer");
+        let content_height = if is_footer {
+            if footer_expanded {
+                3
+            } else {
+                2
+            }
+        } else {
+            1
+        };
+        SectionEval {
+            visible: true,
+            content_height,
+            expanded: is_footer && footer_expanded,
+        }
+    };
+    let solved_nodes = solve_section_tree(inner_rect, &layout.body.sections, dir, &eval_sec);
+
+    let mut tree_rect = ratatui::layout::Rect::default();
+    let mut tree_border = SectionBorder::Theme;
+    let mut tree_token = None;
+    let mut tree_active_token = None;
+    let mut tree_title = None;
+
+    let mut inspector_rect = ratatui::layout::Rect::default();
+    let mut inspector_border = SectionBorder::Theme;
+    let mut inspector_src = String::new();
+    let mut inspector_token = None;
+    let mut inspector_title = None;
+
+    let mut footer_rect = None;
+    let mut footer_token = None;
+    let mut extra_items = Vec::new();
+
+    for node in solved_nodes {
+        match node {
+            SolvedTreeNode::BorderBox { border, rect } => {
+                if rect.width > 0 && rect.height > 0 {
+                    extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
+                }
+            }
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                if rect.height == 0 || rect.width == 0 {
+                    continue;
+                }
+                let slot_lower = cell
+                    .slot
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                match slot_lower.as_str() {
+                    "tree" => {
+                        tree_rect = rect;
+                        tree_border = cell.border;
+                        tree_token = cell
+                            .token
+                            .clone()
+                            .or_else(|| row_token.map(str::to_string))
+                            .or_else(|| section_token.map(str::to_string));
+                        tree_active_token = cell.active_token.clone();
+                        tree_title = cell.title.clone();
+                    }
+                    "inspector" => {
+                        inspector_rect = rect;
+                        inspector_border = cell.border;
+                        if let Some(ref src) = cell.src {
+                            inspector_src = src.clone();
+                        }
+                        inspector_token = cell
+                            .token
+                            .clone()
+                            .or_else(|| row_token.map(str::to_string))
+                            .or_else(|| section_token.map(str::to_string));
+                        inspector_title = cell.title.clone();
+                    }
+                    "footer" => {
+                        footer_rect = Some(rect);
+                        footer_token = cell
+                            .token
+                            .clone()
+                            .or_else(|| row_token.map(str::to_string))
+                            .or_else(|| section_token.map(str::to_string));
+                    }
+                    _ => {
+                        extra_items.push(ExtraLayoutItem::LeafCell {
+                            cell: cell.clone(),
+                            row_token: row_token.map(str::to_string),
+                            section_token: section_token.map(str::to_string),
+                            rect,
+                        });
+                    }
+                }
+            }
+            SolvedTreeNode::Section {
+                section: sec,
+                rect: sec_rect,
+            } => {
+                if sec_rect.height == 0 || sec_rect.width == 0 {
+                    continue;
+                }
+                let SectionKind::TableBody(rows) = &sec.kind else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let Some(row) = rows.first() else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let solved_cells = solve_row_cells(sec_rect, &row.cells, dir, |_| CellEval {
+                    visible: true,
+                    content_width: sec_rect.width,
+                });
+                let mut matched_known = false;
+                let mut extra_row_cells = Vec::new();
+                for (cell_idx, cell_rect) in solved_cells {
+                    let cell = &row.cells[cell_idx];
+                    let slot_lower = cell
+                        .slot
+                        .as_deref()
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    match slot_lower.as_str() {
+                        "tree" => {
+                            matched_known = true;
+                            tree_rect = cell_rect;
+                            tree_border = if cell.border != SectionBorder::None {
+                                cell.border
+                            } else if sec.border != SectionBorder::None {
+                                sec.border
+                            } else {
+                                SectionBorder::None
+                            };
+                            tree_token = cell
+                                .token
+                                .clone()
+                                .or_else(|| row.token.clone())
+                                .or_else(|| sec.token.clone());
+                            tree_active_token = cell
+                                .active_token
+                                .clone()
+                                .or_else(|| row.active_token.clone());
+                            tree_title = cell.title.clone();
+                        }
+                        "inspector" => {
+                            matched_known = true;
+                            inspector_rect = cell_rect;
+                            inspector_border = if cell.border != SectionBorder::None {
+                                cell.border
+                            } else if sec.border != SectionBorder::None {
+                                sec.border
+                            } else {
+                                SectionBorder::None
+                            };
+                            if let Some(ref src) = cell.src {
+                                inspector_src = src.clone();
+                            }
+                            inspector_token = cell
+                                .token
+                                .clone()
+                                .or_else(|| row.token.clone())
+                                .or_else(|| sec.token.clone());
+                            inspector_title = cell.title.clone();
+                        }
+                        "footer" => {
+                            matched_known = true;
+                            footer_rect = Some(cell_rect);
+                            footer_token = cell
+                                .token
+                                .clone()
+                                .or_else(|| row.token.clone())
+                                .or_else(|| sec.token.clone());
+                        }
+                        _ => {
+                            if cell_rect.width > 0 && cell_rect.height > 0 {
+                                extra_row_cells.push(ExtraLayoutItem::LeafCell {
+                                    cell: cell.clone(),
+                                    row_token: row.token.clone(),
+                                    section_token: sec.token.clone(),
+                                    rect: cell_rect,
+                                });
+                            }
+                        }
+                    }
+                }
+                if matched_known {
+                    if matches!(
+                        sec.border,
+                        SectionBorder::Theme
+                            | SectionBorder::Single
+                            | SectionBorder::Double
+                            | SectionBorder::Rounded
+                    ) {
+                        extra_items.push(ExtraLayoutItem::BorderBox {
+                            border: sec.border,
+                            rect: sec_rect,
+                        });
+                    }
+                    extra_items.extend(extra_row_cells);
+                } else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                }
+            }
+        }
+    }
+
+    MenuEditLayoutGeometry {
+        window_rect,
+        inner_rect,
+        body_border: layout.body.border,
+        body_shadow: layout.body.shadow,
+        tree_rect,
+        tree_border,
+        tree_token,
+        tree_active_token,
+        tree_title,
+        inspector_rect,
+        inspector_border,
+        inspector_src,
+        inspector_token,
+        inspector_title,
+        footer_rect,
+        footer_token,
+        extra_items,
+    }
+}
+
+/// Solved screen-space regions inside the `menuedit` property inspector panel
+/// computed from the included inspector [`LayoutTemplate`].
+#[derive(Debug, Clone)]
+pub struct MenuEditInspectorGeometry {
+    /// Effective reading direction for inspector cells.
+    pub dir: bashmenu_core::TextDir,
+    /// Optional type header band (`<tbody id="header">`).
+    pub header_rect: Option<ratatui::layout::Rect>,
+    /// Theme token for the type header cell.
+    pub header_token: Option<String>,
+    /// Optional divider row between bands.
+    pub divider_rect: Option<ratatui::layout::Rect>,
+    /// Optional custom divider character from `<hr char="..." />`.
+    pub divider_char: Option<String>,
+    /// Scrollable properties viewport (`<tbody id="properties">`).
+    pub properties_rect: ratatui::layout::Rect,
+    /// Repeating `<tr data-for="property">` cell template for each row.
+    pub property_cells: Vec<CellDef>,
+    /// Optional row-level default token on `<tr data-for="property">`.
+    pub property_row_token: Option<String>,
+    /// Optional live preview band (`<tbody id="preview">`).
+    pub preview_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for preview label.
+    pub preview_label_token: Option<String>,
+    /// Optional theme token for preview content.
+    pub preview_token: Option<String>,
+    /// Optional empty-state band (`<tbody id="empty">`).
+    pub empty_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for the empty-state message.
+    pub empty_token: Option<String>,
+    /// Any additional generic HTML sections or leaf cells declared in the inspector layout.
+    pub extra_items: Vec<ExtraLayoutItem>,
+}
+
+/// Evaluates `data-if` predicates for `menuedit-inspector` sections.
+fn eval_inspector_data_if(cond: Option<&str>, has_selection: bool, has_preview: bool) -> bool {
+    let Some(raw) = cond.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "has_selection" | "selection" => has_selection,
+        "no_selection" | "empty" => !has_selection,
+        "has_preview" | "preview" => has_selection && has_preview,
+        _ => true,
+    }
+}
+
+/// Solves vertical bands and repeating property row templates inside the
+/// `menuedit` property inspector's inner content area.
+pub fn solve_menuedit_inspector_layout(
+    inner: ratatui::layout::Rect,
+    layout: &LayoutTemplate,
+    locale_dir: bashmenu_core::TextDir,
+    has_selection: bool,
+    preview_rows: u16,
+) -> MenuEditInspectorGeometry {
+    let dir = layout.effective_dir(locale_dir);
+    let has_preview = preview_rows > 0;
+
+    let pad_top = layout.body.padding.top.min(inner.height);
+    let pad_bottom = layout
+        .body
+        .padding
+        .bottom
+        .min(inner.height.saturating_sub(pad_top));
+    let pad_left = layout.body.padding.left.min(inner.width);
+    let pad_right = layout
+        .body
+        .padding
+        .right
+        .min(inner.width.saturating_sub(pad_left));
+
+    let usable = ratatui::layout::Rect::new(
+        inner.x.saturating_add(pad_left),
+        inner.y.saturating_add(pad_top),
+        inner.width.saturating_sub(pad_left + pad_right),
+        inner.height.saturating_sub(pad_top + pad_bottom),
+    );
+
+    let eval_sec = |sec: &SectionDef| -> SectionEval {
+        let visible = eval_inspector_data_if(sec.data_if.as_deref(), has_selection, has_preview);
+        let id_lower = sec
+            .id
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let content_height = match id_lower.as_str() {
+            "preview" => preview_rows.saturating_add(1).max(1),
+            _ => 1,
+        };
+        SectionEval {
+            visible,
+            content_height,
+            expanded: false,
+        }
+    };
+    let solved_nodes = solve_section_tree(usable, &layout.body.sections, dir, &eval_sec);
+
+    let mut header_rect = None;
+    let mut header_token = None;
+    let mut divider_rect = None;
+    let mut divider_char = None;
+    let mut properties_rect = ratatui::layout::Rect::default();
+    let mut property_cells = Vec::new();
+    let mut property_row_token = None;
+    let mut preview_rect = None;
+    let mut preview_label_token = None;
+    let mut preview_token = None;
+    let mut empty_rect = None;
+    let mut empty_token = None;
+    let mut extra_items = Vec::new();
+
+    for node in solved_nodes {
+        match node {
+            SolvedTreeNode::BorderBox { border, rect } => {
+                if rect.width > 0 && rect.height > 0 {
+                    extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
+                }
+            }
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                if rect.height > 0 && rect.width > 0 {
+                    extra_items.push(ExtraLayoutItem::LeafCell {
+                        cell: cell.clone(),
+                        row_token: row_token.map(str::to_string),
+                        section_token: section_token.map(str::to_string),
+                        rect,
+                    });
+                }
+            }
+            SolvedTreeNode::Section { section: sec, rect } => {
+                if rect.height == 0 || rect.width == 0 {
+                    continue;
+                }
+                let id_lower = sec
+                    .id
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                match id_lower.as_str() {
+                    "header" => {
+                        header_rect = Some(rect);
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            header_token = rows
+                                .first()
+                                .and_then(|r| r.cells.first())
+                                .and_then(|c| c.token.clone())
+                                .or_else(|| sec.token.clone());
+                        }
+                    }
+                    "divider" => {
+                        divider_rect = Some(rect);
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            divider_char = rows
+                                .first()
+                                .and_then(|r| r.cells.first())
+                                .and_then(|c| c.hr.as_ref())
+                                .and_then(|hr| hr.char_expr.clone());
+                        }
+                    }
+                    "properties" => {
+                        properties_rect = rect;
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            if let Some(prop_row) = rows.iter().find(|r| {
+                                r.data_for
+                                    .as_deref()
+                                    .is_some_and(|f| f.eq_ignore_ascii_case("property"))
+                            }) {
+                                property_cells = prop_row.cells.clone();
+                                property_row_token =
+                                    prop_row.token.clone().or_else(|| sec.token.clone());
+                            }
+                        }
+                    }
+                    "preview" => {
+                        preview_rect = Some(rect);
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            for row in rows {
+                                for cell in &row.cells {
+                                    if cell
+                                        .slot
+                                        .as_deref()
+                                        .is_some_and(|s| s.eq_ignore_ascii_case("preview_label"))
+                                    {
+                                        preview_label_token =
+                                            cell.token.clone().or_else(|| row.token.clone());
+                                    } else if cell
+                                        .slot
+                                        .as_deref()
+                                        .is_some_and(|s| s.eq_ignore_ascii_case("preview"))
+                                    {
+                                        preview_token =
+                                            cell.token.clone().or_else(|| row.token.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "empty" => {
+                        empty_rect = Some(rect);
+                        if let SectionKind::TableBody(rows) = &sec.kind {
+                            empty_token = rows
+                                .first()
+                                .and_then(|r| r.cells.first())
+                                .and_then(|c| c.token.clone())
+                                .or_else(|| sec.token.clone());
+                        }
+                    }
+                    _ => {
+                        extra_items.push(ExtraLayoutItem::Section {
+                            section: sec.clone(),
+                            rect,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    MenuEditInspectorGeometry {
+        dir,
+        header_rect,
+        header_token,
+        divider_rect,
+        divider_char,
+        properties_rect,
+        property_cells,
+        property_row_token,
+        preview_rect,
+        preview_label_token,
+        preview_token,
+        empty_rect,
+        empty_token,
+        extra_items,
+    }
+}
+
+/// Discovers and loads a named `.html` `shortcutedit` layout file from the
+/// active `layouts/` directory, falling back to compiled-in `shortcutedit.html`.
+pub fn load_named_shortcutedit_layout(
+    layout_name: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> (LayoutTemplate, Option<String>) {
+    let raw_name = layout_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("shortcutedit");
+
+    let file_name = if raw_name.ends_with(".html") {
+        raw_name.to_string()
+    } else {
+        format!("{raw_name}.html")
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(user_dir) = user_config_dir {
+        candidates.push(user_dir.join("layouts").join(&file_name));
+    }
+    if let Some(def_dir) = defaults_dir {
+        candidates.push(def_dir.join("layouts").join(&file_name));
+    }
+
+    for path in candidates {
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(src) => return load_shortcutedit_layout_with_fallback(raw_name, Some(&src)),
+                Err(err) => {
+                    return (
+                        load_default_shortcutedit_layout(),
+                        Some(format!(
+                            "Could not read shortcutedit layout '{}': {err}; fell back to built-in default",
+                            path.display()
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
+    if raw_name.eq_ignore_ascii_case("shortcutedit")
+        || raw_name.eq_ignore_ascii_case("shortcutedit.html")
+    {
+        (load_default_shortcutedit_layout(), None)
+    } else {
+        (
+            load_default_shortcutedit_layout(),
+            Some(format!(
+                "ShortcutEdit layout '{raw_name}' not found; fell back to built-in default"
+            )),
+        )
+    }
+}
+
+/// Scans `layouts/` directories for valid `shortcutedit` layout names.
+pub fn discover_valid_shortcutedit_layouts(
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    found.insert("shortcutedit".to_string());
+
+    let dirs: Vec<PathBuf> = [user_config_dir, defaults_dir]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("layouts"))
+        .collect();
+
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_html = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+            if !is_html {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let trimmed = stem.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(src) = std::fs::read_to_string(&path) {
+                if validate_shortcutedit_layout_html(trimmed, &src).is_ok() {
+                    found.insert(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+/// Solved screen-space regions for `shortcutedit` computed recursively via
+/// [`solve_section_tree`].
+#[derive(Debug, Clone)]
+pub struct ShortcutEditLayoutGeometry {
+    /// Effective reading direction.
+    pub dir: bashmenu_core::TextDir,
+    /// Outer root window [`ratatui::layout::Rect`].
+    pub window_rect: ratatui::layout::Rect,
+    /// Inner content [`ratatui::layout::Rect`].
+    pub inner_rect: ratatui::layout::Rect,
+    /// Outer window border specification.
+    pub body_border: BorderSpec,
+    /// Whether the outer window draws a drop shadow.
+    pub body_shadow: bool,
+    /// Solved rectangle for the shortcuts list pane (`data-slot="shortcuts"`).
+    pub shortcuts_rect: ratatui::layout::Rect,
+    /// Border style for the shortcuts pane.
+    pub shortcuts_border: SectionBorder,
+    /// Optional theme token for shortcuts rows.
+    pub shortcuts_token: Option<String>,
+    /// Optional active/selected theme token.
+    pub shortcuts_active_token: Option<String>,
+    /// Optional custom title override for the shortcuts pane.
+    pub shortcuts_title: Option<String>,
+    /// Optional standalone leader bar rectangle (`data-slot="leader"`).
+    pub leader_rect: Option<ratatui::layout::Rect>,
+    /// Solved rectangle for the shortcut inspector pane (`data-slot="inspector"`).
+    pub inspector_rect: ratatui::layout::Rect,
+    /// Border style for the inspector pane.
+    pub inspector_border: SectionBorder,
+    /// Optional theme token for inspector rows.
+    pub inspector_token: Option<String>,
+    /// Optional custom title override for the inspector pane.
+    pub inspector_title: Option<String>,
+    /// Optional solved rectangle for the bottom help gutter (`data-slot="footer"`).
+    pub footer_rect: Option<ratatui::layout::Rect>,
+    /// Border style for the footer section.
+    pub footer_border: SectionBorder,
+    /// Optional theme token for the footer help gutter.
+    pub footer_token: Option<String>,
+    /// Any additional generic HTML sections or nested leaf `<td>` cells.
+    pub extra_items: Vec<ExtraLayoutItem>,
+}
+
+/// Recursively solves outer window, shortcuts pane, inspector pane, footer,
+/// and any extra HTML elements/nested tables for `shortcutedit`.
+pub fn solve_shortcutedit_layout(
+    area: ratatui::layout::Rect,
+    layout: &LayoutTemplate,
+    locale_dir: bashmenu_core::TextDir,
+    footer_normal_h: u16,
+    footer_expanded: bool,
+) -> ShortcutEditLayoutGeometry {
+    let dir = layout.effective_dir(locale_dir);
+    let window_rect = solve_window_rect(area, &layout.body, dir);
+    let inner_rect = solve_inner_rect(window_rect, &layout.body);
+
+    let eval_sec = |sec: &SectionDef| -> SectionEval {
+        let id_lower = sec
+            .id
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let is_footer = id_lower == "footer" || sec.contains_slot("footer");
+        let content_height = if is_footer {
+            if footer_expanded {
+                (footer_normal_h + 1).min(3)
+            } else {
+                footer_normal_h.max(1)
+            }
+        } else {
+            1
+        };
+        SectionEval {
+            visible: true,
+            content_height,
+            expanded: is_footer && footer_expanded,
+        }
+    };
+
+    // For footer sections with a border, bump max_height / expanded_max_height by border_extra
+    let mut eff_sections = layout.body.sections.clone();
+    for sec in &mut eff_sections {
+        let is_footer = sec
+            .id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case("footer"))
+            || sec.contains_slot("footer");
+        if is_footer {
+            let border_extra: u16 = match sec.border {
+                SectionBorder::Bottom | SectionBorder::Top => 1,
+                SectionBorder::Theme
+                | SectionBorder::Single
+                | SectionBorder::Double
+                | SectionBorder::Rounded => 2,
+                SectionBorder::None => 0,
+            };
+            if border_extra > 0 {
+                if let Some(SizeSpec::Fixed(n)) = sec.max_height {
+                    sec.max_height = Some(SizeSpec::Fixed(n.saturating_add(border_extra)));
+                }
+                if let Some(SizeSpec::Fixed(n)) = sec.expanded_max_height {
+                    sec.expanded_max_height = Some(SizeSpec::Fixed(n.saturating_add(border_extra)));
+                }
+            }
+        }
+    }
+
+    let solved_nodes = solve_section_tree(inner_rect, &eff_sections, dir, &eval_sec);
+
+    let mut shortcuts_rect = ratatui::layout::Rect::default();
+    let mut shortcuts_border = SectionBorder::Theme;
+    let mut shortcuts_token = None;
+    let mut shortcuts_active_token = None;
+    let mut shortcuts_title = None;
+    let mut leader_rect = None;
+
+    let mut inspector_rect = ratatui::layout::Rect::default();
+    let mut inspector_border = SectionBorder::Theme;
+    let mut inspector_token = None;
+    let mut inspector_title = None;
+
+    let mut footer_rect = None;
+    let mut footer_border = SectionBorder::None;
+    let mut footer_token = None;
+    let mut extra_items = Vec::new();
+
+    for node in solved_nodes {
+        match node {
+            SolvedTreeNode::BorderBox { border, rect } => {
+                if rect.width > 0 && rect.height > 0 {
+                    extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
+                }
+            }
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                if rect.height == 0 || rect.width == 0 {
+                    continue;
+                }
+                let slot_lower = cell
+                    .slot
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                match slot_lower.as_str() {
+                    "shortcuts" => {
+                        shortcuts_rect = rect;
+                        shortcuts_border = cell.border;
+                        shortcuts_token = cell
+                            .token
+                            .clone()
+                            .or_else(|| row_token.map(str::to_string))
+                            .or_else(|| section_token.map(str::to_string));
+                        shortcuts_active_token = cell.active_token.clone();
+                        shortcuts_title = cell.title.clone();
+                    }
+                    "leader" => {
+                        leader_rect = Some(rect);
+                    }
+                    "inspector" => {
+                        inspector_rect = rect;
+                        inspector_border = cell.border;
+                        inspector_token = cell
+                            .token
+                            .clone()
+                            .or_else(|| row_token.map(str::to_string))
+                            .or_else(|| section_token.map(str::to_string));
+                        inspector_title = cell.title.clone();
+                    }
+                    "footer" => {
+                        footer_rect = Some(rect);
+                        footer_border = cell.border;
+                        footer_token = cell
+                            .token
+                            .clone()
+                            .or_else(|| row_token.map(str::to_string))
+                            .or_else(|| section_token.map(str::to_string));
+                    }
+                    _ => {
+                        extra_items.push(ExtraLayoutItem::LeafCell {
+                            cell: cell.clone(),
+                            row_token: row_token.map(str::to_string),
+                            section_token: section_token.map(str::to_string),
+                            rect,
+                        });
+                    }
+                }
+            }
+            SolvedTreeNode::Section {
+                section: sec,
+                rect: sec_rect,
+            } => {
+                if sec_rect.height == 0 || sec_rect.width == 0 {
+                    continue;
+                }
+                let SectionKind::TableBody(rows) = &sec.kind else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let Some(row) = rows.first() else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let solved_cells = solve_row_cells(sec_rect, &row.cells, dir, |_| CellEval {
+                    visible: true,
+                    content_width: sec_rect.width,
+                });
+                let mut matched_known = false;
+                let mut extra_row_cells = Vec::new();
+                for (cell_idx, cell_rect) in solved_cells {
+                    let cell = &row.cells[cell_idx];
+                    let slot_lower = cell
+                        .slot
+                        .as_deref()
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    match slot_lower.as_str() {
+                        "shortcuts" => {
+                            matched_known = true;
+                            shortcuts_rect = cell_rect;
+                            shortcuts_border = if cell.border != SectionBorder::None {
+                                cell.border
+                            } else {
+                                sec.border
+                            };
+                            shortcuts_token = cell
+                                .token
+                                .clone()
+                                .or_else(|| row.token.clone())
+                                .or_else(|| sec.token.clone());
+                            shortcuts_active_token = cell
+                                .active_token
+                                .clone()
+                                .or_else(|| row.active_token.clone());
+                            shortcuts_title = cell.title.clone();
+                        }
+                        "leader" => {
+                            matched_known = true;
+                            leader_rect = Some(cell_rect);
+                        }
+                        "inspector" => {
+                            matched_known = true;
+                            inspector_rect = cell_rect;
+                            inspector_border = if cell.border != SectionBorder::None {
+                                cell.border
+                            } else {
+                                sec.border
+                            };
+                            inspector_token = cell
+                                .token
+                                .clone()
+                                .or_else(|| row.token.clone())
+                                .or_else(|| sec.token.clone());
+                            inspector_title = cell.title.clone();
+                        }
+                        "footer" => {
+                            matched_known = true;
+                            footer_rect = Some(cell_rect);
+                            footer_border = if cell.border != SectionBorder::None {
+                                cell.border
+                            } else {
+                                sec.border
+                            };
+                            footer_token = cell
+                                .token
+                                .clone()
+                                .or_else(|| row.token.clone())
+                                .or_else(|| sec.token.clone());
+                        }
+                        _ => {
+                            if cell_rect.width > 0 && cell_rect.height > 0 {
+                                extra_row_cells.push(ExtraLayoutItem::LeafCell {
+                                    cell: cell.clone(),
+                                    row_token: row.token.clone(),
+                                    section_token: sec.token.clone(),
+                                    rect: cell_rect,
+                                });
+                            }
+                        }
+                    }
+                }
+                if matched_known {
+                    if matches!(
+                        sec.border,
+                        SectionBorder::Theme
+                            | SectionBorder::Single
+                            | SectionBorder::Double
+                            | SectionBorder::Rounded
+                    ) {
+                        extra_items.push(ExtraLayoutItem::BorderBox {
+                            border: sec.border,
+                            rect: sec_rect,
+                        });
+                    }
+                    extra_items.extend(extra_row_cells);
+                } else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                }
+            }
+        }
+    }
+
+    ShortcutEditLayoutGeometry {
+        dir,
+        window_rect,
+        inner_rect,
+        body_border: layout.body.border,
+        body_shadow: layout.body.shadow,
+        shortcuts_rect,
+        shortcuts_border,
+        shortcuts_token,
+        shortcuts_active_token,
+        shortcuts_title,
+        leader_rect,
+        inspector_rect,
+        inspector_border,
+        inspector_token,
+        inspector_title,
+        footer_rect,
+        footer_border,
+        footer_token,
+        extra_items,
+    }
+}
+
+/// Discovers and loads a named `.html` `bashedit` layout file from the active
+/// `layouts/` directory, falling back to compiled-in `bashedit.html`.
+pub fn load_named_bashedit_layout(
+    layout_name: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> (LayoutTemplate, Option<String>) {
+    let raw_name = layout_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("bashedit");
+
+    let file_name = if raw_name.ends_with(".html") {
+        raw_name.to_string()
+    } else {
+        format!("{raw_name}.html")
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(user_dir) = user_config_dir {
+        candidates.push(user_dir.join("layouts").join(&file_name));
+    }
+    if let Some(def_dir) = defaults_dir {
+        candidates.push(def_dir.join("layouts").join(&file_name));
+    }
+
+    for path in candidates {
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(src) => return load_bashedit_layout_with_fallback(raw_name, Some(&src)),
+                Err(err) => {
+                    return (
+                        load_default_bashedit_layout(),
+                        Some(format!(
+                            "Could not read bashedit layout '{}': {err}; fell back to built-in default",
+                            path.display()
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
+    if raw_name.eq_ignore_ascii_case("bashedit") || raw_name.eq_ignore_ascii_case("bashedit.html") {
+        (load_default_bashedit_layout(), None)
+    } else {
+        (
+            load_default_bashedit_layout(),
+            Some(format!(
+                "BashEdit layout '{raw_name}' not found; fell back to built-in default"
+            )),
+        )
+    }
+}
+
+/// Scans `layouts/` directories for valid `bashedit` layout names.
+pub fn discover_valid_bashedit_layouts(
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    found.insert("bashedit".to_string());
+
+    let dirs: Vec<PathBuf> = [user_config_dir, defaults_dir]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("layouts"))
+        .collect();
+
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_html = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+            if !is_html {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let trimmed = stem.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(src) = std::fs::read_to_string(&path) {
+                if validate_bashedit_layout_html(trimmed, &src).is_ok() {
+                    found.insert(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+/// Solved screen-space regions for `bashedit` computed recursively via
+/// [`solve_section_tree`].
+#[derive(Debug, Clone)]
+pub struct BashEditLayoutGeometry {
+    /// Effective reading direction.
+    pub dir: bashmenu_core::TextDir,
+    /// Outer root window [`ratatui::layout::Rect`].
+    pub window_rect: ratatui::layout::Rect,
+    /// Inner content [`ratatui::layout::Rect`].
+    pub inner_rect: ratatui::layout::Rect,
+    /// Outer window border specification.
+    pub body_border: BorderSpec,
+    /// Whether the outer window draws a drop shadow.
+    pub body_shadow: bool,
+    /// Optional header bar rectangle (`data-slot="header"`).
+    pub header_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for header bar.
+    pub header_token: Option<String>,
+    /// Optional tab bar rectangle (`data-slot="tabs"`).
+    pub tabs_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for tab bar.
+    pub tabs_token: Option<String>,
+    /// Solved editor band rectangle containing line numbers + canvas.
+    pub editor_rect: ratatui::layout::Rect,
+    /// Optional line-number gutter rectangle (`data-slot="line_numbers"`).
+    pub line_numbers_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for line numbers.
+    pub line_numbers_token: Option<String>,
+    /// Solved text canvas rectangle (`data-slot="canvas"`).
+    pub canvas_rect: ratatui::layout::Rect,
+    /// Optional theme token for editor canvas.
+    pub canvas_token: Option<String>,
+    /// Optional horizontal divider rectangle (`<tbody id="divider">`).
+    pub divider_rect: Option<ratatui::layout::Rect>,
+    /// Optional custom divider character from `<hr char="..." />`.
+    pub divider_char: Option<String>,
+    /// Optional help legend rectangle (`data-slot="help"`).
+    pub help_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for help legend.
+    pub help_token: Option<String>,
+    /// Optional status bar rectangle (`<tbody id="status">`).
+    pub status_rect: Option<ratatui::layout::Rect>,
+    /// Optional position indicator cell rectangle (`data-slot="position"`).
+    pub position_rect: Option<ratatui::layout::Rect>,
+    /// Optional status badges cell rectangle (`data-slot="badges"`).
+    pub badges_rect: Option<ratatui::layout::Rect>,
+    /// Any additional generic HTML sections or nested leaf `<td>` cells.
+    pub extra_items: Vec<ExtraLayoutItem>,
+}
+
+/// Evaluates `data-if` predicates for `bashedit` sections and cells.
+fn eval_bashedit_data_if(
+    cond: Option<&str>,
+    show_line_numbers: bool,
+    show_help_gutter: bool,
+) -> bool {
+    let Some(raw) = cond.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "show_line_numbers" | "line_numbers" | "lineno" => show_line_numbers,
+        "show_help_gutter" | "help_gutter" | "help" => show_help_gutter,
+        _ => true,
+    }
+}
+
+/// Recursively solves every region of `bashedit` (`header`, `tabs`,
+/// `line_numbers`, `canvas`, `divider`, `help`, `status`/`position`/`badges`,
+/// and any extra HTML elements/nested tables).
+pub fn solve_bashedit_layout(
+    area: ratatui::layout::Rect,
+    layout: &LayoutTemplate,
+    locale_dir: bashmenu_core::TextDir,
+    show_line_numbers: bool,
+    show_help_gutter: bool,
+    position_w: u16,
+) -> BashEditLayoutGeometry {
+    let dir = layout.effective_dir(locale_dir);
+    let window_rect = solve_window_rect(area, &layout.body, dir);
+    let inner_rect = solve_inner_rect(window_rect, &layout.body);
+
+    let eval_sec = |sec: &SectionDef| -> SectionEval {
+        let visible =
+            eval_bashedit_data_if(sec.data_if.as_deref(), show_line_numbers, show_help_gutter);
+        let id_lower = sec
+            .id
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let content_height = match id_lower.as_str() {
+            "help" => 2,
+            _ => 1,
+        };
+        SectionEval {
+            visible,
+            content_height,
+            expanded: false,
+        }
+    };
+
+    let solved_nodes = solve_section_tree(inner_rect, &layout.body.sections, dir, &eval_sec);
+
+    let mut header_rect = None;
+    let mut header_token = None;
+    let mut tabs_rect = None;
+    let mut tabs_token = None;
+    let mut editor_rect = ratatui::layout::Rect::default();
+    let mut line_numbers_rect = None;
+    let mut line_numbers_token = None;
+    let mut canvas_rect = ratatui::layout::Rect::default();
+    let mut canvas_token = None;
+    let mut divider_rect = None;
+    let mut divider_char = None;
+    let mut help_rect = None;
+    let mut help_token = None;
+    let mut status_rect = None;
+    let mut position_rect = None;
+    let mut badges_rect = None;
+    let mut extra_items = Vec::new();
+
+    for node in solved_nodes {
+        match node {
+            SolvedTreeNode::BorderBox { border, rect } => {
+                if rect.width > 0 && rect.height > 0 {
+                    extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
+                }
+            }
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                if rect.height == 0 || rect.width == 0 {
+                    continue;
+                }
+                if !eval_bashedit_data_if(
+                    cell.data_if.as_deref(),
+                    show_line_numbers,
+                    show_help_gutter,
+                ) {
+                    continue;
+                }
+                let slot_lower = cell
+                    .slot
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                let tok = cell
+                    .token
+                    .clone()
+                    .or_else(|| row_token.map(str::to_string))
+                    .or_else(|| section_token.map(str::to_string));
+                match slot_lower.as_str() {
+                    "header" => {
+                        header_rect = Some(rect);
+                        header_token = tok;
+                    }
+                    "tabs" => {
+                        tabs_rect = Some(rect);
+                        tabs_token = tok;
+                    }
+                    "line_numbers" => {
+                        line_numbers_rect = Some(rect);
+                        line_numbers_token = tok;
+                    }
+                    "canvas" => {
+                        canvas_rect = rect;
+                        canvas_token = tok;
+                        if editor_rect.width == 0 {
+                            editor_rect = rect;
+                        }
+                    }
+                    "help" => {
+                        help_rect = Some(rect);
+                        help_token = tok;
+                    }
+                    "position" => {
+                        position_rect = Some(rect);
+                        if status_rect.is_none() {
+                            status_rect = Some(rect);
+                        }
+                    }
+                    "badges" => {
+                        badges_rect = Some(rect);
+                        if status_rect.is_none() {
+                            status_rect = Some(rect);
+                        }
+                    }
+                    _ => {
+                        extra_items.push(ExtraLayoutItem::LeafCell {
+                            cell: cell.clone(),
+                            row_token: row_token.map(str::to_string),
+                            section_token: section_token.map(str::to_string),
+                            rect,
+                        });
+                    }
+                }
+            }
+            SolvedTreeNode::Section {
+                section: sec,
+                rect: sec_rect,
+            } => {
+                if sec_rect.height == 0 || sec_rect.width == 0 {
+                    continue;
+                }
+                let id_lower = sec
+                    .id
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                if id_lower == "divider" {
+                    divider_rect = Some(sec_rect);
+                    if let SectionKind::TableBody(rows) = &sec.kind {
+                        divider_char = rows
+                            .first()
+                            .and_then(|r| r.cells.first())
+                            .and_then(|c| c.hr.as_ref())
+                            .and_then(|hr| hr.char_expr.clone());
+                    }
+                    continue;
+                }
+                let SectionKind::TableBody(rows) = &sec.kind else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let Some(row) = rows.first() else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let solved_cells = solve_row_cells(sec_rect, &row.cells, dir, |cell| {
+                    let visible = eval_bashedit_data_if(
+                        cell.data_if.as_deref(),
+                        show_line_numbers,
+                        show_help_gutter,
+                    );
+                    let slot_lower = cell
+                        .slot
+                        .as_deref()
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    let content_width = match slot_lower.as_str() {
+                        "position" => position_w,
+                        _ => sec_rect.width,
+                    };
+                    CellEval {
+                        visible,
+                        content_width,
+                    }
+                });
+                let mut matched_known = false;
+                let mut extra_row_cells = Vec::new();
+                for (cell_idx, cell_rect) in solved_cells {
+                    let cell = &row.cells[cell_idx];
+                    let slot_lower = cell
+                        .slot
+                        .as_deref()
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    let tok = cell
+                        .token
+                        .clone()
+                        .or_else(|| row.token.clone())
+                        .or_else(|| sec.token.clone());
+                    match slot_lower.as_str() {
+                        "header" => {
+                            matched_known = true;
+                            header_rect = Some(cell_rect);
+                            header_token = tok;
+                        }
+                        "tabs" => {
+                            matched_known = true;
+                            tabs_rect = Some(cell_rect);
+                            tabs_token = tok;
+                        }
+                        "line_numbers" => {
+                            matched_known = true;
+                            editor_rect = sec_rect;
+                            line_numbers_rect = Some(cell_rect);
+                            line_numbers_token = tok;
+                        }
+                        "canvas" => {
+                            matched_known = true;
+                            editor_rect = sec_rect;
+                            canvas_rect = cell_rect;
+                            canvas_token = tok;
+                        }
+                        "help" => {
+                            matched_known = true;
+                            help_rect = Some(cell_rect);
+                            help_token = tok;
+                        }
+                        "position" => {
+                            matched_known = true;
+                            status_rect = Some(sec_rect);
+                            position_rect = Some(cell_rect);
+                        }
+                        "badges" => {
+                            matched_known = true;
+                            status_rect = Some(sec_rect);
+                            badges_rect = Some(cell_rect);
+                        }
+                        _ => {
+                            if cell_rect.width > 0 && cell_rect.height > 0 {
+                                extra_row_cells.push(ExtraLayoutItem::LeafCell {
+                                    cell: cell.clone(),
+                                    row_token: row.token.clone(),
+                                    section_token: sec.token.clone(),
+                                    rect: cell_rect,
+                                });
+                            }
+                        }
+                    }
+                }
+                if matched_known {
+                    if matches!(
+                        sec.border,
+                        SectionBorder::Theme
+                            | SectionBorder::Single
+                            | SectionBorder::Double
+                            | SectionBorder::Rounded
+                    ) {
+                        extra_items.push(ExtraLayoutItem::BorderBox {
+                            border: sec.border,
+                            rect: sec_rect,
+                        });
+                    }
+                    extra_items.extend(extra_row_cells);
+                } else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                }
+            }
+        }
+    }
+
+    BashEditLayoutGeometry {
+        dir,
+        window_rect,
+        inner_rect,
+        body_border: layout.body.border,
+        body_shadow: layout.body.shadow,
+        header_rect,
+        header_token,
+        tabs_rect,
+        tabs_token,
+        editor_rect,
+        line_numbers_rect,
+        line_numbers_token,
+        canvas_rect,
+        canvas_token,
+        divider_rect,
+        divider_char,
+        help_rect,
+        help_token,
+        status_rect,
+        position_rect,
+        badges_rect,
+        extra_items,
+    }
+}
+
+/// Builds a shared HTML `menuedit` layout picker [`crate::RadioModal`]
+/// populated with `"[ default ] (inherit)"` followed by all valid discovered
+/// `menuedit` layouts.
+pub fn build_menuedit_layout_picker_modal(
+    title: impl Into<String>,
+    prompt: impl Into<String>,
+    current_layout: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> crate::RadioModal {
+    let layouts = discover_valid_menuedit_layouts(user_config_dir, defaults_dir);
+    let mut options = Vec::with_capacity(layouts.len() + 1);
+    options.push((String::new(), "[ default ] (inherit)".to_string()));
+    for name in layouts {
+        options.push((name.clone(), name));
+    }
+    let current_val = current_layout
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    crate::RadioModal::new(title, prompt, options, current_val)
+}
+
+/// Builds a shared HTML `shortcutedit` layout picker [`crate::RadioModal`]
+/// populated with `"[ default ] (inherit)"` followed by all valid discovered
+/// `shortcutedit` layouts.
+pub fn build_shortcutedit_layout_picker_modal(
+    title: impl Into<String>,
+    prompt: impl Into<String>,
+    current_layout: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> crate::RadioModal {
+    let layouts = discover_valid_shortcutedit_layouts(user_config_dir, defaults_dir);
+    let mut options = Vec::with_capacity(layouts.len() + 1);
+    options.push((String::new(), "[ default ] (inherit)".to_string()));
+    for name in layouts {
+        options.push((name.clone(), name));
+    }
+    let current_val = current_layout
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    crate::RadioModal::new(title, prompt, options, current_val)
+}
+
+/// Builds a shared HTML `bashedit` layout picker [`crate::RadioModal`]
+/// populated with `"[ default ] (inherit)"` followed by all valid discovered
+/// `bashedit` layouts.
+pub fn build_bashedit_layout_picker_modal(
+    title: impl Into<String>,
+    prompt: impl Into<String>,
+    current_layout: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> crate::RadioModal {
+    let layouts = discover_valid_bashedit_layouts(user_config_dir, defaults_dir);
+    let mut options = Vec::with_capacity(layouts.len() + 1);
+    options.push((String::new(), "[ default ] (inherit)".to_string()));
+    for name in layouts {
+        options.push((name.clone(), name));
+    }
+    let current_val = current_layout
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    crate::RadioModal::new(title, prompt, options, current_val)
+}
+
+/// Discovers and loads a named `.html` `themeedit` layout file from the active
+/// `layouts/` directory, falling back to compiled-in `themeedit.html`.
+pub fn load_named_themeedit_layout(
+    layout_name: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> (LayoutTemplate, Option<String>) {
+    let raw_name = layout_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("themeedit");
+
+    let file_name = if raw_name.ends_with(".html") {
+        raw_name.to_string()
+    } else {
+        format!("{raw_name}.html")
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(user_dir) = user_config_dir {
+        candidates.push(user_dir.join("layouts").join(&file_name));
+    }
+    if let Some(def_dir) = defaults_dir {
+        candidates.push(def_dir.join("layouts").join(&file_name));
+    }
+
+    for path in candidates {
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(src) => return load_themeedit_layout_with_fallback(raw_name, Some(&src)),
+                Err(err) => {
+                    return (
+                        load_default_themeedit_layout(),
+                        Some(format!(
+                            "Could not read themeedit layout '{}': {err}; fell back to built-in default",
+                            path.display()
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
+    if raw_name.eq_ignore_ascii_case("themeedit") || raw_name.eq_ignore_ascii_case("themeedit.html")
+    {
+        (load_default_themeedit_layout(), None)
+    } else {
+        (
+            load_default_themeedit_layout(),
+            Some(format!(
+                "ThemeEdit layout '{raw_name}' not found; fell back to built-in default"
+            )),
+        )
+    }
+}
+
+/// Scans `layouts/` directories for valid `themeedit` layout names.
+pub fn discover_valid_themeedit_layouts(
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    found.insert("themeedit".to_string());
+
+    let dirs: Vec<PathBuf> = [user_config_dir, defaults_dir]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("layouts"))
+        .collect();
+
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_html = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
+            if !is_html {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let trimmed = stem.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(src) = std::fs::read_to_string(&path) {
+                if validate_themeedit_layout_html(trimmed, &src).is_ok() {
+                    found.insert(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    found.into_iter().collect()
+}
+
+/// Builds a shared HTML `themeedit` layout picker [`crate::RadioModal`]
+/// populated with `"[ default ] (inherit)"` followed by all valid discovered
+/// `themeedit` layouts.
+pub fn build_themeedit_layout_picker_modal(
+    title: impl Into<String>,
+    prompt: impl Into<String>,
+    current_layout: Option<&str>,
+    user_config_dir: Option<&Path>,
+    defaults_dir: Option<&Path>,
+) -> crate::RadioModal {
+    let layouts = discover_valid_themeedit_layouts(user_config_dir, defaults_dir);
+    let mut options = Vec::with_capacity(layouts.len() + 1);
+    options.push((String::new(), "[ default ] (inherit)".to_string()));
+    for name in layouts {
+        options.push((name.clone(), name));
+    }
+    let current_val = current_layout
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    crate::RadioModal::new(title, prompt, options, current_val)
+}
+
+/// Solved screen-space regions for `themeedit` computed recursively via
+/// [`solve_section_tree`].
+#[derive(Debug, Clone)]
+pub struct ThemeEditLayoutGeometry {
+    /// Effective reading direction.
+    pub dir: bashmenu_core::TextDir,
+    /// Outer root window [`ratatui::layout::Rect`].
+    pub window_rect: ratatui::layout::Rect,
+    /// Inner content [`ratatui::layout::Rect`].
+    pub inner_rect: ratatui::layout::Rect,
+    /// Outer window border specification.
+    pub body_border: BorderSpec,
+    /// Whether the outer window draws a drop shadow.
+    pub body_shadow: bool,
+    /// Solved rectangle for the token list sidebar (`data-slot="sidebar"`).
+    pub sidebar_rect: ratatui::layout::Rect,
+    /// Solved rectangle for the live preview pane (`data-slot="preview"`).
+    pub preview_rect: ratatui::layout::Rect,
+    /// Optional horizontal divider rectangle (`<tbody id="divider">`).
+    pub divider_rect: Option<ratatui::layout::Rect>,
+    /// Optional custom divider character from `<hr char="..." />`.
+    pub divider_char: Option<String>,
+    /// Optional footer help gutter rectangle (`data-slot="footer"`).
+    pub footer_rect: Option<ratatui::layout::Rect>,
+    /// Optional theme token for the footer help gutter.
+    pub footer_token: Option<String>,
+    /// Any additional generic HTML sections or nested/sibling leaf `<td>` cells.
+    pub extra_items: Vec<ExtraLayoutItem>,
+}
+
+/// Recursively solves every region of `themeedit` (`sidebar`, `preview`,
+/// `divider`, `footer`, and any extra HTML elements/nested tables).
+pub fn solve_themeedit_layout(
+    area: ratatui::layout::Rect,
+    layout: &LayoutTemplate,
+    locale_dir: bashmenu_core::TextDir,
+    footer_expanded: bool,
+) -> ThemeEditLayoutGeometry {
+    let dir = layout.effective_dir(locale_dir);
+    let window_rect = solve_window_rect(area, &layout.body, dir);
+    let inner_rect = solve_inner_rect(window_rect, &layout.body);
+
+    let eval_sec = |sec: &SectionDef| -> SectionEval {
+        let id_lower = sec
+            .id
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let is_footer = id_lower == "footer" || sec.contains_slot("footer");
+        let content_height = if is_footer {
+            if footer_expanded {
+                2
+            } else {
+                1
+            }
+        } else {
+            1
+        };
+        SectionEval {
+            visible: true,
+            content_height,
+            expanded: is_footer && footer_expanded,
+        }
+    };
+
+    let solved_nodes = solve_section_tree(inner_rect, &layout.body.sections, dir, &eval_sec);
+
+    let mut sidebar_rect = ratatui::layout::Rect::default();
+    let mut preview_rect = ratatui::layout::Rect::default();
+    let mut divider_rect = None;
+    let mut divider_char = None;
+    let mut footer_rect = None;
+    let mut footer_token = None;
+    let mut extra_items = Vec::new();
+
+    for node in solved_nodes {
+        match node {
+            SolvedTreeNode::BorderBox { border, rect } => {
+                if rect.width > 0 && rect.height > 0 {
+                    extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
+                }
+            }
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                if rect.height == 0 || rect.width == 0 {
+                    continue;
+                }
+                let slot_lower = cell
+                    .slot
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                match slot_lower.as_str() {
+                    "sidebar" => sidebar_rect = rect,
+                    "preview" => preview_rect = rect,
+                    "footer" => {
+                        footer_rect = Some(rect);
+                        footer_token = cell
+                            .token
+                            .clone()
+                            .or_else(|| row_token.map(str::to_string))
+                            .or_else(|| section_token.map(str::to_string));
+                    }
+                    _ => {
+                        extra_items.push(ExtraLayoutItem::LeafCell {
+                            cell: cell.clone(),
+                            row_token: row_token.map(str::to_string),
+                            section_token: section_token.map(str::to_string),
+                            rect,
+                        });
+                    }
+                }
+            }
+            SolvedTreeNode::Section {
+                section: sec,
+                rect: sec_rect,
+            } => {
+                if sec_rect.height == 0 || sec_rect.width == 0 {
+                    continue;
+                }
+                let id_lower = sec
+                    .id
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                if id_lower == "divider" {
+                    divider_rect = Some(sec_rect);
+                    if let SectionKind::TableBody(rows) = &sec.kind {
+                        divider_char = rows
+                            .first()
+                            .and_then(|r| r.cells.first())
+                            .and_then(|c| c.hr.as_ref())
+                            .and_then(|hr| hr.char_expr.clone());
+                    }
+                    continue;
+                }
+                let SectionKind::TableBody(rows) = &sec.kind else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let Some(row) = rows.first() else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                    continue;
+                };
+                let solved_cells = solve_row_cells(sec_rect, &row.cells, dir, |_| CellEval {
+                    visible: true,
+                    content_width: sec_rect.width,
+                });
+                let mut matched_known = false;
+                let mut extra_row_cells = Vec::new();
+                for (cell_idx, cell_rect) in solved_cells {
+                    let cell = &row.cells[cell_idx];
+                    let slot_lower = cell
+                        .slot
+                        .as_deref()
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    match slot_lower.as_str() {
+                        "sidebar" => {
+                            matched_known = true;
+                            sidebar_rect = cell_rect;
+                        }
+                        "preview" => {
+                            matched_known = true;
+                            preview_rect = cell_rect;
+                        }
+                        "footer" => {
+                            matched_known = true;
+                            footer_rect = Some(cell_rect);
+                            footer_token = cell
+                                .token
+                                .clone()
+                                .or_else(|| row.token.clone())
+                                .or_else(|| sec.token.clone());
+                        }
+                        _ => {
+                            if cell_rect.width > 0 && cell_rect.height > 0 {
+                                extra_row_cells.push(ExtraLayoutItem::LeafCell {
+                                    cell: cell.clone(),
+                                    row_token: row.token.clone(),
+                                    section_token: sec.token.clone(),
+                                    rect: cell_rect,
+                                });
+                            }
+                        }
+                    }
+                }
+                if matched_known {
+                    if matches!(
+                        sec.border,
+                        SectionBorder::Theme
+                            | SectionBorder::Single
+                            | SectionBorder::Double
+                            | SectionBorder::Rounded
+                    ) {
+                        extra_items.push(ExtraLayoutItem::BorderBox {
+                            border: sec.border,
+                            rect: sec_rect,
+                        });
+                    }
+                    extra_items.extend(extra_row_cells);
+                } else {
+                    extra_items.push(ExtraLayoutItem::Section {
+                        section: sec.clone(),
+                        rect: sec_rect,
+                    });
+                }
+            }
+        }
+    }
+
+    ThemeEditLayoutGeometry {
+        dir,
+        window_rect,
+        inner_rect,
+        body_border: layout.body.border,
+        body_shadow: layout.body.shadow,
+        sidebar_rect,
+        preview_rect,
+        divider_rect,
+        divider_char,
+        footer_rect,
+        footer_token,
+        extra_items,
     }
 }
 
@@ -545,5 +3193,126 @@ mod note_layout_tests {
         let editor_geom = solve_note_layout(area, inner, &custom, false, 1, true, 84, 28);
         assert!(editor_geom.header_rect.is_none());
         assert!(editor_geom.footer_rect.is_some());
+    }
+
+    #[test]
+    fn test_menuedit_layout_validation_isolation_and_required_inspector_src() {
+        let shell = load_default_menuedit_layout();
+        assert_eq!(shell.name, "menuedit");
+        let insp = load_default_menuedit_inspector_layout();
+        assert_eq!(insp.name, "menuedit-inspector");
+
+        // Strict mutual exclusion across all 4 layout families
+        assert!(validate_menuedit_layout_html("menuedit", BUILTIN_DEFAULT_MENUEDIT_LAYOUT).is_ok());
+        assert!(validate_menu_layout_html("menuedit", BUILTIN_DEFAULT_MENUEDIT_LAYOUT).is_err());
+        assert!(validate_note_layout_html("menuedit", BUILTIN_DEFAULT_MENUEDIT_LAYOUT).is_err());
+        assert!(validate_menuedit_inspector_layout_html(
+            "menuedit",
+            BUILTIN_DEFAULT_MENUEDIT_LAYOUT
+        )
+        .is_err());
+
+        assert!(validate_menuedit_inspector_layout_html(
+            "menuedit-inspector",
+            BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT
+        )
+        .is_ok());
+        assert!(validate_menu_layout_html(
+            "menuedit-inspector",
+            BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT
+        )
+        .is_err());
+        assert!(validate_note_layout_html(
+            "menuedit-inspector",
+            BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT
+        )
+        .is_err());
+        assert!(validate_menuedit_layout_html(
+            "menuedit-inspector",
+            BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT
+        )
+        .is_err());
+
+        // Menu and Note defaults must NOT pass menuedit validators
+        assert!(validate_menuedit_layout_html("menu", BUILTIN_DEFAULT_MENU_LAYOUT).is_err());
+        assert!(validate_menuedit_layout_html("note", BUILTIN_DEFAULT_NOTE_LAYOUT).is_err());
+
+        // Missing src="..." on data-slot="inspector" MUST fail validation
+        let missing_src = r#"<!DOCTYPE html>
+<html><body border="theme">
+  <table>
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="tree" width="50%"></td>
+        <td data-slot="inspector" flex="1"></td>
+      </tr>
+    </tbody>
+  </table>
+</body></html>"#;
+        assert!(validate_menuedit_layout_html("bad-menuedit", missing_src).is_err());
+    }
+
+    #[test]
+    fn test_menuedit_shell_and_inspector_solving_ltr_rtl_and_stacked() {
+        let shell = load_default_menuedit_layout();
+        let area = Rect::new(0, 0, 80, 24);
+
+        // Default LTR 80x24: border=1 + padding(0,1,0,1) => inner x=2, y=1, w=76, h=22
+        let ltr = solve_menuedit_layout(area, &shell, bashmenu_core::TextDir::Ltr, false);
+        assert_eq!(ltr.window_rect, area);
+        assert_eq!(ltr.inspector_src, "menuedit-inspector.html");
+        assert_eq!(ltr.tree_rect.x, 2);
+        assert_eq!(ltr.tree_rect.width, 38);
+        assert_eq!(ltr.inspector_rect.x, 40);
+        assert_eq!(ltr.inspector_rect.width, 38);
+        assert_eq!(ltr.footer_rect.unwrap().height, 2);
+        assert_eq!(ltr.tree_rect.height, 20);
+
+        // Expanded footer shrinks workspace by 1 row
+        let exp = solve_menuedit_layout(area, &shell, bashmenu_core::TextDir::Ltr, true);
+        assert_eq!(exp.footer_rect.unwrap().height, 3);
+        assert_eq!(exp.tree_rect.height, 19);
+
+        // RTL mirrors tree to right and inspector to left
+        let rtl = solve_menuedit_layout(area, &shell, bashmenu_core::TextDir::Rtl, false);
+        assert!(rtl.tree_rect.x > rtl.inspector_rect.x);
+
+        // Vertically stacked custom layout
+        let stacked_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0">
+  <table>
+    <tbody id="top" flex="1"><tr><td data-slot="tree" flex="1" border="theme"></td></tr></tbody>
+    <tbody id="bot" flex="1"><tr><td data-slot="inspector" src="custom-insp.html" flex="1" border="theme"></td></tr></tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#;
+        let stacked = validate_menuedit_layout_html("stacked", stacked_html).unwrap();
+        let sg = solve_menuedit_layout(area, &stacked, bashmenu_core::TextDir::Ltr, false);
+        assert_eq!(sg.inspector_src, "custom-insp.html");
+        assert!(sg.inspector_rect.y > sg.tree_rect.y);
+        assert_eq!(sg.tree_rect.width, sg.inspector_rect.width);
+
+        // Inspector sub-layout solving (selection vs empty)
+        let insp = load_default_menuedit_inspector_layout();
+        let insp_area = Rect::new(0, 0, 36, 18);
+        let with_sel =
+            solve_menuedit_inspector_layout(insp_area, &insp, bashmenu_core::TextDir::Ltr, true, 1);
+        assert!(with_sel.header_rect.is_some());
+        assert!(with_sel.properties_rect.height > 0);
+        assert_eq!(with_sel.property_cells.len(), 2);
+        assert!(with_sel.preview_rect.is_some());
+        assert!(with_sel.empty_rect.is_none());
+
+        let no_sel = solve_menuedit_inspector_layout(
+            insp_area,
+            &insp,
+            bashmenu_core::TextDir::Ltr,
+            false,
+            0,
+        );
+        assert!(no_sel.header_rect.is_none());
+        assert!(no_sel.preview_rect.is_none());
+        assert!(no_sel.empty_rect.is_some());
     }
 }

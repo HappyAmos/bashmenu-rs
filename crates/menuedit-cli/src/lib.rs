@@ -21,8 +21,9 @@ pub use item_edit::{
 };
 pub use merge_wizard::run_merge_wizard;
 pub use shortcut_editor::{
-    format_shortcut_inspector, render_shortcut_editor_screen, run_shortcut_editor, KeyCaptureModal,
-    LeaderSettingsModal, ShortcutEditModal, ShortcutEditorState,
+    format_shortcut_inspector, render_shortcut_editor_screen, run_shortcut_editor,
+    run_shortcut_editor_with_layout, KeyCaptureModal, LeaderSettingsModal, ShortcutEditModal,
+    ShortcutEditorState,
 };
 pub use tree::{
     delete_item, duplicate_item, export_menu_schema, find_item, find_item_mut, find_node_path,
@@ -57,7 +58,6 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
         MenuItemType::ThemeSelector => "[THM]",
         MenuItemType::LayoutPicker => "[LAY]",
         MenuItemType::Confirm => "[CNF]",
-        MenuItemType::Python => "[PY ]",
         MenuItemType::Other(s) => match s.as_str() {
             "confirm" => "[CNF]",
             "message" => "[MSG]",
@@ -76,12 +76,55 @@ pub fn get_type_badge(item: &MenuItem) -> &'static str {
     }
 }
 
-/// Formats the property inspector panel content for a given menu item
-pub fn format_inspector_text(
+/// Semantic category for a single property row in the `menuedit` inspector,
+/// used to pick default theme styling when the layout template does not force
+/// a single token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectorPropertyKind {
+    /// General label or text property (e.g. `Title/Label`, `Flags`).
+    Text,
+    /// Icon or glyph property (e.g. `Icon/Glyph`, `Expanded Icon`).
+    Accent,
+    /// Action, command, script, or file target property.
+    Action,
+    /// Config key or prompt/message property.
+    Help,
+}
+
+/// Structured key/value entry displayed inside the `menuedit` property
+/// inspector's `<tr data-for="property">` band.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectorProperty {
+    /// Property display key without trailing colon (e.g. `"Title/Label"`).
+    pub key: String,
+    /// Property display value.
+    pub value: String,
+    /// Semantic styling category.
+    pub kind: InspectorPropertyKind,
+    /// Whether this row represents a macro-expanded preview value.
+    pub is_expanded: bool,
+}
+
+/// Structured data model bound into `menuedit-inspector.html` slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectorData {
+    /// Type header line (e.g. `"[CMD] COMMAND"` or `"[DIV] DIVIDER"`).
+    pub type_header: String,
+    /// Ordered key/value properties for `<tr data-for="property">`.
+    pub properties: Vec<InspectorProperty>,
+    /// Label for the live preview band (e.g. `"Preview:"`).
+    pub preview_label: String,
+    /// Live preview lines rendered inside `<tbody id="preview">`.
+    pub preview_lines: Vec<String>,
+}
+
+/// Builds structured property inspector data for `item` ready to bind into
+/// `menuedit-inspector.html`.
+pub fn build_inspector_data(
     item: &MenuItem,
     cfg: Option<&BashMenuConfig>,
     avail_w: usize,
-) -> Vec<String> {
+) -> InspectorData {
     let default_cfg = BashMenuConfig::default();
     let effective_cfg = cfg.unwrap_or(&default_cfg);
     let mut ctx = MacroContext::new(effective_cfg).with_allow_command_macros(false);
@@ -117,15 +160,25 @@ pub fn format_inspector_text(
             rep
         };
 
-        return vec![
-            "[DIV] DIVIDER".to_string(),
-            String::new(),
-            format!("Repeating Char (Theme): {}", char_val),
-            format!("Length Directive (Theme): {}", length_val),
-            String::new(),
-            "Preview:".to_string(),
-            preview_line,
-        ];
+        return InspectorData {
+            type_header: "[DIV] DIVIDER".to_string(),
+            properties: vec![
+                InspectorProperty {
+                    key: "Repeating Char (Theme)".to_string(),
+                    value: char_val.to_string(),
+                    kind: InspectorPropertyKind::Text,
+                    is_expanded: false,
+                },
+                InspectorProperty {
+                    key: "Length Directive (Theme)".to_string(),
+                    value: length_val.to_string(),
+                    kind: InspectorPropertyKind::Text,
+                    is_expanded: false,
+                },
+            ],
+            preview_label: "Preview:".to_string(),
+            preview_lines: vec![preview_line],
+        };
     }
 
     let badge = get_type_badge(item);
@@ -135,12 +188,19 @@ pub fn format_inspector_text(
     };
 
     let exp_title = interpolate_placeholders(&item.label, &ctx);
-    let mut lines = vec![
-        format!("{} {}", badge, type_name),
-        format!("Title/Label: {}", item.label),
-    ];
+    let mut properties = vec![InspectorProperty {
+        key: "Title/Label".to_string(),
+        value: item.label.clone(),
+        kind: InspectorPropertyKind::Text,
+        is_expanded: false,
+    }];
     if exp_title != item.label {
-        lines.push(format!("Expanded Title: {}", exp_title));
+        properties.push(InspectorProperty {
+            key: "Expanded Title".to_string(),
+            value: exp_title.clone(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: true,
+        });
     }
 
     let raw_icon = item
@@ -150,13 +210,28 @@ pub fn format_inspector_text(
         .unwrap_or(bashmenu_core::DEFAULT_ITEM_ICON);
 
     if let Some(ref icon) = item.icon {
-        lines.push(format!("Icon/Glyph: {}", icon));
+        properties.push(InspectorProperty {
+            key: "Icon/Glyph".to_string(),
+            value: icon.clone(),
+            kind: InspectorPropertyKind::Accent,
+            is_expanded: false,
+        });
         let exp_icon = interpolate_placeholders(icon, &ctx);
         if exp_icon != *icon {
-            lines.push(format!("Expanded Icon: {}", exp_icon));
+            properties.push(InspectorProperty {
+                key: "Expanded Icon".to_string(),
+                value: exp_icon,
+                kind: InspectorPropertyKind::Accent,
+                is_expanded: true,
+            });
         }
     } else {
-        lines.push(format!("Icon/Glyph: {} (Theme Default)", raw_icon));
+        properties.push(InspectorProperty {
+            key: "Icon/Glyph".to_string(),
+            value: format!("{} (Theme Default)", raw_icon),
+            kind: InspectorPropertyKind::Accent,
+            is_expanded: false,
+        });
     }
 
     let action = item
@@ -166,77 +241,172 @@ pub fn format_inspector_text(
         .or(item.script.as_ref())
         .or(item.file.as_ref());
     if let Some(act) = action {
-        lines.push(format!("Action/Target: {}", act));
+        properties.push(InspectorProperty {
+            key: "Action/Target".to_string(),
+            value: act.clone(),
+            kind: InspectorPropertyKind::Action,
+            is_expanded: false,
+        });
         let exp_act = interpolate_placeholders(act, &ctx);
         if exp_act != *act {
-            lines.push(format!("Expanded Action: {}", exp_act));
+            properties.push(InspectorProperty {
+                key: "Expanded Action".to_string(),
+                value: exp_act,
+                kind: InspectorPropertyKind::Action,
+                is_expanded: true,
+            });
         }
     }
 
     if let Some(val) = item.extra.get("key").and_then(|v| v.as_str()) {
-        lines.push(format!("Config Key: {}", val));
+        properties.push(InspectorProperty {
+            key: "Config Key".to_string(),
+            value: val.to_string(),
+            kind: InspectorPropertyKind::Help,
+            is_expanded: false,
+        });
     }
 
     if let Some(ref prompt) = item.prompt {
-        lines.push(format!("Message/Prompt: {}", prompt));
+        properties.push(InspectorProperty {
+            key: "Message/Prompt".to_string(),
+            value: prompt.clone(),
+            kind: InspectorPropertyKind::Help,
+            is_expanded: false,
+        });
         let exp_prompt = interpolate_placeholders(prompt, &ctx);
         if exp_prompt != *prompt {
-            lines.push(format!("Expanded Message: {}", exp_prompt));
+            properties.push(InspectorProperty {
+                key: "Expanded Message".to_string(),
+                value: exp_prompt,
+                kind: InspectorPropertyKind::Help,
+                is_expanded: true,
+            });
         }
     } else if let Some(msg) = item.extra.get("message").and_then(|v| v.as_str()) {
-        lines.push(format!("Message/Prompt: {}", msg));
+        properties.push(InspectorProperty {
+            key: "Message/Prompt".to_string(),
+            value: msg.to_string(),
+            kind: InspectorPropertyKind::Help,
+            is_expanded: false,
+        });
         let exp_msg = interpolate_placeholders(msg, &ctx);
         if exp_msg != msg {
-            lines.push(format!("Expanded Message: {}", exp_msg));
+            properties.push(InspectorProperty {
+                key: "Expanded Message".to_string(),
+                value: exp_msg,
+                kind: InspectorPropertyKind::Help,
+                is_expanded: true,
+            });
         }
     }
 
     if let Some(tmpl) = item.extra.get("template").and_then(|v| v.as_str()) {
-        lines.push(format!("Template: {}", tmpl));
+        properties.push(InspectorProperty {
+            key: "Template".to_string(),
+            value: tmpl.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
         let exp_tmpl = interpolate_placeholders(tmpl, &ctx);
         if exp_tmpl != tmpl {
-            lines.push(format!("Expanded Template: {}", exp_tmpl));
+            properties.push(InspectorProperty {
+                key: "Expanded Template".to_string(),
+                value: exp_tmpl,
+                kind: InspectorPropertyKind::Text,
+                is_expanded: true,
+            });
         }
     }
 
     if let Some(tgt) = item.extra.get("target").and_then(|v| v.as_str()) {
-        lines.push(format!("Target File: {}", tgt));
+        properties.push(InspectorProperty {
+            key: "Target File".to_string(),
+            value: tgt.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
         let exp_tgt = interpolate_placeholders(tgt, &ctx);
         if exp_tgt != tgt {
-            lines.push(format!("Expanded Target: {}", exp_tgt));
+            properties.push(InspectorProperty {
+                key: "Expanded Target".to_string(),
+                value: exp_tgt,
+                kind: InspectorPropertyKind::Text,
+                is_expanded: true,
+            });
         }
     }
 
     if let Some(bid) = item.extra.get("block_id").and_then(|v| v.as_str()) {
-        lines.push(format!("Block ID: {}", bid));
+        properties.push(InspectorProperty {
+            key: "Block ID".to_string(),
+            value: bid.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     if let Some(ref sdir) = item.start_dir {
-        lines.push(format!("Start Directory: {}", sdir));
+        properties.push(InspectorProperty {
+            key: "Start Directory".to_string(),
+            value: sdir.clone(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
         let exp_sdir = interpolate_placeholders(sdir, &ctx);
         if exp_sdir != *sdir {
-            lines.push(format!("Expanded Directory: {}", exp_sdir));
+            properties.push(InspectorProperty {
+                key: "Expanded Directory".to_string(),
+                value: exp_sdir,
+                kind: InspectorPropertyKind::Text,
+                is_expanded: true,
+            });
         }
     }
 
     if let Some(pkr) = item.extra.get("picker").and_then(|v| v.as_str()) {
-        lines.push(format!("Picker Type: {}", pkr));
+        properties.push(InspectorProperty {
+            key: "Picker Type".to_string(),
+            value: pkr.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     if let Some(oy) = item.on_yes() {
-        lines.push(format!("On Yes Action: {}", oy));
+        properties.push(InspectorProperty {
+            key: "On Yes Action".to_string(),
+            value: oy.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     if let Some(on) = item.on_no() {
-        lines.push(format!("On No Action: {}", on));
+        properties.push(InspectorProperty {
+            key: "On No Action".to_string(),
+            value: on.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     if let Some(alt) = item.alt_buffer {
-        lines.push(format!("Alt Buffer: {}", alt));
+        properties.push(InspectorProperty {
+            key: "Alt Buffer".to_string(),
+            value: alt.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     if let Some(nf) = item.extra.get("no_formatting").and_then(|v| v.as_bool()) {
-        lines.push(format!("No Formatting: {}", nf));
+        properties.push(InspectorProperty {
+            key: "No Formatting".to_string(),
+            value: nf.to_string(),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     let mut flags = Vec::new();
@@ -269,30 +439,38 @@ pub fn format_inspector_text(
     }
 
     if !flags.is_empty() {
-        lines.push(format!("Flags: {}", flags.join(", ")));
+        properties.push(InspectorProperty {
+            key: "Flags".to_string(),
+            value: flags.join(", "),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     let mode = item.execution_mode();
-    match mode {
+    let mode_val = match mode {
         bashmenu_core::ExecutionMode::Streaming => {
-            lines.push(format!(
-                "Execution Mode: Streaming ({}% window)",
-                item.window_percent()
-            ));
+            format!("Streaming ({}% window)", item.window_percent())
         }
         bashmenu_core::ExecutionMode::Interactive => {
-            lines.push(format!(
-                "Execution Mode: Interactive ({}% window)",
-                item.window_percent()
-            ));
+            format!("Interactive ({}% window)", item.window_percent())
         }
-        bashmenu_core::ExecutionMode::Console => {
-            lines.push("Execution Mode: Console (Full-screen terminal)".to_string());
-        }
-    }
+        bashmenu_core::ExecutionMode::Console => "Console (Full-screen terminal)".to_string(),
+    };
+    properties.push(InspectorProperty {
+        key: "Execution Mode".to_string(),
+        value: mode_val,
+        kind: InspectorPropertyKind::Text,
+        is_expanded: false,
+    });
 
     if let Some(ref sub) = item.submenu {
-        lines.push(format!("Submenu Items: {} items", sub.items.len()));
+        properties.push(InspectorProperty {
+            key: "Submenu Items".to_string(),
+            value: format!("{} items", sub.items.len()),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
 
     // Extra properties
@@ -306,7 +484,6 @@ pub fn format_inspector_text(
         "command",
         "script",
         "file",
-        "python",
         "key",
         "message",
         "prompt",
@@ -349,23 +526,19 @@ pub fn format_inspector_text(
         }
     }
     if !extras.is_empty() {
-        lines.push(format!("Extra Properties: {}", extras.join(", ")));
+        properties.push(InspectorProperty {
+            key: "Extra Properties".to_string(),
+            value: extras.join(", "),
+            kind: InspectorPropertyKind::Text,
+            is_expanded: false,
+        });
     }
-
-    // Live Item Preview
-    lines.push(String::new());
-    lines.push("Preview:".to_string());
 
     let (left_raw, right_raw) = split_label_brackets(&exp_title);
     let left_clean = strip_bbcode(left_raw);
     let right_clean = strip_bbcode(right_raw);
 
     let use_nerd = effective_cfg.settings.use_nerd_fonts.unwrap_or(true);
-    let raw_icon = item
-        .icon
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(bashmenu_core::DEFAULT_ITEM_ICON);
     let exp_icon = interpolate_placeholders(raw_icon, &ctx);
     let icon_str = bashmenu_core::format_icon_slot(Some(&exp_icon), use_nerd);
 
@@ -392,8 +565,33 @@ pub fn format_inspector_text(
         format!("{}{}", prefix, left_clean)
     };
 
-    lines.push(preview_str);
+    InspectorData {
+        type_header: format!("{} {}", badge, type_name),
+        properties,
+        preview_label: "Preview:".to_string(),
+        preview_lines: vec![preview_str],
+    }
+}
 
+/// Formats the property inspector panel content for a given menu item
+pub fn format_inspector_text(
+    item: &MenuItem,
+    cfg: Option<&BashMenuConfig>,
+    avail_w: usize,
+) -> Vec<String> {
+    let data = build_inspector_data(item, cfg, avail_w);
+    let mut lines = vec![data.type_header];
+    if item.is_divider() {
+        lines.push(String::new());
+    }
+    for prop in data.properties {
+        lines.push(format!("{}: {}", prop.key, prop.value));
+    }
+    if !data.preview_lines.is_empty() {
+        lines.push(String::new());
+        lines.push(data.preview_label);
+        lines.extend(data.preview_lines);
+    }
     lines
 }
 

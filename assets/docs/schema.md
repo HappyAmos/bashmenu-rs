@@ -10,7 +10,7 @@
 - [4. `shortcuts.yml` (Keyboard Shortcuts)](#shortcuts-yml)
 - [5. `notes.yml` (Notebooks)](#notes-yml)
 - [6. `cheat.yml` (Cheatsheet Directory)](#cheat-yml)
-- [7. Menu Layout HTML Files (`layouts/*.html`)](#menu-layout-html)
+- [7. HTML Layouts (`layouts/*.html`)](#menu-layout-html)
 - [8. Interactive Markdown/HTML (`[IMH]`) Documents](#imh-schema)
 
 ---
@@ -44,8 +44,21 @@ Top-level YAML keys:
 | `display_icons` | bool / `"theme"` | `"theme"` | Show menu item icons (`true`, `false`, or `"theme"` to inherit). |
 | `display_shortcuts` | bool / `"theme"` | `"theme"` | Show item hotkeys (`true`, `false`, or `"theme"` to inherit). |
 | `display_dividers` | bool / `"theme"` | `"theme"` | Show user menu dividers (`{divider}` items in `#menu`; `true`, `false`, or `"theme"` to inherit). |
-| `layout` | string | Inherit | HTML layout in `layouts/` (overrides `theme.layout`; unset inherits `theme.layout`, then `menu.html`). |
-| `note_layout` | string | Inherit | HTML note layout in `layouts/` (overrides `theme.note_layout`; unset inherits `theme.note_layout`, then `note-layout.html`). |
+| `layout` | string | Inherit | `bashmenu` HTML layout in `layouts/` (overrides `theme.layout`; fallback `menu.html`). |
+| `note_layout` | string | Inherit | Note modal HTML layout in `layouts/` (overrides `theme.note_layout`; fallback `note-layout.html`). |
+| `menuedit_layout` | string | Inherit | `menuedit` HTML layout in `layouts/` (overrides `theme.menuedit_layout`; fallback `menuedit.html`). |
+| `shortcutedit_layout` | string | Inherit | `shortcutedit` HTML layout in `layouts/` (overrides `theme.shortcutedit_layout`; fallback `shortcutedit.html`). |
+| `bashedit_layout` | string | Inherit | `bashedit` HTML layout in `layouts/` (overrides `theme.bashedit_layout`; fallback `bashedit.html`). |
+| `themeedit_layout` | string | Inherit | `themeedit` HTML layout in `layouts/` (overrides `theme.themeedit_layout`; fallback `themeedit.html`). |
+| `modal_layout` | string | Inherit | Universal modal HTML layout (overrides `theme.modal_layout`; fallback `modal.html`). |
+| `gridpicker_layout` | string | Inherit | 16x16 grid picker modal layout (fallback `modal-gridpicker.html`). |
+| `colorpicker_layout` | string | Inherit | Color picker modal layout (fallback `modal-colorpicker.html`). |
+| `filepicker_layout` | string | Inherit | File picker modal layout (fallback `modal-filepicker.html`). |
+| `background_layout` | string | Inherit | Wallpaper config modal layout (fallback `modal-background.html`). |
+| `spellcheck_layout` | string | Inherit | Spell check modal layout (fallback `modal-spellcheck.html`). |
+| `itemedit_layout` | string | Inherit | Menu item edit modal layout (fallback `modal-itemedit.html`). |
+| `leaders_layout` | string | Inherit | Leader settings modal layout (fallback `modal-leaders.html`). |
+| `shortcut_modal_layout` | string | Inherit | Shortcut edit modal layout (fallback `modal-shortcutedit.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
 | `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`). |
 | `status_gutter` | string | — | Template string for bottom status gutter. |
@@ -122,18 +135,20 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 
 `command` (default), `script`, `submenu`, `menu`, `editor`, `config`, `toggle`,
 `radio`, `config_radio`, `confirm`, `message`, `popup`, `info`, `imarkdown`,
-`imh`, `ihtml`, `python`, `inject_block`, `theme_selector`, `layout_picker`,
-`note_layout_picker`, `notebook`, `toast`, `{divider}`, `builtin`, `back`,
-`exit`, `action`.
+`imh`, `ihtml`, `inject_block`, `notebook`, `toast`, `{divider}`, `builtin`,
+`back`, `exit`, `action`.
 
 - **`menu`:** Links an external `.mnu` file (via `file`, `action`, or
   `command`) as a live submenu loaded lazily on open and rendered verbatim
   without auto-injected navigation items.
-- **`note_layout_picker`:** Opens the shared HTML note layout picker modal to
-  choose `settings.note_layout` (or `"[ default ] (inherit)"`).
 - **`builtin`:** Executes a built-in BashMenu action macro specified in
-  `action` (for example, `{help}`, `{theme_picker}`, `{layout_picker}`,
-  `{note_layout_picker}`, or `{env}`).
+  `action`, including `{help}`, `{theme_picker}` (theme selector),
+  `{layout_picker}` (menu HTML layout picker), `{note_layout_picker}` (note
+  HTML layout picker), and `{env}`. Legacy standalone types
+  (`theme_selector`, `layout_picker`, `note_layout_picker`) remain supported for
+  backwards compatibility, though new menus should use `type: builtin`.
+- **Unrecognized types:** Any unknown `type` value displays with a `[???]`
+  badge and `"Unknown Type"` label inside `menuedit`.
 
 ### Common Item Properties
 
@@ -168,8 +183,21 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 
 | Key | Type | Description |
 | :--- | :--- | :--- |
-| `layout` | string | Optional HTML layout in `layouts/` (overridden by `settings.layout`). |
-| `note_layout` | string | Optional HTML note layout in `layouts/` (overridden by `settings.note_layout`). |
+| `layout` | string | `bashmenu` HTML layout in `layouts/` (overridden by `settings.layout`). |
+| `note_layout` | string | Note modal HTML layout in `layouts/` (overridden by `settings.note_layout`). |
+| `menuedit_layout` | string | `menuedit` HTML layout in `layouts/` (overridden by `settings.menuedit_layout`). |
+| `shortcutedit_layout` | string | `shortcutedit` HTML layout in `layouts/` (overridden by `settings.shortcutedit_layout`). |
+| `bashedit_layout` | string | `bashedit` HTML layout in `layouts/` (overridden by `settings.bashedit_layout`). |
+| `themeedit_layout` | string | `themeedit` HTML layout in `layouts/` (overridden by `settings.themeedit_layout`). |
+| `modal_layout` | string | Universal modal HTML layout (overridden by `settings.modal_layout`). |
+| `gridpicker_layout` | string | 16x16 grid picker modal layout (overridden by `settings.gridpicker_layout`). |
+| `colorpicker_layout` | string | Color picker modal layout (overridden by `settings.colorpicker_layout`). |
+| `filepicker_layout` | string | File picker modal layout (overridden by `settings.filepicker_layout`). |
+| `background_layout` | string | Wallpaper config modal layout (overridden by `settings.background_layout`). |
+| `spellcheck_layout` | string | Spell check modal layout (overridden by `settings.spellcheck_layout`). |
+| `itemedit_layout` | string | Menu item edit modal layout (overridden by `settings.itemedit_layout`). |
+| `leaders_layout` | string | Leader settings modal layout (overridden by `settings.leaders_layout`). |
+| `shortcut_modal_layout` | string | Shortcut edit modal layout (overridden by `settings.shortcut_modal_layout`). |
 | `indicator` | string | Selection indicator symbol (e.g., `"> "`). |
 | `default_icon` | string | Fallback icon when item has no `icon`. |
 | `display_indicators` | bool | Show selection indicators by default (`true` when omitted). |
@@ -350,7 +378,7 @@ my_theme:
 | :--- | :--- | :--- | :--- |
 | `key` | string | required | Direct combo (`F1`, `ctrl+g`) or `<leader> x`. |
 | `description` | string | Auto | Label in gutter and leader popup. |
-| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`, `layout_picker`, `note_layout_picker`. |
+| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `menu`. |
 | `action` | string | — | Command, built-in macro, or target path. |
 | `command` / `script` / `file` | string | — | Explicit type-specific target aliases. |
 | `title` / `message` / `prompt` | string | — | Modal or toast text overrides. |
@@ -464,255 +492,37 @@ dir: ~/cheat
 ---
 
 <a id="menu-layout-html"></a>
-## 7. Menu Layout HTML Files (`layouts/*.html`)
+## 7. HTML Layouts (`layouts/*.html`)
 
-BashMenu loads `.html` layout templates from `<config_dir>/layouts/` and
-`<defaults_dir>/layouts/`, falling back to the built-in `menu.html` on
-missing or invalid files.
+BashMenu loads `.html` layout templates from the active `layouts/` folder
+(`~/.config/bashmenu/layouts/`, `<cwd>/layouts/` under `--local`, or
+`{dev_dir}/defaults/layouts/` under `--repo`), falling back to compiled-in
+templates when a file is missing or invalid.
 
-**Layout precedence:** `settings.layout` in `bashmenu.yml` overrides
-`theme.layout` in `bashmenu.themes`. Selecting `"[ default ] (inherit)"`
-in the shared HTML layout picker (via `type: layout_picker` or
-`{layout_picker}`) unsets `settings.layout` so the active theme's
-`theme.layout` is inherited, falling back to `menu.html` when neither is
-set. The `{layout}` placeholder macro resolves to the active live HTML
-layout name without the `.html` extension (for example, `menu`,
-`menu-minimal`, or `top-status`), while `{layout_file}` resolves to the
-full file path of the active live HTML layout file (for example,
-`~/.config/bashmenu/layouts/menu-minimal.html`).
+There are **16 layout families** in total: **7 application layouts**
+(`menu.html`, `note-layout.html`, `menuedit.html`, `menuedit-inspector.html`,
+`bashedit.html`, `themeedit.html`, `shortcutedit.html`) and **9 modal
+layouts** (`modal.html` plus 8 specialized modal templates).
 
-### Supported Elements and Attributes
+**Precedence:** `--layout <NAME>` (on `menuedit`, `shortcutedit`, `bashedit`,
+and `themeedit`) overrides `settings.*_layout` in `bashmenu.yml`, which
+overrides `theme.*_layout` in `bashmenu.themes`, which falls back to the
+compiled-in template. Selecting `"[ default ] (inherit)"` in a layout picker
+clears the override so the next tier takes over.
 
-| Element | Key Attributes | Purpose |
-| :--- | :--- | :--- |
-| `<html>` | `lang`, `dir` (`ltr`/`rtl`/`{locale.dir}`) | Document root and default reading direction. |
-| `<title>` | — | Window title template (e.g., `{menu.title}`). |
-| `<body>` | `dir`, `border` (`theme`/`single`/`double`/`rounded`/`none`), `shadow` (`theme`/`true`/`false`), `padding` (`1`, `v h`, or `t r b l`), `max-width`, `max-height`, `align`, `title` | Outer window container. |
-| `<table>` | `width`, `height` | Container grouping vertical `<tbody>` bands. |
-| `<tbody>` | `id` (`menu`, `active_tag`, `plugins`, `gutter`, `status`, `help`), `border` (`theme`/`single`/`double`/`rounded`/`top`/`bottom`/`none`), `align` (`left`/`center`/`right`/`start`/`end`), `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `scroll` (`vertical`/`vertical-carousel`/`horizontal-carousel`/`none`), `wrap` (`true`/`false`), `item-width`, `visible-siblings` (`siblings`), `data-if`, `token` | Vertical layout section. |
-| `<widget />` | `id` (required), `height`, `flex`, `min-height`, `max-height`, `data-if`, `token` | Native widget mount point. |
-| `<row>` / `<tr>` | `id`, `data-for` (`item`/`plugin`), `data-when` (`item`/`divider`), `data-if`, `token`, `active-token` | Row template (standalone `<row>` or inside `<tbody>`). |
-| `<td>` / `<th>` / `<col>` | `id`, `data-slot`, `colspan`, `width`, `flex`, `max-width`, `align`, `overflow` (`truncate`/`marquee`/`wrap`), `priority` (`high`), `data-if`, `token` | Cell template. |
-| `<hr />` | `char`, `length` | Horizontal divider rule inside a cell. |
+The `{layout}` and `{note_layout}` placeholders resolve to the active menu or
+note layout name without `.html`, while `{layout_file}` and `{note_layout_file}`
+resolve to their full file paths.
 
-### Data Slots, Predicates, and Validation
+See the complete [HTML Layouts Reference (`layouts.md`)](layouts.md) for:
 
-- **Built-in `data-slot` names:** `indicator`, `icon`, `shortcut`, `label`,
-  `tag`, `active_tag`, `plugin_row`, `help`, `status`.
-- **Built-in `data-if` predicates:** `has_tag`, `has_plugins`.
-- **Gutter modes:** Placing `<tbody id="status">` before `<tbody id="menu">`
-  activates `TopStatusBottomHelp`; otherwise `SplitBottom`
-  (`<tbody id="gutter">`) is used.
-- **Validation rule:** Every layout must include `<body>` and either a
-  `<tbody id="menu">` containing `data-for`/`data-slot` rows or at least
-  one `<widget id="..." />`.
-
-```html
-<!DOCTYPE html>
-<html lang="en" dir="{locale.dir}">
-<head><title>{menu.title}</title></head>
-<body border="theme" shadow="theme" padding="1 2 0 2">
-  <table width="100%" height="100%">
-    <tbody id="menu" flex="1" scroll="vertical">
-      <tr data-for="item" data-when="item" token="text" active-token="highlight">
-        <td data-slot="indicator" width="0"></td>
-        <td data-slot="icon" width="4"></td>
-        <td data-slot="shortcut" width="6"></td>
-        <td data-slot="label" flex="1" overflow="marquee"></td>
-        <td data-slot="tag" flex="1" align="end" overflow="marquee" data-if="has_tag"></td>
-      </tr>
-      <tr data-for="item" data-when="divider" token="divider">
-        <td colspan="5"><hr char="{theme.divider.char}" length="{theme.divider.length}" /></td>
-      </tr>
-    </tbody>
-    <tbody id="gutter" height="auto" min-height="1" max-height="2" expanded-max-height="50%">
-      <tr>
-        <td id="gutter-help" data-slot="help" flex="1" max-width="50%" overflow="wrap" token="help_text"></td>
-        <td id="gutter-status" data-slot="status" width="auto" max-width="50%" align="end" priority="high" token="gutter"></td>
-      </tr>
-    </tbody>
-  </table>
-</body>
-</html>
-```
-
-### Section Borders, Band Ordering, and Slot Ordering
-
-- **`<body>` `border` attribute:** Optional
-  `border="theme|single|double|rounded|none"` (default `theme`) on `<body>`:
-  `theme` uses the active theme's border glyphs, `single` (`┌─┐`), `double`
-  (`╔═╗`), and `rounded` (`╭─╮`) draw built-in Unicode frames, and `none` omits
-  outer borders.
-- **Per-`<tbody>` `border` attribute:** Optional
-  `border="theme|single|double|rounded|top|bottom|none"` (default `none`) on
-  `<tbody>`:
-  - `theme` / `single` / `double` / `rounded`: Draws a framed inner box around
-    the section (`theme` uses the active theme's border glyphs; `single` uses
-    `┌─┐`; `double` uses `╔═╗`; `rounded` uses `╭─╮`), adding 2 rows of
-    vertical height.
-  - `top` / `bottom`: Draws a 1-row gutter-style horizontal tee-divider
-    (`├────┤`) directly above or below the section.
-- **Automatic T-junction resolution:** Screen-width dividers (`<hr />` and
-  item/plugin dividers) and `border="top|bottom"` tee-dividers automatically
-  resolve the exact Unicode T-junction (`├`/`╟`/`╞`/`╠` on the left,
-  `┤`/`╢`/`╡`/`╣` on the right) when intersecting single (`│`) or double (`║`)
-  outer window borders.
-- **Free-form `<tbody>` section ordering:** Content sections (`menu`,
-  `active_tag`, `plugins`, and standalone `<hr />` divider sections without
-  `data-for`) render in exact HTML document order. Place `#plugins` or
-  `#active_tag` above `#menu`, or insert a standalone divider band such as
-  `<tbody id="sep" height="1"><tr><td><hr char="=" /></td></tr></tbody>`
-  between any two bands.
-- **Custom `<td>` slot ordering inside `<tbody id="menu">`:** Menu item slots
-  (`indicator`, `icon`, `shortcut`, `label`, `tag`) render in the exact `<td>`
-  order declared in `<tr data-for="item" data-when="item">` (and mirror
-  automatically when `dir="rtl"`).
-- **Per-`<tbody>` `align` attribute:** Optional
-  `align="left|center|right|start|end"` on `<tbody>` horizontally aligns the
-  content of `#menu`, `#active_tag`, `#plugins`, and top `#status` sections.
-
-### Carousel Layouts and Active-Tag Band
-
-Set `scroll` on `<tbody id="menu">` to switch from a standard list to a
-centered carousel:
-
-- **`scroll="vertical-carousel"`:** Vertically centered carousel where the
-  selected item stays pinned in the middle and sibling items roll past above
-  and below.
-- **`scroll="horizontal-carousel"`:** Horizontally centered carousel where the
-  selected item stays pinned in the middle and sibling items extend left and
-  right. Supports `Left`/`Right` arrow keys in addition to `Up`/`Down`,
-  scroll wheel, and click-to-center / click-center-to-activate. Divider items
-  render as slim non-selectable `┃` separators while adjacent siblings use `│`.
-
-Optional `<tbody id="menu">` carousel attributes:
-
-| Attribute | Values | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `wrap` | `true` / `false` | `true` (carousel), `false` (`vertical`) | Continuous wrap-around navigation. |
-| `item-width` | integer (`>= 6`) | `24` | Target slot width in columns for `horizontal-carousel`. |
-| `visible-siblings` | integer (`>= 0`) | Auto-fill | Max visible siblings per side (e.g., `1` = 3 items, `2` = 5 items); alias `siblings`. |
-
-Place a dedicated `<tbody id="active_tag" height="1">` band above or below
-`<tbody id="menu">` to show the active item's `[...]` tag separately from
-carousel slots:
-
-- Add a `<td data-slot="active_tag">` cell (typically with `align="center"`,
-  `token="accent"`, and `overflow="marquee"`).
-- Renders the selected item's `[...]` tag with outer brackets stripped
-  (preserving any inner BBCode) and marquee scrolling on overflow. Omitting
-  `data-slot="tag"` from `#menu` keeps carousel slots compact.
-
-Built-in shipped carousel presets:
-
-- `defaults/layouts/menu-carousel-v.html` (vertical carousel)
-- `defaults/layouts/menu-carousel-v-centered.html` (centered vertical carousel
-  with `border="theme"` on `#active_tag`)
-- `defaults/layouts/menu-carousel-h.html` (horizontal carousel)
-- `defaults/layouts/menu-carousel-h-centered.html` (horizontal carousel with
-  `border="theme"` on `#active_tag`)
-
-```html
-<tbody id="menu" flex="1" scroll="horizontal-carousel" wrap="true" item-width="24" visible-siblings="2">
-  <tr data-for="item" data-when="item" token="text" active-token="highlight">
-    <td data-slot="icon" width="4"></td>
-    <td data-slot="shortcut" width="4"></td>
-    <td data-slot="label" flex="1" overflow="marquee"></td>
-  </tr>
-  <tr data-for="item" data-when="divider" token="divider">
-    <td colspan="3"><hr char="┃" length="1" /></td>
-  </tr>
-</tbody>
-<tbody id="active_tag" height="1">
-  <tr>
-    <td colspan="3" data-slot="active_tag" align="center" token="accent" overflow="marquee"></td>
-  </tr>
-</tbody>
-```
-
-### Note Layouts (`note-layout.html`)
-
-Note layouts customize the pop-up Markdown viewer and in-modal note editor
-using the same HTML template engine. The default template ships at
-`defaults/layouts/note-layout.html` and installs to
-`~/.config/bashmenu/layouts/note-layout.html`.
-
-Note layout lookup enforces strict 4-mode directory isolation:
-
-- **Standard mode:** `~/.config/bashmenu/layouts/`
-- **`--local` mode:** `<cwd>/layouts/`
-- **`--repo` mode:** `{dev_dir}/defaults/layouts/`
-- **Fallback / `--no-config`:** Compiled-in `note-layout.html`
-
-**Resolution precedence:** `settings.note_layout` in `bashmenu.yml` overrides
-`note_layout` in `bashmenu.themes`, which falls back to the built-in
-`"note-layout"` template. Selecting `"[ default ] (inherit)"` in the note
-layout picker (`type: note_layout_picker` or `{note_layout_picker}`) clears
-`settings.note_layout` so the active theme's `note_layout` is inherited. The
-`{note_layout}` macro resolves to the active note layout name without `.html`,
-and `{note_layout_file}` resolves to its full file path.
-
-#### Supported `<body>` Attributes
-
-| Attribute | Values | Purpose |
-| :--- | :--- | :--- |
-| `max-width` | integer columns | Maximum outer dialog width (default `78`). |
-| `max-height` | integer rows | Maximum outer dialog height (default `28`). |
-| `align` | `start` / `center` / `end` | Horizontal dialog alignment in the terminal. |
-| `border` | `theme` / `single` / `double` / `rounded` / `none` | Outer modal border style. |
-| `shadow` | `theme` / `true` / `false` | Drop shadow behind the modal frame. |
-| `padding` | `n`, `v h`, or `t r b l` | Inner padding cells inside the border. |
-| `dir` | `ltr` / `rtl` / `{locale.dir}` | Reading direction override. |
-
-#### Supported `<tbody id="...">` Sections and `data-if` Predicates
-
-| Section ID | Required | Attributes & Slots | Purpose |
-| :--- | :--- | :--- | :--- |
-| `header` | No | `data-slot="meta"`, default `token="gutter"` | Optional metadata bar above content. |
-| `content` | **Yes** | `flex="1" scroll="vertical"`, must contain a `data-slot="body"` cell | Primary scrollable note viewer or editor viewport. |
-| `divider` | No | `<hr char="..." />` | Optional horizontal divider row. |
-| `footer` | No | `data-slot="actions"`, default `token="help_text"` | Optional clickable action footer. |
-
-You can conditionally show or hide sections with `data-if` using these
-predicates:
-
-- `is_viewer` / `viewer`: Visible only in the Markdown note viewer.
-- `is_editor` / `editor`: Visible only in the in-modal note editor.
-- `has_meta` / `meta`: Visible only when the note has a file path or metadata.
-
-```html
-<!DOCTYPE html>
-<html lang="en" dir="{locale.dir}">
-<head>
-  <meta charset="UTF-8" />
-  <title>{note.title}</title>
-</head>
-<body max-width="78" max-height="28" align="center" border="theme" shadow="theme" padding="1 2 0 2">
-  <table width="100%" height="100%">
-    <tbody id="header" height="1" data-if="is_viewer">
-      <tr>
-        <td data-slot="meta" flex="1" token="gutter"></td>
-      </tr>
-    </tbody>
-    <tbody id="content" flex="1" scroll="vertical">
-      <tr>
-        <td data-slot="body" flex="1" token="text"></td>
-      </tr>
-    </tbody>
-    <tbody id="divider" height="1" data-if="is_editor">
-      <tr>
-        <td><hr char="{theme.divider.char}" length="100%" /></td>
-      </tr>
-    </tbody>
-    <tbody id="footer" height="auto" min-height="1" max-height="3" data-if="is_editor">
-      <tr>
-        <td data-slot="actions" flex="1" align="center" overflow="wrap" token="help_text"></td>
-      </tr>
-    </tbody>
-  </table>
-</body>
-</html>
-```
+- Required `data-slot`, `<object type="..." />`, and `src="..."` markers for
+  all 16 layout types.
+- Valid HTML tags, attributes, nested `<td><table>...</table></td>` tables, and
+  arbitrary extra HTML elements.
+- `<hr length="window" />` outer-wall T-junction rules and border-aware
+  `height="auto"` sizing.
+- Validation with `ymlcheck -H <file.html>`.
 
 ---
 

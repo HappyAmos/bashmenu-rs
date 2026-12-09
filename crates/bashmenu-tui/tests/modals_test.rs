@@ -3367,3 +3367,63 @@ fn test_note_viewer_and_editor_use_theme_syntax_palette() {
     assert_eq!(head_cell.symbol(), "#");
     assert_eq!(head_cell.fg, custom_heading);
 }
+
+#[test]
+fn test_input_modal_tab_and_arrow_focus_flow_and_toggle_width() {
+    use bashmenu_tui::{InputFocus, InputModal, ToggleModal};
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    // 1. InputModal Tab/Down/Left/Right focus flow between Text, Ok, Cancel
+    let mut inp = InputModal::new("Find", "Search term:", "hello");
+    assert_eq!(inp.focused_control, InputFocus::Text);
+    assert_eq!(
+        inp.handle_key_with_modifiers(KeyCode::Tab, KeyModifiers::NONE),
+        None
+    );
+    assert_eq!(inp.focused_control, InputFocus::Ok);
+    assert_eq!(
+        inp.handle_key_with_modifiers(KeyCode::Right, KeyModifiers::NONE),
+        None
+    );
+    assert_eq!(inp.focused_control, InputFocus::Cancel);
+    assert_eq!(
+        inp.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE),
+        Some(None)
+    );
+
+    // Down -> Ok -> Enter submits value
+    let mut inp2 = InputModal::new("Find", "Search term:", "world");
+    inp2.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
+    assert_eq!(inp2.focused_control, InputFocus::Ok);
+    assert_eq!(
+        inp2.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE),
+        Some(Some("world".to_string()))
+    );
+
+    // 2. ToggleModal with short text ("Continue Test?") fits all 3 buttons cleanly
+    let toggle = ToggleModal::new("Continue Test?", "Continue Test?");
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    let styles = ResolvedThemeStyles::default();
+    toggle.render(area, &styles, &mut buf);
+    let rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("True"),
+        "True button must not clip:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("False"),
+        "False button must not clip:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("Cancel"),
+        "Cancel button must not clip:\n{rendered}"
+    );
+}

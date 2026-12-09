@@ -26,11 +26,11 @@ pub use confirm::{ConfirmChoice, ConfirmModal};
 pub use file_picker::{FilePickerFocus, FilePickerModal};
 pub use frame::{
     compute_modal_inner, compute_modal_rect, draw_box_drop_shadow, is_close_button_clicked,
-    render_animated_modal_frame, render_modal_frame,
+    render_animated_modal_frame, render_modal_frame, render_modal_with_layout, solve_modal_in_area,
 };
 pub use grid_picker::{AsciiGridModal, ColorGridModal};
 pub use help::HelpModal;
-pub use input::{wrap_prompt_text, InputModal};
+pub use input::{wrap_prompt_text, InputFocus, InputModal};
 pub use interactive_md::{
     FormFocus, InputFieldState, InteractiveFormAction, InteractiveMarkdownModal,
 };

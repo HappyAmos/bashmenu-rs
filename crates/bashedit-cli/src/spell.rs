@@ -6,10 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bashmenu_core::t;
-use bashmenu_tui::{
-    compute_modal_inner, is_close_button_clicked, render_modal_frame, ResolvedThemeStyles,
-    TextInput,
-};
+use bashmenu_tui::{compute_modal_inner, is_close_button_clicked, ResolvedThemeStyles, TextInput};
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -895,12 +892,31 @@ impl SpellCheckModal {
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
         let (w, h) = self.dialog_dimensions(area);
         let title = t!("bashedit.spell_modal_title");
-        let inner = render_modal_frame(area, w, h, &title, styles, buf);
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::SpellCheck);
+        let flags = bashmenu_tui::ModalEvalFlags::default();
+        let geom = bashmenu_tui::render_modal_with_layout(
+            area, w, h, &title, styles, buf, &layout, &flags,
+        );
+        let inner = geom.inner_rect;
         if inner.width < 12 || inner.height < 6 {
             return;
         }
-        let content_x = inner.x + 1;
-        let content_w = inner.width.saturating_sub(2);
+        let word_rect = geom
+            .slot("spell-word")
+            .unwrap_or_else(|| Rect::new(inner.x, inner.y, inner.width, 1));
+        let ctx_rect = geom
+            .slot("spell-context")
+            .unwrap_or_else(|| Rect::new(inner.x, inner.y + 1, inner.width, 2));
+        let list_rect = geom.slot("spell-suggestions").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + 3,
+                inner.width,
+                inner.height.saturating_sub(6),
+            )
+        });
+        let content_x = word_rect.x;
+        let content_w = word_rect.width;
 
         // Row 0: Misspelled word + Line/Col
         let loc = format!(
@@ -924,30 +940,32 @@ impl SpellCheckModal {
             ),
             Span::styled(format!("  ({loc})"), styles.help_text),
         ]);
-        buf.set_line(content_x, inner.y, &header_line, content_w);
+        buf.set_line(content_x, word_rect.y, &header_line, content_w);
 
-        // Row 1: Quoted context excerpt with leading/trailing "..." ellipses
+        // Context excerpt with leading/trailing "..." ellipses
         let excerpt = format_context_excerpt(
             &self.context_line,
             self.misspelling.start_col,
             self.misspelling.end_col,
-            content_w as usize,
+            ctx_rect.width as usize,
         );
-        buf.set_string(content_x, inner.y + 1, &excerpt, styles.help_text);
+        buf.set_string(ctx_rect.x, ctx_rect.y, &excerpt, styles.help_text);
 
-        // Row 3..: Inline custom edit box OR suggestions list
-        let list_y = inner.y + 3;
+        // Inline custom edit box OR suggestions list inside solved spell-suggestions slot
+        let list_y = list_rect.y;
+        let list_x = list_rect.x;
+        let list_w = list_rect.width;
         if self.editing_custom {
             let prompt = "Edit word:";
-            buf.set_string(content_x, list_y, prompt, styles.text);
-            let field_w = content_w.saturating_sub(2) as usize;
+            buf.set_string(list_x, list_y, prompt, styles.text);
+            let field_w = list_w.saturating_sub(2) as usize;
             let scroll = self.custom_input.scroll_for_width(field_w.max(1));
             let text = self.custom_input.as_string();
             let chars: Vec<char> = text.chars().collect();
             let input_y = list_y + 1;
             let input_style = styles.input_box;
             buf.set_string(
-                content_x,
+                list_x,
                 input_y,
                 format!("[{:<width$}]", "", width = field_w),
                 input_style,
@@ -961,25 +979,25 @@ impl SpellCheckModal {
                 } else {
                     input_style
                 };
-                buf[(content_x + 1 + col as u16, input_y)]
+                buf[(list_x + 1 + col as u16, input_y)]
                     .set_char(ch)
                     .set_style(cell_style);
             }
-            buf.set_string(
-                content_x,
-                list_y + 3,
-                "Enter: Apply replacement | Esc: Back to suggestions",
-                styles.help_text,
-            );
+            if list_rect.height >= 4 {
+                buf.set_string(
+                    list_x,
+                    list_y + 3,
+                    "Enter: Apply replacement | Esc: Back to suggestions",
+                    styles.help_text,
+                );
+            }
         } else if self.suggestions.is_empty() {
             let none_msg = t!("bashedit.spell_no_suggestions");
-            buf.set_string(content_x, list_y, &none_msg, styles.help_text);
+            buf.set_string(list_x, list_y, &none_msg, styles.help_text);
         } else {
-            for (idx, sug) in self.suggestions.iter().take(8).enumerate() {
+            let max_rows = (list_rect.height as usize).min(8);
+            for (idx, sug) in self.suggestions.iter().take(max_rows).enumerate() {
                 let y = list_y + idx as u16;
-                if y >= inner.y + inner.height.saturating_sub(3) {
-                    break;
-                }
                 let is_sel = self.focused_btn.is_none() && idx == self.selected_idx;
                 let style = if is_sel {
                     styles.highlight.add_modifier(Modifier::BOLD)
@@ -988,38 +1006,40 @@ impl SpellCheckModal {
                 };
                 let prefix = if is_sel { "> " } else { "  " };
                 let row_txt = format!("{prefix}{}. {sug}", idx + 1);
-                let truncated: String = row_txt.chars().take(content_w as usize).collect();
-                let padded = format!("{truncated:<width$}", width = content_w as usize);
-                buf.set_string(content_x, y, &padded, style);
+                let truncated: String = row_txt.chars().take(list_w as usize).collect();
+                let padded = format!("{truncated:<width$}", width = list_w as usize);
+                buf.set_string(list_x, y, &padded, style);
             }
         }
 
-        // Action button row
-        let btn_y = inner.y + inner.height.saturating_sub(3);
-        let labels = button_labels();
-        let mut bx = content_x;
-        let max_bx = content_x + content_w;
-        for (idx, lbl) in labels.iter().enumerate() {
-            let lbl_w = lbl.chars().count() as u16;
-            if bx + lbl_w > max_bx {
-                break;
+        // Action button row inside solved modal-buttons slot
+        if let Some(btn_rect) = geom.slot("modal-buttons") {
+            let labels = button_labels();
+            let mut bx = btn_rect.x;
+            let max_bx = btn_rect.x + btn_rect.width;
+            for (idx, lbl) in labels.iter().enumerate() {
+                let lbl_w = lbl.chars().count() as u16;
+                if bx + lbl_w > max_bx {
+                    break;
+                }
+                let bstyle = if !self.editing_custom && self.focused_btn == Some(idx) {
+                    styles.highlight.add_modifier(Modifier::BOLD)
+                } else {
+                    styles.text
+                };
+                buf.set_string(bx, btn_rect.y, lbl, bstyle);
+                bx += lbl_w + 1;
             }
-            let bstyle = if !self.editing_custom && self.focused_btn == Some(idx) {
-                styles.highlight.add_modifier(Modifier::BOLD)
-            } else {
-                styles.text
-            };
-            buf.set_string(bx, btn_y, lbl, bstyle);
-            bx += lbl_w + 1;
         }
 
-        // Footer hint (uses styles.help_text per invariant)
-        let footer_y = inner.y + inner.height.saturating_sub(1);
-        let hint: String = t!("bashedit.spell_modal_hint")
-            .chars()
-            .take(content_w as usize)
-            .collect();
-        buf.set_string(content_x, footer_y, &hint, styles.help_text);
+        // Footer hint inside solved modal-footer slot
+        if let Some(foot_rect) = geom.slot("modal-footer") {
+            let hint: String = t!("bashedit.spell_modal_hint")
+                .chars()
+                .take(foot_rect.width as usize)
+                .collect();
+            buf.set_string(foot_rect.x, foot_rect.y, &hint, styles.help_text);
+        }
     }
 }
 

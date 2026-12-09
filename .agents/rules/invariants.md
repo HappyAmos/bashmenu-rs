@@ -15,6 +15,9 @@
   what makes the program work—or break—in plain, simple English.
 - **Root-Cause Approval Gate:** Report cause and proposed fix first; wait for
   approval before editing.
+- **Plan & Pacing Gate:** Stay strictly in plan mode until the user gives
+  explicit `"Go"`; execute multi-app rollouts piecemeal (one app at a time)
+  when requested without rushing ahead.
 - **Desktop Notifications:** After any merge—or anytime the user asks to be
   notified when a task finishes—run `notify-send "<title>" "<message>"`
   (best-effort).
@@ -102,6 +105,18 @@
   `<F5>` refresh keeps cached plugins visible until new output arrives. Marquee
   overflowing text (`get_marquee_slice`, 4-tick delay, paused in modals;
   `TextInput` exempted).
+- **HTML Layouts (Shared `bashmenu-tui::layout`):** Follow strict W3C HTML
+  specs (nested tables inside `<td><table><tbody>...</tbody></table></td>`,
+  never bare `<td><tbody>`). Every HTML-driven binary MUST use the recursive
+  stack parser (`parse_layout_template`), recursive solver
+  (`solve_section_tree`), and `render_extra_layout_items` so EVERY HTML tag,
+  nested table, bordered container `<td>`, and unrecognized mixed-row sibling
+  `<td>` renders with zero exceptions. Use `<html lang="{locale.lang}"
+  dir="{locale.dir}">` (no hardcoded `lang="en"` except forced-locale presets),
+  `<program-name>.html` naming, required `src="..."` in parent HTML for
+  sub-layouts (never hardcoded in Rust), mutually disjoint validators +
+  `ymlcheck -H`, `settings.<tool>_layout` / `theme.<tool>_layout` / `--layout`,
+  and a matching `themeedit` Theme-category layout picker.
 - **Modals, Mouse & Components:** Handle `MouseEventKind::Down(MouseButton::Left)`
   directly; test `is_close_button_clicked` on `[X]`. Top-to-bottom,
   left-to-right tab order; wrap/clamp modal text (`wrap_prompt_text`); modal

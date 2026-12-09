@@ -182,6 +182,148 @@ pub fn render_modal_frame(
     inner
 }
 
+/// Computes the solved [`crate::ModalLayoutGeometry`] for a centered modal of
+/// size `(dialog_w, dialog_h)` inside `area` without mutating any buffer.
+///
+/// Use this inside `handle_mouse` so click hit-testing shares the exact same
+/// solved `<object>` slot rectangles as [`render_modal_with_layout`].
+pub fn solve_modal_in_area(
+    area: Rect,
+    dialog_w: u16,
+    dialog_h: u16,
+    layout: &crate::LayoutTemplate,
+    eval_flags: &crate::ModalEvalFlags,
+) -> crate::ModalLayoutGeometry {
+    let dialog_rect = compute_modal_rect(area, dialog_w, dialog_h);
+    crate::solve_modal_layout_slots(
+        dialog_rect,
+        layout,
+        bashmenu_core::active_locale_dir(),
+        eval_flags,
+    )
+}
+
+/// Renders a modal's outer frame (honoring `layout.body.border` and
+/// `layout.body.shadow`), draws any `<hr />` dividers and extra HTML sections /
+/// sibling `<td>` cells, and returns the solved [`crate::ModalLayoutGeometry`].
+#[allow(clippy::too_many_arguments)]
+pub fn render_modal_with_layout(
+    area: Rect,
+    dialog_w: u16,
+    dialog_h: u16,
+    title: &str,
+    styles: &ResolvedThemeStyles,
+    buf: &mut Buffer,
+    layout: &crate::LayoutTemplate,
+    eval_flags: &crate::ModalEvalFlags,
+) -> crate::ModalLayoutGeometry {
+    let geom = solve_modal_in_area(area, dialog_w, dialog_h, layout, eval_flags);
+    let dialog_rect = geom.window_rect;
+    if dialog_rect.width < 2 || dialog_rect.height < 2 {
+        return geom;
+    }
+
+    if geom.body_shadow {
+        draw_box_drop_shadow(area, dialog_rect, styles, buf);
+    }
+
+    Clear.render(dialog_rect, buf);
+
+    if matches!(geom.body_border, crate::BorderSpec::None) {
+        for y in dialog_rect.y..dialog_rect.y + dialog_rect.height {
+            for x in dialog_rect.x..dialog_rect.x + dialog_rect.width {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_bg(styles.background);
+                }
+            }
+        }
+    } else {
+        let w = dialog_rect.width;
+        let clean_title = title
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim();
+        let max_title_w = (w as usize).saturating_sub(10);
+        let mut title_str = String::new();
+        if max_title_w > 0 && !clean_title.is_empty() {
+            let cur_w = unicode_width::UnicodeWidthStr::width(clean_title);
+            if cur_w <= max_title_w {
+                title_str = format!("[ {} ]", clean_title);
+            } else if max_title_w > 1 {
+                let mut clipped = String::new();
+                let mut w_count = 0;
+                for ch in clean_title.chars() {
+                    let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+                    if w_count + cw + 1 > max_title_w {
+                        break;
+                    }
+                    clipped.push(ch);
+                    w_count += cw;
+                }
+                clipped.push('…');
+                title_str = format!("[ {} ]", clipped);
+            }
+        }
+
+        let border_style = Style::default().fg(styles.border);
+        let mut block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(border_style)
+            .style(Style::default().bg(styles.background));
+        if !title_str.is_empty() {
+            block = block.title(Line::from(vec![
+                Span::styled("─", border_style),
+                Span::styled(title_str, styles.title.add_modifier(Modifier::BOLD)),
+            ]));
+        }
+        block.render(dialog_rect, buf);
+
+        if w >= 8 {
+            let close_x = dialog_rect.x + w - 4;
+            let border_st = Style::default().fg(styles.border).bg(styles.background);
+            let mut close_st = styles.window_close_button;
+            if close_st.bg.is_none() || close_st.bg == Some(Color::Reset) {
+                close_st = close_st.bg(styles.background);
+            }
+            buf[(close_x, dialog_rect.y)]
+                .set_char('[')
+                .set_style(border_st);
+            buf[(close_x + 1, dialog_rect.y)]
+                .set_char('X')
+                .set_style(close_st);
+            buf[(close_x + 2, dialog_rect.y)]
+                .set_char(']')
+                .set_style(border_st);
+        }
+    }
+
+    // Draw <hr /> dividers declared in the modal HTML layout
+    for (div_rect, hr, tok) in &geom.dividers {
+        crate::render_hr_divider(
+            *div_rect,
+            hr,
+            Some(geom.window_rect),
+            geom.body_border,
+            tok.as_deref(),
+            styles,
+            buf,
+        );
+    }
+
+    // Render any extra HTML sections, nested tables, or sibling <td> cells
+    crate::render_extra_layout_items_in_window(
+        &geom.extra_items,
+        geom.dir,
+        Some(geom.window_rect),
+        geom.body_border,
+        styles,
+        buf,
+    );
+
+    geom
+}
+
 /// Returns true if the mouse click was on the `[X]` close button for a modal
 /// dialog with inner rect `inner`.
 pub fn is_close_button_clicked(inner: Rect, mouse_row: u16, mouse_col: u16) -> bool {

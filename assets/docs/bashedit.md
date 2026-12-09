@@ -46,6 +46,7 @@ bashedit path/to/file.txt
 | `-t`, `--theme <NAME>` | Active | Override theme from `bashmenu.themes`. |
 | `--local` | `false` | Use configs in current working directory. |
 | `--repo` | `false` | Use configs from repository `defaults/`. |
+| `--layout <NAME>` | `bashedit` | HTML layout template name in `layouts/`. |
 | `-L`, `--locale <CODE>` | Auto | Override active display locale. |
 | `--spell` | `false` | Enable live inline spell checking (`F10` toggles). |
 | `-h`, `--help` | — | Print help information and exit. |

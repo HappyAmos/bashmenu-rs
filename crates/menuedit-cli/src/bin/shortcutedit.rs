@@ -4,7 +4,7 @@ use anyhow::Result;
 use bashmenu_core::resolve_shortcuts_path;
 use bashmenu_tui::install_panic_hook;
 use clap::Parser;
-use menuedit_cli::run_shortcut_editor;
+use menuedit_cli::run_shortcut_editor_with_layout;
 use std::path::PathBuf;
 
 /// Command-line argument configuration for the standalone keyboard shortcuts editor (`shortcutedit`).
@@ -28,6 +28,10 @@ struct Cli {
     #[arg(long)]
     repo: bool,
 
+    /// HTML layout template name (e.g. `shortcutedit` or custom file in `layouts/`)
+    #[arg(long)]
+    layout: Option<String>,
+
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
@@ -45,6 +49,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("file", |a| a.help(t!("cli.shortcutedit.file")))
         .mut_arg("local", |a| a.help(t!("cli.shortcutedit.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
+        .mut_arg("layout", |a| a.help(t!("cli.shortcutedit.layout")))
         .mut_arg("locale", |a| a.help(t!("cli.shortcutedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -93,5 +98,7 @@ fn main() -> Result<()> {
         resolve_shortcuts_path(cli.local)
     };
 
-    run_shortcut_editor(shortcuts_path)
+    bashmenu_tui::init_active_modal_layouts(cfg.as_ref().map(|c| &c.settings), None);
+
+    run_shortcut_editor_with_layout(shortcuts_path, cli.layout.as_deref())
 }

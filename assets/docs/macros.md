@@ -125,7 +125,7 @@ plugins, modals, and `[IMH]` documents.
 | `{battery_stat}` / `{battery_status}` | Charging state (`Charging`, `Discharging`, `Full`, or `N/A`; 5-second cache). |
 | `{localip}` | Primary outbound IPv4 address (cached with TTL). |
 | `{theme}` | Active color theme name from `bashmenu.yml`. |
-| `{layout}` | Active HTML layout name without `.html` (e.g., `menu`, `top-status`). |
+| `{layout}` | Active HTML layout name without `.html` (e.g., `menu`, `menu-top-status`). |
 | `{layout_file}` | Full path to the active HTML layout file. |
 | `{note_layout}` | Active HTML note layout name without `.html` (e.g., `note-layout`). |
 | `{note_layout_file}` | Full path to the active HTML note layout file. |

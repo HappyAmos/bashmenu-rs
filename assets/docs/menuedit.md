@@ -17,9 +17,11 @@
 <a id="overview"></a>
 ## Overview
 
-`menuedit` is a split-screen visual editor for `bashmenu.mnu`. The left
-pane displays your menu hierarchy as a collapsible tree, and the right pane
-displays a live property inspector for the selected item.
+`menuedit` is a split-screen visual editor for `bashmenu.mnu` driven by the
+`menuedit.html` shell and `menuedit-inspector.html` sub-layout (see
+[layouts.md](layouts.md)). The left pane displays your menu hierarchy as a
+collapsible tree, and the right pane displays a live property inspector for
+the selected item.
 
 <!-- TODO: insert screenshot of menuedit split-screen view -->
 
@@ -47,6 +49,7 @@ menuedit
 | `--output-menu` | `<FILE>` | Output path for merged menu. |
 | `--backup` | `<FILE>` | Backup destination written before merge. |
 | `-y`, `--yes` | — | Accept defaults non-interactively. |
+| `--layout` | `<NAME>` | HTML layout template name (`menuedit` or custom). |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
@@ -89,11 +92,14 @@ linked `.mnu` file directly in `menuedit`.
 <a id="type-mutation"></a>
 ## Changing Item Types
 
-Press `t` (or `Ctrl+T`) on any item to open the type picker (including
-`menu` (`[MNU]`), `theme_selector`, `layout_picker` for menu HTML layouts,
-`note_layout_picker` for note HTML layouts, and `builtin` for built-in action
-macros). Changing an item's type migrates its main payload (`action`,
-`command`, `script`, `file`, or `key`) and prunes fields that no longer apply.
+Press `t` (or `Ctrl+T`) on any item to open the alphabetically sorted type
+picker (including `menu` (`[MNU]`) and `builtin` (`[BLT]`), with `{divider}`
+at the end). Theme and layout pickers (`{theme_picker}`, `{layout_picker}`,
+and `{note_layout_picker}`) are selected as `builtin` actions in the item
+editor rather than standalone item types. Unrecognized `type` values fall back
+to `[???]` / `"Unknown Type"`. Changing an item's type migrates its main
+payload (`action`, `command`, `script`, `file`, or `key`) and prunes fields that
+no longer apply.
 
 ---
 
@@ -132,4 +138,5 @@ conflicts interactively, and save a backup before writing changes.
 ## Related Documentation
 
 - [schema.md — `bashmenu.mnu`](schema.md#bashmenu-mnu)
+- [layouts.md — HTML Layouts Reference](layouts.md)
 - [shortcutedit.md — `shortcutedit`](shortcutedit.md)

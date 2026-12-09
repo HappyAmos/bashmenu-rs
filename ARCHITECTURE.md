@@ -57,6 +57,17 @@ bashmenu-rs/
   - `format_icon_slot()` guarantees visual width `vis_w + pad_w = 4` across all emojis, Nerd Font glyphs, and double-width characters.
 
 ### 3.3 Modal Dialogs & TUI Primitives (`bashmenu-tui`)
+- **Declarative HTML Layout Engine (`layout/`)**:
+  - Compiles lightweight semantic HTML templates (`defaults/layouts/*.html`)
+    into typed `LayoutTemplate` ASTs with no external CSS or browser engine.
+  - Enforces mutually exclusive validation across **16 layout families**:
+    7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
+    `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 9 modal
+    layouts (`modal.html` plus 8 specialized `<object>`-driven templates).
+  - Solves nested `<td><table>...</table></td>` grids, arbitrary extra HTML
+    sections, border-aware `height="auto"` wrapping, RTL column mirroring,
+    `<hr length="window" />` outer-wall T-junctions, and screen-space `HitMap`
+    regions.
 - **Classic Drop Shadow Widget**: `render_modal_frame()` renders centered dialog viewports with 2-column right and 1-row bottom `░` drop shadows clamped to 80-column bounds with `[X]` close buttons.
 - **Modal Component Library**:
   - `ConfirmModal`: 3-button (Yes/No/Cancel) confirmation dialog.
@@ -99,7 +110,9 @@ bashmenu-rs/
 - **`bashedit`**: Full-screen terminal text editor utilizing Unicode line buffers (`Vec<String>`) with a bounded 100-snapshot undo/redo stack, colocated `.<filename>.swp` swap files, crash recovery prompts, and universal clipboard support.
 - **`bmpager`**: Standalone native terminal pager with CommonMark markdown parsing, fenced code block framing, OSC 8 clickable hyperlinks, search navigation, and vim-like keybindings.
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
-- **`ymlcheck`**: Standalone YAML schema validator and linter for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, and `shortcuts.yml`.
+- **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
+  `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
+  locale tables (`-l`), and all 16 app and modal HTML layouts (`-H`).
 
 ---
 

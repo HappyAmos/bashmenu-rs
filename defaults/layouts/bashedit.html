@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>BashEdit - {file}</title>
+</head>
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="header" height="1">
+      <tr>
+        <td data-slot="header" flex="1" align="center" token="title"></td>
+      </tr>
+    </tbody>
+    <tbody id="tabs" height="1">
+      <tr>
+        <td data-slot="tabs" flex="1" token="unselected_tab"></td>
+      </tr>
+    </tbody>
+    <tbody id="editor" flex="1" scroll="vertical">
+      <tr>
+        <td data-slot="line_numbers" width="7" data-if="show_line_numbers" token="line_numbers"></td>
+        <td data-slot="canvas" flex="1" token="text"></td>
+      </tr>
+    </tbody>
+    <tbody id="divider" height="1" data-if="show_help_gutter">
+      <tr>
+        <td colspan="2"><hr char="{theme.divider.char}" length="100%" /></td>
+      </tr>
+    </tbody>
+    <tbody id="help" height="2" data-if="show_help_gutter">
+      <tr>
+        <td data-slot="help" flex="1" overflow="wrap" token="help_text"></td>
+      </tr>
+    </tbody>
+    <tbody id="status" height="1">
+      <tr>
+        <td data-slot="position" width="auto" token="text"></td>
+        <td data-slot="badges" flex="1" align="end" token="gutter"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

@@ -1,6 +1,6 @@
 //! Pure 2D geometry constraint solver for compiled HTML layout templates.
 
-use super::ast::{BodyDef, BorderSpec, CellDef, SectionDef, SizeSpec};
+use super::ast::{BodyDef, BorderSpec, CellDef, SectionBorder, SectionDef, SectionKind, SizeSpec};
 use bashmenu_core::{resolve_align, ResolvedAlign, TextDir};
 use ratatui::layout::Rect;
 
@@ -122,7 +122,13 @@ where
             continue;
         }
 
-        let mut h = resolve_non_flex(sec.height, inner.height, ev.content_height);
+        let effective_content = if matches!(sec.height, SizeSpec::Auto) && ev.content_height > 0 {
+            ev.content_height
+                .saturating_add(section_border_vertical_overhead(sec.border))
+        } else {
+            ev.content_height
+        };
+        let mut h = resolve_non_flex(sec.height, inner.height, effective_content);
         if let Some(min_h) = sec.min_height {
             h = h.max(min_h);
         }
@@ -298,4 +304,208 @@ where
     }
 
     out
+}
+
+/// A flattened screen-space leaf emitted by [`solve_section_tree`].
+#[derive(Debug, Clone)]
+pub enum SolvedTreeNode<'a> {
+    /// A leaf section (e.g. `#menu`, `#plugins`, `#active_tag`, `<hr>`, or
+    /// generic `<tbody>`) solved to its exact screen-space `rect` (which may
+    /// be constrained horizontally and vertically inside nested `<td>`s).
+    Section {
+        /// Reference to the leaf [`SectionDef`].
+        section: &'a SectionDef,
+        /// Solved screen-space rectangle.
+        rect: Rect,
+    },
+    /// A leaf `<td>` cell inside a multi-column container row that does not
+    /// contain nested child sections (e.g. a spacer `<td width="50%"></td>` or
+    /// static text column alongside a nested `<table>`).
+    LeafCell {
+        /// Reference to the leaf [`CellDef`].
+        cell: &'a CellDef,
+        /// Optional parent row token fallback.
+        row_token: Option<&'a str>,
+        /// Optional parent section token fallback.
+        section_token: Option<&'a str>,
+        /// Solved screen-space rectangle.
+        rect: Rect,
+    },
+    /// A border-only container box for a `<tbody>` with `border="..."` that
+    /// wraps nested child sections (`<td><table>...</table></td>`).
+    BorderBox {
+        /// Border style to draw around `rect`.
+        border: SectionBorder,
+        /// Outer screen-space rectangle of the container.
+        rect: Rect,
+    },
+}
+
+/// Returns the vertical row overhead required by a [`SectionBorder`].
+pub const fn section_border_vertical_overhead(border: SectionBorder) -> u16 {
+    match border {
+        SectionBorder::None => 0,
+        SectionBorder::Top | SectionBorder::Bottom => 1,
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => 2,
+    }
+}
+
+/// Returns the horizontal column overhead required by a [`SectionBorder`].
+pub const fn section_border_horizontal_overhead(border: SectionBorder) -> u16 {
+    match border {
+        SectionBorder::None | SectionBorder::Top | SectionBorder::Bottom => 0,
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => 2,
+    }
+}
+
+/// Computes the inner content rectangle after subtracting a [`SectionBorder`].
+pub fn inset_by_section_border(rect: Rect, border: SectionBorder) -> Rect {
+    match border {
+        SectionBorder::None => rect,
+        SectionBorder::Top => Rect::new(
+            rect.x,
+            rect.y.saturating_add(1),
+            rect.width,
+            rect.height.saturating_sub(1),
+        ),
+        SectionBorder::Bottom => {
+            Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
+        }
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => Rect::new(
+            rect.x.saturating_add(1),
+            rect.y.saturating_add(1),
+            rect.width.saturating_sub(2),
+            rect.height.saturating_sub(2),
+        ),
+    }
+}
+
+/// Recursively solves a tree of [`SectionDef`]s (including nested
+/// `<td><table>...</table></td>` and block elements inside `<td>`) into
+/// screen-space [`SolvedTreeNode`] leaves in exact document order.
+pub fn solve_section_tree<'a, F>(
+    area: Rect,
+    sections: &'a [SectionDef],
+    dir: TextDir,
+    eval_sec: &F,
+) -> Vec<SolvedTreeNode<'a>>
+where
+    F: Fn(&SectionDef) -> SectionEval,
+{
+    let mut out = Vec::new();
+    solve_section_tree_into(area, sections, dir, eval_sec, &mut out);
+    out
+}
+
+fn solve_section_tree_into<'a, F>(
+    area: Rect,
+    sections: &'a [SectionDef],
+    dir: TextDir,
+    eval_sec: &F,
+    out: &mut Vec<SolvedTreeNode<'a>>,
+) where
+    F: Fn(&SectionDef) -> SectionEval,
+{
+    if area.width == 0 || area.height == 0 || sections.is_empty() {
+        return;
+    }
+
+    let solved = solve_vertical_sections(area, sections, |s| eval_sec(s));
+    for (sec_idx, sec_rect) in solved {
+        if sec_rect.width == 0 || sec_rect.height == 0 {
+            continue;
+        }
+        let sec = &sections[sec_idx];
+        if !sec.has_nested_children() {
+            out.push(SolvedTreeNode::Section {
+                section: sec,
+                rect: sec_rect,
+            });
+            continue;
+        }
+
+        if sec.border != SectionBorder::None {
+            out.push(SolvedTreeNode::BorderBox {
+                border: sec.border,
+                rect: sec_rect,
+            });
+        }
+        let inner = inset_by_section_border(sec_rect, sec.border);
+        if inner.width == 0 || inner.height == 0 {
+            continue;
+        }
+        let SectionKind::TableBody(rows) = &sec.kind else {
+            continue;
+        };
+        if rows.is_empty() {
+            continue;
+        }
+
+        let row_count = rows.len() as u16;
+        let base_h = inner.height / row_count;
+        let rem_h = inner.height % row_count;
+        let mut cursor_y = inner.y;
+
+        for (r_idx, row) in rows.iter().enumerate() {
+            let h = base_h + if (r_idx as u16) < rem_h { 1 } else { 0 };
+            if h == 0 {
+                continue;
+            }
+            let row_rect = Rect::new(inner.x, cursor_y, inner.width, h);
+            cursor_y = cursor_y.saturating_add(h);
+
+            // In HTML tables, bare <td> columns without explicit width share remaining width.
+            let eff_cells: Vec<CellDef> = row
+                .cells
+                .iter()
+                .map(|c| {
+                    let mut cloned = c.clone();
+                    if cloned.width == SizeSpec::Auto {
+                        cloned.width = SizeSpec::Flex(cloned.colspan.max(1));
+                    }
+                    cloned
+                })
+                .collect();
+
+            let solved_cells = solve_row_cells(row_rect, &eff_cells, dir, |_| CellEval {
+                visible: true,
+                content_width: row_rect.width,
+            });
+
+            for (c_idx, cell_rect) in solved_cells {
+                if cell_rect.width == 0 || cell_rect.height == 0 {
+                    continue;
+                }
+                let orig_cell = &row.cells[c_idx];
+                if !orig_cell.children.is_empty() {
+                    if orig_cell.border != SectionBorder::None {
+                        out.push(SolvedTreeNode::LeafCell {
+                            cell: orig_cell,
+                            row_token: row.token.as_deref(),
+                            section_token: sec.token.as_deref(),
+                            rect: cell_rect,
+                        });
+                    }
+                    let child_area = inset_by_section_border(cell_rect, orig_cell.border);
+                    solve_section_tree_into(child_area, &orig_cell.children, dir, eval_sec, out);
+                } else {
+                    out.push(SolvedTreeNode::LeafCell {
+                        cell: orig_cell,
+                        row_token: row.token.as_deref(),
+                        section_token: sec.token.as_deref(),
+                        rect: cell_rect,
+                    });
+                }
+            }
+        }
+    }
 }

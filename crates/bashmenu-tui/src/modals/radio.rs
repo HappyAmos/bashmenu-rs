@@ -1,6 +1,6 @@
 //! Radio selection modal dialog presenting options with radio buttons.
 
-use super::frame::{compute_modal_inner, is_close_button_clicked, render_modal_frame};
+use super::frame::{compute_modal_inner, is_close_button_clicked};
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
@@ -210,17 +210,22 @@ impl RadioModal {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let row = mouse.row;
             let col = mouse.column;
+            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+            let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+            let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+            let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
             let (inner_area, msg_lines) = self.compute_layout(area);
 
             if is_close_button_clicked(inner_area, row, col) {
                 return Some(None);
             }
 
-            // Check option clicks
-            let opt_start_y = inner_area.y + 1 + msg_lines.len() as u16 + 1;
+            // Check option clicks inside solved modal-body slot
+            let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+            let opt_start_y = body_rect.y + 1 + msg_lines.len() as u16 + 1;
             for (idx, (val, _)) in self.options.iter().enumerate() {
                 let opt_y = opt_start_y + idx as u16;
-                if row == opt_y && col >= inner_area.x && col < inner_area.x + inner_area.width {
+                if row == opt_y && col >= body_rect.x && col < body_rect.x + body_rect.width {
                     if self.cursor_idx != idx || self.focused_btn.is_some() {
                         self.marquee.reset();
                     }
@@ -231,10 +236,17 @@ impl RadioModal {
                 }
             }
 
-            // Check button clicks
-            let btn_y = inner_area.y + inner_area.height.saturating_sub(2);
-            if row == btn_y {
-                let center_x = inner_area.x + inner_area.width / 2;
+            // Check button clicks inside solved modal-buttons slot
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner_area.x,
+                    inner_area.y + inner_area.height.saturating_sub(2),
+                    inner_area.width,
+                    1,
+                )
+            });
+            if row == btn_rect.y && col >= btn_rect.x && col < btn_rect.x + btn_rect.width {
+                let center_x = btn_rect.x + btn_rect.width / 2;
                 if col < center_x {
                     return Some(Some(self.selected_val.clone()));
                 } else {
@@ -245,39 +257,44 @@ impl RadioModal {
         None
     }
 
-    /// Renders the radio modal
+    /// Renders the radio modal driven by `modal.html`.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
-        let max_w = 64_u16.min(area.width.saturating_sub(4));
-        let avail_w = max_w.saturating_sub(6) as usize;
-        let msg_lines = if avail_w > 0 && !self.message.trim().is_empty() {
-            super::input::wrap_prompt_text(&self.message, avail_w)
+        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+        let inner_avail_w = body_rect.width.saturating_sub(2) as usize;
+        let msg_lines = if inner_avail_w > 0 && !self.message.trim().is_empty() {
+            super::input::wrap_prompt_text(&self.message, inner_avail_w)
         } else {
             Vec::new()
         };
-        let msg_count = msg_lines.len().max(1);
-        let max_h = area.height.saturating_sub(2);
-        let dialog_w = max_w.max(20.min(max_w));
-        let dialog_h = ((msg_count + self.options.len() + 6) as u16)
-            .min(max_h)
-            .max(8.min(max_h));
 
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
-        let inner_avail_w = inner.width.saturating_sub(4) as usize;
-
-        // 1. Render Message Text (wrapped and clipped within inner width)
+        // 1. Render Message Text inside solved modal-body slot
         for (i, line) in msg_lines.iter().enumerate() {
-            let py = inner.y + 1 + i as u16;
-            if py < inner.y + inner.height.saturating_sub(3) {
+            let py = body_rect.y + 1 + i as u16;
+            if py < body_rect.y + body_rect.height {
                 let clipped: String = line.chars().take(inner_avail_w).collect();
-                buf.set_string(inner.x + 2, py, &clipped, styles.text);
+                buf.set_string(body_rect.x + 1, py, &clipped, styles.text);
             }
         }
 
-        // 2. Render Options with Radio Buttons
-        let opt_start_y = inner.y + 1 + msg_lines.len() as u16 + 1;
+        // 2. Render Options with Radio Buttons inside solved modal-body slot
+        let opt_start_y = body_rect.y + 1 + msg_lines.len() as u16 + 1;
         for (idx, (val, label)) in self.options.iter().enumerate() {
             let opt_y = opt_start_y + idx as u16;
-            if opt_y >= inner.y + inner.height.saturating_sub(2) {
+            if opt_y >= body_rect.y + body_rect.height {
                 break;
             }
 
@@ -317,12 +334,20 @@ impl RadioModal {
                 styles.text
             };
 
-            buf.set_string(inner.x + 2, opt_y, &display_text, row_style);
+            buf.set_string(body_rect.x + 1, opt_y, &display_text, row_style);
         }
 
-        // 3. Render Buttons: [ Ok ]  [ Cancel ]
-        let btn_y = inner.y + inner.height.saturating_sub(2);
-        let center_x = inner.x + inner.width / 2;
+        // 3. Render Buttons: [ Ok ]  [ Cancel ] inside solved modal-buttons slot
+        let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(2),
+                inner.width,
+                1,
+            )
+        });
+        let btn_y = btn_rect.y;
+        let center_x = btn_rect.x + btn_rect.width / 2;
 
         let ok_focused = self.focused_btn == Some(0);
         let cancel_focused = self.focused_btn == Some(1);
@@ -352,7 +377,7 @@ impl RadioModal {
             styles.modal_cancel_button
         };
 
-        let right_bound = inner.x + inner.width;
+        let right_bound = btn_rect.x + btn_rect.width;
         let ok_x = center_x.saturating_sub(14).max(inner.x + 1);
         let cancel_x = (center_x + 2).max(ok_x + ok_str.len() as u16 + 1);
 

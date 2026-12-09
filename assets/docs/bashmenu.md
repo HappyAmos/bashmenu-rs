@@ -44,6 +44,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-s`, `--shortcuts` | `<FILE>` | Path to custom shortcuts file. |
 | `--local` | — | Load and save configs in current directory. |
 | `-r`, `--repo` | — | Load configs from repository `defaults/`. |
+| `--no-config` | — | Start with in-memory defaults and `[ default ]` theme. |
 | `-i`, `--image` | — | Draw wallpaper via Linux framebuffer. |
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
@@ -96,10 +97,11 @@ paths:
 - **Paths & Environment:** `{home}`, `{config_dir}`, `{defaults_dir}`,
   `{scripts_dir}`, `{dev_dir}`, `{env:VAR}`
 - **Configuration:** `{theme}`, `{layout}`, `{layout_file}`,
-  `{app.<key>}`, `{settings.<key>}`, `{user.<key>}`
+  `{note_layout}`, `{note_layout_file}`, `{app.<key>}`, `{settings.<key>}`,
+  `{user.<key>}`
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
-  `{layout_picker}`
+  `{layout_picker}`, `{note_layout_picker}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
 
@@ -137,4 +139,4 @@ TrueColor wallpapers directly to `/dev/fb0`.
 - [schema.md — `bashmenu.themes`](schema.md#bashmenu-themes)
 - [schema.md — `shortcuts.yml`](schema.md#shortcuts-yml)
 - [schema.md — `notes.yml`](schema.md#notes-yml)
-- [schema.md — Menu Layout HTML](schema.md#menu-layout-html)
+- [layouts.md — HTML Layouts Reference](layouts.md)

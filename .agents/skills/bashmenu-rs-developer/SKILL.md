@@ -53,3 +53,11 @@ wc -c .agents/rules/invariants.md  # Must be <= 24,000 bytes
 - **Schema Validation:** Run `cargo run -p ymlcheck-cli -- -c/-m/-t/-s/-l`
   whenever changing config, menu, theme, shortcut, or locale schemas (installed
   `ymlcheck` embeds compile-time `en_us.yml` and will be stale after locale edits).
+- **HTML Layout Rollout Checklist:** (1) `defaults/layouts/<tool>.html`
+  (`lang="{locale.lang}" dir="{locale.dir}"`, `src="..."` for any sub-layout);
+  (2) `bashmenu-tui::layout` disjoint validator, loader (`active_layouts_config_dir`),
+  `solve_section_tree` geometry solver (capturing sibling `<td>`s into
+  `extra_items`), and `build_<tool>_layout_picker_modal`; (3) `bashmenu-core`
+  `Settings`/`Theme` `<tool>_layout`; (4) binary `--layout` +
+  `render_extra_layout_items`; (5) `ymlcheck -H` + `locales/*.yml` parity;
+  (6) `themeedit-cli` Theme-category picker.

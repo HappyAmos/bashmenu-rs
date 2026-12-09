@@ -1,6 +1,5 @@
 //! Note conflict resolution modal dialog.
 
-use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -155,7 +154,10 @@ impl NoteConflictModal {
 
     /// Handles mouse interaction.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<NoteConflictChoice> {
-        let (inner, _, _) = self.compute_layout(area);
+        let (inner, dialog_w, dialog_h) = self.compute_layout(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let row = mouse.row;
@@ -165,9 +167,16 @@ impl NoteConflictModal {
                 return Some(NoteConflictChoice::Cancel);
             }
 
-            let btn_y = inner.y + inner.height.saturating_sub(2);
-            if row == btn_y {
-                let btn_positions = self.calculate_button_positions(inner);
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(2),
+                    inner.width,
+                    1,
+                )
+            });
+            if row == btn_rect.y {
+                let btn_positions = self.calculate_button_positions(btn_rect);
                 for (idx, (start_x, end_x)) in btn_positions.into_iter().enumerate() {
                     if col >= start_x && col < end_x {
                         self.selected_index = idx;
@@ -186,20 +195,20 @@ impl NoteConflictModal {
     }
 
     /// Calculates horizontal spans `(start_x, end_x)` for each button.
-    fn calculate_button_positions(&self, inner: Rect) -> Vec<(u16, u16)> {
+    fn calculate_button_positions(&self, btn_rect: Rect) -> Vec<(u16, u16)> {
         let mut positions = Vec::new();
-        let labels = self.button_labels(inner.width);
+        let labels = self.button_labels(btn_rect.width);
         let total_btn_len: usize = labels.iter().map(|l| l.len()).sum();
         let total_gaps = labels.len().saturating_sub(1);
-        let avail = inner.width.saturating_sub(4) as usize;
+        let avail = btn_rect.width as usize;
         let spacing = if avail > total_btn_len && total_gaps > 0 {
             ((avail - total_btn_len) / total_gaps).max(1)
         } else {
             1
         };
 
-        let mut curr_x = inner.x + 2;
-        let right_bound = inner.x + inner.width;
+        let mut curr_x = btn_rect.x;
+        let right_bound = btn_rect.x + btn_rect.width;
         for label in labels {
             let start = curr_x;
             let end = (curr_x + label.len() as u16).min(right_bound);
@@ -209,29 +218,54 @@ impl NoteConflictModal {
         positions
     }
 
-    /// Renders the note conflict resolution dialog.
+    /// Renders the note conflict resolution dialog driven by `modal.html`.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (inner, dialog_w, dialog_h) = self.compute_layout(area);
-        render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
-        // 1. Message Lines (wrapped and clipped within inner width)
-        let avail_w = inner.width.saturating_sub(4) as usize;
+        // 1. Message Lines inside solved modal-body slot
+        let avail_w = body_rect.width.saturating_sub(2) as usize;
         if avail_w > 0 {
             let text_lines = super::input::wrap_prompt_text(&self.message, avail_w);
+            let top_pad: u16 = if body_rect.height > text_lines.len() as u16 + 1 {
+                1
+            } else {
+                0
+            };
             for (i, line) in text_lines.iter().enumerate() {
-                let py = inner.y + 1 + i as u16;
-                if py < inner.y + inner.height.saturating_sub(2) {
+                let py = body_rect.y + top_pad + i as u16;
+                if py < body_rect.y + body_rect.height {
                     let clipped: String = line.chars().take(avail_w).collect();
-                    buf.set_string(inner.x + 2, py, &clipped, styles.text);
+                    buf.set_string(body_rect.x + 1, py, &clipped, styles.text);
                 }
             }
         }
 
-        // 2. Buttons
-        let btn_y = inner.y + inner.height.saturating_sub(2);
-        let positions = self.calculate_button_positions(inner);
-        let labels = self.button_labels(inner.width);
-        let right_bound = inner.x + inner.width;
+        // 2. Buttons inside solved modal-buttons slot
+        let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(2),
+                inner.width,
+                1,
+            )
+        });
+        let btn_y = btn_rect.y;
+        let positions = self.calculate_button_positions(btn_rect);
+        let labels = self.button_labels(btn_rect.width);
+        let right_bound = btn_rect.x + btn_rect.width;
 
         let focused_style = styles.highlight.add_modifier(Modifier::BOLD);
         let danger_focused = styles
