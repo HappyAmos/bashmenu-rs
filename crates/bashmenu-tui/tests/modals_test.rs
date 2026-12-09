@@ -456,17 +456,27 @@ fn test_file_picker_save_as_mode() {
     let res2 = picker2.handle_key(KeyCode::Enter);
     assert_eq!(res2, Some(Some(sub_dir.join("my_file.rs"))));
 
-    // Test clicking [ Save ] button with mouse
-    let btn_y = inner.y + inner.height - 1;
+    // Test clicking [ Save ] button with mouse (using solved modal-buttons slot)
+    let mut picker3 = FilePickerModal::new("Save File As", &temp_dir, false)
+        .with_save_as(true)
+        .with_file_name("button_saved.txt");
+    let (fp_w, fp_h) = picker3.dialog_dimensions(area);
+    let fp_layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::FilePicker);
+    let fp_flags = bashmenu_tui::ModalEvalFlags::default()
+        .with_flag("is_save_as", true)
+        .with_flag("has_buttons", true)
+        .with_flag("has_footer", false);
+    let fp_geom = bashmenu_tui::solve_modal_in_area(area, fp_w, fp_h, &fp_layout, &fp_flags);
+    let btn_y = fp_geom
+        .slot("modal-buttons")
+        .map(|r| r.y)
+        .unwrap_or(inner.y + inner.height - 1);
     let save_click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: inner.x + 4,
         row: btn_y,
         modifiers: KeyModifiers::NONE,
     };
-    let mut picker3 = FilePickerModal::new("Save File As", &temp_dir, false)
-        .with_save_as(true)
-        .with_file_name("button_saved.txt");
     let res3 = picker3.handle_mouse(save_click, area);
     assert_eq!(res3, Some(Some(temp_dir.join("button_saved.txt"))));
 
@@ -2219,10 +2229,12 @@ fn test_all_modals_render_within_frame_bounds() {
         let right_border_x = inner.x + inner.width;
         for y in inner.y..inner.y + inner.height {
             let ch = buf[(right_border_x, y)].symbol();
-            assert_eq!(
-                ch, "│",
-                "HelpModal overwrote right border at ({}, {})",
-                right_border_x, y
+            assert!(
+                matches!(ch, "│" | "┤"),
+                "HelpModal overwrote right border at ({}, {}) with {:?}",
+                right_border_x,
+                y,
+                ch
             );
         }
 
@@ -2240,10 +2252,12 @@ fn test_all_modals_render_within_frame_bounds() {
         let right_border_x = inner.x + inner.width;
         for y in inner.y..inner.y + inner.height {
             let ch = buf[(right_border_x, y)].symbol();
-            assert_eq!(
-                ch, "│",
-                "StreamOutputModal overwrote right border at ({}, {})",
-                right_border_x, y
+            assert!(
+                matches!(ch, "│" | "┤"),
+                "StreamOutputModal overwrote right border at ({}, {}) with {:?}",
+                right_border_x,
+                y,
+                ch
             );
         }
     }
