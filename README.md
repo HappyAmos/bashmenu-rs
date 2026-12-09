@@ -70,7 +70,7 @@ ymlcheck --config bashmenu.yml
 ymlcheck --themes bashmenu.themes
 ymlcheck --menu bashmenu.mnu
 ymlcheck --shortcuts shortcuts.yml
-ymlcheck --layout menu-layout.html
+ymlcheck --layout menu.html
 
 # Edit menu hierarchy
 menuedit -f bashmenu.mnu
@@ -184,7 +184,9 @@ crates/
 ```
 
 For full architectural details, see [ARCHITECTURE.md](ARCHITECTURE.md).  
-For the complete user manual, tool guides, and specifications, see the [BashMenu Documentation](assets/docs/index.md).
+For the complete user manual, tool guides, HTML layout reference, and
+specifications, see the [BashMenu Documentation](assets/docs/index.md) and
+[HTML Layouts Reference](assets/docs/layouts.md).
 
 ---
 

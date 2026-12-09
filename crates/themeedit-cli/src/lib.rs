@@ -5,9 +5,11 @@ pub use preview::{
     build_menu_preview_view, extract_preview_cell_color, extract_preview_color_at,
     format_color_code, hit_test_menu_preview, hit_test_syntax_preview, menu_preview_canvas,
     preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
-    render_preview_pane_with_chrome, render_preview_pane_with_layout, syntax_preview_token_spans,
-    theme_editor_preview_layout, toast_preview_boxes, FauxTabSpan, MenuPreviewGeometry,
-    PreviewTabSpan, ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
+    render_preview_pane_with_chrome, render_preview_pane_with_layout,
+    render_preview_pane_with_layouts, syntax_preview_token_spans, theme_editor_preview_layout,
+    theme_editor_preview_layout_with_template, toast_preview_boxes, FauxTabSpan,
+    MenuPreviewGeometry, PreviewLayouts, PreviewTabSpan, ThemeEditorPreviewLayout,
+    SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
 use anyhow::Result;
@@ -30,6 +32,8 @@ use unicode_width::UnicodeWidthStr;
 pub enum TokenCategory {
     /// Global theme metadata, wallpaper, and marquee settings
     Theme,
+    /// Declarative HTML layout templates for programs and modals
+    Layouts,
     /// Color token palette mappings
     Colors,
     /// Box drawing and window frame border glyphs
@@ -37,9 +41,10 @@ pub enum TokenCategory {
 }
 
 impl TokenCategory {
-    /// Array containing all three category variants.
-    pub const ALL: [TokenCategory; 3] = [
+    /// Array containing all four category variants.
+    pub const ALL: [TokenCategory; 4] = [
         TokenCategory::Theme,
+        TokenCategory::Layouts,
         TokenCategory::Colors,
         TokenCategory::Borders,
     ];
@@ -48,6 +53,7 @@ impl TokenCategory {
     pub fn label(self) -> &'static str {
         match self {
             TokenCategory::Theme => "Theme:",
+            TokenCategory::Layouts => "Layouts:",
             TokenCategory::Colors => "Colors:",
             TokenCategory::Borders => "Borders:",
         }
@@ -76,6 +82,16 @@ pub enum TokenKind {
     Indicator,
     /// Optional HTML note layout template name associated with this theme (`note_layout: ...`)
     NoteLayout,
+    /// Optional HTML `menuedit` layout template name (`menuedit_layout: ...`)
+    MenuEditLayout,
+    /// Optional HTML `shortcutedit` layout template name (`shortcutedit_layout: ...`)
+    ShortcutEditLayout,
+    /// Optional HTML `bashedit` layout template name (`bashedit_layout: ...`)
+    BashEditLayout,
+    /// Optional HTML `themeedit` layout template name (`themeedit_layout: ...`)
+    ThemeEditLayout,
+    /// Optional HTML modal layout template name (`modal_layout`, `modal-filepicker`, etc.)
+    ModalLayout(bashmenu_tui::ModalLayoutKind),
     /// Default menu item icon glyph definition (e.g., "{nf:>:#f105}")
     DefaultIcon,
     /// Whether menu selection indicators are displayed by default for this theme
@@ -127,14 +143,19 @@ impl TokenItem {
         match &self.kind {
             TokenKind::Color(_) => TokenCategory::Colors,
             TokenKind::Border(_) => TokenCategory::Borders,
+            TokenKind::Layout
+            | TokenKind::NoteLayout
+            | TokenKind::MenuEditLayout
+            | TokenKind::ShortcutEditLayout
+            | TokenKind::BashEditLayout
+            | TokenKind::ThemeEditLayout
+            | TokenKind::ModalLayout(_) => TokenCategory::Layouts,
             TokenKind::WallpaperImage
             | TokenKind::WallpaperOpacity
             | TokenKind::WallpaperScaling
             | TokenKind::WallpaperMode
             | TokenKind::WallpaperClustering
             | TokenKind::WallpaperQuantization
-            | TokenKind::Layout
-            | TokenKind::NoteLayout
             | TokenKind::Indicator
             | TokenKind::DefaultIcon
             | TokenKind::DisplayIndicators
@@ -420,14 +441,66 @@ impl ThemeEditorState {
         };
 
         let tokens = vec![
-            // Theme Attributes: Layout, Indicator, Wallpaper, Divider, Marquee
+            // Layouts: Program & Modal HTML Layout Templates
             TokenItem {
-                label: "Layout".to_string(),
+                label: "BashMenu Layout".to_string(),
                 kind: TokenKind::Layout,
             },
             TokenItem {
                 label: "Note Layout".to_string(),
                 kind: TokenKind::NoteLayout,
+            },
+            TokenItem {
+                label: "MenuEdit Layout".to_string(),
+                kind: TokenKind::MenuEditLayout,
+            },
+            TokenItem {
+                label: "ShortcutEdit Layout".to_string(),
+                kind: TokenKind::ShortcutEditLayout,
+            },
+            TokenItem {
+                label: "BashEdit Layout".to_string(),
+                kind: TokenKind::BashEditLayout,
+            },
+            TokenItem {
+                label: "ThemeEdit Layout".to_string(),
+                kind: TokenKind::ThemeEditLayout,
+            },
+            TokenItem {
+                label: "Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Universal),
+            },
+            TokenItem {
+                label: "Grid Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::GridPicker),
+            },
+            TokenItem {
+                label: "Color Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::ColorPicker),
+            },
+            TokenItem {
+                label: "File Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::FilePicker),
+            },
+            TokenItem {
+                label: "Wallpaper Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Background),
+            },
+            TokenItem {
+                label: "SpellCheck Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::SpellCheck),
+            },
+            TokenItem {
+                label: "Item Edit Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::ItemEdit),
+            },
+            TokenItem {
+                label: "Leader Settings Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Leaders),
+            },
+            TokenItem {
+                label: "Shortcut Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::ShortcutEdit),
             },
             TokenItem {
                 label: "Indicator".to_string(),
@@ -866,6 +939,39 @@ impl ThemeEditorState {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("[ default ]")
                 .to_string(),
+            TokenKind::MenuEditLayout => self
+                .current_theme
+                .menuedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::ShortcutEditLayout => self
+                .current_theme
+                .shortcutedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::BashEditLayout => self
+                .current_theme
+                .bashedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::ThemeEditLayout => self
+                .current_theme
+                .themeedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::ModalLayout(kind) => self
+                .get_modal_layout(*kind)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
             TokenKind::Indicator => {
                 let raw = self.current_theme.indicator.as_deref().unwrap_or("> ");
                 let resolved = bashmenu_core::resolve_glyph(raw, true);
@@ -1169,6 +1275,26 @@ impl ThemeEditorState {
             TokenKind::NoteLayout => {
                 self.set_note_layout(None);
                 Some("Note layout reset to default".to_string())
+            }
+            TokenKind::MenuEditLayout => {
+                self.set_menuedit_layout(None);
+                Some("MenuEdit layout reset to default".to_string())
+            }
+            TokenKind::ShortcutEditLayout => {
+                self.set_shortcutedit_layout(None);
+                Some("ShortcutEdit layout reset to default".to_string())
+            }
+            TokenKind::BashEditLayout => {
+                self.set_bashedit_layout(None);
+                Some("BashEdit layout reset to default".to_string())
+            }
+            TokenKind::ThemeEditLayout => {
+                self.set_themeedit_layout(None);
+                Some("ThemeEdit layout reset to default".to_string())
+            }
+            TokenKind::ModalLayout(kind) => {
+                self.set_modal_layout(kind, None);
+                Some(format!("{} layout reset to default", kind.display_name()))
             }
             TokenKind::Indicator => {
                 let default_ind = Self::create_default_theme()
@@ -1575,6 +1701,102 @@ impl ThemeEditorState {
         };
     }
 
+    /// Updates the HTML `menuedit` layout template associated with this theme.
+    pub fn set_menuedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.menuedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated menuedit layout to '{}'", name),
+            None => "Reset menuedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML `shortcutedit` layout template associated with this theme.
+    pub fn set_shortcutedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.shortcutedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated shortcutedit layout to '{}'", name),
+            None => "Reset shortcutedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML `bashedit` layout template associated with this theme.
+    pub fn set_bashedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.bashedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated bashedit layout to '{}'", name),
+            None => "Reset bashedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML `themeedit` layout template associated with this theme.
+    pub fn set_themeedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.themeedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated themeedit layout to '{}'", name),
+            None => "Reset themeedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Reads the configured HTML modal layout template name for `kind` on the active theme.
+    pub fn get_modal_layout(&self, kind: bashmenu_tui::ModalLayoutKind) -> Option<&str> {
+        use bashmenu_tui::ModalLayoutKind as K;
+        match kind {
+            K::Universal => self.current_theme.modal_layout.as_deref(),
+            K::GridPicker => self.current_theme.gridpicker_layout.as_deref(),
+            K::ColorPicker => self.current_theme.colorpicker_layout.as_deref(),
+            K::FilePicker => self.current_theme.filepicker_layout.as_deref(),
+            K::Background => self.current_theme.background_layout.as_deref(),
+            K::SpellCheck => self.current_theme.spellcheck_layout.as_deref(),
+            K::ItemEdit => self.current_theme.itemedit_layout.as_deref(),
+            K::Leaders => self.current_theme.leaders_layout.as_deref(),
+            K::ShortcutEdit => self.current_theme.shortcut_modal_layout.as_deref(),
+        }
+    }
+
+    /// Updates the HTML modal layout template associated with `kind` on the active theme.
+    pub fn set_modal_layout(
+        &mut self,
+        kind: bashmenu_tui::ModalLayoutKind,
+        layout: Option<String>,
+    ) {
+        use bashmenu_tui::ModalLayoutKind as K;
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        match kind {
+            K::Universal => self.current_theme.modal_layout = cleaned.clone(),
+            K::GridPicker => self.current_theme.gridpicker_layout = cleaned.clone(),
+            K::ColorPicker => self.current_theme.colorpicker_layout = cleaned.clone(),
+            K::FilePicker => self.current_theme.filepicker_layout = cleaned.clone(),
+            K::Background => self.current_theme.background_layout = cleaned.clone(),
+            K::SpellCheck => self.current_theme.spellcheck_layout = cleaned.clone(),
+            K::ItemEdit => self.current_theme.itemedit_layout = cleaned.clone(),
+            K::Leaders => self.current_theme.leaders_layout = cleaned.clone(),
+            K::ShortcutEdit => self.current_theme.shortcut_modal_layout = cleaned.clone(),
+        }
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated {} layout to '{}'", kind.display_name(), name),
+            None => format!("Reset {} layout to [ default ]", kind.display_name()),
+        };
+    }
+
     /// Updates the selection indicator string (e.g., `"> "`, `"▶ "`, `"{ascii:240}"`, `"{nf:...}"`).
     pub fn set_indicator(&mut self, indicator: String) {
         let val = if indicator.is_empty() {
@@ -1768,6 +1990,12 @@ impl ThemeEditorState {
         if self.selected_row >= rows.len() {
             self.selected_row = rows.len().saturating_sub(1);
         }
+        if self.expanded_categories.is_empty() {
+            self.selected_idx = 0;
+            self.scroll_offset = 0;
+        } else if self.scroll_offset > self.selected_row {
+            self.scroll_offset = self.selected_row;
+        }
         self.sync_selected_idx_from_row(&rows);
     }
 
@@ -1863,6 +2091,12 @@ impl ThemeEditorState {
             self.scroll_offset = active_pos;
         } else if active_pos >= self.scroll_offset + viewport_h {
             self.scroll_offset = active_pos.saturating_sub(viewport_h - 1);
+        }
+        if !self.expanded_categories.is_empty() {
+            let max_scroll = rows.len().saturating_sub(viewport_h);
+            if self.scroll_offset > max_scroll {
+                self.scroll_offset = max_scroll;
+            }
         }
     }
 
@@ -2085,6 +2319,21 @@ impl ThemeEditorState {
                 TokenKind::Border(k) => k == key,
                 TokenKind::Layout => key == "layout",
                 TokenKind::NoteLayout => key == "note_layout",
+                TokenKind::MenuEditLayout => key == "menuedit_layout",
+                TokenKind::ShortcutEditLayout => key == "shortcutedit_layout",
+                TokenKind::BashEditLayout => key == "bashedit_layout",
+                TokenKind::ThemeEditLayout => key == "themeedit_layout",
+                TokenKind::ModalLayout(kind) => match kind {
+                    bashmenu_tui::ModalLayoutKind::Universal => key == "modal_layout",
+                    bashmenu_tui::ModalLayoutKind::GridPicker => key == "gridpicker_layout",
+                    bashmenu_tui::ModalLayoutKind::ColorPicker => key == "colorpicker_layout",
+                    bashmenu_tui::ModalLayoutKind::FilePicker => key == "filepicker_layout",
+                    bashmenu_tui::ModalLayoutKind::Background => key == "background_layout",
+                    bashmenu_tui::ModalLayoutKind::SpellCheck => key == "spellcheck_layout",
+                    bashmenu_tui::ModalLayoutKind::ItemEdit => key == "itemedit_layout",
+                    bashmenu_tui::ModalLayoutKind::Leaders => key == "leaders_layout",
+                    bashmenu_tui::ModalLayoutKind::ShortcutEdit => key == "shortcut_modal_layout",
+                },
                 TokenKind::Indicator => {
                     key == "indicator" || key == "selection_indicator" || key == "cursor_indicator"
                 }

@@ -133,7 +133,6 @@ const VALID_OPTION_TYPES: &[&str] = &[
     "imarkdown",
     "imh",
     "ihtml",
-    "python",
     "inject_block",
     "theme_selector",
     "layout_picker",
@@ -1136,9 +1135,9 @@ fn validate_cheat_file(path: &Path) -> bool {
     }
 }
 
-/// Validates a menu or note layout HTML template (`layouts/*.html`) via
-/// `bashmenu_tui::validate_menu_layout_html` or
-/// `bashmenu_tui::validate_note_layout_html`.
+/// Validates an HTML layout template (`layouts/*.html`) across all supported
+/// BashMenu layout families (menu, note, menuedit shell, and menuedit
+/// inspector).
 fn validate_layout_file(path: &Path) -> bool {
     println!("Validating layout HTML {}...", path.display());
     let content = match fs::read_to_string(path) {
@@ -1167,6 +1166,57 @@ fn validate_layout_file(path: &Path) -> bool {
             tpl.body.sections.len()
         );
         return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_menuedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: MenuEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_menuedit_inspector_layout_html(name, &content) {
+        println!(
+            "SUCCESS: MenuEdit inspector layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_shortcutedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: ShortcutEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_bashedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: BashEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_themeedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: ThemeEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    for kind in bashmenu_tui::ModalLayoutKind::ALL {
+        if let Ok(tpl) = bashmenu_tui::validate_modal_layout_kind(kind, name, &content) {
+            println!(
+                "SUCCESS: {} layout '{}' is valid ({} section(s))!",
+                kind.display_name(),
+                tpl.name,
+                tpl.body.sections.len()
+            );
+            return true;
+        }
     }
     match bashmenu_tui::validate_menu_layout_html(name, &content) {
         Ok(_) => true,

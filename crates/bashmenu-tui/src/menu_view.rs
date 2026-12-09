@@ -2116,26 +2116,6 @@ impl MenuView {
         let scroll_mode = self.layout.menu_scroll_mode();
         let slot_order = self.layout.menu_slot_order();
 
-        // Collect content-area sections in exact HTML document order
-        #[derive(Clone)]
-        enum ContentBandKind {
-            Menu {
-                border: SectionBorder,
-                align: Option<Align>,
-            },
-            ActiveTag {
-                border: SectionBorder,
-            },
-            Plugins {
-                border: SectionBorder,
-                align: Option<Align>,
-            },
-            Divider {
-                char_expr: Option<String>,
-                token: Option<String>,
-            },
-        }
-
         let border_extra = |border: SectionBorder| -> usize {
             match border {
                 SectionBorder::Theme
@@ -2147,80 +2127,156 @@ impl MenuView {
             }
         };
 
-        let mut bands: Vec<ContentBandKind> = Vec::new();
-        let mut saw_menu_band = false;
+        // Recursively normalize section heights so nested <td><table><tbody id="menu">...
+        // containers automatically inherit flex="1" when their own height is Auto, and
+        // #active_tag accounts for its border rows.
+        fn normalize_section(
+            sec: &crate::layout::SectionDef,
+            border_extra: &impl Fn(SectionBorder) -> usize,
+        ) -> crate::layout::SectionDef {
+            let mut eff = sec.clone();
+            if let crate::layout::SectionKind::TableBody(ref mut rows) = eff.kind {
+                for row in rows.iter_mut() {
+                    for cell in row.cells.iter_mut() {
+                        if !cell.children.is_empty() {
+                            cell.children = cell
+                                .children
+                                .iter()
+                                .map(|c| normalize_section(c, border_extra))
+                                .collect();
+                        }
+                    }
+                }
+            }
+            let id_lower = eff
+                .id
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            if id_lower == "menu" && eff.height == crate::layout::SizeSpec::Auto {
+                eff.height = crate::layout::SizeSpec::Flex(1);
+            } else if let crate::layout::SizeSpec::Fixed(n) = eff.height {
+                let extra = border_extra(eff.border) as u16;
+                if extra > 0 {
+                    eff.height = crate::layout::SizeSpec::Fixed(n.saturating_add(extra));
+                }
+            } else if eff.has_nested_children()
+                && eff.height == crate::layout::SizeSpec::Auto
+                && eff.find_by_id("menu").is_some()
+            {
+                eff.height = crate::layout::SizeSpec::Flex(1);
+            }
+            eff
+        }
+
+        let mut content_sections: Vec<crate::layout::SectionDef> = Vec::new();
         for sec in &self.layout.body.sections {
             let id_lower = sec
                 .id
                 .as_deref()
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
-            match id_lower.as_str() {
-                "menu" => {
-                    saw_menu_band = true;
-                    bands.push(ContentBandKind::Menu {
-                        border: sec.border,
-                        align: sec.align,
-                    });
-                }
-                "active_tag" => {
-                    bands.push(ContentBandKind::ActiveTag { border: sec.border });
-                }
-                "plugins" => {
-                    bands.push(ContentBandKind::Plugins {
-                        border: sec.border,
-                        align: sec.align,
-                    });
-                }
-                "gutter" | "help" | "status" => {}
-                _ => {
-                    if let Some(hr) = sec.standalone_hr() {
-                        bands.push(ContentBandKind::Divider {
-                            char_expr: hr.char_expr.clone(),
-                            token: sec.token.clone(),
-                        });
-                    }
-                }
+            if matches!(id_lower.as_str(), "gutter" | "help" | "status") {
+                continue;
             }
+            content_sections.push(normalize_section(sec, &border_extra));
         }
-        if !saw_menu_band {
-            bands.push(ContentBandKind::Menu {
+        if !content_sections
+            .iter()
+            .any(|s| s.find_by_id("menu").is_some())
+        {
+            content_sections.push(crate::layout::SectionDef {
+                id: Some("menu".to_string()),
+                kind: crate::layout::SectionKind::TableBody(Vec::new()),
+                height: crate::layout::SizeSpec::Flex(1),
+                min_height: None,
+                max_height: None,
+                expanded_max_height: None,
+                scroll: ScrollMode::Vertical,
+                wrap: None,
+                item_width: None,
+                visible_siblings: None,
                 border: SectionBorder::None,
                 align: None,
+                data_if: None,
+                token: None,
             });
         }
 
-        // Pass 1: allocate fixed content bands (active_tag, standalone <hr /> dividers)
-        // while always reserving at least 1 row for #menu
-        let mut band_heights: Vec<usize> = vec![0; bands.len()];
-        let mut fixed_h = 0usize;
-        for (i, band) in bands.iter().enumerate() {
-            let want = match band {
-                ContentBandKind::ActiveTag { border } => 1 + border_extra(*border),
-                ContentBandKind::Divider { .. } => 1,
-                _ => 0,
-            };
-            if want > 0 && content_avail_h.saturating_sub(fixed_h + want) >= 1 {
-                band_heights[i] = want;
-                fixed_h += want;
-            }
-        }
+        let content_rect = Rect::new(
+            inner_x,
+            content_start_y,
+            avail_w as u16,
+            content_avail_h as u16,
+        );
 
-        let menu_plus_plugins_h = content_avail_h.saturating_sub(fixed_h);
-        let menu_border_extra = bands
+        let generic_content_h = |sec: &crate::layout::SectionDef| -> u16 {
+            let rows_h = match &sec.kind {
+                crate::layout::SectionKind::TableBody(rows) => rows.len().max(1),
+                crate::layout::SectionKind::Widget { .. } => 1,
+            };
+            (rows_h + border_extra(sec.border)) as u16
+        };
+
+        // Pass 1: recursively solve the full nested HTML layout tree with #plugins
+        // deferred so we measure #menu's available height first (preserving menu priority
+        // over plugins while honoring EVERY nested <table>, <td>, and <tbody> in order).
+        let eval_pass1 = |sec: &crate::layout::SectionDef| -> crate::layout::SectionEval {
+            let id_lower = sec
+                .id
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            match id_lower.as_str() {
+                "plugins" => crate::layout::SectionEval {
+                    visible: false,
+                    content_height: 0,
+                    expanded: false,
+                },
+                "menu" | "active_tag" => crate::layout::SectionEval {
+                    visible: true,
+                    content_height: 1 + border_extra(sec.border) as u16,
+                    expanded: false,
+                },
+                _ => {
+                    let ch = if sec.standalone_hr().is_some() {
+                        1
+                    } else {
+                        generic_content_h(sec)
+                    };
+                    crate::layout::SectionEval {
+                        visible: true,
+                        content_height: ch,
+                        expanded: false,
+                    }
+                }
+            }
+        };
+        let solved_pass1 =
+            crate::layout::solve_section_tree(content_rect, &content_sections, dir, &eval_pass1);
+
+        let menu_plus_plugins_h = solved_pass1
             .iter()
-            .find_map(|b| match b {
-                ContentBandKind::Menu { border, .. } => Some(border_extra(*border)),
+            .find_map(|node| match node {
+                crate::layout::SolvedTreeNode::Section { section, rect }
+                    if section
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case("menu")) =>
+                {
+                    Some(rect.height as usize)
+                }
                 _ => None,
             })
             .unwrap_or(0);
-        let plugins_border_extra = bands
-            .iter()
-            .find_map(|b| match b {
-                ContentBandKind::Plugins { border, .. } => Some(border_extra(*border)),
-                _ => None,
-            })
-            .unwrap_or(0);
+        let menu_border_extra = self
+            .layout
+            .section_by_id("menu")
+            .map_or(0, |s| border_extra(s.border));
+        let plugins_border_extra = self
+            .layout
+            .section_by_id("plugins")
+            .map_or(0, |s| border_extra(s.border));
 
         // Calculate scroll offset (used in standard vertical scroll mode)
         let selected = level.selected_idx;
@@ -2281,35 +2337,99 @@ impl MenuView {
         } else {
             0
         };
-        let menu_band_h = menu_plus_plugins_h.saturating_sub(plugins_band_h);
 
-        for (i, band) in bands.iter().enumerate() {
-            match band {
-                ContentBandKind::Menu { .. } => band_heights[i] = menu_band_h,
-                ContentBandKind::Plugins { .. } => band_heights[i] = plugins_band_h,
-                _ => {}
+        let eval_pass2 = |sec: &crate::layout::SectionDef| -> crate::layout::SectionEval {
+            let id_lower = sec
+                .id
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            match id_lower.as_str() {
+                "plugins" => crate::layout::SectionEval {
+                    visible: plugins_band_h > 0,
+                    content_height: plugins_band_h as u16,
+                    expanded: false,
+                },
+                "menu" | "active_tag" => crate::layout::SectionEval {
+                    visible: true,
+                    content_height: 1 + border_extra(sec.border) as u16,
+                    expanded: false,
+                },
+                _ => {
+                    let ch = if sec.standalone_hr().is_some() {
+                        1
+                    } else {
+                        generic_content_h(sec)
+                    };
+                    crate::layout::SectionEval {
+                        visible: true,
+                        content_height: ch,
+                        expanded: false,
+                    }
+                }
             }
-        }
+        };
+
+        let solved_nodes = if plugins_band_h > 0 {
+            crate::layout::solve_section_tree(content_rect, &content_sections, dir, &eval_pass2)
+        } else {
+            solved_pass1
+        };
 
         let selectable_nums = Self::compute_selectable_nums(&level.items);
         let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
         let mut pending_hits: Vec<(Rect, HitTarget)> = Vec::new();
-        let mut cur_y = content_start_y;
 
-        for (band, &band_h) in bands.iter().zip(band_heights.iter()) {
-            if band_h == 0 || cur_y >= gutter_border_y {
+        for node in solved_nodes {
+            let (sec, node_rect) = match node {
+                crate::layout::SolvedTreeNode::LeafCell {
+                    cell,
+                    row_token,
+                    section_token,
+                    rect,
+                } => {
+                    crate::layout::render_generic_leaf_cell(
+                        rect,
+                        cell,
+                        row_token,
+                        section_token,
+                        dir,
+                        &self.styles,
+                        buf,
+                    );
+                    continue;
+                }
+                crate::layout::SolvedTreeNode::BorderBox { border, rect } => {
+                    let _ =
+                        crate::layout::render_section_border_box(rect, border, &self.styles, buf);
+                    continue;
+                }
+                crate::layout::SolvedTreeNode::Section { section, rect } => (section, rect),
+            };
+            if node_rect.height == 0 || node_rect.width == 0 || node_rect.y >= gutter_border_y {
                 continue;
             }
-            let clamped_h = band_h.min(gutter_border_y.saturating_sub(cur_y) as usize);
-            match band {
-                ContentBandKind::Menu { border, align } => {
+            let cur_y = node_rect.y;
+            let sec_inner_x = node_rect.x;
+            let sec_avail_w = node_rect.width as usize;
+            let clamped_h =
+                (node_rect.height as usize).min(gutter_border_y.saturating_sub(cur_y) as usize);
+            let id_lower = sec
+                .id
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            match id_lower.as_str() {
+                "menu" => {
+                    let border = &sec.border;
+                    let align = &sec.align;
                     let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(
                         *border,
                         cur_y,
                         clamped_h as u16,
                         win,
-                        inner_x,
-                        avail_w,
+                        sec_inner_x,
+                        sec_avail_w,
                         &b,
                         border_style,
                         buf,
@@ -2674,14 +2794,15 @@ impl MenuView {
                         HitTarget::MenuViewport,
                     ));
                 }
-                ContentBandKind::ActiveTag { border } => {
+                "active_tag" => {
+                    let border = &sec.border;
                     let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(
                         *border,
                         cur_y,
                         clamped_h as u16,
                         win,
-                        inner_x,
-                        avail_w,
+                        sec_inner_x,
+                        sec_avail_w,
                         &b,
                         border_style,
                         buf,
@@ -2718,14 +2839,16 @@ impl MenuView {
                         );
                     }
                 }
-                ContentBandKind::Plugins { border, align } => {
+                "plugins" => {
+                    let border = &sec.border;
+                    let align = &sec.align;
                     let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(
                         *border,
                         cur_y,
                         clamped_h as u16,
                         win,
-                        inner_x,
-                        avail_w,
+                        sec_inner_x,
+                        sec_avail_w,
                         &b,
                         border_style,
                         buf,
@@ -2825,66 +2948,80 @@ impl MenuView {
                         }
                     }
                 }
-                ContentBandKind::Divider { char_expr, token } => {
-                    let div_char = char_expr
-                        .as_deref()
-                        .map(|expr| interpolate_placeholders(expr, &macro_ctx))
-                        .filter(|s| !s.is_empty() && !s.contains("{theme.divider.char}"))
-                        .unwrap_or_else(|| self.styles.divider_char.clone());
-                    let div_style = if token.is_some() {
-                        resolve_layout_token(&self.styles, token.as_deref())
+                _ => {
+                    if let Some(hr) = sec.standalone_hr() {
+                        let char_expr = &hr.char_expr;
+                        let token = &sec.token;
+                        let div_char = char_expr
+                            .as_deref()
+                            .map(|expr| interpolate_placeholders(expr, &macro_ctx))
+                            .filter(|s| !s.is_empty() && !s.contains("{theme.divider.char}"))
+                            .unwrap_or_else(|| self.styles.divider_char.clone());
+                        let div_style = if token.is_some() {
+                            resolve_layout_token(&self.styles, token.as_deref())
+                        } else {
+                            self.styles.divider
+                        };
+                        let is_full_width = sec_inner_x == inner_x && sec_avail_w == avail_w;
+                        if is_full_width && self.styles.divider_is_screen_width {
+                            let lt = ResolvedWindowBorders::resolve_left_tee(
+                                &b.border_vertical_left,
+                                &div_char,
+                                &b.left_tee,
+                            );
+                            let rt = ResolvedWindowBorders::resolve_right_tee(
+                                &b.border_vertical_right,
+                                &div_char,
+                                &b.right_tee,
+                            );
+                            buf.set_string(win.x, cur_y, lt, border_style);
+                            buf.set_string(win.x + win.width - 1, cur_y, rt, border_style);
+                            let div_w = win.width.saturating_sub(2) as usize;
+                            let div_line = div_char.repeat(div_w);
+                            buf.set_line(
+                                win.x + 1,
+                                cur_y,
+                                &Line::from(vec![Span::styled(div_line, div_style)]),
+                                div_w as u16,
+                            );
+                            push_tok(
+                                &mut tok_regions,
+                                Rect::new(win.x + 1, cur_y, div_w as u16, 1),
+                                "divider",
+                            );
+                            push_tok(&mut tok_regions, Rect::new(win.x, cur_y, 1, 1), "left_tee");
+                            push_tok(
+                                &mut tok_regions,
+                                Rect::new(win.x + win.width - 1, cur_y, 1, 1),
+                                "right_tee",
+                            );
+                        } else {
+                            let div_line = div_char.repeat(sec_avail_w);
+                            buf.set_line(
+                                sec_inner_x,
+                                cur_y,
+                                &Line::from(vec![Span::styled(div_line, div_style)]),
+                                sec_avail_w as u16,
+                            );
+                            push_tok(
+                                &mut tok_regions,
+                                Rect::new(sec_inner_x, cur_y, sec_avail_w as u16, 1),
+                                "divider",
+                            );
+                        }
                     } else {
-                        self.styles.divider
-                    };
-                    if self.styles.divider_is_screen_width {
-                        let lt = ResolvedWindowBorders::resolve_left_tee(
-                            &b.border_vertical_left,
-                            &div_char,
-                            &b.left_tee,
-                        );
-                        let rt = ResolvedWindowBorders::resolve_right_tee(
-                            &b.border_vertical_right,
-                            &div_char,
-                            &b.right_tee,
-                        );
-                        buf.set_string(win.x, cur_y, lt, border_style);
-                        buf.set_string(win.x + win.width - 1, cur_y, rt, border_style);
-                        let div_w = win.width.saturating_sub(2) as usize;
-                        let div_line = div_char.repeat(div_w);
-                        buf.set_line(
-                            win.x + 1,
-                            cur_y,
-                            &Line::from(vec![Span::styled(div_line, div_style)]),
-                            div_w as u16,
-                        );
-                        push_tok(
-                            &mut tok_regions,
-                            Rect::new(win.x + 1, cur_y, div_w as u16, 1),
-                            "divider",
-                        );
-                        push_tok(&mut tok_regions, Rect::new(win.x, cur_y, 1, 1), "left_tee");
-                        push_tok(
-                            &mut tok_regions,
-                            Rect::new(win.x + win.width - 1, cur_y, 1, 1),
-                            "right_tee",
-                        );
-                    } else {
-                        let div_line = div_char.repeat(avail_w);
-                        buf.set_line(
-                            inner_x,
-                            cur_y,
-                            &Line::from(vec![Span::styled(div_line, div_style)]),
-                            avail_w as u16,
-                        );
-                        push_tok(
-                            &mut tok_regions,
-                            Rect::new(inner_x, cur_y, avail_w as u16, 1),
-                            "divider",
+                        let sec_rect =
+                            Rect::new(sec_inner_x, cur_y, sec_avail_w as u16, clamped_h as u16);
+                        crate::layout::render_generic_layout_section(
+                            sec_rect,
+                            sec,
+                            dir,
+                            &self.styles,
+                            buf,
                         );
                     }
                 }
             }
-            cur_y = cur_y.saturating_add(clamped_h as u16);
         }
 
         for (rect, target) in pending_hits {

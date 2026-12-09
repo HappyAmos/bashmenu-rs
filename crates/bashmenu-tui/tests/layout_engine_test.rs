@@ -356,7 +356,7 @@ fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
     assert!(found.contains(&"menu-centered".to_string()));
     assert!(found.contains(&"menu-compact".to_string()));
     assert!(found.contains(&"menu-rtl".to_string()));
-    assert!(found.contains(&"top-status".to_string()));
+    assert!(found.contains(&"menu-top-status".to_string()));
     assert!(found.contains(&"custom_valid".to_string()));
     assert!(
         !found.contains(&"not_a_layout".to_string()),
@@ -369,7 +369,7 @@ fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
     use ratatui::buffer::Buffer;
 
     let (top_status, warn) =
-        load_named_menu_layout(Some("top-status"), Some(defaults_dir.as_path()), None);
+        load_named_menu_layout(Some("menu-top-status"), Some(defaults_dir.as_path()), None);
     assert!(warn.is_none(), "unexpected warning: {warn:?}");
     assert_eq!(
         top_status.gutter_mode(),
@@ -694,4 +694,906 @@ fn test_ctrl_g_help_gutter_expansion_in_compact_and_full_menu_layouts() {
         expanded_h > collapsed_h,
         "expected expanded help gutter height > {collapsed_h}, got {expanded_h}"
     );
+}
+
+#[test]
+fn test_arbitrary_tbody_sections_shift_layout_in_menu_notes_and_menuedit() {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema};
+    use bashmenu_tui::{MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    // 1. Main menu: arbitrary <tbody> with height="5" and static text above #menu pushes #menu down by 5 rows
+    let menu_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0 1 0 1">
+  <table>
+    <tbody height="5">
+      <tr><td align="center">TOP BANNER</td></tr>
+    </tbody>
+    <tbody id="menu" flex="1" scroll="vertical">
+      <tr data-for="item" data-when="item">
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+    let menu_tpl = parse_layout_template("custom-spacer", menu_html).unwrap();
+    let menu = MenuSchema {
+        title: "Test".to_string(),
+        items: vec![MenuItem {
+            label: "First Item".to_string(),
+            r#type: MenuItemType::Command,
+            action: Some("echo ok".to_string()),
+            ..MenuItem::default()
+        }],
+        ..MenuSchema::default()
+    };
+    let mut view = MenuView::new(menu, ResolvedThemeStyles::default(), false, String::new())
+        .with_layout(menu_tpl);
+    let area = Rect::new(0, 0, 60, 20);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    // Row 1 (just below top border) contains TOP BANNER; first menu item is pushed down to y = 1 + 5 = 6
+    let banner_row: String = (0..60).map(|x| buf[(x, 1)].symbol()).collect();
+    assert!(
+        banner_row.contains("TOP BANNER"),
+        "expected arbitrary <tbody> text on row 1, got: {banner_row}"
+    );
+    assert_eq!(
+        view.hit_map().hit_test(5, 1),
+        None,
+        "row 1 is occupied by the spacer <tbody>, not menu item 0"
+    );
+    assert_eq!(
+        view.hit_map().hit_test(5, 6),
+        Some(&HitTarget::MenuItem(0)),
+        "menu item 0 must be shifted down by the 5-row <tbody> above #menu"
+    );
+
+    // 2. Main menu: flex="1" generic <tbody> above flex="1" #menu splits vertical space 50/50
+    let flex_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0 1 0 1">
+  <table>
+    <tbody flex="1"></tbody>
+    <tbody id="menu" flex="1" scroll="vertical">
+      <tr data-for="item" data-when="item">
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+    let flex_tpl = parse_layout_template("flex-spacer", flex_html).unwrap();
+    let menu2 = MenuSchema {
+        title: "Flex".to_string(),
+        items: vec![MenuItem {
+            label: "Halfway Down".to_string(),
+            r#type: MenuItemType::Command,
+            action: Some("echo ok".to_string()),
+            ..MenuItem::default()
+        }],
+        ..MenuSchema::default()
+    };
+    let mut flex_view = MenuView::new(menu2, ResolvedThemeStyles::default(), false, String::new())
+        .with_layout(flex_tpl);
+    let mut flex_buf = Buffer::empty(area);
+    flex_view.render(area, &mut flex_buf);
+    // Inner height = 18 rows => flex="1" spacer takes 9 rows => #menu starts at y = 1 + 9 = 10
+    assert_eq!(
+        flex_view.hit_map().hit_test(5, 10),
+        Some(&HitTarget::MenuItem(0)),
+        "flex=\"1\" <tbody> above #menu must push item 0 to y=10"
+    );
+
+    // 3. Notes: arbitrary <tbody> with height="4" above #content shifts #content down and records extra_sections
+    let note_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body max-width="70" max-height="22" padding="0">
+  <table>
+    <tbody height="4"><tr><td>NOTE BANNER</td></tr></tbody>
+    <tbody id="content" flex="1" scroll="vertical"><tr><td data-slot="body" flex="1"></td></tr></tbody>
+    <tbody id="footer" height="1"><tr><td data-slot="actions" flex="1"></td></tr></tbody>
+  </table>
+</body>
+</html>"#;
+    let note_tpl = bashmenu_tui::validate_note_layout_html("note-banner", note_html).unwrap();
+    let note_inner = Rect::new(5, 2, 60, 18);
+    let note_geom = bashmenu_tui::solve_note_layout(
+        Rect::new(0, 0, 80, 24),
+        note_inner,
+        &note_tpl,
+        true,
+        1,
+        false,
+        78,
+        28,
+    );
+    assert_eq!(note_geom.extra_items.len(), 1);
+    assert_eq!(note_geom.content_rect.y, note_inner.y + 4);
+
+    // 4. MenuEdit: arbitrary <tbody> with height="3" above #workspace shifts tree & inspector down
+    let me_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0 1 0 1">
+  <table>
+    <tbody height="3"><tr><td>EDITOR HEADER</td></tr></tbody>
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="tree" width="50%" border="theme"></td>
+        <td data-slot="inspector" src="menuedit-inspector.html" flex="1" border="theme"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body>
+</html>"#;
+    let me_tpl = bashmenu_tui::validate_menuedit_layout_html("me-header", me_html).unwrap();
+    let me_geom = bashmenu_tui::solve_menuedit_layout(
+        Rect::new(0, 0, 80, 24),
+        &me_tpl,
+        bashmenu_core::TextDir::Ltr,
+        false,
+    );
+    assert_eq!(me_geom.extra_items.len(), 1);
+    assert_eq!(me_geom.tree_rect.y, 1 + 3);
+    assert_eq!(me_geom.inspector_rect.y, 1 + 3);
+
+    // 5. Arbitrary HTML elements (<h1>, <p>, <div height="2">, <br />, standalone <hr />)
+    // are ALL parsed and rendered in exact document order without special-casing!
+    let rich_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0 1 0 1">
+  <h1 align="center">MY HEADING</h1>
+  <p>Subtitle line</p>
+  <div height="2"></div>
+  <br />
+  <hr />
+  <table>
+    <tbody id="menu" flex="1" scroll="vertical">
+      <tr data-for="item" data-when="item">
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+    let rich_tpl = parse_layout_template("rich-html", rich_html).unwrap();
+    // 5 elements above #menu: h1 (1) + p (1) + div (2) + br (1) + hr (1) = 6 rows!
+    assert_eq!(rich_tpl.body.sections.len(), 6);
+    let menu3 = MenuSchema {
+        title: "Rich".to_string(),
+        items: vec![MenuItem {
+            label: "Pushed Item".to_string(),
+            r#type: MenuItemType::Command,
+            action: Some("echo ok".to_string()),
+            ..MenuItem::default()
+        }],
+        ..MenuSchema::default()
+    };
+    let mut rich_view = MenuView::new(menu3, ResolvedThemeStyles::default(), false, String::new())
+        .with_layout(rich_tpl);
+    let mut rich_buf = Buffer::empty(area);
+    rich_view.render(area, &mut rich_buf);
+
+    let r1: String = (0..60).map(|x| rich_buf[(x, 1)].symbol()).collect();
+    let r2: String = (0..60).map(|x| rich_buf[(x, 2)].symbol()).collect();
+    assert!(r1.contains("MY HEADING"), "row 1 should render <h1>: {r1}");
+    assert!(
+        r2.contains("Subtitle line"),
+        "row 2 should render <p>: {r2}"
+    );
+    // Row 1 (h1) + Row 2 (p) + Rows 3..4 (div height=2) + Row 5 (br) + Row 6 (hr) => #menu item 0 at y = 7
+    assert_eq!(
+        rich_view.hit_map().hit_test(5, 7),
+        Some(&HitTarget::MenuItem(0)),
+        "all 5 HTML tags above #menu (6 rows total) must shift item 0 to y=7"
+    );
+}
+
+#[test]
+fn test_true_nested_html_table_inside_td_splits_main_menu_columns() {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema};
+    use bashmenu_tui::{MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    // Strict W3C nested <table> inside <td>: left 50% static column, right 50% #menu!
+    let nested_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0 1 0 1">
+  <table width="100%" height="100%">
+    <tbody>
+      <tr>
+        <td width="50%" align="center">LEFT PANEL</td>
+        <td>
+          <table width="100%" height="100%">
+            <tbody id="menu" flex="1" scroll="vertical" border="theme">
+              <tr data-for="item" data-when="item">
+                <td data-slot="label" flex="1"></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+    let tpl = bashmenu_tui::validate_menu_layout_html("nested-columns", nested_html).unwrap();
+    let menu = MenuSchema {
+        title: "Nested".to_string(),
+        items: vec![MenuItem {
+            label: "Right Column Item".to_string(),
+            r#type: MenuItemType::Command,
+            action: Some("echo right".to_string()),
+            ..MenuItem::default()
+        }],
+        ..MenuSchema::default()
+    };
+
+    let mut view =
+        MenuView::new(menu, ResolvedThemeStyles::default(), false, String::new()).with_layout(tpl);
+    let area = Rect::new(0, 0, 80, 20);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    // Left 50% contains "LEFT PANEL" on row 1 (y=1)
+    let left_half: String = (2..40).map(|x| buf[(x, 1)].symbol()).collect();
+    assert!(
+        left_half.contains("LEFT PANEL"),
+        "left 50% <td> should render LEFT PANEL, got: {left_half}"
+    );
+
+    // Right 50% contains the bordered #menu with "Right Column Item" at row 2 (y=2, inside border)
+    let right_half_row2: String = (40..78).map(|x| buf[(x, 2)].symbol()).collect();
+    assert!(
+        right_half_row2.contains("Right Column Item"),
+        "right 50% nested <table><tbody id=\"menu\"> should render item on right half, got: {right_half_row2}"
+    );
+
+    // HitMap must reject clicks in the left half and hit MenuItem(0) in the right half!
+    assert_eq!(
+        view.hit_map().hit_test(10, 2),
+        None,
+        "left column must not hit right-column menu item"
+    );
+    assert_eq!(
+        view.hit_map().hit_test(50, 2),
+        Some(&HitTarget::MenuItem(0)),
+        "right column must hit MenuItem(0) at its exact nested Rect"
+    );
+
+    // Also verify nested 3-column note layout (LEFT TEST | nested #content | RIGHT TEST)
+    let nested_note_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body max-width="100" max-height="32" align="center" border="theme" padding="0">
+  <table width="100%" height="100%">
+    <tbody flex="1">
+      <tr>
+        <td width="20%" align="center">LEFT TEST</td>
+        <td flex="1">
+          <table width="100%" height="100%">
+            <tbody id="content" flex="1" scroll="vertical">
+              <tr><td data-slot="body" flex="1"></td></tr>
+            </tbody>
+          </table>
+        </td>
+        <td width="20%" align="center">RIGHT TEST</td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="1">
+      <tr><td data-slot="actions" flex="1"></td></tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+    let note_tpl =
+        bashmenu_tui::validate_note_layout_html("nested-note-cols", nested_note_html).unwrap();
+    let note_inner = Rect::new(5, 2, 80, 20);
+    let note_geom = bashmenu_tui::solve_note_layout(
+        Rect::new(0, 0, 100, 30),
+        note_inner,
+        &note_tpl,
+        true,
+        1,
+        false,
+        78,
+        28,
+    );
+    // 20% of 80 = 16 cols on each side => #content sits at x = 5 + 16 = 21 with width = 48!
+    assert_eq!(note_geom.content_rect.x, 21);
+    assert_eq!(note_geom.content_rect.width, 48);
+    assert_eq!(note_geom.extra_items.len(), 2);
+}
+
+#[test]
+fn test_shortcutedit_and_bashedit_disjoint_validation_and_nested_table_solving() {
+    use bashmenu_core::TextDir;
+    use bashmenu_tui::{
+        load_default_bashedit_layout, load_default_shortcutedit_layout, solve_bashedit_layout,
+        solve_shortcutedit_layout, validate_bashedit_layout_html, validate_menu_layout_html,
+        validate_menuedit_inspector_layout_html, validate_menuedit_layout_html,
+        validate_note_layout_html, validate_shortcutedit_layout_html,
+        BUILTIN_DEFAULT_BASHEDIT_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT,
+        BUILTIN_DEFAULT_MENUEDIT_LAYOUT, BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
+        BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
+    };
+
+    // 1. Strict 6-way validator mutual exclusion
+    assert!(validate_shortcutedit_layout_html("se", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT).is_ok());
+    assert!(validate_menu_layout_html("se", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT).is_err());
+    assert!(validate_note_layout_html("se", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT).is_err());
+    assert!(validate_menuedit_layout_html("se", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT).is_err());
+    assert!(
+        validate_menuedit_inspector_layout_html("se", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT).is_err()
+    );
+    assert!(validate_bashedit_layout_html("se", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT).is_err());
+
+    assert!(validate_bashedit_layout_html("be", BUILTIN_DEFAULT_BASHEDIT_LAYOUT).is_ok());
+    assert!(validate_menu_layout_html("be", BUILTIN_DEFAULT_BASHEDIT_LAYOUT).is_err());
+    assert!(validate_note_layout_html("be", BUILTIN_DEFAULT_BASHEDIT_LAYOUT).is_err());
+    assert!(validate_menuedit_layout_html("be", BUILTIN_DEFAULT_BASHEDIT_LAYOUT).is_err());
+    assert!(
+        validate_menuedit_inspector_layout_html("be", BUILTIN_DEFAULT_BASHEDIT_LAYOUT).is_err()
+    );
+    assert!(validate_shortcutedit_layout_html("be", BUILTIN_DEFAULT_BASHEDIT_LAYOUT).is_err());
+
+    // Other defaults must not validate as shortcutedit or bashedit
+    for (label, html) in [
+        ("menu", BUILTIN_DEFAULT_MENU_LAYOUT),
+        ("note", BUILTIN_DEFAULT_NOTE_LAYOUT),
+        ("menuedit", BUILTIN_DEFAULT_MENUEDIT_LAYOUT),
+        ("menuedit-insp", BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT),
+    ] {
+        assert!(validate_shortcutedit_layout_html(label, html).is_err());
+        assert!(validate_bashedit_layout_html(label, html).is_err());
+    }
+
+    // 2. Default shortcutedit 80x24 + RTL + nested table
+    let area = Rect::new(0, 0, 80, 24);
+    let se_def = load_default_shortcutedit_layout();
+    let se_ltr = solve_shortcutedit_layout(area, &se_def, TextDir::Ltr, 2, false);
+    assert_eq!(se_ltr.shortcuts_rect, Rect::new(0, 0, 40, 21));
+    assert_eq!(se_ltr.inspector_rect, Rect::new(40, 0, 40, 21));
+    assert_eq!(se_ltr.footer_rect.unwrap(), Rect::new(0, 21, 80, 3));
+
+    let se_rtl = solve_shortcutedit_layout(area, &se_def, TextDir::Rtl, 2, false);
+    assert!(se_rtl.shortcuts_rect.x > se_rtl.inspector_rect.x);
+
+    let se_nested_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="none" padding="0">
+  <h1 align="center">SHORTCUTS HEADER</h1>
+  <table width="100%" height="100%">
+    <tbody flex="1">
+      <tr>
+        <td width="10%" align="center">SIDE</td>
+        <td flex="1">
+          <table width="100%" height="100%">
+            <tbody flex="1">
+              <tr>
+                <td data-slot="shortcuts" width="50%" border="theme"></td>
+                <td data-slot="inspector" flex="1" border="theme"></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#;
+    let se_nested = validate_shortcutedit_layout_html("se-nested", se_nested_html).unwrap();
+    let se_ng = solve_shortcutedit_layout(area, &se_nested, TextDir::Ltr, 2, false);
+    assert_eq!(se_ng.shortcuts_rect.x, 8); // 10% of 80 = 8
+    assert_eq!(se_ng.shortcuts_rect.y, 1); // shifted down 1 row by <h1>
+    assert_eq!(se_ng.extra_items.len(), 2); // <h1> + SIDE leaf cell
+
+    // 3. Default bashedit 80x24 + data-if toggles + nested 3-column table
+    let be_def = load_default_bashedit_layout();
+    let be_full = solve_bashedit_layout(area, &be_def, TextDir::Ltr, true, true, 16);
+    assert_eq!(be_full.header_rect.unwrap().y, 0);
+    assert_eq!(be_full.tabs_rect.unwrap().y, 1);
+    assert_eq!(be_full.line_numbers_rect.unwrap(), Rect::new(0, 2, 7, 18));
+    assert_eq!(be_full.canvas_rect, Rect::new(7, 2, 73, 18));
+    assert_eq!(be_full.divider_rect.unwrap().y, 20);
+    assert_eq!(be_full.help_rect.unwrap(), Rect::new(0, 21, 80, 2));
+    assert_eq!(be_full.status_rect.unwrap().y, 23);
+
+    // Toggling off line numbers and help gutter gives canvas full width + 3 extra rows!
+    let be_zen = solve_bashedit_layout(area, &be_def, TextDir::Ltr, false, false, 16);
+    assert!(be_zen.line_numbers_rect.is_none());
+    assert!(be_zen.divider_rect.is_none());
+    assert!(be_zen.help_rect.is_none());
+    assert_eq!(be_zen.canvas_rect, Rect::new(0, 2, 80, 21));
+
+    // Nested 3-column bashedit with left & right sidebars around nested #editor table
+    let be_nested_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="none" padding="0">
+  <table width="100%" height="100%">
+    <tbody flex="1">
+      <tr>
+        <td width="15%" align="center">LEFT</td>
+        <td flex="1">
+          <table width="100%" height="100%">
+            <tbody id="editor" flex="1">
+              <tr>
+                <td data-slot="line_numbers" width="7" data-if="show_line_numbers"></td>
+                <td data-slot="canvas" flex="1"></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+        <td width="15%" align="center">RIGHT</td>
+      </tr>
+    </tbody>
+    <tbody id="status" height="1">
+      <tr>
+        <td data-slot="position" width="auto"></td>
+        <td data-slot="badges" flex="1"></td>
+      </tr>
+    </tbody>
+  </table>
+</body></html>"#;
+    let be_nested = validate_bashedit_layout_html("be-nested", be_nested_html).unwrap();
+    let be_ng = solve_bashedit_layout(area, &be_nested, TextDir::Ltr, true, false, 12);
+    // 15% of 80 = 12 cols on each side => middle = x 12..68 (56 cols) => line_numbers 12..19, canvas 19..68!
+    assert_eq!(be_ng.line_numbers_rect.unwrap().x, 12);
+    assert_eq!(be_ng.canvas_rect.x, 19);
+    assert_eq!(be_ng.canvas_rect.width, 49);
+    assert_eq!(be_ng.extra_items.len(), 2); // LEFT + RIGHT leaf cells
+
+    // 4. Mixed-row sibling <td> between tree & inspector in menuedit (e.g. spacer/bordered column)
+    // MUST be captured in extra_items so its border and text actually render!
+    let me_mid_col_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" shadow="false" padding="0 1 0 1">
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td id="tree" data-slot="tree" width="45%" border="theme"></td>
+        <td id="spaced" width="10%" border="theme" align="center">MID</td>
+        <td id="inspector" data-slot="inspector" src="menuedit-inspector.html" flex="1" border="theme"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#;
+    let me_mid = validate_menuedit_layout_html("me-mid-col", me_mid_col_html).unwrap();
+    let me_mg = bashmenu_tui::solve_menuedit_layout(area, &me_mid, TextDir::Ltr, false);
+    assert_eq!(me_mg.extra_items.len(), 1);
+    assert!(me_mg.inspector_rect.x > me_mg.tree_rect.x + me_mg.tree_rect.width);
+    let mut mid_buf = ratatui::buffer::Buffer::empty(area);
+    bashmenu_tui::render_extra_layout_items(
+        &me_mg.extra_items,
+        TextDir::Ltr,
+        &bashmenu_tui::ResolvedThemeStyles::default(),
+        &mut mid_buf,
+    );
+    let row2: String = (0..80).map(|x| mid_buf[(x, 2)].symbol()).collect();
+    assert!(
+        row2.contains("MID"),
+        "middle sibling <td> must render its text inside its bordered box: {row2}"
+    );
+}
+
+#[test]
+fn test_themeedit_layout_validator_solver_nested_and_7way_disjoint() {
+    use bashmenu_tui::{
+        load_default_themeedit_layout, solve_themeedit_layout, validate_bashedit_layout_html,
+        validate_menu_layout_html, validate_menuedit_inspector_layout_html,
+        validate_menuedit_layout_html, validate_note_layout_html,
+        validate_shortcutedit_layout_html, validate_themeedit_layout_html,
+        BUILTIN_DEFAULT_BASHEDIT_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT,
+        BUILTIN_DEFAULT_MENUEDIT_LAYOUT, BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
+        BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
+    };
+
+    // 1. Strict 7-way validator mutual exclusion
+    assert!(validate_themeedit_layout_html("te", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT).is_ok());
+    assert!(validate_menu_layout_html("te", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT).is_err());
+    assert!(validate_note_layout_html("te", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT).is_err());
+    assert!(validate_menuedit_layout_html("te", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT).is_err());
+    assert!(
+        validate_menuedit_inspector_layout_html("te", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT).is_err()
+    );
+    assert!(validate_shortcutedit_layout_html("te", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT).is_err());
+    assert!(validate_bashedit_layout_html("te", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT).is_err());
+
+    for (label, html) in [
+        ("menu", BUILTIN_DEFAULT_MENU_LAYOUT),
+        ("note", BUILTIN_DEFAULT_NOTE_LAYOUT),
+        ("menuedit", BUILTIN_DEFAULT_MENUEDIT_LAYOUT),
+        ("menuedit-insp", BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT),
+        ("shortcutedit", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT),
+        ("bashedit", BUILTIN_DEFAULT_BASHEDIT_LAYOUT),
+    ] {
+        assert!(
+            validate_themeedit_layout_html(label, html).is_err(),
+            "{label} must not validate as a themeedit layout"
+        );
+    }
+
+    // 2. Default themeedit 100x30 + RTL + expanded footer
+    let area = Rect::new(0, 0, 100, 30);
+    let te_def = load_default_themeedit_layout();
+    let te_ltr = solve_themeedit_layout(area, &te_def, TextDir::Ltr, false);
+    assert!(te_ltr.sidebar_rect.width > 0);
+    assert!(te_ltr.preview_rect.width > 0);
+    assert!(te_ltr.sidebar_rect.x < te_ltr.preview_rect.x);
+    assert_eq!(te_ltr.footer_rect.unwrap().height, 1);
+
+    let te_exp = solve_themeedit_layout(area, &te_def, TextDir::Ltr, true);
+    assert_eq!(te_exp.footer_rect.unwrap().height, 2);
+
+    let te_rtl = solve_themeedit_layout(area, &te_def, TextDir::Rtl, false);
+    assert!(te_rtl.sidebar_rect.x > te_rtl.preview_rect.x);
+
+    // 3. Nested W3C table + banner + mixed-row sibling <td> between sidebar and preview
+    let te_custom_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="1 2 0 2">
+  <h1 align="center">THEME STUDIO</h1>
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="sidebar" width="30%"></td>
+        <td width="10%" border="theme" align="center">GAP</td>
+        <td flex="1">
+          <table width="100%" height="100%">
+            <tbody flex="1">
+              <tr>
+                <td data-slot="preview" flex="1"></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="1"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#;
+    let te_custom = validate_themeedit_layout_html("te-custom", te_custom_html).unwrap();
+    let te_cg = solve_themeedit_layout(area, &te_custom, TextDir::Ltr, false);
+    assert!(te_cg.preview_rect.x > te_cg.sidebar_rect.x + te_cg.sidebar_rect.width);
+    assert_eq!(te_cg.extra_items.len(), 2); // <h1> banner + GAP sibling <td>
+
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    bashmenu_tui::render_extra_layout_items(
+        &te_cg.extra_items,
+        TextDir::Ltr,
+        &bashmenu_tui::ResolvedThemeStyles::default(),
+        &mut buf,
+    );
+    let rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("THEME STUDIO"));
+    assert!(rendered.contains("GAP"));
+}
+
+#[test]
+fn test_modal_object_tags_16way_disjoint_and_extra_html_rendering() {
+    use bashmenu_tui::{
+        load_default_modal_layout_kind, render_modal_with_layout, solve_modal_layout_slots,
+        validate_bashedit_layout_html, validate_menu_layout_html,
+        validate_menuedit_inspector_layout_html, validate_menuedit_layout_html,
+        validate_modal_layout_kind, validate_note_layout_html, validate_shortcutedit_layout_html,
+        validate_themeedit_layout_html, ModalEvalFlags, ModalLayoutKind,
+        BUILTIN_DEFAULT_BASHEDIT_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT,
+        BUILTIN_DEFAULT_MENUEDIT_LAYOUT, BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
+        BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
+    };
+
+    // 1. Every ModalLayoutKind default validates under its own kind and fails all other kinds
+    for &kind in &ModalLayoutKind::ALL {
+        let html = kind.builtin_html();
+        let name = kind.default_name();
+        assert!(
+            validate_modal_layout_kind(kind, name, html).is_ok(),
+            "{name} must validate as {kind:?}"
+        );
+        for &other in &ModalLayoutKind::ALL {
+            if other != kind {
+                assert!(
+                    validate_modal_layout_kind(other, name, html).is_err(),
+                    "{name} must NOT validate as {other:?}"
+                );
+            }
+        }
+        // Must also fail all 7 program layout validators
+        assert!(validate_menu_layout_html(name, html).is_err());
+        assert!(validate_note_layout_html(name, html).is_err());
+        assert!(validate_menuedit_layout_html(name, html).is_err());
+        assert!(validate_menuedit_inspector_layout_html(name, html).is_err());
+        assert!(validate_shortcutedit_layout_html(name, html).is_err());
+        assert!(validate_bashedit_layout_html(name, html).is_err());
+        assert!(validate_themeedit_layout_html(name, html).is_err());
+    }
+
+    // Program defaults must fail all 9 modal validators
+    for (label, html) in [
+        ("menu", BUILTIN_DEFAULT_MENU_LAYOUT),
+        ("note", BUILTIN_DEFAULT_NOTE_LAYOUT),
+        ("menuedit", BUILTIN_DEFAULT_MENUEDIT_LAYOUT),
+        ("menuedit-insp", BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT),
+        ("shortcutedit", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT),
+        ("bashedit", BUILTIN_DEFAULT_BASHEDIT_LAYOUT),
+        ("themeedit", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT),
+    ] {
+        for &kind in &ModalLayoutKind::ALL {
+            assert!(
+                validate_modal_layout_kind(kind, label, html).is_err(),
+                "{label} must NOT validate as modal kind {kind:?}"
+            );
+        }
+    }
+
+    // 2. <object type="..." data="..." /> + arbitrary extra HTML + nested table + sibling <td>
+    let custom_modal_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" shadow="true" padding="0 1 0 1">
+  <h1 align="center">MODAL_BANNER</h1>
+  <table width="100%" height="100%">
+    <tbody flex="1">
+      <tr>
+        <td width="14%" border="theme" align="center">SIDE</td>
+        <td flex="1"><object type="modal-body" data="primary-pane" /></td>
+      </tr>
+    </tbody>
+    <tbody height="1" data-if="has_buttons">
+      <tr><td><object type="modal-buttons" /></td></tr>
+    </tbody>
+  </table>
+</body></html>"#;
+
+    let tpl = validate_modal_layout_kind(
+        ModalLayoutKind::Universal,
+        "custom-modal",
+        custom_modal_html,
+    )
+    .unwrap();
+    let area = Rect::new(0, 0, 80, 24);
+    let flags = ModalEvalFlags::default().with_flag("has_buttons", true);
+    let geom = solve_modal_layout_slots(area, &tpl, TextDir::Ltr, &flags);
+    assert!(geom.slot("modal-body").is_some());
+    assert!(geom.slot("modal-buttons").is_some());
+    assert_eq!(geom.extra_items.len(), 2); // <h1> MODAL_BANNER + SIDE sibling <td>
+
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let _ = render_modal_with_layout(
+        area,
+        60,
+        14,
+        "Test Modal",
+        &bashmenu_tui::ResolvedThemeStyles::default(),
+        &mut buf,
+        &tpl,
+        &flags,
+    );
+    let rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("MODAL_BANNER"));
+    assert!(rendered.contains("SIDE"));
+
+    // 3. Default universal modal loads cleanly
+    let def_modal = load_default_modal_layout_kind(ModalLayoutKind::Universal);
+    let def_geom = solve_modal_layout_slots(area, &def_modal, TextDir::Ltr, &flags);
+    assert!(def_geom.slot("modal-body").is_some());
+    assert!(def_geom.slot("modal-buttons").is_some());
+
+    // 4. <tbody border="theme"> renders a visible border box around known slots
+    let bordered_tbody_html = r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="body" flex="1" border="theme">
+      <tr><td><object type="modal-body" /></td></tr>
+    </tbody>
+  </table>
+</body></html>"#;
+    let btpl = validate_modal_layout_kind(
+        ModalLayoutKind::Universal,
+        "bordered-tbody",
+        bordered_tbody_html,
+    )
+    .unwrap();
+    let mut bbuf = ratatui::buffer::Buffer::empty(area);
+    let _ = render_modal_with_layout(
+        area,
+        40,
+        10,
+        "Bordered TBody",
+        &bashmenu_tui::ResolvedThemeStyles::default(),
+        &mut bbuf,
+        &btpl,
+        &ModalEvalFlags::default(),
+    );
+    let brendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| bbuf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        brendered.contains('┌') && brendered.contains('┘'),
+        "<tbody border=\"theme\"> must render its border box:\n{brendered}"
+    );
+}
+
+#[test]
+fn test_auto_height_measures_wrapped_content_and_border_overhead() {
+    use bashmenu_tui::{
+        measure_wrapped_text_rows, render_modal_with_layout, solve_modal_layout_slots,
+        validate_modal_layout_kind, ModalEvalFlags, ModalLayoutKind, ResolvedThemeStyles,
+    };
+
+    assert_eq!(measure_wrapped_text_rows("", 20), 0);
+    assert_eq!(measure_wrapped_text_rows("hello world", 20), 1);
+    assert_eq!(measure_wrapped_text_rows("one two three four five", 9), 3);
+    assert_eq!(measure_wrapped_text_rows("a\nb\nc\nd\ne", 20), 5);
+
+    // Unbordered auto footer: 1 row of text -> 1 row tall; 3 rows -> 3 rows tall
+    let plain_html = r#"<!DOCTYPE html><html><body border="theme" padding="0 1 0 1">
+      <table width="100%" height="100%">
+        <tbody id="body" flex="1"><tr><td><object type="modal-body" flex="1" /></td></tr></tbody>
+        <tbody id="footer" height="auto" data-if="has_footer">
+          <tr><td><object type="modal-footer" flex="1" overflow="wrap" /></td></tr>
+        </tbody>
+      </table></body></html>"#;
+    let plain_tpl =
+        validate_modal_layout_kind(ModalLayoutKind::Universal, "plain", plain_html).unwrap();
+    let dlg = Rect::new(0, 0, 30, 14);
+    let g1 = solve_modal_layout_slots(
+        dlg,
+        &plain_tpl,
+        TextDir::Ltr,
+        &ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", "short"),
+    );
+    assert_eq!(g1.slot("modal-footer").unwrap().height, 1);
+
+    let g3 = solve_modal_layout_slots(
+        dlg,
+        &plain_tpl,
+        TextDir::Ltr,
+        &ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", "line1\nline2\nline3"),
+    );
+    assert_eq!(g3.slot("modal-footer").unwrap().height, 3);
+
+    // Bordered auto footer: 1 row of text -> 3 rows total (1 inside box);
+    // 3 rows of text -> 5 rows total (3 inside box)
+    let boxed_html = r#"<!DOCTYPE html><html><body border="theme" padding="0 1 0 1">
+      <table width="100%" height="100%">
+        <tbody id="body" flex="1"><tr><td><object type="modal-body" flex="1" /></td></tr></tbody>
+        <tbody id="footer" height="auto" border="theme" data-if="has_footer">
+          <tr><td><object type="modal-footer" flex="1" overflow="wrap" /></td></tr>
+        </tbody>
+      </table></body></html>"#;
+    let boxed_tpl =
+        validate_modal_layout_kind(ModalLayoutKind::Universal, "boxed", boxed_html).unwrap();
+    let bg1 = solve_modal_layout_slots(
+        dlg,
+        &boxed_tpl,
+        TextDir::Ltr,
+        &ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", "[Enter] Select  [Esc] Cancel"),
+    );
+    // Footer width inside padding(0 1 0 1) is 26; inside box border is 24.
+    // "[Enter] Select  [Esc] Cancel" is 28 chars -> wraps to 2 rows -> box is 4 rows, inner slot is 2!
+    let f_slot = bg1.slot("modal-footer").expect("boxed modal-footer slot");
+    assert_eq!(f_slot.height, 2);
+
+    // Verify the box border actually renders around the footer
+    let area = Rect::new(0, 0, 40, 16);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let rendered_geom = render_modal_with_layout(
+        area,
+        30,
+        14,
+        "Boxed Footer",
+        &ResolvedThemeStyles::default(),
+        &mut buf,
+        &boxed_tpl,
+        &ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", "short"),
+    );
+    let inner_f = rendered_geom.slot("modal-footer").unwrap();
+    assert_eq!(inner_f.height, 1);
+    // Top border of footer box is 1 row above inner_f.y, bottom border is 1 row below
+    assert_eq!(buf[(inner_f.x - 1, inner_f.y - 1)].symbol(), "┌");
+    assert_eq!(
+        buf[(inner_f.x + inner_f.width, inner_f.y + 1)].symbol(),
+        "┘"
+    );
+}
+
+#[test]
+fn test_hr_length_window_connects_to_outer_window_border_with_tees() {
+    use bashmenu_tui::{
+        render_modal_with_layout, validate_modal_layout_kind, ModalEvalFlags, ModalLayoutKind,
+        ResolvedThemeStyles,
+    };
+
+    let html = r#"<!DOCTYPE html><html><body border="theme" padding="0 2 0 2">
+      <table width="100%" height="100%">
+        <tbody id="body" flex="1"><tr><td><object type="modal-body" flex="1" /></td></tr></tbody>
+        <tbody id="div_win" height="1"><tr><td><hr char="─" length="window" /></td></tr></tbody>
+        <tbody id="div_inner" height="1"><tr><td><hr char="─" length="100%" /></td></tr></tbody>
+        <tbody id="footer" height="1"><tr><td><object type="modal-footer" flex="1" /></td></tr></tbody>
+      </table></body></html>"#;
+    let tpl = validate_modal_layout_kind(ModalLayoutKind::Universal, "win-hr", html).unwrap();
+    let area = Rect::new(0, 0, 40, 12);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let geom = render_modal_with_layout(
+        area,
+        30,
+        10,
+        "Window HR",
+        &ResolvedThemeStyles::default(),
+        &mut buf,
+        &tpl,
+        &ModalEvalFlags::default(),
+    );
+    let win = geom.window_rect;
+    let div_win_y = geom.dividers[0].0.y;
+    let div_inner_y = geom.dividers[1].0.y;
+
+    // length="window" connects to outer window left & right borders with ├ and ┤
+    assert_eq!(buf[(win.x, div_win_y)].symbol(), "├");
+    assert_eq!(buf[(win.x + win.width - 1, div_win_y)].symbol(), "┤");
+    // Padding column next to outer border is filled with ─
+    assert_eq!(buf[(win.x + 1, div_win_y)].symbol(), "─");
+
+    // length="100%" stays inside padding and leaves outer border walls untouched as │
+    assert_eq!(buf[(win.x, div_inner_y)].symbol(), "│");
+    assert_eq!(buf[(win.x + win.width - 1, div_inner_y)].symbol(), "│");
+    assert_eq!(buf[(win.x + 1, div_inner_y)].symbol(), " ");
+    assert_eq!(buf[(geom.inner_rect.x, div_inner_y)].symbol(), "─");
+
+    // body border="none" with length="window" draws full width without T-junctions
+    let borderless_html = r#"<!DOCTYPE html><html><body border="none" padding="0 2 0 2">
+      <table width="100%" height="100%">
+        <tbody id="body" flex="1"><tr><td><object type="modal-body" flex="1" /></td></tr></tbody>
+        <tbody id="div_win" height="1"><tr><td><hr char="─" length="window" /></td></tr></tbody>
+      </table></body></html>"#;
+    let bl_tpl =
+        validate_modal_layout_kind(ModalLayoutKind::Universal, "bl-hr", borderless_html).unwrap();
+    let mut bl_buf = ratatui::buffer::Buffer::empty(area);
+    let bl_geom = render_modal_with_layout(
+        area,
+        30,
+        10,
+        "Borderless",
+        &ResolvedThemeStyles::default(),
+        &mut bl_buf,
+        &bl_tpl,
+        &ModalEvalFlags::default(),
+    );
+    let bl_win = bl_geom.window_rect;
+    let bl_y = bl_geom.dividers[0].0.y;
+    assert_eq!(bl_buf[(bl_win.x, bl_y)].symbol(), "─");
+    assert_eq!(bl_buf[(bl_win.x + bl_win.width - 1, bl_y)].symbol(), "─");
 }

@@ -1,6 +1,5 @@
 //! Scrollable markdown help modal.
 
-use super::frame::render_modal_frame;
 use super::note_viewer::wrap_footer_tokens;
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::style::ResolvedThemeStyles;
@@ -142,15 +141,13 @@ impl HelpModal {
         }
     }
 
-    /// Renders help modal
+    /// Renders help modal driven by `modal.html`.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         // Expand to 90% of screen width within margins
         let dialog_w = ((area.width as f32 * 0.90) as u16)
             .min(area.width.saturating_sub(4))
             .max(20);
         let dialog_h = (area.height.saturating_sub(2)).max(10);
-
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
 
         let footer_tokens = [
             "[UP/DN/PGUP/PGDN]: Scroll",
@@ -159,12 +156,28 @@ impl HelpModal {
             "|",
             "[ESC/ENTER]: Close",
         ];
-        let max_footer_w = inner.width.saturating_sub(4) as usize;
-        let footer_lines = wrap_footer_tokens(&footer_tokens, max_footer_w);
+        let approx_footer_w = dialog_w.saturating_sub(4) as usize;
+        let footer_lines = wrap_footer_tokens(&footer_tokens, approx_footer_w);
         let footer_h = footer_lines.len().max(1);
 
-        let content_h = inner.height.saturating_sub(1 + footer_h as u16 + 1) as usize;
-        let avail_w = inner.width.saturating_sub(4) as usize;
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_height("footer", (footer_h + 1) as u16);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+        let content_h = body_rect.height.saturating_sub(1) as usize;
+        let avail_w = body_rect.width.saturating_sub(2) as usize;
 
         // Collect wrapped lines with formatting tags
         let mut wrapped_lines: Vec<ratatui::text::Line<'static>> = Vec::new();
@@ -321,22 +334,23 @@ impl HelpModal {
             buf.set_line(inner.x + 2, y, line, avail_w as u16);
         }
 
-        // Render wrapped footer help lines with equal spacing
-        let mut footer_style = styles.help_text;
-        if footer_style.bg.is_none() || footer_style.bg == Some(Color::Reset) {
-            footer_style = footer_style.bg(styles.background);
-        }
-        let footer_start_y = inner.y + inner.height.saturating_sub(1 + footer_h as u16);
-        let avail_footer_w = inner.width.saturating_sub(2) as usize;
-        for (idx, line) in footer_lines.iter().enumerate() {
-            let clipped: String = line.chars().take(avail_footer_w).collect();
-            let footer_x = inner.x + (inner.width.saturating_sub(clipped.len() as u16) / 2);
-            buf.set_string(
-                footer_x,
-                footer_start_y + idx as u16,
-                &clipped,
-                footer_style,
-            );
+        // Render wrapped footer help lines inside solved modal-footer slot
+        if let Some(footer_rect) = geom.slot("modal-footer") {
+            let mut footer_style = styles.help_text;
+            if footer_style.bg.is_none() || footer_style.bg == Some(Color::Reset) {
+                footer_style = footer_style.bg(styles.background);
+            }
+            let avail_footer_w = footer_rect.width as usize;
+            for (idx, line) in footer_lines.iter().enumerate() {
+                let y = footer_rect.y + idx as u16;
+                if y >= footer_rect.y + footer_rect.height {
+                    break;
+                }
+                let clipped: String = line.chars().take(avail_footer_w).collect();
+                let footer_x =
+                    footer_rect.x + (footer_rect.width.saturating_sub(clipped.len() as u16) / 2);
+                buf.set_string(footer_x, y, &clipped, footer_style);
+            }
         }
 
         inner

@@ -500,7 +500,6 @@ pub fn mutate_item_type(item: &mut MenuItem, new_type_str: &str) {
         "back" => MenuItemType::Back,
         "theme_selector" => MenuItemType::ThemeSelector,
         "layout_picker" => MenuItemType::LayoutPicker,
-        "python" => MenuItemType::Python,
         other => MenuItemType::Other(other.to_string()),
     };
 

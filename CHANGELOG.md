@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **HTML Layout System (16 Layout Families):** Added full declarative HTML
+  template support across all 7 app screens (`menu`, `note-layout`, `menuedit`,
+  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 9 modal
+  templates (`modal.html` plus 8 specialized `<object>`-driven modal layouts),
+  with `--layout` CLI flags on `menuedit`, `shortcutedit`, `bashedit`, and
+  `themeedit`, plus `settings.*_layout` and `theme.*_layout` keys.
+- **Layout Engine Enhancements:** Added recursive nested-table solving,
+  rendering for arbitrary extra HTML sections, border-aware `height="auto"`
+  wrapping, and `<hr length="window" />` / `length="border"` outer-wall
+  T-junction connectors.
+- **`themeedit` Updates:** Added the `Layouts:` sidebar heading (all 4 sidebar
+  headings start collapsed), renamed `"Layout"` to `"BashMenu Layout"`,
+  rendered preview tabs `1:Menu` through `7:Shortcuts` via active HTML layouts,
+  and added `Ctrl+G` to expand/collapse the help gutter.
+- **`ymlcheck -H` Expansion:** Extended layout validation to check all 16
+  mutually exclusive app and modal HTML layout families.
+- **Documentation:** Added `assets/docs/layouts.md` and updated `index.md`,
+  `schema.md`, tool guides, `README.md`, and `ARCHITECTURE.md`.
+
+### Changed
+- **`themeedit` Save As Shortcut:** Changed Save As keybinding from `Ctrl+A` to
+  `Ctrl+Shift+S`.
+- **`menuedit` Item Types:** Removed the deprecated `python` item type, rolled
+  `theme_selector`, `layout_picker`, and `note_layout_picker` into `builtin`
+  actions, sorted the Type Picker alphabetically, and added `[???]` /
+  `"Unknown Type"` fallback display for unrecognized item types.
+
 ## [0.1.13] - 2026-12-05
 
 ### Added

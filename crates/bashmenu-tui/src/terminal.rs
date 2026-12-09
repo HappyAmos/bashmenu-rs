@@ -1100,14 +1100,23 @@ pub fn ensure_terminal_sane() {}
 ///
 /// Returns `true` if `bmpager` launched and exited cleanly, or `false` if launching
 /// `bmpager` failed (allowing callers to fall back to an inline modal).
-pub fn open_tool_doc_in_bmpager(guard: &mut TerminalGuard, doc_filename: &str) -> bool {
+pub fn open_tool_doc_in_bmpager(
+    guard: &mut TerminalGuard,
+    doc_filename: &str,
+    active_theme: Option<&str>,
+) -> bool {
     let pager_bin = bashmenu_core::locate_companion_tool("bmpager");
+    let theme_arg = active_theme.map(str::trim).filter(|s| !s.is_empty());
     if let Some(doc_path) = bashmenu_core::resolve_tool_doc_path(doc_filename) {
         return guard
             .suspend_keep_alt(|| {
                 let mut cmd = std::process::Command::new(&pager_bin);
                 bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                cmd.arg("--markdown").arg("--remote-images").arg(&doc_path);
+                cmd.arg("--markdown").arg("--remote-images");
+                if let Some(theme) = theme_arg {
+                    cmd.arg("--theme").arg(theme);
+                }
+                cmd.arg(&doc_path);
                 let ok = cmd.status().is_ok();
                 Ok(ok)
             })
@@ -1154,8 +1163,11 @@ pub fn open_tool_doc_in_bmpager(guard: &mut TerminalGuard, doc_filename: &str) -
             bashmenu_core::apply_runtime_mode_args(&mut cmd);
             cmd.arg("--markdown")
                 .arg("--remote-images")
-                .arg("--no-file")
-                .arg(&temp_path);
+                .arg("--no-file");
+            if let Some(theme) = theme_arg {
+                cmd.arg("--theme").arg(theme);
+            }
+            cmd.arg(&temp_path);
             let ok = cmd.status().is_ok();
             Ok(ok)
         })

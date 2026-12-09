@@ -1,6 +1,6 @@
 //! Toggle modal dialog for boolean configuration options (True / False / Cancel).
 
-use super::frame::{compute_modal_inner, is_close_button_clicked, render_modal_frame};
+use super::frame::{compute_modal_inner, is_close_button_clicked};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -68,6 +68,7 @@ impl ToggleModal {
     }
 
     /// Computes dialog dimensions and inner rect
+    #[allow(dead_code)]
     fn compute_layout(&self, area: Rect) -> (Rect, Vec<String>) {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let inner = compute_modal_inner(area, dialog_w, dialog_h);
@@ -92,7 +93,20 @@ impl ToggleModal {
         };
         let msg_count = msg_lines.len().max(1);
         let max_h = area.height.saturating_sub(2);
-        let dialog_w = (self.message.len() as u16 + 12)
+        let true_w = format!(" [  {}  ] ", t!("common.buttons.btn_true"))
+            .chars()
+            .count();
+        let false_w = format!(" [  {}  ] ", t!("common.buttons.btn_false"))
+            .chars()
+            .count();
+        let cancel_w = format!(" [  {}  ] ", t!("common.buttons.cancel"))
+            .chars()
+            .count();
+        let min_btns_w = (true_w + false_w + cancel_w + 10) as u16;
+        let min_title_w = self.title.chars().count() as u16 + 12;
+        let dialog_w = (self.message.chars().count() as u16 + 12)
+            .max(min_btns_w)
+            .max(min_title_w)
             .min(max_w)
             .max(20.min(max_w));
         let dialog_h = ((msg_count + 5) as u16).min(max_h).max(7.min(max_h));
@@ -104,16 +118,27 @@ impl ToggleModal {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let row = mouse.row;
             let col = mouse.column;
-            let (inner_area, _) = self.compute_layout(area);
+            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+            let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+            let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+            let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+            let inner_area = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
 
             if is_close_button_clicked(inner_area, row, col) {
                 return Some(ToggleChoice::Cancel);
             }
 
-            let btn_y = inner_area.y + inner_area.height.saturating_sub(2);
-            if row == btn_y {
-                let third = inner_area.width / 3;
-                let rel_x = col.saturating_sub(inner_area.x);
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner_area.x,
+                    inner_area.y + inner_area.height.saturating_sub(2),
+                    inner_area.width,
+                    1,
+                )
+            });
+            if row == btn_rect.y && col >= btn_rect.x && col < btn_rect.x + btn_rect.width {
+                let third = btn_rect.width / 3;
+                let rel_x = col.saturating_sub(btn_rect.x);
                 if rel_x < third {
                     return Some(ToggleChoice::True);
                 } else if rel_x < third * 2 {
@@ -126,37 +151,55 @@ impl ToggleModal {
         None
     }
 
-    /// Renders the toggle modal
+    /// Renders the toggle modal driven by `modal.html`.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
-        let max_w = 70_u16.min(area.width.saturating_sub(4));
-        let avail_w = max_w.saturating_sub(6) as usize;
-        let msg_lines = if avail_w > 0 && !self.message.trim().is_empty() {
-            super::input::wrap_prompt_text(&self.message, avail_w)
+        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+        let inner_avail_w = body_rect.width.saturating_sub(2) as usize;
+        let msg_lines = if inner_avail_w > 0 && !self.message.trim().is_empty() {
+            super::input::wrap_prompt_text(&self.message, inner_avail_w)
         } else {
             Vec::new()
         };
-        let msg_count = msg_lines.len().max(1);
-        let max_h = area.height.saturating_sub(2);
-        let dialog_w = (self.message.len() as u16 + 12)
-            .min(max_w)
-            .max(20.min(max_w));
-        let dialog_h = ((msg_count + 5) as u16).min(max_h).max(7.min(max_h));
 
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
-        let inner_avail_w = inner.width.saturating_sub(4) as usize;
-
-        // 1. Render Message Text (wrapped and clipped within inner width)
+        // 1. Render Message Text inside solved modal-body slot
+        let top_pad: u16 = if body_rect.height > msg_lines.len() as u16 + 1 {
+            1
+        } else {
+            0
+        };
         for (i, line) in msg_lines.iter().enumerate() {
-            let py = inner.y + 1 + i as u16;
-            if py < inner.y + inner.height.saturating_sub(2) {
+            let py = body_rect.y + top_pad + i as u16;
+            if py < body_rect.y + body_rect.height {
                 let clipped: String = line.chars().take(inner_avail_w).collect();
-                buf.set_string(inner.x + 2, py, &clipped, styles.text);
+                buf.set_string(body_rect.x + 1, py, &clipped, styles.text);
             }
         }
 
         // 2. Render Action Buttons: [ True ]  [ False ]  [ Cancel ]
-        let btn_y = inner.y + inner.height.saturating_sub(2);
-        let third = inner.width / 3;
+        let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(2),
+                inner.width,
+                1,
+            )
+        });
+        let btn_y = btn_rect.y;
+        let third = btn_rect.width / 3;
 
         let true_label = t!("common.buttons.btn_true");
         let false_label = t!("common.buttons.btn_false");
@@ -194,10 +237,10 @@ impl ToggleModal {
             styles.modal_cancel_button
         };
 
-        let t_x = inner.x + 2;
-        let f_x = inner.x + third + 2;
-        let c_x = inner.x + third * 2 + 2;
-        let right_bound = inner.x + inner.width;
+        let t_x = btn_rect.x + 1;
+        let f_x = btn_rect.x + third + 1;
+        let c_x = btn_rect.x + third * 2 + 1;
+        let right_bound = btn_rect.x + btn_rect.width;
 
         if t_x < right_bound {
             let max_w = (right_bound - t_x) as usize;

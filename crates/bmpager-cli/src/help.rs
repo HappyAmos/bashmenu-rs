@@ -1,7 +1,9 @@
 //! Interactive scrollable Markdown Help & Manual modal for bmpager.
 
 use bashmenu_core::t;
-use bashmenu_tui::ResolvedSyntaxPalette;
+use bashmenu_tui::{
+    color_to_ansi_bg_param, color_to_ansi_fg_param, ResolvedSyntaxPalette, ResolvedThemeStyles,
+};
 use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseEventKind};
 use std::io::{stdout, Write};
 
@@ -63,6 +65,7 @@ pub fn render_help_markdown_lines(
 /// Displays the interactive scrollable Markdown help modal.
 pub fn show_help_modal(
     strip_colors: bool,
+    theme_styles: &ResolvedThemeStyles,
     syntax_palette: &ResolvedSyntaxPalette,
 ) -> anyhow::Result<()> {
     let mut scroll_top: usize = 0;
@@ -89,21 +92,66 @@ pub fn show_help_modal(
             scroll_top = max_scroll;
         }
 
-        let (b_style, t_style, r_style) = if strip_colors {
-            (String::new(), String::new(), String::new())
+        let (base_sgr, b_style, t_style, r_style) = if strip_colors {
+            (String::new(), String::new(), String::new(), String::new())
         } else {
-            let border_esc = syntax_palette.ansi_escape_for_token(
-                bashmenu_core::SyntaxToken::Heading,
-                true,
-                false,
-                false,
-                false,
-            );
-            let title_esc = format!("{}\x1b[7m", border_esc);
-            (border_esc, title_esc, "\x1b[0m".to_string())
+            let bg_param = color_to_ansi_bg_param(theme_styles.background);
+            let text_fg_param = theme_styles.text.fg.and_then(color_to_ansi_fg_param);
+            let mut base_parts: Vec<String> = Vec::new();
+            if let Some(fg) = text_fg_param {
+                base_parts.push(fg);
+            }
+            if let Some(ref bg) = bg_param {
+                base_parts.push(bg.clone());
+            }
+            let base = if base_parts.is_empty() {
+                String::new()
+            } else {
+                format!("\x1b[{}m", base_parts.join(";"))
+            };
+
+            let mut border_parts: Vec<String> = Vec::new();
+            if let Some(fg) = color_to_ansi_fg_param(theme_styles.border) {
+                border_parts.push(fg);
+            }
+            if let Some(ref bg) = bg_param {
+                border_parts.push(bg.clone());
+            }
+            let border_esc = if border_parts.is_empty() {
+                syntax_palette.ansi_escape_for_token(
+                    bashmenu_core::SyntaxToken::Heading,
+                    true,
+                    false,
+                    false,
+                    false,
+                )
+            } else {
+                format!("\x1b[{}m", border_parts.join(";"))
+            };
+
+            let mut title_parts: Vec<String> = Vec::new();
+            if let Some(fg) = theme_styles.title.fg.and_then(color_to_ansi_fg_param) {
+                title_parts.push(fg);
+            }
+            if let Some(bg) = theme_styles.title.bg.and_then(color_to_ansi_bg_param) {
+                title_parts.push(bg);
+            } else if let Some(ref bg) = bg_param {
+                title_parts.push(bg.clone());
+            }
+            let title_esc = if title_parts.is_empty() {
+                format!("{}\x1b[7m", border_esc)
+            } else {
+                format!("\x1b[1;{}m", title_parts.join(";"))
+            };
+
+            (base, border_esc, title_esc, "\x1b[0m".to_string())
         };
 
-        let mut out = String::from("\x1b[2J");
+        let mut out = if base_sgr.is_empty() {
+            String::from("\x1b[2J")
+        } else {
+            format!("{}\x1b[2J", base_sgr)
+        };
 
         // Top border
         let raw_title = format!("[ {} ]", t!("bmpager.help_title"));
@@ -138,14 +186,23 @@ pub fn show_help_modal(
             let pad = inner_w.saturating_sub(clipped_vis);
 
             let cur_r = start_r + 1 + r_idx;
+            let body = if base_sgr.is_empty() {
+                clipped
+            } else {
+                let reapplied = format!("\x1b[0m{}", base_sgr);
+                clipped
+                    .replace("\x1b[0m", &reapplied)
+                    .replace("\x1b[m", &reapplied)
+            };
             out.push_str(&format!(
-                "\x1b[{};{}H{}│  {}{}{}{}{}  │{}",
+                "\x1b[{};{}H{}│{}  {}{}{}{}  {}│{}",
                 cur_r,
                 start_c,
                 b_style,
+                base_sgr,
+                body,
                 r_style,
-                clipped,
-                r_style,
+                base_sgr,
                 " ".repeat(pad),
                 b_style,
                 r_style

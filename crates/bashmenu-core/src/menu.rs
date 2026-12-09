@@ -98,9 +98,6 @@ pub enum MenuItemType {
     /// Launches Yes/No confirmation dialog box
     #[serde(rename = "confirm")]
     Confirm,
-    /// Executes Python script
-    #[serde(rename = "python")]
-    Python,
     /// Opens the interactive theme selector modal
     #[serde(rename = "theme_selector")]
     ThemeSelector,

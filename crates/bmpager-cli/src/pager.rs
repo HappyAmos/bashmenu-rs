@@ -208,6 +208,8 @@ pub struct Pager {
     pub animations: Vec<crate::markdown::AnimatedImage>,
     /// Exact anchor map (lowercased anchor ID -> 1-indexed rendered line)
     pub anchors: std::collections::HashMap<String, usize>,
+    /// Active theme styles used for viewport solid background, base text, status bar, and modals
+    pub theme_styles: bashmenu_tui::ResolvedThemeStyles,
     /// Active theme syntax palette used when rendering syntax-highlighted lines or Markdown
     pub syntax_palette: bashmenu_tui::ResolvedSyntaxPalette,
     /// Optional viewport-lazy syntax highlighter for non-Markdown / raw-mode documents
@@ -295,6 +297,7 @@ impl Pager {
             raw_content,
             animations: Vec::new(),
             anchors: std::collections::HashMap::new(),
+            theme_styles: bashmenu_tui::ResolvedThemeStyles::builtin_default(),
             syntax_palette: bashmenu_tui::ResolvedSyntaxPalette::default(),
             lazy_syntax: None,
             raw_mode: false,
@@ -322,6 +325,13 @@ impl Pager {
     #[allow(dead_code)]
     pub fn with_raw_content(mut self, raw_content: String) -> Self {
         self.raw_content = raw_content;
+        self
+    }
+
+    /// Attaches the active theme styles used for viewport solid background,
+    /// base text foreground, status bar, search prompt, and modals.
+    pub fn with_theme_styles(mut self, styles: bashmenu_tui::ResolvedThemeStyles) -> Self {
+        self.theme_styles = styles;
         self
     }
 
@@ -839,7 +849,11 @@ impl Pager {
                 clear_message = false;
             }
             KeyCode::Char('h') | KeyCode::Char('?') | KeyCode::F(1) => {
-                show_help_modal(self.args.strip_colors, &self.syntax_palette)?;
+                show_help_modal(
+                    self.args.strip_colors,
+                    &self.theme_styles,
+                    &self.syntax_palette,
+                )?;
             }
             _ => {
                 let key_str = format!("{:?}", key.code);
@@ -1092,33 +1106,136 @@ impl Pager {
         Cow::Borrowed(fallback)
     }
 
+    /// Builds the base ANSI SGR prefix (`text.fg` + solid `background`, never loading
+    /// wallpaper images) for viewport lines. Returns empty under `--no-color`.
+    pub fn viewport_base_sgr(&self) -> String {
+        if self.args.strip_colors {
+            return String::new();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(fg) = self
+            .theme_styles
+            .text
+            .fg
+            .and_then(bashmenu_tui::color_to_ansi_fg_param)
+        {
+            parts.push(fg);
+        }
+        if let Some(bg) = bashmenu_tui::color_to_ansi_bg_param(self.theme_styles.background) {
+            parts.push(bg);
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("\x1b[{}m", parts.join(";"))
+        }
+    }
+
+    /// Builds the ANSI SGR prefix for EOF `~` markers (`gutter.fg` on solid `background`).
+    fn tilde_sgr(&self) -> String {
+        if self.args.strip_colors {
+            return String::new();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(fg) = self
+            .theme_styles
+            .gutter
+            .fg
+            .or(self.theme_styles.text.fg)
+            .and_then(bashmenu_tui::color_to_ansi_fg_param)
+        {
+            parts.push(fg);
+        }
+        if let Some(bg) = bashmenu_tui::color_to_ansi_bg_param(self.theme_styles.background) {
+            parts.push(bg);
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("\x1b[{}m", parts.join(";"))
+        }
+    }
+
+    /// Builds the ANSI SGR prefix for the bottom status bar and `/` search prompt
+    /// (`highlight` fg/bg, falling back to `\x1b[7m` under `--no-color` or unset colors).
+    pub fn status_bar_sgr(&self) -> String {
+        if self.args.strip_colors {
+            return "\x1b[7m".to_string();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(fg) = self
+            .theme_styles
+            .highlight
+            .fg
+            .and_then(bashmenu_tui::color_to_ansi_fg_param)
+        {
+            parts.push(fg);
+        }
+        if let Some(bg) = self
+            .theme_styles
+            .highlight
+            .bg
+            .and_then(bashmenu_tui::color_to_ansi_bg_param)
+        {
+            parts.push(bg);
+        }
+        if parts.is_empty() {
+            "\x1b[7m".to_string()
+        } else {
+            format!("\x1b[{}m", parts.join(";"))
+        }
+    }
+
+    /// Re-applies `base_sgr` immediately after any interior `\x1b[0m` / `\x1b[m` reset
+    /// so themed text and solid background colors remain unbroken across Markdown/syntax spans.
+    pub fn reapply_viewport_sgr<'a>(line: &'a str, base_sgr: &str) -> Cow<'a, str> {
+        if base_sgr.is_empty() || (!line.contains("\x1b[0m") && !line.contains("\x1b[m")) {
+            return Cow::Borrowed(line);
+        }
+        let replacement = format!("\x1b[0m{}", base_sgr);
+        Cow::Owned(
+            line.replace("\x1b[0m", &replacement)
+                .replace("\x1b[m", &replacement),
+        )
+    }
+
     /// Redraws visible document lines, trailing tildes, and status bar into stdout.
     fn render(&mut self) -> anyhow::Result<()> {
         let last_shown = (self.top_line + self.page_rows - 1).min(self.total);
         self.ensure_visible_highlighted(last_shown);
         let bar_line = self.build_bar(last_shown);
+        let base_sgr = self.viewport_base_sgr();
+        let tilde_sgr = self.tilde_sgr();
+        let bar_sgr = self.status_bar_sgr();
 
-        let mut frame = String::with_capacity(self.rows * (self.cols + 16));
+        let mut frame = String::with_capacity(self.rows * (self.cols + 24));
         let mut row = 1;
         let mut wrap_cache: Option<(usize, Vec<String>)> = None;
 
         for line_idx in self.top_line..=last_shown {
             let raw_line = self.display_line_for_render(line_idx - 1, &mut wrap_cache);
             let clipped = clip_ansi_line(&raw_line, self.cols, self.args.strip_colors);
-            frame.push_str(&format!("\x1b[{};1H{}\x1b[0m\x1b[K", row, clipped));
+            let themed = Self::reapply_viewport_sgr(&clipped, &base_sgr);
+            frame.push_str(&format!(
+                "\x1b[{};1H{}{}{}\x1b[K\x1b[0m",
+                row, base_sgr, themed, base_sgr
+            ));
             row += 1;
         }
 
         // Tilde markers past EOF
         while row <= self.page_rows {
-            frame.push_str(&format!("\x1b[{};1H~\x1b[0m\x1b[K", row));
+            frame.push_str(&format!(
+                "\x1b[{};1H{}~{}\x1b[K\x1b[0m",
+                row, tilde_sgr, base_sgr
+            ));
             row += 1;
         }
 
         // Status command bar on the last terminal row
         frame.push_str(&format!(
-            "\x1b[{};1H\x1b[7m{}\x1b[0m\x1b[K",
-            self.rows, bar_line
+            "\x1b[{};1H{}{}\x1b[K\x1b[0m",
+            self.rows, bar_sgr, bar_line
         ));
 
         let mut out = stdout();
@@ -1131,9 +1248,10 @@ impl Pager {
     fn prompt_search(&mut self) -> anyhow::Result<()> {
         let mut query = String::new();
         let mut out = stdout();
+        let bar_sgr = self.status_bar_sgr();
 
         loop {
-            print!("\x1b[{};1H\x1b[7m/{}\x1b[K\x1b[0m", self.rows, query);
+            print!("\x1b[{};1H{}/{}\x1b[K\x1b[0m", self.rows, bar_sgr, query);
             out.flush()?;
 
             match Self::read_event_retry()? {
@@ -1277,9 +1395,14 @@ impl Pager {
                 offset = sel - max_display + 1;
             }
 
+            let base_sgr = self.viewport_base_sgr();
+            let bar_sgr = self.status_bar_sgr();
             let mut modal_frame = String::new();
             let header = t!("bmpager.follow_link_header", count => count);
-            modal_frame.push_str(&format!("\x1b[2J\x1b[1;1H\x1b[7m{}\x1b[0m\x1b[K\n", header));
+            modal_frame.push_str(&format!(
+                "{}\x1b[2J\x1b[1;1H{}{}\x1b[K\x1b[0m\n",
+                base_sgr, bar_sgr, header
+            ));
 
             let mut row = 2;
             for (d_idx, link) in links.iter().enumerate().skip(offset).take(max_display) {
@@ -1295,40 +1418,28 @@ impl Pager {
                 }
 
                 if d_idx == sel {
-                    let sel_esc = if self.args.strip_colors {
-                        "\x1b[7m".to_string()
-                    } else {
-                        format!(
-                            "{}\x1b[7m",
-                            self.syntax_palette.ansi_escape_for_token(
-                                bashmenu_core::SyntaxToken::Heading,
-                                true,
-                                false,
-                                false,
-                                false
-                            )
-                        )
-                    };
                     modal_frame.push_str(&format!(
-                        "\x1b[{};1H{}>{}\x1b[0m\x1b[K\n",
-                        row, sel_esc, display_str
+                        "\x1b[{};1H{}>{}\x1b[K\x1b[0m\n",
+                        row, bar_sgr, display_str
                     ));
                 } else {
-                    modal_frame
-                        .push_str(&format!("\x1b[{};1H  {}\x1b[0m\x1b[K\n", row, display_str));
+                    modal_frame.push_str(&format!(
+                        "\x1b[{};1H{}  {}\x1b[K\x1b[0m\n",
+                        row, base_sgr, display_str
+                    ));
                 }
                 row += 1;
             }
 
             while row < self.rows {
-                modal_frame.push_str(&format!("\x1b[{};1H\x1b[K\n", row));
+                modal_frame.push_str(&format!("\x1b[{};1H{}\x1b[K\x1b[0m\n", row, base_sgr));
                 row += 1;
             }
 
             let prompt = t!("bmpager.follow_link_prompt", count => count);
             modal_frame.push_str(&format!(
-                "\x1b[{};1H\x1b[7m{}\x1b[K\x1b[0m",
-                self.rows, prompt
+                "\x1b[{};1H{}{}\x1b[K\x1b[0m",
+                self.rows, bar_sgr, prompt
             ));
 
             print!("{}", modal_frame);
@@ -2410,5 +2521,43 @@ mod tests {
         assert_eq!(pager.top_line, expected_target);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_viewport_and_status_bar_theme_sgr_and_reset_reapplication() {
+        let themes_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../defaults/bashmenu.themes");
+        let themes = bashmenu_core::load_themes(&themes_path).expect("load default themes");
+        let qbasic = themes.get("qbasic").expect("qbasic theme must exist");
+        let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(qbasic, true);
+
+        let pager = Pager::new(vec!["hello".to_string()], PagerArgs::default())
+            .with_theme_styles(styles.clone());
+        let base_sgr = pager.viewport_base_sgr();
+        assert!(
+            base_sgr.starts_with("\x1b[") && base_sgr.ends_with('m'),
+            "Expected non-empty viewport SGR for qbasic theme, got {base_sgr:?}"
+        );
+        let bar_sgr = pager.status_bar_sgr();
+        assert!(
+            bar_sgr.starts_with("\x1b[") && bar_sgr.ends_with('m') && bar_sgr != "\x1b[7m",
+            "Expected themed status bar SGR for qbasic theme, got {bar_sgr:?}"
+        );
+
+        let line = "\x1b[1mTitle\x1b[0m plain";
+        let reapplied = Pager::reapply_viewport_sgr(line, &base_sgr);
+        assert_eq!(
+            reapplied.as_ref(),
+            format!("\x1b[1mTitle\x1b[0m{} plain", base_sgr)
+        );
+
+        // --no-color strips viewport SGR and falls back to monochrome reverse-video bar
+        let mono_args = PagerArgs {
+            strip_colors: true,
+            ..Default::default()
+        };
+        let mono_pager = Pager::new(vec!["hello".to_string()], mono_args).with_theme_styles(styles);
+        assert!(mono_pager.viewport_base_sgr().is_empty());
+        assert_eq!(mono_pager.status_bar_sgr(), "\x1b[7m");
     }
 }

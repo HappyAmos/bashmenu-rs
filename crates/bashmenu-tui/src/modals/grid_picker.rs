@@ -1,6 +1,6 @@
 //! 16x16 2D grid pickers for 256 colors and CP437 ASCII characters.
 
-use super::frame::{is_close_button_clicked, render_modal_frame};
+use super::frame::is_close_button_clicked;
 use crate::style::ResolvedThemeStyles;
 use crate::wallpaper::color_to_rgb;
 use bashmenu_core::{cp437_to_char, t};
@@ -134,10 +134,23 @@ impl ColorGridModal {
         let dialog_w = 56;
         let dialog_h = 22;
 
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::GridPicker);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let grid_rect = geom.slot("grid-surface").unwrap_or(geom.inner_rect);
 
-        let grid_x = inner.x + 2;
-        let grid_y = inner.y + 1;
+        let grid_x = grid_rect.x + 1;
+        let grid_y = grid_rect.y + 1;
 
         for row in 0..16u8 {
             for col in 0..16u8 {
@@ -247,10 +260,23 @@ impl AsciiGridModal {
         let dialog_w = 56;
         let dialog_h = 22;
 
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::GridPicker);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let grid_rect = geom.slot("grid-surface").unwrap_or(geom.inner_rect);
 
-        let grid_x = inner.x + 2;
-        let grid_y = inner.y + 1;
+        let grid_x = grid_rect.x + 1;
+        let grid_y = grid_rect.y + 1;
 
         for row in 0..16u8 {
             for col in 0..16u8 {

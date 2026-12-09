@@ -29,6 +29,7 @@ specification, or feature guide.
 | Chapter | Topic | Summary |
 | :--- | :--- | :--- |
 | [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`, and HTML layouts. |
+| [layouts.md](layouts.md) | HTML Layouts Reference | All 16 app and modal layout types, valid tags, attributes, `<hr length="window" />`, and `height="auto"`. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
 | [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
 | [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and footer plugins. |

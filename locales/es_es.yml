@@ -811,6 +811,7 @@ cli:
     line: "Número de línea inicial al que saltar"
     theme: "Nombre del tema a sobrescribir"
     local: "Cargar y guardar archivos de configuración en el directorio actual"
+    layout: "Nombre de la plantilla HTML de diseño (ej. bashedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
   menuedit:
     about: "Editor visual interactivo de menús con árbol y panel de propiedades lado a lado"
@@ -826,17 +827,20 @@ cli:
     output_menu: "Archivo de destino para el menú combinado (por defecto user_menu)"
     backup: "Crear una copia de seguridad en esta ruta antes de escribir el menú combinado"
     yes: "Aceptar valores predeterminados automáticamente en modo no interactivo"
+    layout: "Nombre de la plantilla HTML de diseño (ej. menuedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma de la interfaz"
   shortcutedit:
     about: "Editor visual interactivo de atajos de teclado para shortcuts.yml"
     file: "Ruta al archivo de configuración shortcuts.yml"
     local: "Cargar y guardar shortcuts.yml en el directorio actual"
+    layout: "Nombre de la plantilla HTML de diseño (ej. shortcutedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma de la interfaz"
   themeedit:
     about: "Editor visual interactivo de temas con edición de tokens y vistas previas"
     file: "Ruta al archivo de definición de temas"
     theme: "Nombre del tema específico a editar"
     local: "Cargar y guardar archivos de temas en el directorio actual"
+    layout: "Nombre de la plantilla HTML de diseño (ej. themeedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma de la interfaz"
   ymlcheck:
     about: "Validador YAML/HTML y verificador de esquemas para BashMenu"

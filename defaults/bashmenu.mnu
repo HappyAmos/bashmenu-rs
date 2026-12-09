@@ -581,7 +581,8 @@ items:
       items:
       - "{divider}": null
       - "Change Menu Layout [{layout}]":
-          type: layout_picker
+          type: builtin
+          action: "{layout_picker}"
           icon: "{nf:>:#ebeb}"
           interactive: true
           quiet: false
@@ -595,7 +596,8 @@ items:
           exec_mode: console
           external: false
       - Change Note Layout:
-          type: note_layout_picker
+          type: builtin
+          action: "{note_layout_picker}"
           icon: "{nf:>:#f105}"
           interactive: true
           quiet: false
@@ -609,7 +611,8 @@ items:
           exec_mode: console
           stream: false
       - "Change Theme [{theme}]":
-          type: theme_selector
+          type: builtin
+          action: "{theme_picker}"
           icon: "{nf:>:#f050e}"
           interactive: true
           quiet: false

@@ -1317,6 +1317,7 @@ fn test_collapsible_token_tree_default_and_navigation() {
         initial_rows,
         vec![
             TreeRow::Category(TokenCategory::Theme),
+            TreeRow::Category(TokenCategory::Layouts),
             TreeRow::Category(TokenCategory::Colors),
             TreeRow::Category(TokenCategory::Borders),
         ]
@@ -2986,7 +2987,7 @@ fn test_themeedit_ctrl_p_nerd_font_search_and_bottom_gutter() {
         "[F7] Rename",
         "[F8] Del",
         "[Ctrl+S] Save",
-        "[Ctrl+A] Save As",
+        "[Ctrl+Shift+S] Save As",
         "[Ctrl+P] Glyphs",
         "[TAB] View",
         "[R-Click] Dropper",
@@ -4628,7 +4629,8 @@ fn test_theme_layout_token_in_theme_category_and_update() {
         .find(|t| t.kind == TokenKind::Layout)
         .expect("Layout token must exist in themeedit sidebar")
         .clone();
-    assert_eq!(layout_token.category(), TokenCategory::Theme);
+    assert_eq!(layout_token.category(), TokenCategory::Layouts);
+    assert_eq!(layout_token.label, "BashMenu Layout");
     assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
 
     state.set_layout(Some("menu-centered".to_string()));
@@ -4766,5 +4768,289 @@ fn test_theme_display_indicator_icon_shortcut_toggles_and_live_preview() {
     assert!(
         c_rendered.contains("Launch Application") && c_rendered.contains("Browse"),
         "Horizontal carousel preview must render centered item and sibling:\n{c_rendered}"
+    );
+}
+
+#[test]
+fn test_themeedit_layout_token_and_layout_driven_multi_view_previews() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use themeedit_cli::{PreviewMode, TokenKind};
+
+    let dir = std::env::temp_dir().join("bashmenu_test_themeedit_layout_previews");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let themes_path = dir.join("bashmenu.themes");
+    std::fs::write(&themes_path, "themes: {}\n").unwrap();
+
+    let mut state = ThemeEditorState::new(themes_path, None);
+
+    // 1. Verify ThemeEditLayout token is exposed in Theme category and updates cleanly
+    let te_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::ThemeEditLayout)
+        .expect("ThemeEdit Layout token must exist in sidebar")
+        .clone();
+    assert_eq!(te_tok.label, "ThemeEdit Layout");
+    assert_eq!(state.get_token_value_display(&te_tok), "[ default ]");
+    state.set_themeedit_layout(Some("custom-themeedit".to_string()));
+    assert_eq!(
+        state.current_theme.themeedit_layout.as_deref(),
+        Some("custom-themeedit")
+    );
+    assert_eq!(state.get_token_value_display(&te_tok), "custom-themeedit");
+    state.set_themeedit_layout(None);
+    assert_eq!(state.current_theme.themeedit_layout, None);
+    assert!(state.select_token_by_key("themeedit_layout"));
+
+    // 2. Verify custom HTML layouts with extra elements render inside 2:Editor,
+    //    4:MenuEdit, 6:ThemeEdit, and 7:Shortcuts live previews!
+    let custom_be = bashmenu_tui::validate_bashedit_layout_html(
+        "custom-be",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="none" padding="0">
+  <h1 align="center">CUSTOM_BASHEDIT_BANNER</h1>
+  <table width="100%" height="100%">
+    <tbody id="tabs" height="1"><tr><td data-slot="tabs" flex="1"></td></tr></tbody>
+    <tbody id="editor" flex="1">
+      <tr>
+        <td data-slot="line_numbers" width="7"></td>
+        <td data-slot="canvas" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="status" height="1"><tr><td data-slot="position" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let custom_me = bashmenu_tui::validate_menuedit_layout_html(
+        "custom-me",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0 1 0 1">
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="tree" width="40%" border="theme"></td>
+        <td width="16%" border="theme" align="center">ME_MID_COL</td>
+        <td data-slot="inspector" src="menuedit-inspector.html" flex="1" border="theme"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let custom_te = bashmenu_tui::validate_themeedit_layout_html(
+        "custom-te",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="sidebar" width="34%"></td>
+        <td width="14%" border="theme" align="center">TE_MID</td>
+        <td data-slot="preview" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="1"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let custom_se = bashmenu_tui::validate_shortcutedit_layout_html(
+        "custom-se",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="none" padding="0">
+  <h1 align="center">CUSTOM_SHORTCUT_BANNER</h1>
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="shortcuts" width="50%" border="theme"></td>
+        <td data-slot="inspector" flex="1" border="theme"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let layouts = themeedit_cli::PreviewLayouts {
+        bashedit: custom_be,
+        menuedit: custom_me,
+        themeedit: custom_te,
+        shortcutedit: custom_se,
+        ..themeedit_cli::PreviewLayouts::default()
+    };
+
+    let area = Rect::new(0, 0, 90, 24);
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    let mut wp = None;
+
+    for (mode, expected) in [
+        (PreviewMode::TextEditor, "CUSTOM_BASHEDIT_BANNER"),
+        (PreviewMode::MenuEditor, "ME_MID_COL"),
+        (PreviewMode::ThemeEditor, "TE_MID"),
+        (PreviewMode::ShortcutEditor, "CUSTOM_SHORTCUT_BANNER"),
+    ] {
+        let mut buf = Buffer::empty(area);
+        themeedit_cli::render_preview_pane_with_layouts(
+            area, &mut buf, mode, &styles, &styles, &styles, &mut wp, &layouts,
+        );
+        let text: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text.contains(expected),
+            "PreviewMode::{mode:?} must render custom HTML layout marker '{expected}':\n{text}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_themeedit_layouts_category_collapsed_by_default_and_modal_preview() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use themeedit_cli::{PreviewMode, TokenCategory, TokenKind, TreeRow};
+
+    let dir = std::env::temp_dir().join("bashmenu_test_layouts_category_and_modal");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let themes_path = dir.join("bashmenu.themes");
+    std::fs::write(&themes_path, "themes: {}\n").unwrap();
+
+    let mut state = ThemeEditorState::new(themes_path, None);
+
+    // 1. All 4 sidebar category headings start collapsed by default
+    assert!(state.expanded_categories.is_empty());
+    assert_eq!(
+        state.visible_rows(),
+        vec![
+            TreeRow::Category(TokenCategory::Theme),
+            TreeRow::Category(TokenCategory::Layouts),
+            TreeRow::Category(TokenCategory::Colors),
+            TreeRow::Category(TokenCategory::Borders),
+        ]
+    );
+
+    // 2. Main menu layout token is renamed to "BashMenu Layout" and lives under Layouts
+    let menu_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::Layout)
+        .expect("BashMenu Layout token must exist");
+    assert_eq!(menu_tok.label, "BashMenu Layout");
+    assert_eq!(menu_tok.category(), TokenCategory::Layouts);
+
+    // 3. All 9 modal layout kinds live under Layouts and round-trip cleanly
+    for kind in bashmenu_tui::ModalLayoutKind::ALL {
+        let tok = state
+            .tokens
+            .iter()
+            .find(|t| t.kind == TokenKind::ModalLayout(kind))
+            .expect("ModalLayout token must exist");
+        assert_eq!(tok.category(), TokenCategory::Layouts);
+        state.set_modal_layout(kind, Some(format!("custom-{}", kind.default_name())));
+        assert_eq!(
+            state.get_modal_layout(kind),
+            Some(format!("custom-{}", kind.default_name()).as_str())
+        );
+        state.set_modal_layout(kind, None);
+        assert_eq!(state.get_modal_layout(kind), None);
+    }
+
+    // 4. 3:Modals preview renders custom modal.html extra banner
+    let custom_modal = bashmenu_tui::validate_modal_layout_kind(
+        bashmenu_tui::ModalLayoutKind::Universal,
+        "custom-modal",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" shadow="true" padding="0 1 0 1">
+  <h1 align="center">CUSTOM_MODAL_BANNER</h1>
+  <table width="100%" height="100%">
+    <tbody id="body" flex="1"><tr><td><object type="modal-body" /></td></tr></tbody>
+    <tbody id="buttons" height="1" data-if="has_buttons"><tr><td><object type="modal-buttons" /></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+    let layouts = themeedit_cli::PreviewLayouts {
+        modal: custom_modal,
+        ..themeedit_cli::PreviewLayouts::default()
+    };
+    let area = Rect::new(0, 0, 80, 22);
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    let mut buf = Buffer::empty(area);
+    let mut wp = None;
+    themeedit_cli::render_preview_pane_with_layouts(
+        area,
+        &mut buf,
+        PreviewMode::Modals,
+        &styles,
+        &styles,
+        &styles,
+        &mut wp,
+        &layouts,
+    );
+    let text: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("CUSTOM_MODAL_BANNER"),
+        "3:Modals preview must render custom modal.html banner:\n{text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_themeedit_collapse_from_bottom_keeps_all_headings_visible() {
+    use themeedit_cli::{TokenCategory, TreeRow};
+
+    let fixture_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(fixture_path, Some("dracula".to_string()));
+
+    // Expand Colors (many rows) and scroll to the very last token inside Colors
+    state.expand_category(TokenCategory::Colors);
+    let rows = state.visible_rows();
+    let last_color_row = rows.len() - 2; // last row is collapsed Borders: header
+    state.select_visible_row(last_color_row);
+    state.adjust_scroll(10);
+    assert!(state.scroll_offset > 0);
+
+    // Collapse Colors via Left key
+    assert!(state.handle_left_key());
+    state.adjust_scroll(10);
+
+    // All 4 headings must remain visible with scroll_offset == 0!
+    assert_eq!(state.scroll_offset, 0);
+    assert_eq!(
+        state.visible_rows(),
+        vec![
+            TreeRow::Category(TokenCategory::Theme),
+            TreeRow::Category(TokenCategory::Layouts),
+            TreeRow::Category(TokenCategory::Colors),
+            TreeRow::Category(TokenCategory::Borders),
+        ]
     );
 }

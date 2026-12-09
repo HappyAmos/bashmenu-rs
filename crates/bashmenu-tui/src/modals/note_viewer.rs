@@ -447,13 +447,23 @@ impl NoteViewerModal {
         );
         let content_start_y = geom.content_rect.y;
         let content_h = geom.content_rect.height as usize;
-        let base_w = inner.width.saturating_sub(4) as usize;
+        let side_pad: u16 = if geom.content_rect.width >= 8 { 2 } else { 0 };
+        let content_x = geom.content_rect.x.saturating_add(side_pad);
+        let base_w = geom
+            .content_rect
+            .width
+            .saturating_sub(side_pad.saturating_mul(2))
+            .max(1) as usize;
 
         // Build rendered visual lines (increase right margin by 1 when scrollbar is visible)
         let mut avail_w = base_w;
         let mut visible_entries = self.build_visible_entries(styles, avail_w);
         if visible_entries.len() > content_h && content_h > 0 {
-            avail_w = inner.width.saturating_sub(5).max(1) as usize;
+            avail_w = geom
+                .content_rect
+                .width
+                .saturating_sub(side_pad.saturating_mul(2) + 1)
+                .max(1) as usize;
             visible_entries = self.build_visible_entries(styles, avail_w);
         }
 
@@ -500,9 +510,9 @@ impl NoteViewerModal {
             }
             let meta_text: String = format!("VIEW  {}", self.filepath)
                 .chars()
-                .take(inner.width.saturating_sub(4) as usize)
+                .take(hdr.width.saturating_sub(4) as usize)
                 .collect();
-            buf.set_string(inner.x + 2, hdr.y, &meta_text, hdr_style);
+            buf.set_string(hdr.x + 2, hdr.y, &meta_text, hdr_style);
         }
 
         for (i, (raw_idx, line_obj)) in visible_entries
@@ -531,12 +541,12 @@ impl NoteViewerModal {
                     .collect::<Vec<_>>(),
             );
 
-            buf.set_line(inner.x + 2, y, &styled_line, avail_w as u16);
+            buf.set_line(content_x, y, &styled_line, avail_w as u16);
         }
 
         // Render scrollbar if note has more lines than window height (content_h)
         super::frame::render_modal_scrollbar(
-            inner.x + inner.width.saturating_sub(1),
+            geom.content_rect.x + geom.content_rect.width.saturating_sub(1),
             content_start_y,
             content_h,
             visible_entries.len(),
@@ -589,6 +599,19 @@ impl NoteViewerModal {
                 buf.set_string(footer_x, foot_rect.y + idx as u16, line, footer_style);
             }
         }
+
+        let dir = self
+            .layout
+            .effective_dir(bashmenu_core::active_locale_dir());
+        let win_rect = super::frame::compute_modal_rect(area, geom.dialog_w, geom.dialog_h);
+        crate::layout::render_extra_layout_items_in_window(
+            &geom.extra_items,
+            dir,
+            Some(win_rect),
+            self.layout.body.border,
+            styles,
+            buf,
+        );
 
         inner
     }

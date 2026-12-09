@@ -920,6 +920,7 @@ fn main() -> Result<()> {
     let (mut active_note_layout, _initial_note_layout_warn) =
         resolve_note_layout(&config, active_theme);
     let mut active_note_layout_name = active_note_layout.name.clone();
+    bashmenu_tui::init_active_modal_layouts(Some(&config.settings), active_theme);
 
     macro_rules! make_macro_ctx {
         ($cfg:expr) => {{
@@ -3722,7 +3723,11 @@ fn main() -> Result<()> {
                                 let _ = guard.suspend_keep_alt(|| {
                                     let mut cmd = Command::new(&pager_bin);
                                     bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    let _ = cmd.arg("--markdown").arg(&doc_path).status();
+                                    cmd.arg("--markdown").arg("--remote-images");
+                                    if !active_theme_name.trim().is_empty() {
+                                        cmd.arg("--theme").arg(&active_theme_name);
+                                    }
+                                    let _ = cmd.arg(&doc_path).status();
                                     Ok(())
                                 });
                                 last_interaction = Instant::now();

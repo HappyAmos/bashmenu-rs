@@ -1,12 +1,12 @@
 //! Leader-key chord state machine, Crossterm key-event normalizer, and compact *which-key* popup overlay.
 
-use crate::modals::{compute_modal_inner, is_close_button_clicked, render_modal_frame};
+use crate::modals::{compute_modal_inner, is_close_button_clicked};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::{normalize_key_spec, MenuItemType, ShortcutEntry, ShortcutsConfig};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
@@ -314,7 +314,16 @@ impl ShortcutDispatcher {
 
         let (box_w, box_h) = self.popup_dimensions(area);
         let title = format!("Leader ({}) — Press Key", self.config.leader_key);
-        let inner = render_modal_frame(area, box_w, box_h, &title, styles, buf);
+        let footer = "Press key to launch  |  Click item  |  [ESC] Cancel";
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default()
+            .with_flag("has_divider", true)
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", footer);
+        let geom = crate::modals::render_modal_with_layout(
+            area, box_w, box_h, &title, styles, buf, &layout, &flags,
+        );
+        let inner = geom.inner_rect;
         if inner.width < 10 || inner.height < 2 {
             return;
         }
@@ -374,33 +383,33 @@ impl ShortcutDispatcher {
             }
         }
 
-        // Bottom separator and footer hint
-        let sep_y = inner.y + inner.height.saturating_sub(2);
-        let footer_y = inner.y + inner.height.saturating_sub(1);
-        if sep_y > inner.y {
-            let rule = "─".repeat(inner.width as usize);
-            buf.set_string(
-                inner.x,
-                sep_y,
-                &rule,
-                Style::default().fg(styles.border).bg(base_bg),
-            );
-        }
-        let footer = "Press key to launch  |  Click item  |  [ESC] Cancel";
-        let avail_w = inner.width.saturating_sub(2) as usize;
-        let footer_text = if UnicodeWidthStr::width(footer) <= avail_w {
-            footer.to_string()
-        } else {
-            let compact = "Press key | Click item | [ESC]";
-            if UnicodeWidthStr::width(compact) <= avail_w {
-                compact.to_string()
+        // Footer hint inside solved modal-footer slot (divider is already rendered by modal.html)
+        if let Some(footer_rect) = geom.slot("modal-footer") {
+            if footer_rect.height <= 1 {
+                let avail_w = footer_rect.width as usize;
+                let footer_text = if UnicodeWidthStr::width(footer) <= avail_w {
+                    footer.to_string()
+                } else {
+                    let compact = "Press key | Click item | [ESC]";
+                    if UnicodeWidthStr::width(compact) <= avail_w {
+                        compact.to_string()
+                    } else {
+                        compact.chars().take(avail_w).collect()
+                    }
+                };
+                let fw = UnicodeWidthStr::width(footer_text.as_str()) as u16;
+                let fx = footer_rect.x + footer_rect.width.saturating_sub(fw) / 2;
+                buf.set_string(fx, footer_rect.y, &footer_text, badge_style);
             } else {
-                compact.chars().take(avail_w).collect()
+                ratatui::widgets::Widget::render(
+                    ratatui::widgets::Paragraph::new(footer)
+                        .style(badge_style)
+                        .wrap(ratatui::widgets::Wrap { trim: true }),
+                    footer_rect,
+                    buf,
+                );
             }
-        };
-        let fw = UnicodeWidthStr::width(footer_text.as_str()) as u16;
-        let fx = inner.x + inner.width.saturating_sub(fw) / 2;
-        buf.set_string(fx, footer_y, &footer_text, badge_style);
+        }
     }
 }
 

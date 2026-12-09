@@ -1,6 +1,5 @@
 //! Confirmation modal dialog (Yes / No / Cancel).
 
-use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -130,6 +129,7 @@ impl ConfirmModal {
     }
 
     /// Computes dialog dimensions and inner rect
+    #[allow(dead_code)]
     fn compute_layout(&self, area: Rect) -> (Rect, Vec<String>) {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
@@ -167,17 +167,28 @@ impl ConfirmModal {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let row = mouse.row;
             let col = mouse.column;
-            let (inner_area, _) = self.compute_layout(area);
+            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+            let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+            let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+            let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+            let inner_area = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
 
             if super::frame::is_close_button_clicked(inner_area, row, col) {
                 return Some(ConfirmChoice::Cancel);
             }
 
-            let btn_y = inner_area.y + inner_area.height.saturating_sub(2);
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner_area.x,
+                    inner_area.y + inner_area.height.saturating_sub(2),
+                    inner_area.width,
+                    1,
+                )
+            });
 
-            if row == btn_y {
+            if row == btn_rect.y && col >= btn_rect.x && col < btn_rect.x + btn_rect.width {
                 let total_btns_w: u16 = 34;
-                let start_x = inner_area.x + inner_area.width.saturating_sub(total_btns_w) / 2;
+                let start_x = btn_rect.x + btn_rect.width.saturating_sub(total_btns_w) / 2;
 
                 if col >= start_x && col < start_x + 10 {
                     return Some(ConfirmChoice::Yes);
@@ -191,26 +202,52 @@ impl ConfirmModal {
         None
     }
 
-    /// Renders the confirm modal with Yes, No, Cancel buttons.
+    /// Renders the confirm modal with Yes, No, Cancel buttons driven by `modal.html`.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
-        let text_avail_w = inner.width.saturating_sub(2) as usize;
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+        let text_avail_w = body_rect.width as usize;
         let wrapped = super::input::wrap_prompt_text(&self.message, text_avail_w.max(1));
 
-        // 1. Render Message Text (wrapped with 1-character left/right margins)
+        // 1. Render Message Text inside solved modal-body slot
+        let top_pad: u16 = if body_rect.height > wrapped.len() as u16 + 1 {
+            1
+        } else {
+            0
+        };
         for (i, line) in wrapped.iter().enumerate() {
-            let y = inner.y + 1 + i as u16;
-            if y < inner.y + inner.height.saturating_sub(2) {
+            let y = body_rect.y + top_pad + i as u16;
+            if y < body_rect.y + body_rect.height {
                 let clipped: String = line.chars().take(text_avail_w).collect();
-                buf.set_string(inner.x + 1, y, &clipped, styles.text);
+                buf.set_string(body_rect.x, y, &clipped, styles.text);
             }
         }
 
-        // 2. Render Action Buttons [ Yes ] [ No ] [ Cancel ]
-        let btn_y = inner.y + inner.height.saturating_sub(2);
+        // 2. Render Action Buttons [ Yes ] [ No ] [ Cancel ] inside solved modal-buttons slot
+        let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(2),
+                inner.width,
+                1,
+            )
+        });
+        let btn_y = btn_rect.y;
         let total_btns_w: u16 = 34;
-        let start_x = inner.x + inner.width.saturating_sub(total_btns_w) / 2;
+        let start_x = btn_rect.x + btn_rect.width.saturating_sub(total_btns_w) / 2;
 
         let yes_label = t!("common.buttons.yes");
         let no_label = t!("common.buttons.no");
@@ -253,7 +290,7 @@ impl ConfirmModal {
         let yes_x = start_x;
         let no_x = start_x + 11;
         let cancel_x = start_x + 22;
-        let right_bound = inner.x + inner.width;
+        let right_bound = btn_rect.x + btn_rect.width;
 
         if yes_x < right_bound {
             let max_w = (right_bound - yes_x) as usize;
