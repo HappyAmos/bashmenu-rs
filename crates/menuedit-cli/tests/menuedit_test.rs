@@ -1407,7 +1407,7 @@ fn test_shortcut_modals_text_does_not_exceed_window_width() {
     for y in (inner.y - 1)..(inner.y + inner.height + 1) {
         let sym = buf[(right_border_x, y)].symbol();
         assert!(
-            sym == "│" || sym == "┐" || sym == "┘" || sym == "]",
+            sym == "│" || sym == "┤" || sym == "┐" || sym == "┘" || sym == "]",
             "LeaderSettingsModal right border at row {} was overwritten with '{}'",
             y,
             sym
@@ -1447,7 +1447,7 @@ fn test_shortcut_modals_text_does_not_exceed_window_width() {
     for y in (edit_inner.y - 1)..(edit_inner.y + edit_inner.height + 1) {
         let sym = buf2[(edit_right_border_x, y)].symbol();
         assert!(
-            sym == "│" || sym == "┐" || sym == "┘" || sym == "]",
+            sym == "│" || sym == "┤" || sym == "┐" || sym == "┘" || sym == "]",
             "ShortcutEditModal right border at row {} was overwritten with '{}'",
             y,
             sym
@@ -1481,7 +1481,7 @@ fn test_shortcut_modals_text_does_not_exceed_window_width() {
     for y in (cap_inner.y - 1)..(cap_inner.y + cap_inner.height + 1) {
         let sym = buf3[(cap_right_border_x, y)].symbol();
         assert!(
-            sym == "│" || sym == "┐" || sym == "┘" || sym == "]",
+            sym == "│" || sym == "┤" || sym == "┐" || sym == "┘" || sym == "]",
             "KeyCaptureModal right border at row {} was overwritten with '{}'",
             y,
             sym
@@ -2315,7 +2315,18 @@ fn test_item_edit_modal_uses_ok_button_instead_of_save_ctrl_s() {
     let mut buf = Buffer::empty(area);
 
     let inner = modal.render(area, &styles, &mut buf);
-    let btn_y = inner.y + inner.height.saturating_sub(4);
+    let ie_layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::ItemEdit);
+    let ie_geom = bashmenu_tui::solve_modal_in_area(
+        area,
+        86.min(area.width.saturating_sub(4)),
+        32.min(area.height.saturating_sub(2)),
+        &ie_layout,
+        &bashmenu_tui::ModalEvalFlags::default(),
+    );
+    let btn_y = ie_geom
+        .slot("modal-buttons")
+        .map(|r| r.y)
+        .unwrap_or(inner.y + inner.height.saturating_sub(4));
     let btn_row: String = (inner.x..inner.x + inner.width)
         .map(|x| buf[(x, btn_y)].symbol())
         .collect();

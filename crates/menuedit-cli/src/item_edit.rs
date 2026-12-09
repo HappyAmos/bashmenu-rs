@@ -1690,30 +1690,46 @@ impl ItemEditModal {
         if is_left_down || is_left_drag {
             let dialog_w = 86.min(area.width.saturating_sub(4));
             let dialog_h = 32.min(area.height.saturating_sub(2));
-            let inner = compute_modal_inner(area, dialog_w, dialog_h);
+            let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::ItemEdit);
+            let flags = bashmenu_tui::ModalEvalFlags::default();
+            let geom = bashmenu_tui::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+            let inner = geom.inner_rect;
+            let frame_inner = compute_modal_inner(area, dialog_w, dialog_h);
 
-            if is_left_down && is_close_button_clicked(inner, mouse.row, mouse.column) {
+            if is_left_down && is_close_button_clicked(frame_inner, mouse.row, mouse.column) {
                 return ItemEditResult::Cancel;
             }
 
             // Click [Change Type] button at top right
+            let type_rect = geom
+                .slot("item-type-bar")
+                .unwrap_or_else(|| Rect::new(inner.x, inner.y, inner.width, 1));
             let type_btn_text = format!(" [{} (CTRL+T)] ", t!("menuedit.change_type"));
-            let type_btn_x = (inner.x + inner.width).saturating_sub(type_btn_text.len() as u16 + 2);
+            let type_btn_x =
+                (type_rect.x + type_rect.width).saturating_sub(type_btn_text.len() as u16 + 2);
             if is_left_down
-                && mouse.row == inner.y
+                && mouse.row == type_rect.y
                 && mouse.column >= type_btn_x
                 && mouse.column < type_btn_x + type_btn_text.len() as u16
             {
                 return ItemEditResult::ChangeType;
             }
 
-            // Click inside buttons row (OK / Cancel near bottom)
-            let btn_y = inner.y + inner.height.saturating_sub(4);
-            if is_left_down && mouse.row == btn_y {
+            // Click inside buttons row (OK / Cancel) using solved modal-buttons slot
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(4),
+                    inner.width,
+                    1,
+                )
+            });
+            if is_left_down && mouse.row == btn_rect.y {
                 let ok_text = format!(" [ {} ] ", t!("common.buttons.ok"));
                 let cancel_text = format!(" [ {} ] ", t!("common.buttons.cancel"));
                 let total_btn_w = ok_text.len() + cancel_text.len() + 4;
-                let start_btn_x = inner.x + (inner.width.saturating_sub(total_btn_w as u16)) / 2;
+                let start_btn_x =
+                    btn_rect.x + (btn_rect.width.saturating_sub(total_btn_w as u16)) / 2;
                 let ok_end = start_btn_x + ok_text.len() as u16;
                 let cancel_start = ok_end + 4;
                 let cancel_end = cancel_start + cancel_text.len() as u16;
@@ -1724,9 +1740,17 @@ impl ItemEditModal {
                 }
             }
 
-            // Click footer shortcuts
-            let footer_y1 = inner.y + inner.height.saturating_sub(2);
-            let footer_y2 = inner.y + inner.height.saturating_sub(1);
+            // Click footer shortcuts using solved modal-footer slot
+            let foot_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(2),
+                    inner.width,
+                    2,
+                )
+            });
+            let footer_y1 = foot_rect.y;
+            let footer_y2 = foot_rect.y + 1;
             if is_left_down && mouse.row == footer_y1 {
                 let w = inner.width / 4;
                 if mouse.column < inner.x + w {
