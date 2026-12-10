@@ -257,6 +257,9 @@ impl EditorBuffer {
 
     /// Persists buffer contents to the target file on disk
     pub fn save_to_disk(&mut self) -> Result<()> {
+        if bashmenu_core::is_no_save_mode() {
+            anyhow::bail!("{}", bashmenu_core::NO_SAVE_ERROR_MSG);
+        }
         if self.is_read_only {
             anyhow::bail!("Cannot save: File is open in Read-Only mode");
         }

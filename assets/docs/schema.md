@@ -67,9 +67,9 @@ Top-level YAML keys:
 | `pager_editor` | string | — | Preferred editor (e.g., `vim`, `nano`). |
 | `plugins` | map | — | Plugin layout and plugin definitions. |
 | `background` | str / map | — | Wallpaper path or `WallpaperConfig` map. |
-| `transition` | string | — | `"instant"`, `"fade"`, `"curtain"`, `"none"`. |
+| `transition` | string | — | `"instant"`, `"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`, `"none"`. |
 | `transition_speed` | string | — | `"fast"`, `"normal"`, `"slow"`, or ms. |
-| `modal_animation` | string | — | `"zoom"` or `"none"`. |
+| `modal_animation` | string | `"zoom"` | `"zoom"`, `"explode"`, `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`. |
 | `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"`, or ms. |
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or `50..2000` ms. |
 | `framebuffer` | string | — | `"auto"`, `"true"`, or `"false"`. |
@@ -82,6 +82,19 @@ to user menu divider items in `#menu`; standalone layout `<hr />` dividers and
 plugin divider rows in `#plugins` remain visible even when `display_dividers`
 is `false`. Pressing `F6` (`{keys_toggle}`) toggles shortcuts for the current
 session only without overwriting `bashmenu.yml`.
+
+Animation aliases accepted in `bashmenu.yml`:
+
+- **`transition`:** `dissolve` (`dither`, `pixel`), `matrix` (`rain`, `cyber`),
+  `slide_left` (`slideleft`, `slide`), `slide_right` (`slideright`), `blinds`
+  (`venetian`, `slats`), `iris` (`zoom`, `box`), `wipedown` (`wipe_down`,
+  `blind`, `roll`), `shatter` (`explode`, `explosion`, `blast`), `vortex`
+  (`swirl`, `spiral`, `blackhole`), `crt` (`tv`, `beam`), `glitch` (`static`,
+  `tear`), `none` (`disabled`, `off`, `0`, `false`).
+- **`modal_animation`:** `zoom` (`shrink`, `grow`, `scale`), `explode`
+  (`explosion`, `implode`, `shatter`, `blast`), `crt` (`tv`, `beam`), `drop`
+  (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`, `blackhole`), `glitch`
+  (`static`, `tear`), `none` (`disabled`, `off`, `false`, `0`, `instant`).
 
 ### `settings.plugins` Keys
 
@@ -394,13 +407,13 @@ my_theme:
 
 ### Built-In Action Macros (`type: builtin`)
 
-When `type: builtin` is set, `action` accepts any of these 15 macros (and
+When `type: builtin` is set, `action` accepts any of these 17 macros (and
 omitting `description` auto-fills the localized label):
 
 `{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
 `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
 `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
-`{select}`, `{toggle_gutter}`.
+`{select}`, `{toggle_gutter}`, `{export_config}`, `{import_config}`.
 
 ### Example `shortcuts.yml`
 

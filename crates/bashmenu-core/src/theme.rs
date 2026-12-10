@@ -854,6 +854,9 @@ pub fn load_themes<P: AsRef<Path>>(path: P) -> Result<ThemeCollection> {
 
 /// Saves theme collection to disk in alphabetical order.
 pub fn save_themes<P: AsRef<Path>>(path: P, themes: &ThemeCollection) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     let mut entries: Vec<(&String, &Theme)> = themes.iter().collect();
     entries.sort_by(|(a, _), (b, _)| {

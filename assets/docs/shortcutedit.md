@@ -39,6 +39,7 @@ shortcutedit
 | `--repo` | — | Load and save in repository `defaults/`. |
 | `--layout` | `<NAME>` | HTML layout template name (`shortcutedit` or custom). |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
@@ -84,12 +85,12 @@ Macros reference.
 ## Built-In Action Macros
 
 When a shortcut uses `type: builtin`, its `action` can reference any of the
-15 built-in BashMenu actions:
+17 built-in BashMenu actions:
 
 `{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
 `{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
 `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
-`{select}`, and `{toggle_gutter}`.
+`{select}`, `{toggle_gutter}`, `{export_config}`, and `{import_config}`.
 
 Use `type: builtin` with `{theme_picker}`, `{layout_picker}`, or
 `{note_layout_picker}` to open the theme or HTML layout pickers and save your

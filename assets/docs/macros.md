@@ -170,6 +170,8 @@ Use these in `shortcuts.yml` (`type: builtin`) or `bashmenu.mnu` (`type: builtin
 | `{back}` | Return to the parent menu. |
 | `{select}` | Activate the highlighted menu item. |
 | `{toggle_gutter}` | Expand or collapse the bottom help gutter. |
+| `{export_config}` | Open a Save-As picker to export the active config folder as a `.zip` bundle. |
+| `{import_config}` | Open a file picker to import a `.zip` config bundle and live-reload. |
 
 ---
 

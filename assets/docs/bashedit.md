@@ -49,6 +49,7 @@ bashedit path/to/file.txt
 | `--layout <NAME>` | `bashedit` | HTML layout template name in `layouts/`. |
 | `-L`, `--locale <CODE>` | Auto | Override active display locale. |
 | `--spell` | `false` | Enable live inline spell checking (`F10` toggles). |
+| `-N`, `--no-save` | `false` | Load config normally, but block all file, swap, dictionary, and config saves. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 

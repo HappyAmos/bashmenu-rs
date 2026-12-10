@@ -51,6 +51,7 @@ menuedit
 | `-y`, `--yes` | — | Accept defaults non-interactively. |
 | `--layout` | `<NAME>` | HTML layout template name (`menuedit` or custom). |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 

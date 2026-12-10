@@ -52,6 +52,19 @@ fn test_transition_effect_all_modes() {
         TransitionEffect::WipeDown
     );
     assert_eq!(
+        TransitionEffect::parse(Some("shatter")),
+        TransitionEffect::Shatter
+    );
+    assert_eq!(
+        TransitionEffect::parse(Some("vortex")),
+        TransitionEffect::Vortex
+    );
+    assert_eq!(TransitionEffect::parse(Some("crt")), TransitionEffect::Crt);
+    assert_eq!(
+        TransitionEffect::parse(Some("glitch")),
+        TransitionEffect::Glitch
+    );
+    assert_eq!(
         TransitionEffect::parse(Some("none")),
         TransitionEffect::None
     );
@@ -157,6 +170,34 @@ fn test_modal_animation_parsing_and_interpolation() {
     assert_eq!(ModalAnimation::parse(Some("zoom")), ModalAnimation::Zoom);
     assert_eq!(ModalAnimation::parse(Some("grow")), ModalAnimation::Zoom);
     assert_eq!(ModalAnimation::parse(Some("shrink")), ModalAnimation::Zoom);
+    assert_eq!(
+        ModalAnimation::parse(Some("explode")),
+        ModalAnimation::Explode
+    );
+    assert_eq!(
+        ModalAnimation::parse(Some("explosion")),
+        ModalAnimation::Explode
+    );
+    assert_eq!(
+        ModalAnimation::parse(Some("implode")),
+        ModalAnimation::Explode
+    );
+    assert_eq!(
+        ModalAnimation::parse(Some("shatter")),
+        ModalAnimation::Explode
+    );
+    assert_eq!(ModalAnimation::parse(Some("crt")), ModalAnimation::Crt);
+    assert_eq!(ModalAnimation::parse(Some("drop")), ModalAnimation::Drop);
+    assert_eq!(ModalAnimation::parse(Some("bounce")), ModalAnimation::Drop);
+    assert_eq!(
+        ModalAnimation::parse(Some("vortex")),
+        ModalAnimation::Vortex
+    );
+    assert_eq!(ModalAnimation::parse(Some("swirl")), ModalAnimation::Vortex);
+    assert_eq!(
+        ModalAnimation::parse(Some("glitch")),
+        ModalAnimation::Glitch
+    );
     assert_eq!(ModalAnimation::parse(Some("none")), ModalAnimation::None);
     assert_eq!(ModalAnimation::parse(Some("off")), ModalAnimation::None);
     assert_eq!(

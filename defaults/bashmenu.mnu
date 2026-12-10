@@ -832,6 +832,14 @@ items:
             value: iris
           - label: Wipe Down (Vertical top-to-bottom roll wipe)
             value: wipedown
+          - label: Shatter (Radial explosion outward and implosion inward)
+            value: shatter
+          - label: Vortex (Swirling whirlpool spiral around screen center)
+            value: vortex
+          - label: CRT (Retro television beam power-off and power-on)
+            value: crt
+          - label: Glitch (Horizontal scanline-slice tear and static burst)
+            value: glitch
           - label: None (Standard immediate redraw)
             value: none
           title: Return Transition Effect [{settings.transition}]
@@ -863,6 +871,16 @@ items:
           options:
           - label: Zoom (Animated grow from launch point and shrink on close)
             value: zoom
+          - label: Explode (Implodes from screen edges on open and explodes outward on close)
+            value: explode
+          - label: CRT (Retro television beam power-on unfurl and power-off collapse)
+            value: crt
+          - label: Drop (Gravity drop-in with bounce settle and drop-out on close)
+            value: drop
+          - label: Vortex (Whirlpool spiral inward on open and swirl outward on close)
+            value: vortex
+          - label: Glitch (Horizontal scanline-slice tear and static interference)
+            value: glitch
           - label: None (Instant popup open and close)
             value: none
           title: Modal Animation Effect [{settings.modal_animation}]
@@ -960,6 +978,14 @@ items:
           icon: "{nf::#f0f3}"
           prompt: "Seconds to display popup toast notifications:"
           interactive: true
+      - "Export Configuration (.zip)...":
+          type: builtin
+          icon: "{nf::#f093}"
+          action: "{export_config}"
+      - "Import Configuration (.zip)...":
+          type: builtin
+          icon: "{nf::#f019}"
+          action: "{import_config}"
           quiet: false
           alt_buffer: true
           title: Configure Toast Message Timeout

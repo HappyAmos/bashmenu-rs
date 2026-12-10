@@ -29,6 +29,14 @@ pub enum TransitionEffect {
     Iris,
     /// Vertical top-to-bottom roll wipe down.
     WipeDown,
+    /// Radial shatter explosion outward on exit and implosion inward on enter.
+    Shatter,
+    /// Swirling whirlpool spiral outward/inward around the screen center.
+    Vortex,
+    /// Retro CRT power-off horizontal beam collapse and power-on unfurl.
+    Crt,
+    /// Horizontal scanline-slice tear and static interference burst.
+    Glitch,
     /// Instant atomic redraw via DEC Mode 2026 synchronized output.
     Instant,
     /// Standard immediate draw without animation.
@@ -47,6 +55,10 @@ impl TransitionEffect {
             Some("blinds") | Some("venetian") | Some("slats") => Self::Blinds,
             Some("iris") | Some("zoom") | Some("box") => Self::Iris,
             Some("wipedown") | Some("wipe_down") | Some("blind") | Some("roll") => Self::WipeDown,
+            Some("shatter") | Some("explode") | Some("explosion") | Some("blast") => Self::Shatter,
+            Some("vortex") | Some("swirl") | Some("spiral") | Some("blackhole") => Self::Vortex,
+            Some("crt") | Some("tv") | Some("beam") => Self::Crt,
+            Some("glitch") | Some("static") | Some("tear") => Self::Glitch,
             Some("instant") => Self::Instant,
             Some("none") | Some("disabled") | Some("off") | Some("0") | Some("false") => Self::None,
             Some("fade") => Self::Fade,
@@ -78,6 +90,20 @@ pub enum ModalAnimation {
     /// Fast zoom grow on open, and shrink back to launch point on dismiss.
     #[default]
     Zoom,
+    /// Implodes real modal content inward from the screen edges on open, and
+    /// explodes it radially outward to the screen edges on dismiss.
+    Explode,
+    /// Retro CRT power-on unfurl from a glowing center dot/beam, and power-off
+    /// vertical collapse to a horizontal scanline beam and dot on dismiss.
+    Crt,
+    /// Drops the real modal in from the top edge with a quick bounce settle,
+    /// and falls out the bottom edge on dismiss.
+    Drop,
+    /// Spirals real modal characters inward in a whirlpool on open and swirls
+    /// them outward to the screen edges on dismiss.
+    Vortex,
+    /// Horizontal scanline-slice jitter and static burst into/out of view.
+    Glitch,
     /// Standard immediate popup without animation.
     None,
 }
@@ -88,6 +114,12 @@ impl ModalAnimation {
         match s.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             Some("none") | Some("disabled") | Some("off") | Some("false") | Some("0")
             | Some("instant") => Self::None,
+            Some("explode") | Some("explosion") | Some("implode") | Some("shatter")
+            | Some("blast") => Self::Explode,
+            Some("crt") | Some("tv") | Some("beam") => Self::Crt,
+            Some("drop") | Some("bounce") | Some("gravity") => Self::Drop,
+            Some("vortex") | Some("swirl") | Some("spiral") | Some("blackhole") => Self::Vortex,
+            Some("glitch") | Some("static") | Some("tear") => Self::Glitch,
             Some("zoom") | Some("shrink") | Some("grow") | Some("scale") => Self::Zoom,
             _ => Self::Zoom,
         }

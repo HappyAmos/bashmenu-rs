@@ -142,6 +142,8 @@ pub const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("{back}", "common.gutters.back"),
     ("{select}", "common.gutters.select"),
     ("{toggle_gutter}", "common.gutters.expand"),
+    ("{export_config}", "common.gutters.export_config"),
+    ("{import_config}", "common.gutters.import_config"),
 ];
 
 /// Returns the canonical locale key for a built-in action macro, if recognized.
@@ -673,6 +675,9 @@ pub fn load_shortcuts<P: AsRef<Path>>(path: P) -> Result<ShortcutsConfig> {
 
 /// Serializes and saves `shortcuts.yml` while preserving the top-level `SHORTCUTS_HEADER` documentation.
 pub fn save_shortcuts<P: AsRef<Path>>(path: P, config: &ShortcutsConfig) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {

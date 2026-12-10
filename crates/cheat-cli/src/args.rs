@@ -64,6 +64,10 @@ pub struct CliArgs {
     /// Override active locale (e.g. "en_US", "es_ES", or path to YAML locale file)
     #[arg(short = 'L', long = "locale")]
     pub locale: Option<String>,
+
+    /// Debug mode: load configuration normally, but block all saves
+    #[arg(short = 'N', long = "no-save")]
+    pub no_save: bool,
 }
 
 impl CliArgs {

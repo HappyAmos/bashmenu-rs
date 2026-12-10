@@ -61,6 +61,10 @@ struct Cli {
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
+
+    /// Debug mode: load configuration normally, but block all saves
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
 }
 
 fn resolve_themes_path(target: &Path, local: bool) -> PathBuf {
@@ -506,6 +510,7 @@ fn main() -> Result<()> {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    bashmenu_core::init_no_save_mode(cli.no_save);
     let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
     let cfg = bashmenu_core::load_config(&cfg_path).ok();
     bashmenu_core::init_locale_from_env(

@@ -11,6 +11,12 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-r\fR|\fB\-\-repo\fR]
 [\fB\-i\fR|\fB\-\-image\fR]
 [\fB\-\-local\fR]
+[\fB\-\-no\-config\fR]
+[\fB\-N\fR|\fB\-\-no\-save\fR]
+[\fB\-\-export\fR \fIfile\fR]
+[\fB\-\-import\fR \fIfile\fR]
+[\fB\-y\fR|\fB\-\-yes\fR]
+[\fB\-\-imarkdown\fR|\fB\-\-imh\fR \fIfile\fR]
 .br
 .B bashmenu.sh
 [\fBoptions\fR]
@@ -294,9 +300,9 @@ entire menu, then opens a Save As file picker pre-filled with a slugified .mnu
 filename and writes a valid standalone .mnu YAML file.
 .PP
 .B Interactive Menu Merge Mode:
-When upgrading BashMenu or adopting upstream additions, menuedit provides an interactive semantic merge engine: \fBmenuedit --merge\fR [--user-menu FILE] [--vanilla-menu FILE] [--output-menu FILE] [--backup FILE] [-y|--yes]. The installer also exposes \fB./install.sh --merge\fR to automatically reconcile existing user menus with new upstream templates, saving a .bak backup and running schema validation via \fBymlcheck -m\fR.
+When upgrading BashMenu or adopting upstream additions, menuedit provides an interactive semantic merge engine: \fBmenuedit --merge\fR [--user-menu FILE] [--vanilla-menu FILE] [--output-menu FILE] [--backup FILE] [-y|--yes] [-N|--no-save]. The installer also exposes \fB./install.sh --merge\fR to automatically reconcile existing user menus with new upstream templates, saving a .bak backup and running schema validation via \fBymlcheck -m\fR.
 .SS Built-in Text Editor (bashedit)
-The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, pure-Rust spell checking, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--local] [--spell] [FILE].
+The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, pure-Rust spell checking, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--local] [--repo] [--spell] [-N|--no-save] [FILE].
 .TP
 .B F1
 View BashEdit keybindings manual modal dialog.
@@ -394,7 +400,7 @@ Undo or redo edit operations.
 .B Pure-Rust Spell Checker:
 bashedit includes a bundled ~73k-word English dictionary plus a personal wordlist at ~/.config/bashmenu/dictionary.txt (respecting \fB\-\-repo\fR and \fB\-\-local\fR isolation). Spell checking is Markdown- and code-aware, automatically skipping URLs, file paths, {macros}, BBCode tags, inline code, fenced code blocks, acronyms, and snake_case / camelCase identifiers.
 .SS Visual Theme Editor (themeedit)
-Interactive split-screen theme designer with a collapsible token tree (Theme:, Colors:, Borders:) and a 7-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--local].
+Interactive split-screen theme designer with a collapsible token tree (Theme:, Colors:, Borders:) and a 7-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--local] [--repo] [-N|--no-save].
 .TP
 .B UP, DOWN, k, j
 Navigate collapsible category nodes and tokens (pressing UP or k at row 0 focuses the theme name for inline renaming).
@@ -488,6 +494,9 @@ Associate an explicit file path for editing when paging a stream.
 .B --reload-cmd=CMD
 Re-run CMD to refresh buffer contents after editing.
 .TP
+.B -N, --no-save
+Load configuration normally, but block all saves (honors BASHMENU_NO_SAVE=1).
+.TP
 .B +N, +/PATTERN
 Start viewing at line N or jump to the first line matching PATTERN.
 .TP
@@ -520,10 +529,10 @@ Close modal or exit pager.
 .SS Cheatsheet Manager (cheat)
 Searches, lists, and displays Markdown cheatsheets from ~/.config/bashmenu/cheat.yml (dir: ~/cheat, overridable via CHEAT_CONFIG). Renders local files via bmpager --markdown with raw standard output fallback. Also supports online lookups via the https://cheat.sh web service using curl.
 .TP
-.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory, -w/--web [query], -t/--tty
-View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document), or print output directly to stdout instead of opening in bmpager.
+.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory, -w/--web [query], -t/--tty, -N/--no-save
+View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document), print output directly to stdout instead of opening in bmpager, or block saving/creating cheat.yml with -N/--no-save.
 .SS Custom Keyboard Shortcuts Editor (shortcutedit)
-Split-screen visual editor for shortcuts.yml. Launch via shortcutedit [-f|--file FILE] [--local], menuedit --shortcuts, or F9 from the main menu.
+Split-screen visual editor for shortcuts.yml. Launch via shortcutedit [-f|--file FILE] [--local] [--repo] [-N|--no-save], menuedit --shortcuts, or F9 from the main menu.
 .TP
 .B UP, DOWN, k, j, HOME, END
 Navigate configured shortcuts list.
@@ -578,13 +587,13 @@ Status refresh frequency is automatically set to 1.0s if second-precision tokens
 in seconds (e.g. 1.0) or milliseconds (e.g. 1000) to override this default.
 Visual screen transition effects are configured via
 .I settings.transition
-(fade, curtain, dissolve, matrix, slide_left, slide_right, blinds, iris, wipedown, instant, none).
+(fade, curtain, dissolve, matrix, slide_left, slide_right, blinds, iris, wipedown, shatter, vortex, crt, glitch, instant, none).
 Transition animation playback speed is configured via
 .I settings.transition_speed
 (fast, normal, slow, or milliseconds; default: normal).
-Modal dialog grow and shrink animations are configured via
+Modal dialog animations (animating real modal content) are configured via
 .I settings.modal_animation
-(zoom, none; default: zoom).
+(zoom, explode, crt, drop, vortex, glitch, none; default: zoom).
 Modal animation playback speed is configured via
 .I settings.modal_animation_speed
 (fast, normal, slow, or milliseconds; default: fast).
@@ -619,6 +628,10 @@ in seconds (default: 4.0; setting to 0 disables delay for instant expansion). Wh
 Maximum allowed nesting depth for linked external menus and submenus is configured via
 .I settings.max_menu_depth
 (int, default: 16, minimum: 1).
+.SS Debug No-Save Mode (-N / --no-save)
+All 7 suite CLIs (\fBbashmenu\fR, \fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, \fBbmpager\fR, \fBcheat\fR) accept \fB\-N\fR / \fB\-\-no\-save\fR. It loads configured settings normally (user config, \fB\-\-local\fR, or \fB\-\-repo\fR), exports \fBBASHMENU_NO_SAVE=1\fR so every child app launched from \fBbashmenu\fR inherits it, and blocks all disk writes (configs, themes, menus, shortcuts, notebooks, \fBbashedit\fR files/swaps/personal dictionary, \fBcheat.yml\fR, and bundle export/import) with "Saving is disabled (--no-save mode active)." while allowing in-memory testing.
+.SS Configuration Bundle Export & Import (.zip)
+Use \fBbashmenu --export <FILE>\fR and \fBbashmenu --import <FILE>\fR (with \fB\-y\fR / \fB\-\-yes\fR to skip overwrite prompts), or the \fB{export_config}\fR / \fB{import_config}\fR actions in Options & Settings, to back up or restore the active configuration directory (honors user config, \fB\-\-local\fR, and \fB\-\-repo\fR; incompatible with \fB\-\-no\-config\fR; blocked by \fB\-\-no\-save\fR). Export skips .git, *.swp, and *.bak files, writes a root manifest.json, and preserves Unix +x permissions on scripts; archives can be edited in a file explorer before importing. Import blocks unsafe paths (such as .. traversal) and unrelated archives, confirms before overwriting, restores +x permissions, and live-reloads config, themes, menus, and layouts in the TUI.
 .SS Menu Structure (bashmenu.mnu)
 The menu is defined as a hierarchical YAML items list using label-as-key mappings (with backward-compatible support for explicit \fBlabel\fR keys). Items can utilize the following configuration keys:
 .TP
@@ -658,7 +671,7 @@ Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in 
 Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, theme_selector, layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
 .TP
 .B Built-in action macros (type: builtin)
-{help}, {theme_picker}, {layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}.
+{help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}.
 .SH SECTION TYPES
 .TP
 .B submenu
@@ -972,8 +985,8 @@ Double-brace escaping: renders literal {<placeholder>} without expanding its val
 .B {bashmenu_yml}, {bashmenu_mnu}, {bashmenu_themes}, {shortcuts_yml}, {cheat_yml}
 Full canonical paths to the currently loaded configuration, menu, theme, shortcuts, and cheatsheet YAML files.
 .TP
-.B {help}, {theme_picker}, {layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {back}, {select}, {toggle_gutter}
-Built-in action macros usable anywhere macros or shortcuts are supported (including shortcuts.yml with type: builtin and bashmenu.mnu) to invoke core BashMenu actions, modals, and companion editors. {layout_picker} opens the shared HTML layout picker and saves the choice to settings.layout in bashmenu.yml. When description is omitted on a built-in shortcut, its label is automatically localized from locales/*.yml.
+.B {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}
+Built-in action macros usable anywhere macros or shortcuts are supported (including shortcuts.yml with type: builtin and bashmenu.mnu) to invoke core BashMenu actions, modals, configuration bundle export/import, and companion editors. {layout_picker} opens the shared HTML layout picker and saves the choice to settings.layout in bashmenu.yml. When description is omitted on a built-in shortcut, its label is automatically localized from locales/*.yml.
 .TP
 .B {color_mode}
 Current terminal color depth mode (e.g., 3-bit (8 color), 16 color, 256 color, truecolor).

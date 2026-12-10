@@ -40,6 +40,8 @@ common:
     themes: "Temas"
     layout: "Diseño"
     note_layout: "Diseño de Nota"
+    export_config: "Exportar Config"
+    import_config: "Importar Config"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"

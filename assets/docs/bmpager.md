@@ -55,6 +55,7 @@ bmpager --imh assets/docs/bashmenu.md
 | `--local` | `false` | Load configs from current directory. |
 | `--repo` | `false` | Load configs from repository `defaults/`. |
 | `-l`, `--locale <CODE>` | Auto | Override active display locale. |
+| `-N`, `--no-save` | `false` | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print usage information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 

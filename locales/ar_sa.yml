@@ -41,6 +41,8 @@ common:
     themes: "السمات"
     layout: "التخطيط"
     note_layout: "تخطيط الملاحظات"
+    export_config: "تصدير الإعدادات"
+    import_config: "استيراد الإعدادات"
     editor: "المحرر"
     edit: "تعديل"
     refresh: "تحديث"

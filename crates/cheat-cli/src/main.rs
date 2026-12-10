@@ -56,6 +56,7 @@ fn main() {
     let matches = build_cli_command().get_matches();
     let args = CliArgs::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(args.local, args.repo);
+    bashmenu_core::init_no_save_mode(args.no_save);
 
     if args.locale.is_some() {
         bashmenu_core::init_locale_from_env(args.locale.as_deref(), None);

@@ -51,6 +51,50 @@ fn runtime_path_mode_lock() -> &'static RwLock<RuntimePathMode> {
 #[cfg(test)]
 pub(crate) static RUNTIME_MODE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Environment variable propagated to child processes when `--no-save` (`-N`)
+/// is active so every tool in the suite honors read-only / no-save mode.
+pub const ENV_NO_SAVE: &str = "BASHMENU_NO_SAVE";
+
+/// Standard user-facing error message displayed when a save is blocked by
+/// `--no-save` (`-N`) mode.
+pub const NO_SAVE_ERROR_MSG: &str = "Saving is disabled (--no-save mode active).";
+
+static NO_SAVE_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Enables or disables process-wide `--no-save` mode (in-memory atomic flag).
+pub fn set_no_save_mode(enabled: bool) {
+    NO_SAVE_MODE.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Initializes process-wide `--no-save` mode from a CLI `--no-save` (`-N`)
+/// flag or inherited `BASHMENU_NO_SAVE` environment variable. When active,
+/// exports `BASHMENU_NO_SAVE=1` so every spawned child app inherits it.
+pub fn init_no_save_mode(cli_no_save: bool) -> bool {
+    let active = cli_no_save || is_no_save_env_set();
+    set_no_save_mode(active);
+    if active {
+        std::env::set_var(ENV_NO_SAVE, "1");
+    }
+    active
+}
+
+fn is_no_save_env_set() -> bool {
+    std::env::var(ENV_NO_SAVE)
+        .map(|v| {
+            let t = v.trim();
+            !t.is_empty()
+                && !t.eq_ignore_ascii_case("0")
+                && !t.eq_ignore_ascii_case("false")
+                && !t.eq_ignore_ascii_case("off")
+        })
+        .unwrap_or(false)
+}
+
+/// Returns `true` when `--no-save` (`-N`) or `BASHMENU_NO_SAVE=1` is active.
+pub fn is_no_save_mode() -> bool {
+    NO_SAVE_MODE.load(std::sync::atomic::Ordering::Relaxed) || is_no_save_env_set()
+}
+
 /// Sets the process-wide [`RuntimePathMode`] inherited by [`MacroContext::new`].
 pub fn set_runtime_path_mode(mode: RuntimePathMode) {
     if let Ok(mut guard) = runtime_path_mode_lock().write() {

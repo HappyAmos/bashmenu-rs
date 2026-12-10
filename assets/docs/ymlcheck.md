@@ -60,7 +60,19 @@ mutually exclusive.
   and setting bounds (`tabstop`, `toast_timeout`, `help_gutter_delay`,
   `transition`, `transition_speed`, `modal_animation`,
   `modal_animation_speed`, `marquee_speed`, `framebuffer`, `nerd_font_width`,
-  `background` options, and `plugins` fields).
+  `background` options, and `plugins` fields):
+  - **`settings.transition`:** `fade`, `curtain`, `dissolve` (`dither`,
+    `pixel`), `matrix` (`rain`, `cyber`), `slide_left` (`slideleft`,
+    `slide`), `slide_right` (`slideright`), `blinds` (`venetian`, `slats`),
+    `iris` (`zoom`, `box`), `wipedown` (`wipe_down`, `blind`, `roll`),
+    `shatter` (`explode`, `explosion`, `blast`), `vortex` (`swirl`,
+    `spiral`, `blackhole`), `crt` (`tv`, `beam`), `glitch` (`static`,
+    `tear`), `instant`, `none` (`disabled`, `off`, `0`, `false`).
+  - **`settings.modal_animation`:** `zoom` (`shrink`, `grow`, `scale`),
+    `explode` (`explosion`, `implode`, `shatter`, `blast`), `crt` (`tv`,
+    `beam`), `drop` (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`,
+    `blackhole`), `glitch` (`static`, `tear`), `none` (`disabled`, `off`,
+    `false`, `0`, `instant`).
 - **`-m` / `--menu`:** Checks `bashmenu.mnu` hierarchy and verifies every
   item `type` (including `builtin`), `execution_mode`, `window_percent`,
   `tabstop`, `submenu` block, `radio` `key` or `action`, and `inject_block`

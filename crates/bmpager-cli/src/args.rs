@@ -49,6 +49,8 @@ pub struct PagerArgs {
     pub repo: bool,
     /// Disable reading on-disk configuration and theme files
     pub no_config: bool,
+    /// Debug mode: load configuration normally, but block all saves
+    pub no_save: bool,
 }
 
 impl Default for PagerArgs {
@@ -77,6 +79,7 @@ impl Default for PagerArgs {
             local: false,
             repo: false,
             no_config: false,
+            no_save: false,
         }
     }
 }
@@ -201,6 +204,8 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             args.repo = true;
         } else if arg == "--no-config" {
             args.no_config = true;
+        } else if arg == "-N" || arg == "--no-save" {
+            args.no_save = true;
         } else if let Some(val) = arg.strip_prefix("--locale=") {
             args.locale = Some(val.to_string());
         } else if arg == "-l" || arg == "--locale" {

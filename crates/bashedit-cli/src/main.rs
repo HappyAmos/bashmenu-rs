@@ -103,6 +103,10 @@ struct Cli {
     /// Enable live inline spell checking on startup (defaults to off; toggle with F10)
     #[arg(long)]
     spell: bool,
+
+    /// Debug mode: load configuration normally, but block all file and config saves
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
 }
 
 /// Action identifiers triggered by keyboard shortcuts or clicking in
@@ -437,6 +441,7 @@ fn main() -> Result<()> {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    bashmenu_core::init_no_save_mode(cli.no_save);
     let mut guard = TerminalGuard::init()?;
 
     // Load active theme configuration respecting --local / --repo / standard inheritance

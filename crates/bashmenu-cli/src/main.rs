@@ -70,6 +70,21 @@ fn save_config_or_toast(path: &Path, config: &BashMenuConfig, toast_rack: &mut T
     }
 }
 
+fn save_notebook_or_toast(
+    path: impl AsRef<Path>,
+    nb: &bashmenu_core::NotebookSchema,
+    toast_rack: &mut ToastRack,
+) -> bool {
+    match save_notebook(path, nb) {
+        Ok(()) => true,
+        Err(e) => {
+            let title = t!("bashmenu.toast_config_save_blocked");
+            push_error_toast(toast_rack, &title, e.to_string(), 6.0);
+            false
+        }
+    }
+}
+
 /// Builds the list of radio modal options for language / locale selection,
 /// combining system auto-detection with dynamically discovered locale files.
 fn build_locale_radio_options() -> Vec<(String, String)> {
@@ -172,6 +187,22 @@ struct Cli {
     /// Start with zero configuration files (in-memory defaults and monochrome `[ default ]` theme)
     #[arg(long = "no-config", conflicts_with_all = ["repo", "local"])]
     no_config: bool,
+
+    /// Debug mode: load configuration normally, but block all saves across bashmenu and child apps
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
+
+    /// Export entire active configuration directory to a `.zip` bundle and exit
+    #[arg(long = "export", value_name = "FILE", conflicts_with = "import")]
+    export: Option<PathBuf>,
+
+    /// Import a configuration `.zip` bundle into the active configuration directory and exit
+    #[arg(long = "import", value_name = "FILE", conflicts_with = "export")]
+    import: Option<PathBuf>,
+
+    /// Automatically confirm overwrite prompts (e.g. for `--import`)
+    #[arg(short = 'y', long = "yes")]
+    yes: bool,
 
     /// Render full-resolution TrueColor background images directly via framebuffer
     #[arg(short, long)]
@@ -513,6 +544,12 @@ enum ActiveModal {
     Radio(String, RadioModal),
     /// File or directory browser modal for items requiring path selection.
     ItemFilePicker(Box<bashmenu_core::MenuItem>, bool, FilePickerModal),
+    /// Save-As file browser for exporting the entire configuration to a `.zip` bundle.
+    ExportConfigPicker(FilePickerModal),
+    /// File browser for selecting a configuration `.zip` bundle to import.
+    ImportConfigPicker(FilePickerModal),
+    /// Overwrite warning confirmation before importing a configuration `.zip` bundle.
+    ConfirmImportConfig(PathBuf, ConfirmModal),
     /// Live process streaming output modal.
     StreamOutput(StreamOutputModal),
     /// Concurrent editing conflict resolution modal.
@@ -540,6 +577,7 @@ impl ActiveModal {
             ActiveModal::NoteMarkdownRef { help, .. } => help.dialog_dimensions(area),
             ActiveModal::ConfirmDeleteNote(_, _, m)
             | ActiveModal::ConfirmItem(_, m)
+            | ActiveModal::ConfirmImportConfig(_, m)
             | ActiveModal::ConfirmInjectBlock { modal: m, .. } => m.dialog_dimensions(area),
             ActiveModal::Message(m)
             | ActiveModal::ItemMessage(_, m)
@@ -547,7 +585,9 @@ impl ActiveModal {
             ActiveModal::InteractiveForm { modal: m, .. } => m.dialog_dimensions(area),
             ActiveModal::Toggle(_, m) => m.dialog_dimensions(area),
             ActiveModal::Radio(_, m) => m.dialog_dimensions(area),
-            ActiveModal::ItemFilePicker(_, _, m) => m.dialog_dimensions(area),
+            ActiveModal::ItemFilePicker(_, _, m)
+            | ActiveModal::ExportConfigPicker(m)
+            | ActiveModal::ImportConfigPicker(m) => m.dialog_dimensions(area),
             ActiveModal::StreamOutput(m) => m.dialog_dimensions(area),
             ActiveModal::NoteConflict(m) => m.dialog_dimensions(area),
         };
@@ -732,6 +772,88 @@ fn main() -> Result<()> {
         std::env::remove_var("BASHMENU_REPO_DIR");
         std::env::remove_var("BASHMENU_LOCAL_DIR");
         std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
+    }
+
+    bashmenu_core::init_no_save_mode(cli.no_save);
+
+    // Handle headless --export / --import CLI operations before launching TUI
+    if cli.export.is_some() || cli.import.is_some() {
+        let target_cfg_dir = if let Some(ref rdir) = repo_dir {
+            rdir.join("defaults")
+        } else if cli.local {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        } else if cli.no_config {
+            eprintln!("Error: --export and --import cannot be used with --no-config.");
+            std::process::exit(1);
+        } else {
+            bashmenu_core::get_user_config_dir()
+        };
+
+        if let Some(ref dest_raw) = cli.export {
+            let mut dest = dest_raw.clone();
+            if dest.extension().is_none() {
+                dest.set_extension("zip");
+            }
+            match bashmenu_core::export_config_bundle(&target_cfg_dir, &dest) {
+                Ok(report) => {
+                    println!(
+                        "Exported {} file(s) from {} to {}",
+                        report.file_count,
+                        target_cfg_dir.display(),
+                        report.archive_path.display()
+                    );
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("Export failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        if let Some(ref src) = cli.import {
+            let count = match bashmenu_core::inspect_config_bundle(src) {
+                Ok(n) => n,
+                Err(e) => {
+                    eprintln!("Import failed: {e}");
+                    std::process::exit(1);
+                }
+            };
+            if !cli.yes {
+                use std::io::Write;
+                eprint!(
+                    "WARNING: Continuing will overwrite all existing settings and files in {} ({} file(s) in archive). Continue? [y/N]: ",
+                    target_cfg_dir.display(),
+                    count
+                );
+                let _ = std::io::stderr().flush();
+                let mut answer = String::new();
+                if std::io::stdin().read_line(&mut answer).is_err() {
+                    eprintln!("Import cancelled.");
+                    std::process::exit(1);
+                }
+                let trimmed = answer.trim().to_ascii_lowercase();
+                if trimmed != "y" && trimmed != "yes" {
+                    println!("Import cancelled.");
+                    return Ok(());
+                }
+            }
+            match bashmenu_core::import_config_bundle(src, &target_cfg_dir) {
+                Ok(report) => {
+                    println!(
+                        "Imported {} file(s) from {} into {}",
+                        report.file_count,
+                        report.archive_path.display(),
+                        target_cfg_dir.display()
+                    );
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("Import failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 
     // 2. Load Configuration and Menus (strictly from the active mode — zero fallbacks)
@@ -1123,7 +1245,7 @@ fn main() -> Result<()> {
         let modal_speed = TransitionSpeed::parse(Some(modal_speed_str));
         let modal_anim = ModalAnimation::parse(config.settings.modal_animation.as_deref());
         let modal_anim_enabled = !standalone_imarkdown
-            && modal_anim == ModalAnimation::Zoom
+            && modal_anim != ModalAnimation::None
             && modal_speed != TransitionSpeed::Custom(0);
 
         // Drain plugin background updates
@@ -1498,12 +1620,23 @@ fn main() -> Result<()> {
 
             if let Some(target_rect) = modal_grow_rect {
                 pending_modal_grow = false;
-                let _ = guard.animate_modal_grow(
+                let _ = guard.animate_modal_open(
+                    modal_anim,
                     modal_anchor,
                     target_rect,
                     &modal_styles,
                     modal_speed,
                     |f| menu_view.render(f.area(), f.buffer_mut()),
+                    |f| {
+                        render_active_modal_into(
+                            &mut active_modal,
+                            &shortcut_dispatcher,
+                            &active_note_layout,
+                            &modal_styles,
+                            f.area(),
+                            f.buffer_mut(),
+                        );
+                    },
                 );
             }
 
@@ -1521,82 +1654,14 @@ fn main() -> Result<()> {
                 } else {
                     menu_view.render(f.area(), f.buffer_mut());
                 }
-                match &mut active_modal {
-                    ActiveModal::None => {
-                        shortcut_dispatcher.render_leader_popup(
-                            f.area(),
-                            &modal_styles,
-                            f.buffer_mut(),
-                        );
-                    }
-                    ActiveModal::Help(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ThemePicker(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Input(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteViewer(modal) => {
-                        modal.layout = active_note_layout.clone();
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteEditor(modal) => {
-                        modal.layout = active_note_layout.clone();
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteMarkdownRef { help, .. } => {
-                        help.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NewNoteTitle(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::RenameNoteTitle(_, _, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfirmDeleteNote(_, _, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfirmItem(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfirmInjectBlock { modal, .. } => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Message(modal)
-                    | ActiveModal::ItemMessage(_, modal)
-                    | ActiveModal::RpcMessage(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::InteractiveForm { modal, .. } => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Toggle(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfigInput(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ParamInput(_, modal) | ActiveModal::RpcParam(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Radio(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ItemFilePicker(_, _, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::StreamOutput(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteConflict(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                }
+                render_active_modal_into(
+                    &mut active_modal,
+                    &shortcut_dispatcher,
+                    &active_note_layout,
+                    &modal_styles,
+                    f.area(),
+                    f.buffer_mut(),
+                );
                 // Render non-blocking toast notifications on top
                 toast_rack.render(f.area(), &toast_styles, f.buffer_mut());
             };
@@ -1950,7 +2015,8 @@ fn main() -> Result<()> {
                                         ..Default::default()
                                     },
                                 );
-                                let _ = save_notebook(&modal.filepath, &nb);
+                                let _ =
+                                    save_notebook_or_toast(&modal.filepath, &nb, &mut toast_rack);
                             }
                         }
                         NoteViewerAction::Edit => {
@@ -2048,8 +2114,13 @@ fn main() -> Result<()> {
                                                         ..Default::default()
                                                     },
                                                 );
-                                                let _ = save_notebook(&modal.filepath, &nb);
-                                                NoteSwapFile::remove(p, &modal.title);
+                                                if save_notebook_or_toast(
+                                                    &modal.filepath,
+                                                    &nb,
+                                                    &mut toast_rack,
+                                                ) {
+                                                    NoteSwapFile::remove(p, &modal.title);
+                                                }
                                                 let sub =
                                                     build_notebook_submenu(&modal.filepath, &nb);
                                                 menu_view.reload_current_notebook(
@@ -2143,8 +2214,13 @@ fn main() -> Result<()> {
                                             ..Default::default()
                                         },
                                     );
-                                    let _ = save_notebook(modal.filepath.as_str(), &nb);
-                                    NoteSwapFile::remove(p, &modal.title);
+                                    if save_notebook_or_toast(
+                                        modal.filepath.as_str(),
+                                        &nb,
+                                        &mut toast_rack,
+                                    ) {
+                                        NoteSwapFile::remove(p, &modal.title);
+                                    }
                                     let sub = build_notebook_submenu(modal.filepath.as_str(), &nb);
                                     menu_view.reload_current_notebook(
                                         sub.items,
@@ -2233,7 +2309,11 @@ fn main() -> Result<()> {
                             if !trimmed.is_empty() && trimmed != old_title.as_str() {
                                 if let Ok(mut nb) = load_notebook(filepath.as_str()) {
                                     if rename_note(&mut nb, old_title.as_str(), trimmed) {
-                                        let _ = save_notebook(filepath.as_str(), &nb);
+                                        let _ = save_notebook_or_toast(
+                                            filepath.as_str(),
+                                            &nb,
+                                            &mut toast_rack,
+                                        );
                                         let sub = build_notebook_submenu(filepath.as_str(), &nb);
                                         menu_view.reload_current_notebook(sub.items, Some(trimmed));
                                     }
@@ -2253,7 +2333,11 @@ fn main() -> Result<()> {
                         if choice.is_yes() {
                             if let Ok(mut nb) = load_notebook(filepath.as_str()) {
                                 if delete_note(&mut nb, note_title.as_str()) {
-                                    let _ = save_notebook(filepath.as_str(), &nb);
+                                    let _ = save_notebook_or_toast(
+                                        filepath.as_str(),
+                                        &nb,
+                                        &mut toast_rack,
+                                    );
                                     let sub = build_notebook_submenu(filepath.as_str(), &nb);
                                     menu_view.reload_current_notebook(sub.items, None);
                                 }
@@ -3334,6 +3418,125 @@ fn main() -> Result<()> {
                         }
                     }
                 }
+                ActiveModal::ExportConfigPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Paste(text) => {
+                            modal.handle_paste(text.as_str());
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_path) = chosen {
+                        active_modal = ActiveModal::None;
+                        if let Some(mut dest) = opt_path {
+                            if dest.extension().is_none() {
+                                dest.set_extension("zip");
+                            }
+                            match bashmenu_core::export_config_bundle(&active_config_dir, &dest) {
+                                Ok(report) => {
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Export Configuration".to_string()),
+                                        message: format!(
+                                            "Exported {} file(s) to {}",
+                                            report.file_count,
+                                            report.archive_path.display()
+                                        ),
+                                        severity: ToastSeverity::Information,
+                                        timeout_secs: config.settings.toast_timeout.unwrap_or(5.0),
+                                    });
+                                }
+                                Err(e) => {
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        "Export Failed",
+                                        e.to_string(),
+                                        6.0,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                ActiveModal::ImportConfigPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Paste(text) => {
+                            modal.handle_paste(text.as_str());
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_path) = chosen {
+                        if let Some(src_path) = opt_path {
+                            match bashmenu_core::inspect_config_bundle(&src_path) {
+                                Ok(count) => {
+                                    let msg = format!(
+                                        "Continuing will overwrite all existing settings and files in:\n{}\n\nArchive contains {} file(s). Continue?",
+                                        active_config_dir.display(),
+                                        count
+                                    );
+                                    active_modal = ActiveModal::ConfirmImportConfig(
+                                        src_path,
+                                        ConfirmModal::new("Import Configuration", msg),
+                                    );
+                                }
+                                Err(e) => {
+                                    active_modal = ActiveModal::None;
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        "Invalid Backup Archive",
+                                        e.to_string(),
+                                        6.0,
+                                    );
+                                }
+                            }
+                        } else {
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                }
+                ActiveModal::ConfirmImportConfig(src_path, modal) => {
+                    let choice = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => None,
+                    };
+                    if let Some(c) = choice {
+                        let import_path = src_path.clone();
+                        active_modal = ActiveModal::None;
+                        if c.is_yes() {
+                            match bashmenu_core::import_config_bundle(
+                                &import_path,
+                                &active_config_dir,
+                            ) {
+                                Ok(report) => {
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Import Configuration".to_string()),
+                                        message: format!(
+                                            "Imported {} file(s) from {}",
+                                            report.file_count,
+                                            report.archive_path.display()
+                                        ),
+                                        severity: ToastSeverity::Information,
+                                        timeout_secs: config.settings.toast_timeout.unwrap_or(5.0),
+                                    });
+                                    pending_action = Some(MenuAction::Reload);
+                                }
+                                Err(e) => {
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        "Import Failed",
+                                        e.to_string(),
+                                        6.0,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 ActiveModal::StreamOutput(modal) => {
                     let action = match ev {
                         Event::Key(key) => modal.handle_key(key),
@@ -3767,6 +3970,48 @@ fn main() -> Result<()> {
                                     None,
                                 ),
                             );
+                        }
+                        MenuAction::ExportConfig => {
+                            if cli.no_config {
+                                push_error_toast(
+                                    &mut toast_rack,
+                                    "Export Configuration",
+                                    "Unavailable in --no-config mode.".to_string(),
+                                    5.0,
+                                );
+                            } else {
+                                let start_dir = std::env::var("HOME")
+                                    .map(PathBuf::from)
+                                    .unwrap_or_else(|_| PathBuf::from("."));
+                                let picker = FilePickerModal::new(
+                                    "Export Configuration (.zip)",
+                                    &start_dir,
+                                    false,
+                                )
+                                .with_save_as(true)
+                                .with_file_name("bashmenu-config.zip");
+                                active_modal = ActiveModal::ExportConfigPicker(picker);
+                            }
+                        }
+                        MenuAction::ImportConfig => {
+                            if cli.no_config {
+                                push_error_toast(
+                                    &mut toast_rack,
+                                    "Import Configuration",
+                                    "Unavailable in --no-config mode.".to_string(),
+                                    5.0,
+                                );
+                            } else {
+                                let start_dir = std::env::var("HOME")
+                                    .map(PathBuf::from)
+                                    .unwrap_or_else(|_| PathBuf::from("."));
+                                let picker = FilePickerModal::new(
+                                    "Import Configuration (.zip)",
+                                    &start_dir,
+                                    false,
+                                );
+                                active_modal = ActiveModal::ImportConfigPicker(picker);
+                            }
                         }
                         MenuAction::LaunchEditor => {
                             let editor_bin = locate_tool("bashedit");
@@ -5063,7 +5308,8 @@ fn main() -> Result<()> {
             if prev_in_modal && !curr_in_modal {
                 if let Some(source_rect) = prev_modal_rect {
                     if modal_anim_enabled {
-                        let _ = guard.animate_modal_shrink(
+                        let _ = guard.animate_modal_close(
+                            modal_anim,
                             modal_anchor,
                             source_rect,
                             &modal_styles,
@@ -5088,6 +5334,95 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Renders the currently active modal (or leader popup when no modal is open)
+/// into `buf` for both live drawing and real-content modal animation snapshots.
+fn render_active_modal_into(
+    active_modal: &mut ActiveModal,
+    shortcut_dispatcher: &bashmenu_tui::ShortcutDispatcher,
+    active_note_layout: &bashmenu_tui::LayoutTemplate,
+    modal_styles: &ResolvedThemeStyles,
+    area: ratatui::layout::Rect,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    match active_modal {
+        ActiveModal::None => {
+            shortcut_dispatcher.render_leader_popup(area, modal_styles, buf);
+        }
+        ActiveModal::Help(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ThemePicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Input(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteViewer(modal) => {
+            modal.layout = active_note_layout.clone();
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteEditor(modal) => {
+            modal.layout = active_note_layout.clone();
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteMarkdownRef { help, .. } => {
+            help.render(area, modal_styles, buf);
+        }
+        ActiveModal::NewNoteTitle(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::RenameNoteTitle(_, _, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmDeleteNote(_, _, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmItem(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmInjectBlock { modal, .. } => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Message(modal)
+        | ActiveModal::ItemMessage(_, modal)
+        | ActiveModal::RpcMessage(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::InteractiveForm { modal, .. } => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Toggle(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfigInput(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ParamInput(_, modal) | ActiveModal::RpcParam(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Radio(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ItemFilePicker(_, _, modal)
+        | ActiveModal::ExportConfigPicker(modal)
+        | ActiveModal::ImportConfigPicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmImportConfig(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::StreamOutput(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteConflict(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+    }
 }
 
 /// Computes the next `event::poll` timeout from all active timers so an idle

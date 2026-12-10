@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **New Modal Animations & Menu Page Transitions:** Added `explode`
+  (`explosion`, `implode`, `shatter`, `blast`), `crt` (`tv`, `beam`), `drop`
+  (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`, `blackhole`), and
+  `glitch` (`static`, `tear`) modal animations (all animating real modal
+  content) for `settings.modal_animation`, plus `shatter` (`explode`,
+  `explosion`, `blast`), `vortex` (`swirl`, `spiral`, `blackhole`), `crt`
+  (`tv`, `beam`), and `glitch` (`static`, `tear`) screen transitions for
+  `settings.transition`.
+- **Suite-Wide `-N` / `--no-save` Debug Flag (`BASHMENU_NO_SAVE=1`):** Added
+  `-N` / `--no-save` across all 7 suite CLIs (`bashmenu`, `bashedit`,
+  `menuedit`, `shortcutedit`, `themeedit`, `bmpager`, `cheat`), exporting
+  `BASHMENU_NO_SAVE=1` to child processes and blocking all disk saves
+  (configs, themes, menus, shortcuts, notebooks, `bashedit` files/swaps/
+  personal dictionary, `cheat.yml`, and bundle export/import) with
+  `"Saving is disabled (--no-save mode active)."` while letting users test
+  changes in memory.
+- **Full-Configuration `.zip` Export & Import:** Added `--export <FILE>`,
+  `--import <FILE>`, and `-y` / `--yes` CLI flags on `bashmenu`, built-in
+  action macros `{export_config}` and `{import_config}` (17 total in
+  `BUILTIN_ACTIONS`), and **Options & Settings** entries. Bundles package the
+  active configuration directory with `manifest.json` and Unix `+x` script
+  permissions, skip `.git`, `*.swp`, and `*.bak`, validate archives against
+  path traversal and unrelated zips, prompt to confirm overwrites, and
+  live-reload config, themes, menus, and layouts in the TUI.
 - **HTML Layout System (16 Layout Families):** Added full declarative HTML
   template support across all 7 app screens (`menu`, `note-layout`, `menuedit`,
   `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 9 modal

@@ -42,6 +42,8 @@ common:
     themes: "Themes"
     layout: "Layout"
     note_layout: "Note Layout"
+    export_config: "Export Config"
+    import_config: "Import Config"
     editor: "Editor"
     edit: "Edit"
     refresh: "Refresh"

@@ -43,6 +43,7 @@ cheat --web curl
 | `--local` | — | Load `cheat.yml` from current directory. |
 | `--repo` | — | Load `cheat.yml` from repo `defaults/`. |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-N`, `--no-save` | — | Load config normally, but block saving or creating `cheat.yml`. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
