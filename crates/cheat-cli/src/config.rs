@@ -46,6 +46,9 @@ pub fn get_config_path() -> Result<PathBuf> {
     if target.is_file() {
         return Ok(target);
     }
+    if bashmenu_core::is_no_save_mode() {
+        bail!("{}", bashmenu_core::NO_SAVE_ERROR_MSG);
+    }
 
     if let Some(parent) = target.parent() {
         let _ = fs::create_dir_all(parent);

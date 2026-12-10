@@ -1198,6 +1198,9 @@ pub fn load_config<P: AsRef<Path>>(path: P) -> Result<BashMenuConfig> {
 /// Refuses to overwrite an existing non-empty file that fails YAML parsing,
 /// writing a `.yml.bak` backup copy first so user edits are not lost.
 pub fn save_config<P: AsRef<Path>>(path: P, config: &BashMenuConfig) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     if p.exists() {
         let existing = fs::read_to_string(p).map_err(|e| BashMenuError::Io {
@@ -1621,5 +1624,61 @@ settings:
             Some(ThemeBoolSetting::False)
         );
         assert_eq!(cfg2.settings.display_icons, Some(ThemeBoolSetting::Theme));
+    }
+
+    #[test]
+    fn test_no_save_mode_blocks_all_core_saves() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("bm_no_save_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let cfg_p = tmp.join("bashmenu.yml");
+        let thm_p = tmp.join("bashmenu.themes");
+        let mnu_p = tmp.join("bashmenu.mnu");
+        let sc_p = tmp.join("shortcuts.yml");
+        let nb_p = tmp.join("notes.yml");
+
+        crate::set_no_save_mode(true);
+        assert!(crate::is_no_save_mode());
+
+        assert!(matches!(
+            save_config(&cfg_p, &BashMenuConfig::default()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_themes(&thm_p, &crate::ThemeCollection::new()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_menu(&mnu_p, &crate::MenuSchema::default()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_shortcuts(&sc_p, &crate::ShortcutsConfig::default()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_notebook(
+                &nb_p,
+                &crate::NotebookSchema {
+                    notebook: crate::NotebookData {
+                        title: "Test".to_string(),
+                        format: "markdown".to_string(),
+                        notes: Vec::new(),
+                    },
+                }
+            ),
+            Err(BashMenuError::NoSaveMode)
+        ));
+
+        assert!(!cfg_p.exists());
+        assert!(!thm_p.exists());
+        assert!(!mnu_p.exists());
+        assert!(!sc_p.exists());
+        assert!(!nb_p.exists());
+
+        crate::set_no_save_mode(false);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

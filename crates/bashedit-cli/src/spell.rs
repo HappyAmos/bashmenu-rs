@@ -192,6 +192,12 @@ impl SpellChecker {
             out.push_str(&w);
             out.push('\n');
         }
+        if bashmenu_core::is_no_save_mode() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                bashmenu_core::NO_SAVE_ERROR_MSG,
+            ));
+        }
         fs::write(path, out)
     }
 

@@ -10,6 +10,8 @@ set -e
 
 UPDATE_MENU=false
 MERGE_MENU=false
+OVERWRITE_CONFIG=false
+ASSUME_YES=false
 BUILD_DEBUG=false
 NOTIFY=false
 for arg in "$@"; do
@@ -23,6 +25,12 @@ for arg in "$@"; do
         --update-menu|--reset-menu)
             UPDATE_MENU=true
             ;;
+        --overwrite)
+            OVERWRITE_CONFIG=true
+            ;;
+        -y|--yes)
+            ASSUME_YES=true
+            ;;
         --notify)
             NOTIFY=true
             ;;
@@ -33,6 +41,8 @@ for arg in "$@"; do
             echo "  -d, --debug             Build and install debug binaries (faster compile times)"
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
+            echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
+            echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
             echo "  --notify                Send a desktop notification via notify-send when installation completes"
             echo "  -h, --help              Display this help message and exit"
             exit 0
@@ -214,6 +224,36 @@ resolve_tool_bin() {
 
 # Initialize user config directory if missing
 CONFIG_DIR="$HOME/.config/bashmenu"
+if [ "$OVERWRITE_CONFIG" = "true" ]; then
+    if [ "$ASSUME_YES" != "true" ]; then
+        echo ""
+        echo "  [!] WARNING: --overwrite will replace ALL configuration files, layouts,"
+        echo "      scripts, templates, and notebooks/notes.yml in $CONFIG_DIR"
+        echo "      with the installer's current defaults."
+        printf "      Continue? [y/N]: "
+        read -r reply || reply=""
+        case "$reply" in
+            y|Y|yes|YES|Yes)
+                ;;
+            *)
+                echo "  [*] Overwrite cancelled. Binaries were installed; user config left untouched."
+                exit 0
+                ;;
+        esac
+    fi
+    if [ -d "$CONFIG_DIR" ]; then
+        BASHMENU_BIN="$(resolve_tool_bin bashmenu)"
+        if [ -n "$BASHMENU_BIN" ]; then
+            BACKUP_ZIP="$HOME/.config/bashmenu-backup-$(date +%Y%m%d-%H%M%S).zip"
+            if "$BASHMENU_BIN" --export "$BACKUP_ZIP" >/dev/null 2>&1; then
+                echo "  [+] Safety backup saved -> $BACKUP_ZIP"
+                echo "      (Restore anytime with: bashmenu --import \"$BACKUP_ZIP\")"
+            else
+                echo "  [!] Note: skipped pre-overwrite backup (config directory may be empty)."
+            fi
+        fi
+    fi
+fi
 mkdir -p "$CONFIG_DIR"
 for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     src="$SCRIPT_DIR/defaults/$cfg"
@@ -221,7 +261,10 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
         src="$SCRIPT_DIR/$cfg"
     fi
     dest="$CONFIG_DIR/$cfg"
-    if [ "$cfg" = "bashmenu.mnu" ] && [ "$MERGE_MENU" = "true" ] && [ -f "$src" ]; then
+    if [ "$OVERWRITE_CONFIG" = "true" ] && [ -f "$src" ]; then
+        cp -f "$src" "$dest"
+        echo "  [+] Overwrote user config: $dest"
+    elif [ "$cfg" = "bashmenu.mnu" ] && [ "$MERGE_MENU" = "true" ] && [ -f "$src" ]; then
         if [ -f "$dest" ]; then
             MENUEDIT_BIN="$(resolve_tool_bin menuedit)"
             YMLCHECK_BIN="$(resolve_tool_bin ymlcheck)"
@@ -279,7 +322,9 @@ fi
 # Copy scripts and templates into user config directory (real directories, not symlinks)
 SCRIPTS_SRC="$SCRIPT_DIR/defaults/scripts"
 if [ -d "$SCRIPTS_SRC" ]; then
-    if [ -L "$CONFIG_DIR/scripts" ]; then
+    if [ "$OVERWRITE_CONFIG" = "true" ]; then
+        rm -rf "$CONFIG_DIR/scripts"
+    elif [ -L "$CONFIG_DIR/scripts" ]; then
         rm -f "$CONFIG_DIR/scripts"
     fi
     mkdir -p "$CONFIG_DIR/scripts"
@@ -289,7 +334,9 @@ fi
 
 TEMPLATES_SRC="$SCRIPT_DIR/defaults/templates"
 if [ -d "$TEMPLATES_SRC" ]; then
-    if [ -L "$CONFIG_DIR/templates" ]; then
+    if [ "$OVERWRITE_CONFIG" = "true" ]; then
+        rm -rf "$CONFIG_DIR/templates"
+    elif [ -L "$CONFIG_DIR/templates" ]; then
         rm -f "$CONFIG_DIR/templates"
     fi
     mkdir -p "$CONFIG_DIR/templates"
@@ -299,7 +346,9 @@ fi
 
 LAYOUTS_SRC="$SCRIPT_DIR/defaults/layouts"
 if [ -d "$LAYOUTS_SRC" ]; then
-    if [ -L "$CONFIG_DIR/layouts" ]; then
+    if [ "$OVERWRITE_CONFIG" = "true" ]; then
+        rm -rf "$CONFIG_DIR/layouts"
+    elif [ -L "$CONFIG_DIR/layouts" ]; then
         rm -f "$CONFIG_DIR/layouts"
     fi
     mkdir -p "$CONFIG_DIR/layouts"
@@ -311,7 +360,11 @@ fi
 if [ -L "$CONFIG_DIR/notebooks" ]; then
     rm -f "$CONFIG_DIR/notebooks"
 fi
-if [ -f "$SCRIPT_DIR/defaults/notes.yml" ] && [ ! -f "$CONFIG_DIR/notebooks/notes.yml" ] && [ ! -f "$CONFIG_DIR/notes.yml" ]; then
+if [ "$OVERWRITE_CONFIG" = "true" ] && [ -f "$SCRIPT_DIR/defaults/notes.yml" ]; then
+    mkdir -p "$CONFIG_DIR/notebooks"
+    cp -f "$SCRIPT_DIR/defaults/notes.yml" "$CONFIG_DIR/notebooks/notes.yml"
+    echo "  [+] Overwrote user notebook: $CONFIG_DIR/notebooks/notes.yml"
+elif [ -f "$SCRIPT_DIR/defaults/notes.yml" ] && [ ! -f "$CONFIG_DIR/notebooks/notes.yml" ] && [ ! -f "$CONFIG_DIR/notes.yml" ]; then
     mkdir -p "$CONFIG_DIR/notebooks"
     cp "$SCRIPT_DIR/defaults/notes.yml" "$CONFIG_DIR/notebooks/notes.yml"
     echo "  [+] Initialized user notebook: $CONFIG_DIR/notebooks/notes.yml"

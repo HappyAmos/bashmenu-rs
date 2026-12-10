@@ -257,6 +257,9 @@ pub fn load_notebook(path: impl AsRef<Path>) -> Result<NotebookSchema> {
 
 /// Saves a notebook data structure to disk as clean YAML.
 pub fn save_notebook(path: impl AsRef<Path>, nb: &NotebookSchema) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     if let Some(parent) = p.parent() {
         let _ = fs::create_dir_all(parent);

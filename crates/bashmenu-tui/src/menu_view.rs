@@ -44,6 +44,10 @@ pub enum MenuAction {
     LayoutPicker,
     /// Open HTML note layout picker modal (`{note_layout_picker}`)
     NoteLayoutPicker,
+    /// Open configuration `.zip` export file picker (`{export_config}`)
+    ExportConfig,
+    /// Open configuration `.zip` import file picker (`{import_config}`)
+    ImportConfig,
     /// Launch text editor (F3)
     LaunchEditor,
     /// Launch menu editor (F4)
@@ -1251,6 +1255,8 @@ impl MenuView {
             "{theme_picker}" => Some(MenuAction::ThemeSelector),
             "{layout_picker}" => Some(MenuAction::LayoutPicker),
             "{note_layout_picker}" => Some(MenuAction::NoteLayoutPicker),
+            "{export_config}" => Some(MenuAction::ExportConfig),
+            "{import_config}" => Some(MenuAction::ImportConfig),
             "{text_editor}" => Some(MenuAction::LaunchEditor),
             "{menu_editor}" => Some(MenuAction::EditMenu),
             "{refresh}" => Some(MenuAction::Reload),

@@ -1264,6 +1264,9 @@ pub fn load_menu<P: AsRef<Path>>(path: P) -> Result<MenuSchema> {
 
 /// Serializes and saves menu schema to disk using clean label-as-key formatting.
 pub fn save_menu<P: AsRef<Path>>(path: P, menu: &MenuSchema) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     let yaml_body = serde_saphyr::to_string(menu)?;
     fs::write(p, yaml_body).map_err(|e| BashMenuError::Io {

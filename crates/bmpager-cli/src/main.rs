@@ -34,6 +34,7 @@ fn main() {
     } else {
         bashmenu_core::init_runtime_path_mode(args.local, args.repo);
     }
+    bashmenu_core::init_no_save_mode(args.no_save);
     bashmenu_core::init_locale_from_env(args.locale.as_deref(), None);
 
     // 3. Collect Raw Input

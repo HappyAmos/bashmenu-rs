@@ -157,6 +157,10 @@ struct Cli {
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
+
+    /// Debug mode: load configuration normally, but block all saves
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
 }
 
 /// Computes the usable inner content area of a pane given its `SectionBorder`.
@@ -405,6 +409,7 @@ fn main() -> Result<()> {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    bashmenu_core::init_no_save_mode(cli.no_save);
     let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
     let cfg = load_config(&cfg_path).ok();
 

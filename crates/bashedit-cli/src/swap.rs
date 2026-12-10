@@ -122,6 +122,9 @@ pub fn write_swap_file(
     let payload = lines.join("\n");
     let content = format!("{}{}{}", header_json, SWAP_DELIMITER, payload);
 
+    if bashmenu_core::is_no_save_mode() {
+        return false;
+    }
     fs::write(swp_path, content).is_ok()
 }
 
