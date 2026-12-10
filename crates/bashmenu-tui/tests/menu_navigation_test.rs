@@ -17,6 +17,7 @@ fn create_sample_menu() -> MenuSchema {
     MenuSchema {
         version: "0.0.1".to_string(),
         title: "Test Menu".to_string(),
+        icon: None,
         items: vec![
             MenuItem::divider(),
             MenuItem {
@@ -714,6 +715,7 @@ fn test_notebook_menu_interaction() {
     let schema = MenuSchema {
         version: "0.0.1".to_string(),
         title: "Main".to_string(),
+        icon: None,
         items: vec![
             MenuItem::divider(),
             MenuItem {
@@ -987,6 +989,7 @@ fn test_menu_marquee_scrolling_and_reset() {
     let schema = MenuSchema {
         version: "0.0.1".to_string(),
         title: "Marquee Menu".to_string(),
+        icon: None,
         items: vec![
             MenuItem {
                 label: "Super Long Menu Item Label Exceeding Available Width".to_string(),
@@ -1053,6 +1056,7 @@ fn test_menu_plugin_rows_and_title_marquee_when_exceeding_width() {
     let schema = MenuSchema {
         version: "0.0.1".to_string(),
         title: "A Very Extremely Long Menu Title That Exceeds Window Width".to_string(),
+        icon: None,
         items: vec![MenuItem {
             label: "Item 1".to_string(),
             r#type: MenuItemType::Command,
@@ -1646,6 +1650,7 @@ fn test_menu_view_default_icon_fallback_for_items_without_icon() {
 
     let schema = MenuSchema {
         title: "Test Menu".to_string(),
+        icon: None,
         items: vec![item_with_icon, item_without_icon],
         ..Default::default()
     };
@@ -1716,7 +1721,12 @@ fn test_menu_view_help_gutter_localization() {
         en_tokens
     );
 
-    // Switch to Spanish
+    // Switch to Spanish (load from repo locales/ via explicit Repo mode)
+    let prev_mode = bashmenu_core::get_runtime_path_mode();
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+        dev_dir: repo_root,
+    });
     let _ = bashmenu_core::set_locale("es_ES");
     let es_tokens = view.get_help_tokens();
     assert!(
@@ -1740,8 +1750,9 @@ fn test_menu_view_help_gutter_localization() {
         es_tokens
     );
 
-    // Restore to en_US
+    // Restore to en_US and previous runtime mode
     let _ = bashmenu_core::set_locale("en_US");
+    bashmenu_core::set_runtime_path_mode(prev_mode);
 }
 
 #[test]
@@ -1758,6 +1769,7 @@ fn test_j_and_k_do_not_hijack_menu_navigation_or_item_shortcuts() {
     let schema = MenuSchema {
         version: "0.0.1".to_string(),
         title: "Shortcut Test".to_string(),
+        icon: None,
         items,
         extra: Default::default(),
     };
@@ -1799,4 +1811,100 @@ fn test_j_and_k_do_not_hijack_menu_navigation_or_item_shortcuts() {
     assert_eq!(no_sc_view.selected_index(), 0);
     assert_eq!(no_sc_view.handle_key(KeyCode::Char('k')), MenuAction::None);
     assert_eq!(no_sc_view.selected_index(), 0);
+}
+
+#[test]
+fn test_external_menu_link_navigation_and_cycle_tracking() {
+    let root_schema = MenuSchema {
+        version: "0.0.1".to_string(),
+        title: "Root".to_string(),
+        icon: None,
+        items: vec![
+            MenuItem {
+                label: "Homelab (type: menu)".to_string(),
+                r#type: MenuItemType::Menu,
+                file: Some("/tmp/homelab.mnu".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Work (macro)".to_string(),
+                r#type: MenuItemType::Command,
+                action: Some("{menu: /tmp/work.mnu}".to_string()),
+                ..Default::default()
+            },
+        ],
+        extra: Default::default(),
+    };
+
+    let mut view = MenuView::new(
+        root_schema,
+        ResolvedThemeStyles::default(),
+        true,
+        "Status".to_string(),
+    );
+    view.set_root_source_file("/tmp/root.mnu".to_string());
+    assert!(view.contains_source_file("/tmp/root.mnu"));
+    assert_eq!(view.current_source_menu_file(), Some("/tmp/root.mnu"));
+
+    // 1. Selecting `type: menu` emits OpenExternalMenu
+    let act1 = view.handle_key(KeyCode::Enter);
+    assert!(
+        matches!(act1, MenuAction::OpenExternalMenu(ref it) if it.label == "Homelab (type: menu)")
+    );
+
+    // 2. Selecting `{menu: ...}` macro emits OpenExternalMenu
+    view.handle_key(KeyCode::Down);
+    let act2 = view.handle_key(KeyCode::Enter);
+    assert!(matches!(act2, MenuAction::OpenExternalMenu(ref it) if it.label == "Work (macro)"));
+
+    // 3. Pushing an external menu keeps items verbatim (no auto-injected Back button)
+    let ext_items = vec![
+        MenuItem {
+            label: "Nested Inline".to_string(),
+            r#type: MenuItemType::Submenu,
+            submenu: Some(bashmenu_core::Submenu {
+                title: "Nested Inline".to_string(),
+                items: vec![MenuItem {
+                    label: "Leaf Cmd".to_string(),
+                    r#type: MenuItemType::Command,
+                    action: Some("echo hi".to_string()),
+                    ..Default::default()
+                }],
+            }),
+            ..Default::default()
+        },
+        MenuItem {
+            label: "Direct Cmd".to_string(),
+            r#type: MenuItemType::Command,
+            action: Some("uptime".to_string()),
+            ..Default::default()
+        },
+    ];
+    view.push_external_menu(
+        "Homelab".to_string(),
+        ext_items,
+        "/tmp/homelab.mnu".to_string(),
+    );
+    assert_eq!(view.stack_depth(), 2);
+    assert!(view.contains_source_file("/tmp/homelab.mnu"));
+    assert_eq!(view.current_source_menu_file(), Some("/tmp/homelab.mnu"));
+    assert_eq!(view.selected_path_within_current_file(), vec![0]);
+
+    // 4. Diving into an inline submenu inside the linked menu inherits the linked file's source
+    view.handle_key(KeyCode::Enter);
+    assert_eq!(view.stack_depth(), 3);
+    assert_eq!(view.current_source_menu_file(), Some("/tmp/homelab.mnu"));
+    assert_eq!(view.selected_path_within_current_file(), vec![0, 0]);
+    assert_eq!(
+        view.active_title_chain_within_current_file(),
+        vec!["Nested Inline".to_string(), "Leaf Cmd".to_string()]
+    );
+
+    // 5. Esc pops back through inline submenu and then back to root
+    assert_eq!(view.handle_key(KeyCode::Esc), MenuAction::None);
+    assert_eq!(view.stack_depth(), 2);
+    assert_eq!(view.handle_key(KeyCode::Esc), MenuAction::None);
+    assert_eq!(view.stack_depth(), 1);
+    assert_eq!(view.current_source_menu_file(), Some("/tmp/root.mnu"));
+    assert!(!view.contains_source_file("/tmp/homelab.mnu"));
 }

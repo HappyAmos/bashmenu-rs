@@ -58,6 +58,7 @@ const VALID_BASE_COLOR_TOKENS: &[&str] = &[
     "highlight",
     "highlight_text",
     "border",
+    "inner_border",
     "divider",
     "accent",
     "selection",
@@ -119,6 +120,7 @@ const VALID_OPTION_TYPES: &[&str] = &[
     "command",
     "script",
     "submenu",
+    "menu",
     "config",
     "toggle",
     "editor",
@@ -131,10 +133,10 @@ const VALID_OPTION_TYPES: &[&str] = &[
     "imarkdown",
     "imh",
     "ihtml",
-    "python",
     "inject_block",
     "theme_selector",
     "layout_picker",
+    "note_layout_picker",
     "notebook",
     "toast",
     "builtin",
@@ -169,6 +171,20 @@ const VALID_TRANSITIONS: &[&str] = &[
     "wipe_down",
     "blind",
     "roll",
+    "shatter",
+    "explode",
+    "explosion",
+    "blast",
+    "vortex",
+    "swirl",
+    "spiral",
+    "blackhole",
+    "crt",
+    "tv",
+    "beam",
+    "glitch",
+    "static",
+    "tear",
     "instant",
     "none",
     "disabled",
@@ -179,7 +195,34 @@ const VALID_TRANSITIONS: &[&str] = &[
 
 /// Valid `settings.modal_animation` identifiers in `bashmenu.yml`.
 const VALID_MODAL_ANIMATIONS: &[&str] = &[
-    "zoom", "shrink", "grow", "scale", "none", "disabled", "off", "false", "0", "instant",
+    "zoom",
+    "shrink",
+    "grow",
+    "scale",
+    "explode",
+    "explosion",
+    "implode",
+    "shatter",
+    "blast",
+    "crt",
+    "tv",
+    "beam",
+    "drop",
+    "bounce",
+    "gravity",
+    "vortex",
+    "swirl",
+    "spiral",
+    "blackhole",
+    "glitch",
+    "static",
+    "tear",
+    "none",
+    "disabled",
+    "off",
+    "false",
+    "0",
+    "instant",
 ];
 
 /// Valid wallpaper scaling modes in `WallpaperConfig`.
@@ -1133,10 +1176,11 @@ fn validate_cheat_file(path: &Path) -> bool {
     }
 }
 
-/// Validates a menu layout HTML template (`layouts/*.html`) via
-/// `bashmenu_tui::validate_menu_layout_html`.
+/// Validates an HTML layout template (`layouts/*.html`) across all supported
+/// BashMenu layout families (menu, note, menuedit shell, and menuedit
+/// inspector).
 fn validate_layout_file(path: &Path) -> bool {
-    println!("Validating menu layout HTML {}...", path.display());
+    println!("Validating layout HTML {}...", path.display());
     let content = match fs::read_to_string(path) {
         Ok(c) => c,
         Err(e) => {
@@ -1148,21 +1192,77 @@ fn validate_layout_file(path: &Path) -> bool {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("layout");
-    match bashmenu_tui::validate_menu_layout_html(name, &content) {
-        Ok(tpl) => {
+    if let Ok(tpl) = bashmenu_tui::validate_menu_layout_html(name, &content) {
+        println!(
+            "SUCCESS: Menu layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_note_layout_html(name, &content) {
+        println!(
+            "SUCCESS: Note layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_menuedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: MenuEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_menuedit_inspector_layout_html(name, &content) {
+        println!(
+            "SUCCESS: MenuEdit inspector layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_shortcutedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: ShortcutEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_bashedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: BashEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    if let Ok(tpl) = bashmenu_tui::validate_themeedit_layout_html(name, &content) {
+        println!(
+            "SUCCESS: ThemeEdit layout '{}' is valid ({} section(s))!",
+            tpl.name,
+            tpl.body.sections.len()
+        );
+        return true;
+    }
+    for kind in bashmenu_tui::ModalLayoutKind::ALL {
+        if let Ok(tpl) = bashmenu_tui::validate_modal_layout_kind(kind, name, &content) {
             println!(
-                "SUCCESS: Menu layout '{}' is valid ({} section(s))!",
+                "SUCCESS: {} layout '{}' is valid ({} section(s))!",
+                kind.display_name(),
                 tpl.name,
                 tpl.body.sections.len()
             );
-            true
+            return true;
         }
+    }
+    match bashmenu_tui::validate_menu_layout_html(name, &content) {
+        Ok(_) => true,
         Err(e) => {
-            println!(
-                "\n[ERROR] Invalid menu layout HTML '{}': {}",
-                path.display(),
-                e
-            );
+            println!("\n[ERROR] Invalid layout HTML '{}': {}", path.display(), e);
             false
         }
     }

@@ -47,6 +47,7 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "unselected_tab",
             "line_numbers",
             "whitespace",
+            "column_ruler",
             "gutter",
             "help_text",
             "footer",
@@ -86,6 +87,7 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "highlight",
             "highlight_text",
             "border",
+            "inner_border",
             "divider",
             "accent",
             "selection",
@@ -129,6 +131,7 @@ pub fn activity_override_tokens(activity_key: &str) -> &'static [&'static str] {
             "highlight",
             "highlight_text",
             "border",
+            "inner_border",
             "divider",
             "accent",
             "selection",
@@ -489,6 +492,71 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
 
+    /// Optional HTML note layout template name associated with this theme
+    /// (e.g. `"note-layout"`). Can be overridden by `settings.note_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_layout: Option<String>,
+
+    /// Optional HTML layout template name for `menuedit` associated with this
+    /// theme (e.g. `"menuedit"`). Can be overridden by
+    /// `settings.menuedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menuedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `shortcutedit` associated with
+    /// this theme (e.g. `"shortcutedit"`). Can be overridden by
+    /// `settings.shortcutedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcutedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `bashedit` associated with this
+    /// theme (e.g. `"bashedit"`). Can be overridden by
+    /// `settings.bashedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bashedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `themeedit` associated with this
+    /// theme (e.g. `"themeedit"`). Can be overridden by
+    /// `settings.themeedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub themeedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for the universal modal shell (`modal.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modal_layout: Option<String>,
+
+    /// Optional HTML layout template name for 16x16 grid picker modals (`modal-gridpicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gridpicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the color picker modal (`modal-colorpicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colorpicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the file picker modal (`modal-filepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the wallpaper config modal (`modal-background.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_layout: Option<String>,
+
+    /// Optional HTML layout template name for the spellcheck modal (`modal-spellcheck.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spellcheck_layout: Option<String>,
+
+    /// Optional HTML layout template name for the menu item edit modal (`modal-itemedit.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub itemedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for the leader settings modal (`modal-leaders.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaders_layout: Option<String>,
+
+    /// Optional HTML layout template name for the shortcut edit modal (`modal-shortcutedit.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut_modal_layout: Option<String>,
+
     /// Selection indicator symbol
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator: Option<String>,
@@ -496,6 +564,22 @@ pub struct Theme {
     /// Default menu item icon for items without an explicitly configured icon
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_icon: Option<String>,
+
+    /// Whether menu selection indicators are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_indicators: Option<bool>,
+
+    /// Whether menu item icons are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_icons: Option<bool>,
+
+    /// Whether menu hotkey shortcuts are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_shortcuts: Option<bool>,
+
+    /// Whether menu dividers are displayed by default for this theme (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_dividers: Option<bool>,
 
     /// Window borders and frame glyphs
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -667,6 +751,7 @@ impl Theme {
         colors.insert("unselected_tab".to_string(), make_pair(245, -1));
         colors.insert("line_numbers".to_string(), make_pair(242, -1));
         colors.insert("whitespace".to_string(), make_pair(242, -1));
+        colors.insert("column_ruler".to_string(), make_pair(238, 236));
         colors.insert("gutter".to_string(), make_pair(242, -1));
         colors.insert("footer".to_string(), make_pair(245, -1));
         colors.insert("help_text".to_string(), make_pair(250, -1));
@@ -769,6 +854,9 @@ pub fn load_themes<P: AsRef<Path>>(path: P) -> Result<ThemeCollection> {
 
 /// Saves theme collection to disk in alphabetical order.
 pub fn save_themes<P: AsRef<Path>>(path: P, themes: &ThemeCollection) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     let mut entries: Vec<(&String, &Theme)> = themes.iter().collect();
     entries.sort_by(|(a, _), (b, _)| {

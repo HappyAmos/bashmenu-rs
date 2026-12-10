@@ -7,7 +7,7 @@
   - `exp` is the **active day-to-day development target** (lightweight protection: blocks deletion and force-push; no GitHub Actions CI wait; Dependabot does not target `exp`). Direct pushes to `exp` are allowed after running fast local checks (`cargo fmt`, `cargo clippy`, `cargo doc`, fast tests, `ymlcheck`, `shellcheck`), and local release builds (`make release` / `./install.sh`) can be tested directly from `exp`.
 - **Default Target (`exp`) vs. Promoting to `dev`:**
   - **Day-to-day work targets `exp` directly** so iteration is fast without waiting on GitHub macOS/Windows runner queues.
-  - **Promote `exp` → `dev` only when the user is satisfied with the base in `exp`** (by opening a PR `exp` → `dev` or a clean branch from `exp` targeting `dev`, watching all required CI checks pass, and merging).
+  - **Promote `exp` → `dev` only when the user is satisfied with the base in `exp`**: open a PR `exp` → `dev`, wait for all required CI checks to pass, squash-merge (`gh pr merge <PR> --squash` — merge commits are disabled on this repo, and **never** pass `--delete-branch` for `exp`), then fast-forward local `dev` and sync back into `exp` (`git checkout dev && git pull --ff-only origin dev && git checkout exp && git merge dev --no-edit && git push origin exp`).
 - **No Direct Pushes to `main` or `dev`:** GitHub repository rules block direct pushes to both `main` and `dev`. Any merge into `dev` or `main` must go through a PR with green CI checks.
 - **Standard PR Lifecycle:**
   1. Create a descriptive branch (e.g., `feat/...`, `fix/...`, `docs/...`) from up-to-date `origin/dev`.

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{title}</title>
+</head>
+<body border="theme" shadow="true" padding="0 1 0 1">
+  <table width="100%" height="100%">
+    <tbody id="header" height="auto" data-if="has_header">
+      <tr>
+        <td><object type="modal-header" flex="1" token="title" /></td>
+      </tr>
+    </tbody>
+    <tbody id="body" flex="1">
+      <tr>
+        <td><object type="modal-body" flex="1" token="text" /></td>
+      </tr>
+    </tbody>
+    <tbody id="buttons" height="2" data-if="has_buttons">
+      <tr>
+        <td><object type="modal-buttons" flex="1" align="center" /></td>
+      </tr>
+    </tbody>
+    <tbody id="divider" height="1" data-if="has_footer">
+      <tr>
+        <td><hr char="{theme.divider.char}" length="window" /></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="auto" data-if="has_footer">
+      <tr>
+        <td><object type="modal-footer" flex="1" overflow="wrap" token="help_text" /></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

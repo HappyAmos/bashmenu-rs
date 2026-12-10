@@ -30,15 +30,21 @@ fn find_in_path(binary_name: &str) -> Option<PathBuf> {
 
 /// Displays a Markdown file via `bmpager` with terminal stdout fallback.
 ///
-/// When `force_tty` is `true` (`-t` / `--tty`), bypasses `bmpager` and prints
-/// the raw file contents directly to stdout.
-pub fn display_markdown(file_path: &Path, force_tty: bool) {
-    // 1. Try to render via native bmpager unless --tty/-t was requested
-    if !force_tty {
+/// - When `formatted_tty` is `true` (`-T` / `--ttyf`), invokes `bmpager --markdown --tty`
+///   to print formatted ANSI Markdown/HTML directly to stdout and exit.
+/// - When `raw_tty` is `true` (`-t` / `--tty`), bypasses `bmpager` and prints
+///   the raw file contents directly to stdout.
+/// - Otherwise, opens the file interactively in `bmpager --markdown`.
+pub fn display_markdown(file_path: &Path, raw_tty: bool, formatted_tty: bool) {
+    // 1. Try to render via native bmpager unless raw --tty/-t was requested (without --ttyf)
+    if formatted_tty || !raw_tty {
         if let Some(bmpager) = find_bmpager() {
             let mut cmd = Command::new(bmpager);
             bashmenu_core::apply_runtime_mode_args(&mut cmd);
             cmd.arg("--markdown");
+            if formatted_tty {
+                cmd.arg("--tty");
+            }
             cmd.arg(file_path);
 
             if let Ok(status) = cmd.status() {

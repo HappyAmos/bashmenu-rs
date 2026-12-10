@@ -8,8 +8,8 @@ use bashmenu_core::{
     interpolate_placeholders, t, BashMenuConfig, MacroContext, MenuItem, MenuItemType,
 };
 use bashmenu_tui::{
-    compute_modal_inner, is_close_button_clicked, render_modal_frame, split_label_brackets,
-    strip_bbcode, visible_text_len, ResolvedThemeStyles,
+    compute_modal_inner, is_close_button_clicked, split_label_brackets, strip_bbcode,
+    visible_text_len, ResolvedThemeStyles,
 };
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
@@ -774,7 +774,6 @@ impl ItemEditModal {
             .or(item.script.as_deref())
             .or(item.file.as_deref())
             .or_else(|| item.extra.get("key").and_then(|v| v.as_str()))
-            .or_else(|| item.extra.get("python").and_then(|v| v.as_str()))
             .unwrap_or_default();
 
         let prompt_val = item
@@ -930,6 +929,7 @@ impl ItemEditModal {
         }
         match &item.r#type {
             MenuItemType::Submenu => "submenu".to_string(),
+            MenuItemType::Menu => "menu".to_string(),
             MenuItemType::Command => "command".to_string(),
             MenuItemType::Script => "script".to_string(),
             MenuItemType::Config => "config".to_string(),
@@ -938,11 +938,12 @@ impl ItemEditModal {
             MenuItemType::Editor => "editor".to_string(),
             MenuItemType::Notebook => "notebook".to_string(),
             MenuItemType::Confirm => "confirm".to_string(),
-            MenuItemType::Python => "python".to_string(),
             MenuItemType::Exit => "exit".to_string(),
             MenuItemType::Back => "back".to_string(),
             MenuItemType::ThemeSelector => "theme_selector".to_string(),
             MenuItemType::LayoutPicker => "layout_picker".to_string(),
+            MenuItemType::NoteLayoutPicker => "note_layout_picker".to_string(),
+            MenuItemType::Builtin => "builtin".to_string(),
             MenuItemType::Other(s) => s.clone(),
             _ => {
                 if item.submenu.is_some() {
@@ -983,16 +984,20 @@ impl ItemEditModal {
     pub fn is_nav_type(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "submenu" | "notebook" | "theme_selector" | "layout_picker" | "back" | "exit"
+            "submenu"
+                | "menu"
+                | "notebook"
+                | "theme_selector"
+                | "layout_picker"
+                | "note_layout_picker"
+                | "back"
+                | "exit"
         )
     }
 
     /// Returns `true` if current item executes external code or child processes.
     pub fn is_executable(&self) -> bool {
-        matches!(
-            self.current_type.as_str(),
-            "command" | "script" | "confirm" | "python"
-        )
+        matches!(self.current_type.as_str(), "command" | "script" | "confirm")
     }
 
     /// Returns `true` if current item exposes a process starting working directory.
@@ -1015,7 +1020,6 @@ impl ItemEditModal {
                 | "imarkdown"
                 | "imh"
                 | "ihtml"
-                | "python"
         )
     }
 
@@ -1026,7 +1030,12 @@ impl ItemEditModal {
             && self.current_type != "inject_block"
             && !matches!(
                 self.current_type.as_str(),
-                "submenu" | "theme_selector" | "layout_picker" | "back" | "exit"
+                "submenu"
+                    | "theme_selector"
+                    | "layout_picker"
+                    | "note_layout_picker"
+                    | "back"
+                    | "exit"
             )
     }
 
@@ -1034,7 +1043,7 @@ impl ItemEditModal {
     pub fn shows_action_browse(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "command" | "script" | "editor" | "notebook" | "python"
+            "command" | "script" | "editor" | "notebook" | "menu"
         )
     }
 
@@ -1147,6 +1156,7 @@ impl ItemEditModal {
         } else {
             self.item.r#type = match new_type {
                 "submenu" => MenuItemType::Submenu,
+                "menu" => MenuItemType::Menu,
                 "command" => MenuItemType::Command,
                 "script" => MenuItemType::Script,
                 "config" => MenuItemType::Config,
@@ -1155,13 +1165,25 @@ impl ItemEditModal {
                 "editor" => MenuItemType::Editor,
                 "notebook" => MenuItemType::Notebook,
                 "confirm" => MenuItemType::Confirm,
-                "python" => MenuItemType::Python,
                 "exit" => MenuItemType::Exit,
                 "back" => MenuItemType::Back,
                 "theme_selector" => MenuItemType::ThemeSelector,
                 "layout_picker" => MenuItemType::LayoutPicker,
+                "note_layout_picker" => MenuItemType::NoteLayoutPicker,
+                "builtin" => MenuItemType::Builtin,
                 other => MenuItemType::Other(other.to_string()),
             };
+        }
+        if new_type == "builtin" {
+            let cur = self.action_input.as_string();
+            let cur_trimmed = cur.trim();
+            let is_known = bashmenu_core::BUILTIN_ACTIONS
+                .iter()
+                .any(|(m, _)| m.eq_ignore_ascii_case(cur_trimmed));
+            if !is_known {
+                self.action_input
+                    .set_text(bashmenu_core::BUILTIN_ACTIONS[0].0);
+            }
         }
         if new_type == "confirm"
             && self.on_yes_input.as_string().is_empty()
@@ -1175,10 +1197,74 @@ impl ItemEditModal {
         }
     }
 
+    /// Returns `true` when `title` is empty or an auto-generated placeholder title
+    /// such as `"New Item"` or `"New <type>"` (e.g. `"New menu"`, `"New command"`).
+    fn is_default_placeholder_title(title: &str) -> bool {
+        let t = title.trim();
+        if t.is_empty() || t.eq_ignore_ascii_case("new item") {
+            return true;
+        }
+        if let Some(rest) = t.strip_prefix("New ").or_else(|| t.strip_prefix("new ")) {
+            let rest = rest.trim();
+            if crate::type_picker::ITEM_TYPES
+                .iter()
+                .any(|(ty, _)| ty.eq_ignore_ascii_case(rest))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Peeks at a linked `.mnu` file and auto-populates empty/default `title` and `icon`
+    /// fields from the linked menu's top-level `title:` and `icon:` metadata without
+    /// overwriting custom values already entered by the user.
+    fn try_autofill_from_linked_menu(&mut self, raw_action: &str) {
+        let candidate = bashmenu_core::extract_menu_macro_path(raw_action).or_else(|| {
+            if self.current_type == "menu" {
+                let t = raw_action.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_string())
+                }
+            } else {
+                None
+            }
+        });
+        let Some(raw_path) = candidate else {
+            return;
+        };
+        let cfg = bashmenu_core::BashMenuConfig::default();
+        let ctx = bashmenu_core::MacroContext::new(&cfg);
+        let resolved = bashmenu_core::resolve_linked_menu_path(&raw_path, None, &ctx);
+        let Ok(ext_menu) = bashmenu_core::load_menu(&resolved) else {
+            return;
+        };
+
+        let curr_title = self.title_input.as_string();
+        if Self::is_default_placeholder_title(&curr_title) && !ext_menu.title.trim().is_empty() {
+            self.title_input.set_text(ext_menu.title.trim());
+        }
+
+        let curr_icon = self.icon_input.as_string();
+        let curr_icon_trimmed = curr_icon.trim();
+        if (curr_icon_trimmed.is_empty() || curr_icon_trimmed == bashmenu_core::DEFAULT_ITEM_ICON)
+            && ext_menu.icon().is_some()
+        {
+            if let Some(ic) = ext_menu.icon() {
+                self.icon_input.set_text(ic);
+            }
+        }
+    }
+
     /// Injects the file picker result path into the appropriate target form input field.
     pub fn set_browse_result(&mut self, target: BrowseTarget, path: &str) {
         match target {
-            BrowseTarget::Action => self.action_input.set_text(path),
+            BrowseTarget::Action => {
+                self.action_input.set_text(path);
+                self.try_autofill_from_linked_menu(path);
+            }
             BrowseTarget::Template => self.template_input.set_text(path),
             BrowseTarget::Target => self.target_input.set_text(path),
             BrowseTarget::StartDir => self.start_dir_input.set_text(path),
@@ -1192,10 +1278,10 @@ impl ItemEditModal {
         match self.current_type.as_str() {
             "command" => t!("menuedit.action_lbl_command"),
             "script" => t!("menuedit.action_lbl_script"),
-            "editor" | "notebook" => t!("menuedit.action_lbl_file"),
+            "editor" | "notebook" | "menu" => t!("menuedit.action_lbl_file"),
             "config" | "toggle" | "radio" => t!("menuedit.action_lbl_config"),
-            "python" => t!("menuedit.action_lbl_python"),
             "submenu" => t!("menuedit.action_lbl_submenu"),
+            "builtin" => "Built-in Action (Left/Right/Space to cycle):".to_string(),
             _ => t!("menuedit.action_lbl_generic"),
         }
     }
@@ -1205,6 +1291,7 @@ impl ItemEditModal {
         let badge = match self.current_type.as_str() {
             "{divider}" | "divider" => "[DIV]",
             "submenu" => "[DIR]",
+            "menu" => "[MNU]",
             "command" => "[CMD]",
             "script" => "[SCR]",
             "config" => "[CFG]",
@@ -1216,10 +1303,11 @@ impl ItemEditModal {
             "message" => "[MSG]",
             "info" => "[INF]",
             "imarkdown" | "imh" | "ihtml" => "[IMH]",
-            "python" => "[PY ]",
             "inject_block" => "[INJ]",
             "theme_selector" => "[THM]",
             "layout_picker" => "[LAY]",
+            "note_layout_picker" => "[NLY]",
+            "builtin" => "[BLT]",
             "back" => "[BCK]",
             "exit" => "[EXT]",
             _ => "[???]",
@@ -1227,6 +1315,7 @@ impl ItemEditModal {
         let desc = match self.current_type.as_str() {
             "{divider}" | "divider" => "Visual Divider Line",
             "submenu" => "Submenu Folder",
+            "menu" => "Linked Menu File",
             "command" => "Shell Command",
             "script" => "Script File",
             "config" => "Config Setting",
@@ -1238,13 +1327,14 @@ impl ItemEditModal {
             "message" => "Message Popup",
             "info" => "Info Modal",
             "imarkdown" | "imh" | "ihtml" => "Interactive Markdown/HTML",
-            "python" => "Python Routine",
             "inject_block" => "Inject Block",
             "theme_selector" => "Theme Selector",
             "layout_picker" => "Layout Picker",
+            "note_layout_picker" => "Note Layout Picker",
+            "builtin" => "Built-in Action",
             "back" => "Back Button",
             "exit" => "Exit Button",
-            other => other,
+            _ => "Unknown Type",
         };
         format!("{} {}", badge, desc)
     }
@@ -1332,6 +1422,29 @@ impl ItemEditModal {
             FocusControl::ChangeTypeBtn => {
                 if matches!(code, KeyCode::Enter | KeyCode::Char(' ')) {
                     return ItemEditResult::ChangeType;
+                }
+            }
+            FocusControl::ActionInput if self.current_type == "builtin" => {
+                let len = bashmenu_core::BUILTIN_ACTIONS.len();
+                let cur = self.action_input.as_string();
+                let cur_idx = bashmenu_core::BUILTIN_ACTIONS
+                    .iter()
+                    .position(|(m, _)| m.eq_ignore_ascii_case(cur.trim()))
+                    .unwrap_or(0);
+                match code {
+                    KeyCode::Left | KeyCode::Char('h') => {
+                        let next_idx = (cur_idx + len - 1) % len;
+                        self.action_input
+                            .set_text(bashmenu_core::BUILTIN_ACTIONS[next_idx].0);
+                        return ItemEditResult::Continue;
+                    }
+                    KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') | KeyCode::Enter => {
+                        let next_idx = (cur_idx + 1) % len;
+                        self.action_input
+                            .set_text(bashmenu_core::BUILTIN_ACTIONS[next_idx].0);
+                        return ItemEditResult::Continue;
+                    }
+                    _ => {}
                 }
             }
             FocusControl::SaveBtn => {
@@ -1577,30 +1690,46 @@ impl ItemEditModal {
         if is_left_down || is_left_drag {
             let dialog_w = 86.min(area.width.saturating_sub(4));
             let dialog_h = 32.min(area.height.saturating_sub(2));
-            let inner = compute_modal_inner(area, dialog_w, dialog_h);
+            let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::ItemEdit);
+            let flags = bashmenu_tui::ModalEvalFlags::default();
+            let geom = bashmenu_tui::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+            let inner = geom.inner_rect;
+            let frame_inner = compute_modal_inner(area, dialog_w, dialog_h);
 
-            if is_left_down && is_close_button_clicked(inner, mouse.row, mouse.column) {
+            if is_left_down && is_close_button_clicked(frame_inner, mouse.row, mouse.column) {
                 return ItemEditResult::Cancel;
             }
 
             // Click [Change Type] button at top right
+            let type_rect = geom
+                .slot("item-type-bar")
+                .unwrap_or_else(|| Rect::new(inner.x, inner.y, inner.width, 1));
             let type_btn_text = format!(" [{} (CTRL+T)] ", t!("menuedit.change_type"));
-            let type_btn_x = (inner.x + inner.width).saturating_sub(type_btn_text.len() as u16 + 2);
+            let type_btn_x =
+                (type_rect.x + type_rect.width).saturating_sub(type_btn_text.len() as u16 + 2);
             if is_left_down
-                && mouse.row == inner.y
+                && mouse.row == type_rect.y
                 && mouse.column >= type_btn_x
                 && mouse.column < type_btn_x + type_btn_text.len() as u16
             {
                 return ItemEditResult::ChangeType;
             }
 
-            // Click inside buttons row (OK / Cancel near bottom)
-            let btn_y = inner.y + inner.height.saturating_sub(4);
-            if is_left_down && mouse.row == btn_y {
+            // Click inside buttons row (OK / Cancel) using solved modal-buttons slot
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(4),
+                    inner.width,
+                    1,
+                )
+            });
+            if is_left_down && mouse.row == btn_rect.y {
                 let ok_text = format!(" [ {} ] ", t!("common.buttons.ok"));
                 let cancel_text = format!(" [ {} ] ", t!("common.buttons.cancel"));
                 let total_btn_w = ok_text.len() + cancel_text.len() + 4;
-                let start_btn_x = inner.x + (inner.width.saturating_sub(total_btn_w as u16)) / 2;
+                let start_btn_x =
+                    btn_rect.x + (btn_rect.width.saturating_sub(total_btn_w as u16)) / 2;
                 let ok_end = start_btn_x + ok_text.len() as u16;
                 let cancel_start = ok_end + 4;
                 let cancel_end = cancel_start + cancel_text.len() as u16;
@@ -1611,9 +1740,17 @@ impl ItemEditModal {
                 }
             }
 
-            // Click footer shortcuts
-            let footer_y1 = inner.y + inner.height.saturating_sub(2);
-            let footer_y2 = inner.y + inner.height.saturating_sub(1);
+            // Click footer shortcuts using solved modal-footer slot
+            let foot_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(2),
+                    inner.width,
+                    2,
+                )
+            });
+            let footer_y1 = foot_rect.y;
+            let footer_y2 = foot_rect.y + 1;
             if is_left_down && mouse.row == footer_y1 {
                 let w = inner.width / 4;
                 if mouse.column < inner.x + w {
@@ -1786,9 +1923,34 @@ impl ItemEditModal {
         item.extra.remove("char");
         item.extra.remove("length");
 
-        let title = self.title_input.as_string().trim().to_string();
-        let icon = self.icon_input.as_string().trim().to_string();
+        let mut title = self.title_input.as_string().trim().to_string();
+        let mut icon = self.icon_input.as_string().trim().to_string();
         let action = self.action_input.as_string().trim().to_string();
+
+        // Auto-populate empty/default title & icon from linked `.mnu` metadata
+        if let Some(raw_path) = bashmenu_core::extract_menu_macro_path(&action).or_else(|| {
+            if self.current_type == "menu" && !action.is_empty() {
+                Some(action.clone())
+            } else {
+                None
+            }
+        }) {
+            let cfg = bashmenu_core::BashMenuConfig::default();
+            let ctx = bashmenu_core::MacroContext::new(&cfg);
+            let resolved = bashmenu_core::resolve_linked_menu_path(&raw_path, None, &ctx);
+            if let Ok(ext_menu) = bashmenu_core::load_menu(&resolved) {
+                if Self::is_default_placeholder_title(&title) && !ext_menu.title.trim().is_empty() {
+                    title = ext_menu.title.trim().to_string();
+                }
+                if (icon.is_empty() || icon == bashmenu_core::DEFAULT_ITEM_ICON)
+                    && ext_menu.icon().is_some()
+                {
+                    if let Some(ic) = ext_menu.icon() {
+                        icon = ic.to_string();
+                    }
+                }
+            }
+        }
         let prompt = self.prompt_input.as_string().trim().to_string();
         let on_yes = self.on_yes_input.as_string().trim().to_string();
         let on_no = self.on_no_input.as_string().trim().to_string();
@@ -1851,7 +2013,7 @@ impl ItemEditModal {
                     item.command = None;
                     item.file = None;
                 }
-                "editor" | "notebook" => {
+                "editor" | "notebook" | "menu" => {
                     item.file = if action.is_empty() {
                         None
                     } else {
@@ -1867,21 +2029,6 @@ impl ItemEditModal {
                             .insert("key".to_string(), serde_json::Value::String(action.clone()));
                     } else {
                         item.extra.remove("key");
-                    }
-                    item.action = if action.is_empty() {
-                        None
-                    } else {
-                        Some(action)
-                    };
-                }
-                "python" => {
-                    if !action.is_empty() {
-                        item.extra.insert(
-                            "python".to_string(),
-                            serde_json::Value::String(action.clone()),
-                        );
-                    } else {
-                        item.extra.remove("python");
                     }
                     item.action = if action.is_empty() {
                         None
@@ -2191,6 +2338,21 @@ impl ItemEditModal {
                         btn_ctrl: FocusControl::ActionBrowseBtn,
                         scroll_offset: self.action_input.scroll_offset,
                     });
+                } else if self.current_type == "builtin" {
+                    let cur = self.action_input.as_string();
+                    let cur_idx = bashmenu_core::BUILTIN_ACTIONS
+                        .iter()
+                        .position(|(m, _)| m.eq_ignore_ascii_case(cur.trim()))
+                        .unwrap_or(0);
+                    let (macro_str, loc_key) = bashmenu_core::BUILTIN_ACTIONS[cur_idx];
+                    let display = format!("< {} ({}) >", macro_str, t!(loc_key));
+                    form_lines.push(FormRow::Input {
+                        ctrl: FocusControl::ActionInput,
+                        text: display,
+                        cursor: 0,
+                        selection: None,
+                        scroll_offset: 0,
+                    });
                 } else {
                     form_lines.push(FormRow::Input {
                         ctrl: FocusControl::ActionInput,
@@ -2440,7 +2602,19 @@ impl ItemEditModal {
                 type => self.current_type.to_uppercase()
             )
         );
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &title_header, styles, buf);
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::ItemEdit);
+        let flags = bashmenu_tui::ModalEvalFlags::default();
+        let geom = bashmenu_tui::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &title_header,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = geom.inner_rect;
 
         if inner.width < 30 || inner.height < 10 {
             return inner;
@@ -2448,8 +2622,11 @@ impl ItemEditModal {
 
         let cur_ctrl = self.current_control();
 
-        // 1. Top Type Header Row
-        let type_row_y = inner.y;
+        // 1. Top Type Header Row inside solved item-type-bar slot
+        let type_rect = geom
+            .slot("item-type-bar")
+            .unwrap_or_else(|| Rect::new(inner.x, inner.y, inner.width, 1));
+        let type_row_y = type_rect.y;
         let is_type_btn_active = cur_ctrl == FocusControl::ChangeTypeBtn;
         let type_str = format!(
             " {}: {:<36}",
@@ -2457,14 +2634,15 @@ impl ItemEditModal {
             self.get_type_display_str()
         );
         buf.set_string(
-            inner.x + 1,
+            type_rect.x + 1,
             type_row_y,
             &type_str,
             styles.text.add_modifier(Modifier::BOLD),
         );
 
         let type_btn_text = format!(" [{} (CTRL+T)] ", t!("menuedit.change_type"));
-        let type_btn_x = (inner.x + inner.width).saturating_sub(type_btn_text.len() as u16 + 2);
+        let type_btn_x =
+            (type_rect.x + type_rect.width).saturating_sub(type_btn_text.len() as u16 + 2);
         let type_btn_style = if is_type_btn_active {
             styles.highlight.add_modifier(Modifier::BOLD)
         } else {
@@ -2472,19 +2650,23 @@ impl ItemEditModal {
         };
         buf.set_string(type_btn_x, type_row_y, type_btn_text, type_btn_style);
 
-        // Divider under type header
-        let div_line = "─".repeat(inner.width.saturating_sub(2) as usize);
-        buf.set_string(
-            inner.x + 1,
-            inner.y + 1,
-            &div_line,
-            Style::default().fg(styles.border),
-        );
+        // Divider under type header (only fallback if modal-itemedit.html omitted <hr />)
+        if geom.dividers.is_empty() {
+            let div_line = "─".repeat(inner.width.saturating_sub(2) as usize);
+            buf.set_string(inner.x + 1, inner.y + 1, &div_line, styles.divider);
+        }
 
-        // 2. Scrollable Viewport bounds
-        let form_start_y = inner.y + 2;
-        let footer_rows = 4; // 1 buttons row + 1 blank + 2 footer lines
-        let form_h = inner.height.saturating_sub(footer_rows + 2) as usize;
+        // 2. Scrollable Viewport bounds from solved item-form slot
+        let form_rect = geom.slot("item-form").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + 2,
+                inner.width,
+                inner.height.saturating_sub(6),
+            )
+        });
+        let form_start_y = form_rect.y;
+        let form_h = form_rect.height as usize;
 
         let form_lines = self.build_form_lines(inner.width);
 
@@ -2539,7 +2721,7 @@ impl ItemEditModal {
                 inner.x + inner.width.saturating_sub(3),
                 form_start_y,
                 "▲",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
         if scroll + form_h < form_lines.len() {
@@ -2547,68 +2729,76 @@ impl ItemEditModal {
                 inner.x + inner.width.saturating_sub(3),
                 form_start_y + form_h as u16 - 1,
                 "▼",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
 
-        // 3. Action Buttons Row (OK / Cancel)
-        let btn_y = inner.y + inner.height.saturating_sub(4);
-        let is_ok_active = cur_ctrl == FocusControl::SaveBtn;
-        let is_cancel_active = cur_ctrl == FocusControl::CancelBtn;
+        // 3. Action Buttons Row (OK / Cancel) inside solved modal-buttons slot
+        if let Some(btn_rect) = geom.slot("modal-buttons") {
+            let btn_y = btn_rect.y;
+            let is_ok_active = cur_ctrl == FocusControl::SaveBtn;
+            let is_cancel_active = cur_ctrl == FocusControl::CancelBtn;
 
-        let ok_text = format!(" [ {} ] ", t!("common.buttons.ok"));
-        let cancel_text = format!(" [ {} ] ", t!("common.buttons.cancel"));
-        let total_btn_w = ok_text.len() + cancel_text.len() + 4;
-        let start_btn_x = inner.x + (inner.width.saturating_sub(total_btn_w as u16)) / 2;
+            let ok_text = format!(" [ {} ] ", t!("common.buttons.ok"));
+            let cancel_text = format!(" [ {} ] ", t!("common.buttons.cancel"));
+            let total_btn_w = ok_text.len() + cancel_text.len() + 4;
+            let start_btn_x = btn_rect.x + (btn_rect.width.saturating_sub(total_btn_w as u16)) / 2;
 
-        let ok_style = if is_ok_active {
-            styles.highlight.add_modifier(Modifier::BOLD)
-        } else {
-            styles.modal_yes_button.add_modifier(Modifier::BOLD)
-        };
-        let cancel_style = if is_cancel_active {
-            styles.highlight.add_modifier(Modifier::BOLD)
-        } else {
-            styles.modal_cancel_button
-        };
+            let ok_style = if is_ok_active {
+                styles.highlight.add_modifier(Modifier::BOLD)
+            } else {
+                styles.modal_yes_button.add_modifier(Modifier::BOLD)
+            };
+            let cancel_style = if is_cancel_active {
+                styles.highlight.add_modifier(Modifier::BOLD)
+            } else {
+                styles.modal_cancel_button
+            };
 
-        buf.set_string(start_btn_x, btn_y, &ok_text, ok_style);
-        buf.set_string(
-            start_btn_x + ok_text.len() as u16 + 4,
-            btn_y,
-            &cancel_text,
-            cancel_style,
-        );
+            buf.set_string(start_btn_x, btn_y, &ok_text, ok_style);
+            buf.set_string(
+                start_btn_x + ok_text.len() as u16 + 4,
+                btn_y,
+                &cancel_text,
+                cancel_style,
+            );
+        }
 
-        // 4. Two-Row Footer
-        let footer_y1 = inner.y + inner.height.saturating_sub(2);
-        let footer_y2 = inner.y + inner.height.saturating_sub(1);
+        // 4. Two-Row Footer inside solved modal-footer slot
+        if let Some(foot_rect) = geom.slot("modal-footer") {
+            let h_help = format!("[F1] {}", t!("common.gutters.help"));
+            let h_ok = format!("[F2 / CTRL+S] {}", t!("common.buttons.ok"));
+            let h_type = format!("[CTRL+T] {}", t!("menuedit.gutter_type"));
+            let h_ascii = format!("[CTRL+A / F3] {}", t!("menuedit.gutter_ascii"));
+            let items_r1 = [
+                h_help.as_str(),
+                h_ok.as_str(),
+                h_type.as_str(),
+                h_ascii.as_str(),
+            ];
+            let h_glyphs = format!("[CTRL+N / F4] {}", t!("menuedit.gutter_glyphs"));
+            let h_placeholders = format!("[CTRL+P / F5] {}", t!("menuedit.gutter_placeholders"));
+            let h_cancel = format!("[ESC / C] {}", t!("common.buttons.cancel"));
+            let items_r2 = [
+                h_glyphs.as_str(),
+                h_placeholders.as_str(),
+                h_cancel.as_str(),
+            ];
 
-        let h_help = format!("[F1] {}", t!("common.gutters.help"));
-        let h_ok = format!("[F2 / CTRL+S] {}", t!("common.buttons.ok"));
-        let h_type = format!("[CTRL+T] {}", t!("menuedit.gutter_type"));
-        let h_ascii = format!("[CTRL+A / F3] {}", t!("menuedit.gutter_ascii"));
-        let items_r1 = [
-            h_help.as_str(),
-            h_ok.as_str(),
-            h_type.as_str(),
-            h_ascii.as_str(),
-        ];
-        let h_glyphs = format!("[CTRL+N / F4] {}", t!("menuedit.gutter_glyphs"));
-        let h_placeholders = format!("[CTRL+P / F5] {}", t!("menuedit.gutter_placeholders"));
-        let h_cancel = format!("[ESC / C] {}", t!("common.buttons.cancel"));
-        let items_r2 = [
-            h_glyphs.as_str(),
-            h_placeholders.as_str(),
-            h_cancel.as_str(),
-        ];
+            let footer_w = foot_rect.width.saturating_sub(2) as usize;
+            let spread_r1 = bashmenu_tui::format_spread_gutter_line(&items_r1, footer_w);
+            let spread_r2 = bashmenu_tui::format_spread_gutter_line(&items_r2, footer_w);
 
-        let footer_w = inner.width.saturating_sub(2) as usize;
-        let spread_r1 = bashmenu_tui::format_spread_gutter_line(&items_r1, footer_w);
-        let spread_r2 = bashmenu_tui::format_spread_gutter_line(&items_r2, footer_w);
-
-        buf.set_string(inner.x + 1, footer_y1, spread_r1, styles.help_text);
-        buf.set_string(inner.x + 1, footer_y2, spread_r2, styles.help_text);
+            buf.set_string(foot_rect.x + 1, foot_rect.y, spread_r1, styles.help_text);
+            if foot_rect.height >= 2 {
+                buf.set_string(
+                    foot_rect.x + 1,
+                    foot_rect.y + 1,
+                    spread_r2,
+                    styles.help_text,
+                );
+            }
+        }
 
         inner
     }
@@ -2749,12 +2939,7 @@ impl FormRow {
                                 let rel = idx - scroll;
                                 let cur_x = inner.x + 3 + rel as u16;
                                 if cur_x < inner.x + inner.width - 2 {
-                                    buf[(cur_x, y)].set_style(
-                                        Style::default()
-                                            .fg(Color::Black)
-                                            .bg(Color::White)
-                                            .add_modifier(Modifier::REVERSED),
-                                    );
+                                    buf[(cur_x, y)].set_style(styles.selection);
                                 }
                             }
                         }
@@ -2764,7 +2949,8 @@ impl FormRow {
                         let rel = safe_cursor - scroll;
                         let cur_x = inner.x + 3 + rel as u16;
                         if cur_x < inner.x + inner.width - 2 {
-                            buf[(cur_x, y)].set_style(box_style.add_modifier(Modifier::REVERSED));
+                            buf[(cur_x, y)]
+                                .set_style(ResolvedThemeStyles::cursor_style_for(box_style));
                         }
                     }
                 }
@@ -2840,12 +3026,7 @@ impl FormRow {
                                 let rel = idx - scroll_col;
                                 let cur_x = inner.x + 3 + rel as u16;
                                 if cur_x < inner.x + 2 + content_w as u16 + 1 {
-                                    buf[(cur_x, y)].set_style(
-                                        Style::default()
-                                            .fg(Color::Black)
-                                            .bg(Color::White)
-                                            .add_modifier(Modifier::REVERSED),
-                                    );
+                                    buf[(cur_x, y)].set_style(styles.selection);
                                 }
                             }
                         }
@@ -2860,7 +3041,7 @@ impl FormRow {
                             let cur_x = inner.x + 3 + rel as u16;
                             if cur_x < inner.x + 2 + content_w as u16 + 1 {
                                 buf[(cur_x, y)]
-                                    .set_style(box_style.add_modifier(Modifier::REVERSED));
+                                    .set_style(ResolvedThemeStyles::cursor_style_for(box_style));
                             }
                         }
                     }
@@ -2922,12 +3103,7 @@ impl FormRow {
                                 let rel = idx - scroll;
                                 let cur_x = inner.x + 3 + rel as u16;
                                 if cur_x < inner.x + 2 + inp_w as u16 + 2 {
-                                    buf[(cur_x, y)].set_style(
-                                        Style::default()
-                                            .fg(Color::Black)
-                                            .bg(Color::White)
-                                            .add_modifier(Modifier::REVERSED),
-                                    );
+                                    buf[(cur_x, y)].set_style(styles.selection);
                                 }
                             }
                         }
@@ -2937,7 +3113,8 @@ impl FormRow {
                         let rel = safe_cursor - scroll;
                         let cur_x = inner.x + 3 + rel as u16;
                         if cur_x < inner.x + 2 + inp_w as u16 + 2 {
-                            buf[(cur_x, y)].set_style(inp_style.add_modifier(Modifier::REVERSED));
+                            buf[(cur_x, y)]
+                                .set_style(ResolvedThemeStyles::cursor_style_for(inp_style));
                         }
                     }
                 }
@@ -2959,7 +3136,7 @@ impl FormRow {
                 let style = if *is_active {
                     styles.highlight.add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(styles.border)
+                    styles.text
                 };
                 let clipped_mode: String = mode_str.chars().take(avail_w).collect();
                 buf.set_string(inner.x + 2, y, &clipped_mode, style);

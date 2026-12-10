@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Keyboard Shortcuts and Mouse Controls](#shortcuts)
@@ -45,8 +46,10 @@ bashedit path/to/file.txt
 | `-t`, `--theme <NAME>` | Active | Override theme from `bashmenu.themes`. |
 | `--local` | `false` | Use configs in current working directory. |
 | `--repo` | `false` | Use configs from repository `defaults/`. |
+| `--layout <NAME>` | `bashedit` | HTML layout template name in `layouts/`. |
 | `-L`, `--locale <CODE>` | Auto | Override active display locale. |
 | `--spell` | `false` | Enable live inline spell checking (`F10` toggles). |
+| `-N`, `--no-save` | `false` | Load config normally, but block all file, swap, dictionary, and config saves. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
@@ -79,7 +82,8 @@ bashedit path/to/file.txt
 
 `bashedit` includes popup tools accessible from the footer and function keys:
 
-- **Help Manual:** Full in-editor reference modal.
+- **Help Manual (`F1`):** Opens `bashedit.md` in `bmpager` (with a built-in
+  help modal fallback if `bmpager` fails to launch).
 - **ASCII Table Picker:** 16x16 CP437 character grid.
 - **256-Color Viewer:** Interactive terminal color palette viewer.
 - **Placeholders Reference:** Live macro reference table.

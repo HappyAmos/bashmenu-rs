@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Purpose](#purpose)
 - [Command-Line Options](#cli-options)
 - [Validation Modes](#modes)
@@ -14,8 +15,8 @@
 <a id="purpose"></a>
 ## Purpose
 
-`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and menu
-layout HTML templates from the command line.
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and all 16
+BashMenu app and modal HTML layout templates from the command line.
 
 It exists to catch typos, missing keys, out-of-range settings and color
 values, unknown menu item types, invalid shortcut bindings, malformed
@@ -40,7 +41,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
 | `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
-| `-H`, `--layout` | `--html` | Validate as a menu layout HTML template (`layouts/*.html`). |
+| `-H`, `--layout` | `--html` | Validate any of the 16 app or modal layout templates (`layouts/*.html`). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
@@ -59,11 +60,23 @@ mutually exclusive.
   and setting bounds (`tabstop`, `toast_timeout`, `help_gutter_delay`,
   `transition`, `transition_speed`, `modal_animation`,
   `modal_animation_speed`, `marquee_speed`, `framebuffer`, `nerd_font_width`,
-  `background` options, and `plugins` fields).
+  `background` options, and `plugins` fields):
+  - **`settings.transition`:** `fade`, `curtain`, `dissolve` (`dither`,
+    `pixel`), `matrix` (`rain`, `cyber`), `slide_left` (`slideleft`,
+    `slide`), `slide_right` (`slideright`), `blinds` (`venetian`, `slats`),
+    `iris` (`zoom`, `box`), `wipedown` (`wipe_down`, `blind`, `roll`),
+    `shatter` (`explode`, `explosion`, `blast`), `vortex` (`swirl`,
+    `spiral`, `blackhole`), `crt` (`tv`, `beam`), `glitch` (`static`,
+    `tear`), `instant`, `none` (`disabled`, `off`, `0`, `false`).
+  - **`settings.modal_animation`:** `zoom` (`shrink`, `grow`, `scale`),
+    `explode` (`explosion`, `implode`, `shatter`, `blast`), `crt` (`tv`,
+    `beam`), `drop` (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`,
+    `blackhole`), `glitch` (`static`, `tear`), `none` (`disabled`, `off`,
+    `false`, `0`, `instant`).
 - **`-m` / `--menu`:** Checks `bashmenu.mnu` hierarchy and verifies every
-  item `type` (including `theme_selector` and `layout_picker`),
-  `execution_mode`, `window_percent`, `tabstop`, `submenu` block, `radio`
-  `key` or `action`, and `inject_block` `template` and `target` fields.
+  item `type` (including `builtin`), `execution_mode`, `window_percent`,
+  `tabstop`, `submenu` block, `radio` `key` or `action`, and `inject_block`
+  `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, and `toast.style`.
@@ -75,8 +88,11 @@ mutually exclusive.
   non-empty title.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
-- **`-H` / `--layout`:** Checks a menu layout HTML template
-  (`layouts/*.html`) for valid layout structure and sections.
+- **`-H` / `--layout`:** Checks an HTML template (`layouts/*.html`) against
+  all 16 mutually exclusive layout families: the 7 app layouts (`bashmenu`,
+  `bashmenu-notes`, `menuedit`, `menuedit-inspector`, `bashedit`,
+  `themeedit`, `shortcutedit`) and 9 modal layouts (`modal.html` plus 8
+  specialized modal templates). See [layouts.md](layouts.md).
 - **`-l` / `--locale`:** Checks a translation file (such as
   `locales/es_es.yml`) for key parity and placeholder variable parity against
   the default `en_US` catalog.
@@ -103,6 +119,7 @@ ymlcheck -t defaults/bashmenu.themes
 ymlcheck -s defaults/shortcuts.yml
 ymlcheck -n notes.yml
 ymlcheck -C cheat.yml
-ymlcheck -H layouts/default.html
+ymlcheck -H layouts/menu.html
+ymlcheck -H layouts/note-layout.html
 ymlcheck -l locales/es_es.yml
 ```

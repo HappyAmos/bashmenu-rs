@@ -1,6 +1,5 @@
 //! Information / alert message modal dialog with markdown and BBCode support.
 
-use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -229,14 +228,28 @@ impl MessageModal {
         (dialog_w, dialog_h)
     }
 
-    /// Renders message modal
+    /// Renders message modal driven by `modal.html`.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
-        let avail_inner_w = inner.width.saturating_sub(4) as usize;
+        let avail_inner_w = body_rect.width.saturating_sub(2) as usize;
         let lines = parse_markdown_message_lines(&self.message, avail_inner_w, Some(styles));
-        let content_h = inner.height.saturating_sub(3) as usize;
+        let top_pad: u16 = if body_rect.height > 2 { 1 } else { 0 };
+        let content_h = body_rect.height.saturating_sub(top_pad) as usize;
         let total_lines = lines.len();
         let max_scroll = total_lines.saturating_sub(content_h);
         let eff_scroll = self.scroll_offset.min(max_scroll);
@@ -244,18 +257,18 @@ impl MessageModal {
         self.last_max_scroll.set(Some(max_scroll));
         self.last_content_h.set(Some(content_h));
 
-        // 1. Render message (wrapped, scrolled, and clamped to visible inner area)
-        let avail_line_w = inner.width.saturating_sub(4);
+        // 1. Render message inside solved modal-body slot
+        let avail_line_w = body_rect.width.saturating_sub(2);
         for (i, line) in lines.iter().skip(eff_scroll).take(content_h).enumerate() {
-            let y = inner.y + 1 + i as u16;
-            buf.set_line(inner.x + 2, y, line, avail_line_w);
+            let y = body_rect.y + top_pad + i as u16;
+            buf.set_line(body_rect.x + 1, y, line, avail_line_w);
         }
 
-        // 2. Render scrollbar if message exceeds visible window height
+        // 2. Render scrollbar flush inside the right border if message exceeds visible height
         if inner.width >= 4 {
             super::frame::render_modal_scrollbar(
                 inner.x + inner.width.saturating_sub(1),
-                inner.y + 1,
+                body_rect.y + top_pad,
                 content_h,
                 total_lines,
                 eff_scroll,
@@ -264,11 +277,19 @@ impl MessageModal {
             );
         }
 
-        // 3. Render [ OK ] button
-        let btn_y = inner.y + inner.height.saturating_sub(2);
-        let center_x = inner.x + inner.width / 2;
-        let ok_x = center_x.saturating_sub(4).max(inner.x + 1);
-        let right_bound = inner.x + inner.width;
+        // 3. Render [ OK ] button inside solved modal-buttons slot
+        let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(2),
+                inner.width,
+                1,
+            )
+        });
+        let btn_y = btn_rect.y;
+        let center_x = btn_rect.x + btn_rect.width / 2;
+        let ok_x = center_x.saturating_sub(4).max(btn_rect.x);
+        let right_bound = btn_rect.x + btn_rect.width;
 
         if ok_x < right_bound {
             let ok_str = format!(" [ {} ] ", t!("common.buttons.ok"));

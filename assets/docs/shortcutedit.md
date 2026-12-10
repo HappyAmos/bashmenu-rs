@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Editing Shortcuts and Leader Chords](#editing)
@@ -36,7 +37,9 @@ shortcutedit
 | `-f`, `--file` | `<FILE>` | Path to `shortcuts.yml` file. |
 | `--local` | — | Load and save in current directory. |
 | `--repo` | — | Load and save in repository `defaults/`. |
+| `--layout` | `<NAME>` | HTML layout template name (`shortcutedit` or custom). |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
@@ -55,6 +58,11 @@ shortcutedit
 You can capture keystrokes interactively, configure `leader_key`,
 `leader_timeout_ms`, and `show_leader_hint`, and toggle whether each entry
 appears in the `bashmenu` help gutter (`show_in_gutter`).
+
+Press `F1` or `?` (or click `[F1] Help` in the bottom gutter) to open
+`shortcutedit.md` in `bmpager` (falling back to the built-in help modal
+if `bmpager` fails to launch). Press `Ctrl+P` to open the Placeholders &
+Macros reference.
 
 <!-- TODO: insert screenshot of KeyCaptureModal and LeaderSettingsModal -->
 
@@ -77,16 +85,16 @@ appears in the `bashmenu` help gutter (`show_in_gutter`).
 ## Built-In Action Macros
 
 When a shortcut uses `type: builtin`, its `action` can reference any of the
-13 built-in BashMenu actions:
+17 built-in BashMenu actions:
 
-`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
-`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, and
-`{toggle_gutter}`.
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
+`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
+`{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
+`{select}`, `{toggle_gutter}`, `{export_config}`, and `{import_config}`.
 
-Shortcuts can also use `type: layout_picker` directly (or `{layout_picker}`
-with `type: builtin` or anywhere macros are used) to open the shared HTML
-layout picker and save the choice to `settings.layout` in `bashmenu.yml`.
+Use `type: builtin` with `{theme_picker}`, `{layout_picker}`, or
+`{note_layout_picker}` to open the theme or HTML layout pickers and save your
+choice to `bashmenu.yml`.
 
 ---
 
@@ -94,4 +102,5 @@ layout picker and save the choice to `settings.layout` in `bashmenu.yml`.
 ## Related Documentation
 
 - [schema.md — `shortcuts.yml`](schema.md#shortcuts-yml)
+- [layouts.md — HTML Layouts Reference](layouts.md)
 - [menuedit.md — `menuedit`](menuedit.md)

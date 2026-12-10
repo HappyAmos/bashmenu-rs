@@ -2,12 +2,14 @@
 
 pub mod preview;
 pub use preview::{
-    extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    hit_test_syntax_preview, preview_tab_bar_layout, render_preview_pane,
-    render_preview_pane_with_base, render_preview_pane_with_chrome,
-    render_preview_pane_with_layout, syntax_preview_token_spans, theme_editor_preview_layout,
-    toast_preview_boxes, FauxTabSpan, MenuPreviewGeometry, PreviewTabSpan,
-    ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
+    build_menu_preview_view, extract_preview_cell_color, extract_preview_color_at,
+    format_color_code, hit_test_menu_preview, hit_test_syntax_preview, menu_preview_canvas,
+    preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
+    render_preview_pane_with_chrome, render_preview_pane_with_layout,
+    render_preview_pane_with_layouts, syntax_preview_token_spans, theme_editor_preview_layout,
+    theme_editor_preview_layout_with_template, toast_preview_boxes, FauxTabSpan,
+    MenuPreviewGeometry, PreviewLayouts, PreviewTabSpan, ThemeEditorPreviewLayout,
+    SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
 use anyhow::Result;
@@ -30,6 +32,8 @@ use unicode_width::UnicodeWidthStr;
 pub enum TokenCategory {
     /// Global theme metadata, wallpaper, and marquee settings
     Theme,
+    /// Declarative HTML layout templates for programs and modals
+    Layouts,
     /// Color token palette mappings
     Colors,
     /// Box drawing and window frame border glyphs
@@ -37,9 +41,10 @@ pub enum TokenCategory {
 }
 
 impl TokenCategory {
-    /// Array containing all three category variants.
-    pub const ALL: [TokenCategory; 3] = [
+    /// Array containing all four category variants.
+    pub const ALL: [TokenCategory; 4] = [
         TokenCategory::Theme,
+        TokenCategory::Layouts,
         TokenCategory::Colors,
         TokenCategory::Borders,
     ];
@@ -48,6 +53,7 @@ impl TokenCategory {
     pub fn label(self) -> &'static str {
         match self {
             TokenCategory::Theme => "Theme:",
+            TokenCategory::Layouts => "Layouts:",
             TokenCategory::Colors => "Colors:",
             TokenCategory::Borders => "Borders:",
         }
@@ -74,8 +80,28 @@ pub enum TokenKind {
     Layout,
     /// Active selection indicator symbol
     Indicator,
+    /// Optional HTML note layout template name associated with this theme (`note_layout: ...`)
+    NoteLayout,
+    /// Optional HTML `menuedit` layout template name (`menuedit_layout: ...`)
+    MenuEditLayout,
+    /// Optional HTML `shortcutedit` layout template name (`shortcutedit_layout: ...`)
+    ShortcutEditLayout,
+    /// Optional HTML `bashedit` layout template name (`bashedit_layout: ...`)
+    BashEditLayout,
+    /// Optional HTML `themeedit` layout template name (`themeedit_layout: ...`)
+    ThemeEditLayout,
+    /// Optional HTML modal layout template name (`modal_layout`, `modal-filepicker`, etc.)
+    ModalLayout(bashmenu_tui::ModalLayoutKind),
     /// Default menu item icon glyph definition (e.g., "{nf:>:#f105}")
     DefaultIcon,
+    /// Whether menu selection indicators are displayed by default for this theme
+    DisplayIndicators,
+    /// Whether menu item icons are displayed by default for this theme
+    DisplayIcons,
+    /// Whether menu hotkey shortcuts are displayed by default for this theme
+    DisplayShortcuts,
+    /// Whether menu dividers are displayed by default for this theme
+    DisplayDividers,
     /// Section divider rule character
     DividerChar,
     /// Section divider rule length expression
@@ -117,15 +143,25 @@ impl TokenItem {
         match &self.kind {
             TokenKind::Color(_) => TokenCategory::Colors,
             TokenKind::Border(_) => TokenCategory::Borders,
+            TokenKind::Layout
+            | TokenKind::NoteLayout
+            | TokenKind::MenuEditLayout
+            | TokenKind::ShortcutEditLayout
+            | TokenKind::BashEditLayout
+            | TokenKind::ThemeEditLayout
+            | TokenKind::ModalLayout(_) => TokenCategory::Layouts,
             TokenKind::WallpaperImage
             | TokenKind::WallpaperOpacity
             | TokenKind::WallpaperScaling
             | TokenKind::WallpaperMode
             | TokenKind::WallpaperClustering
             | TokenKind::WallpaperQuantization
-            | TokenKind::Layout
             | TokenKind::Indicator
             | TokenKind::DefaultIcon
+            | TokenKind::DisplayIndicators
+            | TokenKind::DisplayIcons
+            | TokenKind::DisplayShortcuts
+            | TokenKind::DisplayDividers
             | TokenKind::DividerChar
             | TokenKind::DividerLength
             | TokenKind::MarqueeChar
@@ -372,30 +408,13 @@ impl ThemeEditorState {
                 }
             };
 
-            // Try reading active theme from bashmenu.yml respecting active RuntimePathMode
+            // Try reading active theme from bashmenu.yml strictly respecting active RuntimePathMode
             let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
-            if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
-                if let Some(name) = check_cfg(&cfg) {
-                    return Some(name);
-                }
-            }
-            if matches!(
-                bashmenu_core::get_runtime_path_mode(),
-                bashmenu_core::RuntimePathMode::Standard
-            ) {
-                if let Ok(home) = std::env::var("HOME") {
-                    let cfg_path = PathBuf::from(home).join(".config/bashmenu/bashmenu.yml");
-                    if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
-                        if let Some(name) = check_cfg(&cfg) {
-                            return Some(name);
-                        }
+            if !cfg_path.as_os_str().is_empty() {
+                if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
+                    if let Some(name) = check_cfg(&cfg) {
+                        return Some(name);
                     }
-                }
-            }
-            let cur_cfg = PathBuf::from("bashmenu.yml");
-            if let Ok(cfg) = bashmenu_core::load_config(&cur_cfg) {
-                if let Some(name) = check_cfg(&cfg) {
-                    return Some(name);
                 }
             }
             if themes.contains_key("dracula") {
@@ -422,10 +441,66 @@ impl ThemeEditorState {
         };
 
         let tokens = vec![
-            // Theme Attributes: Layout, Indicator, Wallpaper, Divider, Marquee
+            // Layouts: Program & Modal HTML Layout Templates
             TokenItem {
-                label: "Layout".to_string(),
+                label: "BashMenu Layout".to_string(),
                 kind: TokenKind::Layout,
+            },
+            TokenItem {
+                label: "Note Layout".to_string(),
+                kind: TokenKind::NoteLayout,
+            },
+            TokenItem {
+                label: "MenuEdit Layout".to_string(),
+                kind: TokenKind::MenuEditLayout,
+            },
+            TokenItem {
+                label: "ShortcutEdit Layout".to_string(),
+                kind: TokenKind::ShortcutEditLayout,
+            },
+            TokenItem {
+                label: "BashEdit Layout".to_string(),
+                kind: TokenKind::BashEditLayout,
+            },
+            TokenItem {
+                label: "ThemeEdit Layout".to_string(),
+                kind: TokenKind::ThemeEditLayout,
+            },
+            TokenItem {
+                label: "Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Universal),
+            },
+            TokenItem {
+                label: "Grid Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::GridPicker),
+            },
+            TokenItem {
+                label: "Color Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::ColorPicker),
+            },
+            TokenItem {
+                label: "File Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::FilePicker),
+            },
+            TokenItem {
+                label: "Wallpaper Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Background),
+            },
+            TokenItem {
+                label: "SpellCheck Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::SpellCheck),
+            },
+            TokenItem {
+                label: "Item Edit Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::ItemEdit),
+            },
+            TokenItem {
+                label: "Leader Settings Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Leaders),
+            },
+            TokenItem {
+                label: "Shortcut Modal Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::ShortcutEdit),
             },
             TokenItem {
                 label: "Indicator".to_string(),
@@ -434,6 +509,22 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Default Icon".to_string(),
                 kind: TokenKind::DefaultIcon,
+            },
+            TokenItem {
+                label: "Display Indicator".to_string(),
+                kind: TokenKind::DisplayIndicators,
+            },
+            TokenItem {
+                label: "Display Icon".to_string(),
+                kind: TokenKind::DisplayIcons,
+            },
+            TokenItem {
+                label: "Display Shortcut".to_string(),
+                kind: TokenKind::DisplayShortcuts,
+            },
+            TokenItem {
+                label: "Display Divider".to_string(),
+                kind: TokenKind::DisplayDividers,
             },
             TokenItem {
                 label: "Wallpaper Image".to_string(),
@@ -519,6 +610,10 @@ impl ThemeEditorState {
                 kind: TokenKind::Color("border".to_string()),
             },
             TokenItem {
+                label: "Inner Border".to_string(),
+                kind: TokenKind::Color("inner_border".to_string()),
+            },
+            TokenItem {
                 label: "Divider Color".to_string(),
                 kind: TokenKind::Color("divider".to_string()),
             },
@@ -597,6 +692,10 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Whitespace Color".to_string(),
                 kind: TokenKind::Color("whitespace".to_string()),
+            },
+            TokenItem {
+                label: "Column Ruler".to_string(),
+                kind: TokenKind::Color("column_ruler".to_string()),
             },
             // Syntax Highlighting Tokens
             TokenItem {
@@ -833,6 +932,46 @@ impl ThemeEditorState {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("[ default ]")
                 .to_string(),
+            TokenKind::NoteLayout => self
+                .current_theme
+                .note_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::MenuEditLayout => self
+                .current_theme
+                .menuedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::ShortcutEditLayout => self
+                .current_theme
+                .shortcutedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::BashEditLayout => self
+                .current_theme
+                .bashedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::ThemeEditLayout => self
+                .current_theme
+                .themeedit_layout
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
+            TokenKind::ModalLayout(kind) => self
+                .get_modal_layout(*kind)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("[ default ]")
+                .to_string(),
             TokenKind::Indicator => {
                 let raw = self.current_theme.indicator.as_deref().unwrap_or("> ");
                 let resolved = bashmenu_core::resolve_glyph(raw, true);
@@ -849,6 +988,34 @@ impl ThemeEditorState {
                     format!("'{}' ({})", resolved, raw)
                 } else {
                     format!("'{}'", raw)
+                }
+            }
+            TokenKind::DisplayIndicators => {
+                if self.current_theme.display_indicators.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::DisplayIcons => {
+                if self.current_theme.display_icons.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::DisplayShortcuts => {
+                if self.current_theme.display_shortcuts.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::DisplayDividers => {
+                if self.current_theme.display_dividers.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
                 }
             }
             TokenKind::DividerChar => {
@@ -951,6 +1118,28 @@ impl ThemeEditorState {
         }
     }
 
+    /// Returns the resolved color for a color token's sidebar swatch (`Some(Color::Reset)`
+    /// for transparent/default tokens, `None` for non-color tokens).
+    pub fn get_token_swatch_color(&self, token: &TokenItem) -> Option<Color> {
+        let TokenKind::Color(key) = &token.kind else {
+            return None;
+        };
+        let raw_disp = if self.is_color_token_inherited(key) {
+            resolve_activity_display(&self.current_theme, ThemeActivity::MainMenu, key)
+        } else {
+            resolve_activity_display(&self.current_theme, self.active_activity(), key)
+        };
+        if raw_disp.eq_ignore_ascii_case("Transparent") || raw_disp.eq_ignore_ascii_case("Default")
+        {
+            return Some(Color::Reset);
+        }
+        Some(resolve_activity_color(
+            &self.current_theme,
+            self.active_activity(),
+            key,
+        ))
+    }
+
     /// Updates a 256-color palette token entry with the specified color index.
     pub fn set_color_token(&mut self, key: &str, color_idx: u8) {
         self.set_color_token_value(key, Color::Indexed(color_idx));
@@ -973,10 +1162,32 @@ impl ThemeEditorState {
         let Some(c_map) = &self.current_theme.colors_256 else {
             return true;
         };
-        match find_tier_token_value(c_map, activity, key) {
+        let scalar_inherited = match find_tier_token_value(c_map, activity, key) {
             None => true,
             Some(val) => is_token_value_inherited_for_key(key, val),
+        };
+        if !scalar_inherited {
+            return false;
         }
+        // Paired `*_text` tokens also inherit from their paired array's fg slot (`seq[0]`)
+        // in the same activity map if that slot is concrete.
+        let pair_key = match key {
+            "highlight_text" => Some("highlight"),
+            "selected_tab_text" => Some("selected_tab"),
+            "input_box_text" => Some("input_box"),
+            "input_box_unfocused_text" => Some("input_box_unfocused"),
+            _ => None,
+        };
+        if let Some(pk) = pair_key {
+            if let Some(val) = find_tier_token_value(c_map, activity, pk) {
+                if let Some(fg) = val.as_array().and_then(|s| s.first()) {
+                    if !is_inherited_color_value(fg) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Resets an activity override token to `-1` (or `[-1, -1]`) across tiers.
@@ -1061,6 +1272,30 @@ impl ThemeEditorState {
                 self.set_layout(None);
                 Some("Layout reset to default".to_string())
             }
+            TokenKind::NoteLayout => {
+                self.set_note_layout(None);
+                Some("Note layout reset to default".to_string())
+            }
+            TokenKind::MenuEditLayout => {
+                self.set_menuedit_layout(None);
+                Some("MenuEdit layout reset to default".to_string())
+            }
+            TokenKind::ShortcutEditLayout => {
+                self.set_shortcutedit_layout(None);
+                Some("ShortcutEdit layout reset to default".to_string())
+            }
+            TokenKind::BashEditLayout => {
+                self.set_bashedit_layout(None);
+                Some("BashEdit layout reset to default".to_string())
+            }
+            TokenKind::ThemeEditLayout => {
+                self.set_themeedit_layout(None);
+                Some("ThemeEdit layout reset to default".to_string())
+            }
+            TokenKind::ModalLayout(kind) => {
+                self.set_modal_layout(kind, None);
+                Some(format!("{} layout reset to default", kind.display_name()))
+            }
             TokenKind::Indicator => {
                 let default_ind = Self::create_default_theme()
                     .indicator
@@ -1074,6 +1309,26 @@ impl ThemeEditorState {
                     "Default icon reset to '{}'",
                     bashmenu_core::DEFAULT_ITEM_ICON
                 ))
+            }
+            TokenKind::DisplayIndicators => {
+                self.current_theme.display_indicators = None;
+                self.is_modified = true;
+                Some("Display Indicator reset to default (true)".to_string())
+            }
+            TokenKind::DisplayIcons => {
+                self.current_theme.display_icons = None;
+                self.is_modified = true;
+                Some("Display Icon reset to default (true)".to_string())
+            }
+            TokenKind::DisplayShortcuts => {
+                self.current_theme.display_shortcuts = None;
+                self.is_modified = true;
+                Some("Display Shortcut reset to default (true)".to_string())
+            }
+            TokenKind::DisplayDividers => {
+                self.current_theme.display_dividers = None;
+                self.is_modified = true;
+                Some("Display Divider reset to default (true)".to_string())
             }
             TokenKind::Border(ref key) => {
                 let mono = Self::create_default_theme();
@@ -1331,58 +1586,55 @@ impl ThemeEditorState {
         }
     }
 
-    /// Auto-derives theme colors based on the colors of the configured background wallpaper image.
+    /// Returns `true` if the current theme has Main Menu color tokens configured
+    /// that can be used as a fallback derivation source when no wallpaper image is set.
+    pub fn has_main_menu_colors(&self) -> bool {
+        bashmenu_tui::theme_has_main_menu_colors(&self.current_theme)
+    }
+
+    /// Auto-derives theme colors from the configured background wallpaper image, or
+    /// falls back to deriving from the theme's existing Main Menu color palette when
+    /// no wallpaper image is set.
     pub fn derive_colors_from_wallpaper(&mut self) -> std::result::Result<String, String> {
-        let img_str = self
+        let img_opt = self
             .current_theme
             .wallpaper_config()
             .and_then(|wp| wp.image)
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "No background wallpaper image configured on this theme".to_string())?;
+            .filter(|s| !s.is_empty());
 
-        let resolved_path = bashmenu_tui::resolve_wallpaper_path(&img_str)
-            .ok_or_else(|| format!("Wallpaper image file not found: {}", img_str))?;
+        let (mut derived, source_label) = if let Some(img_str) = img_opt {
+            let resolved_path = bashmenu_tui::resolve_wallpaper_path(&img_str)
+                .ok_or_else(|| format!("Wallpaper image file not found: {}", img_str))?;
+            let derived = bashmenu_tui::derive_palette_from_image(&resolved_path)?;
+            let fname = resolved_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&img_str)
+                .to_string();
+            (derived, fname)
+        } else if self.has_main_menu_colors() {
+            let derived = bashmenu_tui::derive_palette_from_main_menu(&self.current_theme)?;
+            (derived, "Main Menu palette".to_string())
+        } else {
+            return Err("No background wallpaper image configured on this theme".to_string());
+        };
 
-        let derived = bashmenu_tui::derive_palette_from_image(&resolved_path)?;
-        let c_map = self
-            .current_theme
-            .colors_256
-            .get_or_insert_with(HashMap::new);
-
-        for (k, v) in derived {
-            c_map.insert(k, v);
-        }
-        // Clear legacy sub-table keys and reset all 6 activity override maps to -1
-        for legacy_key in [
-            "menu_editor",
-            "editor",
-            "modals",
-            "button_primary",
-            "button_error",
-            "button_cancel",
-            "button_success",
-        ] {
-            c_map.remove(legacy_key);
-        }
+        // Replace colors_256 wholesale so no stale tokens from the prior theme leak through,
+        // while preserving any populated activity sub-table (e.g. `syntax:`).
         for (act_key, act_map) in default_activity_overrides_map() {
-            c_map.insert(act_key, act_map);
+            derived.entry(act_key).or_insert(act_map);
         }
-
         // Also derive harmonious 16-color and 8-color fallback palette tiers
-        let c_map_16 = bashmenu_tui::downsample_palette_to_16(c_map);
-        let c_map_8 = bashmenu_tui::downsample_palette_to_8(c_map);
+        let c_map_16 = bashmenu_tui::downsample_palette_to_16(&derived);
+        let c_map_8 = bashmenu_tui::downsample_palette_to_8(&derived);
+        self.current_theme.colors_256 = Some(derived);
         self.current_theme.colors_16 = Some(c_map_16);
         self.current_theme.colors_8 = Some(c_map_8);
 
         self.is_modified = true;
-        let fname = resolved_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&img_str)
-            .to_string();
-        self.status_message = format!("Derived theme colors from '{}'", fname);
-        Ok(fname)
+        self.status_message = format!("Derived theme colors from '{}'", source_label);
+        Ok(source_label)
     }
 
     /// Retrieves the current 8-bit color index for a palette token key.
@@ -1432,6 +1684,116 @@ impl ThemeEditorState {
         self.status_message = match cleaned {
             Some(name) => format!("Updated layout to '{}'", name),
             None => "Reset layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML note layout template associated with this theme (`None`
+    /// clears the override so the theme inherits the default/configured note layout).
+    pub fn set_note_layout(&mut self, note_layout: Option<String>) {
+        let cleaned = note_layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.note_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated note layout to '{}'", name),
+            None => "Reset note layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML `menuedit` layout template associated with this theme.
+    pub fn set_menuedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.menuedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated menuedit layout to '{}'", name),
+            None => "Reset menuedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML `shortcutedit` layout template associated with this theme.
+    pub fn set_shortcutedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.shortcutedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated shortcutedit layout to '{}'", name),
+            None => "Reset shortcutedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML `bashedit` layout template associated with this theme.
+    pub fn set_bashedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.bashedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated bashedit layout to '{}'", name),
+            None => "Reset bashedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Updates the HTML `themeedit` layout template associated with this theme.
+    pub fn set_themeedit_layout(&mut self, layout: Option<String>) {
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        self.current_theme.themeedit_layout = cleaned.clone();
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated themeedit layout to '{}'", name),
+            None => "Reset themeedit layout to [ default ]".to_string(),
+        };
+    }
+
+    /// Reads the configured HTML modal layout template name for `kind` on the active theme.
+    pub fn get_modal_layout(&self, kind: bashmenu_tui::ModalLayoutKind) -> Option<&str> {
+        use bashmenu_tui::ModalLayoutKind as K;
+        match kind {
+            K::Universal => self.current_theme.modal_layout.as_deref(),
+            K::GridPicker => self.current_theme.gridpicker_layout.as_deref(),
+            K::ColorPicker => self.current_theme.colorpicker_layout.as_deref(),
+            K::FilePicker => self.current_theme.filepicker_layout.as_deref(),
+            K::Background => self.current_theme.background_layout.as_deref(),
+            K::SpellCheck => self.current_theme.spellcheck_layout.as_deref(),
+            K::ItemEdit => self.current_theme.itemedit_layout.as_deref(),
+            K::Leaders => self.current_theme.leaders_layout.as_deref(),
+            K::ShortcutEdit => self.current_theme.shortcut_modal_layout.as_deref(),
+        }
+    }
+
+    /// Updates the HTML modal layout template associated with `kind` on the active theme.
+    pub fn set_modal_layout(
+        &mut self,
+        kind: bashmenu_tui::ModalLayoutKind,
+        layout: Option<String>,
+    ) {
+        use bashmenu_tui::ModalLayoutKind as K;
+        let cleaned = layout
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("[ default ]"));
+        match kind {
+            K::Universal => self.current_theme.modal_layout = cleaned.clone(),
+            K::GridPicker => self.current_theme.gridpicker_layout = cleaned.clone(),
+            K::ColorPicker => self.current_theme.colorpicker_layout = cleaned.clone(),
+            K::FilePicker => self.current_theme.filepicker_layout = cleaned.clone(),
+            K::Background => self.current_theme.background_layout = cleaned.clone(),
+            K::SpellCheck => self.current_theme.spellcheck_layout = cleaned.clone(),
+            K::ItemEdit => self.current_theme.itemedit_layout = cleaned.clone(),
+            K::Leaders => self.current_theme.leaders_layout = cleaned.clone(),
+            K::ShortcutEdit => self.current_theme.shortcut_modal_layout = cleaned.clone(),
+        }
+        self.is_modified = true;
+        self.status_message = match cleaned {
+            Some(name) => format!("Updated {} layout to '{}'", kind.display_name(), name),
+            None => format!("Reset {} layout to [ default ]", kind.display_name()),
         };
     }
 
@@ -1540,6 +1902,42 @@ impl ThemeEditorState {
         }
     }
 
+    /// Toggles `display_indicators` default on the active theme.
+    pub fn toggle_display_indicators(&mut self) -> bool {
+        let next = !self.current_theme.display_indicators.unwrap_or(true);
+        self.current_theme.display_indicators = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Indicator set to {next}");
+        next
+    }
+
+    /// Toggles `display_icons` default on the active theme.
+    pub fn toggle_display_icons(&mut self) -> bool {
+        let next = !self.current_theme.display_icons.unwrap_or(true);
+        self.current_theme.display_icons = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Icon set to {next}");
+        next
+    }
+
+    /// Toggles `display_shortcuts` default on the active theme.
+    pub fn toggle_display_shortcuts(&mut self) -> bool {
+        let next = !self.current_theme.display_shortcuts.unwrap_or(true);
+        self.current_theme.display_shortcuts = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Shortcut set to {next}");
+        next
+    }
+
+    /// Toggles `display_dividers` default on the active theme.
+    pub fn toggle_display_dividers(&mut self) -> bool {
+        let next = !self.current_theme.display_dividers.unwrap_or(true);
+        self.current_theme.display_dividers = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Display Divider set to {next}");
+        next
+    }
+
     /// Toggles the toast layout style between Bar and Framed.
     pub fn toggle_toast_style(&mut self) -> ToastStyle {
         let next = self.get_toast_style().toggle();
@@ -1591,6 +1989,12 @@ impl ThemeEditorState {
         let rows = self.visible_rows();
         if self.selected_row >= rows.len() {
             self.selected_row = rows.len().saturating_sub(1);
+        }
+        if self.expanded_categories.is_empty() {
+            self.selected_idx = 0;
+            self.scroll_offset = 0;
+        } else if self.scroll_offset > self.selected_row {
+            self.scroll_offset = self.selected_row;
         }
         self.sync_selected_idx_from_row(&rows);
     }
@@ -1687,6 +2091,12 @@ impl ThemeEditorState {
             self.scroll_offset = active_pos;
         } else if active_pos >= self.scroll_offset + viewport_h {
             self.scroll_offset = active_pos.saturating_sub(viewport_h - 1);
+        }
+        if !self.expanded_categories.is_empty() {
+            let max_scroll = rows.len().saturating_sub(viewport_h);
+            if self.scroll_offset > max_scroll {
+                self.scroll_offset = max_scroll;
+            }
         }
     }
 
@@ -1908,12 +2318,32 @@ impl ThemeEditorState {
                 TokenKind::Color(k) => k == key,
                 TokenKind::Border(k) => k == key,
                 TokenKind::Layout => key == "layout",
+                TokenKind::NoteLayout => key == "note_layout",
+                TokenKind::MenuEditLayout => key == "menuedit_layout",
+                TokenKind::ShortcutEditLayout => key == "shortcutedit_layout",
+                TokenKind::BashEditLayout => key == "bashedit_layout",
+                TokenKind::ThemeEditLayout => key == "themeedit_layout",
+                TokenKind::ModalLayout(kind) => match kind {
+                    bashmenu_tui::ModalLayoutKind::Universal => key == "modal_layout",
+                    bashmenu_tui::ModalLayoutKind::GridPicker => key == "gridpicker_layout",
+                    bashmenu_tui::ModalLayoutKind::ColorPicker => key == "colorpicker_layout",
+                    bashmenu_tui::ModalLayoutKind::FilePicker => key == "filepicker_layout",
+                    bashmenu_tui::ModalLayoutKind::Background => key == "background_layout",
+                    bashmenu_tui::ModalLayoutKind::SpellCheck => key == "spellcheck_layout",
+                    bashmenu_tui::ModalLayoutKind::ItemEdit => key == "itemedit_layout",
+                    bashmenu_tui::ModalLayoutKind::Leaders => key == "leaders_layout",
+                    bashmenu_tui::ModalLayoutKind::ShortcutEdit => key == "shortcut_modal_layout",
+                },
                 TokenKind::Indicator => {
                     key == "indicator" || key == "selection_indicator" || key == "cursor_indicator"
                 }
                 TokenKind::DefaultIcon => {
                     key == "default_icon" || key == "icon" || key == "menu_icon"
                 }
+                TokenKind::DisplayIndicators => key == "display_indicators",
+                TokenKind::DisplayIcons => key == "display_icons",
+                TokenKind::DisplayShortcuts => key == "display_shortcuts",
+                TokenKind::DisplayDividers => key == "display_dividers",
                 TokenKind::DividerChar => key == "divider_char",
                 TokenKind::DividerLength => key == "divider_length",
                 TokenKind::MarqueeChar => key == "marquee_char",
@@ -1969,6 +2399,10 @@ impl ThemeEditorState {
                                 && (key == "ws"
                                     || key == "whitespace_color"
                                     || key == "indent_guide"))
+                            || (k == "column_ruler"
+                                && (key == "column_ruler"
+                                    || key == "ruler"
+                                    || key == "colorcolumn"))
                             || (k == "shadow" && (key == "shadow_color" || key == "drop_shadow"))
                             || (k == "modal_yes_button"
                                 && (key == "yes_button" || key == "modal_yes"))
@@ -2138,9 +2572,7 @@ fn format_yaml_token_display(
                         return Some(s);
                     }
                 }
-                if matches!(key, "highlight" | "input_box" | "input_box_unfocused") {
-                    return None;
-                }
+                return None;
             }
             if let Some(fg_val) = seq.first() {
                 if let Some(s) = format_yaml_scalar_value(fg_val) {
@@ -2248,17 +2680,6 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
                                 }
                             }
                         }
-                        if key == "selection" || key == "selected_tab" {
-                            if let Some(fg) = seq.first() {
-                                if !is_inherited_color_value(fg) {
-                                    if let Some(c) = bashmenu_tui::parse_color_value(fg) {
-                                        if c != Color::Reset {
-                                            return Some(c);
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 return None;
@@ -2287,65 +2708,71 @@ fn resolve_activity_color(theme: &Theme, activity: ThemeActivity, key: &str) -> 
 
     match key {
         "background" => styles.background,
-        "title" => styles.title.fg.unwrap_or(Color::White),
-        "text" => styles.text.fg.unwrap_or(Color::White),
-        "highlight" => styles.highlight.bg.unwrap_or(Color::Cyan),
-        "highlight_text" => styles.highlight.fg.unwrap_or(Color::Black),
+        "title" => styles.title.fg.unwrap_or(Color::Reset),
+        "text" => styles.text.fg.unwrap_or(Color::Reset),
+        "highlight" => styles.highlight.bg.unwrap_or(Color::Reset),
+        "highlight_text" => styles.highlight.fg.unwrap_or(Color::Reset),
         "selection" => styles
             .selection
             .bg
             .or(styles.selection.fg)
-            .unwrap_or(Color::Cyan),
+            .unwrap_or(Color::Reset),
         "selected_tab" => styles
             .selected_tab
             .bg
             .or(styles.selected_tab.fg)
-            .unwrap_or(Color::Cyan),
-        "selected_tab_text" => styles.selected_tab.fg.unwrap_or(Color::Black),
-        "input_box" => styles.input_box.bg.unwrap_or(Color::Indexed(236)),
-        "input_box_text" => styles.input_box.fg.unwrap_or(Color::Indexed(254)),
-        "input_box_unfocused" => styles.input_box_unfocused.bg.unwrap_or(Color::Indexed(234)),
-        "input_box_unfocused_text" => styles.input_box_unfocused.fg.unwrap_or(Color::Indexed(244)),
-        "unselected_tab" => styles.unselected_tab.fg.unwrap_or(Color::DarkGray),
-        "line_numbers" => styles.line_numbers.fg.unwrap_or(Color::DarkGray),
-        "whitespace" => styles.whitespace.fg.unwrap_or(Color::DarkGray),
+            .unwrap_or(Color::Reset),
+        "selected_tab_text" => styles.selected_tab.fg.unwrap_or(Color::Reset),
+        "input_box" => styles.input_box.bg.unwrap_or(Color::Reset),
+        "input_box_text" => styles.input_box.fg.unwrap_or(Color::Reset),
+        "input_box_unfocused" => styles.input_box_unfocused.bg.unwrap_or(Color::Reset),
+        "input_box_unfocused_text" => styles.input_box_unfocused.fg.unwrap_or(Color::Reset),
+        "unselected_tab" => styles.unselected_tab.fg.unwrap_or(Color::Reset),
+        "line_numbers" => styles.line_numbers.fg.unwrap_or(Color::Reset),
+        "whitespace" => styles.whitespace.fg.unwrap_or(Color::Reset),
+        "column_ruler" => styles
+            .column_ruler
+            .fg
+            .or(styles.column_ruler.bg)
+            .unwrap_or(Color::Reset),
         "border" => styles.border,
-        "divider" => styles.divider.fg.unwrap_or(Color::Cyan),
-        "accent" => styles.accent.fg.unwrap_or(Color::LightCyan),
-        "shortcut_key" => styles.shortcut_key.fg.unwrap_or(Color::Yellow),
-        "key_color" => styles.key_color.fg.unwrap_or(Color::Yellow),
-        "help_text" => styles.help_text.fg.unwrap_or(Color::Cyan),
-        "plugin" => styles.plugin.fg.unwrap_or(Color::Cyan),
-        "gutter" => styles.gutter.fg.unwrap_or(Color::DarkGray),
-        "footer" => styles.footer.fg.unwrap_or(Color::DarkGray),
-        "window_close_button" => styles.window_close_button.fg.unwrap_or(Color::Red),
-        "scrollbar" => styles.scrollbar.fg.unwrap_or(Color::Cyan),
-        "shadow" => styles.shadow.fg.unwrap_or(Color::DarkGray),
-        "modal_yes_button" => styles.modal_yes_button.fg.unwrap_or(Color::LightCyan),
-        "modal_no_button" => styles.modal_no_button.fg.unwrap_or(Color::LightRed),
-        "modal_cancel_button" => styles.modal_cancel_button.fg.unwrap_or(Color::DarkGray),
+        "inner_border" => styles.inner_border,
+        "divider" => styles.divider.fg.unwrap_or(Color::Reset),
+        "accent" => styles.accent.fg.unwrap_or(Color::Reset),
+        "shortcut_key" => styles.shortcut_key.fg.unwrap_or(Color::Reset),
+        "key_color" => styles.key_color.fg.unwrap_or(Color::Reset),
+        "help_text" => styles.help_text.fg.unwrap_or(Color::Reset),
+        "plugin" => styles.plugin.fg.unwrap_or(Color::Reset),
+        "gutter" => styles.gutter.fg.unwrap_or(Color::Reset),
+        "footer" => styles.footer.fg.unwrap_or(Color::Reset),
+        "window_close_button" => styles.window_close_button.fg.unwrap_or(Color::Reset),
+        "scrollbar" => styles.scrollbar.fg.unwrap_or(Color::Reset),
+        "shadow" => styles.shadow.fg.unwrap_or(Color::Reset),
+        "modal_yes_button" => styles.modal_yes_button.fg.unwrap_or(Color::Reset),
+        "modal_no_button" => styles.modal_no_button.fg.unwrap_or(Color::Reset),
+        "modal_cancel_button" => styles.modal_cancel_button.fg.unwrap_or(Color::Reset),
         "toast_info" => styles.toast_info,
         "toast_warning" => styles.toast_warning,
         "toast_error" => styles.toast_error,
-        "comment" => styles.syntax.comment.fg.unwrap_or(Color::DarkGray),
-        "keyword" => styles.syntax.keyword.fg.unwrap_or(Color::Magenta),
-        "type_name" => styles.syntax.type_name.fg.unwrap_or(Color::Yellow),
-        "function" => styles.syntax.function.fg.unwrap_or(Color::LightBlue),
-        "string" => styles.syntax.string.fg.unwrap_or(Color::Green),
-        "number" => styles.syntax.number.fg.unwrap_or(Color::LightRed),
-        "constant" => styles.syntax.constant.fg.unwrap_or(Color::LightMagenta),
-        "variable" => styles.syntax.variable.fg.unwrap_or(Color::White),
-        "operator" => styles.syntax.operator.fg.unwrap_or(Color::Cyan),
-        "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::LightYellow),
-        "heading" => styles.syntax.heading.fg.unwrap_or(Color::Cyan),
-        "heading_2" => styles.syntax.heading_2.fg.unwrap_or(Color::Cyan),
-        "heading_3" => styles.syntax.heading_3.fg.unwrap_or(Color::LightYellow),
-        "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::LightYellow),
-        "code" => styles.syntax.code.fg.unwrap_or(Color::Green),
-        "link" => styles.syntax.link.fg.unwrap_or(Color::LightBlue),
-        "quote" => styles.syntax.quote.fg.unwrap_or(Color::DarkGray),
-        "punctuation" => styles.syntax.punctuation.fg.unwrap_or(Color::Gray),
-        _ => Color::White,
+        "comment" => styles.syntax.comment.fg.unwrap_or(Color::Reset),
+        "keyword" => styles.syntax.keyword.fg.unwrap_or(Color::Reset),
+        "type_name" => styles.syntax.type_name.fg.unwrap_or(Color::Reset),
+        "function" => styles.syntax.function.fg.unwrap_or(Color::Reset),
+        "string" => styles.syntax.string.fg.unwrap_or(Color::Reset),
+        "number" => styles.syntax.number.fg.unwrap_or(Color::Reset),
+        "constant" => styles.syntax.constant.fg.unwrap_or(Color::Reset),
+        "variable" => styles.syntax.variable.fg.unwrap_or(Color::Reset),
+        "operator" => styles.syntax.operator.fg.unwrap_or(Color::Reset),
+        "attribute" => styles.syntax.attribute.fg.unwrap_or(Color::Reset),
+        "heading" => styles.syntax.heading.fg.unwrap_or(Color::Reset),
+        "heading_2" => styles.syntax.heading_2.fg.unwrap_or(Color::Reset),
+        "heading_3" => styles.syntax.heading_3.fg.unwrap_or(Color::Reset),
+        "emphasis" => styles.syntax.emphasis.fg.unwrap_or(Color::Reset),
+        "code" => styles.syntax.code.fg.unwrap_or(Color::Reset),
+        "link" => styles.syntax.link.fg.unwrap_or(Color::Reset),
+        "quote" => styles.syntax.quote.fg.unwrap_or(Color::Reset),
+        "punctuation" => styles.syntax.punctuation.fg.unwrap_or(Color::Reset),
+        _ => Color::Reset,
     }
 }
 
@@ -2625,6 +3052,45 @@ pub fn get_token_preview_spans(
                 ));
             }
         }
+        TokenKind::Color(key) if key == "inner_border" => {
+            let push_box = |spans: &mut Vec<(u16, u16, u16)>, r: Rect| {
+                if r.width < 2 || r.height < 2 {
+                    return;
+                }
+                let by = r.bottom().saturating_sub(1);
+                spans.push((r.y, r.x, r.right()));
+                spans.push((by, r.x, r.right()));
+                for y in (r.y + 1)..by {
+                    spans.push((y, r.x, r.x + 1));
+                    spans.push((y, r.right().saturating_sub(1), r.right()));
+                }
+            };
+            match mode {
+                PreviewMode::MenuEditor => {
+                    let footer_y = bot_y.saturating_sub(1);
+                    let panels_y = content_start_y;
+                    let panels_h = footer_y.saturating_sub(panels_y);
+                    let left_w = p_avail_w / 2;
+                    let right_w = p_avail_w.saturating_sub(left_w);
+                    push_box(&mut spans, Rect::new(p_inner_x, panels_y, left_w, panels_h));
+                    push_box(
+                        &mut spans,
+                        Rect::new(p_inner_x + left_w, panels_y, right_w, panels_h),
+                    );
+                }
+                PreviewMode::ThemeEditor => {
+                    let layout = preview::theme_editor_preview_layout(right_area);
+                    if layout.has_split {
+                        push_box(&mut spans, layout.tree_rect);
+                        push_box(&mut spans, layout.tabs_rect);
+                        if layout.has_sample {
+                            push_box(&mut spans, layout.sample_rect);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         TokenKind::Border(key) if key == "border_horizontal" => {
             spans.push((
                 right_area.y,
@@ -2767,13 +3233,11 @@ pub fn get_token_preview_spans(
         TokenKind::Color(key) if key == "highlight" || key == "highlight_text" => match mode {
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;
-                let status_y = bot_y.saturating_sub(2);
                 spans.push((
                     content_start_y + 4,
                     p_inner_x + 7,
                     (p_inner_x + 23).min(max_x),
                 ));
-                spans.push((status_y, p_inner_x, max_x));
             }
             PreviewMode::MenuEditor => {
                 let left_w = p_avail_w / 2;
@@ -2816,10 +3280,12 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 1, p_inner_x + 1, p_inner_x + left_w - 1));
             }
             _ => {
+                let menu_x = right_area.x + 3;
+                let menu_w = right_area.width.saturating_sub(6);
                 if key == "highlight_text" {
-                    spans.push((content_start_y, p_inner_x + 2, p_inner_x + 28));
+                    spans.push((content_start_y, menu_x + 2, menu_x + 28));
                 } else {
-                    spans.push((content_start_y, p_inner_x, p_inner_x + p_avail_w));
+                    spans.push((content_start_y, menu_x, menu_x + menu_w));
                 }
             }
         },
@@ -2932,7 +3398,7 @@ pub fn get_token_preview_spans(
         }
         TokenKind::Color(key) if key == "line_numbers" => {
             if mode == PreviewMode::TextEditor {
-                let rows_end = right_area.y + right_area.height.saturating_sub(3);
+                let rows_end = bot_y.saturating_sub(4);
                 for row in 0..7_u16 {
                     let y = content_start_y + 2 + row;
                     if y >= rows_end {
@@ -2944,7 +3410,7 @@ pub fn get_token_preview_spans(
         }
         TokenKind::Color(key) if key == "whitespace" => {
             if mode == PreviewMode::TextEditor {
-                let rows_end = right_area.y + right_area.height.saturating_sub(3);
+                let rows_end = bot_y.saturating_sub(4);
                 for row in [2_u16, 3, 5] {
                     let y = content_start_y + 2 + row;
                     if y < rows_end {
@@ -2959,10 +3425,21 @@ pub fn get_token_preview_spans(
                 ));
             }
         }
+        TokenKind::Color(key) if key == "column_ruler" => {
+            if mode == PreviewMode::TextEditor {
+                let rows_end = bot_y.saturating_sub(4);
+                let ruler_x = p_inner_x + 40u16.min(p_avail_w.saturating_sub(2));
+                if ruler_x > p_inner_x + 5 && ruler_x < p_inner_x + p_avail_w {
+                    for y in (content_start_y + 2)..rows_end {
+                        spans.push((y, ruler_x, ruler_x + 1));
+                    }
+                }
+            }
+        }
         TokenKind::Color(key) if key == "text" => match mode {
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;
-                let rows_end = right_area.y + right_area.height.saturating_sub(3);
+                let rows_end = bot_y.saturating_sub(4);
                 let text_rows: [(u16, u16, u16); 5] =
                     [(0, 5, 21), (1, 5, 14), (3, 7, 24), (4, 5, 10), (5, 7, 30)];
                 for (r, x0, x1) in text_rows {
@@ -2971,6 +3448,8 @@ pub fn get_token_preview_spans(
                         spans.push((y, p_inner_x + x0, (p_inner_x + x1).min(max_x)));
                     }
                 }
+                let status_y = bot_y.saturating_sub(1);
+                spans.push((status_y, p_inner_x, (p_inner_x + 18).min(max_x)));
             }
             PreviewMode::Modals => {
                 let p_avail_h = right_area.height.saturating_sub(4);
@@ -3097,6 +3576,13 @@ pub fn get_token_preview_spans(
             PreviewMode::TextEditor => {
                 let max_x = p_inner_x + p_avail_w;
                 spans.push((content_start_y, p_inner_x + 30, (p_inner_x + 35).min(max_x)));
+                let status_y = bot_y.saturating_sub(1);
+                let total_badges_w: u16 = 17;
+                if max_x > p_inner_x + 19 + total_badges_w {
+                    let b0 = max_x.saturating_sub(total_badges_w + 1);
+                    spans.push((status_y, b0, b0 + 3));
+                    spans.push((status_y, b0 + 5, b0 + 8));
+                }
             }
             PreviewMode::MenuEditor => {
                 let left_w = p_avail_w / 2;
@@ -3156,13 +3642,7 @@ pub fn get_token_preview_spans(
             }
         }
         TokenKind::Color(key) if key == "shortcut_key" => match mode {
-            PreviewMode::TextEditor => {
-                let footer_y = bot_y.saturating_sub(1);
-                spans.push((footer_y, p_inner_x, p_inner_x + 3));
-                spans.push((footer_y, p_inner_x + 9, p_inner_x + 12));
-                spans.push((footer_y, p_inner_x + 18, p_inner_x + 21));
-                spans.push((footer_y, p_inner_x + 27, p_inner_x + 30));
-            }
+            PreviewMode::TextEditor => {}
             PreviewMode::MenuEditor => {
                 let left_w = p_avail_w / 2;
                 let right_w = p_avail_w.saturating_sub(left_w);
@@ -3196,21 +3676,46 @@ pub fn get_token_preview_spans(
             }
             _ => {
                 // Shortcut keys in inactive menu items (active item shortcut adopts highlight_text)
-                spans.push((content_start_y + 1, p_inner_x + 6, p_inner_x + 9));
-                spans.push((content_start_y + 2, p_inner_x + 6, p_inner_x + 9));
-                spans.push((content_start_y + 4, p_inner_x + 6, p_inner_x + 9));
+                // `menu.html` uses padding="1 2 0 2" -> inner_x = right_area.x + 3
+                let menu_x = right_area.x + 3;
+                spans.push((content_start_y + 1, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 2, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 4, menu_x + 6, menu_x + 9));
             }
         },
-        TokenKind::Indicator => {
-            let ind_w = preview_styles.indicator_symbol.width().max(2) as u16;
-            spans.push((content_start_y, p_inner_x, p_inner_x + ind_w));
+        TokenKind::Indicator | TokenKind::DisplayIndicators => {
+            if preview_styles.display_indicators {
+                let menu_x = right_area.x + 3;
+                let ind_w = preview_styles.indicator_symbol.width().max(2) as u16;
+                spans.push((content_start_y, menu_x, menu_x + ind_w));
+            }
         }
-        TokenKind::DefaultIcon => {
-            spans.push((content_start_y + 2, p_inner_x + 2, p_inner_x + 6));
+        TokenKind::DefaultIcon | TokenKind::DisplayIcons => {
+            if preview_styles.display_icons {
+                let menu_x = right_area.x + 3;
+                spans.push((content_start_y + 2, menu_x + 2, menu_x + 6));
+            }
+        }
+        TokenKind::DisplayShortcuts => {
+            if preview_styles.display_shortcuts {
+                let menu_x = right_area.x + 3;
+                spans.push((content_start_y + 1, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 2, menu_x + 6, menu_x + 9));
+                spans.push((content_start_y + 4, menu_x + 6, menu_x + 9));
+            }
+        }
+        TokenKind::DisplayDividers => {
+            if preview_styles.display_dividers {
+                spans.push((content_start_y + 3, p_inner_x, p_inner_x + p_avail_w));
+            }
         }
         TokenKind::Color(key) if key == "divider" => match mode {
             PreviewMode::TextEditor => {
                 spans.push((content_start_y + 1, p_inner_x, p_inner_x + p_avail_w));
+                let divider_y = bot_y.saturating_sub(4);
+                if divider_y > content_start_y + 1 {
+                    spans.push((divider_y, p_inner_x, p_inner_x + p_avail_w));
+                }
             }
             PreviewMode::Modals => {
                 let p_avail_h = right_area.height.saturating_sub(4);
@@ -3283,7 +3788,17 @@ pub fn get_token_preview_spans(
                     }
                 }
             }
-            PreviewMode::TextEditor | PreviewMode::MenuEditor | PreviewMode::ShortcutEditor => {
+            PreviewMode::TextEditor => {
+                let help_r1_y = bot_y.saturating_sub(3);
+                let help_r2_y = bot_y.saturating_sub(2);
+                if help_r1_y > content_start_y + 1 {
+                    spans.push((help_r1_y, p_inner_x, p_inner_x + p_avail_w));
+                }
+                if help_r2_y > content_start_y + 1 {
+                    spans.push((help_r2_y, p_inner_x, p_inner_x + p_avail_w));
+                }
+            }
+            PreviewMode::MenuEditor | PreviewMode::ShortcutEditor => {
                 let footer_y = bot_y.saturating_sub(1);
                 spans.push((footer_y, p_inner_x, p_inner_x + p_avail_w));
             }
@@ -3300,6 +3815,15 @@ pub fn get_token_preview_spans(
             }
         }
         TokenKind::Color(key) if key == "gutter" => match mode {
+            PreviewMode::TextEditor => {
+                let max_x = p_inner_x + p_avail_w;
+                let status_y = bot_y.saturating_sub(1);
+                let total_badges_w: u16 = 17;
+                if max_x > p_inner_x + 19 + total_badges_w {
+                    let b0 = max_x.saturating_sub(total_badges_w + 1);
+                    spans.push((status_y, b0 + 10, b0 + 12));
+                }
+            }
             PreviewMode::Modals => {
                 let p_avail_h = right_area.height.saturating_sub(4);
                 let mod_w = (p_avail_w.saturating_sub(4)).clamp(32, 50);
@@ -3471,83 +3995,60 @@ pub fn get_token_preview_spans(
 }
 
 /// Returns the default directory when looking for wallpaper images.
-///
-/// Prioritizes the repository's `assets/wallpapers` directory across multiple discovery
-/// strategies:
-/// 1. `$BASHMENU_DIR/assets/wallpapers` if `$BASHMENU_DIR` environment variable is set.
-/// 2. Ancestor traversal from the current working directory (`CWD`) looking for `assets/wallpapers`.
-/// 3. Ancestor traversal from the current executable looking for `assets/wallpapers`.
-/// 4. Compile-time `$CARGO_MANIFEST_DIR` ancestor traversal.
-/// 5. Standard user config (`~/.config/bashmenu/assets/wallpapers` or `~/.config/bashmenu/wallpapers`)
-///    and system share directories (`/usr/local/share/bashmenu/assets/wallpapers`, `/opt/bashmenu/assets/wallpapers`).
-/// 6. Falls back to CWD if no wallpapers directory is found.
+/// Returns the default directory to open in the wallpaper file picker,
+/// strictly respecting the active [`bashmenu_core::RuntimePathMode`]:
+/// - `--repo`: `<dev_dir>/assets/wallpapers`
+/// - `--local`: `<config_dir>/assets/wallpapers` (or `<config_dir>/wallpapers`, else `<config_dir>`)
+/// - `--no-config`: `<cwd>`
+/// - Standard: `~/.config/bashmenu/assets/wallpapers` (or `~/.config/bashmenu/wallpapers`,
+///   `/usr/local/share/bashmenu/assets/wallpapers`, `/opt/bashmenu/assets/wallpapers`,
+///   else `~/.config/bashmenu`).
 pub fn default_wallpaper_dir() -> PathBuf {
-    use std::path::Path;
-
-    // 1. Check $BASHMENU_DIR/assets/wallpapers
-    if let Ok(bdir) = std::env::var("BASHMENU_DIR") {
-        let p = PathBuf::from(bdir).join("assets/wallpapers");
-        if p.is_dir() {
-            return p;
-        }
-    }
-
-    // 2. Search upward from current working directory
-    if let Ok(cwd) = std::env::current_dir() {
-        let mut cur: Option<&Path> = Some(&cwd);
-        while let Some(dir) = cur {
-            let p = dir.join("assets/wallpapers");
-            if p.is_dir() {
-                return p;
+    match bashmenu_core::get_runtime_path_mode() {
+        bashmenu_core::RuntimePathMode::Repo { dev_dir } => {
+            let repo_wp = dev_dir.join("assets/wallpapers");
+            if repo_wp.is_dir() {
+                return repo_wp;
             }
-            cur = dir.parent();
-        }
-    }
-
-    // 3. Search upward from current executable directory
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cur = exe.parent();
-        while let Some(dir) = cur {
-            let p = dir.join("assets/wallpapers");
-            if p.is_dir() {
-                return p;
+            let defaults_wp = dev_dir.join("defaults/assets/wallpapers");
+            if defaults_wp.is_dir() {
+                return defaults_wp;
             }
-            cur = dir.parent();
+            dev_dir.join("defaults")
         }
-    }
-
-    // 4. Compile-time CARGO_MANIFEST_DIR fallback (for developer builds / checkouts)
-    if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
-        let mut cur = Path::new(manifest).parent();
-        while let Some(dir) = cur {
-            let p = dir.join("assets/wallpapers");
-            if p.is_dir() {
-                return p;
+        bashmenu_core::RuntimePathMode::Local { config_dir } => {
+            let local_wp = config_dir.join("assets/wallpapers");
+            if local_wp.is_dir() {
+                return local_wp;
             }
-            cur = dir.parent();
+            let alt_local_wp = config_dir.join("wallpapers");
+            if alt_local_wp.is_dir() {
+                return alt_local_wp;
+            }
+            config_dir
+        }
+        bashmenu_core::RuntimePathMode::NoConfig { cwd } => cwd,
+        bashmenu_core::RuntimePathMode::Standard => {
+            let user_cfg = bashmenu_core::get_user_config_dir();
+            let user_wp = user_cfg.join("assets/wallpapers");
+            if user_wp.is_dir() {
+                return user_wp;
+            }
+            let alt_user_wp = user_cfg.join("wallpapers");
+            if alt_user_wp.is_dir() {
+                return alt_user_wp;
+            }
+            let share_wp = PathBuf::from("/usr/local/share/bashmenu/assets/wallpapers");
+            if share_wp.is_dir() {
+                return share_wp;
+            }
+            let opt_wp = PathBuf::from("/opt/bashmenu/assets/wallpapers");
+            if opt_wp.is_dir() {
+                return opt_wp;
+            }
+            user_cfg
         }
     }
-
-    // 5. User config & system installation directories
-    let user_wp = bashmenu_core::get_user_config_dir().join("assets/wallpapers");
-    if user_wp.is_dir() {
-        return user_wp;
-    }
-    let alt_user_wp = bashmenu_core::get_user_config_dir().join("wallpapers");
-    if alt_user_wp.is_dir() {
-        return alt_user_wp;
-    }
-    let share_wp = PathBuf::from("/usr/local/share/bashmenu/assets/wallpapers");
-    if share_wp.is_dir() {
-        return share_wp;
-    }
-    let opt_wp = PathBuf::from("/opt/bashmenu/assets/wallpapers");
-    if opt_wp.is_dir() {
-        return opt_wp;
-    }
-
-    // 6. Final fallback to current directory
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 /// Formats a picked image path into an appropriate representation for storing in a theme.

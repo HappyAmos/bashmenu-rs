@@ -7,23 +7,27 @@ use bashmenu_core::{
     ToastSeverity,
 };
 use bashmenu_tui::{
-    compute_modal_inner, get_marquee_slice, install_panic_hook, AsciiGridModal, ConfirmModal,
-    FilePickerModal, HelpModal, InputModal, MarqueeTracker, RadioModal, ResolvedThemeStyles,
-    TerminalGuard, ThemeActivity, ToastRack,
+    active_layouts_config_dir, compute_modal_inner, draw_box_drop_shadow, get_marquee_slice,
+    install_panic_hook, load_named_menuedit_inspector_layout, load_named_menuedit_layout,
+    resolve_layout_token, solve_menuedit_inspector_layout, solve_menuedit_layout, solve_row_cells,
+    AsciiGridModal, BorderSpec, CellEval, ConfirmModal, FilePickerModal, HelpModal, InputModal,
+    MarqueeTracker, OverflowMode, RadioModal, ResolvedThemeStyles, SectionBorder, TerminalGuard,
+    ThemeActivity, ToastRack,
 };
 use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use menuedit_cli::{
-    delete_item, export_menu_schema, find_item_mut, find_node_path, flatten_tree,
-    format_inspector_text, get_type_badge, import_menu_schema, indent_item, insert_item_after,
-    move_down_sibling, move_up_sibling, mutate_item_type, outdent_item, slugify_export_filename,
-    toggle_all_nodes, BrowseTarget, ExportScope, ImportPlacement, ImportWrapMode, ItemEditModal,
-    ItemEditResult, ItemTypePickerModal, ITEM_EDIT_HELP_TEXT,
+    build_inspector_data, delete_item, export_menu_schema, find_item_mut, find_node_path,
+    flatten_tree, get_type_badge, import_menu_schema, indent_item, insert_item_after,
+    insert_item_into_submenu, move_down_sibling, move_up_sibling, mutate_item_type, outdent_item,
+    slugify_export_filename, toggle_all_nodes, truncate_left_with_ellipsis, BrowseTarget,
+    ExportScope, ImportPlacement, ImportWrapMode, InspectorPropertyKind, ItemEditModal,
+    ItemEditResult, ItemTypePickerModal,
 };
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Widget};
+use ratatui::widgets::{Block, BorderType, Borders, Widget};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -146,9 +150,86 @@ struct Cli {
     #[arg(short = 'y', long = "yes")]
     yes: bool,
 
+    /// HTML layout template name (e.g. `menuedit` or custom file in `layouts/`)
+    #[arg(long)]
+    layout: Option<String>,
+
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
+
+    /// Debug mode: load configuration normally, but block all saves
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
+}
+
+/// Computes the usable inner content area of a pane given its `SectionBorder`.
+fn pane_inner_rect(rect: Rect, border: SectionBorder) -> Rect {
+    match border {
+        SectionBorder::None => rect,
+        SectionBorder::Top => Rect::new(
+            rect.x,
+            rect.y.saturating_add(1),
+            rect.width,
+            rect.height.saturating_sub(1),
+        ),
+        SectionBorder::Bottom => {
+            Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
+        }
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => Rect::new(
+            rect.x.saturating_add(1),
+            rect.y.saturating_add(1),
+            rect.width.saturating_sub(2),
+            rect.height.saturating_sub(2),
+        ),
+    }
+}
+
+/// Renders a pane border box (if enabled) around `rect`.
+fn render_pane_border(
+    rect: Rect,
+    border: SectionBorder,
+    title: &str,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let border_type = match border {
+        SectionBorder::None => return,
+        SectionBorder::Top => {
+            buf.set_string(
+                rect.x,
+                rect.y,
+                "─".repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            return;
+        }
+        SectionBorder::Bottom => {
+            buf.set_string(
+                rect.x,
+                rect.y + rect.height.saturating_sub(1),
+                "─".repeat(rect.width as usize),
+                Style::default().fg(styles.inner_border),
+            );
+            return;
+        }
+        SectionBorder::Theme | SectionBorder::Single => BorderType::Plain,
+        SectionBorder::Double => BorderType::Double,
+        SectionBorder::Rounded => BorderType::Rounded,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(border_type)
+        .title(title)
+        .title_style(styles.title)
+        .border_style(Style::default().fg(styles.inner_border));
+    block.render(rect, buf);
 }
 
 fn resolve_menu_path(target: &Path, local: bool) -> PathBuf {
@@ -191,6 +272,8 @@ enum ActiveModal {
     ExportScopePicker(RadioModal),
     /// Export destination Save As file picker with staged schema.
     ExportFilePicker(FilePickerModal, MenuSchema),
+    /// Export overwrite confirmation when the chosen destination file already exists.
+    ExportOverwriteConfirm(ConfirmModal, PathBuf, MenuSchema),
     /// Import source `.mnu` file picker.
     ImportFilePicker(FilePickerModal),
     /// Import placement & wrap mode chooser with parsed schema.
@@ -299,6 +382,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("output_menu", |a| a.help(t!("cli.menuedit.output_menu")))
         .mut_arg("backup", |a| a.help(t!("cli.menuedit.backup")))
         .mut_arg("yes", |a| a.help(t!("cli.menuedit.yes")))
+        .mut_arg("layout", |a| a.help(t!("cli.menuedit.layout")))
         .mut_arg("locale", |a| a.help(t!("cli.menuedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -325,6 +409,7 @@ fn main() -> Result<()> {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    bashmenu_core::init_no_save_mode(cli.no_save);
     let cfg_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.yml"));
     let cfg = load_config(&cfg_path).ok();
 
@@ -338,10 +423,8 @@ fn main() -> Result<()> {
             resolve_menu_path(u, cli.local)
         } else if let Some(ref f) = cli.file {
             resolve_menu_path(f, cli.local)
-        } else if cli.local {
-            PathBuf::from("./bashmenu.mnu")
         } else {
-            bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
+            bashmenu_core::resolve_app_path("bashmenu.mnu")
         };
 
         let vanilla_menu = if let Some(ref v) = cli.vanilla_menu {
@@ -373,24 +456,17 @@ fn main() -> Result<()> {
         } else {
             bashmenu_core::resolve_shortcuts_path(cli.local)
         };
-        return menuedit_cli::run_shortcut_editor(sp);
+        return menuedit_cli::run_shortcut_editor_with_layout(sp, cli.layout.as_deref());
     }
     let menu_path = if let Some(ref f) = cli.file {
         resolve_menu_path(f, cli.local)
-    } else if cli.local {
-        PathBuf::from("./bashmenu.mnu")
     } else {
-        bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
+        bashmenu_core::resolve_app_path("bashmenu.mnu")
     };
     let mut menu = if menu_path.exists() {
         load_menu(&menu_path).unwrap_or_default()
     } else {
-        let vanilla_menu = bashmenu_core::resolve_app_path("bashmenu.mnu");
-        if vanilla_menu.exists() && vanilla_menu != menu_path {
-            load_menu(&vanilla_menu).unwrap_or_default()
-        } else {
-            MenuSchema::default()
-        }
+        MenuSchema::default()
     };
 
     let themes_path = bashmenu_core::resolve_app_path(Path::new("bashmenu.themes"));
@@ -418,6 +494,54 @@ fn main() -> Result<()> {
     let mut guard = TerminalGuard::init()?;
 
     let mut toast_rack = ToastRack::new();
+    let requested_layout = cli
+        .layout
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            cfg.as_ref()
+                .and_then(|c| c.settings.menuedit_layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            active_theme
+                .and_then(|t| t.menuedit_layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let layouts_dir = active_layouts_config_dir();
+    let (active_layout, layout_warn) =
+        load_named_menuedit_layout(requested_layout, layouts_dir.as_deref(), None);
+    bashmenu_tui::init_active_modal_layouts(cfg.as_ref().map(|c| &c.settings), active_theme);
+    if let Some(warn) = layout_warn {
+        toast_rack.add(ToastNotification {
+            title: Some("Layout Warning".to_string()),
+            message: warn,
+            severity: ToastSeverity::Warning,
+            timeout_secs: 4.0,
+        });
+    }
+    let probe_geom = solve_menuedit_layout(
+        Rect::new(0, 0, 120, 40),
+        &active_layout,
+        bashmenu_core::active_locale_dir(),
+        false,
+    );
+    let (active_inspector_layout, inspector_warn) = load_named_menuedit_inspector_layout(
+        &probe_geom.inspector_src,
+        layouts_dir.as_deref(),
+        None,
+    );
+    if let Some(warn) = inspector_warn {
+        toast_rack.add(ToastNotification {
+            title: Some("Inspector Layout Warning".to_string()),
+            message: warn,
+            severity: ToastSeverity::Warning,
+            timeout_secs: 4.0,
+        });
+    }
     let mut expanded_paths = HashSet::new();
     let mut selected_node_idx = 0;
 
@@ -463,14 +587,28 @@ fn main() -> Result<()> {
         }
         let size = guard.terminal_mut().size()?;
         let area = Rect::new(0, 0, size.width, size.height);
+        let locale_dir = bashmenu_core::active_locale_dir();
 
         let visible_nodes = flatten_tree(&menu, &expanded_paths);
         if !visible_nodes.is_empty() && selected_node_idx >= visible_nodes.len() {
             selected_node_idx = visible_nodes.len() - 1;
         }
 
-        // Keep tree scroll visible (shrink available height by 1 row to prevent bottom border overlap)
-        let max_tree_rows = area.height.saturating_sub(7) as usize;
+        let items_all = get_footer_items();
+        let all_labels: Vec<&str> = items_all.iter().map(|(lbl, _)| lbl.as_str()).collect();
+        let normal_geom = solve_menuedit_layout(area, &active_layout, locale_dir, false);
+        let normal_footer_w = normal_geom.footer_rect.map_or(0, |r| r.width as usize);
+        let has_hidden = normal_footer_w > 0
+            && bashmenu_tui::has_hidden_gutter_text(&all_labels, normal_footer_w, 2);
+        let is_expanded = footer_hover.is_expanded() && has_hidden && area.height >= 12;
+        let geom = if is_expanded {
+            solve_menuedit_layout(area, &active_layout, locale_dir, true)
+        } else {
+            normal_geom
+        };
+
+        let tree_inner = pane_inner_rect(geom.tree_rect, geom.tree_border);
+        let max_tree_rows = tree_inner.height as usize;
         if selected_node_idx < tree_scroll {
             tree_scroll = selected_node_idx;
         } else if selected_node_idx >= tree_scroll + max_tree_rows && max_tree_rows > 0 {
@@ -485,17 +623,34 @@ fn main() -> Result<()> {
             for y in area.y..area.y + area.height {
                 for x in area.x..area.x + area.width {
                     buf[(x, y)].reset();
+                    buf[(x, y)].set_bg(styles.background);
                 }
             }
 
-            // Root window title
+            let win_rect = geom.window_rect;
+            if win_rect.width == 0 || win_rect.height == 0 {
+                return;
+            }
+
+            if geom.body_shadow {
+                draw_box_drop_shadow(win_rect, area, &styles, buf);
+            }
+
+            // Root window title & border driven by menuedit.html
             let file_name = menu_path
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "bashmenu.mnu".to_string());
             let mod_str = if is_modified { " (Modified)" } else { "" };
-            let title_raw = format!("─[ Visual Menu Editor - {}{} ]", file_name, mod_str);
-            let title_max_w = (area.width as usize).saturating_sub(6);
+            let title_raw = active_layout
+                .title
+                .as_deref()
+                .map(|tpl| {
+                    let rendered = tpl.replace("{file}", &file_name);
+                    format!("─[ {}{} ]", rendered, mod_str)
+                })
+                .unwrap_or_else(|| format!("─[ Visual Menu Editor - {}{} ]", file_name, mod_str));
+            let title_max_w = (win_rect.width as usize).saturating_sub(6);
             let title_vis = UnicodeWidthStr::width(title_raw.as_str());
             let title = if title_vis > title_max_w && title_max_w > 0 {
                 get_marquee_slice(
@@ -509,41 +664,48 @@ fn main() -> Result<()> {
                 title_raw
             };
 
-            let root_block = Block::default()
-                .borders(Borders::ALL)
-                .title(title)
-                .border_style(Style::default().fg(styles.border))
-                .style(Style::default().bg(styles.background));
-            root_block.render(area, buf);
-
-            // Universal [X] close button on top right of the root editor window
-            if area.width > 6 {
-                let close_x = area.x + area.width - 4;
-                buf.set_string(close_x, area.y, "[X]", styles.window_close_button);
+            if geom.body_border != BorderSpec::None {
+                let border_type = match geom.body_border {
+                    BorderSpec::Double => BorderType::Double,
+                    BorderSpec::Rounded => BorderType::Rounded,
+                    BorderSpec::Theme | BorderSpec::Single | BorderSpec::None => BorderType::Plain,
+                };
+                let root_block = Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(border_type)
+                    .title(title)
+                    .title_style(styles.title)
+                    .border_style(Style::default().fg(styles.border))
+                    .style(Style::default().bg(styles.background));
+                root_block.render(win_rect, buf);
             }
 
-            if area.width < 40 || area.height < 10 {
+            // Universal [X] close button on top right of the root editor window
+            if win_rect.width > 6 {
+                let close_x = win_rect.x + win_rect.width - 4;
+                buf.set_string(close_x, win_rect.y, "[X]", styles.window_close_button);
+            }
+
+            if win_rect.width < 20 || win_rect.height < 8 {
                 return;
             }
 
-            let inner_x = area.x + 2;
-            let inner_y = area.y + 1;
-            let avail_w = area.width.saturating_sub(4);
-            let footer_h: u16 = if footer_hover.is_expanded() { 3 } else { 2 };
-            let avail_h = area.height.saturating_sub(2 + footer_h);
+            // Tree Panel (100% positioned & bordered via menuedit.html)
+            let tree_title = geom
+                .tree_title
+                .as_deref()
+                .map(|t| format!("─[ {} ]", t))
+                .unwrap_or_else(|| "─[ Menu Structure ]".to_string());
+            render_pane_border(geom.tree_rect, geom.tree_border, &tree_title, &styles, buf);
 
-            let left_w = avail_w / 2;
-            let right_w = avail_w.saturating_sub(left_w);
+            let tree_text_style = resolve_layout_token(&styles, geom.tree_token.as_deref());
+            let tree_active_style = resolve_layout_token(
+                &styles,
+                geom.tree_active_token.as_deref().or(Some("highlight")),
+            )
+            .add_modifier(Modifier::BOLD);
 
-            // Left Panel: Tree
-            let tree_block = Block::default()
-                .borders(Borders::ALL)
-                .title("─[ Menu Structure ]")
-                .border_style(styles.accent);
-            let tree_rect = Rect::new(inner_x, inner_y, left_w, avail_h.saturating_sub(1));
-            tree_block.render(tree_rect, buf);
-
-            let tree_content_w = tree_rect.width.saturating_sub(2);
+            let tree_content_w = tree_inner.width;
             for (idx, node) in visible_nodes
                 .iter()
                 .skip(tree_scroll)
@@ -551,7 +713,7 @@ fn main() -> Result<()> {
                 .enumerate()
             {
                 let global_idx = tree_scroll + idx;
-                let row_y = tree_rect.y + 1 + idx as u16;
+                let row_y = tree_inner.y + idx as u16;
                 let is_sel = global_idx == selected_node_idx;
 
                 let indent = "  ".repeat(node.depth);
@@ -567,9 +729,9 @@ fn main() -> Result<()> {
 
                 let badge = get_type_badge(&node.item);
                 let row_style = if is_sel {
-                    styles.highlight.add_modifier(Modifier::BOLD)
+                    tree_active_style
                 } else {
-                    styles.text
+                    tree_text_style
                 };
 
                 let (icon_span, label_text) = if node.item.is_divider() {
@@ -626,121 +788,302 @@ fn main() -> Result<()> {
                     Span::styled(disp_label, row_style),
                 ]);
 
-                buf.set_line(tree_rect.x + 1, row_y, &line, tree_content_w);
+                buf.set_line(tree_inner.x, row_y, &line, tree_content_w);
             }
 
-            // Right Panel: Property Inspector
-            let insp_x = inner_x + left_w;
-            let insp_rect = Rect::new(insp_x, inner_y, right_w, avail_h.saturating_sub(1));
-            let insp_title = format!("───[ {} ]", t!("menuedit.inspector_title"));
-            let insp_block = Block::default()
-                .borders(Borders::ALL)
-                .title(insp_title.as_str())
-                .border_style(styles.accent);
-            insp_block.render(insp_rect, buf);
-
-            let insp_content_w = insp_rect.width.saturating_sub(2);
-            let insp_content_h = insp_rect.height.saturating_sub(2) as usize;
-
-            if let Some(selected_node) = visible_nodes.get(selected_node_idx) {
-                let insp_lines = format_inspector_text(
-                    &selected_node.item,
-                    cfg.as_ref(),
-                    insp_content_w as usize,
-                );
-                for (i, line) in insp_lines
-                    .iter()
-                    .skip(inspector_scroll)
-                    .take(insp_content_h)
-                    .enumerate()
-                {
-                    let y = insp_rect.y + 1 + i as u16;
-                    let line_style = if line.starts_with('[') {
-                        styles.title.add_modifier(Modifier::BOLD)
-                    } else if line.starts_with("Title/Label:")
-                        || line.starts_with("Expanded Title:")
-                    {
-                        styles.text
-                    } else if line.starts_with("Icon/Glyph:") || line.starts_with("Expanded Icon:")
-                    {
-                        styles.accent
-                    } else if line.starts_with("Action/Target:")
-                        || line.starts_with("Expanded Action:")
-                    {
-                        styles.shortcut_key
-                    } else if line.starts_with("Config Key:") || line.starts_with("Message/Prompt:")
-                    {
-                        styles.help_text
-                    } else if line.starts_with("Preview:") {
-                        styles.accent.add_modifier(Modifier::BOLD)
-                    } else {
-                        styles.text
-                    };
-
-                    let line_vis = UnicodeWidthStr::width(line.as_str());
-                    let disp_line = if line_vis > insp_content_w as usize && insp_content_w > 0 {
-                        get_marquee_slice(
-                            line,
-                            insp_content_w as usize,
-                            marquee_tracker.offset,
-                            &styles.marquee_char,
-                            styles.marquee_gap,
-                        )
-                    } else {
-                        line.chars().take(insp_content_w as usize).collect()
-                    };
-                    buf.set_string(insp_rect.x + 1, y, &disp_line, line_style);
-                }
-            } else {
-                buf.set_string(
-                    insp_rect.x + 2,
-                    insp_rect.y + 2,
-                    t!("menuedit.no_item_selected"),
-                    styles.text,
-                );
-            }
-
-            // Footer (2 or 3 lines depending on hover expansion)
-            let items_all = get_footer_items();
-            let all_labels: Vec<&str> = items_all.iter().map(|(lbl, _)| lbl.as_str()).collect();
-            let has_hidden = bashmenu_tui::has_hidden_gutter_text(&all_labels, avail_w as usize, 2);
-            let is_expanded = footer_hover.is_expanded() && has_hidden && area.height >= 12;
-            let footer_rows: usize = if is_expanded { 3 } else { 2 };
-
-            let gutter_layouts = bashmenu_tui::wrap_spread_help_gutter_layout(
-                &all_labels,
-                avail_w as usize,
-                footer_rows,
+            // Property Inspector Panel (shell from menuedit.html, inner bands from src="menuedit-inspector.html")
+            let insp_title = geom
+                .inspector_title
+                .as_deref()
+                .map(|t| format!("───[ {} ]", t))
+                .unwrap_or_else(|| format!("───[ {} ]", t!("menuedit.inspector_title")));
+            render_pane_border(
+                geom.inspector_rect,
+                geom.inspector_border,
+                &insp_title,
+                &styles,
+                buf,
             );
 
-            for (r_idx, (line_str, ranges)) in gutter_layouts.into_iter().enumerate() {
-                let row_y = (area.y + area.height).saturating_sub(1 + (footer_rows - r_idx) as u16);
-                let clipped_line = if line_str.len() > avail_w as usize {
-                    line_str.chars().take(avail_w as usize).collect::<String>()
-                } else {
-                    line_str
-                };
-                buf.set_string(inner_x, row_y, &clipped_line, styles.footer);
-                for (tok_label, start, end) in ranges {
-                    if let Some((_, action)) =
-                        items_all.iter().find(|(lbl, _)| lbl.as_str() == tok_label)
+            let insp_inner = pane_inner_rect(geom.inspector_rect, geom.inspector_border);
+            if insp_inner.width > 0 && insp_inner.height > 0 {
+                let insp_data = visible_nodes.get(selected_node_idx).map(|node| {
+                    build_inspector_data(&node.item, cfg.as_ref(), insp_inner.width as usize)
+                });
+                let preview_rows = insp_data
+                    .as_ref()
+                    .map_or(0, |d| d.preview_lines.len() as u16);
+                let insp_geom = solve_menuedit_inspector_layout(
+                    insp_inner,
+                    &active_inspector_layout,
+                    locale_dir,
+                    insp_data.is_some(),
+                    preview_rows,
+                );
+
+                if let Some(ref data) = insp_data {
+                    // Header band
+                    if let Some(hdr_rect) = insp_geom.header_rect {
+                        let hdr_style = resolve_layout_token(
+                            &styles,
+                            insp_geom.header_token.as_deref().or(Some("title")),
+                        )
+                        .add_modifier(Modifier::BOLD);
+                        let hdr_w = hdr_rect.width as usize;
+                        let hdr_vis = UnicodeWidthStr::width(data.type_header.as_str());
+                        let disp_hdr = if hdr_vis > hdr_w && hdr_w > 0 {
+                            get_marquee_slice(
+                                &data.type_header,
+                                hdr_w,
+                                marquee_tracker.offset,
+                                &styles.marquee_char,
+                                styles.marquee_gap,
+                            )
+                        } else {
+                            data.type_header.clone()
+                        };
+                        buf.set_string(hdr_rect.x, hdr_rect.y, &disp_hdr, hdr_style);
+                    }
+
+                    // Optional divider band
+                    if let Some(div_rect) = insp_geom.divider_rect {
+                        let div_ch = insp_geom
+                            .divider_char
+                            .as_deref()
+                            .filter(|s| !s.is_empty() && !s.starts_with('{'))
+                            .unwrap_or("─");
+                        let rep = div_ch.repeat(div_rect.width as usize);
+                        let clipped: String = rep.chars().take(div_rect.width as usize).collect();
+                        buf.set_string(div_rect.x, div_rect.y, &clipped, styles.divider);
+                    }
+
+                    // Scrollable repeating property rows
+                    let props_rect = insp_geom.properties_rect;
+                    let props_h = props_rect.height as usize;
+                    for (i, prop) in data
+                        .properties
+                        .iter()
+                        .skip(inspector_scroll)
+                        .take(props_h)
+                        .enumerate()
                     {
-                        let screen_start = inner_x + start as u16;
-                        let screen_end = inner_x + end as u16;
-                        if screen_start < inner_x + avail_w {
-                            let max_tok_w = (inner_x + avail_w - screen_start) as usize;
-                            let display_tok = if tok_label.chars().count() > max_tok_w {
-                                tok_label.chars().take(max_tok_w).collect::<String>()
-                            } else {
-                                tok_label.to_string()
-                            };
-                            buf.set_string(screen_start, row_y, &display_tok, styles.help_text);
-                            footer_hit_regions.push(FooterHitRegion {
-                                row: row_y,
-                                start_x: screen_start,
-                                end_x: screen_end.min(inner_x + avail_w),
-                                action: *action,
-                            });
+                        let row_y = props_rect.y + i as u16;
+                        let row_rect = Rect::new(props_rect.x, row_y, props_rect.width, 1);
+                        let kind_style = match prop.kind {
+                            InspectorPropertyKind::Text => styles.text,
+                            InspectorPropertyKind::Accent => styles.accent,
+                            InspectorPropertyKind::Action => styles.shortcut_key,
+                            InspectorPropertyKind::Help => styles.help_text,
+                        };
+                        let key_text = format!("{}: ", prop.key);
+                        let combined_text = format!("{}: {}", prop.key, prop.value);
+
+                        if insp_geom.property_cells.is_empty() {
+                            let w = row_rect.width as usize;
+                            let disp =
+                                if UnicodeWidthStr::width(combined_text.as_str()) > w && w > 0 {
+                                    get_marquee_slice(
+                                        &combined_text,
+                                        w,
+                                        marquee_tracker.offset,
+                                        &styles.marquee_char,
+                                        styles.marquee_gap,
+                                    )
+                                } else {
+                                    combined_text
+                                };
+                            buf.set_string(row_rect.x, row_y, &disp, kind_style);
+                        } else {
+                            let solved_cells = solve_row_cells(
+                                row_rect,
+                                &insp_geom.property_cells,
+                                insp_geom.dir,
+                                |cell| {
+                                    let slot = cell
+                                        .slot
+                                        .as_deref()
+                                        .map(str::to_ascii_lowercase)
+                                        .unwrap_or_default();
+                                    let content_width = match slot.as_str() {
+                                        "key" => UnicodeWidthStr::width(key_text.as_str()) as u16,
+                                        "value" => {
+                                            UnicodeWidthStr::width(prop.value.as_str()) as u16
+                                        }
+                                        _ => UnicodeWidthStr::width(combined_text.as_str()) as u16,
+                                    };
+                                    CellEval {
+                                        visible: true,
+                                        content_width,
+                                    }
+                                },
+                            );
+
+                            for (c_idx, c_rect) in solved_cells {
+                                if c_rect.width == 0 {
+                                    continue;
+                                }
+                                let cell = &insp_geom.property_cells[c_idx];
+                                let slot = cell
+                                    .slot
+                                    .as_deref()
+                                    .map(str::to_ascii_lowercase)
+                                    .unwrap_or_default();
+                                let (raw_text, cell_style) = match slot.as_str() {
+                                    "key" => {
+                                        let st = if prop.kind == InspectorPropertyKind::Text {
+                                            resolve_layout_token(
+                                                &styles,
+                                                cell.token
+                                                    .as_deref()
+                                                    .or(insp_geom.property_row_token.as_deref()),
+                                            )
+                                        } else {
+                                            kind_style
+                                        };
+                                        (key_text.as_str(), st)
+                                    }
+                                    "value" => {
+                                        let st = if prop.kind == InspectorPropertyKind::Text {
+                                            resolve_layout_token(
+                                                &styles,
+                                                cell.token
+                                                    .as_deref()
+                                                    .or(insp_geom.property_row_token.as_deref()),
+                                            )
+                                        } else {
+                                            kind_style
+                                        };
+                                        (prop.value.as_str(), st)
+                                    }
+                                    _ => (combined_text.as_str(), kind_style),
+                                };
+                                let cw = c_rect.width as usize;
+                                let vis_w = UnicodeWidthStr::width(raw_text);
+                                let disp = if vis_w > cw && cw > 0 {
+                                    if cell.overflow == OverflowMode::Marquee {
+                                        get_marquee_slice(
+                                            raw_text,
+                                            cw,
+                                            marquee_tracker.offset,
+                                            &styles.marquee_char,
+                                            styles.marquee_gap,
+                                        )
+                                    } else {
+                                        raw_text.chars().take(cw).collect()
+                                    }
+                                } else {
+                                    raw_text.to_string()
+                                };
+                                buf.set_string(c_rect.x, c_rect.y, &disp, cell_style);
+                            }
+                        }
+                    }
+
+                    // Live preview band
+                    if let Some(prev_rect) = insp_geom.preview_rect {
+                        let lbl_style = resolve_layout_token(
+                            &styles,
+                            insp_geom.preview_label_token.as_deref().or(Some("accent")),
+                        )
+                        .add_modifier(Modifier::BOLD);
+                        let val_style = resolve_layout_token(
+                            &styles,
+                            insp_geom.preview_token.as_deref().or(Some("text")),
+                        );
+                        let pw = prev_rect.width as usize;
+                        let lbl_disp: String = data.preview_label.chars().take(pw).collect();
+                        buf.set_string(prev_rect.x, prev_rect.y, &lbl_disp, lbl_style);
+                        for (pi, pline) in data
+                            .preview_lines
+                            .iter()
+                            .take(prev_rect.height.saturating_sub(1) as usize)
+                            .enumerate()
+                        {
+                            let py = prev_rect.y + 1 + pi as u16;
+                            let pdisp: String = pline.chars().take(pw).collect();
+                            buf.set_string(prev_rect.x, py, &pdisp, val_style);
+                        }
+                    }
+                } else if let Some(empty_rect) = insp_geom.empty_rect {
+                    let empty_style = resolve_layout_token(
+                        &styles,
+                        insp_geom.empty_token.as_deref().or(Some("text")),
+                    );
+                    buf.set_string(
+                        empty_rect.x.saturating_add(1),
+                        empty_rect.y.saturating_add(1).min(
+                            empty_rect
+                                .y
+                                .saturating_add(empty_rect.height.saturating_sub(1)),
+                        ),
+                        t!("menuedit.no_item_selected"),
+                        empty_style,
+                    );
+                }
+                bashmenu_tui::render_extra_layout_items(
+                    &insp_geom.extra_items,
+                    insp_geom.dir,
+                    &styles,
+                    buf,
+                );
+            }
+
+            // Render any additional generic HTML sections or leaf cells declared in menuedit.html
+            let shell_dir = active_layout.effective_dir(locale_dir);
+            bashmenu_tui::render_extra_layout_items_in_window(
+                &geom.extra_items,
+                shell_dir,
+                Some(geom.window_rect),
+                geom.body_border,
+                &styles,
+                buf,
+            );
+
+            // Footer (100% positioned via menuedit.html)
+            if let Some(footer_rect) = geom.footer_rect {
+                let footer_w = footer_rect.width as usize;
+                let footer_rows = footer_rect.height as usize;
+                let footer_base_style =
+                    resolve_layout_token(&styles, geom.footer_token.as_deref().or(Some("footer")));
+                let gutter_layouts = bashmenu_tui::wrap_spread_help_gutter_layout(
+                    &all_labels,
+                    footer_w,
+                    footer_rows.max(1),
+                );
+
+                for (r_idx, (line_str, ranges)) in gutter_layouts.into_iter().enumerate() {
+                    let row_y = footer_rect.y + r_idx as u16;
+                    if row_y >= footer_rect.y + footer_rect.height {
+                        break;
+                    }
+                    let clipped_line = if line_str.len() > footer_w {
+                        line_str.chars().take(footer_w).collect::<String>()
+                    } else {
+                        line_str
+                    };
+                    buf.set_string(footer_rect.x, row_y, &clipped_line, footer_base_style);
+                    for (tok_label, start, end) in ranges {
+                        if let Some((_, action)) =
+                            items_all.iter().find(|(lbl, _)| lbl.as_str() == tok_label)
+                        {
+                            let screen_start = footer_rect.x + start as u16;
+                            let screen_end = footer_rect.x + end as u16;
+                            if screen_start < footer_rect.x + footer_rect.width {
+                                let max_tok_w =
+                                    (footer_rect.x + footer_rect.width - screen_start) as usize;
+                                let display_tok = if tok_label.chars().count() > max_tok_w {
+                                    tok_label.chars().take(max_tok_w).collect::<String>()
+                                } else {
+                                    tok_label.to_string()
+                                };
+                                buf.set_string(screen_start, row_y, &display_tok, styles.help_text);
+                                footer_hit_regions.push(FooterHitRegion {
+                                    row: row_y,
+                                    start_x: screen_start,
+                                    end_x: screen_end.min(footer_rect.x + footer_rect.width),
+                                    action: *action,
+                                });
+                            }
                         }
                     }
                 }
@@ -795,6 +1138,9 @@ fn main() -> Result<()> {
                 ActiveModal::ExportFilePicker(modal, _) => {
                     modal.render(area, &modal_styles, buf);
                 }
+                ActiveModal::ExportOverwriteConfirm(modal, _, _) => {
+                    modal.render(area, &modal_styles, buf);
+                }
                 ActiveModal::ImportFilePicker(modal) => {
                     modal.render(area, &modal_styles, buf);
                 }
@@ -809,21 +1155,16 @@ fn main() -> Result<()> {
 
         toast_rack.tick();
 
-        let footer_items_outer = get_footer_items();
-        let all_labels: Vec<&str> = footer_items_outer
-            .iter()
-            .map(|(lbl, _)| lbl.as_str())
-            .collect();
-        let avail_w = area.width.saturating_sub(4);
-        let has_hidden = bashmenu_tui::has_hidden_gutter_text(&all_labels, avail_w as usize, 2);
-
         if event::poll(Duration::from_millis(50))? {
             let ev = event::read()?;
             if let Event::Mouse(m) = &ev {
                 if m.kind == MouseEventKind::Moved {
-                    let footer_rows: u16 = if footer_hover.is_expanded() { 3 } else { 2 };
-                    let in_footer = m.row >= (area.y + area.height).saturating_sub(1 + footer_rows)
-                        && m.row < area.y + area.height - 1;
+                    let in_footer = geom.footer_rect.is_some_and(|fr| {
+                        m.column >= fr.x
+                            && m.column < fr.x + fr.width
+                            && m.row >= fr.y
+                            && m.row < fr.y + fr.height
+                    });
                     if matches!(active_modal, ActiveModal::None) {
                         footer_hover.handle_mouse_move(m.column, m.row, in_footer && has_hidden);
                     }
@@ -864,12 +1205,23 @@ fn main() -> Result<()> {
                                         it
                                     };
 
-                                    let cur_path = visible_nodes
+                                    let (cur_path, insert_into_expanded_sub) = visible_nodes
                                         .get(selected_node_idx)
-                                        .map(|n| n.path.clone())
+                                        .map(|n| {
+                                            let is_exp_sub =
+                                                n.has_children && expanded_paths.contains(&n.path);
+                                            (n.path.clone(), is_exp_sub)
+                                        })
                                         .unwrap_or_default();
-                                    let new_path =
-                                        insert_item_after(&mut menu, &cur_path, new_item.clone());
+                                    let new_path = if insert_into_expanded_sub {
+                                        insert_item_into_submenu(
+                                            &mut menu,
+                                            &cur_path,
+                                            new_item.clone(),
+                                        )
+                                    } else {
+                                        insert_item_after(&mut menu, &cur_path, new_item.clone())
+                                    };
                                     is_modified = true;
                                     toast_rack.add(ToastNotification {
                                         title: Some("Menu Editor".to_string()),
@@ -1043,10 +1395,17 @@ fn main() -> Result<()> {
                                 )));
                             }
                             ItemEditResult::ShowHelp => {
-                                *child_opt = Some(Box::new(ChildModal::Help(HelpModal::new(
-                                    "Item Properties Guide",
-                                    ITEM_EDIT_HELP_TEXT,
-                                ))));
+                                if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                    &mut guard,
+                                    "menuedit.md",
+                                    cfg.as_ref().map(|c| c.theme.as_str()),
+                                ) {
+                                    let doc = bashmenu_core::load_tool_doc_markdown("menuedit.md");
+                                    *child_opt = Some(Box::new(ChildModal::Help(HelpModal::new(
+                                        "Visual Menu Editor Guide",
+                                        &doc,
+                                    ))));
+                                }
                             }
                             ItemEditResult::ShowAscii => {
                                 *child_opt =
@@ -1265,8 +1624,82 @@ fn main() -> Result<()> {
                             if target_path.extension().is_none() {
                                 target_path.set_extension("mnu");
                             }
+                            if target_path.exists() {
+                                let fname = target_path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| target_path.display().to_string());
+                                let full_path_str = target_path.display().to_string();
+                                let hard_max = area.width.saturating_sub(4);
+                                let min_pct_w = (area.width as u32 * 50 / 100) as u16;
+                                let target_w = 70_u16
+                                    .max(min_pct_w)
+                                    .min(hard_max)
+                                    .max(40_u16.min(hard_max));
+                                let max_path_w = target_w.saturating_sub(4) as usize;
+                                let display_path =
+                                    truncate_left_with_ellipsis(&full_path_str, max_path_w);
+                                let prompt = format!(
+                                    "{}\n{}",
+                                    t!("menuedit.export_overwrite_prompt", file => &fname),
+                                    display_path
+                                );
+                                let confirm =
+                                    ConfirmModal::new(t!("menuedit.export_title"), prompt)
+                                        .with_min_width_percent(50);
+                                let schema_owned = schema.clone();
+                                active_modal = ActiveModal::ExportOverwriteConfirm(
+                                    confirm,
+                                    target_path,
+                                    schema_owned,
+                                );
+                            } else {
+                                let count = schema.items.len();
+                                match save_menu(&target_path, schema) {
+                                    Ok(_) => {
+                                        let count_s = count.to_string();
+                                        let fname = target_path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_else(|| target_path.display().to_string());
+                                        toast_rack.add(ToastNotification::new(
+                                            t!(
+                                                "menuedit.export_success",
+                                                count => &count_s,
+                                                file => &fname
+                                            ),
+                                            Some(t!("menuedit.export_title")),
+                                            3.0,
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let err_s = e.to_string();
+                                        let mut toast = ToastNotification::new(
+                                            t!("menuedit.export_failed", err => &err_s),
+                                            Some(t!("menuedit.export_title")),
+                                            4.0,
+                                        );
+                                        toast.severity = ToastSeverity::Error;
+                                        toast_rack.add(toast);
+                                    }
+                                }
+                                active_modal = ActiveModal::None;
+                            }
+                        } else {
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                }
+                ActiveModal::ExportOverwriteConfirm(modal, target_path, schema) => {
+                    let choice = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(choice) = choice {
+                        if choice == bashmenu_tui::ConfirmChoice::Yes {
                             let count = schema.items.len();
-                            match save_menu(&target_path, schema) {
+                            match save_menu(&*target_path, schema) {
                                 Ok(_) => {
                                     let count_s = count.to_string();
                                     let fname = target_path
@@ -1384,7 +1817,21 @@ fn main() -> Result<()> {
                                                 ),
                                             ));
                                         }
-                                        let default_opt = options[0].0.clone();
+                                        let default_opt = if let Some(node) =
+                                            visible_nodes.get(selected_node_idx)
+                                        {
+                                            if node.has_children {
+                                                if expanded_paths.contains(&node.path) {
+                                                    "into_unwrap".to_string()
+                                                } else {
+                                                    "below_unwrap".to_string()
+                                                }
+                                            } else {
+                                                options[0].0.clone()
+                                            }
+                                        } else {
+                                            options[0].0.clone()
+                                        };
                                         active_modal = ActiveModal::ImportPlacementPicker(
                                             RadioModal::new(
                                                 t!("menuedit.import_title"),
@@ -1476,8 +1923,13 @@ fn main() -> Result<()> {
                                     continue;
                                 }
 
-                                // Close button [X] at top right
-                                if m.row == area.y && m.column >= area.x + area.width - 5 {
+                                // Close button [X] at top right of solved window rect
+                                let win_rect = geom.window_rect;
+                                if win_rect.width > 6
+                                    && m.row == win_rect.y
+                                    && m.column >= win_rect.x + win_rect.width - 5
+                                    && m.column < win_rect.x + win_rect.width
+                                {
                                     if is_modified {
                                         active_modal = ActiveModal::ConfirmExit(
                                             ConfirmModal::new(
@@ -1498,10 +1950,19 @@ fn main() -> Result<()> {
                                 }) {
                                     match hit.action {
                                         MenuEditFooterAction::Help => {
-                                            active_modal = ActiveModal::Help(HelpModal::new(
-                                                "Visual Menu Editor Guide",
-                                                ITEM_EDIT_HELP_TEXT,
-                                            ));
+                                            if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                                &mut guard,
+                                                "menuedit.md",
+                                                cfg.as_ref().map(|c| c.theme.as_str()),
+                                            ) {
+                                                let doc = bashmenu_core::load_tool_doc_markdown(
+                                                    "menuedit.md",
+                                                );
+                                                active_modal = ActiveModal::Help(HelpModal::new(
+                                                    "Visual Menu Editor Guide",
+                                                    &doc,
+                                                ));
+                                            }
                                         }
                                         MenuEditFooterAction::ToggleAll => {
                                             toggle_all_nodes(&menu, &mut expanded_paths);
@@ -1817,18 +2278,13 @@ fn main() -> Result<()> {
                                     continue;
                                 }
 
-                                // Tree panel clicks
-                                let inner_x = area.x + 2;
-                                let inner_y = area.y + 1;
-                                let avail_w = area.width.saturating_sub(4);
-                                let avail_h = area.height.saturating_sub(4);
-                                let left_w = avail_w / 2;
-                                if m.column >= inner_x
-                                    && m.column < inner_x + left_w
-                                    && m.row > inner_y
-                                    && m.row < inner_y + avail_h.saturating_sub(1)
+                                // Tree panel clicks (100% from solved tree_inner rect)
+                                if m.column >= tree_inner.x
+                                    && m.column < tree_inner.x + tree_inner.width
+                                    && m.row >= tree_inner.y
+                                    && m.row < tree_inner.y + tree_inner.height
                                 {
-                                    let clicked_row = (m.row - inner_y - 1) as usize;
+                                    let clicked_row = (m.row - tree_inner.y) as usize;
                                     let global_idx = tree_scroll + clicked_row;
                                     if global_idx < visible_nodes.len() {
                                         selected_node_idx = global_idx;
@@ -1951,10 +2407,18 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::F(1) => {
-                                    active_modal = ActiveModal::Help(HelpModal::new(
-                                        "Visual Menu Editor Guide",
-                                        ITEM_EDIT_HELP_TEXT,
-                                    ));
+                                    if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                        &mut guard,
+                                        "menuedit.md",
+                                        cfg.as_ref().map(|c| c.theme.as_str()),
+                                    ) {
+                                        let doc =
+                                            bashmenu_core::load_tool_doc_markdown("menuedit.md");
+                                        active_modal = ActiveModal::Help(HelpModal::new(
+                                            "Visual Menu Editor Guide",
+                                            &doc,
+                                        ));
+                                    }
                                 }
                                 KeyCode::F(2) => {
                                     toggle_all_nodes(&menu, &mut expanded_paths);

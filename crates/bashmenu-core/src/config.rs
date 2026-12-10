@@ -1,7 +1,6 @@
 //! Configuration definitions and persistence for `bashmenu.yml`.
 
 use crate::error::{BashMenuError, Result};
-use crate::macro_engine::resolve_dev_dir;
 use crate::theme::{Theme, WallpaperConfig, WallpaperSetting};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -26,6 +25,100 @@ pub struct InactivityTimeout {
     /// Shell command to execute when idle threshold is reached
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+}
+
+/// Tri-state boolean setting in `bashmenu.yml` that can either inherit the
+/// active theme's default (`"theme"`) or explicitly force `true` / `false`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeBoolSetting {
+    /// Inherit the active theme's configured default (`"theme"`).
+    #[default]
+    Theme,
+    /// Explicitly force enabled (`true`), overriding the theme.
+    True,
+    /// Explicitly force disabled (`false`), overriding the theme.
+    False,
+}
+
+impl ThemeBoolSetting {
+    /// Parses a JSON/YAML value (`true`, `false`, or `"theme"`/`"default"`/`"inherit"`).
+    pub fn from_json_value(value: &serde_json::Value) -> Option<Self> {
+        match value {
+            serde_json::Value::Bool(true) => Some(Self::True),
+            serde_json::Value::Bool(false) => Some(Self::False),
+            serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => Some(Self::True),
+                "false" | "0" | "no" | "off" => Some(Self::False),
+                "theme" | "default" | "inherit" | "" => Some(Self::Theme),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Resolves the effective boolean given the active theme's optional default
+    /// and a built-in fallback.
+    pub fn resolve(self, theme_default: Option<bool>, fallback: bool) -> bool {
+        match self {
+            Self::True => true,
+            Self::False => false,
+            Self::Theme => theme_default.unwrap_or(fallback),
+        }
+    }
+}
+
+impl Serialize for ThemeBoolSetting {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Theme => serializer.serialize_str("theme"),
+            Self::True => serializer.serialize_bool(true),
+            Self::False => serializer.serialize_bool(false),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ThemeBoolSetting {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ThemeBoolVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ThemeBoolVisitor {
+            type Value = ThemeBoolSetting;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boolean (true/false) or the string \"theme\"")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Self::Value, E> {
+                Ok(if v {
+                    ThemeBoolSetting::True
+                } else {
+                    ThemeBoolSetting::False
+                })
+            }
+
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" | "on" => Ok(ThemeBoolSetting::True),
+                    "false" | "0" | "no" | "off" => Ok(ThemeBoolSetting::False),
+                    "theme" | "default" | "inherit" | "" => Ok(ThemeBoolSetting::Theme),
+                    other => Err(E::custom(format!(
+                        "invalid display setting '{other}': expected true, false, or \"theme\""
+                    ))),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(ThemeBoolVisitor)
+    }
 }
 
 /// Application settings section in bashmenu.yml
@@ -67,14 +160,89 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tabstop: Option<usize>,
 
-    /// Show menu hotkey shortcuts
+    /// Show menu selection indicator (`true`, `false`, or `"theme"` to inherit)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub show_menu_shortcuts: Option<bool>,
+    pub display_indicators: Option<ThemeBoolSetting>,
+
+    /// Show menu item icons (`true`, `false`, or `"theme"` to inherit)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_icons: Option<ThemeBoolSetting>,
+
+    /// Show menu hotkey shortcuts (`true`, `false`, or `"theme"` to inherit)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_shortcuts: Option<ThemeBoolSetting>,
+
+    /// Show menu dividers (`true`, `false`, or `"theme"` to inherit)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_dividers: Option<ThemeBoolSetting>,
 
     /// Optional HTML layout template name (e.g. `"menu"`, `"menu-rtl"`,
     /// `"menu-compact"`, `"menu-centered"`, or a custom file in `layouts/`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
+
+    /// Optional HTML note layout template name (e.g. `"note-layout"` or a
+    /// custom note layout file in `layouts/`). Overrides theme `note_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_layout: Option<String>,
+
+    /// Optional HTML layout template name for `menuedit` (e.g. `"menuedit"` or
+    /// a custom menuedit layout file in `layouts/`). Overrides theme
+    /// `menuedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menuedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `shortcutedit` (e.g.
+    /// `"shortcutedit"` or a custom file in `layouts/`). Overrides theme
+    /// `shortcutedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcutedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `bashedit` (e.g. `"bashedit"` or
+    /// a custom file in `layouts/`). Overrides theme `bashedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bashedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for `themeedit` (e.g. `"themeedit"`
+    /// or a custom file in `layouts/`). Overrides theme `themeedit_layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub themeedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for the universal modal shell (`modal.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modal_layout: Option<String>,
+
+    /// Optional HTML layout template name for 16x16 grid picker modals (`modal-gridpicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gridpicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the color picker modal (`modal-colorpicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colorpicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the file picker modal (`modal-filepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the wallpaper config modal (`modal-background.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_layout: Option<String>,
+
+    /// Optional HTML layout template name for the spellcheck modal (`modal-spellcheck.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spellcheck_layout: Option<String>,
+
+    /// Optional HTML layout template name for the menu item edit modal (`modal-itemedit.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub itemedit_layout: Option<String>,
+
+    /// Optional HTML layout template name for the leader settings modal (`modal-leaders.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaders_layout: Option<String>,
+
+    /// Optional HTML layout template name for the shortcut edit modal (`modal-shortcutedit.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut_modal_layout: Option<String>,
 
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,12 +304,21 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
 
+    /// Maximum allowed nesting depth for linked external menus and submenus (default: 16)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_menu_depth: Option<usize>,
+
     /// Additional arbitrary user-defined settings preserved across saves
     #[serde(flatten)]
     pub extra: HashMap<String, serde_json::Value>,
 }
 
 impl Settings {
+    /// Returns the effective maximum menu nesting depth (default `16`, minimum `1`).
+    pub fn effective_max_menu_depth(&self) -> usize {
+        self.max_menu_depth.unwrap_or(16).max(1)
+    }
+
     /// Returns the configured marquee scroll step interval duration.
     ///
     /// Presets:
@@ -395,12 +572,17 @@ impl BashMenuConfig {
                     _ => None,
                 };
             }
-            "settings.show_menu_shortcuts" => {
-                self.settings.show_menu_shortcuts = match &value {
-                    serde_json::Value::Bool(b) => Some(*b),
-                    serde_json::Value::String(s) => Some(s.eq_ignore_ascii_case("true")),
-                    _ => None,
-                };
+            "settings.display_indicators" => {
+                self.settings.display_indicators = ThemeBoolSetting::from_json_value(&value);
+            }
+            "settings.display_icons" => {
+                self.settings.display_icons = ThemeBoolSetting::from_json_value(&value);
+            }
+            "settings.display_shortcuts" => {
+                self.settings.display_shortcuts = ThemeBoolSetting::from_json_value(&value);
+            }
+            "settings.display_dividers" => {
+                self.settings.display_dividers = ThemeBoolSetting::from_json_value(&value);
             }
             "settings.nerd_font_width" => {
                 self.settings.nerd_font_width = match &value {
@@ -711,22 +893,23 @@ pub fn get_user_config_dir() -> PathBuf {
     PathBuf::from(".config/bashmenu")
 }
 
-/// Resolves a configuration, menu, or theme file path according to the standard
-/// BashMenu single-source-of-truth rules:
+/// Resolves a configuration, menu, or theme file path according to the strict
+/// BashMenu 4-mode isolation rules (with zero silent fallbacks):
 ///
 /// 1. If `target` is absolute, return it directly.
 /// 2. If `target` contains directory components (e.g. `./local.yml`),
 ///    treat it as an explicit relative path.
-/// 3. Standard User Configuration Path:
-///    Look in `get_user_config_dir().join(target)`. If it exists, return it.
-/// 4. Environment override (`$BASHMENU_DIR`):
-///    If set and `$BASHMENU_DIR/<target>` exists, return it.
-/// 5. Repository defaults/assets/root fallback:
-///    If the file exists in `<dev_dir>/defaults/`, `<dev_dir>/assets/`, or
-///    `<dev_dir>/` (`resolve_dev_dir`), return it.
-/// 6. Default fallback:
-///    Return `get_user_config_dir().join(target)`. This ensures saved files
-///    always persist to `~/.config/bashmenu/` regardless of working directory.
+/// 3. `--repo` (`RuntimePathMode::Repo`):
+///    Look strictly in `<dev_dir>/defaults/<target>`, `<dev_dir>/assets/<target>`,
+///    or `<dev_dir>/<target>` (defaulting to `<dev_dir>/defaults/<target>`).
+/// 4. `--local` (`RuntimePathMode::Local`):
+///    Return `<config_dir>/<target>` strictly (no fallback to `~/.config/bashmenu`
+///    or `{dev_dir}`).
+/// 5. `--no-config` (`RuntimePathMode::NoConfig`):
+///    Return an empty non-existent path so no disk configuration is read or written.
+/// 6. Standard (`RuntimePathMode::Standard`):
+///    Return `get_user_config_dir().join(target)` strictly (`~/.config/bashmenu/<target>`),
+///    with zero fallback to CWD or `{dev_dir}`.
 pub fn resolve_app_path<P: AsRef<Path>>(target: P) -> PathBuf {
     let target = target.as_ref();
     if target.is_absolute() {
@@ -750,67 +933,12 @@ pub fn resolve_app_path<P: AsRef<Path>>(target: P) -> PathBuf {
             if dev_path.exists() {
                 return dev_path;
             }
-            return defaults_path;
+            defaults_path
         }
-        crate::macro_engine::RuntimePathMode::Local { config_dir } => {
-            let local_path = config_dir.join(target);
-            if local_path.exists() {
-                return local_path;
-            }
-            let home = std::env::var("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("/"));
-            let user_cfg_dir = get_user_config_dir();
-            let dev_dir = resolve_dev_dir(&home, &user_cfg_dir);
-            let defaults_path = dev_dir.join("defaults").join(target);
-            if defaults_path.exists() {
-                return defaults_path;
-            }
-            let assets_path = dev_dir.join("assets").join(target);
-            if assets_path.exists() {
-                return assets_path;
-            }
-            return local_path;
-        }
-        crate::macro_engine::RuntimePathMode::Standard => {}
+        crate::macro_engine::RuntimePathMode::Local { config_dir } => config_dir.join(target),
+        crate::macro_engine::RuntimePathMode::NoConfig { .. } => PathBuf::new(),
+        crate::macro_engine::RuntimePathMode::Standard => get_user_config_dir().join(target),
     }
-
-    let user_cfg_dir = get_user_config_dir();
-    let user_path = user_cfg_dir.join(target);
-    if user_path.exists() {
-        return user_path;
-    }
-
-    if let Ok(dir) = std::env::var("BASHMENU_DIR") {
-        let candidate = PathBuf::from(dir).join(target);
-        if candidate.exists() {
-            return candidate;
-        }
-    }
-
-    if target.exists() {
-        return target.to_path_buf();
-    }
-
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/"));
-    let dev_dir = resolve_dev_dir(&home, &user_cfg_dir);
-    let defaults_path = dev_dir.join("defaults").join(target);
-    if defaults_path.exists() {
-        return defaults_path;
-    }
-    let assets_path = dev_dir.join("assets").join(target);
-    if assets_path.exists() {
-        return assets_path;
-    }
-    let dev_path = dev_dir.join(target);
-    if dev_path.exists() {
-        return dev_path;
-    }
-
-    // Default to the single source of truth in ~/.config/bashmenu/
-    user_path
 }
 
 /// Canonical configuration filenames checked for local workspace initialization.
@@ -1014,6 +1142,7 @@ pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<(
         let minimal_menu = crate::menu::MenuSchema {
             version: default_version(),
             title: "BashMenu".to_string(),
+            icon: None,
             items,
             extra: HashMap::new(),
         };
@@ -1069,6 +1198,9 @@ pub fn load_config<P: AsRef<Path>>(path: P) -> Result<BashMenuConfig> {
 /// Refuses to overwrite an existing non-empty file that fails YAML parsing,
 /// writing a `.yml.bak` backup copy first so user edits are not lost.
 pub fn save_config<P: AsRef<Path>>(path: P, config: &BashMenuConfig) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     if p.exists() {
         let existing = fs::read_to_string(p).map_err(|e| BashMenuError::Io {
@@ -1326,7 +1458,7 @@ mod tests {
             "user:\n",
             "  localip:{cmd: \"ip -4 route get 1.1.1.1 | awk '{print $7; exit}'\"}\n",
             "settings:\n",
-            "  show_menu_shortcuts: true\n",
+            "  display_shortcuts: theme\n",
         );
         fs::write(&tmp, broken_yaml).expect("Write broken YAML");
 
@@ -1451,5 +1583,102 @@ mod tests {
         assert!(min_dir.join("cheat.yml").is_file());
 
         let _ = fs::remove_dir_all(&min_dir);
+    }
+
+    #[test]
+    fn test_theme_bool_setting_serde_and_resolution() {
+        let yaml = r#"
+theme: dracula
+settings:
+  display_indicators: theme
+  display_icons: false
+  display_shortcuts: true
+"#;
+        let cfg: BashMenuConfig = serde_saphyr::from_str(yaml).unwrap();
+        assert_eq!(
+            cfg.settings.display_indicators,
+            Some(ThemeBoolSetting::Theme)
+        );
+        assert_eq!(cfg.settings.display_icons, Some(ThemeBoolSetting::False));
+        assert_eq!(cfg.settings.display_shortcuts, Some(ThemeBoolSetting::True));
+
+        // Theme inherits when set to Theme, overrides when True/False
+        assert!(!ThemeBoolSetting::Theme.resolve(Some(false), true));
+        assert!(ThemeBoolSetting::Theme.resolve(Some(true), false));
+        assert!(ThemeBoolSetting::Theme.resolve(None, true));
+        assert!(ThemeBoolSetting::True.resolve(Some(false), false));
+        assert!(!ThemeBoolSetting::False.resolve(Some(true), true));
+
+        // Round-trip serialization preserves `theme`, `false`, `true`
+        let serialized = serde_saphyr::to_string(&cfg).unwrap();
+        assert!(serialized.contains("display_indicators: theme"));
+        assert!(serialized.contains("display_icons: false"));
+        assert!(serialized.contains("display_shortcuts: true"));
+
+        // Dynamic set_value handles both booleans and "theme"
+        let mut cfg2 = cfg;
+        cfg2.set_value("settings.display_indicators", serde_json::json!(false));
+        cfg2.set_value("settings.display_icons", serde_json::json!("theme"));
+        assert_eq!(
+            cfg2.settings.display_indicators,
+            Some(ThemeBoolSetting::False)
+        );
+        assert_eq!(cfg2.settings.display_icons, Some(ThemeBoolSetting::Theme));
+    }
+
+    #[test]
+    fn test_no_save_mode_blocks_all_core_saves() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("bm_no_save_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let cfg_p = tmp.join("bashmenu.yml");
+        let thm_p = tmp.join("bashmenu.themes");
+        let mnu_p = tmp.join("bashmenu.mnu");
+        let sc_p = tmp.join("shortcuts.yml");
+        let nb_p = tmp.join("notes.yml");
+
+        crate::set_no_save_mode(true);
+        assert!(crate::is_no_save_mode());
+
+        assert!(matches!(
+            save_config(&cfg_p, &BashMenuConfig::default()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_themes(&thm_p, &crate::ThemeCollection::new()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_menu(&mnu_p, &crate::MenuSchema::default()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_shortcuts(&sc_p, &crate::ShortcutsConfig::default()),
+            Err(BashMenuError::NoSaveMode)
+        ));
+        assert!(matches!(
+            crate::save_notebook(
+                &nb_p,
+                &crate::NotebookSchema {
+                    notebook: crate::NotebookData {
+                        title: "Test".to_string(),
+                        format: "markdown".to_string(),
+                        notes: Vec::new(),
+                    },
+                }
+            ),
+            Err(BashMenuError::NoSaveMode)
+        ));
+
+        assert!(!cfg_p.exists());
+        assert!(!thm_p.exists());
+        assert!(!mnu_p.exists());
+        assert!(!sc_p.exists());
+        assert!(!nb_p.exists());
+
+        crate::set_no_save_mode(false);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

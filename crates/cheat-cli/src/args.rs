@@ -45,9 +45,13 @@ pub struct CliArgs {
     )]
     pub web: Option<String>,
 
-    /// Print output directly to stdout instead of opening in bmpager.
+    /// Print raw output directly to stdout instead of opening in bmpager.
     #[arg(short = 't', long = "tty")]
     pub tty: bool,
+
+    /// Print formatted Markdown/HTML directly to stdout via bmpager and exit.
+    #[arg(short = 'T', long = "ttyf")]
+    pub ttyf: bool,
 
     /// Load cheat.yml from the current working directory.
     #[arg(long)]
@@ -60,6 +64,10 @@ pub struct CliArgs {
     /// Override active locale (e.g. "en_US", "es_ES", or path to YAML locale file)
     #[arg(short = 'L', long = "locale")]
     pub locale: Option<String>,
+
+    /// Debug mode: load configuration normally, but block all saves
+    #[arg(short = 'N', long = "no-save")]
+    pub no_save: bool,
 }
 
 impl CliArgs {

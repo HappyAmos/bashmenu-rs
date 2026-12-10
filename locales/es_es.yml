@@ -39,6 +39,9 @@ common:
     help: "Ayuda"
     themes: "Temas"
     layout: "Diseño"
+    note_layout: "Diseño de Nota"
+    export_config: "Exportar Config"
+    import_config: "Importar Config"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"
@@ -46,6 +49,7 @@ common:
     gutter: "Panel"
     themeedit: "EditorTemas"
     shortcutedit: "EditorAtajos"
+    env: "Entorno"
     back: "Atrás"
     quit: "Salir"
     select: "Seleccionar"
@@ -125,6 +129,10 @@ bashmenu:
   toast_config_syntax_msg: "{err}\nArchivo conservado en disco; corrija la sintaxis YAML antes de guardar la configuración."
   toast_config_reload_title: "Fallo al recargar la configuración (bashmenu.yml)"
   toast_config_reload_msg: "Error de sintaxis YAML: {err}"
+  menu_link_error_title: "Error de Menú Vinculado"
+  menu_link_max_depth: "Se alcanzó la profundidad máxima del menú ({max}). Aumente settings.max_menu_depth en bashmenu.yml si es necesario."
+  menu_link_cycle: "Se detectó un ciclo en el enlace del menú: '{path}' ya está abierto en la pila de navegación."
+  menu_link_load_failed: "Error al cargar el menú vinculado '{path}':\n\n{err}"
   toast_fb_perm_title: "Advertencia: Permiso de Framebuffer"
   toast_fb_perm_msg: "No se puede abrir /dev/fb0 (permiso denegado). Ejecute 'sudo usermod -aG video $USER' o './install.sh' para gráficos de consola TrueColor."
   toast_fb_desktop_title: "Modo terminal de escritorio"
@@ -218,6 +226,7 @@ menuedit:
   export_file_title: "Exportar menú como"
   export_success: "Se exportaron {count} elemento(s) a {file}"
   export_failed: "Error al exportar: {err}"
+  export_overwrite_prompt: "¿Sobrescribir {file}?"
   import_title: "Importar menú"
   import_file_title: "Seleccionar archivo de menú a importar"
   import_empty: "El archivo de menú seleccionado no tiene elementos"
@@ -630,6 +639,7 @@ help:
     | {{env:<var_name>}} | Valor de variable de entorno (ej. {{env:USER}}) |
     | {{env}} / {{environment}} | Modal / tabla de inspección de variables de entorno |
     | {{info:<path>}} / {{imarkdown:<path>}} | Muestra archivo Markdown / Markdown interactivo con frontmatter YAML (title, width, height, interactive) |
+    | {{menu:<path>}} | Vincula un archivo `.mnu` externo como submenú en vivo (carga diferida, respeta `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | Concatena dos o más cadenas/macros (admite anidamiento, ej. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Acción integrada: abre el manual de documentación de BashMenu |
     | {{theme_picker}} | Acción integrada: abre el selector interactivo de temas |
@@ -755,40 +765,6 @@ help:
     | `---` or `***` | Línea divisoria horizontal | [dim]────────────[/dim] |
     | ```` ```bash ```` | Bloque de código delimitado | [color=yellow]echo "hi"[/color] |
     | `\| Col 1 \| Col 2 \|` | Tabla Markdown delimitada por barras | ┌─┬─┐ │A│B│ └─┴─┘ |
-  bashedit_controls: |-
-    # Atajos y controles de BashEdit
-
-    | Atajo / Tecla | Descripción / Acción |
-    | :--- | :--- |
-    | `F1` | Manual de ayuda |
-    | `F2` | Alternar visualización de espacios y tabulaciones |
-    | `F3` | Ver tabla de caracteres ASCII |
-    | `F4` | Ver colores de terminal |
-    | `F5` | Mostrar marcadores y macros disponibles |
-    | `F6` | Vista previa Markdown (vía bmpager --markdown) |
-    | `F7` / `Alt+N` | Alternar números de línea |
-    | `F8` | Mostrar referencia rápida de sintaxis Markdown |
-    | `F9` / `Alt+W` | Alternar ajuste de línea (Soft-Wrap) |
-    | `F10` | Alternar corrector ortográfico en vivo (desactivado por defecto) |
-    | `F12` | Abrir diálogo interactivo de corrección y sugerencias |
-    | `^G` | Mostrar / ocultar la barra de ayuda inferior |
-    | `Alt+I` | Alternar sangría automática al pulsar Enter (activa por defecto) |
-    | `Alt+H` | Alternar resaltado de sintaxis (detectado por archivo/shebang) |
-    | `Shift+Tab` | Reducir sangría de la línea actual o selección |
-    | `^O` / `^R` | Abrir selector de archivos |
-    | `^S` | Guardar archivo |
-    | `Ctrl+Shift+S` / `Alt+S` | Guardar archivo como (nuevo nombre) |
-    | `^A` | Seleccionar todo |
-    | `^N` / `^E` / `[ + ]` | Nueva pestaña / Nuevo archivo |
-    | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cambiar pestaña (Anterior / Siguiente) |
-    | `Ctrl+Left` / `Ctrl+Right` | Mover palabra izquierda / derecha |
-    | `Ctrl+Up` / `Ctrl+Down` | Mover párrafo arriba / abajo |
-    | `^W` | Buscar texto |
-    | `^X` | Cortar selección o línea actual |
-    | `^C` | Copiar selección o línea actual |
-    | `^V` | Pegar portapapeles |
-    | `^Z` / `^Y` | Deshacer / Rehacer |
-    | `^Q` / `ESC` | Salir del editor |
 
 cli:
   help_template: |-
@@ -807,6 +783,7 @@ cli:
     directory: "Mostrar la ruta del directorio de hojas de trucos configurado."
     web: "Obtener hoja de trucos desde https://cheat.sh usando curl (omita la consulta para el documento estándar de https://cheat.sh)."
     tty: "Imprimir la salida directamente en stdout en lugar de abrirla en bmpager."
+    ttyf: "Imprimir Markdown/HTML formateado directamente en stdout y salir."
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
   bashmenu:
     about: "Sistema moderno de menús de terminal de alto rendimiento en Rust"
@@ -816,6 +793,7 @@ cli:
     shortcuts: "Ruta al archivo de atajos de teclado personalizados (shortcuts.yml)"
     local: "Cargar y guardar archivos de configuración en el directorio actual"
     repo: "Cargar archivos de configuración desde el directorio defaults del repositorio"
+    no_config: "Iniciar sin archivos de configuración (valores predeterminados en memoria y tema monocromático [ default ])"
     image: "Renderizar imágenes de fondo TrueColor directamente mediante framebuffer"
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
     imarkdown: "Ejecutar un documento Markdown/HTML interactivo ([IMH]) directamente como TUI independiente"
@@ -835,6 +813,7 @@ cli:
     line: "Número de línea inicial al que saltar"
     theme: "Nombre del tema a sobrescribir"
     local: "Cargar y guardar archivos de configuración en el directorio actual"
+    layout: "Nombre de la plantilla HTML de diseño (ej. bashedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
   menuedit:
     about: "Editor visual interactivo de menús con árbol y panel de propiedades lado a lado"
@@ -850,17 +829,20 @@ cli:
     output_menu: "Archivo de destino para el menú combinado (por defecto user_menu)"
     backup: "Crear una copia de seguridad en esta ruta antes de escribir el menú combinado"
     yes: "Aceptar valores predeterminados automáticamente en modo no interactivo"
+    layout: "Nombre de la plantilla HTML de diseño (ej. menuedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma de la interfaz"
   shortcutedit:
     about: "Editor visual interactivo de atajos de teclado para shortcuts.yml"
     file: "Ruta al archivo de configuración shortcuts.yml"
     local: "Cargar y guardar shortcuts.yml en el directorio actual"
+    layout: "Nombre de la plantilla HTML de diseño (ej. shortcutedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma de la interfaz"
   themeedit:
     about: "Editor visual interactivo de temas con edición de tokens y vistas previas"
     file: "Ruta al archivo de definición de temas"
     theme: "Nombre del tema específico a editar"
     local: "Cargar y guardar archivos de temas en el directorio actual"
+    layout: "Nombre de la plantilla HTML de diseño (ej. themeedit o archivo en layouts/)"
     locale: "Sobrescribir el idioma de la interfaz"
   ymlcheck:
     about: "Validador YAML/HTML y verificador de esquemas para BashMenu"

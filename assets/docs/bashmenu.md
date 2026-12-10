@@ -3,11 +3,13 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Navigation and Mouse Controls](#navigation)
 - [Execution Modes and Modals](#execution-modes)
 - [Macros and Placeholders](#macros)
+- [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
 - [Linux Framebuffer Mode (`--image`)](#framebuffer)
 - [Related Configuration Files](#related-files)
@@ -43,6 +45,11 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-s`, `--shortcuts` | `<FILE>` | Path to custom shortcuts file. |
 | `--local` | — | Load and save configs in current directory. |
 | `-r`, `--repo` | — | Load configs from repository `defaults/`. |
+| `--no-config` | — | Start with in-memory defaults and `[ default ]` theme. |
+| `-N`, `--no-save` | — | Load configs normally, but block all saves in `bashmenu` and child apps. |
+| `--export` | `<FILE>` | Export active config folder to a `.zip` bundle and exit. |
+| `--import` | `<FILE>` | Import a `.zip` bundle into the active config folder and exit. |
+| `-y`, `--yes` | — | Auto-confirm overwrite prompts (such as `--import`). |
 | `-i`, `--image` | — | Draw wallpaper via Linux framebuffer. |
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
@@ -82,6 +89,22 @@ Built-in modals include confirmation prompts, text inputs, file/directory
 pickers, radio lists, toggles, notebooks, theme and layout pickers, and
 toast notifications.
 
+You can customize animations in `bashmenu.yml` or **Options & Settings**:
+
+- **Modal animations (`settings.modal_animation`):** `zoom` (default),
+  `explode` (implodes from screen edges on open, explodes outward on close),
+  `crt`, `drop`, `vortex`, `glitch`, and `none`. All animated effects move and
+  draw real modal content.
+- **Screen transitions (`settings.transition`):** `fade`, `curtain`,
+  `dissolve`, `matrix`, `slide_left`, `slide_right`, `blinds`, `iris`,
+  `wipedown`, `shatter`, `vortex`, `crt`, `glitch`, `instant`, and `none`.
+
+Passing `-N` or `--no-save` exports `BASHMENU_NO_SAVE=1` to child apps and
+blocks all writes to disk (configs, menus, themes, shortcuts, notebooks,
+editor files, cheatsheet config, and `.zip` export/import) with
+`Saving is disabled (--no-save mode active).`, letting you test changes in
+memory.
+
 <!-- TODO: insert screenshot of floating modal and toast notification -->
 
 ---
@@ -95,12 +118,43 @@ paths:
 - **Paths & Environment:** `{home}`, `{config_dir}`, `{defaults_dir}`,
   `{scripts_dir}`, `{dev_dir}`, `{env:VAR}`
 - **Configuration:** `{theme}`, `{layout}`, `{layout_file}`,
-  `{app.<key>}`, `{settings.<key>}`, `{user.<key>}`
+  `{note_layout}`, `{note_layout_file}`, `{app.<key>}`, `{settings.<key>}`,
+  `{user.<key>}`
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
-  `{layout_picker}`
+  `{layout_picker}`, `{note_layout_picker}`, `{export_config}`,
+  `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
+
+---
+
+<a id="bundle-export-import"></a>
+## Exporting and Importing Configuration
+
+You can back up or transfer your active configuration directory (YAML
+configs, themes, menus, shortcuts, `layouts/`, `scripts/`, `notebooks/`,
+`wallpapers/`, `locales/`, and personal dictionary) as a standard `.zip`
+archive.
+
+- **From the command line:** Run `bashmenu --export backup.zip` to package
+  your active config directory (honors `--local` and `--repo`; incompatible
+  with `--no-config`). Run `bashmenu --import backup.zip` (add `-y` / `--yes`
+  to skip the overwrite prompt) to restore it.
+- **From the menu:** Open **Options & Settings** and select **Export
+  Configuration (.zip)...** or **Import Configuration (.zip)...**, or bind
+  `{export_config}` / `{import_config}` as `type: builtin` actions.
+
+Export skips `.git`, `*.swp`, and `*.bak` files, writes a `manifest.json`
+metadata file, and preserves Unix `+x` executable permissions on scripts. You
+can open the `.zip` archive in your file explorer to inspect, edit, add, or
+remove files before importing.
+
+Import rejects unsafe paths (such as `..` path traversal) and unrelated
+`.zip` archives, asks you to confirm before overwriting existing files,
+preserves `+x` script permissions, and live-reloads your active config,
+themes, menus, and layouts inside the TUI. Both `--export` and `--import` are
+blocked when `--no-save` (`-N`) is active.
 
 ---
 
@@ -136,4 +190,4 @@ TrueColor wallpapers directly to `/dev/fb0`.
 - [schema.md — `bashmenu.themes`](schema.md#bashmenu-themes)
 - [schema.md — `shortcuts.yml`](schema.md#shortcuts-yml)
 - [schema.md — `notes.yml`](schema.md#notes-yml)
-- [schema.md — Menu Layout HTML](schema.md#menu-layout-html)
+- [layouts.md — HTML Layouts Reference](layouts.md)

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{title}</title>
+</head>
+<body border="theme" shadow="true" padding="0 1 0 1">
+  <table width="100%" height="100%">
+    <tbody id="path" height="1">
+      <tr>
+        <td><object type="file-path" flex="1" token="accent" /></td>
+      </tr>
+    </tbody>
+    <tbody id="files" flex="1">
+      <tr>
+        <td><object type="file-list" flex="1" token="text" active-token="highlight" /></td>
+      </tr>
+    </tbody>
+    <tbody id="divider" height="1" data-if="is_save_as">
+      <tr>
+        <td><hr char="{theme.divider.char}" length="100%" /></td>
+      </tr>
+    </tbody>
+    <tbody id="save_as" height="1" data-if="is_save_as">
+      <tr>
+        <td><object type="filename-input" flex="1" token="input_box" /></td>
+      </tr>
+    </tbody>
+    <tbody id="buttons" height="1" data-if="has_buttons">
+      <tr>
+        <td><object type="modal-buttons" flex="1" align="center" /></td>
+      </tr>
+    </tbody>
+    <tbody id="divider" height="1" >
+      <tr>
+        <td><hr char="{theme.divider.char}" length="window"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="1" data-if="has_footer">
+      <tr>
+        <td><object type="modal-footer" flex="1" token="help_text" /></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

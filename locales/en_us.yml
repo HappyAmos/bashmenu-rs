@@ -41,6 +41,9 @@ common:
     help: "Help"
     themes: "Themes"
     layout: "Layout"
+    note_layout: "Note Layout"
+    export_config: "Export Config"
+    import_config: "Import Config"
     editor: "Editor"
     edit: "Edit"
     refresh: "Refresh"
@@ -48,6 +51,7 @@ common:
     gutter: "Gutter"
     themeedit: "ThemeEdit"
     shortcutedit: "ShortcutEdit"
+    env: "Environment"
     back: "Back"
     quit: "Quit"
     select: "Select"
@@ -127,6 +131,10 @@ bashmenu:
   toast_config_syntax_msg: "{err}\nFile preserved on disk; fix YAML syntax before saving settings."
   toast_config_reload_title: "Config Reload Failed (bashmenu.yml)"
   toast_config_reload_msg: "YAML syntax error: {err}"
+  menu_link_error_title: "Linked Menu Error"
+  menu_link_max_depth: "Maximum menu depth reached ({max}). Increase settings.max_menu_depth in bashmenu.yml if needed."
+  menu_link_cycle: "Menu link cycle detected: '{path}' is already open on the navigation stack."
+  menu_link_load_failed: "Failed to load linked menu '{path}':\n\n{err}"
   toast_fb_perm_title: "Warning: Framebuffer Permission"
   toast_fb_perm_msg: "Cannot open /dev/fb0 (permission denied). Run 'sudo usermod -aG video $USER' or './install.sh' for TrueColor console graphics."
   toast_fb_desktop_title: "Desktop Terminal Mode"
@@ -152,7 +160,7 @@ bashedit:
   status_read_only: "[RO]"
   status_modified: "[+]"
   status_legend: "Line {line}, Col {col} | Char {char}"
-  search_title: "Where Is (Search)"
+  search_title: "Find"
   search_prompt: "Search for text:"
   open_file_title: "Open File"
   saved_file: "Saved '{file}' to disk"
@@ -220,6 +228,7 @@ menuedit:
   export_file_title: "Export Menu As"
   export_success: "Exported {count} item(s) to {file}"
   export_failed: "Export failed: {err}"
+  export_overwrite_prompt: "Overwrite {file}?"
   import_title: "Import Menu"
   import_file_title: "Select Menu File to Import"
   import_empty: "Selected menu file has no items to import"
@@ -632,6 +641,7 @@ help:
     | {{env:<var_name>}} | Environment variable value (e.g. {{env:USER}}) |
     | {{env}} / {{environment}} | Environment inspection modal / overview table |
     | {{info:<path>}} / {{imarkdown:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
+    | {{menu:<path>}} | Links an external `.mnu` menu file as a live submenu (lazy-loaded, respects `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | Concatenates two or more strings/macros (supports nesting, e.g. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Built-in action: opens BashMenu documentation manual |
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |
@@ -757,40 +767,6 @@ help:
     | `---` or `***` | Horizontal divider rule | [dim]────────────[/dim] |
     | ```` ```bash ```` | Fenced code block | [color=yellow]echo "hi"[/color] |
     | `\| Col 1 \| Col 2 \|` | Pipe-delimited Markdown table | ┌─┬─┐ │A│B│ └─┴─┘ |
-  bashedit_controls: |-
-    # BashEdit Keybindings & Controls
-
-    | Keybinding / Shortcut | Description / Action |
-    | :--- | :--- |
-    | `F1` | Help Manual |
-    | `F2` | Toggle Whitespace Display (spaces & tabs) |
-    | `F3` | View ASCII Character Table |
-    | `F4` | View Terminal Colors |
-    | `F5` | Show Available Placeholders & Macros |
-    | `F6` | Markdown Preview (via bmpager --markdown) |
-    | `F7` / `Alt+N` | Toggle Line Numbers |
-    | `F8` | Show Markdown Syntax Quick Reference |
-    | `F9` / `Alt+W` | Toggle Soft-Wrap |
-    | `F10` | Toggle Live Inline Spell Check (off by default) |
-    | `F12` | Open Interactive Spell Check / Fix Suggestions Modal |
-    | `^G` | Toggle / Collapse Help Gutter Legend |
-    | `Alt+I` | Toggle Auto-Indent on Enter (enabled by default) |
-    | `Alt+H` | Toggle Syntax Highlighting (auto-detected by file/shebang) |
-    | `Shift+Tab` | Unindent Current Line or Active Selection |
-    | `^O` / `^R` | Open File Picker |
-    | `^S` | Save File |
-    | `Ctrl+Shift+S` / `Alt+S` | Save File As (Save Under New Name) |
-    | `^A` | Select All |
-    | `^N` / `^E` / `[ + ]` | New Tab / New File |
-    | `Alt+Left/Right` / `Alt+[/]` / `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch Tabs (Prev / Next) |
-    | `Ctrl+Left` / `Ctrl+Right` | Move Word Left / Right |
-    | `Ctrl+Up` / `Ctrl+Down` | Move Paragraph Up / Down |
-    | `^W` | Where Is (Search text) |
-    | `^X` | Cut Selection or Current Line |
-    | `^C` | Copy Selection or Current Line |
-    | `^V` | Paste Buffer / Clipboard |
-    | `^Z` / `^Y` | Undo / Redo |
-    | `^Q` / `ESC` | Exit Editor |
 
 cli:
   help_template: |-
@@ -809,6 +785,7 @@ cli:
     directory: "Print the configured cheatsheets directory path."
     web: "Fetch cheatsheet from https://cheat.sh via curl (omit query for the standard https://cheat.sh document)."
     tty: "Print output directly to stdout instead of opening in bmpager."
+    ttyf: "Print formatted Markdown/HTML directly to stdout and exit."
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
   bashmenu:
     about: "Modern, high-performance terminal menu system in Rust"
@@ -818,6 +795,7 @@ cli:
     shortcuts: "Path to custom keyboard shortcuts file (shortcuts.yml)"
     local: "Load and save configuration files in current working directory"
     repo: "Load configuration files from the repository defaults directory"
+    no_config: "Start with zero configuration files (in-memory defaults and monochrome [ default ] theme)"
     image: "Render full-resolution TrueColor background images directly via framebuffer"
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
     imarkdown: "Run an interactive Markdown/HTML ([IMH]) document directly as a standalone TUI"
@@ -837,6 +815,7 @@ cli:
     line: "Initial line number to jump to"
     theme: "Theme override name"
     local: "Load and save configuration files in current working directory"
+    layout: "HTML layout template name (e.g. bashedit or custom file in layouts/)"
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
   menuedit:
     about: "Interactive visual menu editor with side-by-side tree and property inspector"
@@ -852,17 +831,20 @@ cli:
     output_menu: "Destination file for merged menu (defaults to user_menu)"
     backup: "Create a backup file at this path before writing merged menu"
     yes: "Automatically accept defaults in non-interactive mode"
+    layout: "HTML layout template name (e.g. menuedit or custom file in layouts/)"
     locale: "Override interface display locale"
   shortcutedit:
     about: "Interactive visual keyboard shortcuts editor for shortcuts.yml"
     file: "Path to shortcuts.yml configuration file"
     local: "Load and save shortcuts.yml in the current working directory"
+    layout: "HTML layout template name (e.g. shortcutedit or custom file in layouts/)"
     locale: "Override interface display locale"
   themeedit:
     about: "Interactive visual theme editor with side-by-side token editing and multi-view previews"
     file: "Path to theme definition file"
     theme: "Name of specific theme to edit"
     local: "Load and save theme files in current working directory"
+    layout: "HTML layout template name (e.g. themeedit or custom file in layouts/)"
     locale: "Override interface display locale"
   ymlcheck:
     about: "YAML and layout validator / schema linter for BashMenu"

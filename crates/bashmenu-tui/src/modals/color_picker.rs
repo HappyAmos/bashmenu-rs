@@ -6,7 +6,6 @@
 //! 3. Hex Code: Direct 24-bit `#RRGGBB` hex code editor with live swatch
 //! 4. Theme: Swatch grid of all colors currently utilized in the active theme
 
-use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
 use crate::wallpaper::{color_to_rgb, rgb_to_xterm256};
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -1174,7 +1173,22 @@ impl ColorPickerModal {
         let dialog_w = 72;
         let dialog_h = 23;
 
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::ColorPicker);
+        let flags = crate::ModalEvalFlags::default().with_flag(
+            "has_checkboxes",
+            self.show_apply_to_base || !self.bg_palette_256.is_empty(),
+        );
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = geom.inner_rect;
 
         // 1. Render Tab Header Bar
         let t1_active = self.tab == ColorPickerTab::Palette256;
@@ -1211,41 +1225,41 @@ impl ColorPickerModal {
         let t3_text = " [3: Hex Code] ";
         let t4_text = " [4: Theme] ";
 
-        let t1_x = inner.x + 1;
+        let tabs_rect = geom
+            .slot("color-tabs")
+            .unwrap_or_else(|| Rect::new(inner.x, inner.y, inner.width, 1));
+        let t1_x = tabs_rect.x;
         let t2_x = t1_x + t1_text.len() as u16;
         let t3_x = t2_x + t2_text.len() as u16;
         let t4_x = t3_x + t3_text.len() as u16;
 
-        let right_bound = inner.x + inner.width;
+        let right_bound = tabs_rect.x + tabs_rect.width;
         if t1_x < right_bound {
             let max_w = (right_bound - t1_x) as usize;
             let clipped: String = t1_text.chars().take(max_w).collect();
-            buf.set_string(t1_x, inner.y, &clipped, t1_s);
+            buf.set_string(t1_x, tabs_rect.y, &clipped, t1_s);
         }
         if t2_x < right_bound {
             let max_w = (right_bound - t2_x) as usize;
             let clipped: String = t2_text.chars().take(max_w).collect();
-            buf.set_string(t2_x, inner.y, &clipped, t2_s);
+            buf.set_string(t2_x, tabs_rect.y, &clipped, t2_s);
         }
         if t3_x < right_bound {
             let max_w = (right_bound - t3_x) as usize;
             let clipped: String = t3_text.chars().take(max_w).collect();
-            buf.set_string(t3_x, inner.y, &clipped, t3_s);
+            buf.set_string(t3_x, tabs_rect.y, &clipped, t3_s);
         }
         if t4_x < right_bound {
             let max_w = (right_bound - t4_x) as usize;
             let clipped: String = t4_text.chars().take(max_w).collect();
-            buf.set_string(t4_x, inner.y, &clipped, t4_s);
+            buf.set_string(t4_x, tabs_rect.y, &clipped, t4_s);
         }
 
-        // Divider under tab bar
-        let div_w = inner.width as usize;
-        buf.set_string(
-            inner.x,
-            inner.y + 1,
-            "─".repeat(div_w),
-            Style::default().fg(Color::DarkGray),
-        );
+        // Divider under tab bar (only fallback if modal-colorpicker.html omitted <hr />)
+        if geom.dividers.is_empty() {
+            let div_w = inner.width as usize;
+            buf.set_string(inner.x, inner.y + 1, "─".repeat(div_w), styles.divider);
+        }
 
         // 2. Render Active Tab View
         match self.tab {
@@ -1255,43 +1269,46 @@ impl ColorPickerModal {
             ColorPickerTab::ThemePalette => self.render_theme_palette_view(inner, styles, buf),
         }
 
-        // 3. Render optional checkboxes on row inner.height - 2
+        // 3. Render optional checkboxes inside solved color-checkboxes slot
         let shows_derive = self.shows_derive_checkbox();
         if (self.show_apply_to_base || shows_derive) && inner.height >= 4 {
-            let cb_row = inner.y + inner.height.saturating_sub(2);
-            let base_mark = if self.apply_to_base { "x" } else { " " };
-            let derive_mark = if self.derive_from_bg { "x" } else { " " };
-            let base_style = if self.apply_to_base {
-                styles.accent.add_modifier(Modifier::BOLD)
-            } else {
-                styles.text
-            };
-            let derive_style = if self.derive_from_bg {
-                styles.accent.add_modifier(Modifier::BOLD)
-            } else {
-                styles.text
-            };
-            let right_end = inner.x + inner.width;
-            if self.show_apply_to_base && shows_derive {
-                let base_text = format!("[{}] Apply to Base (1:Menu) [F2]", base_mark);
-                let derive_text = format!("[{}] Derive From Background Image [F3]", derive_mark);
-                buf.set_string(inner.x + 1, cb_row, &base_text, base_style);
-                let dx = inner.x + 33;
-                if dx < right_end {
-                    let max_w = (right_end - dx) as usize;
-                    let clipped: String = derive_text.chars().take(max_w).collect();
-                    buf.set_string(dx, cb_row, &clipped, derive_style);
+            if let Some(cb_rect) = geom.slot("color-checkboxes") {
+                let cb_row = cb_rect.y;
+                let base_mark = if self.apply_to_base { "x" } else { " " };
+                let derive_mark = if self.derive_from_bg { "x" } else { " " };
+                let base_style = if self.apply_to_base {
+                    styles.accent.add_modifier(Modifier::BOLD)
+                } else {
+                    styles.text
+                };
+                let derive_style = if self.derive_from_bg {
+                    styles.accent.add_modifier(Modifier::BOLD)
+                } else {
+                    styles.text
+                };
+                let right_end = cb_rect.x + cb_rect.width;
+                if self.show_apply_to_base && shows_derive {
+                    let base_text = format!("[{}] Apply to Base (1:Menu) [F2]", base_mark);
+                    let derive_text =
+                        format!("[{}] Derive From Background Image [F3]", derive_mark);
+                    buf.set_string(cb_rect.x, cb_row, &base_text, base_style);
+                    let dx = cb_rect.x + 32;
+                    if dx < right_end {
+                        let max_w = (right_end - dx) as usize;
+                        let clipped: String = derive_text.chars().take(max_w).collect();
+                        buf.set_string(dx, cb_row, &clipped, derive_style);
+                    }
+                } else if self.show_apply_to_base {
+                    let cb_text = format!("[{}] Apply to Base (1:Menu)  [F2]", base_mark);
+                    let max_w = cb_rect.width.saturating_sub(2) as usize;
+                    let clipped: String = cb_text.chars().take(max_w).collect();
+                    buf.set_string(cb_rect.x + 1, cb_row, &clipped, base_style);
+                } else if shows_derive {
+                    let cb_text = format!("[{}] Derive From Background Image  [F3]", derive_mark);
+                    let max_w = cb_rect.width.saturating_sub(2) as usize;
+                    let clipped: String = cb_text.chars().take(max_w).collect();
+                    buf.set_string(cb_rect.x + 1, cb_row, &clipped, derive_style);
                 }
-            } else if self.show_apply_to_base {
-                let cb_text = format!("[{}] Apply to Base (1:Menu)  [F2]", base_mark);
-                let max_w = inner.width.saturating_sub(4) as usize;
-                let clipped: String = cb_text.chars().take(max_w).collect();
-                buf.set_string(inner.x + 2, cb_row, &clipped, base_style);
-            } else if shows_derive {
-                let cb_text = format!("[{}] Derive From Background Image  [F3]", derive_mark);
-                let max_w = inner.width.saturating_sub(4) as usize;
-                let clipped: String = cb_text.chars().take(max_w).collect();
-                buf.set_string(inner.x + 2, cb_row, &clipped, derive_style);
             }
         }
 
@@ -1361,9 +1378,7 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 1,
                 "[Inherit]",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
+                styles.shortcut_key.add_modifier(Modifier::BOLD),
             );
             buf.set_string(
                 info_x,
@@ -1371,12 +1386,7 @@ impl ColorPickerModal {
                 "Index:  -1",
                 styles.accent.add_modifier(Modifier::BOLD),
             );
-            buf.set_string(
-                info_x,
-                info_y + 4,
-                "Value: Inherit",
-                Style::default().fg(Color::White),
-            );
+            buf.set_string(info_x, info_y + 4, "Value: Inherit", styles.text);
         } else {
             buf.set_string(
                 info_x,
@@ -1394,7 +1404,7 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 4,
                 format!("Hex: #{r:02x}{g:02x}{b:02x}"),
-                Style::default().fg(Color::White),
+                styles.text,
             );
             buf.set_string(
                 info_x,
@@ -1410,9 +1420,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 8,
             btn_inherit,
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            styles.shortcut_key.add_modifier(Modifier::BOLD),
         );
 
         // Bottom status hint
@@ -1420,12 +1428,7 @@ impl ColorPickerModal {
         let badge_line = Line::from(vec![
             Span::styled(" [", styles.border),
             if self.current_color == Color::Reset {
-                Span::styled(
-                    "-1",
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                )
+                Span::styled("-1", styles.shortcut_key.add_modifier(Modifier::BOLD))
             } else {
                 Span::styled("██", Style::default().fg(Color::Indexed(self.selected_256)))
             },
@@ -1507,16 +1510,9 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 1,
                 "[Inherit]",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
+                styles.shortcut_key.add_modifier(Modifier::BOLD),
             );
-            buf.set_string(
-                info_x,
-                info_y + 3,
-                "Value: Inherit",
-                Style::default().fg(Color::White),
-            );
+            buf.set_string(info_x, info_y + 3, "Value: Inherit", styles.text);
         } else {
             buf.set_string(
                 info_x,
@@ -1548,9 +1544,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 8,
             "[ Inherit (-1) ]",
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            styles.shortcut_key.add_modifier(Modifier::BOLD),
         );
 
         let badge_y = inner.y + inner.height.saturating_sub(1);
@@ -1622,16 +1616,9 @@ impl ColorPickerModal {
                 info_x,
                 info_y + 1,
                 "[Inherit]",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
+                styles.shortcut_key.add_modifier(Modifier::BOLD),
             );
-            buf.set_string(
-                info_x,
-                info_y + 3,
-                "Value: Inherit",
-                Style::default().fg(Color::White),
-            );
+            buf.set_string(info_x, info_y + 3, "Value: Inherit", styles.text);
         } else {
             buf.set_string(
                 info_x,
@@ -1664,9 +1651,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 8,
             "[ Inherit (-1) ]",
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+            styles.shortcut_key.add_modifier(Modifier::BOLD),
         );
 
         let badge_y = inner.y + inner.height.saturating_sub(1);
@@ -1775,9 +1760,7 @@ impl ColorPickerModal {
                     hue_x + hue_w,
                     hue_y + hy,
                     "◀",
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
+                    styles.accent.add_modifier(Modifier::BOLD),
                 );
             }
         }
@@ -1811,7 +1794,7 @@ impl ColorPickerModal {
             info_x,
             info_y + 5,
             format!("R:{:<3} G:{:<3} B:{:<3}", r, g, b),
-            Style::default().fg(Color::White),
+            styles.text,
         );
         buf.set_string(
             info_x,
@@ -1905,7 +1888,7 @@ impl ColorPickerModal {
             center_x + 14,
             start_y + 2,
             "[ Clear ]",
-            styles.text.add_modifier(Modifier::BOLD),
+            styles.modal_cancel_button.add_modifier(Modifier::BOLD),
         );
         buf.set_string(
             center_x + 25,
@@ -1917,7 +1900,7 @@ impl ColorPickerModal {
             center_x + 36,
             start_y + 2,
             "[ Select ]",
-            styles.accent.add_modifier(Modifier::BOLD),
+            styles.modal_yes_button.add_modifier(Modifier::BOLD),
         );
 
         let (r, g, b) = color_to_rgb(self.current_color);
@@ -1944,7 +1927,7 @@ impl ColorPickerModal {
             center_x,
             start_y + 9,
             format!("RGB Channels:  Red: {:3}  Green: {:3}  Blue: {:3}", r, g, b),
-            Style::default().fg(Color::White),
+            styles.text,
         );
         buf.set_string(
             center_x,

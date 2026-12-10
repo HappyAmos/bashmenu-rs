@@ -1,5 +1,6 @@
 //! Core domain models, configuration loaders, serializers, and macro engine.
 
+pub mod bundle;
 pub mod config;
 pub mod constants;
 pub mod error;
@@ -16,10 +17,14 @@ pub mod shortcuts;
 pub mod syntax;
 pub mod theme;
 
+pub use bundle::{
+    export_config_bundle, import_config_bundle, inspect_config_bundle, BundleManifest,
+    BundleReport, BUNDLE_MANIFEST_NAME,
+};
 pub use config::{
     get_user_config_dir, has_any_local_config, load_config, locate_companion_tool,
     resolve_app_path, resolve_path_with_local, save_config, seed_local_dir_from_defaults,
-    seed_local_dir_minimal, BashMenuConfig, Settings, CONFIG_HEADER,
+    seed_local_dir_minimal, BashMenuConfig, Settings, ThemeBoolSetting, CONFIG_HEADER,
 };
 pub use constants::*;
 pub use error::{BashMenuError, Result};
@@ -52,17 +57,19 @@ pub use macro_engine::{
     apply_dir_picker_macros, apply_dir_picker_macros_raw, apply_file_picker_macros,
     apply_file_picker_macros_raw, apply_runtime_mode_args, clear_command_cache, detect_color_mode,
     detect_tty_mode, evaluate_color_mode, evaluate_tty_mode, expand_concat_macros,
-    extract_first_message_macro, extract_info_macro_path, extract_picker_spec, extract_toasts,
-    find_info_macro_span, find_message_macro_span, full_file_location, get_runtime_path_mode,
-    init_runtime_path_mode, interpolate_placeholders, parse_markdown_frontmatter,
+    extract_first_message_macro, extract_info_macro_path, extract_menu_macro_path,
+    extract_picker_spec, extract_toasts, find_info_macro_span, find_menu_macro_span,
+    find_message_macro_span, full_file_location, get_runtime_path_mode, init_no_save_mode,
+    init_runtime_path_mode, interpolate_placeholders, is_no_save_mode, parse_markdown_frontmatter,
     parse_markdown_frontmatter_full, parse_picker_macro, posix_shell_quote,
-    resolve_config_dot_path, resolve_dev_dir, resolve_workspace_version, set_runtime_path_mode,
-    shell_quote_for_context, MacroContext, MarkdownFrontmatter, MessageMacroData, PickerSpec,
-    RuntimePathMode, ToastNotification, ToastSeverity,
+    resolve_config_dot_path, resolve_dev_dir, resolve_workspace_version, set_no_save_mode,
+    set_runtime_path_mode, shell_quote_for_context, MacroContext, MarkdownFrontmatter,
+    MessageMacroData, PickerSpec, RuntimePathMode, ToastNotification, ToastSeverity, ENV_NO_SAVE,
+    NO_SAVE_ERROR_MSG,
 };
 pub use menu::{
-    load_menu, save_menu, ConfirmAction, ConfirmActionDetails, ExecutionMode, MenuItem,
-    MenuItemType, MenuSchema, Submenu,
+    load_menu, resolve_linked_menu_path, save_menu, ConfirmAction, ConfirmActionDetails,
+    ExecutionMode, MenuItem, MenuItemType, MenuSchema, Submenu,
 };
 pub use menu_merge::{
     apply_merge, compute_menu_diff, compute_property_diffs, items_match, ConflictChoice,

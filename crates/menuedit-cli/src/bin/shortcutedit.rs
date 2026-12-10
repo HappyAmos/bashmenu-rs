@@ -4,7 +4,7 @@ use anyhow::Result;
 use bashmenu_core::resolve_shortcuts_path;
 use bashmenu_tui::install_panic_hook;
 use clap::Parser;
-use menuedit_cli::run_shortcut_editor;
+use menuedit_cli::run_shortcut_editor_with_layout;
 use std::path::PathBuf;
 
 /// Command-line argument configuration for the standalone keyboard shortcuts editor (`shortcutedit`).
@@ -28,9 +28,17 @@ struct Cli {
     #[arg(long)]
     repo: bool,
 
+    /// HTML layout template name (e.g. `shortcutedit` or custom file in `layouts/`)
+    #[arg(long)]
+    layout: Option<String>,
+
     /// Override interface display locale
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
+
+    /// Debug mode: load configuration normally, but block all saves
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
 }
 
 /// Builds the localized `clap::Command` for `shortcutedit`.
@@ -45,6 +53,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("file", |a| a.help(t!("cli.shortcutedit.file")))
         .mut_arg("local", |a| a.help(t!("cli.shortcutedit.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
+        .mut_arg("layout", |a| a.help(t!("cli.shortcutedit.layout")))
         .mut_arg("locale", |a| a.help(t!("cli.shortcutedit.locale")))
         .arg(
             clap::Arg::new("help")
@@ -70,6 +79,7 @@ fn main() -> Result<()> {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    bashmenu_core::init_no_save_mode(cli.no_save);
 
     let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
     let cfg = bashmenu_core::load_config(&cfg_path).ok();
@@ -93,5 +103,7 @@ fn main() -> Result<()> {
         resolve_shortcuts_path(cli.local)
     };
 
-    run_shortcut_editor(shortcuts_path)
+    bashmenu_tui::init_active_modal_layouts(cfg.as_ref().map(|c| &c.settings), None);
+
+    run_shortcut_editor_with_layout(shortcuts_path, cli.layout.as_deref())
 }

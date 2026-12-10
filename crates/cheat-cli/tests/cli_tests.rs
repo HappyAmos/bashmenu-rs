@@ -92,10 +92,12 @@ fn test_cheat_cli_directory_and_listing() {
 fn test_cheat_localized_help_output() {
     let bin_path = env!("CARGO_BIN_EXE_cheat");
 
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let es = Command::new(bin_path)
-        .args(["--locale", "es_es", "--help"])
+        .env("BASHMENU_REPO_DIR", &repo_root)
+        .args(["--repo", "--locale", "es_es", "--help"])
         .output()
-        .expect("run cheat --locale es_es --help");
+        .expect("run cheat --repo --locale es_es --help");
     assert!(es.status.success());
     let es_stdout = String::from_utf8_lossy(&es.stdout);
     assert!(

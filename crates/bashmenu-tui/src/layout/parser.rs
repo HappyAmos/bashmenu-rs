@@ -2,7 +2,7 @@
 
 use super::ast::{
     BodyDef, BorderSpec, CellDef, HrDef, LayoutTemplate, OverflowMode, Padding, RowTemplate,
-    ScrollMode, SectionDef, SectionKind, SizeSpec,
+    ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec,
 };
 use bashmenu_core::{extract_html_align, extract_html_dir, html_attr, tokenize_html, HtmlToken};
 use std::fmt;
@@ -10,6 +10,32 @@ use std::fmt;
 /// Compiled-in primary menu layout used as the immutable built-in fallback.
 pub const BUILTIN_DEFAULT_MENU_LAYOUT: &str =
     include_str!("../../../../defaults/layouts/menu.html");
+
+/// Compiled-in primary note layout used as the immutable built-in fallback for
+/// `NoteViewerModal` and `NoteEditorModal`.
+pub const BUILTIN_DEFAULT_NOTE_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/note-layout.html");
+
+/// Compiled-in primary visual menu editor layout (`menuedit.html`).
+pub const BUILTIN_DEFAULT_MENUEDIT_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/menuedit.html");
+
+/// Compiled-in property inspector sub-layout for `menuedit`
+/// (`menuedit-inspector.html`).
+pub const BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/menuedit-inspector.html");
+
+/// Compiled-in primary keyboard shortcuts editor layout (`shortcutedit.html`).
+pub const BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/shortcutedit.html");
+
+/// Compiled-in primary text editor layout (`bashedit.html`).
+pub const BUILTIN_DEFAULT_BASHEDIT_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/bashedit.html");
+
+/// Compiled-in primary theme editor layout (`themeedit.html`).
+pub const BUILTIN_DEFAULT_THEMEEDIT_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/themeedit.html");
 
 /// Error returned when parsing an HTML layout template fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +96,21 @@ fn parse_border_spec(attr: Option<&str>) -> BorderSpec {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("none") | Some("false") | Some("0") => BorderSpec::None,
         Some("single") => BorderSpec::Single,
+        Some("double") => BorderSpec::Double,
+        Some("rounded") | Some("round") => BorderSpec::Rounded,
         _ => BorderSpec::Theme,
+    }
+}
+
+fn parse_section_border(attr: Option<&str>) -> SectionBorder {
+    match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("theme") | Some("true") | Some("1") | Some("box") => SectionBorder::Theme,
+        Some("single") => SectionBorder::Single,
+        Some("double") => SectionBorder::Double,
+        Some("rounded") | Some("round") => SectionBorder::Rounded,
+        Some("top") => SectionBorder::Top,
+        Some("bottom") => SectionBorder::Bottom,
+        _ => SectionBorder::None,
     }
 }
 
@@ -85,7 +125,17 @@ fn parse_overflow(attr: Option<&str>) -> OverflowMode {
 fn parse_scroll(attr: Option<&str>) -> ScrollMode {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("vertical") | Some("y") | Some("auto") => ScrollMode::Vertical,
+        Some("vertical-carousel") | Some("carousel-v") => ScrollMode::VerticalCarousel,
+        Some("horizontal-carousel") | Some("carousel-h") => ScrollMode::HorizontalCarousel,
         _ => ScrollMode::None,
+    }
+}
+
+fn parse_optional_bool_attr(attr: Option<&str>) -> Option<bool> {
+    match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("true") | Some("1") | Some("yes") => Some(true),
+        Some("false") | Some("0") | Some("no") => Some(false),
+        _ => None,
     }
 }
 
@@ -125,10 +175,82 @@ pub fn parse_layout_template(
         ..BodyDef::default()
     };
 
-    let mut current_tbody: Option<SectionDef> = None;
-    let mut current_row: Option<RowTemplate> = None;
-    let mut current_cell: Option<CellDef> = None;
-    let mut cell_text_buf = String::new();
+    #[derive(Default)]
+    struct ParseFrame {
+        is_nested_table: bool,
+        sections: Vec<SectionDef>,
+        current_tbody: Option<SectionDef>,
+        current_block_tag: Option<String>,
+        block_text_buf: String,
+        current_row: Option<RowTemplate>,
+        current_cell: Option<CellDef>,
+        cell_text_buf: String,
+    }
+
+    impl ParseFrame {
+        fn flush_cell(&mut self) {
+            if let Some(mut cell) = self.current_cell.take() {
+                let trimmed = self.cell_text_buf.trim();
+                if !trimmed.is_empty()
+                    && cell.slot.is_none()
+                    && cell.hr.is_none()
+                    && cell.children.is_empty()
+                {
+                    cell.static_text = Some(trimmed.to_string());
+                }
+                self.cell_text_buf.clear();
+                if let Some(row) = self.current_row.as_mut() {
+                    row.cells.push(cell);
+                }
+            }
+        }
+
+        fn flush_row(&mut self) {
+            self.flush_cell();
+            if let Some(row) = self.current_row.take() {
+                if let Some(SectionDef {
+                    kind: SectionKind::TableBody(rows),
+                    ..
+                }) = self.current_tbody.as_mut()
+                {
+                    rows.push(row);
+                }
+            }
+        }
+
+        fn flush_section(&mut self) {
+            self.flush_row();
+            if let Some(mut sec) = self.current_tbody.take() {
+                let trimmed = self.block_text_buf.trim();
+                if !trimmed.is_empty() {
+                    if let SectionKind::TableBody(rows) = &mut sec.kind {
+                        if rows.is_empty() {
+                            rows.push(RowTemplate {
+                                token: sec.token.clone(),
+                                cells: vec![CellDef {
+                                    colspan: 1,
+                                    width: SizeSpec::Flex(1),
+                                    align: sec.align.unwrap_or_default(),
+                                    token: sec.token.clone(),
+                                    static_text: Some(trimmed.to_string()),
+                                    ..CellDef::default()
+                                }],
+                                ..RowTemplate::default()
+                            });
+                        }
+                    }
+                }
+                self.block_text_buf.clear();
+                self.current_block_tag = None;
+                self.sections.push(sec);
+            } else {
+                self.block_text_buf.clear();
+                self.current_block_tag = None;
+            }
+        }
+    }
+
+    let mut stack: Vec<ParseFrame> = vec![ParseFrame::default()];
 
     for token in tokens {
         match token {
@@ -168,10 +290,25 @@ pub fn parse_layout_template(
                     }
                     body.title = non_empty_attr(&attrs, "title");
                 }
-                "tbody" => {
-                    if let Some(prev) = current_tbody.take() {
-                        body.sections.push(prev);
+                "table" => {
+                    if let Some(frame) = stack.last() {
+                        if frame.current_cell.is_some() && !self_closing {
+                            stack.push(ParseFrame {
+                                is_nested_table: true,
+                                ..ParseFrame::default()
+                            });
+                        }
                     }
+                }
+                "tbody" | "thead" | "tfoot" => {
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
+                    // Strict HTML: <tbody> cannot live directly inside <td> without a <table>.
+                    if frame.current_cell.is_some() {
+                        continue;
+                    }
+                    frame.flush_section();
                     let sec = SectionDef {
                         id: non_empty_attr(&attrs, "id"),
                         kind: SectionKind::TableBody(Vec::new()),
@@ -187,23 +324,31 @@ pub fn parse_layout_template(
                             "expanded-max-height",
                         )),
                         scroll: parse_scroll(html_attr(&attrs, "scroll")),
+                        wrap: parse_optional_bool_attr(html_attr(&attrs, "wrap")),
+                        item_width: html_attr(&attrs, "item-width")
+                            .and_then(|v| v.trim().parse::<u16>().ok()),
+                        visible_siblings: html_attr(&attrs, "visible-siblings")
+                            .or_else(|| html_attr(&attrs, "siblings"))
+                            .and_then(|v| v.trim().parse::<usize>().ok()),
+                        border: parse_section_border(html_attr(&attrs, "border")),
+                        align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                     };
                     if self_closing {
-                        body.sections.push(sec);
+                        frame.sections.push(sec);
                     } else {
-                        current_tbody = Some(sec);
+                        frame.current_tbody = Some(sec);
                     }
                 }
                 "widget" => {
-                    if let Some(prev) = current_tbody.take() {
-                        body.sections.push(prev);
-                    }
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
                     let widget_id = non_empty_attr(&attrs, "id").ok_or_else(|| {
                         LayoutParseError::new("<widget> requires a non-empty id attribute")
                     })?;
-                    body.sections.push(SectionDef {
+                    let sec = SectionDef {
                         id: Some(widget_id.clone()),
                         kind: SectionKind::Widget { id: widget_id },
                         height: parse_size_spec(
@@ -218,13 +363,26 @@ pub fn parse_layout_template(
                             "expanded-max-height",
                         )),
                         scroll: ScrollMode::None,
+                        wrap: None,
+                        item_width: None,
+                        visible_siblings: None,
+                        border: parse_section_border(html_attr(&attrs, "border")),
+                        align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
-                    });
+                    };
+                    if let Some(cell) = frame.current_cell.as_mut() {
+                        cell.children.push(sec);
+                    } else {
+                        frame.flush_section();
+                        frame.sections.push(sec);
+                    }
                 }
                 "row" => {
-                    // Shorthand standalone single-row section outside <tbody>
-                    if current_tbody.is_none() {
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
+                    if frame.current_cell.is_none() && frame.current_tbody.is_none() {
                         let sec = SectionDef {
                             id: non_empty_attr(&attrs, "id"),
                             kind: SectionKind::TableBody(Vec::new()),
@@ -240,11 +398,16 @@ pub fn parse_layout_template(
                                 "expanded-max-height",
                             )),
                             scroll: ScrollMode::None,
+                            wrap: None,
+                            item_width: None,
+                            visible_siblings: None,
+                            border: parse_section_border(html_attr(&attrs, "border")),
+                            align: extract_html_align(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                         };
-                        current_tbody = Some(sec);
-                        current_row = Some(RowTemplate {
+                        frame.current_tbody = Some(sec);
+                        frame.current_row = Some(RowTemplate {
                             id: non_empty_attr(&attrs, "id"),
                             data_for: non_empty_attr(&attrs, "data-for"),
                             data_when: non_empty_attr(&attrs, "data-when"),
@@ -256,8 +419,14 @@ pub fn parse_layout_template(
                     }
                 }
                 "tr" => {
-                    if current_tbody.is_none() {
-                        current_tbody = Some(SectionDef {
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
+                    if frame.current_cell.is_some() {
+                        continue;
+                    }
+                    if frame.current_tbody.is_none() {
+                        frame.current_tbody = Some(SectionDef {
                             id: None,
                             kind: SectionKind::TableBody(Vec::new()),
                             height: SizeSpec::Auto,
@@ -265,6 +434,11 @@ pub fn parse_layout_template(
                             max_height: None,
                             expanded_max_height: None,
                             scroll: ScrollMode::None,
+                            wrap: None,
+                            item_width: None,
+                            visible_siblings: None,
+                            border: SectionBorder::None,
+                            align: None,
                             data_if: None,
                             token: None,
                         });
@@ -279,10 +453,13 @@ pub fn parse_layout_template(
                         cells: Vec::new(),
                     };
                     if !self_closing {
-                        current_row = Some(row);
+                        frame.current_row = Some(row);
                     }
                 }
                 "td" | "th" | "col" => {
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
                     let cell = CellDef {
                         id: non_empty_attr(&attrs, "id"),
                         slot: non_empty_attr(&attrs, "data-slot"),
@@ -301,28 +478,349 @@ pub fn parse_layout_template(
                             .is_some_and(|p| p.trim().eq_ignore_ascii_case("high")),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
+                        active_token: non_empty_attr(&attrs, "active-token"),
+                        border: parse_section_border(html_attr(&attrs, "border")),
+                        title: non_empty_attr(&attrs, "title"),
+                        src: non_empty_attr(&attrs, "src"),
+                        object_data: None,
                         hr: None,
                         static_text: None,
+                        children: Vec::new(),
                     };
                     if self_closing {
-                        if let Some(row) = current_row.as_mut() {
+                        if let Some(row) = frame.current_row.as_mut() {
                             row.cells.push(cell);
                         }
                     } else {
-                        current_cell = Some(cell);
-                        cell_text_buf.clear();
+                        frame.current_cell = Some(cell);
+                        frame.cell_text_buf.clear();
+                    }
+                }
+                "object" => {
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
+                    let obj_type = non_empty_attr(&attrs, "type")
+                        .or_else(|| non_empty_attr(&attrs, "data-slot"));
+                    let obj_data = non_empty_attr(&attrs, "data");
+                    let obj_width =
+                        parse_size_spec(html_attr(&attrs, "width"), html_attr(&attrs, "flex"));
+                    let obj_height =
+                        parse_size_spec(html_attr(&attrs, "height"), html_attr(&attrs, "flex"));
+                    let obj_max_w = parse_optional_size(html_attr(&attrs, "max-width"));
+                    let obj_align = extract_html_align(&attrs);
+                    let obj_overflow = parse_overflow(html_attr(&attrs, "overflow"));
+                    let obj_data_if = non_empty_attr(&attrs, "data-if");
+                    let obj_token = non_empty_attr(&attrs, "token");
+                    let obj_active_token = non_empty_attr(&attrs, "active-token");
+                    let obj_border = parse_section_border(html_attr(&attrs, "border"));
+                    let obj_title = non_empty_attr(&attrs, "title");
+                    let obj_id = non_empty_attr(&attrs, "id");
+
+                    if let Some(cell) = frame.current_cell.as_mut() {
+                        if cell.slot.is_none()
+                            && cell.children.is_empty()
+                            && frame.cell_text_buf.trim().is_empty()
+                        {
+                            cell.slot = obj_type;
+                            cell.object_data = obj_data;
+                            if cell.id.is_none() {
+                                cell.id = obj_id;
+                            }
+                            if cell.width == SizeSpec::Auto {
+                                cell.width = if obj_width == SizeSpec::Auto {
+                                    SizeSpec::Flex(1)
+                                } else {
+                                    obj_width
+                                };
+                            }
+                            if cell.max_width.is_none() {
+                                cell.max_width = obj_max_w;
+                            }
+                            if let Some(a) = obj_align {
+                                cell.align = a;
+                            }
+                            if cell.overflow == OverflowMode::Truncate
+                                && obj_overflow != OverflowMode::Truncate
+                            {
+                                cell.overflow = obj_overflow;
+                            }
+                            if cell.data_if.is_none() {
+                                cell.data_if = obj_data_if;
+                            }
+                            if cell.token.is_none() {
+                                cell.token = obj_token;
+                            }
+                            if cell.active_token.is_none() {
+                                cell.active_token = obj_active_token;
+                            }
+                            if cell.border == SectionBorder::None
+                                && obj_border != SectionBorder::None
+                            {
+                                cell.border = obj_border;
+                            }
+                            if cell.title.is_none() {
+                                cell.title = obj_title;
+                            }
+                        } else {
+                            let child_cell = CellDef {
+                                id: obj_id.clone(),
+                                slot: obj_type,
+                                object_data: obj_data,
+                                colspan: 1,
+                                width: if obj_width == SizeSpec::Auto {
+                                    SizeSpec::Flex(1)
+                                } else {
+                                    obj_width
+                                },
+                                max_width: obj_max_w,
+                                align: obj_align.unwrap_or_default(),
+                                overflow: obj_overflow,
+                                data_if: obj_data_if.clone(),
+                                token: obj_token.clone(),
+                                active_token: obj_active_token,
+                                border: obj_border,
+                                title: obj_title,
+                                ..CellDef::default()
+                            };
+                            cell.children.push(SectionDef {
+                                id: obj_id,
+                                kind: SectionKind::TableBody(vec![RowTemplate {
+                                    token: obj_token.clone(),
+                                    cells: vec![child_cell],
+                                    ..RowTemplate::default()
+                                }]),
+                                height: obj_height,
+                                min_height: html_attr(&attrs, "min-height")
+                                    .and_then(|v| v.trim().parse::<u16>().ok()),
+                                max_height: parse_optional_size(html_attr(&attrs, "max-height")),
+                                expanded_max_height: parse_optional_size(html_attr(
+                                    &attrs,
+                                    "expanded-max-height",
+                                )),
+                                scroll: ScrollMode::None,
+                                wrap: None,
+                                item_width: None,
+                                visible_siblings: None,
+                                border: SectionBorder::None,
+                                align: obj_align,
+                                data_if: obj_data_if,
+                                token: obj_token,
+                            });
+                        }
+                    } else if saw_body {
+                        frame.flush_section();
+                        let standalone_cell = CellDef {
+                            id: obj_id.clone(),
+                            slot: obj_type,
+                            object_data: obj_data,
+                            colspan: 1,
+                            width: if obj_width == SizeSpec::Auto {
+                                SizeSpec::Flex(1)
+                            } else {
+                                obj_width
+                            },
+                            max_width: obj_max_w,
+                            align: obj_align.unwrap_or_default(),
+                            overflow: obj_overflow,
+                            data_if: obj_data_if.clone(),
+                            token: obj_token.clone(),
+                            active_token: obj_active_token,
+                            border: obj_border,
+                            title: obj_title,
+                            ..CellDef::default()
+                        };
+                        frame.sections.push(SectionDef {
+                            id: obj_id,
+                            kind: SectionKind::TableBody(vec![RowTemplate {
+                                token: obj_token.clone(),
+                                cells: vec![standalone_cell],
+                                ..RowTemplate::default()
+                            }]),
+                            height: obj_height,
+                            min_height: html_attr(&attrs, "min-height")
+                                .and_then(|v| v.trim().parse::<u16>().ok()),
+                            max_height: parse_optional_size(html_attr(&attrs, "max-height")),
+                            expanded_max_height: parse_optional_size(html_attr(
+                                &attrs,
+                                "expanded-max-height",
+                            )),
+                            scroll: ScrollMode::None,
+                            wrap: None,
+                            item_width: None,
+                            visible_siblings: None,
+                            border: SectionBorder::None,
+                            align: obj_align,
+                            data_if: obj_data_if,
+                            token: obj_token,
+                        });
                     }
                 }
                 "hr" => {
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
                     let hr = HrDef {
                         char_expr: non_empty_attr(&attrs, "char"),
                         length_expr: non_empty_attr(&attrs, "length"),
                     };
-                    if let Some(cell) = current_cell.as_mut() {
-                        cell.hr = Some(hr);
+                    if let Some(cell) = frame.current_cell.as_mut() {
+                        if cell.children.is_empty() && frame.cell_text_buf.trim().is_empty() {
+                            cell.hr = Some(hr);
+                        } else {
+                            let tok = non_empty_attr(&attrs, "token");
+                            cell.children.push(SectionDef {
+                                id: non_empty_attr(&attrs, "id"),
+                                kind: SectionKind::TableBody(vec![RowTemplate {
+                                    token: tok.clone(),
+                                    cells: vec![CellDef {
+                                        colspan: 1,
+                                        width: SizeSpec::Flex(1),
+                                        token: tok.clone(),
+                                        hr: Some(hr),
+                                        ..CellDef::default()
+                                    }],
+                                    ..RowTemplate::default()
+                                }]),
+                                height: SizeSpec::Fixed(1),
+                                min_height: None,
+                                max_height: None,
+                                expanded_max_height: None,
+                                scroll: ScrollMode::None,
+                                wrap: None,
+                                item_width: None,
+                                visible_siblings: None,
+                                border: SectionBorder::None,
+                                align: None,
+                                data_if: non_empty_attr(&attrs, "data-if"),
+                                token: tok,
+                            });
+                        }
+                    } else if saw_body {
+                        frame.flush_section();
+                        let tok = non_empty_attr(&attrs, "token");
+                        frame.sections.push(SectionDef {
+                            id: non_empty_attr(&attrs, "id"),
+                            kind: SectionKind::TableBody(vec![RowTemplate {
+                                token: tok.clone(),
+                                cells: vec![CellDef {
+                                    colspan: 1,
+                                    width: SizeSpec::Flex(1),
+                                    token: tok.clone(),
+                                    hr: Some(hr),
+                                    ..CellDef::default()
+                                }],
+                                ..RowTemplate::default()
+                            }]),
+                            height: SizeSpec::Fixed(1),
+                            min_height: None,
+                            max_height: None,
+                            expanded_max_height: None,
+                            scroll: ScrollMode::None,
+                            wrap: None,
+                            item_width: None,
+                            visible_siblings: None,
+                            border: SectionBorder::None,
+                            align: None,
+                            data_if: non_empty_attr(&attrs, "data-if"),
+                            token: tok,
+                        });
                     }
                 }
-                _ => {}
+                "br" => {
+                    let Some(frame) = stack.last_mut() else {
+                        continue;
+                    };
+                    if saw_body {
+                        let br_sec = SectionDef {
+                            id: None,
+                            kind: SectionKind::TableBody(Vec::new()),
+                            height: SizeSpec::Fixed(1),
+                            min_height: None,
+                            max_height: None,
+                            expanded_max_height: None,
+                            scroll: ScrollMode::None,
+                            wrap: None,
+                            item_width: None,
+                            visible_siblings: None,
+                            border: SectionBorder::None,
+                            align: None,
+                            data_if: non_empty_attr(&attrs, "data-if"),
+                            token: None,
+                        };
+                        if let Some(cell) = frame.current_cell.as_mut() {
+                            cell.children.push(br_sec);
+                        } else {
+                            frame.flush_section();
+                            frame.sections.push(br_sec);
+                        }
+                    }
+                }
+                "head" | "meta" | "link" | "style" | "script" | "colgroup" | "ul" | "ol"
+                | "span" | "b" | "strong" | "i" | "em" | "u" | "small" | "code" | "a" => {}
+                other_tag => {
+                    if !saw_body {
+                        continue;
+                    }
+                    let default_tok =
+                        if matches!(other_tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+                            Some("title".to_string())
+                        } else {
+                            None
+                        };
+                    let sec = SectionDef {
+                        id: non_empty_attr(&attrs, "id"),
+                        kind: SectionKind::TableBody(Vec::new()),
+                        height: parse_size_spec(
+                            html_attr(&attrs, "height"),
+                            html_attr(&attrs, "flex"),
+                        ),
+                        min_height: html_attr(&attrs, "min-height")
+                            .and_then(|v| v.trim().parse::<u16>().ok()),
+                        max_height: parse_optional_size(html_attr(&attrs, "max-height")),
+                        expanded_max_height: parse_optional_size(html_attr(
+                            &attrs,
+                            "expanded-max-height",
+                        )),
+                        scroll: parse_scroll(html_attr(&attrs, "scroll")),
+                        wrap: parse_optional_bool_attr(html_attr(&attrs, "wrap")),
+                        item_width: html_attr(&attrs, "item-width")
+                            .and_then(|v| v.trim().parse::<u16>().ok()),
+                        visible_siblings: html_attr(&attrs, "visible-siblings")
+                            .or_else(|| html_attr(&attrs, "siblings"))
+                            .and_then(|v| v.trim().parse::<usize>().ok()),
+                        border: parse_section_border(html_attr(&attrs, "border")),
+                        align: extract_html_align(&attrs),
+                        data_if: non_empty_attr(&attrs, "data-if"),
+                        token: non_empty_attr(&attrs, "token").or(default_tok),
+                    };
+                    let in_cell = stack.last().is_some_and(|f| f.current_cell.is_some());
+                    if in_cell {
+                        if self_closing {
+                            if let Some(cell) =
+                                stack.last_mut().and_then(|f| f.current_cell.as_mut())
+                            {
+                                cell.children.push(sec);
+                            }
+                        } else {
+                            stack.push(ParseFrame {
+                                is_nested_table: false,
+                                current_tbody: Some(sec),
+                                current_block_tag: Some(other_tag.to_string()),
+                                ..ParseFrame::default()
+                            });
+                        }
+                    } else if let Some(frame) = stack.last_mut() {
+                        frame.flush_section();
+                        if self_closing {
+                            frame.sections.push(sec);
+                        } else {
+                            frame.current_tbody = Some(sec);
+                            frame.current_block_tag = Some(other_tag.to_string());
+                            frame.block_text_buf.clear();
+                        }
+                    }
+                }
             },
             HtmlToken::EndTag { name: tag } => match tag.as_str() {
                 "title" => {
@@ -332,59 +830,99 @@ pub fn parse_layout_template(
                         title = Some(trimmed.to_string());
                     }
                 }
+                "table" => {
+                    if stack.len() > 1 && stack.last().is_some_and(|f| f.is_nested_table) {
+                        if let Some(mut child) = stack.pop() {
+                            child.flush_section();
+                            if let Some(parent_cell) =
+                                stack.last_mut().and_then(|f| f.current_cell.as_mut())
+                            {
+                                parent_cell.children.extend(child.sections);
+                            }
+                        }
+                    }
+                }
                 "td" | "th" | "col" => {
-                    if let Some(mut cell) = current_cell.take() {
-                        let trimmed = cell_text_buf.trim();
-                        if !trimmed.is_empty() && cell.slot.is_none() && cell.hr.is_none() {
-                            cell.static_text = Some(trimmed.to_string());
+                    while stack.len() > 1 && stack.last().is_some_and(|f| !f.is_nested_table) {
+                        if let Some(mut child) = stack.pop() {
+                            child.flush_section();
+                            if let Some(parent_cell) =
+                                stack.last_mut().and_then(|f| f.current_cell.as_mut())
+                            {
+                                parent_cell.children.extend(child.sections);
+                            }
                         }
-                        cell_text_buf.clear();
-                        if let Some(row) = current_row.as_mut() {
-                            row.cells.push(cell);
-                        }
+                    }
+                    if let Some(frame) = stack.last_mut() {
+                        frame.flush_cell();
                     }
                 }
                 "tr" => {
-                    if let Some(row) = current_row.take() {
-                        if let Some(SectionDef {
-                            kind: SectionKind::TableBody(rows),
-                            ..
-                        }) = current_tbody.as_mut()
-                        {
-                            rows.push(row);
-                        }
+                    if let Some(frame) = stack.last_mut() {
+                        frame.flush_row();
                     }
                 }
                 "row" => {
-                    if let Some(row) = current_row.take() {
-                        if let Some(mut sec) = current_tbody.take() {
-                            if let SectionKind::TableBody(rows) = &mut sec.kind {
-                                rows.push(row);
-                            }
-                            body.sections.push(sec);
+                    if let Some(frame) = stack.last_mut() {
+                        frame.flush_section();
+                    }
+                }
+                "tbody" | "thead" | "tfoot" => {
+                    if let Some(frame) = stack.last_mut() {
+                        if frame.current_cell.is_none() {
+                            frame.flush_section();
                         }
                     }
                 }
-                "tbody" => {
-                    if let Some(sec) = current_tbody.take() {
-                        body.sections.push(sec);
+                other_end => {
+                    if stack
+                        .last()
+                        .and_then(|f| f.current_block_tag.as_deref())
+                        .is_some_and(|open| open == other_end)
+                    {
+                        if stack.len() > 1 && stack.last().is_some_and(|f| !f.is_nested_table) {
+                            if let Some(mut child) = stack.pop() {
+                                child.flush_section();
+                                if let Some(parent_cell) =
+                                    stack.last_mut().and_then(|f| f.current_cell.as_mut())
+                                {
+                                    parent_cell.children.extend(child.sections);
+                                }
+                            }
+                        } else if let Some(frame) = stack.last_mut() {
+                            frame.flush_section();
+                        }
                     }
                 }
-                _ => {}
             },
             HtmlToken::Text(text) => {
                 if in_title {
                     title_buf.push_str(&text);
-                } else if current_cell.is_some() {
-                    cell_text_buf.push_str(&text);
+                } else if let Some(frame) = stack.last_mut() {
+                    if frame.current_cell.is_some() {
+                        frame.cell_text_buf.push_str(&text);
+                    } else if frame.current_block_tag.is_some() {
+                        frame.block_text_buf.push_str(&text);
+                    }
                 }
             }
             HtmlToken::Comment(_) => {}
         }
     }
 
-    if let Some(sec) = current_tbody.take() {
-        body.sections.push(sec);
+    while stack.len() > 1 {
+        if let Some(mut child) = stack.pop() {
+            child.flush_section();
+            if let Some(parent_cell) = stack.last_mut().and_then(|f| f.current_cell.as_mut()) {
+                parent_cell.children.extend(child.sections);
+            } else if let Some(parent) = stack.last_mut() {
+                parent.sections.extend(child.sections);
+            }
+        }
+    }
+    if let Some(mut root) = stack.pop() {
+        root.flush_section();
+        body.sections = root.sections;
     }
 
     if !saw_body {
@@ -449,6 +987,66 @@ pub fn load_default_menu_layout() -> LayoutTemplate {
         .expect("compiled-in defaults/layouts/menu.html must be valid")
 }
 
+/// Performs a cursory structural lint verifying that `html` is a valid
+/// BashMenu note layout template (distinct from main menu layouts).
+///
+/// Requires a parseable `<body>` containing a `<tbody id="content">` section
+/// with at least one cell defining `data-slot="body"`.
+pub fn validate_note_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    let has_content_section = tpl
+        .section_by_id("content")
+        .is_some_and(|sec| match &sec.kind {
+            SectionKind::TableBody(rows) => rows.iter().any(|r| {
+                r.cells.iter().any(|c| {
+                    c.slot
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("body"))
+                })
+            }),
+            SectionKind::Widget { .. } => true,
+        });
+
+    if !has_content_section {
+        return Err(LayoutParseError::new(format!(
+            "note layout '{}' must define a <tbody id=\"content\"> section with a data-slot=\"body\" cell",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
+/// Loads the compiled-in default note layout template.
+pub fn load_default_note_layout() -> LayoutTemplate {
+    validate_note_layout_html("note-layout", BUILTIN_DEFAULT_NOTE_LAYOUT)
+        .expect("compiled-in defaults/layouts/note-layout.html must be valid")
+}
+
+/// Parses an optional custom note layout HTML string, falling back cleanly to
+/// the compiled-in default note layout if parsing or validation fails.
+pub fn load_note_layout_with_fallback(
+    name: &str,
+    custom_html: Option<&str>,
+) -> (LayoutTemplate, Option<String>) {
+    let Some(html) = custom_html else {
+        return (load_default_note_layout(), None);
+    };
+    match validate_note_layout_html(name, html) {
+        Ok(tpl) => (tpl, None),
+        Err(err) => (
+            load_default_note_layout(),
+            Some(format!(
+                "Note layout '{name}' error ({err}); fell back to built-in default"
+            )),
+        ),
+    }
+}
+
 /// Parses an optional custom layout HTML string, falling back cleanly to the
 /// compiled-in default menu layout if parsing fails.
 ///
@@ -467,6 +1065,346 @@ pub fn load_layout_with_fallback(
             load_default_menu_layout(),
             Some(format!(
                 "Layout '{name}' error ({err}); fell back to built-in default"
+            )),
+        ),
+    }
+}
+
+/// Helper checking whether any cell across all sections (recursively including
+/// nested `<td>` children) matches `slot_name` (case-insensitive) and returning
+/// a reference to the first matching cell.
+fn find_cell_by_slot_in<'a>(sections: &'a [SectionDef], slot_name: &str) -> Option<&'a CellDef> {
+    for sec in sections {
+        if let SectionKind::TableBody(rows) = &sec.kind {
+            for row in rows {
+                for cell in &row.cells {
+                    if cell
+                        .slot
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(slot_name))
+                    {
+                        return Some(cell);
+                    }
+                    if let Some(found) = find_cell_by_slot_in(&cell.children, slot_name) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_cell_by_slot<'a>(tpl: &'a LayoutTemplate, slot_name: &str) -> Option<&'a CellDef> {
+    find_cell_by_slot_in(&tpl.body.sections, slot_name)
+}
+
+/// Performs structural validation verifying that `html` is a valid `menuedit`
+/// shell layout template (mutually disjoint from menu, note, and inspector
+/// layouts).
+///
+/// Requires:
+/// - A `data-slot="tree"` cell
+/// - A `data-slot="inspector"` cell with a non-empty `src="..."` attribute
+///   pointing to the property inspector layout file
+pub fn validate_menuedit_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    if tpl.section_by_id("menu").is_some() {
+        return Err(LayoutParseError::new(format!(
+            "menuedit layout '{}' cannot define a <tbody id=\"menu\"> section",
+            tpl.name
+        )));
+    }
+    if find_cell_by_slot(&tpl, "tree").is_none() {
+        return Err(LayoutParseError::new(format!(
+            "menuedit layout '{}' must define a data-slot=\"tree\" cell",
+            tpl.name
+        )));
+    }
+    let Some(insp_cell) = find_cell_by_slot(&tpl, "inspector") else {
+        return Err(LayoutParseError::new(format!(
+            "menuedit layout '{}' must define a data-slot=\"inspector\" cell",
+            tpl.name
+        )));
+    };
+    if insp_cell
+        .src
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        return Err(LayoutParseError::new(format!(
+            "menuedit layout '{}' must specify a non-empty src=\"...\" attribute on data-slot=\"inspector\"",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
+/// Loads the compiled-in default `menuedit` shell layout template.
+pub fn load_default_menuedit_layout() -> LayoutTemplate {
+    validate_menuedit_layout_html("menuedit", BUILTIN_DEFAULT_MENUEDIT_LAYOUT)
+        .expect("compiled-in defaults/layouts/menuedit.html must be valid")
+}
+
+/// Parses an optional custom `menuedit` layout HTML string, falling back
+/// cleanly to the compiled-in default on error.
+pub fn load_menuedit_layout_with_fallback(
+    name: &str,
+    custom_html: Option<&str>,
+) -> (LayoutTemplate, Option<String>) {
+    let Some(html) = custom_html else {
+        return (load_default_menuedit_layout(), None);
+    };
+    match validate_menuedit_layout_html(name, html) {
+        Ok(tpl) => (tpl, None),
+        Err(err) => (
+            load_default_menuedit_layout(),
+            Some(format!(
+                "MenuEdit layout '{name}' error ({err}); fell back to built-in default"
+            )),
+        ),
+    }
+}
+
+/// Performs structural validation verifying that `html` is a valid `menuedit`
+/// property inspector sub-layout template.
+///
+/// Requires a `<tbody id="properties">` section containing a repeating
+/// `<tr data-for="property">` template row.
+pub fn validate_menuedit_inspector_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    if tpl.section_by_id("menu").is_some() {
+        return Err(LayoutParseError::new(format!(
+            "menuedit inspector layout '{}' cannot define a <tbody id=\"menu\"> section",
+            tpl.name
+        )));
+    }
+    let has_props = tpl
+        .section_by_id("properties")
+        .is_some_and(|sec| match &sec.kind {
+            SectionKind::TableBody(rows) => rows.iter().any(|r| {
+                r.data_for
+                    .as_deref()
+                    .is_some_and(|f| f.eq_ignore_ascii_case("property"))
+            }),
+            SectionKind::Widget { .. } => false,
+        });
+
+    if !has_props {
+        return Err(LayoutParseError::new(format!(
+            "menuedit inspector layout '{}' must define a <tbody id=\"properties\"> section with a <tr data-for=\"property\"> row",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
+/// Loads the compiled-in default `menuedit` property inspector layout template.
+pub fn load_default_menuedit_inspector_layout() -> LayoutTemplate {
+    validate_menuedit_inspector_layout_html(
+        "menuedit-inspector",
+        BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT,
+    )
+    .expect("compiled-in defaults/layouts/menuedit-inspector.html must be valid")
+}
+
+/// Parses an optional custom `menuedit` inspector layout HTML string, falling
+/// back cleanly to the compiled-in default on error.
+pub fn load_menuedit_inspector_layout_with_fallback(
+    name: &str,
+    custom_html: Option<&str>,
+) -> (LayoutTemplate, Option<String>) {
+    let Some(html) = custom_html else {
+        return (load_default_menuedit_inspector_layout(), None);
+    };
+    match validate_menuedit_inspector_layout_html(name, html) {
+        Ok(tpl) => (tpl, None),
+        Err(err) => (
+            load_default_menuedit_inspector_layout(),
+            Some(format!(
+                "MenuEdit inspector layout '{name}' error ({err}); fell back to built-in default"
+            )),
+        ),
+    }
+}
+
+/// Performs structural validation verifying that `html` is a valid
+/// `shortcutedit` layout template (mutually disjoint from all other families).
+///
+/// Requires both a `data-slot="shortcuts"` cell and a `data-slot="inspector"`
+/// cell (recursively across nested tables).
+pub fn validate_shortcutedit_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    if tpl.section_by_id("menu").is_some() {
+        return Err(LayoutParseError::new(format!(
+            "shortcutedit layout '{}' cannot define a <tbody id=\"menu\"> section",
+            tpl.name
+        )));
+    }
+    if find_cell_by_slot(&tpl, "shortcuts").is_none() {
+        return Err(LayoutParseError::new(format!(
+            "shortcutedit layout '{}' must define a data-slot=\"shortcuts\" cell",
+            tpl.name
+        )));
+    }
+    if find_cell_by_slot(&tpl, "inspector").is_none() {
+        return Err(LayoutParseError::new(format!(
+            "shortcutedit layout '{}' must define a data-slot=\"inspector\" cell",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
+/// Loads the compiled-in default `shortcutedit` layout template.
+pub fn load_default_shortcutedit_layout() -> LayoutTemplate {
+    validate_shortcutedit_layout_html("shortcutedit", BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT)
+        .expect("compiled-in defaults/layouts/shortcutedit.html must be valid")
+}
+
+/// Parses an optional custom `shortcutedit` layout HTML string, falling back
+/// cleanly to the compiled-in default on error.
+pub fn load_shortcutedit_layout_with_fallback(
+    name: &str,
+    custom_html: Option<&str>,
+) -> (LayoutTemplate, Option<String>) {
+    let Some(html) = custom_html else {
+        return (load_default_shortcutedit_layout(), None);
+    };
+    match validate_shortcutedit_layout_html(name, html) {
+        Ok(tpl) => (tpl, None),
+        Err(err) => (
+            load_default_shortcutedit_layout(),
+            Some(format!(
+                "ShortcutEdit layout '{name}' error ({err}); fell back to built-in default"
+            )),
+        ),
+    }
+}
+
+/// Performs structural validation verifying that `html` is a valid `bashedit`
+/// layout template (mutually disjoint from all other families).
+///
+/// Requires a `data-slot="canvas"` cell (recursively across nested tables).
+pub fn validate_bashedit_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    if tpl.section_by_id("menu").is_some() {
+        return Err(LayoutParseError::new(format!(
+            "bashedit layout '{}' cannot define a <tbody id=\"menu\"> section",
+            tpl.name
+        )));
+    }
+    if find_cell_by_slot(&tpl, "canvas").is_none() {
+        return Err(LayoutParseError::new(format!(
+            "bashedit layout '{}' must define a data-slot=\"canvas\" cell",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
+/// Loads the compiled-in default `bashedit` layout template.
+pub fn load_default_bashedit_layout() -> LayoutTemplate {
+    validate_bashedit_layout_html("bashedit", BUILTIN_DEFAULT_BASHEDIT_LAYOUT)
+        .expect("compiled-in defaults/layouts/bashedit.html must be valid")
+}
+
+/// Parses an optional custom `bashedit` layout HTML string, falling back
+/// cleanly to the compiled-in default on error.
+pub fn load_bashedit_layout_with_fallback(
+    name: &str,
+    custom_html: Option<&str>,
+) -> (LayoutTemplate, Option<String>) {
+    let Some(html) = custom_html else {
+        return (load_default_bashedit_layout(), None);
+    };
+    match validate_bashedit_layout_html(name, html) {
+        Ok(tpl) => (tpl, None),
+        Err(err) => (
+            load_default_bashedit_layout(),
+            Some(format!(
+                "BashEdit layout '{name}' error ({err}); fell back to built-in default"
+            )),
+        ),
+    }
+}
+
+/// Performs structural validation verifying that `html` is a valid `themeedit`
+/// layout template (mutually disjoint from all other layout families).
+///
+/// Requires both a `data-slot="sidebar"` cell and a `data-slot="preview"` cell
+/// (recursively across nested tables).
+pub fn validate_themeedit_layout_html(
+    name: impl Into<String>,
+    html: &str,
+) -> Result<LayoutTemplate, LayoutParseError> {
+    let tpl = parse_layout_template(name, html)?;
+
+    if tpl.section_by_id("menu").is_some() {
+        return Err(LayoutParseError::new(format!(
+            "themeedit layout '{}' cannot define a <tbody id=\"menu\"> section",
+            tpl.name
+        )));
+    }
+    if find_cell_by_slot(&tpl, "sidebar").is_none() {
+        return Err(LayoutParseError::new(format!(
+            "themeedit layout '{}' must define a data-slot=\"sidebar\" cell",
+            tpl.name
+        )));
+    }
+    if find_cell_by_slot(&tpl, "preview").is_none() {
+        return Err(LayoutParseError::new(format!(
+            "themeedit layout '{}' must define a data-slot=\"preview\" cell",
+            tpl.name
+        )));
+    }
+
+    Ok(tpl)
+}
+
+/// Loads the compiled-in default `themeedit` layout template.
+pub fn load_default_themeedit_layout() -> LayoutTemplate {
+    validate_themeedit_layout_html("themeedit", BUILTIN_DEFAULT_THEMEEDIT_LAYOUT)
+        .expect("compiled-in defaults/layouts/themeedit.html must be valid")
+}
+
+/// Parses an optional custom `themeedit` layout HTML string, falling back
+/// cleanly to the compiled-in default on error.
+pub fn load_themeedit_layout_with_fallback(
+    name: &str,
+    custom_html: Option<&str>,
+) -> (LayoutTemplate, Option<String>) {
+    let Some(html) = custom_html else {
+        return (load_default_themeedit_layout(), None);
+    };
+    match validate_themeedit_layout_html(name, html) {
+        Ok(tpl) => (tpl, None),
+        Err(err) => (
+            load_default_themeedit_layout(),
+            Some(format!(
+                "ThemeEdit layout '{name}' error ({err}); fell back to built-in default"
             )),
         ),
     }

@@ -77,6 +77,9 @@ pub enum MenuItemType {
     /// Opens a nested submenu
     #[serde(rename = "submenu")]
     Submenu,
+    /// Opens an external linked `.mnu` file as a submenu
+    #[serde(rename = "menu")]
+    Menu,
     /// Opens the built-in or external text editor
     #[serde(rename = "editor")]
     Editor,
@@ -95,15 +98,15 @@ pub enum MenuItemType {
     /// Launches Yes/No confirmation dialog box
     #[serde(rename = "confirm")]
     Confirm,
-    /// Executes Python script
-    #[serde(rename = "python")]
-    Python,
     /// Opens the interactive theme selector modal
     #[serde(rename = "theme_selector")]
     ThemeSelector,
     /// Opens the interactive HTML layout picker modal
     #[serde(rename = "layout_picker")]
     LayoutPicker,
+    /// Opens the interactive HTML note layout picker modal
+    #[serde(rename = "note_layout_picker")]
+    NoteLayoutPicker,
     /// Executes a built-in BashMenu action macro (e.g. `{help}`, `{refresh}`)
     #[serde(rename = "builtin")]
     Builtin,
@@ -720,6 +723,9 @@ pub struct MenuSchema {
     /// Top-level menu title
     #[serde(default = "default_title")]
     pub title: String,
+    /// Optional top-level menu icon (preserved on export/import and linked menus)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Menu items
     #[serde(default)]
     pub items: Vec<MenuItem>,
@@ -744,7 +750,117 @@ impl Default for MenuSchema {
         Self {
             version: default_version(),
             title: default_title(),
+            icon: None,
             items: Vec::new(),
+            extra: HashMap::new(),
+        }
+    }
+}
+
+impl MenuSchema {
+    /// Returns the optional top-level `icon:` metadata string stored on this `.mnu` file.
+    pub fn icon(&self) -> Option<&str> {
+        self.icon
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Sets or clears the optional top-level `icon:` metadata string on this `.mnu` file.
+    pub fn set_icon(&mut self, icon: Option<String>) {
+        self.icon = icon.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    }
+
+    /// Constructs a pure in-memory minimal fallback menu containing
+    /// **Options & Settings**, **Help**, and **Exit** (never reading any files
+    /// from disk or `{dev_dir}`).
+    ///
+    /// Used when the active mode's `bashmenu.mnu` cannot be found (e.g. Standard,
+    /// `--local`, or `--repo`). `--no-config` uses `MenuSchema::default()` (zero items).
+    pub fn minimal_default() -> Self {
+        let settings_items = vec![
+            MenuItem {
+                label: "Change Layout [{layout}]".to_string(),
+                r#type: MenuItemType::LayoutPicker,
+                icon: Some("{nf:>:#ebeb}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Change Theme [{theme}]".to_string(),
+                r#type: MenuItemType::ThemeSelector,
+                icon: Some("{nf:>:#f050e}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Configuration File [{bashmenu_yml}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#f1de}".to_string()),
+                action: Some("{bashmenu_yml}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Menu File [{bashmenu_mnu}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#f0279}".to_string()),
+                action: Some("{bashmenu_mnu}".to_string()),
+                file: Some("{bashmenu_mnu}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Shortcuts File [{shortcuts_file}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#f11c}".to_string()),
+                action: Some("{shortcuts_file}".to_string()),
+                file: Some("{shortcuts_file}".to_string()),
+                ..Default::default()
+            },
+            MenuItem {
+                label: "Edit Themes File [{bashmenu_themes}]".to_string(),
+                r#type: MenuItemType::Editor,
+                icon: Some("{nf::#e22b}".to_string()),
+                action: Some("{bashmenu_themes}".to_string()),
+                file: Some("{bashmenu_themes}".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let options_submenu = MenuItem {
+            label: "[b]Options & Settings[/b]".to_string(),
+            r#type: MenuItemType::Submenu,
+            icon: Some("{nf::#f423:}".to_string()),
+            submenu: Some(Submenu {
+                title: "[b]Options & Settings[/b]".to_string(),
+                items: settings_items,
+            }),
+            ..Default::default()
+        };
+
+        let divider = MenuItem {
+            label: "{divider}".to_string(),
+            r#type: MenuItemType::Divider,
+            ..Default::default()
+        };
+
+        let help_item = MenuItem {
+            label: "Help".to_string(),
+            r#type: MenuItemType::Command,
+            icon: Some("{nf::#f059}".to_string()),
+            action: Some("{help}".to_string()),
+            ..Default::default()
+        };
+
+        let exit_item = MenuItem {
+            label: "Exit Menu".to_string(),
+            r#type: MenuItemType::Exit,
+            icon: Some("{nf::#f0a48}".to_string()),
+            ..Default::default()
+        };
+
+        Self {
+            version: default_version(),
+            title: default_title(),
+            icon: None,
+            items: vec![options_submenu, divider, help_item, exit_item],
             extra: HashMap::new(),
         }
     }
@@ -1077,6 +1193,64 @@ fn replace_inline_param_tokens(text: &str, value: &str, shell_escape: bool) -> S
     out
 }
 
+/// Resolves a linked external `.mnu` file path (from `type: menu` or `{menu: <path>}`).
+///
+/// Expands BashMenu placeholders and leading `~`. Relative paths are checked first
+/// relative to `parent_menu_dir` (the folder of the currently active `.mnu` file),
+/// then `ctx.effective_config_dir()`, then `ctx.dev_dir`, falling back to
+/// `parent_menu_dir` (or `ctx.effective_config_dir()`) when the file does not yet exist.
+pub fn resolve_linked_menu_path(
+    raw_path: &str,
+    parent_menu_dir: Option<&Path>,
+    ctx: &crate::macro_engine::MacroContext,
+) -> std::path::PathBuf {
+    let trimmed = raw_path.trim();
+    let unwrapped = if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
+        || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+    let expanded = crate::macro_engine::interpolate_placeholders(unwrapped, ctx);
+    let expanded = expanded.trim();
+
+    let path = if let Some(rest) = expanded.strip_prefix("~/") {
+        ctx.home_dir.join(rest)
+    } else if expanded == "~" {
+        ctx.home_dir.clone()
+    } else {
+        std::path::PathBuf::from(expanded)
+    };
+
+    if path.is_absolute() {
+        return path;
+    }
+
+    if let Some(parent) = parent_menu_dir {
+        let cand = parent.join(&path);
+        if cand.exists() {
+            return cand;
+        }
+    }
+    let cfg_cand = ctx.effective_config_dir().join(&path);
+    if cfg_cand.exists() {
+        return cfg_cand;
+    }
+    if ctx.repo_mode {
+        let dev_cand = ctx.dev_dir.join(&path);
+        if dev_cand.exists() {
+            return dev_cand;
+        }
+    }
+
+    if let Some(parent) = parent_menu_dir {
+        parent.join(path)
+    } else {
+        cfg_cand
+    }
+}
+
 /// Loads and parses `bashmenu.mnu` from the specified path.
 pub fn load_menu<P: AsRef<Path>>(path: P) -> Result<MenuSchema> {
     let p = path.as_ref();
@@ -1090,6 +1264,9 @@ pub fn load_menu<P: AsRef<Path>>(path: P) -> Result<MenuSchema> {
 
 /// Serializes and saves menu schema to disk using clean label-as-key formatting.
 pub fn save_menu<P: AsRef<Path>>(path: P, menu: &MenuSchema) -> Result<()> {
+    if crate::is_no_save_mode() {
+        return Err(BashMenuError::NoSaveMode);
+    }
     let p = path.as_ref();
     let yaml_body = serde_saphyr::to_string(menu)?;
     fs::write(p, yaml_body).map_err(|e| BashMenuError::Io {
@@ -1153,5 +1330,76 @@ mod tests {
             .extra
             .insert("transition".to_string(), serde_json::Value::Bool(true));
         assert!(item_enabled.transition_enabled());
+    }
+
+    #[test]
+    fn test_linked_menu_macro_and_path_resolution() {
+        use crate::config::Settings;
+        use crate::macro_engine::{extract_menu_macro_path, MacroContext};
+
+        // 1. Macro extraction: plain, spaced, quoted, nested braces, escaped
+        assert_eq!(
+            extract_menu_macro_path("{menu: path/homelab.mnu}").as_deref(),
+            Some("path/homelab.mnu")
+        );
+        assert_eq!(
+            extract_menu_macro_path("{MENU: \"/tmp/work tools.mnu\"}").as_deref(),
+            Some("/tmp/work tools.mnu")
+        );
+        assert_eq!(
+            extract_menu_macro_path("{menu: {home}/menus/games.mnu}").as_deref(),
+            Some("{home}/menus/games.mnu")
+        );
+        assert_eq!(
+            extract_menu_macro_path("{{menu: escaped.mnu}}"),
+            None,
+            "Double-brace escaped macro must not match"
+        );
+        assert_eq!(extract_menu_macro_path("{menu:   }"), None);
+
+        // 2. MenuItemType::Menu YAML round-trip
+        let yaml = r#"
+title: Root
+items:
+  - Homelab:
+      type: menu
+      file: "{home}/menus/homelab.mnu"
+"#;
+        let parsed: MenuSchema = serde_saphyr::from_str(yaml).expect("parse menu YAML");
+        assert_eq!(parsed.items.len(), 1);
+        assert_eq!(parsed.items[0].r#type, MenuItemType::Menu);
+        assert_eq!(
+            parsed.items[0].file.as_deref(),
+            Some("{home}/menus/homelab.mnu")
+        );
+
+        // 3. Relative path resolves against parent menu dir first
+        let tmp_dir =
+            std::env::temp_dir().join(format!("bashmenu_link_menu_test_{}", std::process::id()));
+        let parent_dir = tmp_dir.join("parent");
+        std::fs::create_dir_all(&parent_dir).unwrap();
+        let target = parent_dir.join("sub.mnu");
+        std::fs::write(&target, "title: Sub\nitems: []\n").unwrap();
+
+        let cfg = crate::config::BashMenuConfig::default();
+        let mut ctx = MacroContext::new(&cfg);
+        ctx.home_dir = tmp_dir.clone();
+        let resolved = resolve_linked_menu_path("sub.mnu", Some(&parent_dir), &ctx);
+        assert_eq!(resolved, target);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        // 4. Configurable max_menu_depth defaults to 16 and honors custom overrides
+        let default_settings = Settings::default();
+        assert_eq!(default_settings.effective_max_menu_depth(), 16);
+        let custom_settings = Settings {
+            max_menu_depth: Some(42),
+            ..Settings::default()
+        };
+        assert_eq!(custom_settings.effective_max_menu_depth(), 42);
+        let zero_settings = Settings {
+            max_menu_depth: Some(0),
+            ..Settings::default()
+        };
+        assert_eq!(zero_settings.effective_max_menu_depth(), 1);
     }
 }

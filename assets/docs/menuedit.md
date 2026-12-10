@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Tree Editing and Property Inspector](#tree-editing)
@@ -16,9 +17,11 @@
 <a id="overview"></a>
 ## Overview
 
-`menuedit` is a split-screen visual editor for `bashmenu.mnu`. The left
-pane displays your menu hierarchy as a collapsible tree, and the right pane
-displays a live property inspector for the selected item.
+`menuedit` is a split-screen visual editor for `bashmenu.mnu` driven by the
+`menuedit.html` shell and `menuedit-inspector.html` sub-layout (see
+[layouts.md](layouts.md)). The left pane displays your menu hierarchy as a
+collapsible tree, and the right pane displays a live property inspector for
+the selected item.
 
 <!-- TODO: insert screenshot of menuedit split-screen view -->
 
@@ -46,7 +49,9 @@ menuedit
 | `--output-menu` | `<FILE>` | Output path for merged menu. |
 | `--backup` | `<FILE>` | Backup destination written before merge. |
 | `-y`, `--yes` | — | Accept defaults non-interactively. |
+| `--layout` | `<NAME>` | HTML layout template name (`menuedit` or custom). |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
@@ -57,7 +62,7 @@ menuedit
 
 | Key | Action |
 | :--- | :--- |
-| `F1` | Open contextual help modal. |
+| `F1` | Open `menuedit.md` in `bmpager` (falls back to help modal). |
 | `F2` | Expand or collapse all submenus. |
 | `F3` | Open ASCII character picker. |
 | `F4` | Open Nerd Font and Emoji glyph search. |
@@ -73,6 +78,14 @@ menuedit
 | `>` / `<` | Indent into previous sibling / outdent. |
 | `s` / `Ctrl+S` | Save `bashmenu.mnu` to disk. |
 
+Linked external menus (`type: menu`, badge `[MNU]`) appear in the tree and
+inspector as leaf link nodes so saving `bashmenu.mnu` never swallows the
+external `.mnu` file. When picking or linking a `.mnu` file in
+`ItemEditModal` (via `type: menu` or `{menu: <path>}`), default or empty
+Title and Icon fields auto-populate from that file's top-level `title:` and
+`icon:`. Pressing `F4` in `bashmenu` while viewing a linked menu opens that
+linked `.mnu` file directly in `menuedit`.
+
 <!-- TODO: insert screenshot of ItemEditModal property editor -->
 
 ---
@@ -80,11 +93,14 @@ menuedit
 <a id="type-mutation"></a>
 ## Changing Item Types
 
-Press `t` (or `Ctrl+T`) on any item to open the type picker (including
-`theme_selector` and `layout_picker`, which opens the shared HTML layout
-picker). Changing an item's type migrates its main payload (`action`,
-`command`, `script`, `file`, or `key`) and prunes fields that no longer
-apply.
+Press `t` (or `Ctrl+T`) on any item to open the alphabetically sorted type
+picker (including `menu` (`[MNU]`) and `builtin` (`[BLT]`), with `{divider}`
+at the end). Theme and layout pickers (`{theme_picker}`, `{layout_picker}`,
+and `{note_layout_picker}`) are selected as `builtin` actions in the item
+editor rather than standalone item types. Unrecognized `type` values fall back
+to `[???]` / `"Unknown Type"`. Changing an item's type migrates its main
+payload (`action`, `command`, `script`, `file`, or `key`) and prunes fields that
+no longer apply.
 
 ---
 
@@ -98,13 +114,15 @@ You can reuse or share parts of a menu using the `[F6] Import` and
   valid `.mnu` file. After reading and checking the file, a placement dialog
   displays its title and item count so you can insert the contents into the
   selected submenu folder or directly below the selected entry—either
-  unwrapped as individual items or wrapped inside a new subfolder. Importing
-  marks the menu as modified until you save with `Ctrl+S` (or `s`).
+  unwrapped as individual items or wrapped inside a new subfolder (which
+  restores both top-level `title:` and `icon:`). Importing marks the menu as
+  modified until you save with `Ctrl+S` (or `s`).
 - **Export (`F7` / `[F7] Export`):** Opens a scope dialog asking whether to
   export only the currently selected folder or item or the entire menu. It
   then opens a Save As file picker pre-filled with a slugified `.mnu`
   filename derived from the title and writes a standalone `.mnu` YAML file
-  to disk.
+  to disk, preserving a selected submenu or item's `title:` and `icon:` at
+  the top level.
 
 ---
 
@@ -121,4 +139,5 @@ conflicts interactively, and save a backup before writing changes.
 ## Related Documentation
 
 - [schema.md — `bashmenu.mnu`](schema.md#bashmenu-mnu)
-- [shortcuts.md — `shortcutedit`](shortcuts.md)
+- [layouts.md — HTML Layouts Reference](layouts.md)
+- [shortcutedit.md — `shortcutedit`](shortcutedit.md)

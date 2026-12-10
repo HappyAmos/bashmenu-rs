@@ -7,6 +7,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-10
+
+### Added
+- feat: new modal & page animations, -N/--no-save debug mode, .zip config export/import, and install.sh --overwrite (#173)
+- feat(layout): declarative HTML layouts for all apps & modals, auto height, window dividers, QA fixes, and docs (#172)
+- feat(tui,themeedit,editors): HTML layout engine, display_* defaults, real MenuView preview, and bmpager F1 docs (#169)
+- feat(tui): vertical and horizontal menu carousels + decoupled active_tag band (#168)
+- feat(tui,bashedit,themeedit): HTML note layouts, bashedit Ctrl+F Find & Alt+| 80-col ruler, docs, and theme updates (#167)
+- feat(tui,menuedit): empty fallback menu, <leader> space shortcut editor, {env} built-in action, and builtin menu item type (#166)
+- feat(core,cli): strict 4-mode isolation, minimal fallback menu, and cheat --ttyf / bmpager --tty (#165)
+- feat(tui,cli): theme audit fixes, --no-config, runtime window titles, and updated default themes (#164)
+- feat(themeedit): aligned sidebar swatches, inner_border token, smarter F5 derive & theme updates (#163)
+- feat: external menu links, menuedit/bashedit/themeedit UX fixes (#162)
+- feat(suite): bashedit spellcheck, help gutter Ctrl+G, menuedit import/export, RadioModal marquee (#155)
+- feat: promote exp to dev (HTML layout engine, interactive Markdown, bmpager images, RTL ar_SA, bashedit keys) (#152)
+- feat(cli): add --imh flag to bmpager and list --imh in bashmenu --help (#149)
+- feat(imh): add --ui-rpc-goto, --ui-rpc-set-content, IMH demo, and docs (Phase 4) (#148)
+- feat(imh,tui,bmpager): add <fieldset>, responsive <row>/<col>, alignment, and dir=rtl layout (Phase 3) (#147)
+- feat(imh): rebrand [IMH] Interactive Markdown/HTML and add HTML form/script frontend (Phase 2) (#146)
+- feat(core,bmpager): add zero-dep HTML tokenizer, exact anchors, and semantic HTML rendering (Phase 1) (#145)
+- feat(theme,editors): add built-in [ default ] theme, [ random ] label, and editor UX fixes (#143)
+- feat(cheat,bmpager): add -w/--web (cheat.sh) and -t/--tty flags; fix tab ghosting in bmpager (#142)
+- feat(themeedit,tui,bmpager): faux preview input/tabs, 4:Theme picker, Del reset, themed modals & bmpager wrap/plain fixes (#140)
+- feat(tui,bmpager,ci): box-drawn GFM tables across notes/imarkdown, themed bmpager tables, and fix release.yml paths (#136)
+- feat(themeedit,notes,radar,docs): add heading_2/heading_3 syntax tokens, fix Apply to Base, theme-driven notes, fast radar, --debug install, and README gallery (#135)
+- feat(core,suite): standardize placeholder hierarchy, --local/--repo inheritance, bmpager perf, and monochrome fallbacks (#134)
+- feat(bashedit,notes): permanent Option 2 status bar with toasts and non-conflicting Notes shortcuts (#133)
+- feat(syntax): syntect syntax highlighting, per-theme syntax palette, themeedit 8:Syntax tab, and bmpager theming (#132)
+- feat(bashedit): add auto-indent, Shift+Tab unindent, Ctrl+A/Ctrl+Shift+S, and 3-col MD ref (#131)
+- feat(imarkdown): add {run}, {page}, {concat}, args, clipboard-copy, and fix #128, #127, #114 (#129)
+- feat(bmpager): inline Markdown images, SVG badges, animated GIFs, and raw view toggle (#119)
+- feat: add {imarkdown:<path>} alias and info/imarkdown types in menuedit (#117)
+- feat: interactive Markdown engine (--imarkdown, forms, buttons, UI-RPC) (#115)
+- feat(macro): add title/text/default key-value variants and no-title defaults for {message} and {param} (#113)
+- feat(macro): add interactive {message:"..."/'...'/\`...\`} popup modal macro (#111)
+- feat(bmpager): add live <w>/<W> soft-wrap toggle and resize reflow (#102)
+
+### Fixed
+- fix(bashedit,bmpager): add --base-dir and pass --remote-images/--base-dir for F6 preview (#153)
+- fix(tui): parse BBCode formatting and visible width in menu title bar (#130)
+- fix(tui): apply modal_yes_button and title theme tokens in MessageModal (#112)
+- fix(security): download and SHA256-verify bootstrap installer scripts (#110)
+- fix(security): guard {command:...} macros in previews, info files, and --local mode (#109)
+- fix(security): anchor webopen.sh and resolve_script_path to trusted dirs only (#108)
+- fix(security): use O_EXCL 0600 random temp file for bashedit Markdown preview (#107)
+- fix(security): validate FRAMEBUFFER char device and remove chmod 0666 fallback (#106)
+- fix(security): POSIX shell-quote param/picker substitutions and block recursive macro injection (#105)
+
+### Changed
+- docs(suite): replace monolithic assets/bashmenu.md with modular assets/docs/index.md (#160)
+- ci(docs): add docs-only CI fast-track, release guard, and main-to-dev sync (#157)
+- docs(rules): set exp as day-to-day development target before promoting to dev (#151)
+- chore: update SKILL.md invariants and align bmpager -i/--imh --help (#150)
+- chore(docs,defaults): update templates, menu, assets docs, and param help locales (#144)
+- chore(config): set default theme to dracula for new installs (#141)
+- chore: re-add .agents directory to repository (#139)
+- chore(deps): bump vt100 from 0.15.2 to 0.18.1 (#101)
+- chore(deps): bump the cargo-minor-and-patch group across 1 directory with 3 updates (#126)
+- ci: enforce rustdoc -D warnings and add GitHub Pages docs workflow (#123)
+- docs: fix all rustdoc warnings and remove Python port references (#122)
+- docs: add Interactive Markdown guide and example to bashmenu.md and bashmenu.1 (#116)
+
+### Added
+- **New Modal Animations & Menu Page Transitions:** Added `explode`
+  (`explosion`, `implode`, `shatter`, `blast`), `crt` (`tv`, `beam`), `drop`
+  (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`, `blackhole`), and
+  `glitch` (`static`, `tear`) modal animations (all animating real modal
+  content) for `settings.modal_animation`, plus `shatter` (`explode`,
+  `explosion`, `blast`), `vortex` (`swirl`, `spiral`, `blackhole`), `crt`
+  (`tv`, `beam`), and `glitch` (`static`, `tear`) screen transitions for
+  `settings.transition`.
+- **Suite-Wide `-N` / `--no-save` Debug Flag (`BASHMENU_NO_SAVE=1`):** Added
+  `-N` / `--no-save` across all 7 suite CLIs (`bashmenu`, `bashedit`,
+  `menuedit`, `shortcutedit`, `themeedit`, `bmpager`, `cheat`), exporting
+  `BASHMENU_NO_SAVE=1` to child processes and blocking all disk saves
+  (configs, themes, menus, shortcuts, notebooks, `bashedit` files/swaps/
+  personal dictionary, `cheat.yml`, and bundle export/import) with
+  `"Saving is disabled (--no-save mode active)."` while letting users test
+  changes in memory.
+- **Full-Configuration `.zip` Export & Import:** Added `--export <FILE>`,
+  `--import <FILE>`, and `-y` / `--yes` CLI flags on `bashmenu`, built-in
+  action macros `{export_config}` and `{import_config}` (17 total in
+  `BUILTIN_ACTIONS`), and **Options & Settings** entries. Bundles package the
+  active configuration directory with `manifest.json` and Unix `+x` script
+  permissions, skip `.git`, `*.swp`, and `*.bak`, validate archives against
+  path traversal and unrelated zips, prompt to confirm overwrites, and
+  live-reload config, themes, menus, and layouts in the TUI.
+- **HTML Layout System (16 Layout Families):** Added full declarative HTML
+  template support across all 7 app screens (`menu`, `note-layout`, `menuedit`,
+  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 9 modal
+  templates (`modal.html` plus 8 specialized `<object>`-driven modal layouts),
+  with `--layout` CLI flags on `menuedit`, `shortcutedit`, `bashedit`, and
+  `themeedit`, plus `settings.*_layout` and `theme.*_layout` keys.
+- **Layout Engine Enhancements:** Added recursive nested-table solving,
+  rendering for arbitrary extra HTML sections, border-aware `height="auto"`
+  wrapping, and `<hr length="window" />` / `length="border"` outer-wall
+  T-junction connectors.
+- **`themeedit` Updates:** Added the `Layouts:` sidebar heading (all 4 sidebar
+  headings start collapsed), renamed `"Layout"` to `"BashMenu Layout"`,
+  rendered preview tabs `1:Menu` through `7:Shortcuts` via active HTML layouts,
+  and added `Ctrl+G` to expand/collapse the help gutter.
+- **`ymlcheck -H` Expansion:** Extended layout validation to check all 16
+  mutually exclusive app and modal HTML layout families.
+- **Documentation:** Added `assets/docs/layouts.md` and updated `index.md`,
+  `schema.md`, tool guides, `README.md`, and `ARCHITECTURE.md`.
+
+### Changed
+- **`themeedit` Save As Shortcut:** Changed Save As keybinding from `Ctrl+A` to
+  `Ctrl+Shift+S`.
+- **`menuedit` Item Types:** Removed the deprecated `python` item type, rolled
+  `theme_selector`, `layout_picker`, and `note_layout_picker` into `builtin`
+  actions, sorted the Type Picker alphabetically, and added `[???]` /
+  `"Unknown Type"` fallback display for unrecognized item types.
+
 ## [0.1.13] - 2026-12-05
 
 ### Added
@@ -180,7 +294,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.10...v0.1.11

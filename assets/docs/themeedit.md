@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Preview Views and Activity Overrides](#preview-views)
@@ -16,9 +17,9 @@
 ## Overview
 
 `themeedit` is a split-screen visual editor for `bashmenu.themes`. The left
-sidebar lists theme tokens, borders, indicators, layout templates, and
-wallpaper settings; the right pane shows live previews of how those values
-render across BashMenu tools.
+sidebar organizes settings under four collapsible headings (`Theme:`,
+`Layouts:`, `Colors:`, and `Borders:`, all collapsed on startup); the right
+pane shows live previews of how those values render across BashMenu tools.
 
 <!-- TODO: insert screenshot of themeedit split-screen view -->
 
@@ -36,9 +37,11 @@ themeedit --theme dracula
 | :--- | :--- | :--- |
 | `-f`, `--file` | `<FILE>` | Path to `bashmenu.themes` file. |
 | `-t`, `--theme` | `<NAME>` | Specific theme name to open for editing. |
+| `--layout` | `<NAME>` | HTML layout template name (`themeedit` or custom). |
 | `--local` | — | Load and save in current directory. |
 | `--repo` | — | Load and save in repository `defaults/`. |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
+| `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
@@ -48,15 +51,20 @@ themeedit --theme dracula
 ## Preview Views and Activity Overrides
 
 Press `Tab` or `Shift+Tab` (or click a preview tab) to switch between the
-eight live preview views:
+eight live preview views (`1:Menu` through `7:Shortcuts` render using each
+tool's active HTML layout; `8:Syntax` previews code highlighting):
 
-1. `1:Menu` (base theme tokens)
-2. `2:Editor` (`bashedit` overrides)
-3. `3:Modals` (`modals` overrides)
-4. `4:MenuEdit` (`menuedit` overrides)
+1. `1:Menu` (base theme tokens; uses the real `MenuView` engine for both
+   rendering and click-to-token hit-testing across all HTML layouts,
+   including standard, RTL, compact, centered, top-status, vertical and
+   horizontal carousels, custom `align`/`border`/slot order, and any
+   `display_*` toggle combination)
+2. `2:Editor` (`bashedit` overrides via active `bashedit` HTML layout)
+3. `3:Modals` (`modals` overrides via active `modal` HTML layout)
+4. `4:MenuEdit` (`menuedit` overrides via active `menuedit` + inspector HTML)
 5. `5:Toasts` (`toasts` overrides)
-6. `6:ThemeEdit` (`themeedit` overrides)
-7. `7:Shortcuts` (`shortcutedit` overrides)
+6. `6:ThemeEdit` (`themeedit` overrides via active `themeedit` HTML layout)
+7. `7:Shortcuts` (`shortcutedit` overrides via active `shortcutedit` HTML)
 8. `8:Syntax` (`syntax` highlighting overrides)
 
 Click any element in the preview pane to jump to its token, or right-click
@@ -77,9 +85,22 @@ to sample a cell color with the eyedropper.
 - **ASCII Picker:** 16x16 CP437 grid for borders, dividers, and shadows.
 - **Glyph Search (`Ctrl+P`):** Searches Nerd Font and Emoji glyphs for
   icons and indicators.
-- **Layout Picker:** Selects a validated `.html` layout for `theme.layout`
-  from `layouts/` (overridden by `settings.layout` in `bashmenu.yml` unless
-  set to `"[ default ] (inherit)"`).
+- **`Layouts:` Category Pickers:** Expand `Layouts:` to choose validated
+  `.html` templates from `layouts/` for `BashMenu Layout` (`theme.layout`,
+  formerly `Layout`), `Note Layout`, `MenuEdit Layout`, `ShortcutEdit Layout`,
+  `BashEdit Layout`, `ThemeEdit Layout`, and all 9 modal layouts (`Modal`,
+  `Grid Picker`, `Color Picker`, `File Picker`, `Wallpaper Modal`,
+  `SpellCheck Modal`, `Item Edit Modal`, `Leader Settings`, and `Shortcut
+  Modal`). Matching `settings.*_layout` keys in `bashmenu.yml` override theme
+  choices unless set to `"[ default ] (inherit)"`. See
+  [layouts.md](layouts.md).
+- **Display Toggles (`Theme` category):** Toggle `Display Indicator`,
+  `Display Icon`, `Display Shortcut`, and `Display Divider` between `true`
+  and `false` to set the theme's menu display defaults live in the
+  `1:Menu` preview, or press `Delete` to reset any toggle to its default
+  (`true`). `Display Divider` (`display_dividers`) affects only user menu
+  divider items in `#menu`; standalone layout `<hr />` dividers and plugin
+  divider rows in `#plugins` remain visible when it is `false`.
 
 <!-- TODO: insert screenshot of ColorPickerModal -->
 
@@ -90,13 +111,15 @@ to sample a cell color with the eyedropper.
 
 | Key | Action |
 | :--- | :--- |
+| `F1` | Open `themeedit.md` in `bmpager` (`[F1] Help`; modal fallback). |
 | `F2` | Open interactive theme picker modal. |
 | `F5` | Derive theme colors from wallpaper image. |
 | `F6` | Create a new theme. |
 | `F7` | Rename the current theme. |
 | `F8` | Delete the current theme (with confirmation). |
 | `Ctrl+S` | Save current theme to `bashmenu.themes`. |
-| `Ctrl+A` | Save current theme under a new name (Save As). |
+| `Ctrl+Shift+S` | Save current theme under a new name (Save As). |
+| `Ctrl+G` | Expand or collapse the bottom help gutter. |
 | `Ctrl+P` | Open Nerd Font / Emoji glyph search. |
 | `q` | Quit `themeedit` (prompts if unsaved). |
 
@@ -110,4 +133,4 @@ the Save As dialog automatically.
 ## Related Documentation
 
 - [schema.md — `bashmenu.themes`](schema.md#bashmenu-themes)
-- [schema.md — Menu Layout HTML](schema.md#menu-layout-html)
+- [layouts.md — HTML Layouts Reference](layouts.md)

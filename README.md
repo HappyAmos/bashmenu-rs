@@ -14,9 +14,13 @@
 
 ## What On Earth Is This?
 
-This started as a Bash menu script to create reproducible installs for my home-lab, then a Python version, and finally a Rust version. While I throw as much as I can at it, it should still be considered to be in an alpha state. In addition to being a script launcher, over time I've incorporated a built-in text editor (because why not), a visual theme editor, a keyboard shortcuts editor (defaulting to a `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu editor, a custom pager that does a decent job of rendering basic Markdown and HTML in a terminal, a cheatsheet management tool (list, search, etc.) that uses the built-in pager to display Markdown, an interactive Markdown/HTML engine for easily creating forms (using almost any scripting language), and a collection of small utility scripts.
+BashMenu is an almost endlessly customizable bash program/script launcher. It uses HTML layout files to render it's views, HTML/Markdown to implement forms, Yaml files to store customizations. It uses ASCII half-blocks to render background images in Truecolor, falling back to 256/26/8 color modes.
+
+In addition to being a script launcher, it's also a built-in text editor, a visual theme editor, a keyboard shortcuts editor (defaulting to a `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu editor, a custom pager that renders basic Markdown and HTML in a terminal, a cheatsheet management tool (list, search, etc.) that uses the built-in pager to display Markdown, an interactive Markdown/HTML engine for easily creating forms (using almost any scripting language), and a collection of small utility scripts.
 
 BashMenu (`bm`) uses curly braces (`{}`) to include environment variables, custom scripts, macros, dynamic data, and more. All `{}` placeholders/macros can be used in scripts, commands, the status gutter, plugins, etc.
+
+Don't know how to implement something? BashMenu includes helpful references for every step of customization. If you're in the editor, there is a handy reference to not only common Markdown formatting, but also HTML, built-in placeholders and macros.
 
 Installation is fairly simple if you already have Rust installed. Just clone this GitHub repository, then run the `install.sh` script. The script copies binaries and symlinks to `~/.local/bin/`. Configuration files are stored in `~/.config/bashmenu`, while cache files are stored in `~/.cache/bashmenu`. A utility script, `uninstall.sh`, is included in the repository root to remove binaries and symlinks from `~/.local/bin` and optionally remove configuration and cache files from `~/.config/bashmenu` and `~/.cache/bashmenu`. The repository itself is not removed when running `uninstall.sh`.
 
@@ -70,7 +74,7 @@ ymlcheck --config bashmenu.yml
 ymlcheck --themes bashmenu.themes
 ymlcheck --menu bashmenu.mnu
 ymlcheck --shortcuts shortcuts.yml
-ymlcheck --layout menu-layout.html
+ymlcheck --layout menu.html
 
 # Edit menu hierarchy
 menuedit -f bashmenu.mnu
@@ -156,6 +160,16 @@ BashMenu comes preconfigured with some default settings, but you are free to twe
 
 You don't have any configuration files when you first clone BashMenu, but there is a set of skeleton files in the cloned repository's `defaults` folder. If you run `./install.sh` in the cloned repo, an automated installer runs the Rust/Cargo build process, installs the binaries to `~/.local/bin` by default, and copies the default configuration files to `~/.config/bashmenu`. If you run `bashmenu` from any location after installation, it loads your configuration from `~/.config/bashmenu`. If you run it with the `--local` flag, it looks for configuration files in your current directory, making it possible to maintain multiple configurations on the same machine. If you run `bashmenu` with the `--local` flag in a directory that contains no configuration files at all, a wizard will pop up asking if you'd like to load a basic configuration from the repository's `defaults` folder. If you choose no, you will get bare-minimum configuration files, with the exception of the Options & Settings submenu, Help, and Exit.
 
+You can also export and import your entire active configuration directory
+(configs, themes, menus, shortcuts, layouts, scripts, notebooks, wallpapers,
+and locales) as a standard `.zip` archive using `bashmenu --export backup.zip`
+and `bashmenu --import backup.zip` (or from **Options & Settings**), preserving
+executable `+x` permissions on scripts and allowing you to inspect or edit
+files inside the `.zip` before importing. Pass `-N` / `--no-save` to any of the
+7 suite tools (`bashmenu`, `bashedit`, `menuedit`, `shortcutedit`, `themeedit`,
+`bmpager`, `cheat`) to test settings in memory while blocking all saves to
+disk.
+
 ![BMPager](assets/images/bmpager.png)
 
 BMPager is a streaming/file pager. You can pipe commands into it, use it to read text files, and—with the `--markdown` flag—render Markdown. It supports up, down, page up, and page down navigation, clickable links, and a keyboard shortcut to edit the currently loaded file.
@@ -184,7 +198,9 @@ crates/
 ```
 
 For full architectural details, see [ARCHITECTURE.md](ARCHITECTURE.md).  
-For the complete user manual, tool guides, and specifications, see the [BashMenu Documentation](assets/docs/index.md).
+For the complete user manual, tool guides, HTML layout reference, and
+specifications, see the [BashMenu Documentation](assets/docs/index.md) and
+[HTML Layouts Reference](assets/docs/layouts.md).
 
 ---
 

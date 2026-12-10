@@ -3,13 +3,14 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [1. `bashmenu.yml` (Application Settings)](#bashmenu-yml)
 - [2. `bashmenu.mnu` (Menu Hierarchy)](#bashmenu-mnu)
 - [3. `bashmenu.themes` (Themes and Palettes)](#bashmenu-themes)
 - [4. `shortcuts.yml` (Keyboard Shortcuts)](#shortcuts-yml)
 - [5. `notes.yml` (Notebooks)](#notes-yml)
 - [6. `cheat.yml` (Cheatsheet Directory)](#cheat-yml)
-- [7. Menu Layout HTML Files (`layouts/*.html`)](#menu-layout-html)
+- [7. HTML Layouts (`layouts/*.html`)](#menu-layout-html)
 - [8. Interactive Markdown/HTML (`[IMH]`) Documents](#imh-schema)
 
 ---
@@ -39,8 +40,25 @@ Top-level YAML keys:
 | `help_gutter_delay` | float | `4.0` | Hover delay (seconds) to expand gutter. |
 | `tab_to_spaces` | bool | — | Convert tabs to spaces in `bashedit`. |
 | `tabstop` | uint | — | Tab width in spaces. |
-| `show_menu_shortcuts` | bool | — | Show item hotkeys in menu rows. |
-| `layout` | string | Inherit | HTML layout in `layouts/` (overrides `theme.layout`; unset inherits `theme.layout`, then `menu.html`). |
+| `display_indicators` | bool / `"theme"` | `"theme"` | Show selection indicators (`true`, `false`, or `"theme"` to inherit). |
+| `display_icons` | bool / `"theme"` | `"theme"` | Show menu item icons (`true`, `false`, or `"theme"` to inherit). |
+| `display_shortcuts` | bool / `"theme"` | `"theme"` | Show item hotkeys (`true`, `false`, or `"theme"` to inherit). |
+| `display_dividers` | bool / `"theme"` | `"theme"` | Show user menu dividers (`{divider}` items in `#menu`; `true`, `false`, or `"theme"` to inherit). |
+| `layout` | string | Inherit | `bashmenu` HTML layout in `layouts/` (overrides `theme.layout`; fallback `menu.html`). |
+| `note_layout` | string | Inherit | Note modal HTML layout in `layouts/` (overrides `theme.note_layout`; fallback `note-layout.html`). |
+| `menuedit_layout` | string | Inherit | `menuedit` HTML layout in `layouts/` (overrides `theme.menuedit_layout`; fallback `menuedit.html`). |
+| `shortcutedit_layout` | string | Inherit | `shortcutedit` HTML layout in `layouts/` (overrides `theme.shortcutedit_layout`; fallback `shortcutedit.html`). |
+| `bashedit_layout` | string | Inherit | `bashedit` HTML layout in `layouts/` (overrides `theme.bashedit_layout`; fallback `bashedit.html`). |
+| `themeedit_layout` | string | Inherit | `themeedit` HTML layout in `layouts/` (overrides `theme.themeedit_layout`; fallback `themeedit.html`). |
+| `modal_layout` | string | Inherit | Universal modal HTML layout (overrides `theme.modal_layout`; fallback `modal.html`). |
+| `gridpicker_layout` | string | Inherit | 16x16 grid picker modal layout (fallback `modal-gridpicker.html`). |
+| `colorpicker_layout` | string | Inherit | Color picker modal layout (fallback `modal-colorpicker.html`). |
+| `filepicker_layout` | string | Inherit | File picker modal layout (fallback `modal-filepicker.html`). |
+| `background_layout` | string | Inherit | Wallpaper config modal layout (fallback `modal-background.html`). |
+| `spellcheck_layout` | string | Inherit | Spell check modal layout (fallback `modal-spellcheck.html`). |
+| `itemedit_layout` | string | Inherit | Menu item edit modal layout (fallback `modal-itemedit.html`). |
+| `leaders_layout` | string | Inherit | Leader settings modal layout (fallback `modal-leaders.html`). |
+| `shortcut_modal_layout` | string | Inherit | Shortcut edit modal layout (fallback `modal-shortcutedit.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
 | `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`). |
 | `status_gutter` | string | — | Template string for bottom status gutter. |
@@ -49,13 +67,34 @@ Top-level YAML keys:
 | `pager_editor` | string | — | Preferred editor (e.g., `vim`, `nano`). |
 | `plugins` | map | — | Plugin layout and plugin definitions. |
 | `background` | str / map | — | Wallpaper path or `WallpaperConfig` map. |
-| `transition` | string | — | `"instant"`, `"fade"`, `"curtain"`, `"none"`. |
+| `transition` | string | — | `"instant"`, `"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`, `"none"`. |
 | `transition_speed` | string | — | `"fast"`, `"normal"`, `"slow"`, or ms. |
-| `modal_animation` | string | — | `"zoom"` or `"none"`. |
+| `modal_animation` | string | `"zoom"` | `"zoom"`, `"explode"`, `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`. |
 | `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"`, or ms. |
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or `50..2000` ms. |
 | `framebuffer` | string | — | `"auto"`, `"true"`, or `"false"`. |
 | `locale` | string | — | Locale code (e.g., `"en_US"`, `"es_ES"`). |
+| `max_menu_depth` | int | `16` (min `1`) | Maximum allowed nesting depth for linked external menus and submenus. |
+
+Each `display_*` setting defaults to `"theme"`, inheriting from the active
+theme, while `true` or `false` overrides it. `display_dividers` applies only
+to user menu divider items in `#menu`; standalone layout `<hr />` dividers and
+plugin divider rows in `#plugins` remain visible even when `display_dividers`
+is `false`. Pressing `F6` (`{keys_toggle}`) toggles shortcuts for the current
+session only without overwriting `bashmenu.yml`.
+
+Animation aliases accepted in `bashmenu.yml`:
+
+- **`transition`:** `dissolve` (`dither`, `pixel`), `matrix` (`rain`, `cyber`),
+  `slide_left` (`slideleft`, `slide`), `slide_right` (`slideright`), `blinds`
+  (`venetian`, `slats`), `iris` (`zoom`, `box`), `wipedown` (`wipe_down`,
+  `blind`, `roll`), `shatter` (`explode`, `explosion`, `blast`), `vortex`
+  (`swirl`, `spiral`, `blackhole`), `crt` (`tv`, `beam`), `glitch` (`static`,
+  `tear`), `none` (`disabled`, `off`, `0`, `false`).
+- **`modal_animation`:** `zoom` (`shrink`, `grow`, `scale`), `explode`
+  (`explosion`, `implode`, `shatter`, `blast`), `crt` (`tv`, `beam`), `drop`
+  (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`, `blackhole`), `glitch`
+  (`static`, `tear`), `none` (`disabled`, `off`, `false`, `0`, `instant`).
 
 ### `settings.plugins` Keys
 
@@ -100,12 +139,29 @@ items:
               window_percent: 60
 ```
 
+`.mnu` files also support an optional top-level `icon:` field alongside
+`title:` and `items:`. `menuedit` preserves `icon:` on `F7` Export and
+restores it on `F6` Import (when wrapped as a subfolder) or when linking via
+`type: menu` / `{menu: <path>}`.
+
 ### Valid `type` Values
 
-`command` (default), `script`, `submenu`, `editor`, `config`, `toggle`,
+`command` (default), `script`, `submenu`, `menu`, `editor`, `config`, `toggle`,
 `radio`, `config_radio`, `confirm`, `message`, `popup`, `info`, `imarkdown`,
-`imh`, `ihtml`, `python`, `inject_block`, `theme_selector`, `layout_picker`,
-`notebook`, `toast`, `{divider}`, `builtin`, `back`, `exit`, `action`.
+`imh`, `ihtml`, `inject_block`, `notebook`, `toast`, `{divider}`, `builtin`,
+`back`, `exit`, `action`.
+
+- **`menu`:** Links an external `.mnu` file (via `file`, `action`, or
+  `command`) as a live submenu loaded lazily on open and rendered verbatim
+  without auto-injected navigation items.
+- **`builtin`:** Executes a built-in BashMenu action macro specified in
+  `action`, including `{help}`, `{theme_picker}` (theme selector),
+  `{layout_picker}` (menu HTML layout picker), `{note_layout_picker}` (note
+  HTML layout picker), and `{env}`. Legacy standalone types
+  (`theme_selector`, `layout_picker`, `note_layout_picker`) remain supported for
+  backwards compatibility, though new menus should use `type: builtin`.
+- **Unrecognized types:** Any unknown `type` value displays with a `[???]`
+  badge and `"Unknown Type"` label inside `menuedit`.
 
 ### Common Item Properties
 
@@ -115,7 +171,7 @@ items:
 | `icon` | string | Leading glyph in 4-column icon slot. |
 | `action` / `command` | string | Shell command or built-in macro. |
 | `script` | string | Script path for `type: script`. |
-| `file` | string | File path for `editor` or `notebook`. |
+| `file` | string | File path for `editor`, `notebook`, or `menu`. |
 | `key` | string | Config key for `config` / `toggle` / `radio`. |
 | `prompt` / `message` | string | Prompt or body text for modals. |
 | `start_dir` | string | Working directory for execution. |
@@ -140,15 +196,40 @@ items:
 
 | Key | Type | Description |
 | :--- | :--- | :--- |
-| `layout` | string | Optional HTML layout in `layouts/` (overridden by `settings.layout`). |
+| `layout` | string | `bashmenu` HTML layout in `layouts/` (overridden by `settings.layout`). |
+| `note_layout` | string | Note modal HTML layout in `layouts/` (overridden by `settings.note_layout`). |
+| `menuedit_layout` | string | `menuedit` HTML layout in `layouts/` (overridden by `settings.menuedit_layout`). |
+| `shortcutedit_layout` | string | `shortcutedit` HTML layout in `layouts/` (overridden by `settings.shortcutedit_layout`). |
+| `bashedit_layout` | string | `bashedit` HTML layout in `layouts/` (overridden by `settings.bashedit_layout`). |
+| `themeedit_layout` | string | `themeedit` HTML layout in `layouts/` (overridden by `settings.themeedit_layout`). |
+| `modal_layout` | string | Universal modal HTML layout (overridden by `settings.modal_layout`). |
+| `gridpicker_layout` | string | 16x16 grid picker modal layout (overridden by `settings.gridpicker_layout`). |
+| `colorpicker_layout` | string | Color picker modal layout (overridden by `settings.colorpicker_layout`). |
+| `filepicker_layout` | string | File picker modal layout (overridden by `settings.filepicker_layout`). |
+| `background_layout` | string | Wallpaper config modal layout (overridden by `settings.background_layout`). |
+| `spellcheck_layout` | string | Spell check modal layout (overridden by `settings.spellcheck_layout`). |
+| `itemedit_layout` | string | Menu item edit modal layout (overridden by `settings.itemedit_layout`). |
+| `leaders_layout` | string | Leader settings modal layout (overridden by `settings.leaders_layout`). |
+| `shortcut_modal_layout` | string | Shortcut edit modal layout (overridden by `settings.shortcut_modal_layout`). |
 | `indicator` | string | Selection indicator symbol (e.g., `"> "`). |
 | `default_icon` | string | Fallback icon when item has no `icon`. |
+| `display_indicators` | bool | Show selection indicators by default (`true` when omitted). |
+| `display_icons` | bool | Show menu item icons by default (`true` when omitted). |
+| `display_shortcuts` | bool | Show menu hotkeys by default (`true` when omitted). |
+| `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
 | `toast` | map | `{ style: "bar"|"framed", char: "▌", timeout }`. |
 | `window` | map | Border, tee, cap, gutter, and `shadow_char` keys. |
 | `background` | str / map | Wallpaper path or `WallpaperConfig` map. |
 | `"256"` / `"16"` / `"8"` | map | Color palette tiers for terminal depths. |
+
+Each `display_*` key defaults to `true` when omitted. An element renders only
+when both its HTML `layout` slot is present and its effective display flag
+is `true`, so omitting a slot in the HTML layout still hides it.
+`display_dividers` applies only to user menu divider items in `#menu`;
+standalone layout `<hr />` dividers and plugin divider rows in `#plugins`
+remain visible even when `display_dividers` is `false`.
 
 ### `window` Keys (23 Supported)
 
@@ -175,10 +256,15 @@ items:
 ### Color Value Formats by Palette Tier
 
 Every theme can define up to three palette tiers (`"256"`, `"16"`, and `"8"`).
-Quote the tier keys so YAML treats them as strings:
+Quote the tier keys so YAML treats them as strings. There is no separate
+`"truecolor"` YAML tier key — **TrueColor (24-bit RGB) palettes use the
+`"256"` tier** with 6-digit hex colors (`"#RRGGBB"`).
 
 - **`"256"` tier:** Accepts an ANSI-256 index (`0`..`255`), a 6-digit hex
-  color (`"#070127"`), or `-1` (inherit).
+  color (`"#070127"`), or `-1` (inherit). On TrueColor terminals
+  (`COLORTERM=truecolor` or `24bit`), those hex values render at full 24-bit
+  RGB; on 256-color terminals, BashMenu reads the same `"256"` tier and
+  automatically downsamples hex values to the nearest ANSI-256 index.
 - **`"16"` tier:** Accepts `0`..`15`, `-1`, or a named constant
   (`COLOR_BLACK`, `COLOR_RED`, `COLOR_GREEN`, `COLOR_YELLOW`, `COLOR_BLUE`,
   `COLOR_MAGENTA`, `COLOR_CYAN`, `COLOR_WHITE`, `COLOR_GREY`/`COLOR_GRAY`,
@@ -305,7 +391,7 @@ my_theme:
 | :--- | :--- | :--- | :--- |
 | `key` | string | required | Direct combo (`F1`, `ctrl+g`) or `<leader> x`. |
 | `description` | string | Auto | Label in gutter and leader popup. |
-| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `theme_selector`, `layout_picker`. |
+| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `menu`. |
 | `action` | string | — | Command, built-in macro, or target path. |
 | `command` / `script` / `file` | string | — | Explicit type-specific target aliases. |
 | `title` / `message` / `prompt` | string | — | Modal or toast text overrides. |
@@ -321,13 +407,13 @@ my_theme:
 
 ### Built-In Action Macros (`type: builtin`)
 
-When `type: builtin` is set, `action` accepts any of these 13 macros (and
+When `type: builtin` is set, `action` accepts any of these 17 macros (and
 omitting `description` auto-fills the localized label):
 
-`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
-`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`,
-`{toggle_gutter}`.
+`{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
+`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
+`{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
+`{select}`, `{toggle_gutter}`, `{export_config}`, `{import_config}`.
 
 ### Example `shortcuts.yml`
 
@@ -419,77 +505,37 @@ dir: ~/cheat
 ---
 
 <a id="menu-layout-html"></a>
-## 7. Menu Layout HTML Files (`layouts/*.html`)
+## 7. HTML Layouts (`layouts/*.html`)
 
-BashMenu loads `.html` layout templates from `<config_dir>/layouts/` and
-`<defaults_dir>/layouts/`, falling back to the built-in `menu.html` on
-missing or invalid files.
+BashMenu loads `.html` layout templates from the active `layouts/` folder
+(`~/.config/bashmenu/layouts/`, `<cwd>/layouts/` under `--local`, or
+`{dev_dir}/defaults/layouts/` under `--repo`), falling back to compiled-in
+templates when a file is missing or invalid.
 
-**Layout precedence:** `settings.layout` in `bashmenu.yml` overrides
-`theme.layout` in `bashmenu.themes`. Selecting `"[ default ] (inherit)"`
-in the shared HTML layout picker (via `type: layout_picker` or
-`{layout_picker}`) unsets `settings.layout` so the active theme's
-`theme.layout` is inherited, falling back to `menu.html` when neither is
-set. The `{layout}` placeholder macro resolves to the active live HTML
-layout name without the `.html` extension (for example, `menu`,
-`menu-minimal`, or `top-status`), while `{layout_file}` resolves to the
-full file path of the active live HTML layout file (for example,
-`~/.config/bashmenu/layouts/menu-minimal.html`).
+There are **16 layout families** in total: **7 application layouts**
+(`menu.html`, `note-layout.html`, `menuedit.html`, `menuedit-inspector.html`,
+`bashedit.html`, `themeedit.html`, `shortcutedit.html`) and **9 modal
+layouts** (`modal.html` plus 8 specialized modal templates).
 
-### Supported Elements and Attributes
+**Precedence:** `--layout <NAME>` (on `menuedit`, `shortcutedit`, `bashedit`,
+and `themeedit`) overrides `settings.*_layout` in `bashmenu.yml`, which
+overrides `theme.*_layout` in `bashmenu.themes`, which falls back to the
+compiled-in template. Selecting `"[ default ] (inherit)"` in a layout picker
+clears the override so the next tier takes over.
 
-| Element | Key Attributes | Purpose |
-| :--- | :--- | :--- |
-| `<html>` | `lang`, `dir` (`ltr`/`rtl`/`{locale.dir}`) | Document root and default reading direction. |
-| `<title>` | — | Window title template (e.g., `{menu.title}`). |
-| `<body>` | `dir`, `border` (`theme`/`single`/`none`), `shadow` (`theme`/`true`/`false`), `padding` (`1`, `v h`, or `t r b l`), `max-width`, `max-height`, `align`, `title` | Outer window container. |
-| `<table>` | `width`, `height` | Container grouping vertical `<tbody>` bands. |
-| `<tbody>` | `id` (`menu`, `plugins`, `gutter`, `status`, `help`), `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `scroll` (`vertical`/`none`), `data-if`, `token` | Vertical layout section. |
-| `<widget />` | `id` (required), `height`, `flex`, `min-height`, `max-height`, `data-if`, `token` | Native widget mount point. |
-| `<row>` / `<tr>` | `id`, `data-for` (`item`/`plugin`), `data-when` (`item`/`divider`), `data-if`, `token`, `active-token` | Row template (standalone `<row>` or inside `<tbody>`). |
-| `<td>` / `<th>` / `<col>` | `id`, `data-slot`, `colspan`, `width`, `flex`, `max-width`, `align`, `overflow` (`truncate`/`marquee`/`wrap`), `priority` (`high`), `data-if`, `token` | Cell template. |
-| `<hr />` | `char`, `length` | Horizontal divider rule inside a cell. |
+The `{layout}` and `{note_layout}` placeholders resolve to the active menu or
+note layout name without `.html`, while `{layout_file}` and `{note_layout_file}`
+resolve to their full file paths.
 
-### Data Slots, Predicates, and Validation
+See the complete [HTML Layouts Reference (`layouts.md`)](layouts.md) for:
 
-- **Built-in `data-slot` names:** `indicator`, `icon`, `shortcut`, `label`,
-  `tag`, `plugin_row`, `help`, `status`.
-- **Built-in `data-if` predicates:** `has_tag`, `has_plugins`.
-- **Gutter modes:** Placing `<tbody id="status">` before `<tbody id="menu">`
-  activates `TopStatusBottomHelp`; otherwise `SplitBottom` (`<tbody id="gutter">`)
-  is used.
-- **Validation rule:** Every layout must include `<body>` and either a
-  `<tbody id="menu">` containing `data-for`/`data-slot` rows or at least
-  one `<widget id="..." />`.
-
-```html
-<!DOCTYPE html>
-<html lang="en" dir="{locale.dir}">
-<head><title>{menu.title}</title></head>
-<body border="theme" shadow="theme" padding="1 2 0 2">
-  <table width="100%" height="100%">
-    <tbody id="menu" flex="1" scroll="vertical">
-      <tr data-for="item" data-when="item" token="text" active-token="highlight">
-        <td data-slot="indicator" width="0"></td>
-        <td data-slot="icon" width="4"></td>
-        <td data-slot="shortcut" width="6"></td>
-        <td data-slot="label" flex="1" overflow="marquee"></td>
-        <td data-slot="tag" flex="1" align="end" overflow="marquee" data-if="has_tag"></td>
-      </tr>
-      <tr data-for="item" data-when="divider" token="divider">
-        <td colspan="5"><hr char="{theme.divider.char}" length="{theme.divider.length}" /></td>
-      </tr>
-    </tbody>
-    <tbody id="gutter" height="auto" min-height="1" max-height="2" expanded-max-height="50%">
-      <tr>
-        <td id="gutter-help" data-slot="help" flex="1" max-width="50%" overflow="wrap" token="help_text"></td>
-        <td id="gutter-status" data-slot="status" width="auto" max-width="50%" align="end" priority="high" token="gutter"></td>
-      </tr>
-    </tbody>
-  </table>
-</body>
-</html>
-```
+- Required `data-slot`, `<object type="..." />`, and `src="..."` markers for
+  all 16 layout types.
+- Valid HTML tags, attributes, nested `<td><table>...</table></td>` tables, and
+  arbitrary extra HTML elements.
+- `<hr length="window" />` outer-wall T-junction rules and border-aware
+  `height="auto"` sizing.
+- Validation with `ymlcheck -H <file.html>`.
 
 ---
 

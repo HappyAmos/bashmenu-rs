@@ -542,8 +542,12 @@ impl MarkdownRenderer {
     /// and returns their visual column width.
     fn write_line_prefix(&mut self, is_continuation: bool) -> usize {
         let mut vis = 0usize;
+        let quote_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Quote, false, false, false, false);
         for _ in 0..self.blockquote_depth {
-            self.current_line.push_str("\x1b[38;5;244m│ \x1b[0m");
+            self.current_line
+                .push_str(&format!("{}│ \x1b[0m", quote_esc));
             vis += 2;
         }
         if let Some(&state) = self.list_stack.last() {
@@ -567,7 +571,15 @@ impl MarkdownRenderer {
                 }
                 if let Some(checked) = self.pending_task_marker.take() {
                     if checked {
-                        self.current_line.push_str("\x1b[1;32m[x]\x1b[0m ");
+                        let chk_esc = self.palette.ansi_escape_for_token(
+                            SyntaxToken::String,
+                            true,
+                            false,
+                            false,
+                            false,
+                        );
+                        self.current_line
+                            .push_str(&format!("{}[x]\x1b[0m ", chk_esc));
                     } else {
                         self.current_line.push_str("\x1b[2m[ ]\x1b[0m ");
                     }
@@ -791,9 +803,16 @@ impl MarkdownRenderer {
                             formatted.push_str("\x1b[9m");
                         }
                         if let Some(ref url) = self.link_url {
+                            let link_esc = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Link,
+                                self.bold,
+                                self.italic,
+                                true,
+                                false,
+                            );
                             formatted.push_str(&format!(
-                                "\x1b]8;;{}\x1b\\\x1b[4;36m{}\x1b[0m\x1b]8;;\x1b\\",
-                                url, text
+                                "\x1b]8;;{}\x1b\\{}{}\x1b[0m\x1b]8;;\x1b\\",
+                                url, link_esc, text
                             ));
                         } else {
                             formatted.push_str(&text);
@@ -1293,11 +1312,11 @@ impl MarkdownRenderer {
                     let vis = crate::ansi::visual_width(&hline);
                     let pad = box_inner_w.saturating_sub(vis);
                     let mid_content = format!(
-                        "┃ \x1b[1;37m{}\x1b[0m{}{}{}┃",
+                        "┃ {}{}\x1b[0m{}{}┃",
+                        h1_esc,
                         hline,
                         h1_esc,
                         " ".repeat(pad + 1),
-                        ""
                     );
                     self.output
                         .push_str(&format!("{}{}\x1b[0m\n", h1_esc, mid_content));
@@ -1315,15 +1334,15 @@ impl MarkdownRenderer {
             }
             HeadingLevel::H4 => {
                 self.output
-                    .push_str(&format!("\x1b[1;37m#### {}\x1b[0m\n", text));
+                    .push_str(&format!("{}#### {}\x1b[0m\n", h3_esc, text));
             }
             HeadingLevel::H5 => {
                 self.output
-                    .push_str(&format!("\x1b[1;37m##### {}\x1b[0m\n", text));
+                    .push_str(&format!("{}##### {}\x1b[0m\n", h3_esc, text));
             }
             HeadingLevel::H6 => {
                 self.output
-                    .push_str(&format!("\x1b[1;37m###### {}\x1b[0m\n", text));
+                    .push_str(&format!("{}###### {}\x1b[0m\n", h3_esc, text));
             }
         }
     }
@@ -1639,14 +1658,20 @@ impl MarkdownRenderer {
         let is_http = dest_trimmed.starts_with("http://") || dest_trimmed.starts_with("https://");
         let is_data = dest_trimmed.starts_with("data:");
 
+        let link_dim_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Link, false, false, false, true);
+        let comment_dim_esc =
+            self.palette
+                .ansi_escape_for_token(SyntaxToken::Comment, false, false, false, true);
         let emit_fallback = |out: &mut String| {
             if is_http {
                 let _ = writeln!(
                     out,
-                    "\x1b]8;;{dest_trimmed}\x1b\\\x1b[2;36m{fallback_badge}\x1b[0m\x1b]8;;\x1b\\"
+                    "\x1b]8;;{dest_trimmed}\x1b\\{link_dim_esc}{fallback_badge}\x1b[0m\x1b]8;;\x1b\\"
                 );
             } else {
-                let _ = writeln!(out, "\x1b[2;33m{fallback_badge}\x1b[0m");
+                let _ = writeln!(out, "{comment_dim_esc}{fallback_badge}\x1b[0m");
             }
         };
 
@@ -2207,8 +2232,12 @@ fn resolve_markdown_image_path(raw: &str, base_dir: Option<&Path>) -> PathBuf {
 
 /// Resolves the `{cache_dir}/images` directory used to cache downloaded web images.
 fn resolve_image_cache_dir() -> PathBuf {
-    let cfg_dir = bashmenu_core::get_user_config_dir();
-    let cfg_path = cfg_dir.join("bashmenu.yml");
+    let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
+    let cfg_dir = cfg_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(bashmenu_core::get_user_config_dir);
     let base_cache = bashmenu_core::load_config(&cfg_path)
         .ok()
         .and_then(|cfg| {

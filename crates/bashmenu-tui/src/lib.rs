@@ -39,25 +39,59 @@ pub use gutter::{
     wrap_spread_help_gutter_layout, HelpGutterHover,
 };
 pub use layout::{
-    build_layout_picker_modal, discover_valid_menu_layouts, load_default_menu_layout,
-    load_layout_with_fallback, load_named_menu_layout, parse_layout_template, resolve_layout_token,
-    solve_inner_rect, solve_row_cells, solve_vertical_sections, solve_window_rect,
-    validate_menu_layout_html, BodyDef, BorderSpec, CellDef, CellEval, GutterLayoutMode, HitMap,
-    HitTarget, HrDef, LayoutParseError, LayoutTemplate, OverflowMode, Padding, RowTemplate,
-    ScrollMode, SectionDef, SectionEval, SectionKind, SizeSpec, BUILTIN_DEFAULT_MENU_LAYOUT,
+    active_layouts_config_dir, active_modal_layout, build_bashedit_layout_picker_modal,
+    build_layout_picker_modal, build_menuedit_layout_picker_modal, build_modal_layout_picker_modal,
+    build_note_layout_picker_modal, build_shortcutedit_layout_picker_modal,
+    build_themeedit_layout_picker_modal, discover_valid_bashedit_layouts,
+    discover_valid_menu_layouts, discover_valid_menuedit_layouts, discover_valid_modal_layouts,
+    discover_valid_note_layouts, discover_valid_shortcutedit_layouts,
+    discover_valid_themeedit_layouts, init_active_modal_layouts,
+    load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
+    load_default_menuedit_inspector_layout, load_default_menuedit_layout,
+    load_default_modal_layout_kind, load_default_note_layout, load_default_shortcutedit_layout,
+    load_default_themeedit_layout, load_layout_with_fallback,
+    load_menuedit_inspector_layout_with_fallback, load_menuedit_layout_with_fallback,
+    load_modal_layout_kind_with_fallback, load_named_bashedit_layout, load_named_menu_layout,
+    load_named_menuedit_inspector_layout, load_named_menuedit_layout, load_named_modal_layout_kind,
+    load_named_note_layout, load_named_shortcutedit_layout, load_named_themeedit_layout,
+    load_note_layout_with_fallback, load_shortcutedit_layout_with_fallback,
+    load_themeedit_layout_with_fallback, measure_wrapped_text_rows, parse_layout_template,
+    render_extra_layout_items, render_extra_layout_items_in_window, render_generic_layout_section,
+    render_hr_divider, resolve_layout_token, section_border_horizontal_overhead,
+    section_border_vertical_overhead, set_active_modal_layout, solve_bashedit_layout,
+    solve_inner_rect, solve_menuedit_inspector_layout, solve_menuedit_layout,
+    solve_modal_layout_slots, solve_note_layout, solve_row_cells, solve_section_tree,
+    solve_shortcutedit_layout, solve_themeedit_layout, solve_vertical_sections, solve_window_rect,
+    validate_bashedit_layout_html, validate_menu_layout_html,
+    validate_menuedit_inspector_layout_html, validate_menuedit_layout_html,
+    validate_modal_layout_kind, validate_note_layout_html, validate_shortcutedit_layout_html,
+    validate_themeedit_layout_html, BashEditLayoutGeometry, BodyDef, BorderSpec, CellDef, CellEval,
+    ExtraLayoutItem, GutterLayoutMode, HitMap, HitTarget, HrDef, LayoutParseError, LayoutTemplate,
+    MenuEditInspectorGeometry, MenuEditLayoutGeometry, ModalEvalFlags, ModalLayoutGeometry,
+    ModalLayoutKind, NoteLayoutGeometry, OverflowMode, Padding, RowTemplate, ScrollMode,
+    SectionBorder, SectionDef, SectionEval, SectionKind, ShortcutEditLayoutGeometry, SizeSpec,
+    SolvedTreeNode, ThemeEditLayoutGeometry, BUILTIN_DEFAULT_BASHEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_MODAL_BACKGROUND_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT,
+    BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
+    BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
 pub use modals::{
     compute_modal_inner, compute_modal_rect, draw_box_drop_shadow, is_close_button_clicked,
-    render_animated_modal_frame, render_modal_frame, wrap_prompt_text, AsciiGridModal,
-    BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, ColorGridModal,
-    ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
-    FilePickerModal, FormFocus, HelpModal, InputFieldState, InputModal, InteractiveFormAction,
-    InteractiveMarkdownModal, MessageModal, NoteConflictChoice, NoteConflictModal,
-    NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal,
-    StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice,
-    ToggleModal, MODE_OPTIONS, SCALING_OPTIONS,
+    render_animated_modal_frame, render_modal_frame, render_modal_with_layout, solve_modal_in_area,
+    wrap_prompt_text, AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal,
+    BackgroundFocus, ColorGridModal, ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal,
+    FilePickerFocus, FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus,
+    InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal, NoteConflictChoice,
+    NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal,
+    RadioModal, StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal,
+    ToggleChoice, ToggleModal, MODE_OPTIONS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{
@@ -67,18 +101,21 @@ pub use style::{
     parse_style_pair_with_tier, ColorTier, ResolvedSyntaxPalette, ResolvedThemeStyles,
     ThemeActivity,
 };
-pub use terminal::{ensure_terminal_sane, TerminalGuard, TerminalOutput};
+pub use terminal::{
+    ensure_terminal_sane, open_tool_doc_in_bmpager, pop_window_title, push_window_title,
+    runtime_window_title, set_window_title, TerminalGuard, TerminalOutput,
+};
 pub use text_input::TextInput;
 pub use toast::{ActiveToast, ToastRack};
 pub use transition::{
     dim_color, interpolate_zoom_rect, ModalAnimation, TransitionEffect, TransitionSpeed,
 };
 pub use wallpaper::{
-    color_to_rgb, composite_buffer, derive_palette_from_image, downsample_color_value_to_16,
-    downsample_color_value_to_8, downsample_palette_to_16, downsample_palette_to_8,
-    extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name, rgb_to_ansi8_name,
-    rgb_to_xterm256, supports_quadrant_blocks, WallpaperCell, WallpaperCompositor, WallpaperGrid,
-    ANSI16_NAMES, ANSI8_NAMES,
+    color_to_rgb, composite_buffer, derive_palette_from_image, derive_palette_from_main_menu,
+    downsample_color_value_to_16, downsample_color_value_to_8, downsample_palette_to_16,
+    downsample_palette_to_8, extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name,
+    rgb_to_ansi8_name, rgb_to_xterm256, supports_quadrant_blocks, theme_has_main_menu_colors,
+    WallpaperCell, WallpaperCompositor, WallpaperGrid, ANSI16_NAMES, ANSI8_NAMES,
 };
 
 use std::io::Write;
@@ -94,6 +131,7 @@ pub fn install_panic_hook() {
             std::io::stdout(),
             crossterm::event::PopKeyboardEnhancementFlags
         );
+        pop_window_title(&mut std::io::stdout());
         let _ = crossterm::execute!(
             std::io::stdout(),
             crossterm::terminal::LeaveAlternateScreen,

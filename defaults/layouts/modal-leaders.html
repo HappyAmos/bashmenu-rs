@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{title}</title>
+</head>
+<body border="theme" shadow="true" width="60" height="16" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <tbody id="leader_key" height="2">
+      <tr>
+        <td><object type="leader-key" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="timeout" height="2">
+      <tr>
+        <td><object type="leader-timeout" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="popup_toggle" height="2">
+      <tr>
+        <td><object type="leader-popup-toggle" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="error" flex="1">
+      <tr>
+        <td><object type="leader-error" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="buttons" height="1">
+      <tr>
+        <td><object type="modal-buttons" flex="1" align="center" /></td>
+      </tr>
+    </tbody>
+    <tbody id="divider" height="1">
+      <tr>
+        <td><hr char="{theme.divider.char}" length="window" /></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2">
+      <tr>
+        <td><object type="modal-footer" flex="1" align="center" token="help_text" /></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

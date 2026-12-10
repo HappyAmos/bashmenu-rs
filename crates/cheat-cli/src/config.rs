@@ -39,48 +39,17 @@ pub fn get_config_path() -> Result<PathBuf> {
         }
     }
 
-    match bashmenu_core::get_runtime_path_mode() {
-        bashmenu_core::RuntimePathMode::Repo { .. }
-        | bashmenu_core::RuntimePathMode::Local { .. } => {
-            let p = bashmenu_core::resolve_app_path("cheat.yml");
-            if p.is_file() {
-                return Ok(p);
-            }
-        }
-        bashmenu_core::RuntimePathMode::Standard => {}
+    let target = bashmenu_core::resolve_app_path("cheat.yml");
+    if target.as_os_str().is_empty() {
+        bail!("--no-config mode active: no cheat.yml loaded");
+    }
+    if target.is_file() {
+        return Ok(target);
+    }
+    if bashmenu_core::is_no_save_mode() {
+        bail!("{}", bashmenu_core::NO_SAVE_ERROR_MSG);
     }
 
-    let user_cfg = bashmenu_core::get_user_config_dir().join("cheat.yml");
-    if user_cfg.is_file() {
-        return Ok(user_cfg);
-    }
-
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/"));
-    let dev_dir = bashmenu_core::resolve_dev_dir(&home, &user_cfg);
-    let dev_defaults_cheat = dev_dir.join("defaults/cheat.yml");
-    if dev_defaults_cheat.is_file() {
-        return Ok(dev_defaults_cheat);
-    }
-    let dev_cheat = dev_dir.join("cheat.yml");
-    if dev_cheat.is_file() {
-        return Ok(dev_cheat);
-    }
-
-    let root_paths = [
-        PathBuf::from("cheat.yml"),
-        PathBuf::from("defaults/cheat.yml"),
-        PathBuf::from("../../defaults/cheat.yml"),
-    ];
-    for p in &root_paths {
-        if p.is_file() {
-            return Ok(p.clone());
-        }
-    }
-
-    // Target location to create default configuration file: ~/.config/bashmenu/cheat.yml
-    let target = user_cfg;
     if let Some(parent) = target.parent() {
         let _ = fs::create_dir_all(parent);
     }

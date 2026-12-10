@@ -10,6 +10,29 @@ use std::path::PathBuf;
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+struct RepoModeGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev: bashmenu_core::RuntimePathMode,
+}
+
+impl RepoModeGuard {
+    fn enter() -> (Self, PathBuf) {
+        let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = bashmenu_core::get_runtime_path_mode();
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+            dev_dir: repo_root.clone(),
+        });
+        (Self { _lock: lock, prev }, repo_root)
+    }
+}
+
+impl Drop for RepoModeGuard {
+    fn drop(&mut self) {
+        bashmenu_core::set_runtime_path_mode(self.prev.clone());
+    }
+}
+
 #[test]
 fn test_color_to_rgb() {
     assert_eq!(color_to_rgb(Color::Rgb(10, 20, 30)), (10, 20, 30));
@@ -20,6 +43,7 @@ fn test_color_to_rgb() {
 
 #[test]
 fn test_resolve_wallpaper_path() {
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     let resolved = resolve_wallpaper_path("assets/wallpapers/alaska-mountain.png");
     assert!(resolved.is_some(), "alaska-mountain.png should be resolved");
     let p = resolved.unwrap();
@@ -34,6 +58,7 @@ fn test_resolve_wallpaper_path() {
 
 #[test]
 fn test_wallpaper_compositor_get_grid_and_caching() {
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     let config = WallpaperConfig {
         enabled: true,
         image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
@@ -143,9 +168,7 @@ fn test_composite_buffer_padding_and_glyphs() {
 
 #[test]
 fn test_menu_view_renders_with_wallpaper() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, repo_root) = RepoModeGuard::enter();
 
     let themes_path = repo_root.join("defaults/bashmenu.themes");
     let themes = load_themes(&themes_path).expect("load themes");
@@ -163,6 +186,7 @@ fn test_menu_view_renders_with_wallpaper() {
     let menu = MenuSchema {
         version: "0.0.1".to_string(),
         title: "Test Wallpaper Menu".to_string(),
+        icon: None,
         items: vec![
             MenuItem {
                 label: "Applications".to_string(),
@@ -224,9 +248,7 @@ fn test_menu_view_renders_with_wallpaper() {
 
 #[test]
 fn test_wallpaper_scaling_modes() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
 
     let modes = ["cover", "fit", "stretch", "center", "tile"];
     for mode in modes {
@@ -255,9 +277,7 @@ fn test_wallpaper_scaling_modes() {
 
 #[test]
 fn test_resolve_wallpaper_user_overrides() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, repo_root) = RepoModeGuard::enter();
 
     let themes = load_themes(repo_root.join("defaults/bashmenu.themes")).expect("load themes");
     let theme = themes
@@ -354,9 +374,7 @@ fn test_downsample_palette_to_16_and_8() {
 
 #[test]
 fn test_wallpaper_compositor_quarterblock_mode() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     std::env::set_var("BASHMENU_QUADRANT_BLOCKS", "1");
 
     let config = WallpaperConfig {
@@ -402,9 +420,7 @@ fn test_wallpaper_compositor_quarterblock_mode() {
 
 #[test]
 fn test_wallpaper_compositor_console_fallback_to_halfblock() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
     // Explicitly simulate Linux console lacking Unicode quadrant blocks
     std::env::set_var("BASHMENU_QUADRANT_BLOCKS", "0");
 
@@ -439,9 +455,7 @@ fn test_wallpaper_compositor_console_fallback_to_halfblock() {
 
 #[test]
 fn test_wallpaper_compositor_color_tier_downsampling() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
 
     let config = WallpaperConfig {
         enabled: true,
@@ -518,9 +532,7 @@ fn test_color_tier_detect_priority() {
 
 #[test]
 fn test_wallpaper_compositor_clustering() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../");
-    std::env::set_var("BASHMENU_DIR", &repo_root);
+    let (_guard, _repo_root) = RepoModeGuard::enter();
 
     let unclustered_cfg = WallpaperConfig {
         enabled: true,
@@ -563,4 +575,182 @@ fn test_wallpaper_compositor_clustering() {
         cluster_runs_found > 0,
         "Clustering threshold should merge near-identical adjacent cells"
     );
+}
+
+#[test]
+fn test_resolve_wallpaper_path_repo_mode_isolation() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let prev_mode = bashmenu_core::get_runtime_path_mode();
+    let prev_home = std::env::var("HOME").ok();
+
+    let tmp_root =
+        std::env::temp_dir().join(format!("bashmenu_wp_repo_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_root);
+    let fake_repo = tmp_root.join("repo");
+    let fake_home = tmp_root.join("home");
+    std::fs::create_dir_all(fake_repo.join("assets/wallpapers")).unwrap();
+    std::fs::create_dir_all(fake_home.join(".config/bashmenu/assets/wallpapers")).unwrap();
+
+    let repo_img = fake_repo.join("assets/wallpapers/repo_only.png");
+    let home_img = fake_home.join(".config/bashmenu/assets/wallpapers/home_only.png");
+    std::fs::write(&repo_img, b"fake").unwrap();
+    std::fs::write(&home_img, b"fake").unwrap();
+
+    std::env::set_var("HOME", &fake_home);
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+        dev_dir: fake_repo.clone(),
+    });
+
+    // Must resolve from dev_dir regardless of CWD and without ~/.config/bashmenu
+    let resolved_repo = resolve_wallpaper_path("assets/wallpapers/repo_only.png");
+    assert_eq!(resolved_repo.as_deref(), Some(repo_img.as_path()));
+
+    // Must NOT leak into ~/.config/bashmenu in --repo mode
+    let leaked_home = resolve_wallpaper_path("assets/wallpapers/home_only.png");
+    assert!(
+        leaked_home.is_none(),
+        "--repo mode must not fall back to ~/.config/bashmenu, got {:?}",
+        leaked_home
+    );
+
+    // Restore process-wide state
+    bashmenu_core::set_runtime_path_mode(prev_mode);
+    match prev_home {
+        Some(v) => std::env::set_var("HOME", v),
+        None => std::env::remove_var("HOME"),
+    }
+    let _ = std::fs::remove_dir_all(&tmp_root);
+}
+
+#[test]
+fn test_derive_palette_from_image_uses_only_image_colors_and_covers_syntax() {
+    use bashmenu_tui::derive_palette_from_image;
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "bashmenu_derive_blue_only_{}.png",
+        std::process::id()
+    ));
+    // Create a 16x16 PNG with 4 distinct blue tones (dark navy, mid blue, bright cyan-blue, ice blue)
+    let mut img = image::RgbImage::new(16, 16);
+    for y in 0..16 {
+        for x in 0..16 {
+            let rgb = match (y / 4) % 4 {
+                0 => image::Rgb([0, 0, 95]),      // xterm 17 (dark navy)
+                1 => image::Rgb([0, 95, 175]),    // xterm 25 (mid blue)
+                2 => image::Rgb([0, 175, 255]),   // xterm 39 (sky blue)
+                _ => image::Rgb([175, 215, 255]), // xterm 153 (ice blue)
+            };
+            img.put_pixel(x, y, rgb);
+        }
+    }
+    img.save(&tmp_path).expect("save synthetic png");
+
+    let derived = derive_palette_from_image(&tmp_path).expect("derive palette");
+    let _ = std::fs::remove_file(&tmp_path);
+
+    // Every derived color must be one of the 4 quantized blue shades from the image (or -1 inherit)
+    // and never any of the old hardcoded non-image fallbacks (196, 203, 214, 234, 236, 255).
+    let allowed: std::collections::HashSet<i64> = [
+        -1,
+        bashmenu_tui::rgb_to_xterm256(0, 0, 95) as i64,
+        bashmenu_tui::rgb_to_xterm256(0, 95, 175) as i64,
+        bashmenu_tui::rgb_to_xterm256(0, 175, 255) as i64,
+        bashmenu_tui::rgb_to_xterm256(175, 215, 255) as i64,
+    ]
+    .into_iter()
+    .collect();
+    for (k, v) in &derived {
+        if v.is_object() {
+            continue; // activity override sub-tables
+        }
+        if let Some(n) = v.as_i64() {
+            assert!(
+                allowed.contains(&n),
+                "Token '{}' used non-image color {} (allowed: {:?})",
+                k,
+                n,
+                allowed
+            );
+        } else if let Some(arr) = v.as_array() {
+            for elem in arr {
+                if let Some(n) = elem.as_i64() {
+                    assert!(
+                        allowed.contains(&n),
+                        "Token '{}' used non-image color {} in {:?} (allowed: {:?})",
+                        k,
+                        n,
+                        arr,
+                        allowed
+                    );
+                }
+            }
+        }
+    }
+
+    // Verify YES and NO buttons match each other and window_close_button matches scrollbar fg
+    assert_eq!(
+        derived.get("modal_yes_button"),
+        derived.get("modal_no_button"),
+        "Derived modal_yes_button and modal_no_button must match"
+    );
+    assert_eq!(
+        derived
+            .get("window_close_button")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first()),
+        derived
+            .get("scrollbar")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first()),
+        "Derived window_close_button must match scrollbar foreground color"
+    );
+
+    // Verify all 18 syntax tokens live inside the `syntax:` sub-table (NOT at top-level)
+    // and use strictly image-derived colors.
+    let syn_obj = derived
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .expect("derived palette must contain `syntax` sub-table");
+    for syn_key in [
+        "comment",
+        "keyword",
+        "type_name",
+        "function",
+        "string",
+        "number",
+        "constant",
+        "variable",
+        "operator",
+        "attribute",
+        "heading",
+        "heading_2",
+        "heading_3",
+        "emphasis",
+        "code",
+        "link",
+        "quote",
+        "punctuation",
+    ] {
+        assert!(
+            !derived.contains_key(syn_key),
+            "Syntax token '{}' must live inside `syntax:`, not top-level",
+            syn_key
+        );
+        let val = syn_obj
+            .get(syn_key)
+            .unwrap_or_else(|| panic!("Missing syntax token '{}' inside `syntax:`", syn_key));
+        let arr = val.as_array().expect("syntax token must be [fg, bg] pair");
+        for elem in arr {
+            if let Some(n) = elem.as_i64() {
+                assert!(
+                    allowed.contains(&n),
+                    "Syntax token '{}' used non-image color {} (allowed: {:?})",
+                    syn_key,
+                    n,
+                    allowed
+                );
+            }
+        }
+    }
 }

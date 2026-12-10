@@ -30,6 +30,7 @@ fn build_cli_command() -> Command {
         .mut_arg("directory", |a| a.help(t!("cli.cheat.directory")))
         .mut_arg("web", |a| a.help(t!("cli.cheat.web")))
         .mut_arg("tty", |a| a.help(t!("cli.cheat.tty")))
+        .mut_arg("ttyf", |a| a.help(t!("cli.cheat.ttyf")))
         .mut_arg("local", |a| a.help(t!("cli.bashmenu.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
         .mut_arg("locale", |a| a.help(t!("cli.cheat.locale")))
@@ -55,6 +56,7 @@ fn main() {
     let matches = build_cli_command().get_matches();
     let args = CliArgs::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(args.local, args.repo);
+    bashmenu_core::init_no_save_mode(args.no_save);
 
     if args.locale.is_some() {
         bashmenu_core::init_locale_from_env(args.locale.as_deref(), None);
@@ -63,7 +65,7 @@ fn main() {
     // 0. Web cheatsheet lookup mode (-w / --web) via https://cheat.sh
     if args.is_web_mode() {
         let web_query = args.resolve_web_query();
-        fetch_and_display_web_cheatsheet(web_query.as_deref(), args.tty);
+        fetch_and_display_web_cheatsheet(web_query.as_deref(), args.tty || args.ttyf);
         return;
     }
 
@@ -140,7 +142,7 @@ fn main() {
 
     match find_single_match(&md_files, &root_dir, query) {
         Some(file) => {
-            display_markdown(&file, args.tty);
+            display_markdown(&file, args.tty, args.ttyf);
         }
         None => {
             let dir_str = root_dir.display().to_string();

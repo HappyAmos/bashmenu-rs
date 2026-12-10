@@ -229,6 +229,7 @@ fn test_stress_menu_schema_scale() {
     let mut schema = MenuSchema {
         version: "1.0".to_string(),
         title: "Scale Stress Test Banner".to_string(),
+        icon: None,
         items: Vec::new(),
         extra: Default::default(),
     };

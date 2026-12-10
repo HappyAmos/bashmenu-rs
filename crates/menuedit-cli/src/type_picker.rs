@@ -2,8 +2,8 @@
 
 use bashmenu_core::t;
 use bashmenu_tui::{
-    compute_modal_inner, get_marquee_slice, is_close_button_clicked, render_modal_frame,
-    MarqueeTracker, ResolvedThemeStyles,
+    compute_modal_inner, get_marquee_slice, is_close_button_clicked, MarqueeTracker,
+    ResolvedThemeStyles,
 };
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
@@ -11,29 +11,32 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// Available menu item types presented in the type selection modal `(type_name, description)`.
+/// Available menu item types presented in the type selection modal `(type_name, description)`,
+/// sorted alpha-numerically (with `{divider}` at the end).
 pub const ITEM_TYPES: &[(&str, &str)] = &[
-    ("submenu", "Submenu Folder (nested options list)"),
+    ("back", "Back Button (returns to parent menu)"),
+    (
+        "builtin",
+        "Built-in Action (help, env, editors, pickers, etc.)",
+    ),
     ("command", "Shell Command (executes shell command)"),
-    ("script", "Script File (runs script from app folder)"),
     ("config", "Config Setting (edits bashmenu.yml value)"),
-    ("toggle", "Settings Toggle (True/False/Cancel toggle modal)"),
-    ("radio", "Radio Setting (select option from radio modal)"),
-    ("editor", "File Editor (opens file in built-in editor)"),
-    ("notebook", "Notebook Menu (notes collection file)"),
     ("confirm", "Confirm Dialog (Yes/No/Cancel dialog)"),
-    ("message", "Message Popup (alert / info text dialog)"),
-    ("info", "Info Modal (Markdown / text popup dialog)"),
+    ("editor", "File Editor (opens file in built-in editor)"),
+    ("exit", "Exit Button (terminates application)"),
     (
         "imarkdown",
         "Interactive Markdown/HTML (forms, buttons, scripts)",
     ),
-    ("python", "Python Routine (built-in python function)"),
+    ("info", "Info Modal (Markdown / text popup dialog)"),
     ("inject_block", "Inject Block (dynamic code block template)"),
-    ("theme_selector", "Theme Selector (dynamic theme menu)"),
-    ("layout_picker", "Layout Picker (select HTML layout)"),
-    ("back", "Back Button (returns to parent menu)"),
-    ("exit", "Exit Button (terminates application)"),
+    ("menu", "Linked Menu File (external .mnu submenu)"),
+    ("message", "Message Popup (alert / info text dialog)"),
+    ("notebook", "Notebook Menu (notes collection file)"),
+    ("radio", "Radio Setting (select option from radio modal)"),
+    ("script", "Script File (runs script from app folder)"),
+    ("submenu", "Submenu Folder (nested options list)"),
+    ("toggle", "Settings Toggle (True/False/Cancel toggle modal)"),
     ("{divider}", "Visual Divider Line (aesthetic separator)"),
 ];
 
@@ -199,8 +202,20 @@ impl ItemTypePickerModal {
         let dialog_w = 64.min(area.width.saturating_sub(4));
         let dialog_h = (ITEM_TYPES.len() as u16 + 4).min(area.height.saturating_sub(2));
 
+        let footer_text = format!(
+            " [Enter] {}  [Esc] {} ",
+            t!("common.gutters.select"),
+            t!("common.buttons.cancel")
+        );
         let title = format!(" {} ", t!("menuedit.type_picker_title"));
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &title, styles, buf);
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+        let flags = bashmenu_tui::ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", &footer_text);
+        let geom = bashmenu_tui::render_modal_with_layout(
+            area, dialog_w, dialog_h, &title, styles, buf, &layout, &flags,
+        );
+        let inner = geom.inner_rect;
 
         let content_h = inner.height.saturating_sub(2) as usize;
 
@@ -255,7 +270,7 @@ impl ItemTypePickerModal {
                 inner.x + inner.width.saturating_sub(3),
                 inner.y + 1,
                 "▲",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
         if self.scroll_offset + content_h < ITEM_TYPES.len() {
@@ -263,26 +278,29 @@ impl ItemTypePickerModal {
                 inner.x + inner.width.saturating_sub(3),
                 inner.y + content_h as u16,
                 "▼",
-                styles.accent.add_modifier(Modifier::BOLD),
+                styles.scrollbar.add_modifier(Modifier::BOLD),
             );
         }
 
-        // Footer
-        let footer_y = inner.y + inner.height.saturating_sub(1);
-        let footer_text = format!(
-            " [Enter] {}  [Esc] {} ",
-            t!("common.buttons.select"),
-            t!("common.buttons.cancel")
-        );
-        let avail_footer_w = inner.width.saturating_sub(2) as usize;
-        let clipped_footer: String = footer_text.chars().take(avail_footer_w).collect();
-        let footer_x = (inner.x + inner.width).saturating_sub(clipped_footer.len() as u16 + 1);
-        buf.set_string(
-            footer_x.max(inner.x + 1),
-            footer_y,
-            &clipped_footer,
-            styles.gutter.add_modifier(Modifier::DIM),
-        );
+        // Footer inside solved modal-footer slot
+        if let Some(footer_rect) = geom.slot("modal-footer") {
+            if footer_rect.height <= 1 {
+                let avail_footer_w = footer_rect.width as usize;
+                let clipped_footer: String = footer_text.chars().take(avail_footer_w).collect();
+                let footer_x = (footer_rect.x + footer_rect.width)
+                    .saturating_sub(clipped_footer.len() as u16)
+                    .max(footer_rect.x);
+                buf.set_string(footer_x, footer_rect.y, &clipped_footer, styles.help_text);
+            } else {
+                ratatui::widgets::Widget::render(
+                    ratatui::widgets::Paragraph::new(footer_text.trim())
+                        .style(styles.help_text)
+                        .wrap(ratatui::widgets::Wrap { trim: true }),
+                    footer_rect,
+                    buf,
+                );
+            }
+        }
 
         inner
     }

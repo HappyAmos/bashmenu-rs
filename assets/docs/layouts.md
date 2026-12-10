@@ -1,0 +1,289 @@
+# BashMenu HTML Layouts Reference
+
+<a id="index"></a>
+## Index
+
+- [← Documentation Index](index.md)
+- [1. Overview](#overview)
+- [2. All 16 Layout Types & Required Parts](#layout-types)
+- [3. Valid HTML Tags & Arbitrary Extra HTML](#valid-tags)
+- [4. Valid Attributes & Properties](#valid-attributes)
+- [5. Border-Aware `height="auto"`](#border-aware-auto)
+- [6. Discovery, Configuration & Validation](#discovery-config)
+
+---
+
+<a id="overview"></a>
+## 1. Overview
+
+BashMenu uses plain HTML files (`layouts/*.html`) to define the structure,
+sizes, borders, and reading direction of every application screen and popup
+dialog. There is no CSS engine or JavaScript runtime: a built-in parser reads
+semantic HTML tags and attributes, solves the terminal grid layout, and maps
+data slots directly to terminal regions.
+
+---
+
+<a id="layout-types"></a>
+## 2. All 16 Layout Types & Required Parts
+
+BashMenu validates **16 distinct layout families**: **7 application layouts**
+and **9 modal layouts**. Each family has required markers and rejects signature
+slots belonging to other families so templates cannot be loaded into the wrong
+screen.
+
+### Application Layouts (7)
+
+1. **`bashmenu` (`menu*.html`, default `menu.html`)**
+   - **Required:** `<body>` and either `<tbody id="menu">` (containing at least
+     one `data-for` row, `data-slot` cell, or `<hr />`) or a
+     `<widget id="..." />` mount point.
+   - **Slots & sections:** `<tbody id="menu">` (`indicator`, `icon`,
+     `shortcut`, `label`, `tag`), `<tbody id="active_tag">` (`active_tag`),
+     `<tbody id="plugins">` (`plugin_row`), `<tbody id="gutter">` (`help`,
+     `status`), or separate `<tbody id="status">` and `<tbody id="help">`.
+   - **Built-in presets:** `menu.html`, `menu-rtl.html`, `menu-top-status.html`,
+     `menu-carousel-v.html`, `menu-carousel-v-centered.html`,
+     `menu-carousel-h.html`, and `menu-carousel-h-centered.html`.
+2. **`bashmenu-notes` (`note-layout.html`)**
+   - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
+   - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
+     `#footer` (`data-slot="actions"`). Supports `data-if` predicates
+     `is_viewer`, `is_editor`, and `has_meta`.
+3. **`menuedit` (`menuedit.html`)**
+   - **Required:** `data-slot="tree"` and `data-slot="inspector"` with a
+     non-empty `src="..."` attribute pointing to the inspector template (for
+     example, `src="menuedit-inspector.html"`). Must not define
+     `<tbody id="menu">`.
+   - **Optional:** `data-slot="footer"`.
+4. **`menuedit-inspector` (`menuedit-inspector.html`)**
+   - **Required:** `<tbody id="properties">` with a repeating
+     `<tr data-for="property">` row (typically holding `data-slot="key"` and
+     `data-slot="value"`). Must not define `<tbody id="menu">`.
+   - **Optional:** `#header` (`data-slot="type_header"`), `#preview`
+     (`data-slot="preview_label"`, `data-slot="preview"`), and `#empty`
+     (`data-slot="empty_message"`). Supports `data-if` predicates
+     `has_selection`, `no_selection`, and `has_preview`.
+5. **`bashedit` (`bashedit.html`)**
+   - **Required:** `data-slot="canvas"`. Must not define `<tbody id="menu">`.
+   - **Optional:** `data-slot="header"`, `data-slot="tabs"`,
+     `data-slot="line_numbers"`, `data-slot="help"`, `data-slot="position"`,
+     `data-slot="badges"`, and `#divider`. Supports `data-if` predicates
+     `show_line_numbers` and `show_help_gutter`.
+6. **`themeedit` (`themeedit.html`)**
+   - **Required:** `data-slot="sidebar"` and `data-slot="preview"`. Must not
+     define `<tbody id="menu">`.
+   - **Optional:** `data-slot="footer"` and `#divider`.
+7. **`shortcutedit` (`shortcutedit.html`)**
+   - **Required:** `data-slot="shortcuts"` and `data-slot="inspector"`. Must
+     not define `<tbody id="menu">`.
+   - **Optional:** `data-slot="leader"` and `data-slot="footer"`.
+
+### Modal Layouts (9)
+
+Modal layouts use `<object type="..." />` (or `data-slot="..."`) placeholders.
+Each modal kind rejects app layout slots and every sibling modal kind's
+primary signature slot (listed first below):
+
+| Template File | Modal Family | Required `<object type="..." />` Slots |
+| :--- | :--- | :--- |
+| `modal.html` | Universal modal | `modal-body` (optional: `modal-header`, `modal-buttons`, `modal-footer`) |
+| `modal-background.html` | Wallpaper config | `bg-image`, `bg-opacity`, `bg-scaling`, `bg-mode`, `bg-clustering`, `bg-quantization` (optional: `modal-buttons`) |
+| `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
+| `modal-filepicker.html` | File picker | `file-path`, `file-list` (optional: `filename-input`, `modal-buttons`, `modal-footer`) |
+| `modal-gridpicker.html` | 16x16 grid picker | `grid-surface`, `grid-status` |
+| `modal-itemedit.html` | Menu item edit | `item-type-bar`, `item-form` (optional: `modal-buttons`, `modal-footer`) |
+| `modal-leaders.html` | Leader settings | `leader-key`, `leader-timeout`, `leader-popup-toggle` (optional: `leader-error`, `modal-buttons`, `modal-footer`) |
+| `modal-shortcutedit.html` | Shortcut edit | `sc-desc`, `sc-key`, `sc-type`, `sc-target`, `sc-mode`, `sc-flags` (optional: `sc-prefix`, `sc-win-size`, `sc-error`, `modal-buttons`, `modal-footer`) |
+| `modal-spellcheck.html` | Spell check | `spell-word`, `spell-context`, `spell-suggestions` (optional: `modal-buttons`, `modal-footer`) |
+
+---
+
+<a id="valid-tags"></a>
+## 3. Valid HTML Tags & Arbitrary Extra HTML
+
+- **Document & window root:** `<!DOCTYPE html>`, `<html>` (`lang`, `dir`),
+  `<head>`, `<title>`, and `<body>`.
+- **Table structure:** `<table>`, `<tbody>` (also `<thead>`, `<tfoot>`), `<tr>`
+  (or standalone `<row>`), and `<td>` (also `<th>`, `<col>`).
+- **Widget & rule tags:** `<object />` (modal slot placeholders), `<hr />`
+  (horizontal divider rules), `<br />` (1-row spacer), and `<widget id="..." />`
+  (native widget mount point).
+- **Nested tables:** You can nest `<table>...</table>` inside any `<td>` to
+  build multi-column or split-pane layouts (`<td><table>...</table></td>`). The
+  solver resolves nested regions recursively in document order.
+- **Arbitrary extra HTML:** Extra elements such as headings (`<h1>`–`<h6>`,
+  which default to `token="title"`), static text rows (`<p>`, `<div>`, or
+  plain text inside `<td>...</td>`), spacer columns or rows, and bordered
+  `<tbody>` wrapper boxes are all solved and drawn alongside your app or modal
+  slots.
+
+```html
+<tbody id="banner" height="auto" border="rounded">
+  <tr>
+    <td align="center" token="accent">Custom Header Text</td>
+  </tr>
+</tbody>
+```
+
+---
+
+<a id="valid-attributes"></a>
+## 4. Valid Attributes & Properties
+
+### `<body>` Attributes
+
+| Attribute | Values | Description |
+| :--- | :--- | :--- |
+| `border` | `theme`, `single`, `double`, `rounded`, `none` | Outer window frame (`theme` by default). |
+| `shadow` | `theme`, `true`, `false` | Draw drop shadow behind window (`true` by default). |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells. |
+| `max-width` | integer columns | Maximum outer window width. |
+| `max-height` | integer rows | Maximum outer window height. |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal placement when `max-width` is smaller than screen. |
+| `dir` | `ltr`, `rtl`, `{locale.dir}` | Reading direction override (mirrors columns when `rtl`). |
+| `title` | string or macro | Optional window title override. |
+
+### `<tbody>` Attributes
+
+| Attribute | Values | Description |
+| :--- | :--- | :--- |
+| `id` | string | Section identifier (`menu`, `active_tag`, `plugins`, `gutter`, `status`, `help`, `content`, `properties`, etc.). |
+| `height` | `auto`, integer rows, `N%` | Vertical size constraint (`auto` by default). |
+| `flex` | integer weight | Proportional share of remaining vertical height (e.g., `flex="1"`). |
+| `min-height` | integer rows | Minimum row height. |
+| `max-height` | integer rows or `N%` | Maximum row height in normal state. |
+| `expanded-max-height` | integer rows or `N%` | Maximum row height when help gutter is expanded. |
+| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `none` | Per-section box border or 1-row horizontal tee-divider (`none` by default). |
+| `data-if` | predicate name | Conditional visibility flag (prefix with `!` in modals to negate). |
+| `token` | theme token name | Theme color token for the section. |
+| `scroll` | `vertical`, `vertical-carousel`, `horizontal-carousel`, `none` | Scrolling or centered carousel mode. |
+| `wrap` | `true`, `false` | Wrap-around navigation (defaults to `true` for carousels, `false` for lists). |
+| `item-width` | integer (`>= 6`) | Target column width per item in `horizontal-carousel` (default `24`). |
+| `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content. |
+
+### `<tr>` Attributes
+
+| Attribute | Values | Description |
+| :--- | :--- | :--- |
+| `id` | string | Optional row identifier. |
+| `data-for` | `item`, `plugin`, `property` | Repeating data-binding loop variable. |
+| `data-when` | `item`, `divider` | Discriminates item rows from divider rows in `#menu`. |
+| `data-if` | predicate name | Conditional visibility predicate. |
+| `token` | theme token name | Default color token for cells in this row. |
+| `active-token` | theme token name | Color token applied when this row is selected. |
+
+### `<td>` Attributes
+
+| Attribute | Values | Description |
+| :--- | :--- | :--- |
+| `id` | string | Optional cell identifier. |
+| `data-slot` | slot name | Binds cell to an app or modal slot (e.g., `label`, `tree`, `canvas`). |
+| `colspan` | integer (`>= 1`) | Number of logical columns spanned (`1` by default). |
+| `width` | `auto`, integer cols, `N%` | Horizontal width constraint. |
+| `max-width` | integer cols or `N%` | Maximum width cap. |
+| `flex` | integer weight | Proportional share of remaining horizontal width. |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment inside cell. |
+| `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`truncate` by default). |
+| `priority` | `high` | Reserves width before lower-priority flex siblings in narrow terminals. |
+| `data-if` | predicate name | Conditional cell visibility (e.g., `has_tag`, `show_line_numbers`). |
+| `token` | theme token name | Color token for cell content. |
+| `active-token` | theme token name | Color token when selected. |
+| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `none` | Optional border around this cell/pane. |
+| `title` | string | Optional pane title override (used by `menuedit` and `shortcutedit`). |
+| `src` | filename | Sub-layout `.html` file reference (required on `menuedit`'s `inspector` cell). |
+
+### `<object>` Attributes
+
+Modal templates place `<object />` tags inside `<td>` cells (or directly in
+`<body>`) to mark interactive widget regions:
+
+| Attribute | Values | Description |
+| :--- | :--- | :--- |
+| `type` | slot name | Required modal slot name (also accepts `data-slot`). |
+| `data` | string | Optional payload hint associated with the slot. |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `active-token`, `border`, `title` | Behave identically to the same attributes on `<td>` / `<tbody>`. |
+
+### `<hr>` Attributes
+
+| Attribute | Values | Description |
+| :--- | :--- | :--- |
+| `char` | single char or `{theme.divider.char}` | Repeating horizontal rule glyph (defaults to `─`). |
+| `length` | `100%`, `<N>%`, `window`, `border`, `{theme.divider.length}` | Rule span and outer-wall connection mode. |
+
+- **`length="100%"` or `<N>%`:** Draws inside the cell or section's inner
+  content area. Values below `100%` (such as `length="80%"`) center the rule
+  horizontally within the inner width.
+- **`length="window"` or `length="border"`:** Extends across any `<body>`
+  padding to touch the outer window frame on both sides, automatically drawing
+  matching T-junctions (`├`/`┤`, `╟`/`╢`, `╞`/`╡`, `╠`/`╣`, or your theme's
+  `left_tee`/`right_tee` fallback such as `+`). When `<body border="none">`,
+  the rule spans the full window width without T-junctions.
+
+---
+
+<a id="border-aware-auto"></a>
+## 5. Border-Aware `height="auto"`
+
+When a `<tbody>` uses `height="auto"`, the solver measures the actual wrapped
+content lines against the section's available inner width (after subtracting
+any left/right border walls):
+
+- Empty or whitespace-only content resolves to **0** content rows.
+- 1 wrapped line resolves to **1** row, 3 wrapped lines resolve to **3** rows,
+  and 5 wrapped lines resolve to **5** rows.
+
+If that `<tbody>` also sets a `border="..."` attribute (and content height is
+greater than 0), the solver automatically adds only the vertical thickness of
+that border:
+
+- `border="none"`: **+0** rows
+- `border="top"` or `border="bottom"`: **+1** row
+- `border="theme"`, `single`, `double`, or `rounded`: **+2** rows
+
+Because border thickness is added automatically, you do not need to pad
+`height="auto"` sections manually.
+
+---
+
+<a id="discovery-config"></a>
+## 6. Discovery, Configuration & Validation
+
+### Template Search Directories
+
+BashMenu looks for `.html` templates in the active `layouts/` folder matching
+the current launch mode:
+
+1. **Standard mode:** `~/.config/bashmenu/layouts/`
+2. **`--local` mode:** `<current_working_dir>/layouts/`
+3. **`--repo` mode:** `{dev_dir}/defaults/layouts/`
+4. **Built-in fallback / `--no-config`:** Compiled-in templates from
+   `defaults/layouts/`.
+
+### Configuration Precedence
+
+Templates resolve in this order (highest priority first):
+
+1. `--layout <NAME>` CLI flag (supported by `menuedit`, `shortcutedit`,
+   `bashedit`, and `themeedit`).
+2. `settings.*_layout` in `bashmenu.yml` (such as `settings.layout`,
+   `settings.note_layout`, `settings.bashedit_layout`,
+   `settings.menuedit_layout`, `settings.themeedit_layout`,
+   `settings.shortcutedit_layout`, and modal layout keys).
+3. `theme.*_layout` in `bashmenu.themes`.
+4. Built-in default template for that app or modal.
+
+In `themeedit`, open the **`Layouts:`** heading in the left sidebar to browse
+and assign validated templates for all apps and modals. Selecting
+`"[ default ] (inherit)"` clears the override so the next tier takes over.
+
+### Validating Templates with `ymlcheck -H`
+
+Run `ymlcheck -H` (or `ymlcheck --layout`) on any `.html` file to validate its
+syntax and verify it against all 16 app and modal layout families:
+
+```bash
+ymlcheck -H ~/.config/bashmenu/layouts/my-menu.html
+ymlcheck -H ~/.config/bashmenu/layouts/modal-filepicker.html
+```

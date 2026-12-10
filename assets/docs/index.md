@@ -17,7 +17,7 @@ specification, or feature guide.
 | [menuedit.md](menuedit.md) | `menuedit` | Visual menu tree editor, property inspector, import/export (`F6`/`F7`), and `--merge`. |
 | [bashedit.md](bashedit.md) | `bashedit` | Built-in text editor with syntax highlighting, spell check (`F10`/`F12`), and swap recovery. |
 | [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |
-| [shortcuts.md](shortcuts.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
+| [shortcutedit.md](shortcutedit.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
 | [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, clickable links, and inline images. |
 | [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup. |
 | [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, and locales. |
@@ -29,6 +29,7 @@ specification, or feature guide.
 | Chapter | Topic | Summary |
 | :--- | :--- | :--- |
 | [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`, and HTML layouts. |
+| [layouts.md](layouts.md) | HTML Layouts Reference | All 16 app and modal layout types, valid tags, attributes, `<hr length="window" />`, and `height="auto"`. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
 | [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
 | [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and footer plugins. |

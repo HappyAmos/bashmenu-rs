@@ -13,13 +13,12 @@ use bashedit_cli::{
     EditorStatusSnapshot, KeyboardLockState, StatusBadge, StatusBadgeKind, SwapHeader, VisualLine,
 };
 use bashmenu_core::{
-    bashedit_help_text, load_config, load_themes, markdown_reference_text,
+    load_config, load_themes, load_tool_doc_markdown, markdown_reference_text,
     render_placeholder_help_text, t, MacroContext, ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
-    color_to_rgb, install_panic_hook, AsciiGridModal, ColorGridModal, ConfirmModal,
-    FilePickerModal, HelpModal, InputModal, ResolvedThemeStyles, TerminalGuard, ThemeActivity,
-    ToastRack,
+    install_panic_hook, AsciiGridModal, ColorGridModal, ConfirmModal, FilePickerModal, HelpModal,
+    InputModal, ResolvedThemeStyles, TerminalGuard, ThemeActivity, ToastRack,
 };
 use clap::Parser;
 use crossterm::event::{
@@ -93,6 +92,10 @@ struct Cli {
     #[arg(long)]
     repo: bool,
 
+    /// HTML layout template name (e.g. `bashedit` or custom file in `layouts/`)
+    #[arg(long)]
+    layout: Option<String>,
+
     /// Override active locale (e.g. "en_US", "es_ES", or path to YAML locale file)
     #[arg(short = 'L', long = "locale")]
     locale: Option<String>,
@@ -100,6 +103,10 @@ struct Cli {
     /// Enable live inline spell checking on startup (defaults to off; toggle with F10)
     #[arg(long)]
     spell: bool,
+
+    /// Debug mode: load configuration normally, but block all file and config saves
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
 }
 
 /// Action identifiers triggered by keyboard shortcuts or clicking in
@@ -136,8 +143,10 @@ enum FooterAction {
     SaveFile,
     /// Open Save As file browser dialog
     SaveFileAs,
-    /// Open text search input prompt
+    /// Open text search input prompt (`Ctrl+F`)
     Search,
+    /// Toggle 80-column vertical ruler (`Alt+|`)
+    ToggleColumnRuler,
     /// Undo last editing action
     Undo,
     /// Switch focus to the next open tab
@@ -291,7 +300,11 @@ fn create_secure_preview_file(md_text: &str) -> std::io::Result<PathBuf> {
 
 /// Spawns `bmpager` in markdown mode via `TerminalGuard::suspend_keep_alt`
 /// to preview document.
-fn launch_markdown_preview(guard: &mut TerminalGuard, tab: &EditorBuffer) {
+fn launch_markdown_preview(
+    guard: &mut TerminalGuard,
+    tab: &EditorBuffer,
+    active_theme: Option<&str>,
+) {
     let pager_bin = bashmenu_core::locate_companion_tool("bmpager");
     let md_text = tab.lines.join("\n");
     let base_dir = tab
@@ -308,6 +321,9 @@ fn launch_markdown_preview(guard: &mut TerminalGuard, tab: &EditorBuffer) {
             cmd.arg("--markdown")
                 .arg("--no-file")
                 .arg("--remote-images");
+            if let Some(theme) = active_theme.map(str::trim).filter(|s| !s.is_empty()) {
+                cmd.arg("--theme").arg(theme);
+            }
             if let Some(ref dir) = base_dir {
                 cmd.arg("--base-dir").arg(dir);
             }
@@ -397,6 +413,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("theme", |a| a.help(t!("cli.bashedit.theme")))
         .mut_arg("local", |a| a.help(t!("cli.bashedit.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
+        .mut_arg("layout", |a| a.help(t!("cli.bashedit.layout")))
         .mut_arg("locale", |a| a.help(t!("cli.bashedit.locale")))
         .mut_arg("spell", |a| a.help(t!("cli.bashedit.spell")))
         .arg(
@@ -424,6 +441,7 @@ fn main() -> Result<()> {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     bashmenu_core::init_runtime_path_mode(cli.local, cli.repo);
+    bashmenu_core::init_no_save_mode(cli.no_save);
     let mut guard = TerminalGuard::init()?;
 
     // Load active theme configuration respecting --local / --repo / standard inheritance
@@ -487,6 +505,7 @@ fn main() -> Result<()> {
     let mut show_line_numbers = true;
     let mut show_whitespace = cli.show_whitespace;
     let mut soft_wrap = cli.wrap;
+    let mut show_column_ruler = false;
     let tab_to_spaces = cli.tab_to_spaces;
     let mut auto_indent = !cli.no_auto_indent;
     let mut syntax_enabled = !cli.no_syntax;
@@ -520,6 +539,40 @@ fn main() -> Result<()> {
     // Clear initial static status text ("Ready" / "New Buffer") so startup doesn't pop a toast
     for t in &mut tabs {
         t.status_message.clear();
+    }
+
+    // Resolve active HTML layout template for bashedit
+    let requested_layout = cli
+        .layout
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            config
+                .settings
+                .bashedit_layout
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            active_theme
+                .and_then(|t| t.bashedit_layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let layouts_dir = bashmenu_tui::active_layouts_config_dir();
+    let (active_layout, layout_warn) =
+        bashmenu_tui::load_named_bashedit_layout(requested_layout, layouts_dir.as_deref(), None);
+    bashmenu_tui::init_active_modal_layouts(Some(&config.settings), active_theme);
+    if let Some(warn) = layout_warn {
+        let mut toast = ToastNotification::new(
+            warn,
+            Some("Layout Warning".to_string()),
+            toast_styles.toast_timeout,
+        );
+        toast.severity = ToastSeverity::Warning;
+        toast_rack.add(toast);
     }
 
     loop {
@@ -556,33 +609,55 @@ fn main() -> Result<()> {
 
         let size = guard.terminal_mut().size()?;
         let area = Rect::new(0, 0, size.width, size.height);
-
-        // UI geometry definitions
-        let header_y = area.y;
-        let tab_bar_y = area.y + 1;
-        let divider_y = (area.y + area.height).saturating_sub(4);
-        let legend_row1_y = (area.y + area.height).saturating_sub(3);
-        let legend_row2_y = (area.y + area.height).saturating_sub(2);
-        let status_y = (area.y + area.height).saturating_sub(1);
-
-        let editor_canvas_y = area.y + 2;
-        let reserved_bottom = if show_help_gutter { 4 } else { 1 };
-        let editor_canvas_h = if area.height > 2 + reserved_bottom {
-            (area.height - 2 - reserved_bottom) as usize
-        } else {
-            0
-        };
+        let locale_dir = bashmenu_core::active_locale_dir();
 
         // Ensure active tab bounds
         if active_tab_idx >= tabs.len() {
             active_tab_idx = tabs.len().saturating_sub(1);
         }
 
-        let line_num_w: usize = if show_line_numbers { 7 } else { 0 };
-        let text_w = (area.width as usize).saturating_sub(line_num_w + 2);
+        let cur_line_str = (tabs[active_tab_idx].cursor_row + 1).to_string();
+        let total_l_str = tabs[active_tab_idx].lines.len().to_string();
+        let cur_col_str = (tabs[active_tab_idx].cursor_col + 1).to_string();
+        let pos_str = format!(
+            "  {}  ",
+            t!(
+                "bashedit.line_col_indicator",
+                line => &cur_line_str,
+                total => &total_l_str,
+                col => &cur_col_str
+            )
+        );
+        let geom = bashmenu_tui::solve_bashedit_layout(
+            area,
+            &active_layout,
+            locale_dir,
+            show_line_numbers,
+            show_help_gutter,
+            pos_str.chars().count() as u16,
+        );
+
+        let editor_canvas_y = geom.canvas_rect.y;
+        let editor_canvas_h = geom.canvas_rect.height as usize;
+        let text_start_x = geom
+            .canvas_rect
+            .x
+            .saturating_add(if geom.line_numbers_rect.is_none() {
+                1
+            } else {
+                0
+            });
+        let text_w = geom
+            .canvas_rect
+            .width
+            .saturating_sub(if geom.line_numbers_rect.is_none() {
+                2
+            } else {
+                1
+            }) as usize;
 
         let v_lines: Vec<VisualLine> = if soft_wrap {
-            compute_visual_lines(&tabs[active_tab_idx].lines, text_w)
+            compute_visual_lines(&tabs[active_tab_idx].lines, text_w.max(1))
         } else {
             Vec::new()
         };
@@ -639,101 +714,136 @@ fn main() -> Result<()> {
                 return;
             }
 
-            // 1. Header Bar (Row 0): Centered title + right close [X]
-            let active_name = tabs[active_tab_idx]
-                .file_path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Untitled".to_string());
-            let header_title = format!("  BashEdit - {}  ", active_name);
-
-            // Fill header bar background
-            let (br, bg_g, bb) = color_to_rgb(styles.border);
-            let border_lum = (br as u32 * 299 + bg_g as u32 * 587 + bb as u32 * 114) / 1000;
-            let header_fg = if border_lum > 128 {
-                Color::Black
-            } else {
-                Color::White
-            };
-            let header_bg_style = Style::default()
-                .bg(styles.border)
-                .fg(header_fg)
-                .add_modifier(Modifier::BOLD);
-
-            for x in area.x..area.x + area.width {
-                buf[(x, header_y)].set_style(header_bg_style);
+            // Optional outer window frame & shadow when body border != none
+            if geom.body_shadow {
+                bashmenu_tui::draw_box_drop_shadow(geom.window_rect, area, &styles, buf);
+            }
+            if geom.body_border != bashmenu_tui::BorderSpec::None {
+                use ratatui::widgets::{Block, BorderType, Borders, Widget};
+                let btype = match geom.body_border {
+                    bashmenu_tui::BorderSpec::Double => BorderType::Double,
+                    bashmenu_tui::BorderSpec::Rounded => BorderType::Rounded,
+                    _ => BorderType::Plain,
+                };
+                let blk = Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(btype)
+                    .border_style(Style::default().fg(styles.border).bg(styles.background))
+                    .style(Style::default().bg(styles.background));
+                blk.render(geom.window_rect, buf);
             }
 
-            let title_x = area.x + (area.width.saturating_sub(header_title.len() as u16)) / 2;
-            buf.set_string(title_x, header_y, &header_title, header_bg_style);
-
-            let close_btn_label = " [X] ";
-            let close_btn_x = area.x + area.width.saturating_sub(close_btn_label.len() as u16);
-            let close_fg = styles
-                .window_close_button
-                .fg
-                .filter(|&c| c != styles.border)
-                .unwrap_or(header_fg);
-            buf.set_string(
-                close_btn_x,
-                header_y,
-                close_btn_label,
-                Style::default()
-                    .bg(styles.border)
-                    .fg(close_fg)
-                    .add_modifier(Modifier::BOLD),
-            );
-
-            // 2. Tab Bar (Row 1): Multiple document tabs with active highlight, [x] close, and [+]
-            let tab_bar_style = Style::default()
-                .bg(styles.background)
-                .fg(styles.footer.fg.unwrap_or(Color::DarkGray));
-
-            for x in area.x..area.x + area.width {
-                buf[(x, tab_bar_y)].set_style(tab_bar_style);
-            }
-
-            let mut tab_x = area.x + 1;
-            for (idx, tab) in tabs.iter().enumerate() {
-                let name = tab
+            // 1. Header Bar (driven by bashedit.html)
+            if let Some(hdr_rect) = geom.header_rect {
+                let active_name = tabs[active_tab_idx]
                     .file_path
                     .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "Untitled".to_string());
-                let mod_str = if tab.is_modified { " *" } else { "" };
-                let tab_label = format!(" {}: {}{} ", idx + 1, name, mod_str);
-                let label_len = tab_label.len() as u16;
+                let header_title = active_layout
+                    .title
+                    .as_deref()
+                    .map(|tpl| format!("  {}  ", tpl.replace("{file}", &active_name)))
+                    .unwrap_or_else(|| format!("  BashEdit - {}  ", active_name));
 
-                let is_active = idx == active_tab_idx;
-                let tab_style = if is_active {
-                    styles.selected_tab.add_modifier(Modifier::BOLD)
-                } else {
-                    styles.unselected_tab
-                };
+                let base_hdr = bashmenu_tui::resolve_layout_token(
+                    &styles,
+                    geom.header_token.as_deref().or(Some("title")),
+                );
+                let header_bg = base_hdr.bg.unwrap_or(styles.background);
+                let header_bg_style = base_hdr.bg(header_bg).add_modifier(Modifier::BOLD);
 
-                buf.set_string(tab_x, tab_bar_y, &tab_label, tab_style);
-                let start_x = tab_x;
-                tab_x += label_len;
-                tab_click_regions.push((idx, start_x, tab_x));
+                for x in hdr_rect.x..hdr_rect.x + hdr_rect.width {
+                    buf[(x, hdr_rect.y)].set_style(header_bg_style);
+                }
 
-                if tabs.len() > 1 {
-                    let close_x = tab_x;
-                    buf.set_string(close_x, tab_bar_y, " ✕ ", styles.window_close_button);
-                    tab_x += 3;
-                    tab_close_regions.push((idx, close_x, tab_x));
+                let title_x = hdr_rect.x
+                    + (hdr_rect
+                        .width
+                        .saturating_sub(header_title.chars().count() as u16))
+                        / 2;
+                let clipped_title: String =
+                    header_title.chars().take(hdr_rect.width as usize).collect();
+                buf.set_string(title_x, hdr_rect.y, &clipped_title, header_bg_style);
+
+                let close_btn_label = " [X] ";
+                if hdr_rect.width >= close_btn_label.len() as u16 {
+                    let close_btn_x = hdr_rect.x + hdr_rect.width - close_btn_label.len() as u16;
+                    buf.set_string(
+                        close_btn_x,
+                        hdr_rect.y,
+                        close_btn_label,
+                        styles
+                            .window_close_button
+                            .bg(header_bg)
+                            .add_modifier(Modifier::BOLD),
+                    );
                 }
             }
 
-            // Tab add button
-            let add_x = tab_x;
-            buf.set_string(add_x, tab_bar_y, " [ + ] ", styles.accent);
-            tab_x += 7;
-            add_tab_region = Some((add_x, tab_x));
+            // 2. Tab Bar (driven by bashedit.html)
+            if let Some(tab_rect) = geom.tabs_rect {
+                let tab_bar_style = bashmenu_tui::resolve_layout_token(
+                    &styles,
+                    geom.tabs_token.as_deref().or(Some("unselected_tab")),
+                )
+                .bg(styles.background);
 
-            // 3. Editor Canvas (Row 2 .. H - 4)
-            let inner_x = area.x + 1;
+                for x in tab_rect.x..tab_rect.x + tab_rect.width {
+                    buf[(x, tab_rect.y)].set_style(tab_bar_style);
+                }
+
+                let tab_right = tab_rect.x + tab_rect.width;
+                let mut tab_x = tab_rect.x + 1;
+                for (idx, tab) in tabs.iter().enumerate() {
+                    if tab_x >= tab_right {
+                        break;
+                    }
+                    let name = tab
+                        .file_path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "Untitled".to_string());
+                    let mod_str = if tab.is_modified { " *" } else { "" };
+                    let tab_label = format!(" {}: {}{} ", idx + 1, name, mod_str);
+                    let rem = (tab_right - tab_x) as usize;
+                    let clipped_lbl: String = tab_label.chars().take(rem).collect();
+                    let label_len = clipped_lbl.chars().count() as u16;
+
+                    let is_active = idx == active_tab_idx;
+                    let tab_style = if is_active {
+                        styles.selected_tab.add_modifier(Modifier::BOLD)
+                    } else {
+                        styles.unselected_tab
+                    };
+
+                    buf.set_string(tab_x, tab_rect.y, &clipped_lbl, tab_style);
+                    let start_x = tab_x;
+                    tab_x += label_len;
+                    tab_click_regions.push((idx, start_x, tab_x));
+
+                    if tabs.len() > 1 && tab_x + 3 <= tab_right {
+                        let close_x = tab_x;
+                        buf.set_string(close_x, tab_rect.y, " ✕ ", styles.window_close_button);
+                        tab_x += 3;
+                        tab_close_regions.push((idx, close_x, tab_x));
+                    }
+                }
+
+                if tab_x + 7 <= tab_right {
+                    let add_x = tab_x;
+                    buf.set_string(add_x, tab_rect.y, " [ + ] ", styles.accent);
+                    tab_x += 7;
+                    add_tab_region = Some((add_x, tab_x));
+                }
+            }
+
+            // 3. Editor Canvas (driven by bashedit.html line_numbers + canvas rects)
+            let tilde_x = geom
+                .line_numbers_rect
+                .map_or(text_start_x, |r| r.x.saturating_add(1));
             let (vis_doc_start, vis_doc_end) = if soft_wrap {
                 let first_v = tabs[active_tab_idx].scroll_row;
                 let last_v = (first_v + editor_canvas_h).min(v_lines.len());
@@ -761,7 +871,7 @@ fn main() -> Result<()> {
             } else {
                 Vec::new()
             };
-            let spell_err_fg = Color::Red;
+            let spell_err_fg = styles.toast_error;
             let mut ch_buf = [0u8; 4];
 
             for view_row in 0..editor_canvas_h {
@@ -771,21 +881,26 @@ fn main() -> Result<()> {
                     let v_idx = active_tab.scroll_row + view_row;
 
                     if v_idx >= v_lines.len() {
-                        buf.set_string(inner_x, screen_y, "~", styles.line_numbers);
+                        buf.set_string(tilde_x, screen_y, "~", styles.line_numbers);
                         continue;
                     }
 
                     let vl = &v_lines[v_idx];
                     let doc_row = vl.doc_row;
 
-                    if show_line_numbers {
-                        if vl.is_first_chunk {
-                            let l_num_str = format!("{:>4} │ ", doc_row + 1);
-                            buf.set_string(inner_x, screen_y, &l_num_str, styles.line_numbers);
+                    if let Some(ln_rect) = geom.line_numbers_rect {
+                        let ln_style = bashmenu_tui::resolve_layout_token(
+                            &styles,
+                            geom.line_numbers_token.as_deref().or(Some("line_numbers")),
+                        );
+                        let l_num_str = if vl.is_first_chunk {
+                            format!("{:>4} │ ", doc_row + 1)
                         } else {
-                            let blank_gutter = "     │ ";
-                            buf.set_string(inner_x, screen_y, blank_gutter, styles.line_numbers);
-                        }
+                            "     │ ".to_string()
+                        };
+                        let clipped_ln: String =
+                            l_num_str.chars().take(ln_rect.width as usize).collect();
+                        buf.set_string(ln_rect.x, screen_y, &clipped_ln, ln_style);
                     }
 
                     let need_refresh = cached_wrapped_row
@@ -826,7 +941,6 @@ fn main() -> Result<()> {
                     }
                     let (_, chars, row_char_styles, row_spell_spans) =
                         cached_wrapped_row.as_ref().unwrap();
-                    let text_start_x = inner_x + line_num_w as u16;
                     let slice_len = vl.end_col.saturating_sub(vl.start_col);
 
                     for view_col in 0..text_w {
@@ -854,7 +968,10 @@ fn main() -> Result<()> {
                                 && !is_selected
                                 && is_col_in_spans(row_spell_spans, doc_col)
                             {
-                                style = style.fg(spell_err_fg).add_modifier(Modifier::UNDERLINED);
+                                if spell_err_fg != Color::Reset {
+                                    style = style.fg(spell_err_fg);
+                                }
+                                style = style.add_modifier(Modifier::UNDERLINED);
                             }
 
                             buf.set_string(
@@ -873,9 +990,7 @@ fn main() -> Result<()> {
                     {
                         let cursor_view_col = slice_len;
                         if cursor_view_col < text_w {
-                            let text_fg = styles.text.fg.unwrap_or(Color::White);
-                            let text_bg = styles.text.bg.unwrap_or(styles.background);
-                            let cursor_style = Style::default().fg(text_bg).bg(text_fg);
+                            let cursor_style = ResolvedThemeStyles::cursor_style_for(styles.text);
                             let screen_x = text_start_x + cursor_view_col as u16;
                             buf.set_string(screen_x, screen_y, " ", cursor_style);
                         }
@@ -884,13 +999,19 @@ fn main() -> Result<()> {
                     let doc_row = active_tab.scroll_row + view_row;
 
                     if doc_row >= active_tab.lines.len() {
-                        buf.set_string(inner_x, screen_y, "~", styles.line_numbers);
+                        buf.set_string(tilde_x, screen_y, "~", styles.line_numbers);
                         continue;
                     }
 
-                    if show_line_numbers {
+                    if let Some(ln_rect) = geom.line_numbers_rect {
+                        let ln_style = bashmenu_tui::resolve_layout_token(
+                            &styles,
+                            geom.line_numbers_token.as_deref().or(Some("line_numbers")),
+                        );
                         let l_num_str = format!("{:>4} │ ", doc_row + 1);
-                        buf.set_string(inner_x, screen_y, &l_num_str, styles.line_numbers);
+                        let clipped_ln: String =
+                            l_num_str.chars().take(ln_rect.width as usize).collect();
+                        buf.set_string(ln_rect.x, screen_y, &clipped_ln, ln_style);
                     }
 
                     let line_str = &active_tab.lines[doc_row];
@@ -923,8 +1044,6 @@ fn main() -> Result<()> {
                     } else {
                         Vec::new()
                     };
-                    let text_start_x = inner_x + line_num_w as u16;
-
                     for view_col in 0..text_w {
                         let doc_col = active_tab.scroll_col + view_col;
                         let screen_x = text_start_x + view_col as u16;
@@ -949,7 +1068,10 @@ fn main() -> Result<()> {
                             && !is_selected
                             && is_col_in_spans(&row_spell_spans, doc_col)
                         {
-                            style = style.fg(spell_err_fg).add_modifier(Modifier::UNDERLINED);
+                            if spell_err_fg != Color::Reset {
+                                style = style.fg(spell_err_fg);
+                            }
+                            style = style.add_modifier(Modifier::UNDERLINED);
                         }
 
                         buf.set_string(
@@ -965,9 +1087,7 @@ fn main() -> Result<()> {
                         let cursor_view_col =
                             active_tab.cursor_col.saturating_sub(active_tab.scroll_col);
                         if cursor_view_col < text_w {
-                            let text_fg = styles.text.fg.unwrap_or(Color::White);
-                            let text_bg = styles.text.bg.unwrap_or(styles.background);
-                            let cursor_style = Style::default().fg(text_bg).bg(text_fg);
+                            let cursor_style = ResolvedThemeStyles::cursor_style_for(styles.text);
                             let screen_x = text_start_x + cursor_view_col as u16;
                             buf.set_string(screen_x, screen_y, " ", cursor_style);
                         }
@@ -975,164 +1095,219 @@ fn main() -> Result<()> {
                 }
             }
 
-            if show_help_gutter {
-                // 4. Divider Line (Row H - 4)
-                buf.set_string(
-                    area.x,
-                    divider_y,
-                    "─".repeat(area.width as usize),
-                    styles.divider,
-                );
-
-                // 5. Help Gutter / Legend (Row H - 3 & Row H - 2)
-                let items_r1 = [
-                    ("F1 Help", FooterAction::HelpManual),
-                    ("F2 Whitespace", FooterAction::ToggleWhitespace),
-                    ("F3 ASCII", FooterAction::AsciiTable),
-                    ("F4 Colors", FooterAction::ViewColors),
-                    ("F5 Macros", FooterAction::PlaceholdersHelp),
-                    ("F6 MD", FooterAction::MarkdownPreview),
-                    ("F7 Lineno", FooterAction::ToggleLineno),
-                    ("F8 MD Ref", FooterAction::MarkdownReference),
-                    ("F9 Wrap", FooterAction::ToggleWrap),
-                    ("F10 Spell", FooterAction::ToggleSpell),
-                ];
-
-                let legend_avail_w = (area.width as usize).saturating_sub(2);
-                let labels_r1: Vec<&str> = items_r1.iter().map(|(lbl, _)| *lbl).collect();
-                let (line_r1, ranges_r1) =
-                    bashmenu_tui::spread_gutter_line_layout(&labels_r1, legend_avail_w);
-
-                buf.set_string(inner_x, legend_row1_y, &line_r1, styles.footer);
-
-                for (idx, (start, end)) in ranges_r1.into_iter().enumerate() {
-                    if idx < items_r1.len() {
-                        let (label, action) = items_r1[idx];
-                        let screen_start = inner_x + start as u16;
-                        let screen_end = inner_x + end as u16;
-                        buf.set_string(screen_start, legend_row1_y, label, styles.help_text);
-                        footer_hit_regions.push(FooterHitRegion {
-                            row: legend_row1_y,
-                            start_x: screen_start,
-                            end_x: screen_end,
-                            action,
-                        });
-                    }
-                }
-
-                let items_r2 = [
-                    ("F12 Fix", FooterAction::SpellFix),
-                    ("^N Tab", FooterAction::NewTab),
-                    ("^O Open", FooterAction::OpenFile),
-                    ("^S Save", FooterAction::SaveFile),
-                    ("^⇧S SaveAs", FooterAction::SaveFileAs),
-                    ("^W Search", FooterAction::Search),
-                    ("^Z Undo", FooterAction::Undo),
-                    ("Alt+←/→ Tab", FooterAction::NextTab),
-                    ("^Q/ESC Exit", FooterAction::Exit),
-                ];
-
-                let labels_r2: Vec<&str> = items_r2.iter().map(|(lbl, _)| *lbl).collect();
-                let (line_r2, ranges_r2) =
-                    bashmenu_tui::spread_gutter_line_layout(&labels_r2, legend_avail_w);
-
-                buf.set_string(inner_x, legend_row2_y, &line_r2, styles.footer);
-
-                for (idx, (start, end)) in ranges_r2.into_iter().enumerate() {
-                    if idx < items_r2.len() {
-                        let (label, action) = items_r2[idx];
-                        let screen_start = inner_x + start as u16;
-                        let screen_end = inner_x + end as u16;
-                        buf.set_string(screen_start, legend_row2_y, label, styles.help_text);
-                        footer_hit_regions.push(FooterHitRegion {
-                            row: legend_row2_y,
-                            start_x: screen_start,
-                            end_x: screen_end,
-                            action,
-                        });
+            if show_column_ruler {
+                const COLUMN_RULER_COL: usize = 80;
+                let ruler_doc_col = COLUMN_RULER_COL - 1;
+                let scroll_col = if soft_wrap { 0 } else { active_tab.scroll_col };
+                if ruler_doc_col >= scroll_col {
+                    let view_col = ruler_doc_col - scroll_col;
+                    if view_col < text_w {
+                        let ruler_x = text_start_x + view_col as u16;
+                        let ruler_style = styles.column_ruler;
+                        let ruler_bg = ruler_style
+                            .bg
+                            .filter(|&c| c != Color::Reset)
+                            .or_else(|| ruler_style.fg.filter(|&c| c != Color::Reset));
+                        let sel_bg = styles.selection.bg;
+                        for r_idx in 0..editor_canvas_h {
+                            let y = editor_canvas_y + r_idx as u16;
+                            let cell = &mut buf[(ruler_x, y)];
+                            if cell.modifier.contains(Modifier::REVERSED)
+                                || (sel_bg.is_some()
+                                    && sel_bg != Some(Color::Reset)
+                                    && Some(cell.bg) == sel_bg)
+                            {
+                                continue;
+                            }
+                            if cell.symbol().trim().is_empty() {
+                                let mut st = ruler_style;
+                                if st.bg.is_none() || st.bg == Some(Color::Reset) {
+                                    st = st.bg(styles.background);
+                                }
+                                cell.set_symbol("│");
+                                cell.set_style(st);
+                            } else if let Some(bg) = ruler_bg {
+                                cell.set_bg(bg);
+                            }
+                        }
                     }
                 }
             }
 
-            // 6. Status Gutter (Row H - 1) — permanent Option 2 status indicators only
-            let cur_line = (active_tab.cursor_row + 1).to_string();
-            let total_l = active_tab.lines.len().to_string();
-            let cur_col = (active_tab.cursor_col + 1).to_string();
-            let pos_str = format!(
-                "  {}  ",
-                t!(
-                    "bashedit.line_col_indicator",
-                    line => &cur_line,
-                    total => &total_l,
-                    col => &cur_col
-                )
-            );
-            buf.set_string(inner_x, status_y, &pos_str, styles.text);
+            // 4. Divider Line (driven by bashedit.html)
+            if let Some(div_rect) = geom.divider_rect {
+                let div_ch = geom
+                    .divider_char
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && !s.starts_with('{'))
+                    .unwrap_or("─");
+                let rep = div_ch.repeat(div_rect.width as usize);
+                let clipped: String = rep.chars().take(div_rect.width as usize).collect();
+                buf.set_string(div_rect.x, div_rect.y, &clipped, styles.divider);
+            }
 
-            let status_snap = EditorStatusSnapshot {
-                show_whitespace,
-                auto_indent,
-                soft_wrap,
-                syntax_enabled,
-                syntax_name: active_tab.syntax_name(),
-                locks: active_locks,
-                is_read_only: active_tab.is_read_only,
-                is_modified: active_tab.is_modified,
-            };
-            let right_budget = (area.width as usize).saturating_sub(pos_str.len() + 3);
-            let mut badges = build_bashedit_status_badges(status_snap, area.width < 96);
-            if spell_enabled {
-                badges.insert(
-                    0,
-                    StatusBadge {
-                        text: if area.width < 96 {
-                            "SPL".to_string()
-                        } else {
-                            "SPELL".to_string()
-                        },
-                        kind: StatusBadgeKind::Active,
-                    },
+            // 5. Help Gutter / Legend (driven by bashedit.html)
+            if let Some(help_rect) = geom.help_rect {
+                let help_inner_x = help_rect.x.saturating_add(1);
+                let legend_avail_w = help_rect.width.saturating_sub(2) as usize;
+                let help_tok_style = bashmenu_tui::resolve_layout_token(
+                    &styles,
+                    geom.help_token.as_deref().or(Some("help_text")),
                 );
-            }
-            let measure_badges = |items: &[bashedit_cli::StatusBadge]| -> usize {
-                items.iter().map(|b| b.text.chars().count()).sum::<usize>()
-                    + items.len().saturating_sub(1) * 2
-            };
-            if measure_badges(&badges) > right_budget {
-                badges = build_bashedit_status_badges(status_snap, true);
+
+                if help_rect.height >= 1 && legend_avail_w > 0 {
+                    let row1_y = help_rect.y;
+                    let items_r1 = [
+                        ("F1 Help", FooterAction::HelpManual),
+                        ("F2 Whitespace", FooterAction::ToggleWhitespace),
+                        ("F3 ASCII", FooterAction::AsciiTable),
+                        ("F4 Colors", FooterAction::ViewColors),
+                        ("F5 Macros", FooterAction::PlaceholdersHelp),
+                        ("F6 MD", FooterAction::MarkdownPreview),
+                        ("F7 Lineno", FooterAction::ToggleLineno),
+                        ("F8 MD Ref", FooterAction::MarkdownReference),
+                        ("F9 Wrap", FooterAction::ToggleWrap),
+                        ("F10 Spell", FooterAction::ToggleSpell),
+                    ];
+                    let labels_r1: Vec<&str> = items_r1.iter().map(|(lbl, _)| *lbl).collect();
+                    let (line_r1, ranges_r1) =
+                        bashmenu_tui::spread_gutter_line_layout(&labels_r1, legend_avail_w);
+                    buf.set_string(help_inner_x, row1_y, &line_r1, styles.footer);
+
+                    for (idx, (start, end)) in ranges_r1.into_iter().enumerate() {
+                        if idx < items_r1.len() {
+                            let (label, action) = items_r1[idx];
+                            let screen_start = help_inner_x + start as u16;
+                            let screen_end = help_inner_x + end as u16;
+                            buf.set_string(screen_start, row1_y, label, help_tok_style);
+                            footer_hit_regions.push(FooterHitRegion {
+                                row: row1_y,
+                                start_x: screen_start,
+                                end_x: screen_end,
+                                action,
+                            });
+                        }
+                    }
+                }
+
+                if help_rect.height >= 2 && legend_avail_w > 0 {
+                    let row2_y = help_rect.y + 1;
+                    let items_r2 = [
+                        ("F12 Fix", FooterAction::SpellFix),
+                        ("^N Tab", FooterAction::NewTab),
+                        ("^O Open", FooterAction::OpenFile),
+                        ("^S Save", FooterAction::SaveFile),
+                        ("^⇧S SaveAs", FooterAction::SaveFileAs),
+                        ("^F Find", FooterAction::Search),
+                        ("Alt+| Ruler", FooterAction::ToggleColumnRuler),
+                        ("^Z Undo", FooterAction::Undo),
+                        ("Alt+←/→ Tab", FooterAction::NextTab),
+                        ("^Q/ESC Exit", FooterAction::Exit),
+                    ];
+                    let labels_r2: Vec<&str> = items_r2.iter().map(|(lbl, _)| *lbl).collect();
+                    let (line_r2, ranges_r2) =
+                        bashmenu_tui::spread_gutter_line_layout(&labels_r2, legend_avail_w);
+                    buf.set_string(help_inner_x, row2_y, &line_r2, styles.footer);
+
+                    for (idx, (start, end)) in ranges_r2.into_iter().enumerate() {
+                        if idx < items_r2.len() {
+                            let (label, action) = items_r2[idx];
+                            let screen_start = help_inner_x + start as u16;
+                            let screen_end = help_inner_x + end as u16;
+                            buf.set_string(screen_start, row2_y, label, help_tok_style);
+                            footer_hit_regions.push(FooterHitRegion {
+                                row: row2_y,
+                                start_x: screen_start,
+                                end_x: screen_end,
+                                action,
+                            });
+                        }
+                    }
+                }
             }
 
-            let total_badges_w = measure_badges(&badges);
-            let mut bx = (area.x + area.width)
-                .saturating_sub(total_badges_w as u16 + 2)
-                .max(inner_x + pos_str.len() as u16);
-            let max_bx = area.x + area.width.saturating_sub(1);
-            for (idx, badge) in badges.iter().enumerate() {
-                if idx > 0 {
-                    bx = bx.saturating_add(2);
-                }
-                if bx >= max_bx {
-                    break;
-                }
-                let b_style = match badge.kind {
-                    StatusBadgeKind::Active => styles.accent.add_modifier(Modifier::BOLD),
-                    StatusBadgeKind::Inactive => styles.gutter.add_modifier(Modifier::DIM),
-                    StatusBadgeKind::FileClean => Style::default()
-                        .fg(styles.toast_info)
-                        .add_modifier(Modifier::BOLD),
-                    StatusBadgeKind::FileModified => Style::default()
-                        .fg(styles.toast_warning)
-                        .add_modifier(Modifier::BOLD),
-                    StatusBadgeKind::FileReadOnly => Style::default()
-                        .fg(styles.toast_error)
-                        .add_modifier(Modifier::BOLD),
+            // 6. Status Gutter (driven by bashedit.html position + badges cells)
+            if let Some(pos_rect) = geom.position_rect {
+                let clipped_pos: String = pos_str.chars().take(pos_rect.width as usize).collect();
+                buf.set_string(pos_rect.x, pos_rect.y, &clipped_pos, styles.text);
+            }
+
+            if let Some(badges_rect) = geom.badges_rect.or(geom.status_rect) {
+                let status_snap = EditorStatusSnapshot {
+                    show_whitespace,
+                    auto_indent,
+                    soft_wrap,
+                    syntax_enabled,
+                    syntax_name: active_tab.syntax_name(),
+                    locks: active_locks,
+                    is_read_only: active_tab.is_read_only,
+                    is_modified: active_tab.is_modified,
                 };
-                let rem = (max_bx - bx) as usize;
-                let clipped: String = badge.text.chars().take(rem).collect();
-                let w = clipped.chars().count() as u16;
-                buf.set_string(bx, status_y, &clipped, b_style);
-                bx = bx.saturating_add(w);
+                let right_budget = badges_rect.width.saturating_sub(2) as usize;
+                let mut badges = build_bashedit_status_badges(status_snap, badges_rect.width < 80);
+                if spell_enabled {
+                    badges.insert(
+                        0,
+                        StatusBadge {
+                            text: if badges_rect.width < 80 {
+                                "SPL".to_string()
+                            } else {
+                                "SPELL".to_string()
+                            },
+                            kind: StatusBadgeKind::Active,
+                        },
+                    );
+                }
+                let measure_badges = |items: &[bashedit_cli::StatusBadge]| -> usize {
+                    items.iter().map(|b| b.text.chars().count()).sum::<usize>()
+                        + items.len().saturating_sub(1) * 2
+                };
+                if measure_badges(&badges) > right_budget {
+                    badges = build_bashedit_status_badges(status_snap, true);
+                }
+
+                let total_badges_w = measure_badges(&badges);
+                let mut bx = (badges_rect.x + badges_rect.width)
+                    .saturating_sub(total_badges_w as u16 + 2)
+                    .max(badges_rect.x);
+                let max_bx = badges_rect.x + badges_rect.width.saturating_sub(1);
+                for (idx, badge) in badges.iter().enumerate() {
+                    if idx > 0 {
+                        bx = bx.saturating_add(2);
+                    }
+                    if bx >= max_bx {
+                        break;
+                    }
+                    let b_style = match badge.kind {
+                        StatusBadgeKind::Active => styles.accent.add_modifier(Modifier::BOLD),
+                        StatusBadgeKind::Inactive => styles.gutter.add_modifier(Modifier::DIM),
+                        StatusBadgeKind::FileClean => Style::default()
+                            .fg(styles.toast_info)
+                            .add_modifier(Modifier::BOLD),
+                        StatusBadgeKind::FileModified => Style::default()
+                            .fg(styles.toast_warning)
+                            .add_modifier(Modifier::BOLD),
+                        StatusBadgeKind::FileReadOnly => Style::default()
+                            .fg(styles.toast_error)
+                            .add_modifier(Modifier::BOLD),
+                    };
+                    let rem = (max_bx - bx) as usize;
+                    let clipped: String = badge.text.chars().take(rem).collect();
+                    let w = clipped.chars().count() as u16;
+                    buf.set_string(bx, badges_rect.y, &clipped, b_style);
+                    bx = bx.saturating_add(w);
+                }
             }
+
+            // Render every extra HTML element and nested leaf <td>
+            bashmenu_tui::render_extra_layout_items_in_window(
+                &geom.extra_items,
+                geom.dir,
+                Some(geom.window_rect),
+                geom.body_border,
+                &styles,
+                buf,
+            );
 
             // 7. Active Toasts
             toast_rack.render(area, &toast_styles, buf);
@@ -1144,6 +1319,9 @@ fn main() -> Result<()> {
         })?;
 
         toast_rack.tick();
+        for tab in &mut tabs {
+            tab.flush_swap_if_idle(Duration::from_secs(2));
+        }
         if last_marquee_tick.elapsed() >= marquee_interval {
             if let ActiveModal::PlaceholdersHelp(ref mut modal) = active_modal {
                 modal.tick_marquee();
@@ -1221,10 +1399,17 @@ fn main() -> Result<()> {
                     // Handle main editor key events
                     match k.code {
                         KeyCode::F(1) => {
-                            active_modal = ActiveModal::HelpManual(HelpModal::new(
-                                "BashEdit Manual",
-                                &bashedit_help_text(),
-                            ));
+                            if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                &mut guard,
+                                "bashedit.md",
+                                Some(active_theme_name),
+                            ) {
+                                let doc = load_tool_doc_markdown("bashedit.md");
+                                active_modal = ActiveModal::HelpManual(HelpModal::new(
+                                    t!("bashedit.help_manual_title"),
+                                    &doc,
+                                ));
+                            }
                             continue;
                         }
                         KeyCode::F(2) => {
@@ -1264,7 +1449,11 @@ fn main() -> Result<()> {
                             continue;
                         }
                         KeyCode::F(6) => {
-                            launch_markdown_preview(&mut guard, &tabs[active_tab_idx]);
+                            launch_markdown_preview(
+                                &mut guard,
+                                &tabs[active_tab_idx],
+                                Some(active_theme_name),
+                            );
                             continue;
                         }
                         KeyCode::F(7) => {
@@ -1400,7 +1589,7 @@ fn main() -> Result<()> {
                                 );
                                 continue;
                             }
-                            KeyCode::Char('w') => {
+                            KeyCode::Char('f') => {
                                 active_modal = ActiveModal::Search(InputModal::new(
                                     t!("bashedit.search_title"),
                                     t!("bashedit.search_prompt"),
@@ -1573,6 +1762,15 @@ fn main() -> Result<()> {
                                         t!("bashedit.status_disabled")
                                     }
                                 );
+                                continue;
+                            }
+                            KeyCode::Char('|') | KeyCode::Char('\\') => {
+                                show_column_ruler = !show_column_ruler;
+                                tabs[active_tab_idx].status_message = if show_column_ruler {
+                                    "80-column ruler: ON".to_string()
+                                } else {
+                                    "80-column ruler: OFF".to_string()
+                                };
                                 continue;
                             }
                             KeyCode::Char('w') => {
@@ -1755,11 +1953,14 @@ fn main() -> Result<()> {
                 }
             } else if let Event::Mouse(m) = &ev {
                 if let MouseEventKind::Down(MouseButton::Left) = m.kind {
-                    // Immediate mouse interaction handling
-                    if m.row == header_y {
+                    // Immediate mouse interaction handling (100% from solved HTML layout rects)
+                    if let Some(hdr_rect) = geom
+                        .header_rect
+                        .filter(|r| m.row == r.y && m.column >= r.x && m.column < r.x + r.width)
+                    {
                         let close_btn_label = " [X] ";
-                        let close_btn_x =
-                            area.x + area.width.saturating_sub(close_btn_label.len() as u16);
+                        let close_btn_x = hdr_rect.x
+                            + hdr_rect.width.saturating_sub(close_btn_label.len() as u16);
                         if m.column >= close_btn_x {
                             let has_modified = tabs.iter().any(|t| t.is_modified);
                             if has_modified {
@@ -1777,7 +1978,9 @@ fn main() -> Result<()> {
                                 break;
                             }
                         }
-                    } else if m.row == tab_bar_y {
+                    } else if geom.tabs_rect.is_some_and(|r| {
+                        m.row == r.y && m.column >= r.x && m.column < r.x + r.width
+                    }) {
                         if let Some((add_s, add_e)) = add_tab_region {
                             if m.column >= add_s && m.column < add_e {
                                 tabs.push(EditorBuffer::new_empty());
@@ -1827,38 +2030,33 @@ fn main() -> Result<()> {
                                 }
                             }
                         }
-                    } else if m.row >= editor_canvas_y && m.row < divider_y {
+                    } else if m.row >= editor_canvas_y
+                        && m.row < editor_canvas_y + editor_canvas_h as u16
+                        && m.column >= text_start_x
+                        && m.column < geom.canvas_rect.x + geom.canvas_rect.width
+                    {
                         let click_v_row = (m.row - editor_canvas_y) as usize;
                         let active_tab = &mut tabs[active_tab_idx];
+                        let v_col = (m.column - text_start_x) as usize;
                         if soft_wrap {
                             let target_v_idx = active_tab.scroll_row + click_v_row;
                             if target_v_idx < v_lines.len() {
                                 let vl = &v_lines[target_v_idx];
                                 active_tab.cursor_row = vl.doc_row;
-                                let line_offset = if show_line_numbers { 7 } else { 0 };
-                                let inner_x = area.x + 1;
-                                if m.column >= inner_x + line_offset {
-                                    let v_col = (m.column - inner_x - line_offset) as usize;
-                                    let max_col = if vl.is_last_chunk {
-                                        vl.end_col
-                                    } else {
-                                        vl.end_col.saturating_sub(1)
-                                    };
-                                    active_tab.cursor_col = (vl.start_col + v_col).min(max_col);
-                                    active_tab.clamp_cursor();
-                                }
+                                let max_col = if vl.is_last_chunk {
+                                    vl.end_col
+                                } else {
+                                    vl.end_col.saturating_sub(1)
+                                };
+                                active_tab.cursor_col = (vl.start_col + v_col).min(max_col);
+                                active_tab.clamp_cursor();
                             }
                         } else {
                             let target_row = active_tab.scroll_row + click_v_row;
                             if target_row < active_tab.lines.len() {
                                 active_tab.cursor_row = target_row;
-                                let line_offset = if show_line_numbers { 7 } else { 0 };
-                                let inner_x = area.x + 1;
-                                if m.column >= inner_x + line_offset {
-                                    let v_col = (m.column - inner_x - line_offset) as usize;
-                                    active_tab.cursor_col = active_tab.scroll_col + v_col;
-                                    active_tab.clamp_cursor();
-                                }
+                                active_tab.cursor_col = active_tab.scroll_col + v_col;
+                                active_tab.clamp_cursor();
                             }
                         }
                     } else {
@@ -1867,10 +2065,17 @@ fn main() -> Result<()> {
                             if m.row == r.row && m.column >= r.start_x && m.column < r.end_x {
                                 match r.action {
                                     FooterAction::HelpManual => {
-                                        active_modal = ActiveModal::HelpManual(HelpModal::new(
-                                            t!("bashedit.help_manual_title"),
-                                            &bashedit_help_text(),
-                                        ));
+                                        if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                            &mut guard,
+                                            "bashedit.md",
+                                            Some(active_theme_name),
+                                        ) {
+                                            let doc = load_tool_doc_markdown("bashedit.md");
+                                            active_modal = ActiveModal::HelpManual(HelpModal::new(
+                                                t!("bashedit.help_manual_title"),
+                                                &doc,
+                                            ));
+                                        }
                                     }
                                     FooterAction::ToggleWhitespace => {
                                         show_whitespace = !show_whitespace;
@@ -1910,7 +2115,11 @@ fn main() -> Result<()> {
                                         );
                                     }
                                     FooterAction::MarkdownPreview => {
-                                        launch_markdown_preview(&mut guard, &tabs[active_tab_idx]);
+                                        launch_markdown_preview(
+                                            &mut guard,
+                                            &tabs[active_tab_idx],
+                                            Some(active_theme_name),
+                                        );
                                     }
                                     FooterAction::ToggleLineno => {
                                         show_line_numbers = !show_line_numbers;
@@ -2021,6 +2230,14 @@ fn main() -> Result<()> {
                                             t!("bashedit.search_prompt"),
                                             "",
                                         ));
+                                    }
+                                    FooterAction::ToggleColumnRuler => {
+                                        show_column_ruler = !show_column_ruler;
+                                        tabs[active_tab_idx].status_message = if show_column_ruler {
+                                            "80-column ruler: ON".to_string()
+                                        } else {
+                                            "80-column ruler: OFF".to_string()
+                                        };
                                     }
                                     FooterAction::Undo => {
                                         tabs[active_tab_idx].undo();
@@ -2166,13 +2383,8 @@ fn editor_cell_appearance(
     } else {
         raw_ch
     };
-    let text_fg = styles.text.fg.unwrap_or(Color::White);
-    let text_bg = styles.text.bg.unwrap_or(styles.background);
     let style = if is_cursor {
-        Style::default()
-            .fg(text_bg)
-            .bg(text_fg)
-            .add_modifier(Modifier::BOLD)
+        ResolvedThemeStyles::cursor_style_for(styles.text).add_modifier(Modifier::BOLD)
     } else if is_selected {
         styles.selection
     } else if is_ws {
@@ -2183,6 +2395,75 @@ fn editor_cell_appearance(
         styles.text
     };
     (display_ch, style)
+}
+
+/// Left-truncates `text` with `"..."` when its character count exceeds `max_w`.
+fn truncate_left_ellipsis(text: &str, max_w: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_w {
+        return text.to_string();
+    }
+    if max_w <= 3 {
+        return ".".repeat(max_w);
+    }
+    let keep = max_w - 3;
+    let tail: String = chars[chars.len() - keep..].iter().collect();
+    format!("...{}", tail)
+}
+
+/// Computes the dynamic `(dialog_w, dialog_h, info_line1, info_lines2, opt_lines)` layout
+/// for the `SwapRecovery` modal so nothing ever clips and long filenames left-truncate with `...`.
+fn compute_swap_recovery_layout(
+    area: Rect,
+    file_display: &str,
+    pid: u32,
+    is_running: bool,
+) -> (u16, u16, String, Vec<String>, Vec<String>) {
+    let pid_str = pid.to_string();
+    let status_str = if is_running { "RUNNING" } else { "TERMINATED" };
+    let info_line2 = t!("bashedit.swap_pid_info", pid => &pid_str, status => status_str);
+    let options_line = t!("bashedit.swap_options_prompt");
+    let raw_line1 = t!("bashedit.swap_exists_info", file => file_display);
+
+    let hard_max_w = area.width.saturating_sub(4).max(20);
+    let max_w = 76_u16.min(hard_max_w);
+    let natural_w = [
+        raw_line1.chars().count(),
+        info_line2.chars().count(),
+        options_line.chars().count(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(40) as u16
+        + 6; // 2 border cols + 2 left/right padding cols + breathing room
+    let dialog_w = natural_w.clamp(44_u16.min(max_w), max_w);
+    let avail_w = dialog_w.saturating_sub(4) as usize;
+
+    // Left-truncate the filename inside info_line1 with "..." if it exceeds avail_w
+    let info_line1 = if raw_line1.chars().count() > avail_w {
+        let empty_template = t!("bashedit.swap_exists_info", file => "");
+        let overhead = empty_template.chars().count();
+        let max_file_w = avail_w.saturating_sub(overhead);
+        let trunc_file = truncate_left_ellipsis(file_display, max_file_w);
+        let fitted = t!("bashedit.swap_exists_info", file => &trunc_file);
+        if fitted.chars().count() > avail_w {
+            truncate_left_ellipsis(&fitted, avail_w)
+        } else {
+            fitted
+        }
+    } else {
+        raw_line1
+    };
+
+    let info_lines2 = bashmenu_tui::wrap_prompt_text(&info_line2, avail_w.max(1));
+    let opt_lines = bashmenu_tui::wrap_prompt_text(&options_line, avail_w.max(1));
+
+    // Top border(1) + top pad(1) + line1(1) + lines2 + blank(1) + opt_lines + bottom pad(1) + bottom border(1)
+    let needed_h = (5 + 1 + info_lines2.len() + opt_lines.len()) as u16;
+    let max_h = area.height.saturating_sub(2).max(8);
+    let dialog_h = needed_h.clamp(9_u16.min(max_h), max_h);
+
+    (dialog_w, dialog_h, info_line1, info_lines2, opt_lines)
 }
 
 /// Renders the currently active modal overlay dialog.
@@ -2205,51 +2486,66 @@ fn render_modal(
             };
             let prompt_title = format!(" {} ", raw_title);
 
-            let dialog_w = 64;
-            let dialog_h = 10;
-            let inner = bashmenu_tui::render_modal_frame(
-                area,
-                dialog_w,
-                dialog_h,
-                &prompt_title,
-                styles,
-                buf,
-            );
-
             let file_display = tabs[*tab_idx]
                 .file_path
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| "buffer".to_string());
-            let info_line1 = t!("bashedit.swap_exists_info", file => &file_display);
-            let pid_str = header.pid.to_string();
-            let status_str = if is_running { "RUNNING" } else { "TERMINATED" };
-            let info_line2 = t!("bashedit.swap_pid_info", pid => &pid_str, status => status_str);
-            let options_line = t!("bashedit.swap_options_prompt");
+            let (dialog_w, dialog_h, info_line1, info_lines2, opt_lines) =
+                compute_swap_recovery_layout(area, &file_display, header.pid, is_running);
 
-            let avail_w = inner.width.saturating_sub(4) as usize;
-            let clipped1: String = info_line1.chars().take(avail_w).collect();
-            let clipped2: String = info_line2.chars().take(avail_w).collect();
-            let clipped_opts: String = options_line.chars().take(avail_w).collect();
+            let modal_layout =
+                bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+            let modal_flags = bashmenu_tui::ModalEvalFlags::default();
+            let geom = bashmenu_tui::render_modal_with_layout(
+                area,
+                dialog_w,
+                dialog_h,
+                &prompt_title,
+                styles,
+                buf,
+                &modal_layout,
+                &modal_flags,
+            );
+            let inner = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
-            buf.set_string(inner.x + 2, inner.y + 1, &clipped1, styles.text);
-            buf.set_string(
-                inner.x + 2,
-                inner.y + 2,
-                &clipped2,
-                Style::default().fg(if is_running {
-                    styles.toast_error
-                } else {
-                    styles.toast_warning
-                }),
-            );
-            buf.set_string(
-                inner.x + 2,
-                inner.y + 4,
-                &clipped_opts,
-                styles.highlight.add_modifier(Modifier::BOLD),
-            );
+            let avail_w = inner.width.saturating_sub(2) as usize;
+            let max_y = inner.y + inner.height.saturating_sub(1);
+            let mut cur_y = inner.y + 1;
+
+            if cur_y < max_y {
+                let clipped1: String = info_line1.chars().take(avail_w).collect();
+                buf.set_string(inner.x + 1, cur_y, &clipped1, styles.text);
+                cur_y += 1;
+            }
+            let pid_style = Style::default().fg(if is_running {
+                styles.toast_error
+            } else {
+                styles.toast_warning
+            });
+            for line in &info_lines2 {
+                if cur_y >= max_y {
+                    break;
+                }
+                let clipped: String = line.chars().take(avail_w).collect();
+                buf.set_string(inner.x + 1, cur_y, &clipped, pid_style);
+                cur_y += 1;
+            }
+            cur_y += 1; // blank separator row
+            for line in &opt_lines {
+                if cur_y >= max_y {
+                    break;
+                }
+                let clipped: String = line.chars().take(avail_w).collect();
+                buf.set_string(
+                    inner.x + 1,
+                    cur_y,
+                    &clipped,
+                    styles.highlight.add_modifier(Modifier::BOLD),
+                );
+                cur_y += 1;
+            }
             None
         }
         ActiveModal::ConfirmCloseTab { modal, .. } => {
@@ -2353,6 +2649,7 @@ fn handle_active_modal(
 ) -> bool {
     match active_modal {
         ActiveModal::SwapRecovery {
+            header,
             recovered_lines,
             tab_idx,
             ..
@@ -2406,7 +2703,16 @@ fn handle_active_modal(
                             crossterm::event::MouseButton::Left,
                         ) =>
                 {
-                    let inner = bashmenu_tui::compute_modal_inner(area, 64, 10);
+                    let file_display = tabs[*tab_idx]
+                        .file_path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "buffer".to_string());
+                    let is_running = is_pid_running(header.pid);
+                    let (dialog_w, dialog_h, _, _, _) =
+                        compute_swap_recovery_layout(area, &file_display, header.pid, is_running);
+                    let inner = bashmenu_tui::compute_modal_inner(area, dialog_w, dialog_h);
                     if bashmenu_tui::is_close_button_clicked(inner, m.row, m.column) {
                         tabs[*tab_idx].cleanup_swap();
                         if tabs.len() == 1 {
@@ -2902,5 +3208,52 @@ mod tests {
             KeyCode::Char('S'),
             KeyModifiers::SHIFT
         ));
+    }
+
+    #[test]
+    fn test_swap_recovery_layout_fits_options_and_left_truncates_filename() {
+        let area80 = Rect::new(0, 0, 80, 24);
+        let (w, _h, line1, _lines2, opt_lines) =
+            compute_swap_recovery_layout(area80, "test.md", 393876, false);
+        let avail_w = w.saturating_sub(4) as usize;
+        assert!(line1.contains("test.md"));
+        assert!(
+            opt_lines.join(" ").contains("[Q]uit"),
+            "Full options prompt including [Q]uit must be preserved: {opt_lines:?}"
+        );
+        assert!(
+            opt_lines.iter().all(|l| l.chars().count() <= avail_w),
+            "Every wrapped option line must fit within avail_w={avail_w}: {opt_lines:?}"
+        );
+
+        // Very long filename left-truncates with "..." keeping the trailing filename visible
+        let long_name =
+            "super_duper_extraordinarily_long_configuration_document_filename_2026_final.md";
+        let (w2, _h2, trunc_line1, _, _) =
+            compute_swap_recovery_layout(area80, long_name, 1234, false);
+        let avail_w2 = w2.saturating_sub(4) as usize;
+        assert!(
+            trunc_line1.chars().count() <= avail_w2,
+            "Truncated line1 must fit within avail_w={avail_w2}: {trunc_line1:?}"
+        );
+        assert!(
+            trunc_line1.contains("..."),
+            "Long filename must left-truncate with '...': {trunc_line1:?}"
+        );
+        assert!(
+            trunc_line1.contains("final.md"),
+            "Trailing end of filename must remain visible: {trunc_line1:?}"
+        );
+
+        // Narrow terminal wraps options cleanly without clipping [Q]uit
+        let area50 = Rect::new(0, 0, 50, 24);
+        let (w3, _h3, _, _, opt_lines_narrow) =
+            compute_swap_recovery_layout(area50, "test.md", 1234, false);
+        let avail_w3 = w3.saturating_sub(4) as usize;
+        assert!(opt_lines_narrow.len() >= 2);
+        assert!(opt_lines_narrow.join(" ").contains("[Q]uit"));
+        assert!(opt_lines_narrow
+            .iter()
+            .all(|l| l.chars().count() <= avail_w3));
     }
 }

@@ -4,14 +4,13 @@
 //! modes (cover, stretch, fit, center, tile), rendering modes (halfblock and
 //! quarterblock), color clustering, and palette quantization.
 
-use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
 use crate::text_input::TextInput;
 use bashmenu_core::{t, WallpaperConfig};
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 
 /// Focusable interactive control fields in the background configuration modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -500,60 +499,49 @@ impl BackgroundConfigModal {
         (inner, dialog_w, dialog_h)
     }
 
-    /// Renders the background configuration dialog into `buf`.
+    /// Renders the background configuration dialog into `buf` driven by `modal-background.html`.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
         let (inner_area, dialog_w, dialog_h) = self.compute_layout(area);
-        render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Background);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
 
-        let label_style = if styles.use_unfocused_input_brackets {
-            styles.accent.add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(styles.accent.fg.unwrap_or(Color::Cyan))
-                .add_modifier(Modifier::BOLD)
-        };
+        let label_style = styles.accent.add_modifier(Modifier::BOLD);
         let normal_input_style = styles.input_box_unfocused;
         let focused_input_style = styles.input_box.add_modifier(Modifier::BOLD);
-        let btn_normal = if styles.use_unfocused_input_brackets {
-            styles.text
-        } else {
-            Style::default()
-                .fg(styles.text.fg.unwrap_or(Color::White))
-                .bg(Color::Rgb(45, 48, 58))
-        };
-        let btn_focused = if styles.use_unfocused_input_brackets {
-            styles.highlight.add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
-        };
-        let btn_danger = if styles.use_unfocused_input_brackets {
-            styles.modal_no_button
-        } else {
-            Style::default()
-                .fg(Color::White)
-                .bg(Color::Rgb(160, 40, 40))
-        };
-        let btn_danger_focused = if styles.use_unfocused_input_brackets {
-            styles.highlight.add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::LightRed)
-                .add_modifier(Modifier::BOLD)
-        };
+        let btn_normal = styles.input_box_unfocused;
+        let btn_focused = styles.highlight.add_modifier(Modifier::BOLD);
+        let btn_danger = styles.modal_no_button;
+        let btn_danger_focused = styles
+            .modal_no_button
+            .add_modifier(Modifier::REVERSED | Modifier::BOLD);
 
-        let y_start = inner_area.y + 1;
-        let left_x = inner_area.x + 2;
-        let avail_w = inner_area.width.saturating_sub(4) as usize;
+        let img_rect = geom.slot("bg-image").unwrap_or_else(|| {
+            Rect::new(
+                inner_area.x + 2,
+                inner_area.y + 1,
+                inner_area.width.saturating_sub(4),
+                2,
+            )
+        });
+        let y_start = img_rect.y;
+        let left_x = img_rect.x;
+        let avail_w = img_rect.width as usize;
 
         // 1. Wallpaper Image Path + Browse Button
         buf.set_string(left_x, y_start, t!("themeedit.bg_image_file"), label_style);
         let browse_btn = t!("themeedit.bg_btn_browse");
         let browse_w = browse_btn.len() as u16;
-        let browse_x = inner_area.x + inner_area.width.saturating_sub(browse_w + 2);
+        let browse_x = img_rect.x + img_rect.width.saturating_sub(browse_w);
         let inp_w = browse_x.saturating_sub(left_x + 1) as usize;
 
         let ph = t!("themeedit.bg_image_none");
@@ -680,37 +668,39 @@ impl BackgroundConfigModal {
             styles.use_unfocused_input_brackets,
         );
 
-        // 5. Action Buttons Row: [ Apply ]   [ Remove Wallpaper ]   [ Cancel ]
-        let btn_y = inner_area.y + inner_area.height.saturating_sub(2);
-        let w = inner_area.width;
+        // 5. Action Buttons Row inside solved modal-buttons slot
+        if let Some(btn_rect) = geom.slot("modal-buttons") {
+            let btn_y = btn_rect.y;
+            let w = btn_rect.width;
 
-        let b_apply_st = if self.focus == BackgroundFocus::Apply {
-            btn_focused
-        } else {
-            btn_normal
-        };
-        let b_remove_st = if self.focus == BackgroundFocus::Remove {
-            btn_danger_focused
-        } else {
-            btn_danger
-        };
-        let b_cancel_st = if self.focus == BackgroundFocus::Cancel {
-            btn_focused
-        } else {
-            styles.modal_cancel_button
-        };
+            let b_apply_st = if self.focus == BackgroundFocus::Apply {
+                btn_focused
+            } else {
+                styles.modal_yes_button
+            };
+            let b_remove_st = if self.focus == BackgroundFocus::Remove {
+                btn_danger_focused
+            } else {
+                btn_danger
+            };
+            let b_cancel_st = if self.focus == BackgroundFocus::Cancel {
+                btn_focused
+            } else {
+                styles.modal_cancel_button
+            };
 
-        let btn_apply = t!("themeedit.bg_btn_apply");
-        let btn_remove = t!("themeedit.bg_btn_remove");
-        let btn_cancel = t!("themeedit.bg_btn_cancel");
+            let btn_apply = t!("themeedit.bg_btn_apply");
+            let btn_remove = t!("themeedit.bg_btn_remove");
+            let btn_cancel = t!("themeedit.bg_btn_cancel");
 
-        let b1_x = inner_area.x + 4;
-        let b2_x = inner_area.x + (w.saturating_sub(btn_remove.len() as u16)) / 2;
-        let b3_x = inner_area.x + w.saturating_sub(btn_cancel.len() as u16 + 4);
+            let b1_x = btn_rect.x + 2;
+            let b2_x = btn_rect.x + (w.saturating_sub(btn_remove.len() as u16)) / 2;
+            let b3_x = btn_rect.x + w.saturating_sub(btn_cancel.len() as u16 + 2);
 
-        buf.set_string(b1_x, btn_y, &btn_apply, b_apply_st);
-        buf.set_string(b2_x, btn_y, &btn_remove, b_remove_st);
-        buf.set_string(b3_x, btn_y, &btn_cancel, b_cancel_st);
+            buf.set_string(b1_x, btn_y, &btn_apply, b_apply_st);
+            buf.set_string(b2_x, btn_y, &btn_remove, b_remove_st);
+            buf.set_string(b3_x, btn_y, &btn_cancel, b_cancel_st);
+        }
     }
 }
 

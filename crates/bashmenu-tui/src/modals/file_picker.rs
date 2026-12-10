@@ -1,6 +1,5 @@
 //! Interactive file and directory picker dialog
 
-use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -579,6 +578,12 @@ impl FilePickerModal {
     /// Handles immediate mouse interaction
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Option<PathBuf>> {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::FilePicker);
+        let flags = crate::ModalEvalFlags::default()
+            .with_flag("is_save_as", self.is_save_as)
+            .with_flag("has_buttons", self.is_save_as)
+            .with_flag("has_footer", !self.is_save_as);
+        let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
         let inner_area = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
@@ -589,10 +594,34 @@ impl FilePickerModal {
             }
 
             if self.is_save_as {
-                let list_start_y = inner_area.y + 2;
-                let list_h = inner_area.height.saturating_sub(6);
-                let input_y = inner_area.y + inner_area.height.saturating_sub(3);
-                let btn_y = inner_area.y + inner_area.height.saturating_sub(1);
+                let list_rect = geom.slot("file-list").unwrap_or_else(|| {
+                    Rect::new(
+                        inner_area.x + 1,
+                        inner_area.y + 2,
+                        inner_area.width.saturating_sub(2),
+                        inner_area.height.saturating_sub(6),
+                    )
+                });
+                let list_start_y = list_rect.y;
+                let list_h = list_rect.height;
+                let input_rect = geom.slot("filename-input").unwrap_or_else(|| {
+                    Rect::new(
+                        inner_area.x + 1,
+                        inner_area.y + inner_area.height.saturating_sub(2),
+                        inner_area.width.saturating_sub(2),
+                        1,
+                    )
+                });
+                let input_y = input_rect.y;
+                let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                    Rect::new(
+                        inner_area.x + 1,
+                        inner_area.y + inner_area.height.saturating_sub(1),
+                        inner_area.width.saturating_sub(2),
+                        1,
+                    )
+                });
+                let btn_y = btn_rect.y;
 
                 if row >= list_start_y && row < list_start_y + list_h {
                     let clicked_idx = self.scroll_offset + (row - list_start_y) as usize;
@@ -732,13 +761,31 @@ impl FilePickerModal {
         }
     }
 
-    /// Renders file picker dialog
+    /// Renders file picker dialog driven by `modal-filepicker.html`.
     pub fn render(&mut self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::FilePicker);
+        let flags = crate::ModalEvalFlags::default()
+            .with_flag("is_save_as", self.is_save_as)
+            .with_flag("has_buttons", self.is_save_as)
+            .with_flag("has_footer", !self.is_save_as);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = geom.inner_rect;
 
-        // 1. Current Directory Path Banner
-        let avail_banner_w = inner.width.saturating_sub(2) as usize;
+        // 1. Current Directory Path Banner (solved file-path slot)
+        let path_rect = geom
+            .slot("file-path")
+            .unwrap_or_else(|| Rect::new(inner.x, inner.y, inner.width, 1));
+        let avail_banner_w = path_rect.width as usize;
         let path_str = format!(
             " {} {} ",
             t!("common.dialogs.dir_label"),
@@ -746,24 +793,32 @@ impl FilePickerModal {
         );
         let clipped_path: String = path_str.chars().take(avail_banner_w).collect();
         buf.set_string(
-            inner.x + 1,
-            inner.y,
+            path_rect.x,
+            path_rect.y,
             &clipped_path,
             styles.accent.add_modifier(Modifier::BOLD),
         );
 
-        // 2. Entries Viewport List
-        let list_y = inner.y + 2;
-        let list_h = if self.is_save_as {
-            inner.height.saturating_sub(6) as usize
-        } else {
-            inner.height.saturating_sub(4) as usize
-        };
-        let list_w = inner.width.saturating_sub(2) as usize;
+        // 2. Entries Viewport List (solved file-list slot)
+        let list_rect = geom.slot("file-list").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + 2,
+                inner.width,
+                if self.is_save_as {
+                    inner.height.saturating_sub(6)
+                } else {
+                    inner.height.saturating_sub(4)
+                },
+            )
+        });
+        let list_y = list_rect.y;
+        let list_h = list_rect.height as usize;
+        let list_w = list_rect.width as usize;
 
         if self.selected_idx < self.scroll_offset {
             self.scroll_offset = self.selected_idx;
-        } else if self.selected_idx >= self.scroll_offset + list_h {
+        } else if list_h > 0 && self.selected_idx >= self.scroll_offset + list_h {
             self.scroll_offset = self.selected_idx.saturating_sub(list_h - 1);
         }
 
@@ -797,20 +852,25 @@ impl FilePickerModal {
                 Span::styled(&item.name, style),
             ]);
 
-            buf.set_line(inner.x + 1, row_y, &line, list_w as u16);
+            buf.set_line(list_rect.x, row_y, &line, list_w as u16);
         }
 
-        // 3. Bottom controls / Save As inputs
+        // 3. Bottom controls / Save As inputs (using solved filename-input & modal-buttons slots;
+        //    the <hr /> divider above filename-input is already rendered by modal-filepicker.html)
         if self.is_save_as {
-            let sep_y = inner.y + inner.height.saturating_sub(4);
-            let sep_w = inner.width.saturating_sub(2) as usize;
-            buf.set_string(inner.x + 1, sep_y, "─".repeat(sep_w), styles.footer);
-
-            let input_y = inner.y + inner.height.saturating_sub(3);
+            let input_rect = geom.slot("filename-input").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(2),
+                    inner.width,
+                    1,
+                )
+            });
+            let input_y = input_rect.y;
             let is_input_focused = self.focused_control == FilePickerFocus::FileNameInput;
             let input_label = format!(" {} [ ", t!("common.dialogs.filename_label"));
             buf.set_string(
-                inner.x + 2,
+                input_rect.x + 1,
                 input_y,
                 &input_label,
                 if is_input_focused {
@@ -820,8 +880,11 @@ impl FilePickerModal {
                 },
             );
 
-            let input_content_x = inner.x + 2 + input_label.len() as u16;
-            let max_input_w = inner.width.saturating_sub(4 + input_label.len() as u16 + 2) as usize;
+            let input_content_x = input_rect.x + 1 + input_label.len() as u16;
+            let max_input_w = input_rect
+                .width
+                .saturating_sub(2 + input_label.len() as u16 + 2)
+                as usize;
 
             let chars: Vec<char> = self.file_name_input.chars().collect();
             let cursor_pos = self.input_cursor_pos.min(chars.len());
@@ -836,14 +899,18 @@ impl FilePickerModal {
                     String::new()
                 };
 
-                input_spans.push(Span::styled(pre, styles.highlight));
+                let inp_st = styles.input_box;
+                input_spans.push(Span::styled(pre, inp_st));
                 input_spans.push(Span::styled(
                     cursor_ch.to_string(),
-                    styles.highlight.add_modifier(Modifier::REVERSED),
+                    ResolvedThemeStyles::cursor_style_for(inp_st),
                 ));
-                input_spans.push(Span::styled(post, styles.highlight));
+                input_spans.push(Span::styled(post, inp_st));
             } else {
-                input_spans.push(Span::styled(&self.file_name_input, styles.text));
+                input_spans.push(Span::styled(
+                    &self.file_name_input,
+                    styles.input_box_unfocused,
+                ));
             }
             input_spans.push(Span::styled(
                 " ]",
@@ -862,14 +929,22 @@ impl FilePickerModal {
                 max_input_w as u16 + 2,
             );
 
-            let btn_y = inner.y + inner.height.saturating_sub(1);
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(1),
+                    inner.width,
+                    1,
+                )
+            });
+            let btn_y = btn_rect.y;
             let save_focused = self.focused_control == FilePickerFocus::SaveButton;
             let cancel_focused = self.focused_control == FilePickerFocus::CancelButton;
 
             let save_style = if save_focused {
                 styles.highlight.add_modifier(Modifier::BOLD)
             } else {
-                styles.accent.add_modifier(Modifier::BOLD)
+                styles.modal_yes_button
             };
             let cancel_style = if cancel_focused {
                 styles.highlight.add_modifier(Modifier::BOLD)
@@ -890,7 +965,7 @@ impl FilePickerModal {
             };
             let hidden_x = (inner.x + inner.width).saturating_sub(hidden_tag.len() as u16 + 2);
             if hidden_x > inner.x + 25 {
-                buf.set_string(hidden_x, btn_y, &hidden_tag, styles.gutter);
+                buf.set_string(hidden_x, btn_y, &hidden_tag, styles.help_text);
             }
         } else {
             let btn_y = inner.y + inner.height.saturating_sub(1);
@@ -904,7 +979,7 @@ impl FilePickerModal {
                     )
                 );
                 let clipped_prompt: String = prompt.chars().take(ctrl_w).collect();
-                buf.set_string(inner.x + 2, btn_y, &clipped_prompt, styles.highlight);
+                buf.set_string(inner.x + 2, btn_y, &clipped_prompt, styles.input_box);
             } else {
                 let hidden_tag = if self.show_hidden {
                     format!("[h] {}", t!("common.dialogs.hide_hidden"))
@@ -923,7 +998,7 @@ impl FilePickerModal {
                     format!("{}   {}   {}", select_hint, hidden_tag, cancel_hint)
                 };
                 let clipped_bottom: String = bottom_str.chars().take(ctrl_w).collect();
-                buf.set_string(inner.x + 2, btn_y, &clipped_bottom, styles.gutter);
+                buf.set_string(inner.x + 2, btn_y, &clipped_bottom, styles.help_text);
             }
         }
 

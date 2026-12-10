@@ -379,6 +379,9 @@ pub struct HelpGutterHover {
     hover_start: Option<Instant>,
     /// Whether the help gutter tooltip is currently expanded by an extra row.
     is_expanded: bool,
+    /// Whether the current expansion was explicitly toggled via keyboard (`Ctrl+G`)
+    /// so passive mouse movement / touchpad jitter does not collapse it.
+    keyboard_pinned: bool,
     /// Duration of stationary hover required to trigger expansion (default 4s).
     hover_duration: Duration,
 }
@@ -396,6 +399,7 @@ impl HelpGutterHover {
             hover_pos: None,
             hover_start: None,
             is_expanded: false,
+            keyboard_pinned: false,
             hover_duration: Duration::from_secs(4),
         }
     }
@@ -406,6 +410,7 @@ impl HelpGutterHover {
             hover_pos: None,
             hover_start: None,
             is_expanded: false,
+            keyboard_pinned: false,
             hover_duration,
         }
     }
@@ -428,6 +433,9 @@ impl HelpGutterHover {
     ///
     /// Returns `true` if the visual state changed (e.g. collapsed or expanded) and needs redrawing.
     pub fn handle_mouse_move(&mut self, col: u16, row: u16, in_gutter: bool) -> bool {
+        if self.keyboard_pinned && self.is_expanded {
+            return false;
+        }
         if in_gutter {
             if self.hover_pos == Some((col, row)) {
                 // Mouse stayed in the exact same cell; keep timer running
@@ -508,6 +516,7 @@ impl HelpGutterHover {
         self.hover_pos = None;
         self.hover_start = None;
         self.is_expanded = !self.is_expanded;
+        self.keyboard_pinned = self.is_expanded;
         true
     }
 
@@ -516,6 +525,7 @@ impl HelpGutterHover {
         self.hover_pos = None;
         self.hover_start = None;
         self.is_expanded = false;
+        self.keyboard_pinned = false;
     }
 }
 
@@ -698,6 +708,29 @@ mod tests {
 
         // Interaction resets state
         hover.handle_interaction();
+        assert!(!hover.is_expanded());
+    }
+
+    #[test]
+    fn test_help_gutter_keyboard_toggle_survives_mouse_jitter() {
+        let mut hover = HelpGutterHover::new();
+        assert!(hover.toggle_expanded());
+        assert!(hover.is_expanded());
+
+        // Passive mouse movement / laptop touchpad jitter must NOT collapse a Ctrl+G toggle
+        assert!(!hover.handle_mouse_move(5, 5, false));
+        assert!(hover.is_expanded());
+        assert!(!hover.handle_mouse_move(10, 20, true));
+        assert!(hover.is_expanded());
+
+        // Second Ctrl+G toggle collapses it
+        assert!(hover.toggle_expanded());
+        assert!(!hover.is_expanded());
+
+        // Re-open and verify explicit key/click interaction collapses it
+        assert!(hover.toggle_expanded());
+        assert!(hover.is_expanded());
+        assert!(hover.handle_interaction());
         assert!(!hover.is_expanded());
     }
 }

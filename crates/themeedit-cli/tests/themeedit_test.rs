@@ -4,6 +4,31 @@ use std::fs;
 use std::path::PathBuf;
 use themeedit_cli::ThemeEditorState;
 
+static MODE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct RepoModeGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev: bashmenu_core::RuntimePathMode,
+}
+
+impl RepoModeGuard {
+    fn enter() -> Self {
+        let lock = MODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = bashmenu_core::get_runtime_path_mode();
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Repo {
+            dev_dir: repo_root,
+        });
+        Self { _lock: lock, prev }
+    }
+}
+
+impl Drop for RepoModeGuard {
+    fn drop(&mut self) {
+        bashmenu_core::set_runtime_path_mode(self.prev.clone());
+    }
+}
+
 fn get_fixture_path(filename: &str) -> PathBuf {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let defaults_path = manifest_dir.join("../../defaults").join(filename);
@@ -771,6 +796,7 @@ fn test_themeedit_token_preview_spans_and_flash() {
 
 #[test]
 fn test_modals_and_toast_preview_wallpaper_compositing() {
+    let _repo_guard = RepoModeGuard::enter();
     use bashmenu_core::WallpaperConfig;
     use bashmenu_tui::{ResolvedThemeStyles, WallpaperCompositor};
     use ratatui::buffer::Buffer;
@@ -1082,14 +1108,49 @@ fn test_name_input_text_editing() {
 fn test_derive_colors_from_wallpaper() {
     let fixture_path = get_fixture_path("bashmenu.themes");
 
-    // 1. Theme without wallpaper returns descriptive error
-    let mut state_no_wp = ThemeEditorState::new(fixture_path.clone(), Some("dracula".to_string()));
-    state_no_wp.set_wallpaper_image(None);
-    state_no_wp.is_modified = false;
-    assert!(state_no_wp.derive_colors_from_wallpaper().is_err());
-    assert!(!state_no_wp.is_modified);
+    // 1a. Blank/monochrome theme without wallpaper OR Main Menu colors returns descriptive error
+    let mut state_blank = ThemeEditorState::new(fixture_path.clone(), Some("dracula".to_string()));
+    state_blank.set_wallpaper_image(None);
+    state_blank.current_theme.colors_256 = None;
+    state_blank.current_theme.colors_16 = None;
+    state_blank.current_theme.colors_8 = None;
+    state_blank.is_modified = false;
+    assert!(state_blank.derive_colors_from_wallpaper().is_err());
+    assert!(!state_blank.is_modified);
+
+    // 1b. Theme without wallpaper but WITH Main Menu colors derives from its Main Menu palette
+    let mut state_main_menu =
+        ThemeEditorState::new(fixture_path.clone(), Some("dracula".to_string()));
+    state_main_menu.set_wallpaper_image(None);
+    let orig_bg = state_main_menu
+        .current_theme
+        .colors_256
+        .as_ref()
+        .and_then(|m| m.get("background").cloned());
+    state_main_menu.is_modified = false;
+    let derived_src = state_main_menu
+        .derive_colors_from_wallpaper()
+        .expect("should derive colors from Main Menu palette when no wallpaper is set");
+    assert_eq!(derived_src, "Main Menu palette");
+    assert!(state_main_menu.is_modified);
+    let mm_c256 = state_main_menu
+        .current_theme
+        .colors_256
+        .as_ref()
+        .expect("colors_256 must exist");
+    assert_eq!(
+        mm_c256.get("background").cloned(),
+        orig_bg,
+        "Main Menu background color must be preserved"
+    );
+    assert!(mm_c256.contains_key("inner_border"));
+    assert!(mm_c256
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .is_some_and(|s| s.contains_key("keyword") && s.contains_key("comment")));
 
     // 2. Theme with configured wallpaper ("alaska-mountain") derives harmonious 256-color palette
+    let _repo_guard = RepoModeGuard::enter();
     let mut state_wp = ThemeEditorState::new(fixture_path, Some("alaska-mountain".to_string()));
     state_wp.is_modified = false;
     let derived_file = state_wp
@@ -1118,10 +1179,48 @@ fn test_derive_colors_from_wallpaper() {
         "toast_info",
         "toast_warning",
         "toast_error",
+        "inner_border",
+        "window_close_button",
+        "modal_no_button",
     ] {
         assert!(
             c256.contains_key(key),
             "Derived palette must contain token '{}'",
+            key
+        );
+    }
+    let syn256 = c256
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .expect("Derived 256-color palette must have `syntax` sub-table");
+    for key in [
+        "comment",
+        "keyword",
+        "type_name",
+        "function",
+        "string",
+        "number",
+        "constant",
+        "variable",
+        "operator",
+        "attribute",
+        "heading",
+        "heading_2",
+        "heading_3",
+        "emphasis",
+        "code",
+        "link",
+        "quote",
+        "punctuation",
+    ] {
+        assert!(
+            syn256.contains_key(key),
+            "Derived 256-color `syntax:` sub-table must contain token '{}'",
+            key
+        );
+        assert!(
+            !c256.contains_key(key),
+            "Syntax token '{}' must live inside `syntax:`, not top-level colors_256",
             key
         );
     }
@@ -1153,6 +1252,9 @@ fn test_derive_colors_from_wallpaper() {
         "toast_info",
         "toast_warning",
         "toast_error",
+        "inner_border",
+        "window_close_button",
+        "modal_no_button",
     ] {
         assert!(
             c16.contains_key(key),
@@ -1162,6 +1264,36 @@ fn test_derive_colors_from_wallpaper() {
         assert!(
             c8.contains_key(key),
             "8-color palette must contain token '{}'",
+            key
+        );
+    }
+    let syn16 = c16
+        .get("syntax")
+        .and_then(|v| v.as_object())
+        .expect("Derived 16-color palette must have `syntax` sub-table");
+    for key in [
+        "comment",
+        "keyword",
+        "type_name",
+        "function",
+        "string",
+        "number",
+        "constant",
+        "variable",
+        "operator",
+        "attribute",
+        "heading",
+        "heading_2",
+        "heading_3",
+        "emphasis",
+        "code",
+        "link",
+        "quote",
+        "punctuation",
+    ] {
+        assert!(
+            syn16.contains_key(key),
+            "Derived 16-color `syntax:` sub-table must contain token '{}'",
             key
         );
     }
@@ -1185,6 +1317,7 @@ fn test_collapsible_token_tree_default_and_navigation() {
         initial_rows,
         vec![
             TreeRow::Category(TokenCategory::Theme),
+            TreeRow::Category(TokenCategory::Layouts),
             TreeRow::Category(TokenCategory::Colors),
             TreeRow::Category(TokenCategory::Borders),
         ]
@@ -1450,7 +1583,8 @@ fn test_default_wallpaper_dir_and_path_relativization() {
     use std::path::PathBuf;
     use themeedit_cli::{default_wallpaper_dir, relativize_wallpaper_path};
 
-    // 1. default_wallpaper_dir resolves to repo's assets/wallpapers
+    // 1. In --repo mode, default_wallpaper_dir resolves strictly to repo's assets/wallpapers
+    let _repo_guard = RepoModeGuard::enter();
     let wp_dir = default_wallpaper_dir();
     assert!(
         wp_dir.is_dir(),
@@ -1489,28 +1623,17 @@ fn test_default_wallpaper_dir_and_path_relativization() {
         "/tmp/custom_background.png"
     );
 
-    // 4. Test BASHMENU_DIR environment override (serialized + RAII cleanup)
-    struct EnvRestore(Option<String>);
-    impl Drop for EnvRestore {
-        fn drop(&mut self) {
-            match &self.0 {
-                Some(v) => std::env::set_var("BASHMENU_DIR", v),
-                None => std::env::remove_var("BASHMENU_DIR"),
-            }
-        }
-    }
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = EnvRestore(std::env::var("BASHMENU_DIR").ok());
+    // 4. In --local mode, default_wallpaper_dir resolves strictly to local assets/wallpapers
     let temp_path = std::env::temp_dir().join(format!("bashmenu_wp_test_{}", std::process::id()));
     let custom_wp = temp_path.join("assets/wallpapers");
     std::fs::create_dir_all(&custom_wp).expect("create custom wallpapers dir");
-    std::env::set_var("BASHMENU_DIR", &temp_path);
+    bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Local {
+        config_dir: temp_path.clone(),
+    });
 
-    let resolved_override = default_wallpaper_dir();
-    assert_eq!(resolved_override, custom_wp);
+    let resolved_local = default_wallpaper_dir();
+    assert_eq!(resolved_local, custom_wp);
 
-    drop(_restore);
     let _ = std::fs::remove_dir_all(&temp_path);
 }
 
@@ -1584,7 +1707,8 @@ fn test_preview_menu_items_uniform_text_color() {
 
     // Active item (row 2): Entire item label is styled in highlight
     // Row 3: "Browse Directory" is uniformly styled in text (not split into two colors)
-    let p_inner_x = area.x + 2;
+    // `menu.html` declares `padding="1 2 0 2"`, so inner_x = area.x + 1 + 2 = area.x + 3.
+    let p_inner_x = area.x + 3;
     let item2_y = area.y + 3; // content_start_y + 1
 
     // Shortcut "2. " is styled with styles.shortcut_key
@@ -1644,8 +1768,9 @@ fn test_themeedit_highlighter_sets_margin_to_margin_background_bar() {
         &mut compositor,
     );
 
-    let p_inner_x = area.x + 2;
-    let p_avail_w = area.width.saturating_sub(4);
+    // `menu.html` declares `padding="1 2 0 2"`, so inner_x = area.x + 3, avail_w = area.width - 6.
+    let p_inner_x = area.x + 3;
+    let p_avail_w = area.width.saturating_sub(6);
     let content_start_y = area.y + 2;
 
     for x in p_inner_x..(p_inner_x + p_avail_w) {
@@ -1735,8 +1860,8 @@ fn test_themeedit_highlight_text_token_configuration() {
     assert_eq!(spans.len(), 1);
     let (sy, sx1, sx2) = spans[0];
     assert_eq!(sy, right_area.y + 2);
-    assert_eq!(sx1, right_area.x + 4);
-    assert_eq!(sx2, right_area.x + 30);
+    assert_eq!(sx1, right_area.x + 5);
+    assert_eq!(sx2, right_area.x + 31);
 }
 
 #[test]
@@ -1876,34 +2001,49 @@ fn test_preview_faux_plugin_uniform_color_and_shortcuts() {
 
     render_preview_pane(area, &mut buf, PreviewMode::Menu, &styles, &mut compositor);
 
-    let p_inner_x = area.x + 2;
-    let gt_y = area.y + area.height.saturating_sub(3);
-    let plugin_start_y = gt_y.saturating_sub(3);
+    let p_inner_x = area.x + 3;
+    let p_avail_w = area.width.saturating_sub(6);
 
     // 1. Verify faux plugin rows are 100% styled in styles.plugin.fg (no divider color bleed on Alienware/Mem/Pi-3B)
-    for y in (plugin_start_y + 1)..gt_y {
+    let mut found_alienware = false;
+    let mut found_pi3b = false;
+    for y in (area.y + 2)..(area.y + area.height.saturating_sub(2)) {
         let mut row_text = String::new();
-        for x in p_inner_x..(area.x + area.width - 2) {
-            let cell = &buf[(x, y)];
-            row_text.push_str(cell.symbol());
-            // If the cell contains text (e.g. Alienware, Mem, Pi-3B, Weather, CPU, Online), verify it has styles.plugin.fg
-            if !cell.symbol().trim().is_empty() {
-                assert_eq!(
-                    cell.fg,
-                    styles.plugin.fg.unwrap(),
-                    "Cell '{}' at ({}, {}) in faux plugin must have styles.plugin foreground",
-                    cell.symbol(),
-                    x,
-                    y
-                );
+        for x in p_inner_x..(p_inner_x + p_avail_w) {
+            row_text.push_str(buf[(x, y)].symbol());
+        }
+        if row_text.contains("Alienware")
+            || (row_text.contains("Mem") && row_text.contains("Pi-3B"))
+        {
+            if row_text.contains("Alienware") {
+                found_alienware = true;
+            }
+            if row_text.contains("Mem") && row_text.contains("Pi-3B") {
+                found_pi3b = true;
+            }
+            for x in p_inner_x..(p_inner_x + p_avail_w) {
+                let cell = &buf[(x, y)];
+                if !cell.symbol().trim().is_empty() {
+                    assert_eq!(
+                        cell.fg,
+                        styles.plugin.fg.unwrap(),
+                        "Cell '{}' at ({}, {}) in faux plugin must have styles.plugin foreground",
+                        cell.symbol(),
+                        x,
+                        y
+                    );
+                }
             }
         }
-        if y == plugin_start_y + 1 {
-            assert!(row_text.contains("Alienware"));
-        } else if y == plugin_start_y + 2 {
-            assert!(row_text.contains("Mem") && row_text.contains("Pi-3B"));
-        }
     }
+    assert!(
+        found_alienware,
+        "Expected faux plugin row containing 'Alienware'"
+    );
+    assert!(
+        found_pi3b,
+        "Expected faux plugin row containing 'Mem' and 'Pi-3B'"
+    );
 
     // 2. Verify active item shortcut adopts highlight text color, while inactive items use shortcut_key color
     let content_start_y = area.y + 2;
@@ -2054,7 +2194,7 @@ fn test_theme_indicator_token_configuration_and_persistence() {
     let spans = get_token_preview_spans(ind_token, area, PreviewMode::Menu, &styles);
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].0, area.y + 2); // content_start_y
-    assert_eq!(spans[0].1, area.x + 2); // p_inner_x
+    assert_eq!(spans[0].1, area.x + 3); // menu.html inner_x (border + padding-left 2)
 }
 
 #[test]
@@ -2393,7 +2533,7 @@ fn test_preview_fixes_shortcuts_panes_footers_themeedit_rows_and_toast_bg_isolat
     let back_col = area.x + footer_row.find("Back").expect("Back footer label") as u16;
     assert_eq!(buf[(back_col, footer_y)].fg, Color::Indexed(120));
 
-    // 2. Editor tab footer "^X Exit" label uses help_text color consistently with Help/Save/Open.
+    // 2. Editor tab 2-row help gutter (above bottom status gutter) uses help_text color.
     buf.reset();
     render_preview_pane(
         area,
@@ -2402,13 +2542,18 @@ fn test_preview_fixes_shortcuts_panes_footers_themeedit_rows_and_toast_bg_isolat
         &sc_styles,
         &mut compositor,
     );
-    let ed_footer_row = buffer_row_text(&buf, area, footer_y);
-    for word in ["Help", "Save", "Open", "Exit"] {
-        let col = area.x + ed_footer_row.find(word).expect("Editor footer word") as u16;
+    let ed_help_r1_y = footer_y - 2;
+    let ed_help_r2_y = footer_y - 1;
+    let ed_help_r1 = buffer_row_text(&buf, area, ed_help_r1_y);
+    let ed_help_r2 = buffer_row_text(&buf, area, ed_help_r2_y);
+    let col_help = area.x + ed_help_r1.find("Help").expect("Editor help r1") as u16;
+    assert_eq!(buf[(col_help, ed_help_r1_y)].fg, Color::Indexed(120));
+    for word in ["Save", "Open", "Exit"] {
+        let col = area.x + ed_help_r2.find(word).expect("Editor help r2 word") as u16;
         assert_eq!(
-            buf[(col, footer_y)].fg,
+            buf[(col, ed_help_r2_y)].fg,
             Color::Indexed(120),
-            "Editor footer '{word}' must use help_text color"
+            "Editor help gutter '{word}' must use help_text color"
         );
     }
 
@@ -2725,6 +2870,7 @@ fn test_menuedit_preview_help_gutter_and_color_reset_inherit() {
 
 #[test]
 fn test_derive_colors_confirmation_modal_and_execution() {
+    let _repo_guard = RepoModeGuard::enter();
     use bashmenu_tui::ConfirmModal;
     use crossterm::event::KeyCode;
 
@@ -2813,8 +2959,8 @@ fn test_theme_default_icon_token_configuration_and_persistence() {
     let spans = get_token_preview_spans(&icon_token, area, PreviewMode::Menu, &styles);
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].0, area.y + 4); // content_start_y + 2
-    assert_eq!(spans[0].1, area.x + 4); // p_inner_x + 2
-    assert_eq!(spans[0].2, area.x + 8); // p_inner_x + 6
+    assert_eq!(spans[0].1, area.x + 5); // menu_x + 2
+    assert_eq!(spans[0].2, area.x + 9); // menu_x + 6
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
@@ -2841,7 +2987,7 @@ fn test_themeedit_ctrl_p_nerd_font_search_and_bottom_gutter() {
         "[F7] Rename",
         "[F8] Del",
         "[Ctrl+S] Save",
-        "[Ctrl+A] Save As",
+        "[Ctrl+Shift+S] Save As",
         "[Ctrl+P] Glyphs",
         "[TAB] View",
         "[R-Click] Dropper",
@@ -3230,13 +3376,13 @@ fn test_flash_spans_mode_aware_across_preview_tabs() {
         kind: TokenKind::Color("highlight".to_string()),
     };
 
-    // 2:Editor: text flashes editor code rows (starting at area.y + 4), highlight flashes alt_buffer + status bar
+    // 2:Editor: text flashes editor code rows + bottom status line, highlight flashes alt_buffer
     let ed_text = get_token_preview_spans(&text_tok, area, PreviewMode::TextEditor, &styles);
-    assert_eq!(ed_text.len(), 5);
+    assert_eq!(ed_text.len(), 6);
     assert_eq!(ed_text[0].0, area.y + 4);
+    assert_eq!(ed_text[5].0, area.y + area.height - 2); // bottom status gutter "Line 3/6, Col 12"
     let ed_hl = get_token_preview_spans(&hl_tok, area, PreviewMode::TextEditor, &styles);
     assert!(ed_hl.iter().any(|s| s.0 == area.y + 6)); // alt_buffer: true
-    assert!(ed_hl.iter().any(|s| s.0 == area.y + area.height - 3)); // status bar
 
     // 3:Modals: text flashes both modal body text lines (mod_y+2 and mod_y+3)
     let mod_text = get_token_preview_spans(&text_tok, area, PreviewMode::Modals, &styles);
@@ -4327,6 +4473,34 @@ fn test_syntax_preview_per_token_hit_testing_and_block_comment() {
         Some("string")
     );
 
+    // Row 23: `<!-- HTML layout preview -->`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 4, y0 + 23, x0, y0, w).map(|(k, ..)| k),
+        Some("comment")
+    );
+    // Row 24: `<tbody id="menu" scroll="horizontal-carousel">`
+    assert_eq!(
+        hit_test_syntax_preview(x0, y0 + 24, x0, y0, w).map(|(k, ..)| k),
+        Some("punctuation")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 2, y0 + 24, x0, y0, w).map(|(k, ..)| k),
+        Some("attribute")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 11, y0 + 24, x0, y0, w).map(|(k, ..)| k),
+        Some("string")
+    );
+    // Row 25: `  <td data-slot="label">BashMenu</td>`
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 8, y0 + 25, x0, y0, w).map(|(k, ..)| k),
+        Some("attribute")
+    );
+    assert_eq!(
+        hit_test_syntax_preview(x0 + 25, y0 + 25, x0, y0, w).map(|(k, ..)| k),
+        Some("text")
+    );
+
     // Selecting `keyword` flashes only keyword segments across rows (not entire lines)
     let kw_spans = syntax_preview_token_spans("keyword", x0, y0, w);
     assert!(kw_spans.len() >= 5);
@@ -4455,7 +4629,8 @@ fn test_theme_layout_token_in_theme_category_and_update() {
         .find(|t| t.kind == TokenKind::Layout)
         .expect("Layout token must exist in themeedit sidebar")
         .clone();
-    assert_eq!(layout_token.category(), TokenCategory::Theme);
+    assert_eq!(layout_token.category(), TokenCategory::Layouts);
+    assert_eq!(layout_token.label, "BashMenu Layout");
     assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
 
     state.set_layout(Some("menu-centered".to_string()));
@@ -4469,4 +4644,413 @@ fn test_theme_layout_token_in_theme_category_and_update() {
     state.set_layout(None);
     assert_eq!(state.current_theme.layout, None);
     assert_eq!(state.get_token_value_display(&layout_token), "[ default ]");
+}
+
+#[test]
+fn test_theme_display_indicator_icon_shortcut_toggles_and_live_preview() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use themeedit_cli::{render_preview_pane, PreviewMode, TokenCategory, TokenKind};
+
+    let fixture_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(fixture_path, Some("dracula".to_string()));
+
+    let ind_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayIndicators)
+        .expect("Display Indicator token must exist")
+        .clone();
+    let icon_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayIcons)
+        .expect("Display Icon token must exist")
+        .clone();
+    let sc_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayShortcuts)
+        .expect("Display Shortcut token must exist")
+        .clone();
+
+    assert_eq!(ind_tok.category(), TokenCategory::Theme);
+    assert_eq!(icon_tok.category(), TokenCategory::Theme);
+    assert_eq!(sc_tok.category(), TokenCategory::Theme);
+    assert_eq!(state.get_token_value_display(&ind_tok), "true");
+    assert_eq!(state.get_token_value_display(&icon_tok), "true");
+    assert_eq!(state.get_token_value_display(&sc_tok), "true");
+
+    // Toggle all three off
+    assert!(!state.toggle_display_indicators());
+    assert!(!state.toggle_display_icons());
+    assert!(!state.toggle_display_shortcuts());
+    assert_eq!(state.current_theme.display_indicators, Some(false));
+    assert_eq!(state.current_theme.display_icons, Some(false));
+    assert_eq!(state.current_theme.display_shortcuts, Some(false));
+    assert_eq!(state.get_token_value_display(&ind_tok), "false");
+    assert_eq!(state.get_token_value_display(&icon_tok), "false");
+    assert_eq!(state.get_token_value_display(&sc_tok), "false");
+
+    // Render 1:Menu live preview and verify shortcut numbers ("1. ", "2. ") are hidden
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    assert!(!styles.display_indicators);
+    assert!(!styles.display_icons);
+    assert!(!styles.display_shortcuts);
+
+    let area = Rect::new(0, 0, 70, 20);
+    let mut buf = Buffer::empty(area);
+    let mut wp = None;
+    render_preview_pane(area, &mut buf, PreviewMode::Menu, &styles, &mut wp);
+
+    let rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Launch Application"),
+        "Menu label must still render"
+    );
+    assert!(
+        !rendered.contains("1. Launch"),
+        "Shortcut '1. ' must be hidden when display_shortcuts=false:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("2. Browse"),
+        "Shortcut '2. ' must be hidden when display_shortcuts=false:\n{rendered}"
+    );
+
+    // Toggle display_dividers off and verify MenuView live preview hides dividers
+    let div_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::DisplayDividers)
+        .expect("Display Divider token must exist")
+        .clone();
+    assert_eq!(state.get_token_value_display(&div_tok), "true");
+    assert!(!state.toggle_display_dividers());
+    assert_eq!(state.current_theme.display_dividers, Some(false));
+    assert_eq!(state.get_token_value_display(&div_tok), "false");
+
+    // Render with menu-carousel-h.html layout and verify real MenuView renders
+    // the horizontal carousel AND decoupled "Active Tag" band!
+    let carousel_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
+    let carousel_tpl =
+        bashmenu_tui::validate_menu_layout_html("menu-carousel-h", carousel_html).unwrap();
+    let carousel_styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    let mut cbuf = Buffer::empty(Rect::new(0, 0, 80, 20));
+    themeedit_cli::render_preview_pane_with_layout(
+        Rect::new(0, 0, 80, 20),
+        &mut cbuf,
+        PreviewMode::Menu,
+        &carousel_styles,
+        &carousel_styles,
+        &carousel_styles,
+        &mut wp,
+        &carousel_tpl,
+    );
+    let c_rendered: String = (0..20)
+        .map(|y| {
+            (0..80)
+                .map(|x| cbuf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        c_rendered.contains("Active Tag"),
+        "Horizontal carousel preview must render decoupled Active Tag:\n{c_rendered}"
+    );
+    assert!(
+        c_rendered.contains("Launch Application") && c_rendered.contains("Browse"),
+        "Horizontal carousel preview must render centered item and sibling:\n{c_rendered}"
+    );
+}
+
+#[test]
+fn test_themeedit_layout_token_and_layout_driven_multi_view_previews() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use themeedit_cli::{PreviewMode, TokenKind};
+
+    let dir = std::env::temp_dir().join("bashmenu_test_themeedit_layout_previews");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let themes_path = dir.join("bashmenu.themes");
+    std::fs::write(&themes_path, "themes: {}\n").unwrap();
+
+    let mut state = ThemeEditorState::new(themes_path, None);
+
+    // 1. Verify ThemeEditLayout token is exposed in Theme category and updates cleanly
+    let te_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::ThemeEditLayout)
+        .expect("ThemeEdit Layout token must exist in sidebar")
+        .clone();
+    assert_eq!(te_tok.label, "ThemeEdit Layout");
+    assert_eq!(state.get_token_value_display(&te_tok), "[ default ]");
+    state.set_themeedit_layout(Some("custom-themeedit".to_string()));
+    assert_eq!(
+        state.current_theme.themeedit_layout.as_deref(),
+        Some("custom-themeedit")
+    );
+    assert_eq!(state.get_token_value_display(&te_tok), "custom-themeedit");
+    state.set_themeedit_layout(None);
+    assert_eq!(state.current_theme.themeedit_layout, None);
+    assert!(state.select_token_by_key("themeedit_layout"));
+
+    // 2. Verify custom HTML layouts with extra elements render inside 2:Editor,
+    //    4:MenuEdit, 6:ThemeEdit, and 7:Shortcuts live previews!
+    let custom_be = bashmenu_tui::validate_bashedit_layout_html(
+        "custom-be",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="none" padding="0">
+  <h1 align="center">CUSTOM_BASHEDIT_BANNER</h1>
+  <table width="100%" height="100%">
+    <tbody id="tabs" height="1"><tr><td data-slot="tabs" flex="1"></td></tr></tbody>
+    <tbody id="editor" flex="1">
+      <tr>
+        <td data-slot="line_numbers" width="7"></td>
+        <td data-slot="canvas" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="status" height="1"><tr><td data-slot="position" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let custom_me = bashmenu_tui::validate_menuedit_layout_html(
+        "custom-me",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="0 1 0 1">
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="tree" width="40%" border="theme"></td>
+        <td width="16%" border="theme" align="center">ME_MID_COL</td>
+        <td data-slot="inspector" src="menuedit-inspector.html" flex="1" border="theme"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let custom_te = bashmenu_tui::validate_themeedit_layout_html(
+        "custom-te",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="sidebar" width="34%"></td>
+        <td width="14%" border="theme" align="center">TE_MID</td>
+        <td data-slot="preview" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="1"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let custom_se = bashmenu_tui::validate_shortcutedit_layout_html(
+        "custom-se",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="none" padding="0">
+  <h1 align="center">CUSTOM_SHORTCUT_BANNER</h1>
+  <table width="100%" height="100%">
+    <tbody id="workspace" flex="1">
+      <tr>
+        <td data-slot="shortcuts" width="50%" border="theme"></td>
+        <td data-slot="inspector" flex="1" border="theme"></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2"><tr><td data-slot="footer" flex="1"></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let layouts = themeedit_cli::PreviewLayouts {
+        bashedit: custom_be,
+        menuedit: custom_me,
+        themeedit: custom_te,
+        shortcutedit: custom_se,
+        ..themeedit_cli::PreviewLayouts::default()
+    };
+
+    let area = Rect::new(0, 0, 90, 24);
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    let mut wp = None;
+
+    for (mode, expected) in [
+        (PreviewMode::TextEditor, "CUSTOM_BASHEDIT_BANNER"),
+        (PreviewMode::MenuEditor, "ME_MID_COL"),
+        (PreviewMode::ThemeEditor, "TE_MID"),
+        (PreviewMode::ShortcutEditor, "CUSTOM_SHORTCUT_BANNER"),
+    ] {
+        let mut buf = Buffer::empty(area);
+        themeedit_cli::render_preview_pane_with_layouts(
+            area, &mut buf, mode, &styles, &styles, &styles, &mut wp, &layouts,
+        );
+        let text: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text.contains(expected),
+            "PreviewMode::{mode:?} must render custom HTML layout marker '{expected}':\n{text}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_themeedit_layouts_category_collapsed_by_default_and_modal_preview() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use themeedit_cli::{PreviewMode, TokenCategory, TokenKind, TreeRow};
+
+    let dir = std::env::temp_dir().join("bashmenu_test_layouts_category_and_modal");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let themes_path = dir.join("bashmenu.themes");
+    std::fs::write(&themes_path, "themes: {}\n").unwrap();
+
+    let mut state = ThemeEditorState::new(themes_path, None);
+
+    // 1. All 4 sidebar category headings start collapsed by default
+    assert!(state.expanded_categories.is_empty());
+    assert_eq!(
+        state.visible_rows(),
+        vec![
+            TreeRow::Category(TokenCategory::Theme),
+            TreeRow::Category(TokenCategory::Layouts),
+            TreeRow::Category(TokenCategory::Colors),
+            TreeRow::Category(TokenCategory::Borders),
+        ]
+    );
+
+    // 2. Main menu layout token is renamed to "BashMenu Layout" and lives under Layouts
+    let menu_tok = state
+        .tokens
+        .iter()
+        .find(|t| t.kind == TokenKind::Layout)
+        .expect("BashMenu Layout token must exist");
+    assert_eq!(menu_tok.label, "BashMenu Layout");
+    assert_eq!(menu_tok.category(), TokenCategory::Layouts);
+
+    // 3. All 9 modal layout kinds live under Layouts and round-trip cleanly
+    for kind in bashmenu_tui::ModalLayoutKind::ALL {
+        let tok = state
+            .tokens
+            .iter()
+            .find(|t| t.kind == TokenKind::ModalLayout(kind))
+            .expect("ModalLayout token must exist");
+        assert_eq!(tok.category(), TokenCategory::Layouts);
+        state.set_modal_layout(kind, Some(format!("custom-{}", kind.default_name())));
+        assert_eq!(
+            state.get_modal_layout(kind),
+            Some(format!("custom-{}", kind.default_name()).as_str())
+        );
+        state.set_modal_layout(kind, None);
+        assert_eq!(state.get_modal_layout(kind), None);
+    }
+
+    // 4. 3:Modals preview renders custom modal.html extra banner
+    let custom_modal = bashmenu_tui::validate_modal_layout_kind(
+        bashmenu_tui::ModalLayoutKind::Universal,
+        "custom-modal",
+        r#"<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<body border="theme" shadow="true" padding="0 1 0 1">
+  <h1 align="center">CUSTOM_MODAL_BANNER</h1>
+  <table width="100%" height="100%">
+    <tbody id="body" flex="1"><tr><td><object type="modal-body" /></td></tr></tbody>
+    <tbody id="buttons" height="1" data-if="has_buttons"><tr><td><object type="modal-buttons" /></td></tr></tbody>
+  </table>
+</body></html>"#,
+    )
+    .unwrap();
+    let layouts = themeedit_cli::PreviewLayouts {
+        modal: custom_modal,
+        ..themeedit_cli::PreviewLayouts::default()
+    };
+    let area = Rect::new(0, 0, 80, 22);
+    let styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
+    let mut buf = Buffer::empty(area);
+    let mut wp = None;
+    themeedit_cli::render_preview_pane_with_layouts(
+        area,
+        &mut buf,
+        PreviewMode::Modals,
+        &styles,
+        &styles,
+        &styles,
+        &mut wp,
+        &layouts,
+    );
+    let text: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("CUSTOM_MODAL_BANNER"),
+        "3:Modals preview must render custom modal.html banner:\n{text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_themeedit_collapse_from_bottom_keeps_all_headings_visible() {
+    use themeedit_cli::{TokenCategory, TreeRow};
+
+    let fixture_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(fixture_path, Some("dracula".to_string()));
+
+    // Expand Colors (many rows) and scroll to the very last token inside Colors
+    state.expand_category(TokenCategory::Colors);
+    let rows = state.visible_rows();
+    let last_color_row = rows.len() - 2; // last row is collapsed Borders: header
+    state.select_visible_row(last_color_row);
+    state.adjust_scroll(10);
+    assert!(state.scroll_offset > 0);
+
+    // Collapse Colors via Left key
+    assert!(state.handle_left_key());
+    state.adjust_scroll(10);
+
+    // All 4 headings must remain visible with scroll_offset == 0!
+    assert_eq!(state.scroll_offset, 0);
+    assert_eq!(
+        state.visible_rows(),
+        vec![
+            TreeRow::Category(TokenCategory::Theme),
+            TreeRow::Category(TokenCategory::Layouts),
+            TreeRow::Category(TokenCategory::Colors),
+            TreeRow::Category(TokenCategory::Borders),
+        ]
+    );
 }

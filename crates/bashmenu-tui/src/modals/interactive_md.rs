@@ -1,7 +1,7 @@
 //! Interactive Markdown form modal rendering multi-page (`{clear}`) static
 //! Markdown alongside embedded `{input:...}` and `{button:...}` controls.
 
-use super::frame::{is_close_button_clicked, render_modal_frame, render_modal_scrollbar};
+use super::frame::{is_close_button_clicked, render_modal_scrollbar};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::{
     expand_script_args, substitute_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec,
@@ -1396,7 +1396,12 @@ impl InteractiveMarkdownModal {
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let eff_title = self.active_title();
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &eff_title, styles, buf);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::frame::render_modal_with_layout(
+            area, dialog_w, dialog_h, &eff_title, styles, buf, &layout, &flags,
+        );
+        let inner = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
         let has_inline_buttons = !self.buttons.is_empty();
         let left_x = inner.x + 2;
@@ -1445,10 +1450,17 @@ impl InteractiveMarkdownModal {
         }
 
         let base_style = styles.text.bg(styles.background);
-        let warning_style = Style::default()
-            .fg(Color::Yellow)
-            .bg(styles.background)
-            .add_modifier(Modifier::BOLD);
+        let warning_style = if styles.toast_warning != Color::Reset {
+            Style::default()
+                .fg(styles.toast_warning)
+                .bg(styles.background)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            styles
+                .accent
+                .bg(styles.background)
+                .add_modifier(Modifier::BOLD)
+        };
 
         let mut vrows: Vec<VirtualRow> = Vec::new();
         if !self.error_banners.is_empty() {
@@ -2540,7 +2552,7 @@ Hello {id:guest}!
                 .collect();
             if let Some(col) = row_text.find("Error: Exit Code 2") {
                 found_warning = true;
-                assert_eq!(buf[(inner.x + col as u16, y)].fg, Color::Yellow);
+                assert_eq!(buf[(inner.x + col as u16, y)].fg, styles.toast_warning);
             }
         }
         assert!(found_warning, "Expected warning banner at top of document");

@@ -167,8 +167,7 @@ pub fn init_locale_from_env(cli_locale: Option<&str>, config_locale: Option<&str
 
 /// Set the active locale by code or file path.
 ///
-/// Searches `$BASHMENU_DIR/locales/`, `~/.config/bashmenu/locales/`,
-/// `$REPO_DIR/locales/`, and local working directory for `<locale>.yml`.
+/// Searches the active runtime mode's `locales/` directory for `<locale>.yml`.
 pub fn set_locale(locale_or_path: &str) -> Result<(), String> {
     if locale_or_path.is_empty()
         || locale_or_path.eq_ignore_ascii_case("en")
@@ -226,7 +225,31 @@ pub fn set_locale(locale_or_path: &str) -> Result<(), String> {
     ))
 }
 
-/// Attempt to find a locale file in known bashmenu search locations.
+/// Returns the strict list of locale directories for the active
+/// [`crate::RuntimePathMode`] (zero silent fallbacks to `{dev_dir}`,
+/// `CARGO_MANIFEST_DIR`, `$BASHMENU_DIR`, or CWD ancestors).
+fn runtime_locale_search_dirs() -> Vec<PathBuf> {
+    let mut search_dirs = Vec::new();
+    match crate::macro_engine::get_runtime_path_mode() {
+        crate::macro_engine::RuntimePathMode::Repo { dev_dir } => {
+            search_dirs.push(dev_dir.join("locales"));
+        }
+        crate::macro_engine::RuntimePathMode::Local { config_dir } => {
+            search_dirs.push(config_dir.join("locales"));
+        }
+        crate::macro_engine::RuntimePathMode::NoConfig { .. } => {}
+        crate::macro_engine::RuntimePathMode::Standard => {
+            search_dirs.push(crate::config::get_user_config_dir().join("locales"));
+            let sys_dir = PathBuf::from("/usr/share/bashmenu/locales");
+            if sys_dir.is_dir() {
+                search_dirs.push(sys_dir);
+            }
+        }
+    }
+    search_dirs
+}
+
+/// Attempt to find a locale file in the active runtime mode's locale directory.
 pub fn resolve_locale_path(code: &str) -> Option<PathBuf> {
     let clean_code = code.trim().replace('-', "_").to_lowercase();
     let filenames = [
@@ -236,43 +259,7 @@ pub fn resolve_locale_path(code: &str) -> Option<PathBuf> {
         format!("{}.yaml", clean_code),
     ];
 
-    let mut search_dirs = Vec::new();
-
-    // 1. $BASHMENU_DIR/locales
-    if let Ok(dir) = std::env::var("BASHMENU_DIR") {
-        search_dirs.push(PathBuf::from(dir).join("locales"));
-    }
-
-    // 2. ~/.config/bashmenu/locales
-    if let Ok(home) = std::env::var("HOME") {
-        search_dirs.push(PathBuf::from(home).join(".config/bashmenu/locales"));
-    }
-
-    // 3. System shared locales (/usr/share/bashmenu/locales)
-    let sys_dir = PathBuf::from("/usr/share/bashmenu/locales");
-    if sys_dir.is_dir() {
-        search_dirs.push(sys_dir);
-    }
-
-    // 4. Current working directory and ancestors
-    if let Ok(cwd) = std::env::current_dir() {
-        let mut curr = Some(cwd.as_path());
-        while let Some(dir) = curr {
-            search_dirs.push(dir.join("locales"));
-            curr = dir.parent();
-        }
-    }
-
-    // 5. Cargo manifest directory and ancestors (for test runners and dev builds)
-    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
-        let mut curr = Some(Path::new(&manifest));
-        while let Some(dir) = curr {
-            search_dirs.push(dir.join("locales"));
-            curr = dir.parent();
-        }
-    }
-
-    for dir in search_dirs {
+    for dir in runtime_locale_search_dirs() {
         for fname in &filenames {
             let p = dir.join(fname);
             if p.is_file() {
@@ -306,49 +293,10 @@ struct LocaleMetaInner {
     name: Option<String>,
 }
 
-/// Discovers available locale translation files across standard search paths:
-/// 1. Built-in `en_US` ("English (US)")
-/// 2. `$BASHMENU_DIR/locales/`
-/// 3. `~/.config/bashmenu/locales/`
-/// 4. `/usr/share/bashmenu/locales/`
-/// 5. Current working directory and ancestors (`locales/`)
-/// 6. Repository root and Cargo manifest directory (`locales/`)
+/// Discovers available locale translation files in the active runtime mode's
+/// locale directory plus built-in `en_US` ("English (US)").
 pub fn discover_locales() -> Vec<LocaleInfo> {
-    let mut search_dirs = Vec::new();
-
-    // 1. $BASHMENU_DIR/locales
-    if let Ok(dir) = std::env::var("BASHMENU_DIR") {
-        search_dirs.push(PathBuf::from(dir).join("locales"));
-    }
-
-    // 2. ~/.config/bashmenu/locales
-    if let Ok(home) = std::env::var("HOME") {
-        search_dirs.push(PathBuf::from(home).join(".config/bashmenu/locales"));
-    }
-
-    // 3. System shared locales (/usr/share/bashmenu/locales)
-    let sys_dir = PathBuf::from("/usr/share/bashmenu/locales");
-    if sys_dir.is_dir() {
-        search_dirs.push(sys_dir);
-    }
-
-    // 4. Current working directory and ancestors
-    if let Ok(cwd) = std::env::current_dir() {
-        let mut curr = Some(cwd.as_path());
-        while let Some(dir) = curr {
-            search_dirs.push(dir.join("locales"));
-            curr = dir.parent();
-        }
-    }
-
-    // 5. Cargo manifest directory and ancestors
-    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
-        let mut curr = Some(Path::new(&manifest));
-        while let Some(dir) = curr {
-            search_dirs.push(dir.join("locales"));
-            curr = dir.parent();
-        }
-    }
+    let search_dirs = runtime_locale_search_dirs();
 
     let mut map: std::collections::HashMap<String, LocaleInfo> = std::collections::HashMap::new();
 
@@ -529,15 +477,24 @@ pub fn extract_locale_from_args(args: &[String], accept_lower_l: bool) -> Option
 pub fn preinit_locale_from_args(accept_lower_l: bool) {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let cli_locale = extract_locale_from_args(&raw_args, accept_lower_l);
+    let use_no_config = raw_args.iter().any(|a| a == "--no-config");
+    if use_no_config {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        crate::set_runtime_path_mode(crate::RuntimePathMode::NoConfig { cwd });
+        init_locale_from_env(cli_locale.as_deref(), None);
+        return;
+    }
+    let use_repo = raw_args.iter().any(|a| a == "--repo");
     let use_local = raw_args.iter().any(|a| a == "--local");
-    let cfg_path = if use_local {
-        PathBuf::from("./bashmenu.yml")
+    crate::init_runtime_path_mode(use_local, use_repo);
+    let cfg_path = crate::resolve_app_path("bashmenu.yml");
+    let cfg_locale = if !cfg_path.as_os_str().is_empty() && cfg_path.exists() {
+        crate::load_config(&cfg_path)
+            .ok()
+            .and_then(|c| c.settings.locale)
     } else {
-        crate::resolve_app_path("bashmenu.yml")
+        None
     };
-    let cfg_locale = crate::load_config(&cfg_path)
-        .ok()
-        .and_then(|c| c.settings.locale);
     init_locale_from_env(cli_locale.as_deref(), cfg_locale.as_deref());
 }
 
@@ -629,18 +586,38 @@ bashedit:
 
     #[test]
     fn test_discover_locales() {
+        let _mode_lock = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _guard = TEST_MUTEX.lock().unwrap();
+        let prev = crate::get_runtime_path_mode();
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        crate::set_runtime_path_mode(crate::RuntimePathMode::Repo { dev_dir: repo_root });
+
         let locales = discover_locales();
         assert!(!locales.is_empty(), "Must discover at least en_US");
         assert_eq!(locales[0].code, "en_US");
         assert_eq!(locales[0].name, "English (US)");
 
         let has_es = locales.iter().any(|loc| loc.code == "es_ES");
-        assert!(has_es, "Must discover es_ES from repository locales/");
+        assert!(
+            has_es,
+            "Must discover es_ES from repository locales/ in --repo mode"
+        );
+
+        crate::set_runtime_path_mode(prev);
     }
 
     #[test]
     fn test_set_locale_auto_and_code() {
+        let _mode_lock = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _guard = TEST_MUTEX.lock().unwrap();
+        let prev = crate::get_runtime_path_mode();
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        crate::set_runtime_path_mode(crate::RuntimePathMode::Repo { dev_dir: repo_root });
+
         let _ = set_locale("es_ES");
         assert_eq!(current_locale(), "es_ES");
 
@@ -651,6 +628,58 @@ bashedit:
 
         let _ = set_locale("en_US");
         assert_eq!(current_locale(), "en_US");
+
+        crate::set_runtime_path_mode(prev);
+    }
+
+    #[test]
+    fn test_strict_isolation_no_repo_fallback_and_minimal_menu() {
+        let _mode_lock = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _guard = TEST_MUTEX.lock().unwrap();
+        let prev = crate::get_runtime_path_mode();
+
+        // Standard mode must resolve strictly to ~/.config/bashmenu (never dev_dir)
+        crate::set_runtime_path_mode(crate::RuntimePathMode::Standard);
+        let std_cfg = crate::resolve_app_path("bashmenu.yml");
+        assert_eq!(
+            std_cfg,
+            crate::get_user_config_dir().join("bashmenu.yml"),
+            "Standard mode must resolve strictly to user config dir"
+        );
+
+        // Local mode must resolve strictly to the local dir (never dev_dir or user config)
+        let local_tmp = PathBuf::from("/tmp/bashmenu_strict_local_test_nonexistent");
+        crate::set_runtime_path_mode(crate::RuntimePathMode::Local {
+            config_dir: local_tmp.clone(),
+        });
+        assert_eq!(
+            crate::resolve_app_path("bashmenu.mnu"),
+            local_tmp.join("bashmenu.mnu")
+        );
+
+        // NoConfig mode must return empty path (no disk reads)
+        crate::set_runtime_path_mode(crate::RuntimePathMode::NoConfig {
+            cwd: PathBuf::from("/tmp"),
+        });
+        assert!(crate::resolve_app_path("bashmenu.yml")
+            .as_os_str()
+            .is_empty());
+
+        crate::set_runtime_path_mode(prev);
+
+        // Minimal default menu must include Options & Settings, Help, and Exit
+        let minimal = crate::MenuSchema::minimal_default();
+        assert!(minimal
+            .items
+            .iter()
+            .any(|i| i.label.contains("Options & Settings")));
+        assert!(minimal.items.iter().any(|i| i.label == "Help"));
+        assert!(minimal
+            .items
+            .iter()
+            .any(|i| i.r#type == crate::MenuItemType::Exit));
     }
 
     #[test]

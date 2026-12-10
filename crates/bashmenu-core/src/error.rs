@@ -35,6 +35,10 @@ pub enum BashMenuError {
     /// Theme not found in theme definitions
     #[error("Theme '{0}' not found")]
     ThemeNotFound(String),
+
+    /// Save blocked because `--no-save` (`-N`) / `BASHMENU_NO_SAVE=1` mode is active
+    #[error("Saving is disabled (--no-save mode active).")]
+    NoSaveMode,
 }
 
 /// Convenience result type using BashMenuError

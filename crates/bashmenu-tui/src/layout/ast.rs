@@ -68,10 +68,49 @@ pub enum BorderSpec {
     /// Use the active theme's configured window borders.
     #[default]
     Theme,
-    /// Render a lightweight single-line Unicode box border.
+    /// Render a lightweight single-line Unicode box border (`┌─┐`).
     Single,
+    /// Render a double-line Unicode box border (`╔═╗`).
+    Double,
+    /// Render a rounded single-line Unicode box border (`╭─╮`).
+    Rounded,
     /// Omit outer window borders.
     None,
+}
+
+/// Optional border or horizontal separator style for an individual `<tbody>` section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SectionBorder {
+    /// No per-section border (default).
+    #[default]
+    None,
+    /// Framed box around the section using the active theme's border glyphs (`border="theme"`).
+    Theme,
+    /// Framed box around the section using single-line Unicode glyphs (`border="single"`).
+    Single,
+    /// Framed box around the section using double-line Unicode glyphs (`border="double"`).
+    Double,
+    /// Framed box around the section using rounded Unicode glyphs (`border="rounded"`).
+    Rounded,
+    /// Single horizontal tee-divider drawn directly above the section (`border="top"`).
+    Top,
+    /// Single horizontal tee-divider drawn directly below the section (`border="bottom"`).
+    Bottom,
+}
+
+/// Ordered logical slot inside a `<tbody id="menu">` item row (`<td data-slot="...">`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuSlotKind {
+    /// Selection indicator (`data-slot="indicator"`).
+    Indicator,
+    /// Item icon (`data-slot="icon"`).
+    Icon,
+    /// Keyboard shortcut key (`data-slot="shortcut"`).
+    Shortcut,
+    /// Primary item label (`data-slot="label"`).
+    Label,
+    /// Inline `[...]` bracket tag (`data-slot="tag"`).
+    Tag,
 }
 
 /// Overflow handling behavior for text cells exceeding their solved width.
@@ -86,14 +125,27 @@ pub enum OverflowMode {
     Wrap,
 }
 
-/// Vertical scrolling mode for dynamic container sections.
+/// Scrolling and viewport presentation mode for dynamic container sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrollMode {
     /// Non-scrolling section.
     #[default]
     None,
-    /// Vertically scrollable viewport (e.g. menu item list).
+    /// Standard vertically scrollable viewport (e.g. menu item list).
     Vertical,
+    /// Vertically centered carousel where the selected item stays pinned in the
+    /// middle and siblings roll past above and below.
+    VerticalCarousel,
+    /// Horizontally centered carousel where the selected item stays pinned in
+    /// the middle and siblings extend to the left and right.
+    HorizontalCarousel,
+}
+
+impl ScrollMode {
+    /// Returns `true` for either vertical or horizontal carousel modes.
+    pub fn is_carousel(self) -> bool {
+        matches!(self, Self::VerticalCarousel | Self::HorizontalCarousel)
+    }
 }
 
 /// Horizontal rule definition (`<hr char="..." length="..." />`).
@@ -102,8 +154,22 @@ pub struct HrDef {
     /// Optional fill character or macro expression (e.g.
     /// `"{theme.divider.char}"`).
     pub char_expr: Option<String>,
-    /// Optional length expression (e.g. `"{theme.divider.length}"`).
+    /// Optional length expression (e.g. `"{theme.divider.length}"`, `"100%"`,
+    /// `"80%"`, or `"window"` / `"border"` to span across body padding and
+    /// connect to the outer window frame with matching T-junctions).
     pub length_expr: Option<String>,
+}
+
+impl HrDef {
+    /// Returns `true` when this divider should span across `<body>` padding
+    /// from the outer window's left border to its right border with matching
+    /// T-junction connectors (`length="window"` or `length="border"`).
+    pub fn connects_to_window(&self) -> bool {
+        self.length_expr
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| s.eq_ignore_ascii_case("window") || s.eq_ignore_ascii_case("border"))
+    }
 }
 
 /// Single cell definition (`<td>`) within a template row (`<tr>`).
@@ -130,10 +196,22 @@ pub struct CellDef {
     pub data_if: Option<String>,
     /// Theme color token name (`token="help_text"`).
     pub token: Option<String>,
+    /// Active/selected theme color token (`active-token="highlight"`).
+    pub active_token: Option<String>,
+    /// Optional per-cell border style (`border="theme|single|double|rounded|none"`).
+    pub border: SectionBorder,
+    /// Optional pane title override (`title="..."`).
+    pub title: Option<String>,
+    /// Optional sub-layout filename reference (`src="menuedit-inspector.html"`).
+    pub src: Option<String>,
+    /// Optional W3C `<object data="..." />` payload/hint associated with this slot.
+    pub object_data: Option<String>,
     /// Optional embedded `<hr />` divider definition.
     pub hr: Option<HrDef>,
     /// Literal static text inside `<td>...</td>` when no slot or `<hr>` is set.
     pub static_text: Option<String>,
+    /// Nested child sections (e.g. a `<table>` or block elements inside `<td>`).
+    pub children: Vec<SectionDef>,
 }
 
 /// Row template (`<tr>`) inside a `<tbody>` or standalone `<row>`.
@@ -182,12 +260,89 @@ pub struct SectionDef {
     pub max_height: Option<SizeSpec>,
     /// Optional maximum height cap when expanded (`expanded-max-height="..."`).
     pub expanded_max_height: Option<SizeSpec>,
-    /// Vertical scrolling mode.
+    /// Scrolling / carousel mode (`scroll="vertical|vertical-carousel|horizontal-carousel"`).
     pub scroll: ScrollMode,
+    /// Optional explicit wrap-around navigation override (`wrap="true|false"`).
+    /// Defaults to `true` for carousel modes and `false` for standard lists.
+    pub wrap: Option<bool>,
+    /// Optional per-item column width for horizontal carousels (`item-width="24"`).
+    pub item_width: Option<u16>,
+    /// Optional number of visible siblings on each side of the centered item
+    /// in carousel modes (`visible-siblings="2"` or `siblings="2"`).
+    pub visible_siblings: Option<usize>,
+    /// Optional per-section border or tee-divider (`border="theme|single|double|rounded|top|bottom|none"`).
+    pub border: SectionBorder,
+    /// Optional section-level horizontal alignment (`align="left|center|right|start|end"`).
+    pub align: Option<Align>,
     /// Conditional visibility predicate (`data-if="has_plugins"`).
     pub data_if: Option<String>,
     /// Optional section-level theme color token.
     pub token: Option<String>,
+}
+
+impl SectionDef {
+    /// Returns `true` if any cell in this section contains nested child
+    /// sections (e.g. `<td><table>...</table></td>`).
+    pub fn has_nested_children(&self) -> bool {
+        let SectionKind::TableBody(rows) = &self.kind else {
+            return false;
+        };
+        rows.iter()
+            .any(|row| row.cells.iter().any(|c| !c.children.is_empty()))
+    }
+
+    /// Recursively searches this section and any nested `cell.children` for a
+    /// section with `id` matching `target` (case-insensitive).
+    pub fn find_by_id(&self, target: &str) -> Option<&SectionDef> {
+        if self
+            .id
+            .as_deref()
+            .is_some_and(|sid| sid.eq_ignore_ascii_case(target))
+        {
+            return Some(self);
+        }
+        if let SectionKind::TableBody(rows) = &self.kind {
+            for row in rows {
+                for cell in &row.cells {
+                    for child in &cell.children {
+                        if let Some(found) = child.find_by_id(target) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Recursively returns `true` if any cell in this section (or any nested
+    /// `cell.children`) declares `data-slot` matching `slot_name`.
+    pub fn contains_slot(&self, slot_name: &str) -> bool {
+        let SectionKind::TableBody(rows) = &self.kind else {
+            return false;
+        };
+        rows.iter().any(|row| {
+            row.cells.iter().any(|cell| {
+                cell.slot
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(slot_name))
+                    || cell.children.iter().any(|c| c.contains_slot(slot_name))
+            })
+        })
+    }
+
+    /// Returns the `<hr />` definition if this section is a standalone
+    /// horizontal divider band (a `<tbody>` without `data-for` containing an `<hr />`).
+    pub fn standalone_hr(&self) -> Option<&HrDef> {
+        let SectionKind::TableBody(rows) = &self.kind else {
+            return None;
+        };
+        let row = rows.first()?;
+        if row.data_for.is_some() {
+            return None;
+        }
+        row.cells.iter().find_map(|c| c.hr.as_ref())
+    }
 }
 
 /// Root `<body>` container configuration and ordered vertical sections.
@@ -228,6 +383,19 @@ pub struct LayoutTemplate {
     pub body: BodyDef,
 }
 
+/// Placement of the decoupled active-item `[...]` tag readout band
+/// (`<tbody id="active_tag">`) relative to `<tbody id="menu">`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActiveTagPosition {
+    /// No dedicated active-tag band declared.
+    #[default]
+    None,
+    /// Declared above `<tbody id="menu">`.
+    AboveMenu,
+    /// Declared below `<tbody id="menu">`.
+    BelowMenu,
+}
+
 /// Gutter arrangement derived from the HTML template's `<tbody>` sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GutterLayoutMode {
@@ -248,35 +416,49 @@ impl LayoutTemplate {
         self.body.dir.or(self.dir).unwrap_or(locale_dir)
     }
 
-    /// Finds a section by its `id` attribute (case-insensitive).
+    /// Finds a section by its `id` attribute (case-insensitive), searching
+    /// recursively through nested `<td>` child tables/sections.
     pub fn section_by_id(&self, id: &str) -> Option<&SectionDef> {
-        self.body.sections.iter().find(|s| {
-            s.id.as_deref()
-                .is_some_and(|sid| sid.eq_ignore_ascii_case(id))
-        })
+        self.body.sections.iter().find_map(|s| s.find_by_id(id))
     }
 
-    /// Returns the index of a section by its `id` attribute (case-insensitive).
+    /// Returns the pre-order document index of a section by its `id` attribute
+    /// (case-insensitive), searching recursively through nested `<td>` children.
     pub fn section_index_by_id(&self, id: &str) -> Option<usize> {
-        self.body.sections.iter().position(|s| {
-            s.id.as_deref()
-                .is_some_and(|sid| sid.eq_ignore_ascii_case(id))
-        })
+        fn walk(sections: &[SectionDef], target: &str, counter: &mut usize) -> Option<usize> {
+            for sec in sections {
+                let idx = *counter;
+                *counter += 1;
+                if sec
+                    .id
+                    .as_deref()
+                    .is_some_and(|sid| sid.eq_ignore_ascii_case(target))
+                {
+                    return Some(idx);
+                }
+                if let SectionKind::TableBody(rows) = &sec.kind {
+                    for row in rows {
+                        for cell in &row.cells {
+                            if let Some(found) = walk(&cell.children, target, counter) {
+                                return Some(found);
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        }
+        let mut counter = 0usize;
+        walk(&self.body.sections, id, &mut counter)
     }
 
-    /// Returns `true` if any cell across all sections declares `data-slot`
-    /// matching `slot_name` (case-insensitive).
+    /// Returns `true` if any cell across all sections (including nested `<td>`
+    /// children) declares `data-slot` matching `slot_name` (case-insensitive).
     pub fn has_slot(&self, slot_name: &str) -> bool {
-        self.body.sections.iter().any(|sec| match &sec.kind {
-            SectionKind::TableBody(rows) => rows.iter().any(|row| {
-                row.cells.iter().any(|cell| {
-                    cell.slot
-                        .as_deref()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(slot_name))
-                })
-            }),
-            SectionKind::Widget { .. } => false,
-        })
+        self.body
+            .sections
+            .iter()
+            .any(|s| s.contains_slot(slot_name))
     }
 
     /// Returns `true` if the template declares a help gutter (`<tbody id="help">`
@@ -295,6 +477,59 @@ impl LayoutTemplate {
     /// (`<tbody id="plugins">` or any cell with `data-slot="plugin_row"`).
     pub fn has_plugins_section(&self) -> bool {
         self.section_by_id("plugins").is_some() || self.has_slot("plugin_row")
+    }
+
+    /// Returns the ordered list of menu item slots declared in `<tbody id="menu">`
+    /// (`indicator`, `icon`, `shortcut`, `label`, `tag`) in exact HTML document order.
+    ///
+    /// Defaults to `[Indicator, Icon, Shortcut, Label, Tag]` when no explicit
+    /// `data-slot` cells are present.
+    pub fn menu_slot_order(&self) -> Vec<MenuSlotKind> {
+        let default_order = vec![
+            MenuSlotKind::Indicator,
+            MenuSlotKind::Icon,
+            MenuSlotKind::Shortcut,
+            MenuSlotKind::Label,
+            MenuSlotKind::Tag,
+        ];
+        let Some(menu_sec) = self.section_by_id("menu") else {
+            return default_order;
+        };
+        let SectionKind::TableBody(rows) = &menu_sec.kind else {
+            return default_order;
+        };
+        let item_row = rows.iter().find(|r| {
+            r.data_for
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case("item"))
+                && r.data_when
+                    .as_deref()
+                    .is_none_or(|w| w.eq_ignore_ascii_case("item"))
+        });
+        let Some(row) = item_row else {
+            return default_order;
+        };
+        if !row.cells.iter().any(|c| c.slot.is_some()) {
+            return default_order;
+        }
+        let mut order = Vec::new();
+        for cell in &row.cells {
+            let Some(slot_name) = cell.slot.as_deref() else {
+                continue;
+            };
+            let kind = match slot_name.trim().to_ascii_lowercase().as_str() {
+                "indicator" => MenuSlotKind::Indicator,
+                "icon" => MenuSlotKind::Icon,
+                "shortcut" => MenuSlotKind::Shortcut,
+                "label" => MenuSlotKind::Label,
+                "tag" => MenuSlotKind::Tag,
+                _ => continue,
+            };
+            if !order.contains(&kind) {
+                order.push(kind);
+            }
+        }
+        order
     }
 
     /// Returns `true` if the `<tbody id="menu">` item template declares a cell
@@ -341,5 +576,85 @@ impl LayoutTemplate {
             }
         }
         GutterLayoutMode::SplitBottom
+    }
+
+    /// Returns the scrolling/carousel mode declared on `<tbody id="menu">`.
+    pub fn menu_scroll_mode(&self) -> ScrollMode {
+        self.section_by_id("menu")
+            .map(|s| s.scroll)
+            .unwrap_or(ScrollMode::Vertical)
+    }
+
+    /// Returns whether navigation should wrap continuously across the first
+    /// and last selectable items.
+    ///
+    /// Defaults to `true` for carousel modes and `false` for standard lists,
+    /// unless explicitly overridden via `wrap="true|false"` on `<tbody id="menu">`.
+    pub fn menu_wrap(&self) -> bool {
+        let Some(sec) = self.section_by_id("menu") else {
+            return false;
+        };
+        sec.wrap.unwrap_or_else(|| sec.scroll.is_carousel())
+    }
+
+    /// Returns the target slot width (in columns) for horizontal carousel items
+    /// (`item-width="..."`, minimum 6, default 24).
+    pub fn menu_item_width(&self) -> u16 {
+        self.section_by_id("menu")
+            .and_then(|s| s.item_width)
+            .filter(|&w| w >= 6)
+            .unwrap_or(24)
+    }
+
+    /// Returns the optional cap on visible siblings on each side of the
+    /// centered carousel item (`visible-siblings="..."` / `siblings="..."`).
+    ///
+    /// When `None`, the carousel auto-fills as many siblings as fit in the viewport.
+    pub fn menu_visible_siblings(&self) -> Option<usize> {
+        self.section_by_id("menu").and_then(|s| s.visible_siblings)
+    }
+
+    /// Returns whether `<tbody id="active_tag">` is declared above or below
+    /// `<tbody id="menu">`.
+    pub fn active_tag_position(&self) -> ActiveTagPosition {
+        let Some(tag_idx) = self.section_index_by_id("active_tag") else {
+            return ActiveTagPosition::None;
+        };
+        let Some(menu_idx) = self.section_index_by_id("menu") else {
+            return ActiveTagPosition::BelowMenu;
+        };
+        if tag_idx < menu_idx {
+            ActiveTagPosition::AboveMenu
+        } else {
+            ActiveTagPosition::BelowMenu
+        }
+    }
+
+    /// Returns `(token, align)` styling metadata for `<tbody id="active_tag">`.
+    ///
+    /// Defaults to `(Some("accent"), Align::Center)` when not explicitly set.
+    pub fn active_tag_style_meta(&self) -> (Option<&str>, Align) {
+        let Some(sec) = self.section_by_id("active_tag") else {
+            return (Some("accent"), Align::Center);
+        };
+        if let SectionKind::TableBody(rows) = &sec.kind {
+            if let Some(cell) = rows.first().and_then(|r| r.cells.first()) {
+                let token = cell
+                    .token
+                    .as_deref()
+                    .or(sec.token.as_deref())
+                    .or(Some("accent"));
+                let align = if cell.align != Align::Start {
+                    cell.align
+                } else {
+                    sec.align.unwrap_or(cell.align)
+                };
+                return (token, align);
+            }
+        }
+        (
+            sec.token.as_deref().or(Some("accent")),
+            sec.align.unwrap_or(Align::Center),
+        )
     }
 }

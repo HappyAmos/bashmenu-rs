@@ -3,8 +3,54 @@
 //! All multi-line help modal bodies live in the YAML locale files
 //! (`locales/en_us.yml`, `locales/es_es.yml`, etc.) under the `help.*` keys.
 
-use crate::macro_engine::{interpolate_placeholders, MacroContext};
+use crate::config::get_user_config_dir;
+use crate::macro_engine::{
+    get_runtime_path_mode, interpolate_placeholders, MacroContext, RuntimePathMode,
+};
 use crate::t;
+use std::path::PathBuf;
+
+/// Resolves the on-disk path for a documentation file in `assets/docs/<filename>`,
+/// strictly respecting the active runtime path mode (`--repo`, `--local`,
+/// `--no-config`, or standard).
+pub fn resolve_tool_doc_path(filename: &str) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    match get_runtime_path_mode() {
+        RuntimePathMode::Repo { dev_dir } => {
+            candidates.push(dev_dir.join("assets/docs").join(filename));
+        }
+        RuntimePathMode::Local { config_dir } => {
+            candidates.push(config_dir.join("assets/docs").join(filename));
+        }
+        RuntimePathMode::NoConfig { .. } => {
+            return None;
+        }
+        RuntimePathMode::Standard => {
+            candidates.push(get_user_config_dir().join("assets/docs").join(filename));
+            candidates.push(PathBuf::from("/usr/local/share/bashmenu/assets/docs").join(filename));
+            candidates.push(PathBuf::from("/opt/bashmenu/assets/docs").join(filename));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Loads a tool's Markdown manual from `assets/docs/<filename>` (honoring the
+/// active runtime path mode) with a compile-time embedded fallback so `F1` help
+/// works identically in `--repo`, `--local`, `--no-config`, and installed modes.
+pub fn load_tool_doc_markdown(filename: &str) -> String {
+    if let Some(path) = resolve_tool_doc_path(filename) {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            return content;
+        }
+    }
+    match filename {
+        "bashedit.md" => include_str!("../../../assets/docs/bashedit.md").to_string(),
+        "menuedit.md" => include_str!("../../../assets/docs/menuedit.md").to_string(),
+        "themeedit.md" => include_str!("../../../assets/docs/themeedit.md").to_string(),
+        "shortcutedit.md" => include_str!("../../../assets/docs/shortcutedit.md").to_string(),
+        _ => format!("# Documentation\n\nManual `{filename}` not found."),
+    }
+}
 
 /// Returns the localized placeholder reference body (`help.placeholders_body`).
 pub fn placeholder_help_text() -> String {
@@ -14,11 +60,6 @@ pub fn placeholder_help_text() -> String {
 /// Returns the localized Markdown syntax reference (`help.markdown_reference`).
 pub fn markdown_reference_text() -> String {
     t!("help.markdown_reference")
-}
-
-/// Returns the localized BashEdit keybindings table (`help.bashedit_controls`).
-pub fn bashedit_help_text() -> String {
-    t!("help.bashedit_controls")
 }
 
 /// Returns `true` when running inside a Termux Android environment.

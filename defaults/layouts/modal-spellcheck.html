@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{title}</title>
+</head>
+<body border="theme" shadow="true" padding="0 1 0 1">
+  <table width="100%" height="100%">
+    <tbody id="word" height="1">
+      <tr>
+        <td><object type="spell-word" flex="1" token="accent" /></td>
+      </tr>
+    </tbody>
+    <tbody id="context" height="2">
+      <tr>
+        <td><object type="spell-context" flex="1" token="text" /></td>
+      </tr>
+    </tbody>
+    <tbody id="suggestions" flex="1">
+      <tr>
+        <td><object type="spell-suggestions" flex="1" token="text" active-token="highlight" /></td>
+      </tr>
+    </tbody>
+    <tbody id="buttons" height="1">
+      <tr>
+        <td><object type="modal-buttons" flex="1" align="center" /></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="1">
+      <tr>
+        <td><object type="modal-footer" flex="1" token="help_text" /></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

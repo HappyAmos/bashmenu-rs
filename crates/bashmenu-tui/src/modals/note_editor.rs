@@ -62,6 +62,8 @@ pub struct NoteEditorModal {
     pub selection_anchor: Option<(usize, usize)>,
     /// Initial base content when editor session began
     pub base_content: String,
+    /// Compiled HTML note layout template driving window sizing and vertical regions
+    pub layout: crate::layout::LayoutTemplate,
 }
 
 impl NoteEditorModal {
@@ -89,7 +91,14 @@ impl NoteEditorModal {
             last_inner_rect: Rect::default(),
             selection_anchor: None,
             base_content: content.to_string(),
+            layout: crate::layout::load_default_note_layout(),
         }
+    }
+
+    /// Attaches a compiled HTML note [`crate::layout::LayoutTemplate`] to this modal.
+    pub fn with_layout(mut self, layout: crate::layout::LayoutTemplate) -> Self {
+        self.layout = layout;
+        self
     }
 
     /// Computes ordered `((start_y, start_x), (end_y, end_x))` bounds
@@ -617,8 +626,22 @@ impl NoteEditorModal {
 
     /// Returns the target dialog dimensions for this modal.
     pub fn dialog_dimensions(&self, area: Rect) -> (u16, u16) {
-        let dialog_w = (area.width.saturating_sub(4)).clamp(20, 84);
-        let dialog_h = (area.height.saturating_sub(4)).clamp(14, 28);
+        let max_avail_w = area.width.saturating_sub(4).max(20);
+        let max_avail_h = area.height.saturating_sub(4).max(10);
+        let dialog_w = self
+            .layout
+            .body
+            .max_width
+            .unwrap_or(84)
+            .min(max_avail_w)
+            .max(20.min(max_avail_w));
+        let dialog_h = self
+            .layout
+            .body
+            .max_height
+            .unwrap_or(28)
+            .min(max_avail_h)
+            .max(14.min(max_avail_h));
         (dialog_w, dialog_h)
     }
 
@@ -677,64 +700,78 @@ impl NoteEditorModal {
                 let max_footer_w = inner.width.saturating_sub(4) as usize;
                 let footer_lines = wrap_footer_tokens(&footer_tokens, max_footer_w);
                 let footer_h = footer_lines.len().max(1);
-                let footer_start_y = inner.y + inner.height.saturating_sub(footer_h as u16);
+                let geom = crate::layout::solve_note_layout(
+                    area,
+                    inner,
+                    &self.layout,
+                    false,
+                    footer_h as u16,
+                    !self.filepath.is_empty(),
+                    84,
+                    28,
+                );
 
-                if mouse.row >= footer_start_y && mouse.row < footer_start_y + footer_h as u16 {
-                    let f_idx = (mouse.row - footer_start_y) as usize;
-                    if f_idx < footer_lines.len() {
-                        let f_line = &footer_lines[f_idx];
-                        let footer_x =
-                            inner.x + (inner.width.saturating_sub(f_line.len() as u16) / 2);
-                        if mouse.column >= footer_x && mouse.column < footer_x + f_line.len() as u16
-                        {
-                            let rel_col = (mouse.column - footer_x) as usize;
-                            let line_str = f_line.as_str();
-                            if let Some(pos) = line_str.find(&btn_save) {
-                                if rel_col >= pos && rel_col < pos + btn_save.len() {
-                                    return NoteEditorAction::Save(self.lines.join("\n"));
-                                }
-                            }
-                            if let Some(pos) = line_str.find(btn_md_ref) {
-                                if rel_col >= pos && rel_col < pos + btn_md_ref.len() {
-                                    return NoteEditorAction::MarkdownReference;
-                                }
-                            }
-                            if let Some(pos) = line_str.find(&btn_cancel) {
-                                if rel_col >= pos && rel_col < pos + btn_cancel.len() {
-                                    return NoteEditorAction::Cancel;
-                                }
-                            }
-                            if let Some(pos) = line_str.find(&btn_copy) {
-                                if rel_col >= pos && rel_col < pos + btn_copy.len() {
-                                    if let Some(text) = self.get_selected_text() {
-                                        crate::clipboard::set_clipboard_text(&text);
-                                    } else {
-                                        crate::clipboard::set_clipboard_text(
-                                            &self.lines.join("\n"),
-                                        );
+                if let Some(foot_rect) = geom.footer_rect {
+                    let footer_start_y = foot_rect.y;
+                    if mouse.row >= footer_start_y && mouse.row < footer_start_y + foot_rect.height
+                    {
+                        let f_idx = (mouse.row - footer_start_y) as usize;
+                        if f_idx < footer_lines.len() {
+                            let f_line = &footer_lines[f_idx];
+                            let footer_x =
+                                inner.x + (inner.width.saturating_sub(f_line.len() as u16) / 2);
+                            if mouse.column >= footer_x
+                                && mouse.column < footer_x + f_line.len() as u16
+                            {
+                                let rel_col = (mouse.column - footer_x) as usize;
+                                let line_str = f_line.as_str();
+                                if let Some(pos) = line_str.find(&btn_save) {
+                                    if rel_col >= pos && rel_col < pos + btn_save.len() {
+                                        return NoteEditorAction::Save(self.lines.join("\n"));
                                     }
-                                    return NoteEditorAction::None;
                                 }
-                            }
-                            if let Some(pos) = line_str.find(&btn_paste) {
-                                if rel_col >= pos && rel_col < pos + btn_paste.len() {
-                                    if let Some(text) = crate::clipboard::get_clipboard_text() {
-                                        self.paste_text(&text);
+                                if let Some(pos) = line_str.find(btn_md_ref) {
+                                    if rel_col >= pos && rel_col < pos + btn_md_ref.len() {
+                                        return NoteEditorAction::MarkdownReference;
                                     }
-                                    return NoteEditorAction::None;
+                                }
+                                if let Some(pos) = line_str.find(&btn_cancel) {
+                                    if rel_col >= pos && rel_col < pos + btn_cancel.len() {
+                                        return NoteEditorAction::Cancel;
+                                    }
+                                }
+                                if let Some(pos) = line_str.find(&btn_copy) {
+                                    if rel_col >= pos && rel_col < pos + btn_copy.len() {
+                                        if let Some(text) = self.get_selected_text() {
+                                            crate::clipboard::set_clipboard_text(&text);
+                                        } else {
+                                            crate::clipboard::set_clipboard_text(
+                                                &self.lines.join("\n"),
+                                            );
+                                        }
+                                        return NoteEditorAction::None;
+                                    }
+                                }
+                                if let Some(pos) = line_str.find(&btn_paste) {
+                                    if rel_col >= pos && rel_col < pos + btn_paste.len() {
+                                        if let Some(text) = crate::clipboard::get_clipboard_text() {
+                                            self.paste_text(&text);
+                                        }
+                                        return NoteEditorAction::None;
+                                    }
                                 }
                             }
                         }
+                        return NoteEditorAction::None;
                     }
-                    return NoteEditorAction::None;
                 }
 
                 let sb_x = inner.x + inner.width.saturating_sub(1);
+                let content_start_y = geom.content_rect.y;
+                let content_h = geom.content_rect.height as usize;
+                let content_end_y = content_start_y + content_h as u16;
                 if mouse.column == sb_x {
                     let (vlines, _) = self.compute_visual_lines(self.last_inner_w);
-                    let content_h = inner.height.saturating_sub(1 + footer_h as u16 + 1) as usize;
-                    let content_start_y = inner.y + 1;
-                    let content_end_y = content_start_y + content_h as u16;
 
                     if mouse.row >= content_start_y && mouse.row < content_end_y {
                         let max_scroll = vlines.len().saturating_sub(content_h);
@@ -751,7 +788,6 @@ impl NoteEditorModal {
                     }
                 }
 
-                let content_start_y = inner.y + 1;
                 let (vlines, _) = self.compute_visual_lines(self.last_inner_w);
 
                 if mouse.row >= content_start_y
@@ -910,8 +946,7 @@ impl NoteEditorModal {
 
     /// Renders note editor modal with soft-wrapping and no line numbers
     pub fn render(&mut self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
-        let dialog_w = (area.width.saturating_sub(4)).clamp(20, 84);
-        let dialog_h = (area.height.saturating_sub(4)).clamp(14, 28);
+        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
 
         let modal_title = t!("bashmenu.note_edit_title", title => &self.title);
         let inner = render_modal_frame(area, dialog_w, dialog_h, &modal_title, styles, buf);
@@ -937,16 +972,35 @@ impl NoteEditorModal {
         let footer_lines = wrap_footer_tokens(&footer_tokens, max_footer_w);
         let footer_h = footer_lines.len().max(1);
 
-        let footer_start_y = inner.y + inner.height.saturating_sub(footer_h as u16);
-        let div_y = footer_start_y.saturating_sub(1);
-        let content_h = div_y.saturating_sub(inner.y + 1) as usize;
+        let geom = crate::layout::solve_note_layout(
+            area,
+            inner,
+            &self.layout,
+            false,
+            footer_h as u16,
+            !self.filepath.is_empty(),
+            84,
+            28,
+        );
+        let content_start_y = geom.content_rect.y;
+        let content_h = geom.content_rect.height as usize;
+        let side_pad: u16 = if geom.content_rect.width >= 8 { 2 } else { 0 };
+        let content_x = geom.content_rect.x.saturating_add(side_pad);
 
         // Reserve 1 column for trailing end-of-line cursor; increase right margin by 1 when scrollbar is visible
-        let mut inner_w = inner.width.saturating_sub(4).max(2) as usize;
+        let mut inner_w = geom
+            .content_rect
+            .width
+            .saturating_sub(side_pad.saturating_mul(2))
+            .max(2) as usize;
         let mut wrap_w = inner_w.saturating_sub(1).max(1);
         let (mut visual_lines, mut cursor_vis_idx) = self.compute_visual_lines(wrap_w);
         if visual_lines.len() > content_h && content_h > 0 {
-            inner_w = inner.width.saturating_sub(5).max(2) as usize;
+            inner_w = geom
+                .content_rect
+                .width
+                .saturating_sub(side_pad.saturating_mul(2) + 1)
+                .max(2) as usize;
             wrap_w = inner_w.saturating_sub(1).max(1);
             let recomputed = self.compute_visual_lines(wrap_w);
             visual_lines = recomputed.0;
@@ -961,6 +1015,22 @@ impl NoteEditorModal {
             self.scroll_offset = cursor_vis_idx + 1 - content_h;
         }
 
+        // Optional metadata header row from layout (`<tbody id="header">`)
+        if let Some(hdr) = geom.header_rect {
+            let mut hdr_style = crate::layout::resolve_layout_token(
+                styles,
+                geom.header_token.as_deref().or(Some("gutter")),
+            );
+            if hdr_style.bg.is_none() || hdr_style.bg == Some(Color::Reset) {
+                hdr_style = hdr_style.bg(styles.background);
+            }
+            let meta_text: String = format!("EDIT  {}", self.filepath)
+                .chars()
+                .take(hdr.width.saturating_sub(4) as usize)
+                .collect();
+            buf.set_string(hdr.x + 2, hdr.y, &meta_text, hdr_style);
+        }
+
         // Render editor lines without line numbers
         for (i, vline) in visual_lines
             .iter()
@@ -968,8 +1038,8 @@ impl NoteEditorModal {
             .take(content_h)
             .enumerate()
         {
-            let y = inner.y + 1 + i as u16;
-            let line_start_x = inner.x + 2 + vline.indent_margin as u16;
+            let y = content_start_y + i as u16;
+            let line_start_x = content_x + vline.indent_margin as u16;
             let raw_line = &self.lines[vline.logical_row];
 
             let trimmed_raw = raw_line.trim_start();
@@ -1015,19 +1085,18 @@ impl NoteEditorModal {
             }
 
             if vline.indent_margin > 0 {
-                buf.set_string(inner.x + 2, y, " ".repeat(vline.indent_margin), line_style);
+                buf.set_string(content_x, y, " ".repeat(vline.indent_margin), line_style);
             }
 
-            let fg = line_style.fg.unwrap_or(Color::White);
-            let bg = line_style.bg.unwrap_or(styles.background);
-            let cursor_style = Style::default().fg(bg).bg(fg).add_modifier(Modifier::BOLD);
+            let cursor_style =
+                ResolvedThemeStyles::cursor_style_for(line_style).add_modifier(Modifier::BOLD);
 
             for (col_idx, &c) in vline.chars.iter().enumerate() {
                 let logical_col = vline.start_col + col_idx;
                 let is_selected = self.is_pos_selected(vline.logical_row, logical_col);
                 let is_cursor = vline.cursor_col_in_chunk == Some(col_idx);
                 let cell_style = if is_selected {
-                    line_style.add_modifier(Modifier::REVERSED)
+                    styles.selection
                 } else if is_cursor {
                     cursor_style
                 } else {
@@ -1039,51 +1108,73 @@ impl NoteEditorModal {
             // If cursor is at or beyond end of line chunk
             if let Some(c_col) = vline.cursor_col_in_chunk {
                 if c_col >= vline.chars.len() && vline.indent_margin + c_col < inner_w {
-                    buf.set_string(
-                        line_start_x + c_col as u16,
-                        y,
-                        " ",
-                        Style::default().fg(bg).bg(fg),
-                    );
+                    buf.set_string(line_start_x + c_col as u16, y, " ", cursor_style);
                 }
             }
         }
 
-        // Render horizontal divider above help gutter with T-connectors on both ends
-        let border_style = Style::default().fg(styles.border).bg(styles.background);
-        let left_border_x = inner.x.saturating_sub(1);
-        let right_border_x = inner.x + inner.width;
-        buf.set_string(left_border_x, div_y, &styles.borders.left_tee, border_style);
-        buf.set_string(
-            inner.x,
-            div_y,
-            styles
-                .borders
-                .border_horizontal_bottom
-                .repeat(inner.width as usize),
-            border_style,
-        );
-        buf.set_string(
-            right_border_x,
-            div_y,
-            &styles.borders.right_tee,
-            border_style,
-        );
+        // Render optional horizontal divider with T-connectors on both ends
+        if let Some(div_rect) = geom.divider_rect {
+            let div_y = div_rect.y;
+            let border_style = Style::default().fg(styles.border).bg(styles.background);
+            let left_border_x = inner.x.saturating_sub(1);
+            let right_border_x = inner.x + inner.width;
+            let div_glyph = geom
+                .divider_char
+                .as_deref()
+                .filter(|c| !c.is_empty() && !c.contains("{theme.divider.char}"))
+                .unwrap_or(&styles.borders.border_horizontal_bottom);
+            buf.set_string(left_border_x, div_y, &styles.borders.left_tee, border_style);
+            buf.set_string(
+                inner.x,
+                div_y,
+                div_glyph.repeat(inner.width as usize),
+                border_style,
+            );
+            buf.set_string(
+                right_border_x,
+                div_y,
+                &styles.borders.right_tee,
+                border_style,
+            );
+        }
 
-        // Render wrapped footer help lines
-        let mut footer_style = styles.help_text;
-        if footer_style.bg.is_none() || footer_style.bg == Some(Color::Reset) {
-            footer_style = footer_style.bg(styles.background);
+        // Render optional wrapped footer help lines
+        if let Some(foot_rect) = geom.footer_rect {
+            let mut footer_style = crate::layout::resolve_layout_token(
+                styles,
+                geom.footer_token.as_deref().or(Some("help_text")),
+            );
+            if footer_style.bg.is_none() || footer_style.bg == Some(Color::Reset) {
+                footer_style = footer_style.bg(styles.background);
+            }
+            for (idx, line) in footer_lines
+                .iter()
+                .take(foot_rect.height as usize)
+                .enumerate()
+            {
+                let footer_x = inner.x + (inner.width.saturating_sub(line.len() as u16) / 2);
+                buf.set_string(footer_x, foot_rect.y + idx as u16, line, footer_style);
+            }
         }
-        for (idx, line) in footer_lines.iter().enumerate() {
-            let footer_x = inner.x + (inner.width.saturating_sub(line.len() as u16) / 2);
-            buf.set_string(footer_x, footer_start_y + idx as u16, line, footer_style);
-        }
+
+        let dir = self
+            .layout
+            .effective_dir(bashmenu_core::active_locale_dir());
+        let win_rect = super::frame::compute_modal_rect(area, geom.dialog_w, geom.dialog_h);
+        crate::layout::render_extra_layout_items_in_window(
+            &geom.extra_items,
+            dir,
+            Some(win_rect),
+            self.layout.body.border,
+            styles,
+            buf,
+        );
 
         // Render scrollbar if note has more lines than window height (content_h)
         super::frame::render_modal_scrollbar(
-            inner.x + inner.width.saturating_sub(1),
-            inner.y + 1,
+            geom.content_rect.x + geom.content_rect.width.saturating_sub(1),
+            content_start_y,
             content_h,
             visual_lines.len(),
             self.scroll_offset,

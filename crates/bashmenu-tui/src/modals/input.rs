@@ -1,12 +1,22 @@
 //! Single-line text input modal prompt dialog.
 
-use super::frame::render_modal_frame;
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
+
+/// Active focus target inside [`InputModal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputFocus {
+    /// Text input box.
+    Text,
+    /// `[ OK ]` confirmation button.
+    Ok,
+    /// `[ Cancel ]` button.
+    Cancel,
+}
 
 /// Interactive text input prompt modal
 #[derive(Debug, Clone)]
@@ -25,6 +35,8 @@ pub struct InputModal {
     pub selection_anchor: Option<usize>,
     /// Whether to mask input characters with asterisks (for passwords)
     pub masked: bool,
+    /// Currently focused interactive control (Text, Ok, or Cancel)
+    pub focused_control: InputFocus,
 }
 
 impl InputModal {
@@ -39,6 +51,7 @@ impl InputModal {
             scroll_offset: 0,
             selection_anchor: None,
             masked: false,
+            focused_control: InputFocus::Text,
         }
     }
 
@@ -104,6 +117,54 @@ impl InputModal {
 
         let is_shift = modifiers.contains(KeyModifiers::SHIFT);
         let is_ctrl = modifiers.contains(KeyModifiers::CONTROL);
+
+        // Focus navigation: Tab / Shift+Tab / Up / Down cycle between Text, OK, and Cancel
+        if !is_ctrl {
+            match code {
+                KeyCode::Tab | KeyCode::Down => {
+                    self.focused_control = match self.focused_control {
+                        InputFocus::Text => InputFocus::Ok,
+                        InputFocus::Ok => InputFocus::Cancel,
+                        InputFocus::Cancel => InputFocus::Text,
+                    };
+                    return None;
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    self.focused_control = match self.focused_control {
+                        InputFocus::Text => InputFocus::Cancel,
+                        InputFocus::Ok => InputFocus::Text,
+                        InputFocus::Cancel => InputFocus::Ok,
+                    };
+                    return None;
+                }
+                _ => {}
+            }
+            if self.focused_control != InputFocus::Text {
+                match code {
+                    KeyCode::Left | KeyCode::Right => {
+                        self.focused_control = match self.focused_control {
+                            InputFocus::Ok => InputFocus::Cancel,
+                            InputFocus::Cancel => InputFocus::Ok,
+                            InputFocus::Text => InputFocus::Text,
+                        };
+                        return None;
+                    }
+                    KeyCode::Enter | KeyCode::Char(' ') => {
+                        return match self.focused_control {
+                            InputFocus::Ok => Some(Some(self.value.clone())),
+                            InputFocus::Cancel => Some(None),
+                            InputFocus::Text => Some(Some(self.value.clone())),
+                        };
+                    }
+                    KeyCode::Esc => return Some(None),
+                    KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete => {
+                        // Typing returns focus to the text input smoothly
+                        self.focused_control = InputFocus::Text;
+                    }
+                    _ => return None,
+                }
+            }
+        }
 
         // Ctrl shortcuts
         if is_ctrl {
@@ -343,18 +404,28 @@ impl InputModal {
             let col = mouse.column;
 
             let (dialog_w, dialog_h, prompt_lines) = self.compute_layout(area);
+            let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+            let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+            let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
             let inner_area = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
 
             if super::frame::is_close_button_clicked(inner_area, row, col) {
                 return Some(None);
             }
 
-            let btn_y = inner_area.y + inner_area.height.saturating_sub(2);
-            let center_x = inner_area.x + inner_area.width / 2;
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner_area.x,
+                    inner_area.y + inner_area.height.saturating_sub(2),
+                    inner_area.width,
+                    1,
+                )
+            });
+            let center_x = btn_rect.x + btn_rect.width / 2;
             let ok_x = center_x.saturating_sub(12);
             let cancel_x = center_x + 2;
 
-            if row == btn_y {
+            if row == btn_rect.y && col >= btn_rect.x && col < btn_rect.x + btn_rect.width {
                 if col >= ok_x && col < ok_x + 8 {
                     return Some(Some(self.value.clone()));
                 } else if col >= cancel_x && col < cancel_x + 12 {
@@ -366,11 +437,13 @@ impl InputModal {
                 }
             }
 
-            // Click inside input box
-            let input_y = inner_area.y + prompt_lines.len() as u16 + 1;
-            let input_x = inner_area.x + 2;
-            let input_w = inner_area.width.saturating_sub(4) as usize;
+            // Click inside input box inside solved modal-body slot
+            let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+            let input_y = body_rect.y + prompt_lines.len() as u16 + 1;
+            let input_x = body_rect.x + 1;
+            let input_w = body_rect.width.saturating_sub(2) as usize;
             if row == input_y && col >= input_x && col < input_x + input_w as u16 {
+                self.focused_control = InputFocus::Text;
                 let rel_col = (col - input_x) as usize;
                 let char_count = self.value.chars().count();
                 self.cursor_pos = (self.scroll_offset + rel_col).min(char_count);
@@ -379,29 +452,41 @@ impl InputModal {
         None
     }
 
-    /// Renders the input modal dialog.
+    /// Renders the input modal dialog driven by `modal.html`.
     /// Invariant: All text is strictly bounded within the modal frame. Text never exceeds the window width.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
         let (dialog_w, dialog_h, prompt_lines) = self.compute_layout(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::render_modal_with_layout(
+            area,
+            dialog_w,
+            dialog_h,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
-        let inner = render_modal_frame(area, dialog_w, dialog_h, &self.title, styles, buf);
-
-        // 1. Prompt lines (wrapped at word boundaries)
-        let avail_w = inner.width.saturating_sub(4) as usize;
+        // 1. Prompt lines inside solved modal-body slot
+        let avail_w = body_rect.width.saturating_sub(2) as usize;
         for (idx, line) in prompt_lines.iter().enumerate() {
-            let py = inner.y + idx as u16;
-            if py < inner.y + inner.height.saturating_sub(4) {
+            let py = body_rect.y + idx as u16;
+            if py < body_rect.y + body_rect.height.saturating_sub(2) {
                 let clipped: String = line.chars().take(avail_w).collect();
-                buf.set_string(inner.x + 2, py, &clipped, styles.text);
+                buf.set_string(body_rect.x + 1, py, &clipped, styles.text);
             }
         }
 
-        // 2. Input Box Field
-        let input_y = inner.y + prompt_lines.len() as u16 + 1;
-        let input_x = inner.x + 2;
-        let input_w = inner.width.saturating_sub(4) as usize;
+        // 2. Input Box Field inside solved modal-body slot
+        let input_y = body_rect.y + prompt_lines.len() as u16 + 1;
+        let input_x = body_rect.x + 1;
+        let input_w = body_rect.width.saturating_sub(2) as usize;
 
-        if input_w > 0 && input_y < inner.y + inner.height.saturating_sub(1) {
+        if input_w > 0 && input_y < body_rect.y + body_rect.height {
             let char_count = self.value.chars().count();
             let safe_cursor = self.cursor_pos.min(char_count);
 
@@ -431,12 +516,14 @@ impl InputModal {
                 let is_selected = sel_range
                     .map(|(s, e)| char_idx >= s && char_idx < e)
                     .unwrap_or(false);
-                let is_cur = char_idx == safe_cursor;
+                let is_cur = self.focused_control == InputFocus::Text && char_idx == safe_cursor;
 
                 let cell_style = if is_selected || is_cur {
                     ResolvedThemeStyles::cursor_style_for(styles.input_box)
-                } else {
+                } else if self.focused_control == InputFocus::Text {
                     styles.input_box
+                } else {
+                    styles.input_box_unfocused
                 };
 
                 let cell = &mut buf[(input_x + i as u16, input_y)];
@@ -445,33 +532,47 @@ impl InputModal {
             }
         }
 
-        // 3. Action Buttons [ OK ] and [ Cancel ]
-        let btn_y = inner.y + inner.height.saturating_sub(2);
-        let center_x = inner.x + inner.width / 2;
-        let right_bound = inner.x + inner.width;
+        // 3. Action Buttons [ OK ] and [ Cancel ] inside solved modal-buttons slot
+        let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(2),
+                inner.width,
+                1,
+            )
+        });
+        let btn_y = btn_rect.y;
+        let center_x = btn_rect.x + btn_rect.width / 2;
+        let right_bound = btn_rect.x + btn_rect.width;
 
         let ok_label = t!("common.buttons.ok");
         let cancel_label = t!("common.buttons.cancel");
         let ok_str = format!(" [ {} ] ", ok_label);
         let cancel_str = format!(" [ {} ] ", cancel_label);
 
-        let ok_x = center_x.saturating_sub(12).max(inner.x + 1);
+        let ok_x = center_x.saturating_sub(12).max(btn_rect.x);
         let cancel_x = (center_x + 2).max(ok_x + ok_str.len() as u16 + 1);
+
+        let ok_style = if self.focused_control == InputFocus::Ok {
+            styles.highlight.add_modifier(Modifier::BOLD)
+        } else {
+            styles.modal_yes_button.add_modifier(Modifier::BOLD)
+        };
+        let cancel_style = if self.focused_control == InputFocus::Cancel {
+            styles.highlight.add_modifier(Modifier::BOLD)
+        } else {
+            styles.modal_cancel_button
+        };
 
         if ok_x < right_bound {
             let max_ok = (right_bound - ok_x) as usize;
             let clipped_ok: String = ok_str.chars().take(max_ok).collect();
-            buf.set_string(
-                ok_x,
-                btn_y,
-                &clipped_ok,
-                styles.highlight.add_modifier(Modifier::BOLD),
-            );
+            buf.set_string(ok_x, btn_y, &clipped_ok, ok_style);
         }
         if cancel_x < right_bound {
             let max_c = (right_bound - cancel_x) as usize;
             let clipped_cancel: String = cancel_str.chars().take(max_c).collect();
-            buf.set_string(cancel_x, btn_y, &clipped_cancel, styles.modal_cancel_button);
+            buf.set_string(cancel_x, btn_y, &clipped_cancel, cancel_style);
         }
 
         inner

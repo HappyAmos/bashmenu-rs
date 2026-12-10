@@ -28,7 +28,13 @@ fn main() {
         }
     };
 
-    bashmenu_core::init_runtime_path_mode(args.local, args.repo);
+    if args.no_config {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::NoConfig { cwd });
+    } else {
+        bashmenu_core::init_runtime_path_mode(args.local, args.repo);
+    }
+    bashmenu_core::init_no_save_mode(args.no_save);
     bashmenu_core::init_locale_from_env(args.locale.as_deref(), None);
 
     // 3. Collect Raw Input
@@ -74,17 +80,21 @@ fn main() {
     // 4. Markdown rendering is strictly opt-in via `--markdown` / `-m`
     let is_markdown = args.markdown;
 
-    // 5. Resolve active BashMenu theme syntax palette only when colors/syntax are active
-    let syntax_palette = if args.strip_colors || (!is_markdown && args.no_syntax) {
-        bashmenu_tui::ResolvedSyntaxPalette::default()
+    // 5. Resolve active BashMenu theme styles & syntax palette (monochrome default under --strip-colors)
+    let (theme_styles, syntax_palette) = if args.strip_colors {
+        (
+            bashmenu_tui::ResolvedThemeStyles::builtin_default(),
+            bashmenu_tui::ResolvedSyntaxPalette::builtin_default(),
+        )
     } else {
-        load_active_syntax_palette(args.theme.as_deref())
+        load_active_theme_bundle(args.theme.as_deref(), args.no_config)
     };
 
     let (cols, _) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_width = (cols as usize).clamp(20, 500);
 
     let is_tty = stdout().is_terminal();
+    let is_interactive = is_tty && !args.tty;
 
     // 6. Format and split content into lines
     let source_path = args
@@ -102,7 +112,7 @@ fn main() {
     let mut md_anchors = std::collections::HashMap::new();
     let mut lazy_syntax: Option<pager::LazySyntaxHighlighter> = None;
     let mut lines: Vec<String> = if is_markdown {
-        let gif_mode = if is_tty {
+        let gif_mode = if is_interactive {
             markdown::GifDecodeMode::BackgroundStream
         } else {
             markdown::GifDecodeMode::StaticFirstFrame
@@ -136,7 +146,7 @@ fn main() {
             None
         };
 
-        if is_tty {
+        if is_interactive {
             // Interactive TTY: defer syntax highlighting lazily to visible lines
             // via `bashmenu_core::DocumentHighlighter` (same architecture as `bashedit`).
             if args.wrap_text {
@@ -187,8 +197,8 @@ fn main() {
         truncated = true;
     }
 
-    // 6. Passthrough mode if stdout is not a TTY
-    if !is_tty {
+    // 6. Passthrough mode if stdout is not a TTY or --tty was requested
+    if !is_interactive {
         use std::io::{BufWriter, ErrorKind, Write};
         let mut out = BufWriter::new(stdout().lock());
         for line in &lines {
@@ -216,6 +226,7 @@ fn main() {
     // 7. Interactive full-screen Pager
     let mut pager = Pager::new_with_raw(lines, raw_content, args)
         .with_initial_cols(term_width)
+        .with_theme_styles(theme_styles)
         .with_syntax_palette(syntax_palette)
         .with_lazy_syntax(lazy_syntax)
         .with_animations(md_animations)
@@ -230,28 +241,65 @@ fn main() {
     }
 }
 
-/// Resolves the active `ResolvedSyntaxPalette` from `bashmenu.yml` + `bashmenu.themes`,
-/// honoring an optional CLI `--theme` override.
-fn load_active_syntax_palette(theme_override: Option<&str>) -> bashmenu_tui::ResolvedSyntaxPalette {
+/// Resolves both `ResolvedThemeStyles` (for viewport solid background, base text,
+/// status bar, and modal chrome) and `ResolvedSyntaxPalette` from `bashmenu.yml`
+/// + `bashmenu.themes`, honoring an optional CLI `--theme` override.
+fn load_active_theme_bundle(
+    theme_override: Option<&str>,
+    no_config: bool,
+) -> (
+    bashmenu_tui::ResolvedThemeStyles,
+    bashmenu_tui::ResolvedSyntaxPalette,
+) {
+    if no_config
+        || matches!(
+            bashmenu_core::get_runtime_path_mode(),
+            bashmenu_core::RuntimePathMode::NoConfig { .. }
+        )
+    {
+        return (
+            bashmenu_tui::ResolvedThemeStyles::builtin_default(),
+            bashmenu_tui::ResolvedSyntaxPalette::builtin_default(),
+        );
+    }
     let config_path = bashmenu_core::resolve_app_path(std::path::Path::new("bashmenu.yml"));
     let cfg = bashmenu_core::load_config(&config_path).unwrap_or_default();
     let themes_path = bashmenu_core::resolve_app_path(std::path::Path::new("bashmenu.themes"));
     let themes = match bashmenu_core::load_themes(&themes_path) {
         Ok(t) => t,
-        Err(_) => return bashmenu_tui::ResolvedSyntaxPalette::default(),
+        Err(_) => {
+            return (
+                bashmenu_tui::ResolvedThemeStyles::builtin_default(),
+                bashmenu_tui::ResolvedSyntaxPalette::builtin_default(),
+            );
+        }
     };
-    let requested = theme_override.unwrap_or(&cfg.theme);
+    let requested = theme_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cfg.theme);
     if bashmenu_core::is_default_theme_spec(requested) {
-        return bashmenu_tui::ResolvedSyntaxPalette::builtin_default();
+        return (
+            bashmenu_tui::ResolvedThemeStyles::builtin_default(),
+            bashmenu_tui::ResolvedSyntaxPalette::builtin_default(),
+        );
     }
     let active_theme = if bashmenu_core::is_random_theme_spec(requested) {
         bashmenu_core::pick_random_theme(&themes).map(|(_, t)| t)
     } else {
         themes.get(requested)
     };
-    active_theme
-        .map(bashmenu_tui::ResolvedSyntaxPalette::from_theme)
-        .unwrap_or_else(bashmenu_tui::ResolvedSyntaxPalette::builtin_default)
+    let use_nerd = cfg.settings.use_nerd_fonts.unwrap_or(true);
+    match active_theme {
+        Some(theme) => (
+            bashmenu_tui::ResolvedThemeStyles::from_theme(theme, use_nerd),
+            bashmenu_tui::ResolvedSyntaxPalette::from_theme(theme),
+        ),
+        None => (
+            bashmenu_tui::ResolvedThemeStyles::builtin_default(),
+            bashmenu_tui::ResolvedSyntaxPalette::builtin_default(),
+        ),
+    }
 }
 
 /// Highlights a multi-line source document into ANSI-colored text using `syntect`

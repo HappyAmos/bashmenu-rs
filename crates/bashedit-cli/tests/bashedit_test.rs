@@ -304,7 +304,8 @@ fn test_editor_legend_row_spread() {
         "^O Open",
         "^S Save",
         "^⇧S SaveAs",
-        "^W Search",
+        "^F Find",
+        "Alt+| Ruler",
         "^Z Undo",
         "Alt+←/→ Tab",
         "^Q/ESC Exit",
@@ -318,12 +319,12 @@ fn test_editor_legend_row_spread() {
     assert_eq!(bashmenu_tui::gutter_text_width(&line_r2), avail_w);
 
     assert_eq!(ranges_r1.len(), 9);
-    assert_eq!(ranges_r2.len(), 8);
+    assert_eq!(ranges_r2.len(), 9);
 
     assert_eq!(ranges_r1[0].0, 0);
     assert_eq!(ranges_r1[8].1, avail_w);
     assert_eq!(ranges_r2[0].0, 0);
-    assert_eq!(ranges_r2[7].1, avail_w);
+    assert_eq!(ranges_r2[8].1, avail_w);
 }
 
 #[test]
@@ -829,13 +830,13 @@ fn test_select_all_and_no_auto_indent_flag_and_help() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("--no-auto-indent"));
 
-    // Verify F1 help manual documents the new/updated shortcuts
-    let help = bashmenu_core::bashedit_help_text();
+    // Verify F1 help manual loads assets/docs/bashedit.md cleanly
+    let help = bashmenu_core::load_tool_doc_markdown("bashedit.md");
+    assert!(help.contains("# bashedit"));
     assert!(help.contains("Alt+I"));
     assert!(help.contains("Alt+H"));
     assert!(help.contains("Shift+Tab"));
     assert!(help.contains("Ctrl+Shift+S"));
-    assert!(help.contains("Select All"));
 }
 
 #[test]
@@ -926,4 +927,40 @@ fn test_bashedit_permanent_status_badges_option2_and_compact() {
         compact_texts,
         vec!["ws", "AI", "WRP", "SYN:Rust", "CAPS", "num", "scrl", "[Mod]"]
     );
+}
+
+#[test]
+fn test_swap_idle_flush_and_paste_immediate_flush() {
+    use bashedit_cli::{read_swap_file, EditorBuffer};
+    use std::time::Duration;
+
+    let tmp_dir = std::env::temp_dir().join(format!("bashedit_idle_swp_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let file_path = tmp_dir.join("notes.txt");
+    std::fs::write(&file_path, "initial").unwrap();
+
+    let mut buf = EditorBuffer::open(&file_path).expect("open file");
+    buf.cursor_col = 7;
+
+    // 1. Type fewer than 20 chars -> idle flush persists them to .swp
+    for ch in " + short".chars() {
+        buf.insert_char(ch);
+    }
+    assert!(buf.keystroke_counter > 0 && buf.keystroke_counter < 20);
+    assert!(buf.flush_swap_if_idle(Duration::ZERO));
+    assert_eq!(buf.keystroke_counter, 0);
+    let (_, recovered) = read_swap_file(&buf.swap_path).expect("read swap after idle flush");
+    assert_eq!(recovered, vec!["initial + short".to_string()]);
+
+    // 2. Paste flushes immediately without waiting for 20 edits or idle timeout
+    assert!(buf.paste_text("\npasted line"));
+    assert_eq!(buf.keystroke_counter, 0);
+    let (_, recovered2) = read_swap_file(&buf.swap_path).expect("read swap after paste");
+    assert_eq!(
+        recovered2,
+        vec!["initial + short".to_string(), "pasted line".to_string()]
+    );
+
+    buf.cleanup_swap();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

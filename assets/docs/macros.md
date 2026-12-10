@@ -3,6 +3,7 @@
 <a id="index"></a>
 ## Index
 
+- [← Documentation Index](index.md)
 - [Dynamic Input Directives](#input-directives)
 - [Picker Path Modifiers](#picker-modifiers)
 - [System, Path & Built-In Placeholders](#placeholders)
@@ -124,8 +125,10 @@ plugins, modals, and `[IMH]` documents.
 | `{battery_stat}` / `{battery_status}` | Charging state (`Charging`, `Discharging`, `Full`, or `N/A`; 5-second cache). |
 | `{localip}` | Primary outbound IPv4 address (cached with TTL). |
 | `{theme}` | Active color theme name from `bashmenu.yml`. |
-| `{layout}` | Active HTML layout name without `.html` (e.g., `menu`, `top-status`). |
+| `{layout}` | Active HTML layout name without `.html` (e.g., `menu`, `menu-top-status`). |
 | `{layout_file}` | Full path to the active HTML layout file. |
+| `{note_layout}` | Active HTML note layout name without `.html` (e.g., `note-layout`). |
+| `{note_layout_file}` | Full path to the active HTML note layout file. |
 | `{version}` | Application version string. |
 | `{color_mode}` | Detected terminal color depth (`8 color`, `16 color`, `256 color`, `truecolor`). |
 | `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, or `serial console (tty)`). |
@@ -142,17 +145,33 @@ plugins, modals, and `[IMH]` documents.
 | `{toast:SECS:"Msg"}` / `{toast:"Msg"}` | Shows a non-blocking toast notification for `SECS` seconds and expands to an empty string. |
 | `{env}` / `{environment}` | Opens an environment overview table showing active config paths, version, theme, and layout. |
 | `{info:<path>}` / `{imarkdown:<path>}` | Opens a Markdown or `[IMH]` document in a scrollable popup modal (supports YAML frontmatter `title`, `width`, `height`, `interactive`). |
+| `{menu: <path>}` | Opens an external `.mnu` file located anywhere on the system as a live submenu (supports nested placeholders like `{home}`, `{config_dir}`, `~`, and relative paths resolved against the active `.mnu` directory first; works in `bashmenu.mnu` and `shortcuts.yml`; enforces cycle detection and `settings.max_menu_depth`). |
 | `{concat: "a": "b"}` | Joins two or more colon-separated strings or nested macros. |
 | `{{placeholder}}` | Double-brace escape: renders literal `{placeholder}` without expanding it (e.g., `{{user}}` → `{user}`). |
 
 ### Built-In Action Macros
 
-Use these in `shortcuts.yml` (`type: builtin`) or menu items:
+Use these in `shortcuts.yml` (`type: builtin`) or `bashmenu.mnu` (`type: builtin`):
 
-`{help}`, `{theme_picker}`, `{layout_picker}`, `{text_editor}`,
-`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
-`{theme_editor}`, `{shortcut_editor}`, `{back}`, `{select}`, and
-`{toggle_gutter}`.
+| Macro | Action |
+| :--- | :--- |
+| `{help}` | Open contextual help modal. |
+| `{theme_picker}` | Open the interactive theme selector modal. |
+| `{layout_picker}` | Open the HTML menu layout picker modal. |
+| `{note_layout_picker}` | Open the HTML note layout picker modal. |
+| `{text_editor}` | Launch `bashedit` text editor. |
+| `{menu_editor}` | Launch `menuedit` menu editor. |
+| `{refresh}` | Refresh menu, plugins, and command cache. |
+| `{keys_toggle}` | Toggle menu shortcut hints. |
+| `{user_gutter}` | Toggle user-configured status gutter. |
+| `{theme_editor}` | Launch `themeedit` theme editor. |
+| `{shortcut_editor}` | Launch `shortcutedit` keyboard shortcut editor. |
+| `{env}` | Open the environment overview modal. |
+| `{back}` | Return to the parent menu. |
+| `{select}` | Activate the highlighted menu item. |
+| `{toggle_gutter}` | Expand or collapse the bottom help gutter. |
+| `{export_config}` | Open a Save-As picker to export the active config folder as a `.zip` bundle. |
+| `{import_config}` | Open a file picker to import a `.zip` config bundle and live-reload. |
 
 ---
 

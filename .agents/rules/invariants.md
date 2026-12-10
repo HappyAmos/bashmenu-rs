@@ -15,6 +15,9 @@
   what makes the program work—or break—in plain, simple English.
 - **Root-Cause Approval Gate:** Report cause and proposed fix first; wait for
   approval before editing.
+- **Plan & Pacing Gate:** Stay strictly in plan mode until the user gives
+  explicit `"Go"`; execute multi-app rollouts piecemeal (one app at a time)
+  when requested without rushing ahead.
 - **Desktop Notifications:** After any merge—or anytime the user asks to be
   notified when a task finishes—run `notify-send "<title>" "<message>"`
   (best-effort).
@@ -42,7 +45,8 @@
   from `{config_dir}` (real dirs, no symlinks; `{notebooks_dir}`=`{config_dir}`
   w/ `--repo`); `{cache_dir}`=`~/.cache/bashmenu`; `{bashmenu_dir}` removed.
   Defaults live strictly in `defaults/`. With `--repo`/`-r` or `--local`, never
-  query/probe/fallback to `~/.config/bashmenu`.
+  query/probe/fallback to `~/.config/bashmenu` — including asset/wallpaper
+  resolvers (`resolve_wallpaper_path` must honor `get_runtime_path_mode()`).
 - **Config Persistence & Macros:** Save `bashmenu.yml` via `save_config`
   (preserves `CONFIG_HEADER`); no flat dotted keys in `extra`/`user` (use
   nested `serde_json::Map` via `serde-saphyr`). `{version}`=root `Cargo.toml`
@@ -76,11 +80,15 @@
 - **`menuedit` & `bashedit`:**
   - `menuedit`: `a`/`Insert` add, `d`/`D` duplicate below (`" (Copy)"`),
     `Delete` confirm, `t`/`Ctrl+T` mutate type & prune obsolete fields, `<F4>`
-    syncs `--select-path`/`--select-title`/`--title-chain`.
+    syncs `--select-path`/`--select-title`/`--title-chain`. `Add` inserts as
+    first child when submenu is expanded or sibling below when collapsed (`F6`
+    Import pre-selects matching radio option); `F7` Export preserves top-level
+    `icon:` under `title:` and confirms overwrites.
   - `bashedit`: colocated `.<filename>.swp` (never `/tmp`), dead PID recovers,
-    live PID warns + read-only; desktop keys (`Ctrl+A`, `Ctrl+Shift+S`,
-    `Shift+Tab`, `Alt+I`, `Alt+H`); single save toast (`std::mem::take`);
-    `<F6>` delegates to `bmpager --markdown --no-file --remote-images --base-dir <dir> <tmp>`; undo cap 100.
+    live PID warns + read-only, flushes every 20 edits / 2s idle / on paste,
+    left-truncates long filenames in `SwapRecovery`; desktop keys (`Ctrl+A`,
+    `Ctrl+Shift+S`, `Shift+Tab`, `Alt+I`, `Alt+H`); single save toast
+    (`std::mem::take`); `<F6>` delegates to `bmpager --markdown --no-file --remote-images --base-dir <dir> <tmp>`; undo cap 100.
 
 ## 3. Terminal Safety, UI & Performance
 - **Terminal & Child TUIs:** Call `install_panic_hook()` before raw mode. Use
@@ -97,6 +105,18 @@
   `<F5>` refresh keeps cached plugins visible until new output arrives. Marquee
   overflowing text (`get_marquee_slice`, 4-tick delay, paused in modals;
   `TextInput` exempted).
+- **HTML Layouts (Shared `bashmenu-tui::layout`):** Follow strict W3C HTML
+  specs (nested tables inside `<td><table><tbody>...</tbody></table></td>`,
+  never bare `<td><tbody>`). Every HTML-driven binary MUST use the recursive
+  stack parser (`parse_layout_template`), recursive solver
+  (`solve_section_tree`), and `render_extra_layout_items` so EVERY HTML tag,
+  nested table, bordered container `<td>`, and unrecognized mixed-row sibling
+  `<td>` renders with zero exceptions. Use `<html lang="{locale.lang}"
+  dir="{locale.dir}">` (no hardcoded `lang="en"` except forced-locale presets),
+  `<program-name>.html` naming, required `src="..."` in parent HTML for
+  sub-layouts (never hardcoded in Rust), mutually disjoint validators +
+  `ymlcheck -H`, `settings.<tool>_layout` / `theme.<tool>_layout` / `--layout`,
+  and a matching `themeedit` Theme-category layout picker.
 - **Modals, Mouse & Components:** Handle `MouseEventKind::Down(MouseButton::Left)`
   directly; test `is_close_button_clicked` on `[X]`. Top-to-bottom,
   left-to-right tab order; wrap/clamp modal text (`wrap_prompt_text`); modal
@@ -121,7 +141,8 @@
   - `cheat`: `-w`/`--web [QUERY]` via `curl` (`https://cheat.sh`, attributed in
     help/docs), `-t`/`--tty` stdout.
   - CLI `--help`: `preinit_locale_from_args`, `t!("cli.<tool>.*")`, 100%
-    `en_us`/`es_es` parity (`ymlcheck -l`), aligned option columns (no bleed).
+    `en_us`/`es_es`/`ar_sa` parity (`cargo run -p ymlcheck-cli -- -l locales/*.yml`),
+    aligned option columns (no bleed).
 
 ## 4. Safety, Quality & Documentation
 - **Pre-Commit Suite:** `cargo fmt --all --check`, `cargo clippy --workspace
@@ -150,6 +171,7 @@
   (`bashmenu`, `ymlcheck`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`,
   `bmpager`, `cheat`) + `bm` symlink + `bashmenu.1`; non-destructive config
   seed; `--merge` (`menuedit --merge` + `.bak` + `ymlcheck -m` rollback);
-  `--update-menu` (`.bak`); summary banner lists `cheat`.
+  `--update-menu` (`.bak`); `--notify` (best-effort `notify-send` on finish);
+  summary banner lists `cheat`.
 - **`uninstall.sh`:** Remove all 8 binaries + `bm` + `bashmenu.1`; prompt keep
   `~/.config/bashmenu` (`[Y/n]`); support `-k`/`--keep-*`, `--remove-*`, `-y`.

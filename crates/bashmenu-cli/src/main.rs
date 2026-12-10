@@ -61,9 +61,27 @@ fn push_error_toast(toast_rack: &mut ToastRack, title: &str, message: String, ti
 /// Persists `config` to `path`, surfacing any save block or I/O failure as an
 /// error toast.
 fn save_config_or_toast(path: &Path, config: &BashMenuConfig, toast_rack: &mut ToastRack) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
     if let Err(e) = save_config(path, config) {
         let title = t!("bashmenu.toast_config_save_blocked");
         push_error_toast(toast_rack, &title, e.to_string(), 6.0);
+    }
+}
+
+fn save_notebook_or_toast(
+    path: impl AsRef<Path>,
+    nb: &bashmenu_core::NotebookSchema,
+    toast_rack: &mut ToastRack,
+) -> bool {
+    match save_notebook(path, nb) {
+        Ok(()) => true,
+        Err(e) => {
+            let title = t!("bashmenu.toast_config_save_blocked");
+            push_error_toast(toast_rack, &title, e.to_string(), 6.0);
+            false
+        }
     }
 }
 
@@ -133,57 +151,6 @@ fn resolve_configured_theme<'a>(
     }
 }
 
-/// Displays an interactive 3-button confirmation modal (`<Yes> <No> <Cancel>`)
-/// when `bashmenu --local` is launched in a directory containing no configuration files.
-fn prompt_local_workspace_init(local_dir: &Path) -> Result<ConfirmChoice> {
-    use std::io::IsTerminal;
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Ok(ConfirmChoice::Yes);
-    }
-
-    let mut guard = TerminalGuard::init()?;
-    let styles = ResolvedThemeStyles::builtin_default();
-    let dir_str = local_dir.display().to_string();
-    let title = t!("bashmenu.local_init_title");
-    let message = t!("bashmenu.local_init_message", dir => &dir_str);
-    let mut modal = ConfirmModal::new(title, message);
-    let mut last_area = ratatui::layout::Rect::default();
-
-    loop {
-        guard.draw(|f| {
-            let area = f.area();
-            last_area = area;
-            modal.render(area, &styles, f.buffer_mut());
-        })?;
-
-        if event::poll(Duration::from_millis(50))? {
-            match event::read()? {
-                Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
-                    if key.code == KeyCode::Char('c')
-                        && key
-                            .modifiers
-                            .contains(crossterm::event::KeyModifiers::CONTROL)
-                    {
-                        return Ok(ConfirmChoice::Cancel);
-                    }
-                    if let Some(choice) = modal.handle_key(key.code) {
-                        return Ok(choice);
-                    }
-                }
-                Event::Mouse(mouse) => {
-                    if let Some(choice) = modal.handle_mouse(mouse, last_area) {
-                        return Ok(choice);
-                    }
-                }
-                Event::Resize(_, _) => {
-                    guard.request_clear();
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
 /// Command-line argument schema for the main `bashmenu` executable.
 #[derive(Parser, Debug)]
 #[command(
@@ -216,6 +183,26 @@ struct Cli {
     /// Load configuration files from the repository defaults directory
     #[arg(short, long)]
     repo: bool,
+
+    /// Start with zero configuration files (in-memory defaults and monochrome `[ default ]` theme)
+    #[arg(long = "no-config", conflicts_with_all = ["repo", "local"])]
+    no_config: bool,
+
+    /// Debug mode: load configuration normally, but block all saves across bashmenu and child apps
+    #[arg(short = 'N', long = "no-save")]
+    no_save: bool,
+
+    /// Export entire active configuration directory to a `.zip` bundle and exit
+    #[arg(long = "export", value_name = "FILE", conflicts_with = "import")]
+    export: Option<PathBuf>,
+
+    /// Import a configuration `.zip` bundle into the active configuration directory and exit
+    #[arg(long = "import", value_name = "FILE", conflicts_with = "export")]
+    import: Option<PathBuf>,
+
+    /// Automatically confirm overwrite prompts (e.g. for `--import`)
+    #[arg(short = 'y', long = "yes")]
+    yes: bool,
 
     /// Render full-resolution TrueColor background images directly via framebuffer
     #[arg(short, long)]
@@ -486,6 +473,8 @@ enum ActiveModal {
     ThemePicker(ThemePickerModal),
     /// Interactive HTML layout selection dialog.
     LayoutPicker(RadioModal),
+    /// Interactive HTML note layout template picker modal (`{note_layout_picker}`)
+    NoteLayoutPicker(RadioModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -555,6 +544,12 @@ enum ActiveModal {
     Radio(String, RadioModal),
     /// File or directory browser modal for items requiring path selection.
     ItemFilePicker(Box<bashmenu_core::MenuItem>, bool, FilePickerModal),
+    /// Save-As file browser for exporting the entire configuration to a `.zip` bundle.
+    ExportConfigPicker(FilePickerModal),
+    /// File browser for selecting a configuration `.zip` bundle to import.
+    ImportConfigPicker(FilePickerModal),
+    /// Overwrite warning confirmation before importing a configuration `.zip` bundle.
+    ConfirmImportConfig(PathBuf, ConfirmModal),
     /// Live process streaming output modal.
     StreamOutput(StreamOutputModal),
     /// Concurrent editing conflict resolution modal.
@@ -568,7 +563,9 @@ impl ActiveModal {
             ActiveModal::None => return None,
             ActiveModal::Help(m) => m.dialog_dimensions(area),
             ActiveModal::ThemePicker(m) => m.dialog_dimensions(area),
-            ActiveModal::LayoutPicker(m) => m.dialog_dimensions(area),
+            ActiveModal::LayoutPicker(m) | ActiveModal::NoteLayoutPicker(m) => {
+                m.dialog_dimensions(area)
+            }
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -580,6 +577,7 @@ impl ActiveModal {
             ActiveModal::NoteMarkdownRef { help, .. } => help.dialog_dimensions(area),
             ActiveModal::ConfirmDeleteNote(_, _, m)
             | ActiveModal::ConfirmItem(_, m)
+            | ActiveModal::ConfirmImportConfig(_, m)
             | ActiveModal::ConfirmInjectBlock { modal: m, .. } => m.dialog_dimensions(area),
             ActiveModal::Message(m)
             | ActiveModal::ItemMessage(_, m)
@@ -587,7 +585,9 @@ impl ActiveModal {
             ActiveModal::InteractiveForm { modal: m, .. } => m.dialog_dimensions(area),
             ActiveModal::Toggle(_, m) => m.dialog_dimensions(area),
             ActiveModal::Radio(_, m) => m.dialog_dimensions(area),
-            ActiveModal::ItemFilePicker(_, _, m) => m.dialog_dimensions(area),
+            ActiveModal::ItemFilePicker(_, _, m)
+            | ActiveModal::ExportConfigPicker(m)
+            | ActiveModal::ImportConfigPicker(m) => m.dialog_dimensions(area),
             ActiveModal::StreamOutput(m) => m.dialog_dimensions(area),
             ActiveModal::NoteConflict(m) => m.dialog_dimensions(area),
         };
@@ -598,6 +598,39 @@ impl ActiveModal {
 /// Resolves the effective HTML layout name with precedence:
 /// user `settings.layout` (when non-empty) > active `theme.layout` > `None`
 /// (which falls back to the built-in `"menu"` layout).
+/// Resolves and applies the effective menu display flags (`display_indicators`,
+/// `display_icons`, `display_shortcuts`) from user settings with theme fallback.
+fn apply_menu_display_flags(
+    menu_view: &mut MenuView,
+    config: &BashMenuConfig,
+    theme: Option<&bashmenu_core::Theme>,
+) {
+    let show_ind = config
+        .settings
+        .display_indicators
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_indicators), true);
+    let show_icon = config
+        .settings
+        .display_icons
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_icons), true);
+    let show_sc = config
+        .settings
+        .display_shortcuts
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_shortcuts), true);
+    let show_div = config
+        .settings
+        .display_dividers
+        .unwrap_or_default()
+        .resolve(theme.and_then(|t| t.display_dividers), true);
+    menu_view.set_show_indicator(show_ind);
+    menu_view.set_show_icon(show_icon);
+    menu_view.set_show_shortcuts(show_sc);
+    menu_view.set_show_dividers(show_div);
+}
+
 fn resolve_layout_name<'a>(
     cfg: &'a BashMenuConfig,
     theme: Option<&'a bashmenu_core::Theme>,
@@ -615,6 +648,26 @@ fn resolve_layout_name<'a>(
         })
 }
 
+/// Resolves the effective HTML note layout template name using precedence:
+/// user `settings.note_layout` (when non-empty) > active `theme.note_layout` > `None`
+/// (which falls back to the built-in `"note-layout"` template).
+fn resolve_note_layout_name<'a>(
+    cfg: &'a BashMenuConfig,
+    theme: Option<&'a bashmenu_core::Theme>,
+) -> Option<&'a str> {
+    cfg.settings
+        .note_layout
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            theme
+                .and_then(|t| t.note_layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+}
+
 /// Resolves a configuration or asset file path, choosing between local
 /// directory or `~/.config/bashmenu/`.
 fn resolve_file_path(target: &Path, local: bool) -> PathBuf {
@@ -622,25 +675,9 @@ fn resolve_file_path(target: &Path, local: bool) -> PathBuf {
 }
 
 /// Discovers the path to companion tools (`menuedit`, `themeedit`, `bashedit`,
-/// `bmpager`) across executable directory, `BASHMENU_DIR`, and `~/.local/bin`.
+/// `bmpager`) across the executable directory and `~/.local/bin`.
 fn locate_tool(name: &str) -> PathBuf {
-    let found = bashmenu_core::locate_companion_tool(name);
-    if found.is_file() {
-        return found;
-    }
-    if let Ok(dir) = std::env::var("BASHMENU_DIR") {
-        let candidate = PathBuf::from(&dir).join("target/release").join(name);
-        if candidate.is_file() {
-            return candidate;
-        }
-        let script_cand = PathBuf::from(&dir)
-            .join("scripts")
-            .join(format!("{}.sh", name));
-        if script_cand.is_file() {
-            return script_cand;
-        }
-    }
-    found
+    bashmenu_core::locate_companion_tool(name)
 }
 
 /// Builds the localized `clap::Command` for `bashmenu`.
@@ -657,6 +694,7 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("shortcuts", |a| a.help(t!("cli.bashmenu.shortcuts")))
         .mut_arg("local", |a| a.help(t!("cli.bashmenu.local")))
         .mut_arg("repo", |a| a.help(t!("cli.bashmenu.repo")))
+        .mut_arg("no_config", |a| a.help(t!("cli.bashmenu.no_config")))
         .mut_arg("image", |a| a.help(t!("cli.bashmenu.image")))
         .mut_arg("locale", |a| a.help(t!("cli.bashmenu.locale")))
         .mut_arg("imarkdown", |a| a.help(t!("cli.bashmenu.imarkdown")))
@@ -696,15 +734,12 @@ fn main() -> Result<()> {
         cli.imarkdown = cli.imh.take();
     }
 
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/"));
-    let user_cfg_dir = bashmenu_core::get_user_config_dir();
-    let dev_dir = bashmenu_core::resolve_dev_dir(&home, &user_cfg_dir);
-    let defaults_dir = dev_dir.join("defaults");
-
     let repo_dir = if cli.repo {
-        Some(dev_dir.clone())
+        let home = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/"));
+        let user_cfg_dir = bashmenu_core::get_user_config_dir();
+        Some(bashmenu_core::resolve_dev_dir(&home, &user_cfg_dir))
     } else {
         None
     };
@@ -715,6 +750,7 @@ fn main() -> Result<()> {
         });
         std::env::set_var("BASHMENU_REPO_DIR", rdir);
         std::env::remove_var("BASHMENU_LOCAL_DIR");
+        std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
     } else if cli.local {
         let local_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Local {
@@ -722,24 +758,108 @@ fn main() -> Result<()> {
         });
         std::env::set_var("BASHMENU_LOCAL_DIR", &local_cwd);
         std::env::remove_var("BASHMENU_REPO_DIR");
-        if !bashmenu_core::has_any_local_config(&local_cwd) {
-            bashmenu_core::init_locale_from_env(cli.locale.as_deref(), None);
-            match prompt_local_workspace_init(&local_cwd)? {
-                ConfirmChoice::Yes => {
-                    let _ = bashmenu_core::seed_local_dir_from_defaults(&local_cwd, &defaults_dir);
-                }
-                ConfirmChoice::No => {
-                    let _ = bashmenu_core::seed_local_dir_minimal(&local_cwd, &defaults_dir);
-                }
-                ConfirmChoice::Cancel => {
+        std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
+    } else if cli.no_config {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::NoConfig {
+            cwd: cwd.clone(),
+        });
+        std::env::set_var("BASHMENU_NO_CONFIG_DIR", &cwd);
+        std::env::remove_var("BASHMENU_REPO_DIR");
+        std::env::remove_var("BASHMENU_LOCAL_DIR");
+    } else {
+        bashmenu_core::set_runtime_path_mode(bashmenu_core::RuntimePathMode::Standard);
+        std::env::remove_var("BASHMENU_REPO_DIR");
+        std::env::remove_var("BASHMENU_LOCAL_DIR");
+        std::env::remove_var("BASHMENU_NO_CONFIG_DIR");
+    }
+
+    bashmenu_core::init_no_save_mode(cli.no_save);
+
+    // Handle headless --export / --import CLI operations before launching TUI
+    if cli.export.is_some() || cli.import.is_some() {
+        let target_cfg_dir = if let Some(ref rdir) = repo_dir {
+            rdir.join("defaults")
+        } else if cli.local {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        } else if cli.no_config {
+            eprintln!("Error: --export and --import cannot be used with --no-config.");
+            std::process::exit(1);
+        } else {
+            bashmenu_core::get_user_config_dir()
+        };
+
+        if let Some(ref dest_raw) = cli.export {
+            let mut dest = dest_raw.clone();
+            if dest.extension().is_none() {
+                dest.set_extension("zip");
+            }
+            match bashmenu_core::export_config_bundle(&target_cfg_dir, &dest) {
+                Ok(report) => {
+                    println!(
+                        "Exported {} file(s) from {} to {}",
+                        report.file_count,
+                        target_cfg_dir.display(),
+                        report.archive_path.display()
+                    );
                     return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("Export failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        if let Some(ref src) = cli.import {
+            let count = match bashmenu_core::inspect_config_bundle(src) {
+                Ok(n) => n,
+                Err(e) => {
+                    eprintln!("Import failed: {e}");
+                    std::process::exit(1);
+                }
+            };
+            if !cli.yes {
+                use std::io::Write;
+                eprint!(
+                    "WARNING: Continuing will overwrite all existing settings and files in {} ({} file(s) in archive). Continue? [y/N]: ",
+                    target_cfg_dir.display(),
+                    count
+                );
+                let _ = std::io::stderr().flush();
+                let mut answer = String::new();
+                if std::io::stdin().read_line(&mut answer).is_err() {
+                    eprintln!("Import cancelled.");
+                    std::process::exit(1);
+                }
+                let trimmed = answer.trim().to_ascii_lowercase();
+                if trimmed != "y" && trimmed != "yes" {
+                    println!("Import cancelled.");
+                    return Ok(());
+                }
+            }
+            match bashmenu_core::import_config_bundle(src, &target_cfg_dir) {
+                Ok(report) => {
+                    println!(
+                        "Imported {} file(s) from {} into {}",
+                        report.file_count,
+                        report.archive_path.display(),
+                        target_cfg_dir.display()
+                    );
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("Import failed: {e}");
+                    std::process::exit(1);
                 }
             }
         }
     }
 
-    // 2. Load Configuration and Menus
-    let config_path = if let Some(ref cp) = cli.config {
+    // 2. Load Configuration and Menus (strictly from the active mode — zero fallbacks)
+    let config_path = if cli.no_config {
+        PathBuf::new()
+    } else if let Some(ref cp) = cli.config {
         resolve_file_path(cp, cli.local)
     } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/bashmenu.yml")
@@ -749,39 +869,19 @@ fn main() -> Result<()> {
         bashmenu_core::get_user_config_dir().join("bashmenu.yml")
     };
     let mut startup_config_err: Option<String> = None;
-    let mut config = if config_path.exists() {
+    let mut config = if cli.no_config {
+        BashMenuConfig::default()
+    } else if config_path.exists() {
         match load_config(&config_path) {
             Ok(c) => c,
             Err(e) => {
                 startup_config_err =
                     Some(format!("Failed to parse {}: {}", config_path.display(), e));
-                let dev_cfg = defaults_dir.join("bashmenu.yml");
-                if dev_cfg.exists() && dev_cfg != config_path {
-                    load_config(&dev_cfg).unwrap_or_default()
-                } else {
-                    BashMenuConfig::default()
-                }
-            }
-        }
-    } else if cli.local {
-        let def_cfg = defaults_dir.join("bashmenu.yml");
-        if def_cfg.is_file() {
-            load_config(&def_cfg).unwrap_or_default()
-        } else {
-            BashMenuConfig::default()
-        }
-    } else {
-        let vanilla_cfg = bashmenu_core::resolve_app_path("bashmenu.yml");
-        if vanilla_cfg.exists() && vanilla_cfg != config_path {
-            if let Ok(c) = load_config(&vanilla_cfg) {
-                let _ = bashmenu_core::save_config(&config_path, &c);
-                c
-            } else {
                 BashMenuConfig::default()
             }
-        } else {
-            BashMenuConfig::default()
         }
+    } else {
+        BashMenuConfig::default()
     };
 
     bashmenu_core::init_locale_from_env(cli.locale.as_deref(), config.settings.locale.as_deref());
@@ -790,7 +890,9 @@ fn main() -> Result<()> {
         config.theme = t;
     }
 
-    let menu_path = if let Some(ref mp) = cli.menu {
+    let menu_path = if cli.no_config && cli.menu.is_none() {
+        PathBuf::new()
+    } else if let Some(ref mp) = cli.menu {
         resolve_file_path(mp, cli.local)
     } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/bashmenu.mnu")
@@ -799,87 +901,58 @@ fn main() -> Result<()> {
     } else {
         bashmenu_core::get_user_config_dir().join("bashmenu.mnu")
     };
-    let menu = if menu_path.exists() {
+    let menu = if cli.no_config && cli.menu.is_none() {
+        MenuSchema::default()
+    } else if menu_path.exists() {
         load_menu(&menu_path).unwrap_or_default()
-    } else if cli.local {
-        let def_menu = defaults_dir.join("bashmenu.mnu");
-        if def_menu.is_file() {
-            load_menu(&def_menu).unwrap_or_default()
-        } else {
-            MenuSchema::default()
-        }
     } else {
-        let vanilla_menu = bashmenu_core::resolve_app_path("bashmenu.mnu");
-        if vanilla_menu.exists() && vanilla_menu != menu_path {
-            if let Ok(m) = load_menu(&vanilla_menu) {
-                let _ = bashmenu_core::save_menu(&menu_path, &m);
-                m
-            } else {
-                MenuSchema::default()
-            }
-        } else {
-            MenuSchema::default()
-        }
+        MenuSchema::default()
     };
 
-    let shortcuts_path = if let Some(ref sp) = cli.shortcuts {
+    let shortcuts_path = if cli.no_config && cli.shortcuts.is_none() {
+        PathBuf::new()
+    } else if let Some(ref sp) = cli.shortcuts {
         resolve_file_path(sp, cli.local)
     } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/shortcuts.yml")
     } else {
         resolve_shortcuts_path(cli.local)
     };
-    let shortcuts_cfg = if shortcuts_path.exists() {
+    let shortcuts_cfg = if cli.no_config && cli.shortcuts.is_none() {
+        ShortcutsConfig::default()
+    } else if shortcuts_path.exists() {
         load_shortcuts(&shortcuts_path).unwrap_or_default()
-    } else if cli.local {
-        let def_sc = defaults_dir.join("shortcuts.yml");
-        if def_sc.is_file() {
-            load_shortcuts(&def_sc).unwrap_or_default()
-        } else {
-            ShortcutsConfig::default()
-        }
     } else {
         ShortcutsConfig::default()
     };
     let mut shortcut_dispatcher = ShortcutDispatcher::new(shortcuts_cfg.clone());
 
     // 3. Load Themes
-    let themes_path = if let Some(ref rdir) = repo_dir {
+    let themes_path = if cli.no_config {
+        PathBuf::new()
+    } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/bashmenu.themes")
     } else if cli.local {
         PathBuf::from("./bashmenu.themes")
     } else {
-        let user_themes = bashmenu_core::get_user_config_dir().join("bashmenu.themes");
-        if user_themes.exists() {
-            user_themes
-        } else {
-            resolve_file_path(Path::new("bashmenu.themes"), false)
-        }
+        bashmenu_core::get_user_config_dir().join("bashmenu.themes")
     };
-    let mut themes = if themes_path.exists() {
+    let mut themes = if cli.no_config {
+        Default::default()
+    } else if themes_path.exists() {
         load_themes(&themes_path).unwrap_or_default()
-    } else if cli.local {
-        let def_themes = defaults_dir.join("bashmenu.themes");
-        if def_themes.is_file() {
-            load_themes(&def_themes).unwrap_or_default()
-        } else {
-            Default::default()
-        }
     } else {
         Default::default()
     };
 
-    let cheat_path = if let Some(ref rdir) = repo_dir {
+    let cheat_path = if cli.no_config {
+        PathBuf::new()
+    } else if let Some(ref rdir) = repo_dir {
         rdir.join("defaults/cheat.yml")
     } else if cli.local {
         PathBuf::from("./cheat.yml")
     } else {
-        let user_cheat = bashmenu_core::get_user_config_dir().join("cheat.yml");
-        if user_cheat.exists() {
-            user_cheat
-        } else {
-            bashmenu_core::resolve_app_path(Path::new("cheat.yml"))
-        }
+        bashmenu_core::get_user_config_dir().join("cheat.yml")
     };
 
     // Direct Linux Framebuffer (/dev/fb0) detection, desktop terminal guard, & setup
@@ -942,6 +1015,9 @@ fn main() -> Result<()> {
     };
 
     let resolve_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
+        if cli.no_config {
+            return (bashmenu_tui::load_default_menu_layout(), None);
+        }
         let layout_name = resolve_layout_name(cfg, theme);
         // Strict mode isolation:
         // - Normal mode: ~/.config/bashmenu/layouts/
@@ -951,6 +1027,22 @@ fn main() -> Result<()> {
     };
     let (initial_layout, initial_layout_warn) = resolve_layout(&config, active_theme);
     let mut active_layout_name = initial_layout.name.clone();
+
+    let resolve_note_layout = |cfg: &BashMenuConfig, theme: Option<&bashmenu_core::Theme>| {
+        if cli.no_config {
+            return (bashmenu_tui::load_default_note_layout(), None);
+        }
+        let note_layout_name = resolve_note_layout_name(cfg, theme);
+        bashmenu_tui::load_named_note_layout(
+            note_layout_name,
+            Some(active_config_dir.as_path()),
+            None,
+        )
+    };
+    let (mut active_note_layout, _initial_note_layout_warn) =
+        resolve_note_layout(&config, active_theme);
+    let mut active_note_layout_name = active_note_layout.name.clone();
+    bashmenu_tui::init_active_modal_layouts(Some(&config.settings), active_theme);
 
     macro_rules! make_macro_ctx {
         ($cfg:expr) => {{
@@ -967,7 +1059,8 @@ fn main() -> Result<()> {
                 )
                 .with_color_mode(active_color_mode)
                 .with_tty_mode(active_tty_mode.clone())
-                .with_layout(active_layout_name.clone());
+                .with_layout(active_layout_name.clone())
+                .with_note_layout(active_note_layout_name.clone());
             if let Some(ref rdir) = repo_dir {
                 ctx = ctx.with_dev_dir(rdir.clone());
             }
@@ -1001,11 +1094,14 @@ fn main() -> Result<()> {
         .with_shortcuts(shortcuts_cfg.shortcuts.clone())
         .with_leader_key(shortcuts_cfg.leader_key.clone())
         .with_allow_command_macros(!cli.local);
+    let root_menu_canonical = std::fs::canonicalize(&menu_path)
+        .unwrap_or_else(|_| menu_path.clone())
+        .to_string_lossy()
+        .to_string();
+    menu_view.set_root_source_file(root_menu_canonical);
     let initial_wallpaper = config.resolve_wallpaper(active_theme);
     menu_view.set_wallpaper(initial_wallpaper.clone());
-    if let Some(show) = config.settings.show_menu_shortcuts {
-        menu_view.set_show_shortcuts(show);
-    }
+    apply_menu_display_flags(&mut menu_view, &config, active_theme);
     let mut active_modal = ActiveModal::None;
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
@@ -1149,7 +1245,7 @@ fn main() -> Result<()> {
         let modal_speed = TransitionSpeed::parse(Some(modal_speed_str));
         let modal_anim = ModalAnimation::parse(config.settings.modal_animation.as_deref());
         let modal_anim_enabled = !standalone_imarkdown
-            && modal_anim == ModalAnimation::Zoom
+            && modal_anim != ModalAnimation::None
             && modal_speed != TransitionSpeed::Custom(0);
 
         // Drain plugin background updates
@@ -1461,7 +1557,9 @@ fn main() -> Result<()> {
         let marquee_interval = config.settings.marquee_speed_duration();
         let radio_modal_open = matches!(
             active_modal,
-            ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+            ActiveModal::Radio(_, _)
+                | ActiveModal::LayoutPicker(_)
+                | ActiveModal::NoteLayoutPicker(_)
         );
         let marquee_active = (matches!(active_modal, ActiveModal::None)
             && !shortcut_dispatcher.is_leader_pending()
@@ -1470,9 +1568,9 @@ fn main() -> Result<()> {
         if marquee_active && last_marquee_tick.elapsed() >= marquee_interval {
             let ticked = match &mut active_modal {
                 ActiveModal::None => menu_view.tick_marquee(),
-                ActiveModal::Radio(_, modal) | ActiveModal::LayoutPicker(modal) => {
-                    modal.tick_marquee()
-                }
+                ActiveModal::Radio(_, modal)
+                | ActiveModal::LayoutPicker(modal)
+                | ActiveModal::NoteLayoutPicker(modal) => modal.tick_marquee(),
                 _ => false,
             };
             if ticked {
@@ -1522,12 +1620,23 @@ fn main() -> Result<()> {
 
             if let Some(target_rect) = modal_grow_rect {
                 pending_modal_grow = false;
-                let _ = guard.animate_modal_grow(
+                let _ = guard.animate_modal_open(
+                    modal_anim,
                     modal_anchor,
                     target_rect,
-                    &styles,
+                    &modal_styles,
                     modal_speed,
                     |f| menu_view.render(f.area(), f.buffer_mut()),
+                    |f| {
+                        render_active_modal_into(
+                            &mut active_modal,
+                            &shortcut_dispatcher,
+                            &active_note_layout,
+                            &modal_styles,
+                            f.area(),
+                            f.buffer_mut(),
+                        );
+                    },
                 );
             }
 
@@ -1545,80 +1654,14 @@ fn main() -> Result<()> {
                 } else {
                     menu_view.render(f.area(), f.buffer_mut());
                 }
-                match &mut active_modal {
-                    ActiveModal::None => {
-                        shortcut_dispatcher.render_leader_popup(
-                            f.area(),
-                            &modal_styles,
-                            f.buffer_mut(),
-                        );
-                    }
-                    ActiveModal::Help(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ThemePicker(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::LayoutPicker(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Input(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteViewer(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteEditor(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteMarkdownRef { help, .. } => {
-                        help.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NewNoteTitle(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::RenameNoteTitle(_, _, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfirmDeleteNote(_, _, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfirmItem(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfirmInjectBlock { modal, .. } => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Message(modal)
-                    | ActiveModal::ItemMessage(_, modal)
-                    | ActiveModal::RpcMessage(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::InteractiveForm { modal, .. } => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Toggle(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ConfigInput(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ParamInput(_, modal) | ActiveModal::RpcParam(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::Radio(_, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::ItemFilePicker(_, _, modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::StreamOutput(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                    ActiveModal::NoteConflict(modal) => {
-                        modal.render(f.area(), &modal_styles, f.buffer_mut());
-                    }
-                }
+                render_active_modal_into(
+                    &mut active_modal,
+                    &shortcut_dispatcher,
+                    &active_note_layout,
+                    &modal_styles,
+                    f.area(),
+                    f.buffer_mut(),
+                );
                 // Render non-blocking toast notifications on top
                 toast_rack.render(f.area(), &toast_styles, f.buffer_mut());
             };
@@ -1665,7 +1708,9 @@ fn main() -> Result<()> {
             && menu_view.has_active_marquee())
             || matches!(
                 active_modal,
-                ActiveModal::Radio(_, _) | ActiveModal::LayoutPicker(_)
+                ActiveModal::Radio(_, _)
+                    | ActiveModal::LayoutPicker(_)
+                    | ActiveModal::NoteLayoutPicker(_)
             ) {
             Some(marquee_interval.saturating_sub(last_marquee_tick.elapsed()))
         } else {
@@ -1733,7 +1778,9 @@ fn main() -> Result<()> {
                 }
             }
             if let Event::Key(k) = &ev {
-                if k.kind == crossterm::event::KeyEventKind::Release {
+                if k.kind == crossterm::event::KeyEventKind::Release
+                    || matches!(k.code, KeyCode::Modifier(_))
+                {
                     continue;
                 }
                 let is_ctrl_g = matches!(active_modal, ActiveModal::None)
@@ -1803,10 +1850,15 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            apply_menu_display_flags(&mut menu_view, &config, resolved_t);
                             let (new_layout, layout_warn) =
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
                             menu_view.set_layout(new_layout);
+                            let (new_note_layout, _) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
                             if let Some(ref tmpl) = config.settings.status_gutter {
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
@@ -1850,6 +1902,10 @@ fn main() -> Result<()> {
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
                             menu_view.set_layout(new_layout);
+                            let (new_note_layout, _) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
                             if let Some(ref tmpl) = config.settings.status_gutter {
                                 let mut ctx = make_macro_ctx!(&config);
                                 ctx.window_width = size.width as usize;
@@ -1870,6 +1926,44 @@ fn main() -> Result<()> {
                                         layout => display_name
                                     ),
                                     Some(t!("bashmenu.layout_picker_title")),
+                                    config.settings.toast_timeout.unwrap_or(3.0),
+                                ));
+                            }
+                        }
+                        active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::NoteLayoutPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => None,
+                    };
+                    if let Some(opt_layout) = chosen {
+                        if let Some(selected) = opt_layout {
+                            let trimmed = selected.trim();
+                            config.settings.note_layout = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed.to_string())
+                            };
+                            save_config_or_toast(&config_path, &config, &mut toast_rack);
+                            menu_view.set_config(config.clone());
+                            let (new_note_layout, layout_warn) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
+                            if let Some(warn_msg) = layout_warn {
+                                push_error_toast(&mut toast_rack, "Note Layout", warn_msg, 6.0);
+                            } else {
+                                let display_name = if trimmed.is_empty() {
+                                    format!("[ default ] ({active_note_layout_name}.html)")
+                                } else {
+                                    format!("{active_note_layout_name}.html")
+                                };
+                                toast_rack.add(ToastNotification::new(
+                                    format!("Note layout set to {display_name}"),
+                                    Some("Select Note Layout".to_string()),
                                     config.settings.toast_timeout.unwrap_or(3.0),
                                 ));
                             }
@@ -1921,7 +2015,8 @@ fn main() -> Result<()> {
                                         ..Default::default()
                                     },
                                 );
-                                let _ = save_notebook(&modal.filepath, &nb);
+                                let _ =
+                                    save_notebook_or_toast(&modal.filepath, &nb, &mut toast_rack);
                             }
                         }
                         NoteViewerAction::Edit => {
@@ -2019,8 +2114,13 @@ fn main() -> Result<()> {
                                                         ..Default::default()
                                                     },
                                                 );
-                                                let _ = save_notebook(&modal.filepath, &nb);
-                                                NoteSwapFile::remove(p, &modal.title);
+                                                if save_notebook_or_toast(
+                                                    &modal.filepath,
+                                                    &nb,
+                                                    &mut toast_rack,
+                                                ) {
+                                                    NoteSwapFile::remove(p, &modal.title);
+                                                }
                                                 let sub =
                                                     build_notebook_submenu(&modal.filepath, &nb);
                                                 menu_view.reload_current_notebook(
@@ -2114,8 +2214,13 @@ fn main() -> Result<()> {
                                             ..Default::default()
                                         },
                                     );
-                                    let _ = save_notebook(modal.filepath.as_str(), &nb);
-                                    NoteSwapFile::remove(p, &modal.title);
+                                    if save_notebook_or_toast(
+                                        modal.filepath.as_str(),
+                                        &nb,
+                                        &mut toast_rack,
+                                    ) {
+                                        NoteSwapFile::remove(p, &modal.title);
+                                    }
                                     let sub = build_notebook_submenu(modal.filepath.as_str(), &nb);
                                     menu_view.reload_current_notebook(
                                         sub.items,
@@ -2204,7 +2309,11 @@ fn main() -> Result<()> {
                             if !trimmed.is_empty() && trimmed != old_title.as_str() {
                                 if let Ok(mut nb) = load_notebook(filepath.as_str()) {
                                     if rename_note(&mut nb, old_title.as_str(), trimmed) {
-                                        let _ = save_notebook(filepath.as_str(), &nb);
+                                        let _ = save_notebook_or_toast(
+                                            filepath.as_str(),
+                                            &nb,
+                                            &mut toast_rack,
+                                        );
                                         let sub = build_notebook_submenu(filepath.as_str(), &nb);
                                         menu_view.reload_current_notebook(sub.items, Some(trimmed));
                                     }
@@ -2224,7 +2333,11 @@ fn main() -> Result<()> {
                         if choice.is_yes() {
                             if let Ok(mut nb) = load_notebook(filepath.as_str()) {
                                 if delete_note(&mut nb, note_title.as_str()) {
-                                    let _ = save_notebook(filepath.as_str(), &nb);
+                                    let _ = save_notebook_or_toast(
+                                        filepath.as_str(),
+                                        &nb,
+                                        &mut toast_rack,
+                                    );
                                     let sub = build_notebook_submenu(filepath.as_str(), &nb);
                                     menu_view.reload_current_notebook(sub.items, None);
                                 }
@@ -3053,6 +3166,21 @@ fn main() -> Result<()> {
                                     push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                                 }
                             }
+                            if matches!(
+                                key_path.as_str(),
+                                "settings.display_indicators"
+                                    | "settings.display_icons"
+                                    | "settings.display_shortcuts"
+                                    | "settings.display_dividers"
+                            ) {
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                apply_menu_display_flags(&mut menu_view, &config, resolved_t);
+                            }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
                                     config.settings.status_gutter.clone().unwrap_or_default();
@@ -3120,6 +3248,21 @@ fn main() -> Result<()> {
                                 if let Some(warn_msg) = layout_warn {
                                     push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                                 }
+                            }
+                            if matches!(
+                                key_path.as_str(),
+                                "settings.display_indicators"
+                                    | "settings.display_icons"
+                                    | "settings.display_shortcuts"
+                                    | "settings.display_dividers"
+                            ) {
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                apply_menu_display_flags(&mut menu_view, &config, resolved_t);
                             }
                             if key_path == "settings.status_gutter" {
                                 let new_gutter =
@@ -3272,6 +3415,125 @@ fn main() -> Result<()> {
                             pending_action = Some(MenuAction::Execute(resolved_item));
                         } else {
                             active_modal = ActiveModal::None;
+                        }
+                    }
+                }
+                ActiveModal::ExportConfigPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Paste(text) => {
+                            modal.handle_paste(text.as_str());
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_path) = chosen {
+                        active_modal = ActiveModal::None;
+                        if let Some(mut dest) = opt_path {
+                            if dest.extension().is_none() {
+                                dest.set_extension("zip");
+                            }
+                            match bashmenu_core::export_config_bundle(&active_config_dir, &dest) {
+                                Ok(report) => {
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Export Configuration".to_string()),
+                                        message: format!(
+                                            "Exported {} file(s) to {}",
+                                            report.file_count,
+                                            report.archive_path.display()
+                                        ),
+                                        severity: ToastSeverity::Information,
+                                        timeout_secs: config.settings.toast_timeout.unwrap_or(5.0),
+                                    });
+                                }
+                                Err(e) => {
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        "Export Failed",
+                                        e.to_string(),
+                                        6.0,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                ActiveModal::ImportConfigPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Paste(text) => {
+                            modal.handle_paste(text.as_str());
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_path) = chosen {
+                        if let Some(src_path) = opt_path {
+                            match bashmenu_core::inspect_config_bundle(&src_path) {
+                                Ok(count) => {
+                                    let msg = format!(
+                                        "Continuing will overwrite all existing settings and files in:\n{}\n\nArchive contains {} file(s). Continue?",
+                                        active_config_dir.display(),
+                                        count
+                                    );
+                                    active_modal = ActiveModal::ConfirmImportConfig(
+                                        src_path,
+                                        ConfirmModal::new("Import Configuration", msg),
+                                    );
+                                }
+                                Err(e) => {
+                                    active_modal = ActiveModal::None;
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        "Invalid Backup Archive",
+                                        e.to_string(),
+                                        6.0,
+                                    );
+                                }
+                            }
+                        } else {
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                }
+                ActiveModal::ConfirmImportConfig(src_path, modal) => {
+                    let choice = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => None,
+                    };
+                    if let Some(c) = choice {
+                        let import_path = src_path.clone();
+                        active_modal = ActiveModal::None;
+                        if c.is_yes() {
+                            match bashmenu_core::import_config_bundle(
+                                &import_path,
+                                &active_config_dir,
+                            ) {
+                                Ok(report) => {
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Import Configuration".to_string()),
+                                        message: format!(
+                                            "Imported {} file(s) from {}",
+                                            report.file_count,
+                                            report.archive_path.display()
+                                        ),
+                                        severity: ToastSeverity::Information,
+                                        timeout_secs: config.settings.toast_timeout.unwrap_or(5.0),
+                                    });
+                                    pending_action = Some(MenuAction::Reload);
+                                }
+                                Err(e) => {
+                                    push_error_toast(
+                                        &mut toast_rack,
+                                        "Import Failed",
+                                        e.to_string(),
+                                        6.0,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -3556,8 +3818,21 @@ fn main() -> Result<()> {
                                             .unwrap_or(MenuAction::None)
                                     } else {
                                         let item = entry.to_menu_item();
+                                        let is_ext_menu = item.r#type == MenuItemType::Menu
+                                            || item
+                                                .action
+                                                .as_deref()
+                                                .and_then(bashmenu_core::extract_menu_macro_path)
+                                                .is_some()
+                                            || item
+                                                .command
+                                                .as_deref()
+                                                .and_then(bashmenu_core::extract_menu_macro_path)
+                                                .is_some();
                                         if item.r#type == MenuItemType::Notebook {
                                             MenuAction::OpenNotebook(Box::new(item))
+                                        } else if is_ext_menu {
+                                            MenuAction::OpenExternalMenu(Box::new(item))
                                         } else {
                                             MenuAction::Execute(Box::new(item))
                                         }
@@ -3574,8 +3849,25 @@ fn main() -> Result<()> {
                                                     .unwrap_or(MenuAction::None)
                                             } else {
                                                 let item = entry.to_menu_item();
+                                                let is_ext_menu = item.r#type == MenuItemType::Menu
+                                                    || item
+                                                        .action
+                                                        .as_deref()
+                                                        .and_then(
+                                                            bashmenu_core::extract_menu_macro_path,
+                                                        )
+                                                        .is_some()
+                                                    || item
+                                                        .command
+                                                        .as_deref()
+                                                        .and_then(
+                                                            bashmenu_core::extract_menu_macro_path,
+                                                        )
+                                                        .is_some();
                                                 if item.r#type == MenuItemType::Notebook {
                                                     MenuAction::OpenNotebook(Box::new(item))
+                                                } else if is_ext_menu {
+                                                    MenuAction::OpenExternalMenu(Box::new(item))
                                                 } else {
                                                     MenuAction::Execute(Box::new(item))
                                                 }
@@ -3614,15 +3906,12 @@ fn main() -> Result<()> {
                     match action {
                         MenuAction::Help => {
                             let ctx = make_macro_ctx!(&config);
-                            let cfg_dir = ctx.effective_config_dir();
-                            let asset_cand = cfg_dir.join("assets/docs/index.md");
-                            let dev_cand = ctx.dev_dir.join("assets/docs/index.md");
-                            let doc_path = if asset_cand.exists() {
-                                asset_cand
-                            } else if dev_cand.exists() {
-                                dev_cand
+                            let doc_path = if cli.repo {
+                                ctx.dev_dir.join("assets/docs/index.md")
+                            } else if cli.no_config {
+                                PathBuf::new()
                             } else {
-                                resolve_file_path(Path::new("assets/docs/index.md"), cli.local)
+                                ctx.effective_config_dir().join("assets/docs/index.md")
                             };
                             if doc_path.exists() {
                                 let pager_bin = locate_tool("bmpager");
@@ -3637,7 +3926,11 @@ fn main() -> Result<()> {
                                 let _ = guard.suspend_keep_alt(|| {
                                     let mut cmd = Command::new(&pager_bin);
                                     bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    let _ = cmd.arg("--markdown").arg(&doc_path).status();
+                                    cmd.arg("--markdown").arg("--remote-images");
+                                    if !active_theme_name.trim().is_empty() {
+                                        cmd.arg("--theme").arg(&active_theme_name);
+                                    }
+                                    let _ = cmd.arg(&doc_path).status();
                                     Ok(())
                                 });
                                 last_interaction = Instant::now();
@@ -3667,6 +3960,59 @@ fn main() -> Result<()> {
                                     None,
                                 ));
                         }
+                        MenuAction::NoteLayoutPicker => {
+                            active_modal = ActiveModal::NoteLayoutPicker(
+                                bashmenu_tui::build_note_layout_picker_modal(
+                                    "Select Note Layout",
+                                    "Choose an HTML layout template for notes:",
+                                    config.settings.note_layout.as_deref(),
+                                    Some(active_config_dir.as_path()),
+                                    None,
+                                ),
+                            );
+                        }
+                        MenuAction::ExportConfig => {
+                            if cli.no_config {
+                                push_error_toast(
+                                    &mut toast_rack,
+                                    "Export Configuration",
+                                    "Unavailable in --no-config mode.".to_string(),
+                                    5.0,
+                                );
+                            } else {
+                                let start_dir = std::env::var("HOME")
+                                    .map(PathBuf::from)
+                                    .unwrap_or_else(|_| PathBuf::from("."));
+                                let picker = FilePickerModal::new(
+                                    "Export Configuration (.zip)",
+                                    &start_dir,
+                                    false,
+                                )
+                                .with_save_as(true)
+                                .with_file_name("bashmenu-config.zip");
+                                active_modal = ActiveModal::ExportConfigPicker(picker);
+                            }
+                        }
+                        MenuAction::ImportConfig => {
+                            if cli.no_config {
+                                push_error_toast(
+                                    &mut toast_rack,
+                                    "Import Configuration",
+                                    "Unavailable in --no-config mode.".to_string(),
+                                    5.0,
+                                );
+                            } else {
+                                let start_dir = std::env::var("HOME")
+                                    .map(PathBuf::from)
+                                    .unwrap_or_else(|_| PathBuf::from("."));
+                                let picker = FilePickerModal::new(
+                                    "Import Configuration (.zip)",
+                                    &start_dir,
+                                    false,
+                                );
+                                active_modal = ActiveModal::ImportConfigPicker(picker);
+                            }
+                        }
                         MenuAction::LaunchEditor => {
                             let editor_bin = locate_tool("bashedit");
                             let eff =
@@ -3688,14 +4034,20 @@ fn main() -> Result<()> {
                         }
                         MenuAction::EditMenu => {
                             let menuedit_bin = locate_tool("menuedit");
-                            let path_indices = menu_view.selected_path();
+                            let target_menu_path = menu_view
+                                .current_source_menu_file()
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| menu_path.clone());
+                            let path_indices = menu_view.selected_path_within_current_file();
                             let path_str = path_indices
                                 .iter()
                                 .map(|i| i.to_string())
                                 .collect::<Vec<_>>()
                                 .join(",");
                             let sel_title = menu_view.selected_item().map(|it| it.label.clone());
-                            let title_chain = menu_view.active_title_chain().join(" > ");
+                            let title_chain = menu_view
+                                .active_title_chain_within_current_file()
+                                .join(" > ");
                             let eff =
                                 TransitionEffect::parse(config.settings.transition.as_deref());
                             if eff != TransitionEffect::None && eff != TransitionEffect::Instant {
@@ -3706,7 +4058,7 @@ fn main() -> Result<()> {
                             let _ = guard.suspend_keep_alt(|| {
                                 let mut cmd = Command::new(&menuedit_bin);
                                 bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                cmd.arg("-f").arg(&menu_path);
+                                cmd.arg("-f").arg(&target_menu_path);
                                 if !path_str.is_empty() {
                                     cmd.arg("--select-path").arg(&path_str);
                                 }
@@ -3744,9 +4096,6 @@ fn main() -> Result<()> {
                                 && !guard.has_framebuffer();
                             menu_view.set_use_nerd_fonts(use_nerd);
                             menu_view.set_config(config.clone());
-                            menu_view.set_show_shortcuts(
-                                config.settings.show_menu_shortcuts.unwrap_or(true),
-                            );
 
                             if let Ok(new_menu) = load_menu(&menu_path) {
                                 menu_view.reload_menu(new_menu);
@@ -3771,10 +4120,15 @@ fn main() -> Result<()> {
                                 config.settings.toast_timeout,
                             );
                             menu_view.set_styles(styles.clone());
+                            apply_menu_display_flags(&mut menu_view, &config, active_theme);
                             let (new_layout, layout_warn) =
                                 resolve_layout(&config, themes.get(&active_theme_name));
                             active_layout_name = new_layout.name.clone();
                             menu_view.set_layout(new_layout);
+                            let (new_note_layout, _) =
+                                resolve_note_layout(&config, themes.get(&active_theme_name));
+                            active_note_layout_name = new_note_layout.name.clone();
+                            active_note_layout = new_note_layout;
                             if let Some(warn_msg) = layout_warn {
                                 push_error_toast(&mut toast_rack, "Layout", warn_msg, 6.0);
                             }
@@ -3818,10 +4172,7 @@ fn main() -> Result<()> {
                             need_redraw = true;
                         }
                         MenuAction::ToggleShortcuts => {
-                            let show = menu_view.toggle_shortcuts();
-                            config.settings.show_menu_shortcuts = Some(show);
-                            save_config_or_toast(&config_path, &config, &mut toast_rack);
-                            menu_view.set_config(config.clone());
+                            let _ = menu_view.toggle_shortcuts();
                         }
                         MenuAction::ConfigureGutter => {
                             let eff =
@@ -3867,33 +4218,144 @@ fn main() -> Result<()> {
                             pending_action = Some(MenuAction::Reload);
                         }
                         MenuAction::LaunchShortcutEditor => {
-                            let shortcutedit_bin = locate_tool("shortcutedit");
-                            let menuedit_bin = locate_tool("menuedit");
-                            let eff =
-                                TransitionEffect::parse(config.settings.transition.as_deref());
-                            if eff != TransitionEffect::None && eff != TransitionEffect::Instant {
-                                let _ = guard.draw_with_transition_out(eff, trans_speed, |f| {
-                                    menu_view.render(f.area(), f.buffer_mut());
-                                });
-                            }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&shortcutedit_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                let status = cmd.arg("-f").arg(&shortcuts_path).status();
-                                if status.is_err() {
-                                    let mut fallback = Command::new(&menuedit_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut fallback);
-                                    let _ = fallback
-                                        .arg("--shortcuts")
-                                        .arg("-f")
-                                        .arg(&shortcuts_path)
-                                        .status();
+                            if shortcuts_path.as_os_str().is_empty() {
+                                push_error_toast(
+                                    &mut toast_rack,
+                                    "Shortcut Editor",
+                                    "Unavailable in --no-config mode (no shortcuts.yml path)."
+                                        .to_string(),
+                                    4.0,
+                                );
+                            } else {
+                                let shortcutedit_bin = locate_tool("shortcutedit");
+                                let menuedit_bin = locate_tool("menuedit");
+                                let eff =
+                                    TransitionEffect::parse(config.settings.transition.as_deref());
+                                if eff != TransitionEffect::None && eff != TransitionEffect::Instant
+                                {
+                                    let _ = guard.draw_with_transition_out(eff, trans_speed, |f| {
+                                        menu_view.render(f.area(), f.buffer_mut());
+                                    });
                                 }
-                                Ok(())
-                            });
-                            last_interaction = Instant::now();
-                            pending_transition = true;
-                            pending_action = Some(MenuAction::Reload);
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&shortcutedit_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    let status = cmd.arg("-f").arg(&shortcuts_path).status();
+                                    if status.is_err() {
+                                        let mut fallback = Command::new(&menuedit_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut fallback);
+                                        let _ = fallback
+                                            .arg("--shortcuts")
+                                            .arg("-f")
+                                            .arg(&shortcuts_path)
+                                            .status();
+                                    }
+                                    Ok(())
+                                });
+                                last_interaction = Instant::now();
+                                pending_transition = true;
+                                pending_action = Some(MenuAction::Reload);
+                            }
+                        }
+                        MenuAction::ShowEnv => {
+                            let mut ctx = make_macro_ctx!(&config);
+                            let size = guard.terminal_mut().size()?;
+                            ctx.window_width = size.width as usize;
+                            ctx.window_height = size.height as usize;
+                            ctx.screen_width = size.width as usize;
+                            let (fm, env_info) = ctx.render_env_about_full();
+                            let env_title = fm
+                                .title
+                                .unwrap_or_else(|| "Current Bashmenu Environment".to_string());
+                            active_modal = ActiveModal::Message(
+                                MessageModal::new(env_title, env_info)
+                                    .with_dimensions(fm.width, fm.height),
+                            );
+                        }
+                        MenuAction::OpenExternalMenu(item) => {
+                            let max_depth = config.settings.effective_max_menu_depth();
+                            if menu_view.stack_depth() >= max_depth {
+                                let title = t!("bashmenu.menu_link_error_title");
+                                let depth_str = max_depth.to_string();
+                                let msg = t!("bashmenu.menu_link_max_depth", max => &depth_str);
+                                push_error_toast(&mut toast_rack, &title, msg, 6.0);
+                            } else {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let raw_path = item
+                                    .action
+                                    .as_deref()
+                                    .and_then(bashmenu_core::extract_menu_macro_path)
+                                    .or_else(|| {
+                                        item.command
+                                            .as_deref()
+                                            .and_then(bashmenu_core::extract_menu_macro_path)
+                                    })
+                                    .or_else(|| item.file.clone())
+                                    .or_else(|| item.action.clone())
+                                    .or_else(|| item.command.clone())
+                                    .unwrap_or_default();
+                                let parent_dir = menu_view
+                                    .current_source_menu_file()
+                                    .and_then(|p| Path::new(p).parent())
+                                    .or_else(|| menu_path.parent());
+                                let resolved = bashmenu_core::resolve_linked_menu_path(
+                                    &raw_path, parent_dir, &ctx,
+                                );
+                                let canonical = std::fs::canonicalize(&resolved)
+                                    .unwrap_or_else(|_| resolved.clone());
+                                let canonical_str = canonical.to_string_lossy().to_string();
+
+                                if menu_view.contains_source_file(&canonical_str) {
+                                    let title = t!("bashmenu.menu_link_error_title");
+                                    let msg =
+                                        t!("bashmenu.menu_link_cycle", path => &canonical_str);
+                                    push_error_toast(&mut toast_rack, &title, msg, 6.0);
+                                } else {
+                                    match load_menu(&resolved) {
+                                        Ok(ext_menu) => {
+                                            let eff = TransitionEffect::parse(
+                                                config.settings.transition.as_deref(),
+                                            );
+                                            if eff != TransitionEffect::None
+                                                && eff != TransitionEffect::Instant
+                                            {
+                                                let _ = guard.draw_with_transition_out(
+                                                    eff,
+                                                    trans_speed,
+                                                    |f| {
+                                                        menu_view.render(f.area(), f.buffer_mut());
+                                                    },
+                                                );
+                                            }
+                                            let title = if ext_menu.title.trim().is_empty() {
+                                                item.label.clone()
+                                            } else {
+                                                ext_menu.title
+                                            };
+                                            menu_view.push_external_menu(
+                                                title,
+                                                ext_menu.items,
+                                                canonical_str,
+                                            );
+                                        }
+                                        Err(e) => {
+                                            let title = t!("bashmenu.menu_link_error_title");
+                                            let path_str = resolved.display().to_string();
+                                            let err_str = e.to_string();
+                                            let msg = t!(
+                                                "bashmenu.menu_link_load_failed",
+                                                path => &path_str,
+                                                err => &err_str
+                                            );
+                                            active_modal =
+                                                ActiveModal::Help(HelpModal::new(&title, &msg));
+                                        }
+                                    }
+                                }
+                            }
                         }
                         MenuAction::OpenNotebook(item) => {
                             let eff =
@@ -4247,6 +4709,18 @@ fn main() -> Result<()> {
                                         t!("bashmenu.layout_picker_title"),
                                         t!("bashmenu.layout_picker_prompt"),
                                         config.settings.layout.as_deref(),
+                                        Some(active_config_dir.as_path()),
+                                        None,
+                                    ),
+                                );
+                            } else if item.r#type == MenuItemType::NoteLayoutPicker
+                                || matches!(item.r#type, MenuItemType::Other(ref s) if s == "note_layout_picker")
+                            {
+                                active_modal = ActiveModal::NoteLayoutPicker(
+                                    bashmenu_tui::build_note_layout_picker_modal(
+                                        "Select Note Layout",
+                                        "Choose an HTML layout template for notes:",
+                                        config.settings.note_layout.as_deref(),
                                         Some(active_config_dir.as_path()),
                                         None,
                                     ),
@@ -4834,10 +5308,11 @@ fn main() -> Result<()> {
             if prev_in_modal && !curr_in_modal {
                 if let Some(source_rect) = prev_modal_rect {
                     if modal_anim_enabled {
-                        let _ = guard.animate_modal_shrink(
+                        let _ = guard.animate_modal_close(
+                            modal_anim,
                             modal_anchor,
                             source_rect,
-                            &styles,
+                            &modal_styles,
                             modal_speed,
                             |f| menu_view.render(f.area(), f.buffer_mut()),
                         );
@@ -4859,6 +5334,95 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Renders the currently active modal (or leader popup when no modal is open)
+/// into `buf` for both live drawing and real-content modal animation snapshots.
+fn render_active_modal_into(
+    active_modal: &mut ActiveModal,
+    shortcut_dispatcher: &bashmenu_tui::ShortcutDispatcher,
+    active_note_layout: &bashmenu_tui::LayoutTemplate,
+    modal_styles: &ResolvedThemeStyles,
+    area: ratatui::layout::Rect,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    match active_modal {
+        ActiveModal::None => {
+            shortcut_dispatcher.render_leader_popup(area, modal_styles, buf);
+        }
+        ActiveModal::Help(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ThemePicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Input(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteViewer(modal) => {
+            modal.layout = active_note_layout.clone();
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteEditor(modal) => {
+            modal.layout = active_note_layout.clone();
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteMarkdownRef { help, .. } => {
+            help.render(area, modal_styles, buf);
+        }
+        ActiveModal::NewNoteTitle(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::RenameNoteTitle(_, _, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmDeleteNote(_, _, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmItem(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmInjectBlock { modal, .. } => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Message(modal)
+        | ActiveModal::ItemMessage(_, modal)
+        | ActiveModal::RpcMessage(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::InteractiveForm { modal, .. } => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Toggle(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfigInput(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ParamInput(_, modal) | ActiveModal::RpcParam(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Radio(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ItemFilePicker(_, _, modal)
+        | ActiveModal::ExportConfigPicker(modal)
+        | ActiveModal::ImportConfigPicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::ConfirmImportConfig(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::StreamOutput(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::NoteConflict(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+    }
 }
 
 /// Computes the next `event::poll` timeout from all active timers so an idle

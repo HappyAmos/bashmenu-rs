@@ -9,9 +9,9 @@ use bashmenu_core::{
 };
 use bashmenu_tui::{
     compute_modal_inner, has_hidden_gutter_text, is_close_button_clicked, key_event_to_token,
-    render_modal_frame, visible_text_len, wrap_prompt_text, wrap_spread_help_gutter_layout,
-    ConfirmChoice, ConfirmModal, FilePickerModal, HelpGutterHover, HelpModal, ResolvedThemeStyles,
-    TerminalGuard, TextInput, ThemeActivity, ToastRack,
+    visible_text_len, wrap_prompt_text, wrap_spread_help_gutter_layout, ConfirmChoice,
+    ConfirmModal, FilePickerModal, HelpGutterHover, HelpModal, ResolvedThemeStyles, TerminalGuard,
+    TextInput, ThemeActivity, ToastRack,
 };
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
@@ -33,12 +33,16 @@ pub struct ShortcutEditorState {
     pub dirty: bool,
     /// Stationary mouse hover tracker for help gutter expansion
     pub gutter_hover: HelpGutterHover,
+    /// Active compiled HTML layout template for `shortcutedit`
+    pub layout: bashmenu_tui::LayoutTemplate,
+    /// Last solved screen-space rectangle of the clickable shortcuts list rows
+    pub last_list_rect: Rect,
 }
 
 impl ShortcutEditorState {
     /// Initializes state with the provided shortcuts configuration.
     pub fn new(config: ShortcutsConfig) -> Self {
-        let cfg_path = bashmenu_core::get_user_config_dir().join("bashmenu.yml");
+        let cfg_path = bashmenu_core::resolve_app_path("bashmenu.yml");
         let delay_secs = bashmenu_core::load_config(&cfg_path)
             .ok()
             .map(|c| c.help_gutter_delay())
@@ -51,6 +55,8 @@ impl ShortcutEditorState {
             scroll_offset: 0,
             dirty: false,
             gutter_hover,
+            layout: bashmenu_tui::load_default_shortcutedit_layout(),
+            last_list_rect: Rect::default(),
         }
     }
 
@@ -203,6 +209,7 @@ pub fn format_shortcut_inspector(
         MenuItemType::Editor => "editor",
         MenuItemType::Confirm => "confirm",
         MenuItemType::Notebook => "notebook",
+        MenuItemType::Menu => "menu",
         MenuItemType::ThemeSelector => "theme_selector",
         MenuItemType::LayoutPicker => "layout_picker",
         MenuItemType::Other(s) => s.as_str(),
@@ -401,7 +408,15 @@ impl KeyCaptureModal {
         } else {
             "Capture Shortcut Key / Chord"
         };
-        let inner = render_modal_frame(area, box_w, box_h, title, styles, buf);
+        let footer = "[ENTER] Accept Binding    [ESC] Cancel";
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+        let flags = bashmenu_tui::ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", footer);
+        let geom = bashmenu_tui::render_modal_with_layout(
+            area, box_w, box_h, title, styles, buf, &layout, &flags,
+        );
+        let inner = geom.inner_rect;
         if inner.width < 10 || inner.height < 6 {
             return;
         }
@@ -462,21 +477,28 @@ impl KeyCaptureModal {
             buf.set_string(inner.x + 1, cur_y, &clipped_hint, hint_style);
         }
 
-        let footer = "[ENTER] Accept Binding    [ESC] Cancel";
-        let fw = footer.len();
-        let footer_text: String = if fw <= avail_w {
-            footer.to_string()
-        } else {
-            let short_footer = "[ENTER] Accept  [ESC] Cancel";
-            short_footer.chars().take(avail_w).collect()
-        };
-        let fx = inner.x + inner.width.saturating_sub(footer_text.len() as u16) / 2;
-        buf.set_string(
-            fx,
-            inner.y + inner.height.saturating_sub(1),
-            &footer_text,
-            hint_style,
-        );
+        if let Some(footer_rect) = geom.slot("modal-footer") {
+            if footer_rect.height <= 1 {
+                let f_avail_w = footer_rect.width as usize;
+                let footer_text: String = if footer.len() <= f_avail_w {
+                    footer.to_string()
+                } else {
+                    let short_footer = "[ENTER] Accept  [ESC] Cancel";
+                    short_footer.chars().take(f_avail_w).collect()
+                };
+                let fx =
+                    footer_rect.x + footer_rect.width.saturating_sub(footer_text.len() as u16) / 2;
+                buf.set_string(fx, footer_rect.y, &footer_text, hint_style);
+            } else {
+                ratatui::widgets::Widget::render(
+                    ratatui::widgets::Paragraph::new(footer)
+                        .style(hint_style)
+                        .wrap(ratatui::widgets::Wrap { trim: true }),
+                    footer_rect,
+                    buf,
+                );
+            }
+        }
     }
 }
 
@@ -528,15 +550,29 @@ impl LeaderSettingsModal {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let box_w = area.width.saturating_sub(8).clamp(48, 68);
             let box_h = 16;
-            let inner = compute_modal_inner(area, box_w, box_h);
-            if is_close_button_clicked(inner, mouse.row, mouse.column) {
+            let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Leaders);
+            let flags = bashmenu_tui::ModalEvalFlags::default();
+            let geom = bashmenu_tui::solve_modal_in_area(area, box_w, box_h, &layout, &flags);
+            let inner = geom.inner_rect;
+            let frame_inner = compute_modal_inner(area, box_w, box_h);
+            if is_close_button_clicked(frame_inner, mouse.row, mouse.column) {
                 return LeaderSettingsAction::Cancel;
             }
 
+            let key_y = geom.slot("leader-key").map(|r| r.y).unwrap_or(inner.y);
+            let cap_y = key_y.saturating_add(1);
+            let timeout_y = geom
+                .slot("leader-timeout")
+                .map(|r| r.y)
+                .unwrap_or(inner.y + 3);
+            let toggle_y = geom
+                .slot("leader-popup-toggle")
+                .map(|r| r.y)
+                .unwrap_or(inner.y + 5);
             let field_w = inner.width.saturating_sub(22).max(12);
 
-            // Row 1: Leader Key input
-            if mouse.row == inner.y + 1
+            // Leader Key input
+            if mouse.row == key_y
                 && mouse.column >= inner.x + 19
                 && mouse.column < inner.x + 19 + field_w
             {
@@ -552,9 +588,9 @@ impl LeaderSettingsModal {
                 return LeaderSettingsAction::None;
             }
 
-            // Row 3: Capture Key Button
+            // Capture Key Button
             let cap_lbl = "[ Capture Key (Ctrl+K) ]";
-            if mouse.row == inner.y + 3
+            if mouse.row == cap_y
                 && mouse.column >= inner.x + 19
                 && mouse.column < inner.x + 19 + cap_lbl.len() as u16
             {
@@ -562,8 +598,8 @@ impl LeaderSettingsModal {
                 return LeaderSettingsAction::CaptureKey;
             }
 
-            // Row 5: Timeout input
-            if mouse.row == inner.y + 5
+            // Timeout input
+            if mouse.row == timeout_y
                 && mouse.column >= inner.x + 19
                 && mouse.column < inner.x + 19 + field_w
             {
@@ -579,18 +615,25 @@ impl LeaderSettingsModal {
                 return LeaderSettingsAction::None;
             }
 
-            // Row 7: Show hint checkbox
-            if mouse.row == inner.y + 7 {
+            // Show hint checkbox
+            if mouse.row == toggle_y {
                 self.focus_idx = 3;
                 self.show_hint = !self.show_hint;
                 return LeaderSettingsAction::None;
             }
 
-            // btn_y: [ Save ] and [ Cancel ]
-            let btn_y = inner.y + inner.height.saturating_sub(3);
-            if mouse.row == btn_y {
-                let center_x = inner.x + inner.width / 2;
-                let save_x = center_x.saturating_sub(16).max(inner.x + 1);
+            // Buttons: [ Save ] and [ Cancel ]
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(3),
+                    inner.width,
+                    1,
+                )
+            });
+            if mouse.row == btn_rect.y {
+                let center_x = btn_rect.x + btn_rect.width / 2;
+                let save_x = center_x.saturating_sub(16).max(btn_rect.x + 1);
                 let cancel_x = (center_x + 2).max(save_x + 15);
                 if mouse.column >= save_x && mouse.column < save_x + 14 {
                     self.focus_idx = 4;
@@ -601,14 +644,16 @@ impl LeaderSettingsModal {
                 }
             }
 
-            // Footer at inner.y + inner.height - 1
-            let f2_y = inner.y + inner.height.saturating_sub(1);
-            if mouse.row == f2_y {
-                let mid = inner.x + inner.width / 2;
-                if mouse.column >= mid {
-                    return LeaderSettingsAction::Cancel;
-                } else if mouse.column >= inner.x + 2 {
-                    return LeaderSettingsAction::Save;
+            // Footer line 2
+            if let Some(foot_rect) = geom.slot("modal-footer") {
+                let f2_y = foot_rect.y + foot_rect.height.saturating_sub(1);
+                if mouse.row == f2_y {
+                    let mid = foot_rect.x + foot_rect.width / 2;
+                    if mouse.column >= mid {
+                        return LeaderSettingsAction::Cancel;
+                    } else if mouse.column >= foot_rect.x + 2 {
+                        return LeaderSettingsAction::Save;
+                    }
                 }
             }
         }
@@ -619,14 +664,26 @@ impl LeaderSettingsModal {
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
         let box_w = area.width.saturating_sub(8).clamp(48, 68);
         let box_h = 16;
-        let inner = render_modal_frame(area, box_w, box_h, "Leader Key Settings", styles, buf);
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Leaders);
+        let flags = bashmenu_tui::ModalEvalFlags::default();
+        let geom = bashmenu_tui::render_modal_with_layout(
+            area,
+            box_w,
+            box_h,
+            "Leader Key Settings",
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = geom.inner_rect;
         if inner.width < 15 || inner.height < 10 {
             return;
         }
 
         let base_bg = styles.background;
         let label_style = styles.text.bg(base_bg);
-        let active_style = styles.text.bg(base_bg).add_modifier(Modifier::REVERSED);
+        let active_style = styles.highlight.add_modifier(Modifier::BOLD);
         let hint_style = styles.help_text.bg(base_bg);
         let err_style = Style::default()
             .fg(styles.toast_error)
@@ -636,11 +693,25 @@ impl LeaderSettingsModal {
         let avail_w = inner.width.saturating_sub(2) as usize;
         let field_w = inner.width.saturating_sub(22).max(12);
 
+        let key_y = geom.slot("leader-key").map(|r| r.y).unwrap_or(inner.y);
+        let cap_y = key_y.saturating_add(1);
+        let timeout_y = geom
+            .slot("leader-timeout")
+            .map(|r| r.y)
+            .unwrap_or(inner.y + 3);
+        let toggle_y = geom
+            .slot("leader-popup-toggle")
+            .map(|r| r.y)
+            .unwrap_or(inner.y + 5);
+        let err_rect = geom
+            .slot("leader-error")
+            .unwrap_or_else(|| Rect::new(inner.x, toggle_y.saturating_add(2), inner.width, 2));
+
         // 0: Leader Key Input
-        buf.set_string(inner.x + 1, inner.y + 1, "Leader Key      :", label_style);
+        buf.set_string(inner.x + 1, key_y, "Leader Key      :", label_style);
         draw_input(
             buf,
-            Rect::new(inner.x + 19, inner.y + 1, field_w, 1),
+            Rect::new(inner.x + 19, key_y, field_w, 1),
             &self.key_input,
             styles,
             self.focus_idx == 0,
@@ -653,13 +724,13 @@ impl LeaderSettingsModal {
         } else {
             styles.accent.bg(base_bg)
         };
-        buf.set_string(inner.x + 19, inner.y + 3, cap_lbl, cap_style);
+        buf.set_string(inner.x + 19, cap_y, cap_lbl, cap_style);
 
         // 2: Timeout ms
-        buf.set_string(inner.x + 1, inner.y + 5, "Timeout (ms)    :", label_style);
+        buf.set_string(inner.x + 1, timeout_y, "Timeout (ms)    :", label_style);
         draw_input(
             buf,
-            Rect::new(inner.x + 19, inner.y + 5, field_w, 1),
+            Rect::new(inner.x + 19, timeout_y, field_w, 1),
             &self.timeout_input,
             styles,
             self.focus_idx == 2,
@@ -674,65 +745,68 @@ impl LeaderSettingsModal {
             label_style
         };
         let clipped_hint: String = hint_lbl.chars().take(avail_w).collect();
-        buf.set_string(inner.x + 1, inner.y + 7, &clipped_hint, tgl_style);
+        buf.set_string(inner.x + 1, toggle_y, &clipped_hint, tgl_style);
 
         if let Some(ref err) = self.error_msg {
-            let wrapped_err = wrap_prompt_text(err, avail_w);
-            for (idx, line) in wrapped_err.iter().take(2).enumerate() {
-                let clipped: String = line.chars().take(avail_w).collect();
-                buf.set_string(inner.x + 1, inner.y + 9 + idx as u16, &clipped, err_style);
+            let wrapped_err = wrap_prompt_text(err, err_rect.width.saturating_sub(2) as usize);
+            for (idx, line) in wrapped_err
+                .iter()
+                .take(err_rect.height as usize)
+                .enumerate()
+            {
+                let clipped: String = line
+                    .chars()
+                    .take(err_rect.width.saturating_sub(2) as usize)
+                    .collect();
+                buf.set_string(err_rect.x + 1, err_rect.y + idx as u16, &clipped, err_style);
             }
         }
 
-        // Buttons (4 = Save, 5 = Cancel)
-        let btn_y = inner.y + inner.height.saturating_sub(3);
-        let save_lbl = "   [ Save ]   ";
-        let cancel_lbl = "  [ Cancel ]  ";
-        let save_style = if self.focus_idx == 4 {
-            active_style
-        } else {
-            styles.shortcut_key.bg(base_bg)
-        };
-        let cancel_style = if self.focus_idx == 5 {
-            active_style
-        } else {
-            styles.help_text.bg(base_bg)
-        };
-        let center_x = inner.x + inner.width / 2;
-        let right_bound = inner.x + inner.width;
-        let save_x = center_x.saturating_sub(16).max(inner.x + 1);
-        let cancel_x = (center_x + 2).max(save_x + save_lbl.len() as u16 + 1);
+        // Buttons (4 = Save, 5 = Cancel) inside solved modal-buttons slot
+        if let Some(btn_rect) = geom.slot("modal-buttons") {
+            let save_lbl = "   [ Save ]   ";
+            let cancel_lbl = "  [ Cancel ]  ";
+            let save_style = if self.focus_idx == 4 {
+                active_style
+            } else {
+                styles.modal_yes_button.bg(base_bg)
+            };
+            let cancel_style = if self.focus_idx == 5 {
+                active_style
+            } else {
+                styles.modal_cancel_button.bg(base_bg)
+            };
+            let center_x = btn_rect.x + btn_rect.width / 2;
+            let right_bound = btn_rect.x + btn_rect.width;
+            let save_x = center_x.saturating_sub(16).max(btn_rect.x + 1);
+            let cancel_x = (center_x + 2).max(save_x + save_lbl.len() as u16 + 1);
 
-        if save_x < right_bound {
-            let max_w = (right_bound - save_x) as usize;
-            let clipped: String = save_lbl.chars().take(max_w).collect();
-            buf.set_string(save_x, btn_y, &clipped, save_style);
-        }
-        if cancel_x < right_bound {
-            let max_w = (right_bound - cancel_x) as usize;
-            let clipped: String = cancel_lbl.chars().take(max_w).collect();
-            buf.set_string(cancel_x, btn_y, &clipped, cancel_style);
+            if save_x < right_bound {
+                let max_w = (right_bound - save_x) as usize;
+                let clipped: String = save_lbl.chars().take(max_w).collect();
+                buf.set_string(save_x, btn_rect.y, &clipped, save_style);
+            }
+            if cancel_x < right_bound {
+                let max_w = (right_bound - cancel_x) as usize;
+                let clipped: String = cancel_lbl.chars().take(max_w).collect();
+                buf.set_string(cancel_x, btn_rect.y, &clipped, cancel_style);
+            }
         }
 
-        // 2-line wrapped footer to ensure text NEVER exceeds inner width
-        let f_line1 = "[Tab/Up/Down] Navigate | [Ctrl+K] Capture Key";
-        let f_line2 = "[Enter] Select | [Esc] Cancel";
-        let f1_clipped: String = f_line1.chars().take(avail_w).collect();
-        let f2_clipped: String = f_line2.chars().take(avail_w).collect();
-        let fx1 = inner.x + inner.width.saturating_sub(f1_clipped.len() as u16) / 2;
-        let fx2 = inner.x + inner.width.saturating_sub(f2_clipped.len() as u16) / 2;
-        buf.set_string(
-            fx1,
-            inner.y + inner.height.saturating_sub(2),
-            &f1_clipped,
-            hint_style,
-        );
-        buf.set_string(
-            fx2,
-            inner.y + inner.height.saturating_sub(1),
-            &f2_clipped,
-            hint_style,
-        );
+        // 2-line wrapped footer inside solved modal-footer slot
+        if let Some(foot_rect) = geom.slot("modal-footer") {
+            let f_avail_w = foot_rect.width as usize;
+            let f_line1 = "[Tab/Up/Down] Navigate | [Ctrl+K] Capture Key";
+            let f_line2 = "[Enter] Select | [Esc] Cancel";
+            let f1_clipped: String = f_line1.chars().take(f_avail_w).collect();
+            let f2_clipped: String = f_line2.chars().take(f_avail_w).collect();
+            let fx1 = foot_rect.x + foot_rect.width.saturating_sub(f1_clipped.len() as u16) / 2;
+            let fx2 = foot_rect.x + foot_rect.width.saturating_sub(f2_clipped.len() as u16) / 2;
+            buf.set_string(fx1, foot_rect.y, &f1_clipped, hint_style);
+            if foot_rect.height >= 2 {
+                buf.set_string(fx2, foot_rect.y + 1, &f2_clipped, hint_style);
+            }
+        }
     }
 }
 
@@ -793,6 +867,7 @@ const SHORTCUT_TYPES: &[(&str, MenuItemType)] = &[
     ("editor", MenuItemType::Editor),
     ("toast", MenuItemType::Other(String::new())), // mapped to Other("toast")
     ("notebook", MenuItemType::Notebook),
+    ("menu", MenuItemType::Menu),
     ("theme_selector", MenuItemType::ThemeSelector),
     ("layout_picker", MenuItemType::LayoutPicker),
 ];
@@ -814,8 +889,9 @@ impl ShortcutEditModal {
             MenuItemType::Editor => 3,
             MenuItemType::Other(s) if s == "toast" => 4,
             MenuItemType::Notebook => 5,
-            MenuItemType::ThemeSelector => 6,
-            MenuItemType::LayoutPicker => 7,
+            MenuItemType::Menu => 6,
+            MenuItemType::ThemeSelector => 7,
+            MenuItemType::LayoutPicker => 8,
             _ => 1,
         };
 
@@ -860,8 +936,9 @@ impl ShortcutEditModal {
             3 => MenuItemType::Editor,
             4 => MenuItemType::Other("toast".to_string()),
             5 => MenuItemType::Notebook,
-            6 => MenuItemType::ThemeSelector,
-            7 => MenuItemType::LayoutPicker,
+            6 => MenuItemType::Menu,
+            7 => MenuItemType::ThemeSelector,
+            8 => MenuItemType::LayoutPicker,
             _ => MenuItemType::Command,
         }
     }
@@ -988,7 +1065,7 @@ impl ShortcutEditModal {
                 entry.quiet = None;
                 entry.alt_buffer = None;
             }
-            MenuItemType::Editor | MenuItemType::Notebook => {
+            MenuItemType::Editor | MenuItemType::Notebook | MenuItemType::Menu => {
                 entry.file = Some(target.clone());
                 entry.action = Some(target);
                 if r#type == MenuItemType::Editor && entry.tabstop.is_none() {
@@ -1051,8 +1128,18 @@ impl ShortcutEditModal {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let box_w = area.width.saturating_sub(6).clamp(56, 76);
             let box_h = area.height.saturating_sub(2).clamp(22, 26);
-            let inner = compute_modal_inner(area, box_w, box_h);
-            if is_close_button_clicked(inner, mouse.row, mouse.column) {
+            let layout =
+                bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::ShortcutEdit);
+            let is_paramless = self.is_parameterless();
+            let is_toast =
+                matches!(self.current_type(), MenuItemType::Other(ref s) if s == "toast");
+            let flags = bashmenu_tui::ModalEvalFlags::default()
+                .with_flag("has_leader", true)
+                .with_flag("is_streaming", !is_paramless && !is_toast);
+            let geom = bashmenu_tui::solve_modal_in_area(area, box_w, box_h, &layout, &flags);
+            let inner = geom.inner_rect;
+            let frame_inner = compute_modal_inner(area, box_w, box_h);
+            if is_close_button_clicked(frame_inner, mouse.row, mouse.column) {
                 return ShortcutEditAction::Cancel;
             }
 
@@ -1063,7 +1150,7 @@ impl ShortcutEditModal {
 
             let row = mouse.row;
             let col = mouse.column;
-            let mut y = inner.y;
+            let mut y = geom.slot("sc-desc").map(|r| r.y).unwrap_or(inner.y);
 
             // 0: Description
             if row == y {
@@ -1080,7 +1167,7 @@ impl ShortcutEditModal {
                 }
                 return ShortcutEditAction::None;
             }
-            y += 2;
+            y = geom.slot("sc-key").map(|r| r.y).unwrap_or(y + 2);
 
             // 1: Key Input + 2: Capture Key button
             if row == y {
@@ -1100,7 +1187,7 @@ impl ShortcutEditModal {
                     return ShortcutEditAction::None;
                 }
             }
-            y += 2;
+            y = geom.slot("sc-prefix").map(|r| r.y).unwrap_or(y + 2);
 
             // 3: Use <leader> prefix toggle
             if row == y {
@@ -1108,7 +1195,7 @@ impl ShortcutEditModal {
                 self.use_leader = !self.use_leader;
                 return ShortcutEditAction::None;
             }
-            y += 2;
+            y = geom.slot("sc-type").map(|r| r.y).unwrap_or(y + 2);
 
             // 4: Item Type selector
             if row == y {
@@ -1116,13 +1203,10 @@ impl ShortcutEditModal {
                 self.item_type_idx = (self.item_type_idx + 1) % SHORTCUT_TYPES.len();
                 return ShortcutEditAction::None;
             }
-            y += 2;
+            y = geom.slot("sc-target").map(|r| r.y).unwrap_or(y + 2);
 
             // 5: Built-in Action selector OR Target Input (+ 6: Browse button)
             let is_builtin = self.is_builtin();
-            let is_paramless = self.is_parameterless();
-            let is_toast =
-                matches!(self.current_type(), MenuItemType::Other(ref s) if s == "toast");
 
             if is_builtin {
                 if row == y {
@@ -1131,7 +1215,7 @@ impl ShortcutEditModal {
                         (self.builtin_action_idx + 1) % bashmenu_core::BUILTIN_ACTIONS.len();
                     return ShortcutEditAction::None;
                 }
-                y += 2;
+                y = geom.slot("sc-mode").map(|r| r.y).unwrap_or(y + 2);
             } else if !is_paramless {
                 if row == y {
                     if !is_toast && col > field_x + tgt_w {
@@ -1151,7 +1235,7 @@ impl ShortcutEditModal {
                         return ShortcutEditAction::None;
                     }
                 }
-                y += 2;
+                y = geom.slot("sc-mode").map(|r| r.y).unwrap_or(y + 2);
             }
 
             if !is_paramless && !is_toast {
@@ -1165,7 +1249,7 @@ impl ShortcutEditModal {
                     };
                     return ShortcutEditAction::None;
                 }
-                y += 2;
+                y = geom.slot("sc-win-size").map(|r| r.y).unwrap_or(y + 2);
 
                 // 8: Window Size %
                 if row == y {
@@ -1183,11 +1267,11 @@ impl ShortcutEditModal {
                     }
                     return ShortcutEditAction::None;
                 }
-                y += 2;
             }
+            let flags_y = geom.slot("sc-flags").map(|r| r.y).unwrap_or(y + 2);
 
             // Checkboxes row: (Quiet, Alt Buffer when applicable) + Enabled + Show in Gutter
-            if row == y {
+            if row == flags_y {
                 if !is_paramless && !is_toast {
                     let q_lbl = "[x] Quiet";
                     let alt_lbl = "[x] AltBuf";
@@ -1224,11 +1308,18 @@ impl ShortcutEditModal {
                 return ShortcutEditAction::None;
             }
 
-            // 13: Save, 14: Cancel
-            let btn_y = inner.y + inner.height.saturating_sub(3);
-            if row == btn_y {
-                let center_x = inner.x + inner.width / 2;
-                let save_x = center_x.saturating_sub(24).max(inner.x + 1);
+            // 13: Save, 14: Cancel inside solved modal-buttons slot
+            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(3),
+                    inner.width,
+                    1,
+                )
+            });
+            if row == btn_rect.y {
+                let center_x = btn_rect.x + btn_rect.width / 2;
+                let save_x = center_x.saturating_sub(24).max(btn_rect.x + 1);
                 let cancel_x = (center_x + 2).max(save_x + 24);
                 if col >= save_x && col < cancel_x {
                     self.focus_idx = 13;
@@ -1239,40 +1330,39 @@ impl ShortcutEditModal {
                 }
             }
 
-            // Footer row 1: [F2] Capture Key | [Ctrl+P] Macros
-            let f1_y = inner.y + inner.height.saturating_sub(2);
-            if row == f1_y {
-                let avail_w = inner.width.saturating_sub(2) as usize;
-                let f_line1 = if avail_w >= 56 {
-                    "[Tab/Up/Down] Field | [F2] Capture Key | [Ctrl+P] Macros"
-                } else {
-                    "[Tab/Down] Field | [F2] Capture | [Ctrl+P] Macros"
-                };
-                let f1_clipped: String = f_line1.chars().take(avail_w).collect();
-                let fx1 = inner.x + inner.width.saturating_sub(f1_clipped.len() as u16) / 2;
-                if col >= fx1 && col < fx1 + f1_clipped.len() as u16 {
-                    let rel_col = (col - fx1) as usize;
-                    if let Some(pos) = f1_clipped.find("[Ctrl+P]") {
-                        if rel_col >= pos {
-                            return ShortcutEditAction::ShowMacros;
+            // Footer rows inside solved modal-footer slot
+            if let Some(foot_rect) = geom.slot("modal-footer") {
+                if row == foot_rect.y {
+                    let avail_w = foot_rect.width as usize;
+                    let f_line1 = if avail_w >= 56 {
+                        "[Tab/Up/Down] Field | [F2] Capture Key | [Ctrl+P] Macros"
+                    } else {
+                        "[Tab/Down] Field | [F2] Capture | [Ctrl+P] Macros"
+                    };
+                    let f1_clipped: String = f_line1.chars().take(avail_w).collect();
+                    let fx1 =
+                        foot_rect.x + foot_rect.width.saturating_sub(f1_clipped.len() as u16) / 2;
+                    if col >= fx1 && col < fx1 + f1_clipped.len() as u16 {
+                        let rel_col = (col - fx1) as usize;
+                        if let Some(pos) = f1_clipped.find("[Ctrl+P]") {
+                            if rel_col >= pos {
+                                return ShortcutEditAction::ShowMacros;
+                            }
                         }
-                    }
-                    if let Some(pos) = f1_clipped.find("[F2]") {
-                        if rel_col >= pos {
-                            return ShortcutEditAction::CaptureKey;
+                        if let Some(pos) = f1_clipped.find("[F2]") {
+                            if rel_col >= pos {
+                                return ShortcutEditAction::CaptureKey;
+                            }
                         }
                     }
                 }
-            }
-
-            // Footer row 2: [Ctrl+S] Save | [Esc] Cancel
-            let f2_y = inner.y + inner.height.saturating_sub(1);
-            if row == f2_y {
-                let mid = inner.x + inner.width / 2;
-                if col >= mid {
-                    return ShortcutEditAction::Cancel;
-                } else if col >= inner.x + 2 {
-                    return ShortcutEditAction::Save;
+                if foot_rect.height >= 2 && row == foot_rect.y + 1 {
+                    let mid = foot_rect.x + foot_rect.width / 2;
+                    if col >= mid {
+                        return ShortcutEditAction::Cancel;
+                    } else if col >= foot_rect.x + 2 {
+                        return ShortcutEditAction::Save;
+                    }
                 }
             }
         }
@@ -1283,14 +1373,30 @@ impl ShortcutEditModal {
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
         let box_w = area.width.saturating_sub(6).clamp(56, 76);
         let box_h = area.height.saturating_sub(2).clamp(22, 26);
-        let inner = render_modal_frame(area, box_w, box_h, "Edit Keyboard Shortcut", styles, buf);
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::ShortcutEdit);
+        let is_paramless = self.is_parameterless();
+        let is_toast = matches!(self.current_type(), MenuItemType::Other(ref s) if s == "toast");
+        let flags = bashmenu_tui::ModalEvalFlags::default()
+            .with_flag("has_leader", true)
+            .with_flag("is_streaming", !is_paramless && !is_toast);
+        let geom = bashmenu_tui::render_modal_with_layout(
+            area,
+            box_w,
+            box_h,
+            "Edit Keyboard Shortcut",
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+        let inner = geom.inner_rect;
         if inner.width < 20 || inner.height < 14 {
             return;
         }
 
         let base_bg = styles.background;
         let label_style = styles.text.bg(base_bg);
-        let active_style = styles.text.bg(base_bg).add_modifier(Modifier::REVERSED);
+        let active_style = styles.highlight.add_modifier(Modifier::BOLD);
         let hint_style = styles.help_text.bg(base_bg);
         let err_style = Style::default()
             .fg(styles.toast_error)
@@ -1300,7 +1406,7 @@ impl ShortcutEditModal {
         let avail_w = inner.width.saturating_sub(2) as usize;
         let field_x = inner.x + 19;
         let field_w = inner.width.saturating_sub(21).max(14);
-        let mut y = inner.y;
+        let mut y = geom.slot("sc-desc").map(|r| r.y).unwrap_or(inner.y);
 
         // 0: Description
         buf.set_string(inner.x + 1, y, "Description     :", label_style);
@@ -1311,7 +1417,7 @@ impl ShortcutEditModal {
             styles,
             self.focus_idx == 0,
         );
-        y += 2;
+        y = geom.slot("sc-key").map(|r| r.y).unwrap_or(y + 2);
 
         // 1: Key Input + 2: Capture Key button
         buf.set_string(inner.x + 1, y, "Key / Chord     :", label_style);
@@ -1330,7 +1436,7 @@ impl ShortcutEditModal {
             styles.accent.bg(base_bg)
         };
         buf.set_string(field_x + key_w + 1, y, cap_lbl, cap_style);
-        y += 2;
+        y = geom.slot("sc-prefix").map(|r| r.y).unwrap_or(y + 2);
 
         // 3: Use <leader> prefix toggle
         let ldr_chk = if self.use_leader { "[x]" } else { "[ ]" };
@@ -1346,7 +1452,7 @@ impl ShortcutEditModal {
             label_style
         };
         buf.set_string(inner.x + 1, y, &ldr_clipped, ldr_style);
-        y += 2;
+        y = geom.slot("sc-type").map(|r| r.y).unwrap_or(y + 2);
 
         // 4: Item Type selector
         let type_name = SHORTCUT_TYPES[self.item_type_idx].0;
@@ -1365,12 +1471,10 @@ impl ShortcutEditModal {
             styles.shortcut_key.bg(base_bg).add_modifier(Modifier::BOLD)
         };
         buf.set_string(field_x, y, &type_clipped, type_style);
-        y += 2;
+        y = geom.slot("sc-target").map(|r| r.y).unwrap_or(y + 2);
 
         // 5: Built-in Action selector OR Target Action / File (+ 6: Browse button)
         let is_builtin = self.is_builtin();
-        let is_paramless = self.is_parameterless();
-        let is_toast = matches!(self.current_type(), MenuItemType::Other(ref s) if s == "toast");
 
         if is_builtin {
             let (macro_str, loc_key) = bashmenu_core::BUILTIN_ACTIONS[self
@@ -1386,10 +1490,12 @@ impl ShortcutEditModal {
                 styles.shortcut_key.bg(base_bg).add_modifier(Modifier::BOLD)
             };
             buf.set_string(field_x, y, &builtin_clipped, b_style);
-            y += 2;
+            y = geom.slot("sc-mode").map(|r| r.y).unwrap_or(y + 2);
         } else if !is_paramless {
             let target_lbl = match self.current_type() {
-                MenuItemType::Editor | MenuItemType::Notebook => "File Path       :",
+                MenuItemType::Editor | MenuItemType::Notebook | MenuItemType::Menu => {
+                    "File Path       :"
+                }
                 MenuItemType::Script => "Script Path     :",
                 MenuItemType::Other(ref s) if s == "toast" => "Toast Message   :",
                 _ => "Command / Action:",
@@ -1420,7 +1526,7 @@ impl ShortcutEditModal {
                 };
                 buf.set_string(field_x + tgt_w + 1, y, brw_lbl, brw_style);
             }
-            y += 2;
+            y = geom.slot("sc-mode").map(|r| r.y).unwrap_or(y + 2);
         }
 
         if !is_paramless && !is_toast {
@@ -1458,7 +1564,7 @@ impl ShortcutEditModal {
                 label_style
             };
             buf.set_string(field_x, y, &mode_clipped, mode_style);
-            y += 2;
+            y = geom.slot("sc-win-size").map(|r| r.y).unwrap_or(y + 2);
 
             // 8: Window Size %
             buf.set_string(inner.x + 1, y, "Window Size %   :", label_style);
@@ -1479,8 +1585,8 @@ impl ShortcutEditModal {
             };
             let pct_clipped: String = pct_hint.chars().take(pct_hint_avail).collect();
             buf.set_string(field_x + 8, y, &pct_clipped, hint_style);
-            y += 2;
         }
+        let flags_y = geom.slot("sc-flags").map(|r| r.y).unwrap_or(y + 2);
 
         // Checkboxes: (9: Quiet, 10: AltBuf when applicable) + 11: Enabled + 12: Show in Gutter
         let en_chk = if self.enabled { "[x]" } else { "[ ]" };
@@ -1515,7 +1621,7 @@ impl ShortcutEditModal {
                     let clipped: String = lbl.chars().take(max_w).collect();
                     buf.set_string(
                         cx,
-                        y,
+                        flags_y,
                         &clipped,
                         if self.focus_idx == fidx {
                             active_style
@@ -1534,7 +1640,7 @@ impl ShortcutEditModal {
                     let clipped: String = lbl.chars().take(max_w).collect();
                     buf.set_string(
                         cx,
-                        y,
+                        flags_y,
                         &clipped,
                         if self.focus_idx == fidx {
                             active_style
@@ -1545,68 +1651,72 @@ impl ShortcutEditModal {
                 }
             }
         }
-        y += 2;
 
         if let Some(ref err) = self.error_msg {
-            let wrapped_err = wrap_prompt_text(err, avail_w);
-            for (idx, line) in wrapped_err.iter().take(2).enumerate() {
-                let clipped: String = line.chars().take(avail_w).collect();
-                buf.set_string(inner.x + 1, y + idx as u16, &clipped, err_style);
+            let err_rect = geom
+                .slot("sc-error")
+                .unwrap_or_else(|| Rect::new(inner.x, flags_y + 2, inner.width, 2));
+            let err_w = err_rect.width.saturating_sub(2) as usize;
+            let wrapped_err = wrap_prompt_text(err, err_w);
+            for (idx, line) in wrapped_err
+                .iter()
+                .take(err_rect.height as usize)
+                .enumerate()
+            {
+                let clipped: String = line.chars().take(err_w).collect();
+                buf.set_string(err_rect.x + 1, err_rect.y + idx as u16, &clipped, err_style);
             }
         }
 
-        // 13: Save, 14: Cancel
-        let btn_y = inner.y + inner.height.saturating_sub(3);
-        let save_lbl = "   [ Save (Ctrl+S) ]   ";
-        let cancel_lbl = "   [ Cancel (Esc) ]   ";
-        let save_style = if self.focus_idx == 13 {
-            active_style
-        } else {
-            styles.shortcut_key.bg(base_bg)
-        };
-        let cancel_style = if self.focus_idx == 14 {
-            active_style
-        } else {
-            styles.help_text.bg(base_bg)
-        };
-        let center_x = inner.x + inner.width / 2;
-        let save_x = center_x.saturating_sub(24).max(inner.x + 1);
-        let cancel_x = (center_x + 2).max(save_x + save_lbl.len() as u16 + 1);
+        // 13: Save, 14: Cancel inside solved modal-buttons slot
+        if let Some(btn_rect) = geom.slot("modal-buttons") {
+            let save_lbl = "   [ Save (Ctrl+S) ]   ";
+            let cancel_lbl = "   [ Cancel (Esc) ]   ";
+            let save_style = if self.focus_idx == 13 {
+                active_style
+            } else {
+                styles.modal_yes_button.bg(base_bg)
+            };
+            let cancel_style = if self.focus_idx == 14 {
+                active_style
+            } else {
+                styles.modal_cancel_button.bg(base_bg)
+            };
+            let center_x = btn_rect.x + btn_rect.width / 2;
+            let btn_right = btn_rect.x + btn_rect.width;
+            let save_x = center_x.saturating_sub(24).max(btn_rect.x + 1);
+            let cancel_x = (center_x + 2).max(save_x + save_lbl.len() as u16 + 1);
 
-        if save_x < right_bound {
-            let max_w = (right_bound - save_x) as usize;
-            let clipped: String = save_lbl.chars().take(max_w).collect();
-            buf.set_string(save_x, btn_y, &clipped, save_style);
-        }
-        if cancel_x < right_bound {
-            let max_w = (right_bound - cancel_x) as usize;
-            let clipped: String = cancel_lbl.chars().take(max_w).collect();
-            buf.set_string(cancel_x, btn_y, &clipped, cancel_style);
+            if save_x < btn_right {
+                let max_w = (btn_right - save_x) as usize;
+                let clipped: String = save_lbl.chars().take(max_w).collect();
+                buf.set_string(save_x, btn_rect.y, &clipped, save_style);
+            }
+            if cancel_x < btn_right {
+                let max_w = (btn_right - cancel_x) as usize;
+                let clipped: String = cancel_lbl.chars().take(max_w).collect();
+                buf.set_string(cancel_x, btn_rect.y, &clipped, cancel_style);
+            }
         }
 
-        // 2-line wrapped footer to ensure text NEVER exceeds inner width
-        let f_line1 = if avail_w >= 56 {
-            "[Tab/Up/Down] Field | [F2] Capture Key | [Ctrl+P] Macros"
-        } else {
-            "[Tab/Down] Field | [F2] Capture | [Ctrl+P] Macros"
-        };
-        let f_line2 = "[Ctrl+S] Save | [Esc] Cancel";
-        let f1_clipped: String = f_line1.chars().take(avail_w).collect();
-        let f2_clipped: String = f_line2.chars().take(avail_w).collect();
-        let fx1 = inner.x + inner.width.saturating_sub(f1_clipped.len() as u16) / 2;
-        let fx2 = inner.x + inner.width.saturating_sub(f2_clipped.len() as u16) / 2;
-        buf.set_string(
-            fx1,
-            inner.y + inner.height.saturating_sub(2),
-            &f1_clipped,
-            hint_style,
-        );
-        buf.set_string(
-            fx2,
-            inner.y + inner.height.saturating_sub(1),
-            &f2_clipped,
-            hint_style,
-        );
+        // 2-line wrapped footer inside solved modal-footer slot
+        if let Some(foot_rect) = geom.slot("modal-footer") {
+            let f_avail_w = foot_rect.width as usize;
+            let f_line1 = if f_avail_w >= 56 {
+                "[Tab/Up/Down] Field | [F2] Capture Key | [Ctrl+P] Macros"
+            } else {
+                "[Tab/Down] Field | [F2] Capture | [Ctrl+P] Macros"
+            };
+            let f_line2 = "[Ctrl+S] Save | [Esc] Cancel";
+            let f1_clipped: String = f_line1.chars().take(f_avail_w).collect();
+            let f2_clipped: String = f_line2.chars().take(f_avail_w).collect();
+            let fx1 = foot_rect.x + foot_rect.width.saturating_sub(f1_clipped.len() as u16) / 2;
+            let fx2 = foot_rect.x + foot_rect.width.saturating_sub(f2_clipped.len() as u16) / 2;
+            buf.set_string(fx1, foot_rect.y, &f1_clipped, hint_style);
+            if foot_rect.height >= 2 {
+                buf.set_string(fx2, foot_rect.y + 1, &f2_clipped, hint_style);
+            }
+        }
     }
 }
 
@@ -1644,8 +1754,18 @@ enum ActiveShortcutModal {
     Help(HelpModal),
 }
 
-/// Launches the interactive split-screen `shortcuts.yml` editor.
+/// Launches the interactive split-screen `shortcuts.yml` editor using the
+/// configured or default HTML layout template.
 pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
+    run_shortcut_editor_with_layout(shortcuts_path, None)
+}
+
+/// Launches the interactive split-screen `shortcuts.yml` editor with an
+/// optional CLI `--layout` override.
+pub fn run_shortcut_editor_with_layout(
+    shortcuts_path: PathBuf,
+    cli_layout: Option<&str>,
+) -> Result<()> {
     let config_path = resolve_app_path(Path::new("bashmenu.yml"));
     let themes_path = resolve_app_path(Path::new("bashmenu.themes"));
 
@@ -1678,6 +1798,39 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
     let mut state = ShortcutEditorState::new(shortcuts_cfg);
     let mut active_modal = ActiveShortcutModal::None;
     let mut toast_rack = ToastRack::new();
+
+    let requested_layout = cli_layout
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            app_config
+                .settings
+                .shortcutedit_layout
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            active_theme
+                .and_then(|t| t.shortcutedit_layout.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let layouts_dir = bashmenu_tui::active_layouts_config_dir();
+    let (active_layout, layout_warn) = bashmenu_tui::load_named_shortcutedit_layout(
+        requested_layout,
+        layouts_dir.as_deref(),
+        None,
+    );
+    state.layout = active_layout;
+    if let Some(warn) = layout_warn {
+        toast_rack.add(ToastNotification {
+            title: Some("Layout Warning".to_string()),
+            message: warn,
+            severity: bashmenu_core::ToastSeverity::Warning,
+            timeout_secs: 4.0,
+        });
+    }
     let mut guard = TerminalGuard::init()?;
     let mut need_redraw = true;
     let mut last_marquee_tick = std::time::Instant::now();
@@ -1744,6 +1897,7 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
         }
 
         let help_items = [
+            "[F1] Help",
             "[a] Add",
             "[e/ENTER] Edit",
             "[c/F2] Capture Key",
@@ -2482,15 +2636,19 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
                                 }
                             }
                         }
-                        // [F1] / [?] Placeholders & Macros reference modal
+                        // [F1] / [?] ShortcutEdit Markdown documentation in bmpager
                         KeyCode::F(1) | KeyCode::Char('?') => {
-                            let ph_ctx =
-                                MacroContext::new(&app_config).with_allow_command_macros(false);
-                            let ph_text = render_placeholder_help_text(&ph_ctx);
-                            active_modal = ActiveShortcutModal::Help(
-                                HelpModal::new(t!("bashedit.placeholders_title"), &ph_text)
-                                    .with_value_marquee(true),
-                            );
+                            if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                &mut guard,
+                                "shortcutedit.md",
+                                Some(app_config.theme.as_str()),
+                            ) {
+                                let doc = bashmenu_core::load_tool_doc_markdown("shortcutedit.md");
+                                active_modal = ActiveShortcutModal::Help(HelpModal::new(
+                                    "ShortcutEdit Documentation",
+                                    &doc,
+                                ));
+                            }
                         }
                         // [Esc] / [q] Quit application (prompts confirmation if unsaved changes exist)
                         KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
@@ -2510,15 +2668,13 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
                     }
                 }
                 Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
-                    let list_start_y = 4u16;
-                    let left_w = area.width / 2;
-                    let list_end_y = area.height.saturating_sub(4);
-                    if m.column >= 2
-                        && m.column < left_w.saturating_sub(2)
-                        && m.row >= list_start_y
-                        && m.row < list_end_y
+                    let lr = state.last_list_rect;
+                    if m.column >= lr.x
+                        && m.column < lr.x + lr.width
+                        && m.row >= lr.y
+                        && m.row < lr.y + lr.height
                     {
-                        let clicked_idx = state.scroll_offset + (m.row - list_start_y) as usize;
+                        let clicked_idx = state.scroll_offset + (m.row - lr.y) as usize;
                         if clicked_idx < state.config.shortcuts.len() {
                             if state.selected_idx == clicked_idx {
                                 if let Some(entry) = state.selected_entry() {
@@ -2544,7 +2700,8 @@ pub fn run_shortcut_editor(shortcuts_path: PathBuf) -> Result<()> {
     Ok(())
 }
 
-/// Renders the complete split-screen shortcut editor (left shortcuts list, right details inspector, and bottom help gutter).
+/// Renders the complete shortcut editor screen 100% from its active HTML
+/// layout template (including nested tables and any extra HTML elements).
 pub fn render_shortcut_editor_screen(
     area: Rect,
     state: &mut ShortcutEditorState,
@@ -2565,48 +2722,104 @@ pub fn render_shortcut_editor_screen(
         }
     }
 
-    let help_raw = "[a] Add | [e/ENTER] Edit | [c/F2] Capture Key | [l] Leader Key | [SPACE] On/Off | [d] Delete | [m/M] Move | [Ctrl+P] Macros | [s/Ctrl+S] Save | [ESC/q] Exit";
-    let inner_w = area.width.saturating_sub(4) as usize;
+    let help_raw = "[F1] Help | [a] Add | [e/ENTER] Edit | [c/F2] Capture Key | [l] Leader Key | [SPACE] On/Off | [d] Delete | [m/M] Move | [Ctrl+P] Macros | [s/Ctrl+S] Save | [ESC/q] Exit";
     let help_items: Vec<&str> = help_raw.split(" | ").collect();
-    let normal_lines = wrap_spread_help_gutter_layout(&help_items, inner_w, 2);
-    let normal_h = normal_lines.len().max(1) as u16;
-    let has_hidden = has_hidden_gutter_text(&help_items, inner_w, 2);
-    let is_expanded = state.gutter_hover.is_expanded() && has_hidden && area.height >= 8;
-    let gutter_h = if is_expanded {
-        (normal_h + 1).min(3)
-    } else {
-        normal_h
-    };
-    let gutter_lines = if is_expanded {
-        wrap_spread_help_gutter_layout(&help_items, inner_w, gutter_h as usize)
-    } else {
-        normal_lines
-    };
+    let locale_dir = bashmenu_core::active_locale_dir();
 
-    let panel_h = area.height.saturating_sub(gutter_h + 1);
-    let left_w = area.width / 2;
-    let right_w = area.width.saturating_sub(left_w);
+    // Probe normal footer width so hover expansion adapts to the solved footer rect
+    let probe_geom =
+        bashmenu_tui::solve_shortcutedit_layout(area, &state.layout, locale_dir, 2, false);
+    let footer_avail_w = probe_geom
+        .footer_rect
+        .map_or(area.width.saturating_sub(4), |fr| {
+            fr.width.saturating_sub(4)
+        }) as usize;
+    let normal_lines = wrap_spread_help_gutter_layout(&help_items, footer_avail_w.max(1), 2);
+    let normal_h = normal_lines.len().max(1) as u16;
+    let has_hidden = has_hidden_gutter_text(&help_items, footer_avail_w.max(1), 2);
+    let is_expanded = state.gutter_hover.is_expanded() && has_hidden && area.height >= 8;
+
+    let geom = bashmenu_tui::solve_shortcutedit_layout(
+        area,
+        &state.layout,
+        locale_dir,
+        normal_h,
+        is_expanded,
+    );
+
+    // Optional outer window frame & shadow when body border != none
+    if geom.body_shadow {
+        bashmenu_tui::draw_box_drop_shadow(geom.window_rect, area, styles, buf);
+    }
+    if geom.body_border != bashmenu_tui::BorderSpec::None {
+        use ratatui::widgets::{Block, BorderType, Borders, Widget};
+        let btype = match geom.body_border {
+            bashmenu_tui::BorderSpec::Double => BorderType::Double,
+            bashmenu_tui::BorderSpec::Rounded => BorderType::Rounded,
+            _ => BorderType::Plain,
+        };
+        let blk = Block::default()
+            .borders(Borders::ALL)
+            .border_type(btype)
+            .border_style(Style::default().fg(styles.border).bg(base_bg))
+            .style(Style::default().bg(base_bg));
+        blk.render(geom.window_rect, buf);
+    }
 
     let dirty_mark = if state.dirty { " *" } else { "" };
-    let left_title = format!("Keyboard Shortcuts{}", dirty_mark);
-    draw_connected_panel(
-        Rect::new(0, 0, left_w, panel_h),
-        &left_title,
-        "├",
-        "┘",
-        styles,
-        buf,
-    );
-    draw_connected_panel(
-        Rect::new(left_w, 0, right_w, panel_h),
-        "Shortcut Inspector",
-        "└",
-        "┤",
-        styles,
-        buf,
-    );
+    let left_title = geom
+        .shortcuts_title
+        .clone()
+        .unwrap_or_else(|| format!("Keyboard Shortcuts{}", dirty_mark));
+    let right_title = geom
+        .inspector_title
+        .as_deref()
+        .unwrap_or("Shortcut Inspector");
 
-    // Left pane header (Leader summary)
+    let connected_classic = geom.body_border == bashmenu_tui::BorderSpec::None
+        && geom.footer_border == bashmenu_tui::SectionBorder::Bottom
+        && geom.shortcuts_rect.y == geom.inspector_rect.y
+        && geom.shortcuts_rect.height == geom.inspector_rect.height
+        && (geom.shortcuts_rect.x + geom.shortcuts_rect.width == geom.inspector_rect.x
+            || geom.inspector_rect.x + geom.inspector_rect.width == geom.shortcuts_rect.x);
+
+    // Draw shortcuts pane border
+    let sc_rect = geom.shortcuts_rect;
+    let insp_rect = geom.inspector_rect;
+    if sc_rect.width >= 4 && sc_rect.height >= 3 {
+        if connected_classic {
+            let is_left = sc_rect.x <= insp_rect.x;
+            draw_connected_panel(
+                sc_rect,
+                &left_title,
+                if is_left { "├" } else { "└" },
+                if is_left { "┘" } else { "┤" },
+                styles,
+                buf,
+            );
+        } else if geom.shortcuts_border != bashmenu_tui::SectionBorder::None {
+            draw_connected_panel(sc_rect, &left_title, "└", "┘", styles, buf);
+        }
+    }
+
+    // Draw inspector pane border
+    if insp_rect.width >= 4 && insp_rect.height >= 3 {
+        if connected_classic {
+            let is_left = insp_rect.x < sc_rect.x;
+            draw_connected_panel(
+                insp_rect,
+                right_title,
+                if is_left { "├" } else { "└" },
+                if is_left { "┘" } else { "┤" },
+                styles,
+                buf,
+            );
+        } else if geom.inspector_border != bashmenu_tui::SectionBorder::None {
+            draw_connected_panel(insp_rect, right_title, "└", "┘", styles, buf);
+        }
+    }
+
+    // Leader summary (standalone data-slot="leader" if present, else inline at top of shortcuts pane)
     let hdr_style = styles.shortcut_key.bg(base_bg).add_modifier(Modifier::BOLD);
     let hdr_text = format!(
         "Leader: [{}]  Timeout: {}ms  Hint: {}",
@@ -2618,27 +2831,57 @@ pub fn render_shortcut_editor_screen(
             "OFF"
         }
     );
-    let clipped_hdr: String = hdr_text
-        .chars()
-        .take(left_w.saturating_sub(4) as usize)
-        .collect();
-    buf.set_string(2, 2, &clipped_hdr, hdr_style);
-    if left_w > 4 {
-        let sep = "─".repeat(left_w.saturating_sub(4) as usize);
-        buf.set_string(2, 3, &sep, Style::default().fg(styles.border).bg(base_bg));
-    }
 
-    // Left pane list (reserving 1 row above bottom border per invariant)
-    let list_start_y = 4u16;
-    let list_avail_rows = panel_h.saturating_sub(6) as usize;
-    if list_avail_rows > 0 {
+    let sc_bordered = geom.shortcuts_border != bashmenu_tui::SectionBorder::None;
+    let sc_pad_x: u16 = if sc_bordered { 2 } else { 0 };
+    let sc_inner_x = sc_rect.x.saturating_add(sc_pad_x);
+    let sc_inner_w = sc_rect.width.saturating_sub(sc_pad_x.saturating_mul(2));
+
+    let (list_start_y, list_avail_rows) = if let Some(l_rect) = geom.leader_rect {
+        let clipped_hdr: String = hdr_text.chars().take(l_rect.width as usize).collect();
+        buf.set_string(l_rect.x, l_rect.y, &clipped_hdr, hdr_style);
+        let sy = sc_rect.y.saturating_add(if sc_bordered { 2 } else { 0 });
+        let avail = sc_rect
+            .height
+            .saturating_sub(if sc_bordered { 4 } else { 0 }) as usize;
+        (sy, avail)
+    } else {
+        let hdr_y = sc_rect.y.saturating_add(if sc_bordered { 2 } else { 0 });
+        if sc_inner_w > 0 && hdr_y < sc_rect.y + sc_rect.height {
+            let clipped_hdr: String = hdr_text.chars().take(sc_inner_w as usize).collect();
+            buf.set_string(sc_inner_x, hdr_y, &clipped_hdr, hdr_style);
+        }
+        let sep_y = hdr_y.saturating_add(1);
+        if sc_inner_w > 0 && sep_y < sc_rect.y + sc_rect.height {
+            let sep = "─".repeat(sc_inner_w as usize);
+            buf.set_string(sc_inner_x, sep_y, &sep, styles.divider.bg(base_bg));
+        }
+        let sy = sc_rect.y.saturating_add(if sc_bordered { 4 } else { 2 });
+        let avail = sc_rect
+            .height
+            .saturating_sub(if sc_bordered { 6 } else { 2 }) as usize;
+        (sy, avail)
+    };
+
+    state.last_list_rect = Rect::new(sc_inner_x, list_start_y, sc_inner_w, list_avail_rows as u16);
+
+    let sc_text_style =
+        bashmenu_tui::resolve_layout_token(styles, geom.shortcuts_token.as_deref()).bg(base_bg);
+    let sc_active_style = bashmenu_tui::resolve_layout_token(
+        styles,
+        geom.shortcuts_active_token.as_deref().or(Some("highlight")),
+    );
+
+    if list_avail_rows > 0 && sc_rect.width > 4 {
         if state.selected_idx < state.scroll_offset {
             state.scroll_offset = state.selected_idx;
         } else if state.selected_idx >= state.scroll_offset + list_avail_rows {
             state.scroll_offset = state.selected_idx + 1 - list_avail_rows;
         }
 
-        let item_max_w = left_w.saturating_sub(5) as usize;
+        let item_max_w = sc_rect
+            .width
+            .saturating_sub(if sc_bordered { 5 } else { 1 }) as usize;
         for (vis_i, idx) in (state.scroll_offset..state.config.shortcuts.len())
             .take(list_avail_rows)
             .enumerate()
@@ -2664,75 +2907,130 @@ pub fn render_shortcut_editor_screen(
             }
 
             let row_style = if is_sel {
-                styles.highlight
+                sc_active_style
             } else if !entry.enabled {
                 styles.help_text.bg(base_bg)
             } else {
-                styles.text.bg(base_bg)
+                sc_text_style
             };
-            buf.set_string(2, y, &clipped, row_style);
-            if !is_sel && entry.enabled {
+            buf.set_string(sc_inner_x, y, &clipped, row_style);
+            if !is_sel && entry.enabled && item_max_w > 4 {
                 let key_col = format!("{:<13}", key_disp);
                 let key_clipped: String =
                     key_col.chars().take(item_max_w.saturating_sub(4)).collect();
-                buf.set_string(6, y, &key_clipped, styles.key_color.bg(base_bg));
+                buf.set_string(
+                    sc_inner_x + 4,
+                    y,
+                    &key_clipped,
+                    styles.key_color.bg(base_bg),
+                );
             }
         }
 
         // Scrollbar 1 column inside right border when overflowing
         let total = state.config.shortcuts.len();
-        if total > list_avail_rows && left_w >= 4 {
-            let sb_x = left_w - 2;
+        if total > list_avail_rows && sc_rect.width >= 4 {
+            let sb_x = sc_rect.x
+                + sc_rect
+                    .width
+                    .saturating_sub(if sc_bordered { 2 } else { 1 });
             for r in 0..list_avail_rows {
                 buf[(sb_x, list_start_y + r as u16)]
                     .set_symbol("│")
-                    .set_style(Style::default().fg(styles.border).bg(base_bg));
+                    .set_style(styles.scrollbar.bg(base_bg).add_modifier(Modifier::DIM));
             }
             let thumb_pos = (state.selected_idx * list_avail_rows.saturating_sub(1))
                 / total.saturating_sub(1).max(1);
             buf[(sb_x, list_start_y + thumb_pos as u16)]
                 .set_symbol("█")
-                .set_style(styles.shortcut_key.bg(base_bg));
+                .set_style(styles.scrollbar.bg(base_bg));
         }
     }
 
-    // Right pane inspector
-    let right_avail_w = right_w.saturating_sub(4) as usize;
-    let insp_lines = format_shortcut_inspector(state, app_config, right_avail_w);
-    let insp_max_rows = panel_h.saturating_sub(3) as usize;
-    for (i, line) in insp_lines.iter().take(insp_max_rows).enumerate() {
-        let y = 2 + i as u16;
-        let clipped: String = line.chars().take(right_avail_w).collect();
-        let st = if line.ends_with("Configuration") || line.ends_with("Properties") {
-            styles.shortcut_key.bg(base_bg).add_modifier(Modifier::BOLD)
-        } else if line.starts_with('─') {
-            Style::default().fg(styles.border).bg(base_bg)
+    // Inspector pane
+    let insp_bordered = geom.inspector_border != bashmenu_tui::SectionBorder::None;
+    let insp_avail_w = insp_rect
+        .width
+        .saturating_sub(if insp_bordered { 4 } else { 0 }) as usize;
+    let insp_max_rows = insp_rect
+        .height
+        .saturating_sub(if insp_bordered { 3 } else { 0 }) as usize;
+    if insp_avail_w > 0 && insp_max_rows > 0 {
+        let insp_lines = format_shortcut_inspector(state, app_config, insp_avail_w);
+        let insp_text_style =
+            bashmenu_tui::resolve_layout_token(styles, geom.inspector_token.as_deref()).bg(base_bg);
+        let insp_start_x = insp_rect
+            .x
+            .saturating_add(if insp_bordered { 2 } else { 0 });
+        let insp_start_y = insp_rect
+            .y
+            .saturating_add(if insp_bordered { 2 } else { 0 });
+        for (i, line) in insp_lines.iter().take(insp_max_rows).enumerate() {
+            let y = insp_start_y + i as u16;
+            let clipped: String = line.chars().take(insp_avail_w).collect();
+            let st = if line.ends_with("Configuration") || line.ends_with("Properties") {
+                styles.title.bg(base_bg).add_modifier(Modifier::BOLD)
+            } else if line.starts_with('─') {
+                styles.divider.bg(base_bg)
+            } else {
+                insp_text_style
+            };
+            buf.set_string(insp_start_x, y, &clipped, st);
+        }
+    }
+
+    // Footer spread help gutter
+    if let Some(foot_rect) = geom.footer_rect {
+        let b_style = Style::default().fg(styles.border).bg(base_bg);
+        let foot_style = bashmenu_tui::resolve_layout_token(
+            styles,
+            geom.footer_token.as_deref().or(Some("help_text")),
+        )
+        .bg(base_bg);
+
+        let has_bot_border = geom.footer_border == bashmenu_tui::SectionBorder::Bottom;
+        let text_rows = if has_bot_border {
+            foot_rect.height.saturating_sub(1)
         } else {
-            styles.text.bg(base_bg)
-        };
-        buf.set_string(left_w + 2, y, &clipped, st);
-    }
+            foot_rect.height
+        } as usize;
+        let inner_w = foot_rect
+            .width
+            .saturating_sub(if has_bot_border { 4 } else { 0 }) as usize;
+        let gutter_lines =
+            wrap_spread_help_gutter_layout(&help_items, inner_w.max(1), text_rows.max(1));
 
-    // Bottom spread help gutter
-    let gutter_start_y = panel_h;
-    let bot_y = area.height.saturating_sub(1);
-    let b_style = Style::default().fg(styles.border).bg(base_bg);
+        let bot_y = foot_rect.y + foot_rect.height.saturating_sub(1);
+        if has_bot_border && foot_rect.width >= 2 {
+            for y in foot_rect.y..bot_y {
+                buf.set_string(foot_rect.x, y, "│", b_style);
+                buf.set_string(foot_rect.x + foot_rect.width - 1, y, "│", b_style);
+            }
+            let bot_rule = format!(
+                "└{}┘",
+                "─".repeat(foot_rect.width.saturating_sub(2) as usize)
+            );
+            buf.set_string(foot_rect.x, bot_y, &bot_rule, b_style);
+        }
 
-    for y in gutter_start_y..bot_y {
-        buf.set_string(0, y, "│", b_style);
-        buf.set_string(area.width.saturating_sub(1), y, "│", b_style);
-    }
-
-    for (i, gline) in gutter_lines.iter().enumerate() {
-        let y = gutter_start_y + i as u16;
-        if y < bot_y {
-            buf.set_string(2, y, &gline.0, styles.help_text.bg(base_bg));
+        let gx = foot_rect
+            .x
+            .saturating_add(if has_bot_border { 2 } else { 0 });
+        for (i, gline) in gutter_lines.iter().take(text_rows).enumerate() {
+            let y = foot_rect.y + i as u16;
+            buf.set_string(gx, y, &gline.0, foot_style);
         }
     }
 
-    // Bottom horizontal border line
-    let bot_rule = format!("└{}┘", "─".repeat(area.width.saturating_sub(2) as usize));
-    buf.set_string(0, bot_y, &bot_rule, b_style);
+    // Render every extra HTML element and nested leaf <td>
+    bashmenu_tui::render_extra_layout_items_in_window(
+        &geom.extra_items,
+        geom.dir,
+        Some(geom.window_rect),
+        geom.body_border,
+        styles,
+        buf,
+    );
 }
 
 /// Renders a bordered panel with connected title brackets (`┌─[ Title ]───`)
@@ -2811,7 +3109,7 @@ fn draw_input(
         let ch = input.chars.get(idx).copied().unwrap_or(' ');
         let mut st = base;
         if sel.is_some_and(|(a, b)| idx >= a && idx < b) {
-            st = cursor_st;
+            st = styles.selection;
         }
         if focused && idx == input.cursor {
             st = cursor_st;

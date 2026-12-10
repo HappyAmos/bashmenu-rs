@@ -27,6 +27,8 @@ pub struct PagerArgs {
     pub start_pattern: Option<String>,
     /// Whether to render input source with Markdown formatting
     pub markdown: bool,
+    /// Print formatted/highlighted output directly to stdout and exit (skip interactive pager)
+    pub tty: bool,
     /// Whether to soft-wrap non-markdown plain/ANSI text to terminal width
     pub wrap_text: bool,
     /// Whether to download and cache remote `http(s)://` Markdown images (opt-in)
@@ -45,6 +47,10 @@ pub struct PagerArgs {
     pub local: bool,
     /// Load configuration and theme files strictly from repository defaults directory
     pub repo: bool,
+    /// Disable reading on-disk configuration and theme files
+    pub no_config: bool,
+    /// Debug mode: load configuration normally, but block all saves
+    pub no_save: bool,
 }
 
 impl Default for PagerArgs {
@@ -62,6 +68,7 @@ impl Default for PagerArgs {
             start_line: None,
             start_pattern: None,
             markdown: false,
+            tty: false,
             wrap_text: false,
             remote_images: false,
             base_dir: None,
@@ -71,6 +78,8 @@ impl Default for PagerArgs {
             locale: None,
             local: false,
             repo: false,
+            no_config: false,
+            no_save: false,
         }
     }
 }
@@ -103,6 +112,8 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             || arg == "-m"
         {
             args.markdown = true;
+        } else if arg == "-t" || arg == "--tty" {
+            args.tty = true;
         } else if arg == "-w" || arg == "--wrap" || arg == "--wrap-text" {
             args.wrap_text = true;
         } else if arg == "--remote-images" {
@@ -191,6 +202,10 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             args.local = true;
         } else if arg == "--repo" {
             args.repo = true;
+        } else if arg == "--no-config" {
+            args.no_config = true;
+        } else if arg == "-N" || arg == "--no-save" {
+            args.no_save = true;
         } else if let Some(val) = arg.strip_prefix("--locale=") {
             args.locale = Some(val.to_string());
         } else if arg == "-l" || arg == "--locale" {

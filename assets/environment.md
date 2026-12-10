@@ -70,16 +70,11 @@ Welcome, {user}{concat: {concat: ", on a ": {id:guestOS}}: " machine"}!
 
 
 IFS='' read -r -d '' BMSUMMARY << EOF || true
-- **OS:** (e.g. Ubuntu 24.04, Arch Linux, macOS Sonoma, WSL2)
-  Operating System: ${guestOS:-}
-- **Terminal Emulator:** (e.g. Alacritty, Kitty, WezTerm, iTerm2, tmux)
-  Terminal: ${guestTerm:-}
-- **\$TERM / \$COLORTERM:** (e.g. xterm-256color / truecolor)
-  Color Mode: ${guestColorMode:-}
-- **Rust Version:** (if building from source: \`rustc --version\`)
-  Rust Version: ${guestRustVersion:-}
-- **BashMenu Version:** (e.g. from \`bashmenu --version\` or git commit)
-  Bashmenu Version: ${guestBashmenuVersion:-}
+- Operating System: ${guestOS:-}
+- Terminal: ${guestTerm:-}
+- Color Mode: ${guestColorMode:-}
+- Rust Version: ${guestRustVersion:-}
+- Bashmenu Version: ${guestBashmenuVersion:-}
 EOF
 
 "$BASHMENU_BIN" --ui-rpc-set-var "guestSummary" "$BMSUMMARY"
