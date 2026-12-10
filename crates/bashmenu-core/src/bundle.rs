@@ -147,14 +147,16 @@ pub fn export_config_bundle(config_dir: &Path, dest_zip: &Path) -> Result<Bundle
     let mut buf = Vec::new();
 
     for (rel_slash, abs_path) in &files {
-        let mut opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         #[cfg(unix)]
-        {
+        let opts = {
             use std::os::unix::fs::PermissionsExt;
             if let Ok(meta) = fs::metadata(abs_path) {
-                opts = opts.unix_permissions(meta.permissions().mode() & 0o777);
+                opts.unix_permissions(meta.permissions().mode() & 0o777)
+            } else {
+                opts
             }
-        }
+        };
         writer.start_file(rel_slash, opts).map_err(|e| {
             BashMenuError::Schema(format!("Failed to add '{rel_slash}' to zip: {e}"))
         })?;
