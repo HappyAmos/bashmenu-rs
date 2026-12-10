@@ -5,11 +5,12 @@
 [![ShellCheck](https://github.com/HappyAmos/bashmenu-rs/actions/workflows/shellcheck-app.yml/badge.svg)](https://github.com/HappyAmos/bashmenu-rs/actions/workflows/shellcheck-app.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
+[Usage Documentation](assets/docs/index.md)  [Development Documentation](https://happyamos.github.io/bashmenu-rs)
+
 > Fast terminal menu system, cheatsheet and Markdown pager, and interactive Markdown engine built in **Rust + Bash scripting** using **Ratatui** and **Crossterm**.
 
 ---
 ![Bashmenu Preview](assets/images/bashmenu.gif)
-
 ---
 
 ## What On Earth Is This?
