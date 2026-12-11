@@ -21,7 +21,7 @@ sidebar organizes settings under four collapsible headings (`Theme:`,
 `Layouts:`, `Colors:`, and `Borders:`, all collapsed on startup); the right
 pane shows live previews of how those values render across BashMenu tools.
 
-<!-- TODO: insert screenshot of themeedit split-screen view -->
+![Preview of ThemeEdit](../images/themeedit.png)
 
 ```bash
 themeedit
@@ -70,7 +70,7 @@ tool's active HTML layout; `8:Syntax` previews code highlighting):
 Click any element in the preview pane to jump to its token, or right-click
 to sample a cell color with the eyedropper.
 
-<!-- TODO: insert screenshot of preview tabs and 8:Syntax preview -->
+![Preview of syntax tab](../images/themeedit-syntax.png)
 
 ---
 
@@ -102,7 +102,7 @@ to sample a cell color with the eyedropper.
   divider items in `#menu`; standalone layout `<hr />` dividers and plugin
   divider rows in `#plugins` remain visible when it is `false`.
 
-<!-- TODO: insert screenshot of ColorPickerModal -->
+![Preview of color-picker](../images/themeedit-color-picker.png)
 
 ---
 

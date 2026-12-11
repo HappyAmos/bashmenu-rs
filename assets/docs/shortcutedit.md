@@ -21,7 +21,7 @@ provides the same interface as `menuedit --shortcuts` and lets you inspect,
 add, edit, reorder, enable, or disable keyboard shortcuts and leader-key
 chords without editing YAML by hand.
 
-<!-- TODO: insert screenshot of shortcutedit screen -->
+![Preview of ShortcutEdit](../images/shortcuts.png)
 
 ```bash
 shortcutedit
@@ -64,7 +64,7 @@ Press `F1` or `?` (or click `[F1] Help` in the bottom gutter) to open
 if `bmpager` fails to launch). Press `Ctrl+P` to open the Placeholders &
 Macros reference.
 
-<!-- TODO: insert screenshot of KeyCaptureModal and LeaderSettingsModal -->
+![Preview of leader/capture](../images/shortcuts-leader-capture.png)
 
 ---
 

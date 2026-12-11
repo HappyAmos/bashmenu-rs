@@ -23,7 +23,7 @@
 collapsible tree, and the right pane displays a live property inspector for
 the selected item.
 
-<!-- TODO: insert screenshot of menuedit split-screen view -->
+![Preview of MenuEdit split-screen view](../images/menuedit-inspector.png)
 
 ```bash
 menuedit
@@ -86,7 +86,7 @@ Title and Icon fields auto-populate from that file's top-level `title:` and
 `icon:`. Pressing `F4` in `bashmenu` while viewing a linked menu opens that
 linked `.mnu` file directly in `menuedit`.
 
-<!-- TODO: insert screenshot of ItemEditModal property editor -->
+![Preview of property editor](../images/menuedit.png)
 
 ---
 
