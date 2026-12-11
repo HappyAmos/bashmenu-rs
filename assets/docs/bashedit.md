@@ -20,7 +20,7 @@
 syntax highlighting, soft-wrapping, and crash recovery. You can launch it
 directly from the shell or from `bashmenu` (`F3` by default).
 
-<!-- TODO: insert screenshot of bashedit workspace -->
+![Preview of BashEdit](../images/bashedit-syntax.png)
 
 ```bash
 bashedit path/to/file.txt
@@ -73,7 +73,7 @@ bashedit path/to/file.txt
   or click actions in the bottom footer bar (starting with `F12 Fix` on
   row 2).
 
-<!-- TODO: insert keyboard shortcut reference table or screenshot -->
+![Preview spell-check enabled](../images/bashedit-enable-spellcheck.png)
 
 ---
 
@@ -93,7 +93,7 @@ bashedit path/to/file.txt
   context excerpts, ranked `1`–`8` suggestions, inline `[E]dit` custom word
   entry, and personal dictionary actions.
 
-<!-- TODO: insert screenshot of built-in modals -->
+![Preview of spell-check function](../images/bashedit-spellcheck.png)
 
 ---
 

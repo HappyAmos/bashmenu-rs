@@ -19,7 +19,7 @@
 a local directory, or fetches community cheatsheets from
 `https://cheat.sh`. By default, output opens in `bmpager`.
 
-<!-- TODO: insert screenshot of cheat output in bmpager -->
+![Example of a cheat-sheet](../images/cheat-example.png)
 
 ```bash
 cheat tar
@@ -72,7 +72,22 @@ file format.
 matches queries against relative file paths (with or without `.md`), YAML
 frontmatter tags, and file contents.
 
-<!-- TODO: add example cheatsheet with YAML frontmatter tags -->
+
+Example cheatsheet with YAML frontmatter:
+
+````markdown
+---
+media_type: text/markdown
+title: Bash
+tags: [ bash, exists ]
+---
+# Bash Scripting Cheatsheet
+
+## 1. Basics & Variables
+```bash
+#!/bin/bash                   # Shebang line (always line 1)
+```
+````
 
 ---
 

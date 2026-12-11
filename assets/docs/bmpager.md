@@ -20,7 +20,7 @@
 default, supports opt-in Markdown and HTML rendering, highlights source
 code, and passes output straight through when stdout is piped.
 
-<!-- TODO: insert screenshot of bmpager viewing a document -->
+![Preview of bmpager](../images/bmpager-table.png)
 
 ```bash
 bmpager README.md
@@ -68,7 +68,7 @@ bmpager --imh assets/docs/bashmenu.md
 `--markdown`, or `--html` to enable formatted Markdown and HTML rendering,
 including tables, heading anchors (`<a id="...">`), and inline images.
 
-<!-- TODO: insert screenshot comparing plain text and --imh mode -->
+![Mode comparison](../images/bmpager-modes.png)
 
 ---
 
