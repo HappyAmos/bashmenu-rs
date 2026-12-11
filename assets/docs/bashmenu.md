@@ -24,7 +24,7 @@ BashMenu. It displays hierarchical menus from `bashmenu.mnu`, runs shell
 commands and scripts, renders background plugins, and opens companion tools
 (`bashedit`, `menuedit`, `themeedit`, `shortcutedit`, and `bmpager`).
 
-<!-- TODO: insert screenshot of main menu screen -->
+![Main menu preview](../images/main-menu.png)
 
 ```bash
 bashmenu
@@ -69,7 +69,7 @@ You can also launch it with the `bm` symlink created by the installer.
 - Press `F1` through `F9` for default built-in actions defined in
   `shortcuts.yml`.
 
-<!-- TODO: insert screenshot of help gutter and leader overlay -->
+![Preview of leader key modal](../images/leader-modal.png)
 
 ---
 
@@ -105,7 +105,7 @@ editor files, cheatsheet config, and `.zip` export/import) with
 `Saving is disabled (--no-save mode active).`, letting you test changes in
 memory.
 
-<!-- TODO: insert screenshot of floating modal and toast notification -->
+![Preview of toasts and a floating modal](../images/toasts-modal.png)
 
 ---
 
