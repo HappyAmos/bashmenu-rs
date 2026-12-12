@@ -908,7 +908,7 @@ impl Pager {
             t!("bmpager.status_empty")
         } else if self.top_line <= 1 {
             t!("bmpager.status_top")
-        } else if self.top_line >= self.total {
+        } else if last_shown >= self.total || self.top_line >= self.total {
             t!("bmpager.status_bot")
         } else {
             let pct = ((self.top_line * 100 + self.total / 2) / self.total).min(100);

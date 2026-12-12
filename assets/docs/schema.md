@@ -548,6 +548,14 @@ The `{layout}` and `{note_layout}` placeholders resolve to the active menu or
 note layout name without `.html`, while `{layout_file}` and `{note_layout_file}`
 resolve to their full file paths.
 
+Modal slots on `<td>`, `<th>`, `<col>`, or an `<object>` inside a table cell
+also support `scrollbar="true|false"` (for example,
+`<td id="modal-body" scrollbar="false">` or
+`<object type="modal-body" scrollbar="true" />`) to show or hide the modal
+scrollbar. When omitted, `RadioModal`, `FilePickerModal`, `StreamOutputModal`,
+`MessageModal`, and `TypePickerModal` default to `true`, while
+`ThemePickerModal` defaults to `false`.
+
 See the complete [HTML Layouts Reference (`layouts.md`)](layouts.md) for:
 
 - Required `data-slot`, `<object type="..." />`, and `src="..."` markers for

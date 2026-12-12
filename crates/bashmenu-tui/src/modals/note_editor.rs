@@ -52,6 +52,10 @@ pub struct NoteEditorModal {
     pub cursor_col: usize,
     /// Vertical visual scroll offset in wrapped rows
     pub scroll_offset: usize,
+    /// Last computed maximum scroll offset from `render()` using exact layout bounds
+    last_max_scroll: Option<usize>,
+    /// Whether `render()` should snap `scroll_offset` to keep the text cursor visible
+    follow_cursor: bool,
     /// Whether document has unsaved edits
     pub is_modified: bool,
     /// Last measured inner frame width for word-wrapping cache
@@ -86,6 +90,8 @@ impl NoteEditorModal {
             cursor_row: 0,
             cursor_col: 0,
             scroll_offset: 0,
+            last_max_scroll: None,
+            follow_cursor: true,
             is_modified: false,
             last_inner_w: 76,
             last_inner_rect: Rect::default(),
@@ -376,6 +382,7 @@ impl NoteEditorModal {
 
     /// Handles keyboard input
     pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) -> NoteEditorAction {
+        self.follow_cursor = true;
         let is_shift = modifiers.contains(KeyModifiers::SHIFT);
         let is_ctrl = modifiers.contains(KeyModifiers::CONTROL);
 
@@ -649,18 +656,25 @@ impl NoteEditorModal {
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> NoteEditorAction {
         match mouse.kind {
             MouseEventKind::ScrollDown => {
-                let (vlines, _) = self.compute_visual_lines(self.last_inner_w);
-                let content_h = self.last_inner_rect.height.saturating_sub(2).max(1) as usize;
-                let max_scroll = vlines.len().saturating_sub(content_h);
+                let max_scroll = self.last_max_scroll.unwrap_or_else(|| {
+                    let (vlines, _) = self.compute_visual_lines(self.last_inner_w);
+                    let content_h = self.last_inner_rect.height.saturating_sub(2).max(1) as usize;
+                    vlines.len().saturating_sub(content_h)
+                });
                 self.scroll_offset = self
                     .scroll_offset
                     .min(max_scroll)
                     .saturating_add(2)
                     .min(max_scroll);
+                self.follow_cursor = false;
                 NoteEditorAction::None
             }
             MouseEventKind::ScrollUp => {
-                self.scroll_offset = self.scroll_offset.saturating_sub(2);
+                let cur = self
+                    .last_max_scroll
+                    .map_or(self.scroll_offset, |m| self.scroll_offset.min(m));
+                self.scroll_offset = cur.saturating_sub(2);
+                self.follow_cursor = false;
                 NoteEditorAction::None
             }
             MouseEventKind::Down(MouseButton::Left) => {
@@ -1012,12 +1026,17 @@ impl NoteEditorModal {
         }
         self.last_inner_w = wrap_w;
 
-        // Ensure cursor is visible in scroll window
-        if cursor_vis_idx < self.scroll_offset {
-            self.scroll_offset = cursor_vis_idx;
-        } else if cursor_vis_idx >= self.scroll_offset + content_h {
-            self.scroll_offset = cursor_vis_idx + 1 - content_h;
+        // Ensure cursor is visible in scroll window when editing/navigating with keyboard
+        let max_scroll = visual_lines.len().saturating_sub(content_h);
+        self.last_max_scroll = Some(max_scroll);
+        if self.follow_cursor && content_h > 0 {
+            if cursor_vis_idx < self.scroll_offset {
+                self.scroll_offset = cursor_vis_idx;
+            } else if cursor_vis_idx >= self.scroll_offset + content_h {
+                self.scroll_offset = cursor_vis_idx + 1 - content_h;
+            }
         }
+        self.scroll_offset = self.scroll_offset.min(max_scroll);
 
         // Optional metadata header row from layout (`<tbody id="header">`)
         if let Some(hdr) = geom.header_rect {

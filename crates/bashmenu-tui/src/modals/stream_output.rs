@@ -618,20 +618,32 @@ impl StreamOutputModal {
             return;
         }
 
-        let header_rows = if self.show_command && inner.height >= 3 {
-            1usize
-        } else {
-            0
-        };
-        if header_rows == 1 {
-            let avail_cmd_w = inner.width.saturating_sub(2) as usize;
+        let body_rect = geom.slot("modal-body").unwrap_or_else(|| {
+            let header_rows = if self.show_command && inner.height >= 3 {
+                1u16
+            } else {
+                0
+            };
+            Rect::new(
+                inner.x,
+                inner.y + header_rows,
+                inner.width,
+                inner.height.saturating_sub(2 + header_rows),
+            )
+        });
+
+        if self.show_command {
+            let hdr_rect = geom
+                .slot("modal-header")
+                .unwrap_or_else(|| Rect::new(inner.x, inner.y, inner.width, 1));
+            let avail_cmd_w = hdr_rect.width.saturating_sub(2) as usize;
             let prefix = "$ ";
             let prefix_style = styles
                 .accent
                 .bg(styles.background)
                 .add_modifier(Modifier::BOLD);
             let cmd_style = styles.help_text.bg(styles.background);
-            buf.set_string(inner.x + 1, inner.y, prefix, prefix_style);
+            buf.set_string(hdr_rect.x + 1, hdr_rect.y, prefix, prefix_style);
             let max_cmd_chars = avail_cmd_w.saturating_sub(prefix.len());
             let cmd_chars: Vec<char> = self.command.chars().collect();
             let display_cmd: String = if cmd_chars.len() > max_cmd_chars && max_cmd_chars > 1 {
@@ -642,16 +654,16 @@ impl StreamOutputModal {
                 cmd_chars.into_iter().take(max_cmd_chars).collect()
             };
             buf.set_string(
-                inner.x + 1 + prefix.len() as u16,
-                inner.y,
+                hdr_rect.x + 1 + prefix.len() as u16,
+                hdr_rect.y,
                 &display_cmd,
                 cmd_style,
             );
         }
 
-        let content_y = inner.y + header_rows as u16;
-        let content_h = inner.height.saturating_sub(1 + header_rows as u16) as usize;
-        let avail_w = inner.width.saturating_sub(3) as usize; // reserve margin and scrollbar
+        let content_y = body_rect.y;
+        let content_h = body_rect.height as usize;
+        let avail_w = body_rect.width.saturating_sub(3) as usize; // reserve margin and scrollbar
         let default_text_style = styles.text.bg(styles.background);
 
         if let Some(ref parser) = self.vt_parser {
@@ -729,8 +741,8 @@ impl StreamOutputModal {
                 }
             }
 
-            // 2. Render Scrollbar if total lines exceed window height
-            if content_h >= 3 {
+            // 2. Render Scrollbar if enabled by layout and total lines exceed window height
+            if geom.slot_scrollbar("modal-body", true) && content_h >= 3 {
                 super::frame::render_modal_scrollbar(
                     inner.x + inner.width.saturating_sub(1),
                     content_y,

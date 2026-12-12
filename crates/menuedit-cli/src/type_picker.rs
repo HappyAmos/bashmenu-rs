@@ -216,8 +216,16 @@ impl ItemTypePickerModal {
             area, dialog_w, dialog_h, &title, styles, buf, &layout, &flags,
         );
         let inner = geom.inner_rect;
+        let body_rect = geom.slot("modal-body").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + 1,
+                inner.width,
+                inner.height.saturating_sub(3),
+            )
+        });
 
-        let content_h = inner.height.saturating_sub(2) as usize;
+        let content_h = body_rect.height as usize;
 
         // Ensure scroll_offset keeps selected_idx visible
         if self.selected_idx < self.scroll_offset {
@@ -229,13 +237,25 @@ impl ItemTypePickerModal {
             self.scroll_offset = ITEM_TYPES.len().saturating_sub(content_h);
         }
 
+        let needs_scrollbar = geom.slot_scrollbar("modal-body", true)
+            && ITEM_TYPES.len() > content_h
+            && content_h >= 3;
+        let avail_row_w = if needs_scrollbar {
+            body_rect.width.saturating_sub(3) as usize
+        } else {
+            body_rect.width.saturating_sub(2) as usize
+        };
+
         for (i, (type_id, desc)) in ITEM_TYPES
             .iter()
             .skip(self.scroll_offset)
             .take(content_h)
             .enumerate()
         {
-            let y = inner.y + 1 + i as u16;
+            let y = body_rect.y + i as u16;
+            if y >= body_rect.y + body_rect.height {
+                break;
+            }
             let is_sel = (self.scroll_offset + i) == self.selected_idx;
 
             let row_style = if is_sel {
@@ -245,7 +265,6 @@ impl ItemTypePickerModal {
             };
 
             let line_str = format!(" {:<14} - {} ", type_id, desc);
-            let avail_row_w = inner.width.saturating_sub(3) as usize;
             let display_str = if UnicodeWidthStr::width(line_str.as_str()) > avail_row_w {
                 if is_sel {
                     get_marquee_slice(
@@ -261,24 +280,18 @@ impl ItemTypePickerModal {
             } else {
                 line_str
             };
-            buf.set_string(inner.x + 1, y, &display_str, row_style);
+            buf.set_string(body_rect.x + 1, y, &display_str, row_style);
         }
 
-        // Scroll indicators when items overflow content area
-        if self.scroll_offset > 0 {
-            buf.set_string(
-                inner.x + inner.width.saturating_sub(3),
-                inner.y + 1,
-                "▲",
-                styles.scrollbar.add_modifier(Modifier::BOLD),
-            );
-        }
-        if self.scroll_offset + content_h < ITEM_TYPES.len() {
-            buf.set_string(
-                inner.x + inner.width.saturating_sub(3),
-                inner.y + content_h as u16,
-                "▼",
-                styles.scrollbar.add_modifier(Modifier::BOLD),
+        if needs_scrollbar {
+            bashmenu_tui::render_modal_scrollbar(
+                body_rect.x + body_rect.width.saturating_sub(1),
+                body_rect.y,
+                content_h,
+                ITEM_TYPES.len(),
+                self.scroll_offset,
+                styles,
+                buf,
             );
         }
 

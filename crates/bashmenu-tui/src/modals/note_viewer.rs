@@ -42,6 +42,8 @@ pub struct NoteViewerModal {
     pub show_completed: bool,
     /// Vertical scroll offset in lines
     pub scroll_offset: usize,
+    /// Last computed maximum scroll offset from `render()` using exact layout bounds
+    last_max_scroll: Option<usize>,
     /// Currently focused selectable line index (for checkboxes/links)
     pub selected_line: usize,
     /// Whether viewport scrolling automatically tracks the focused selection
@@ -61,6 +63,7 @@ impl NoteViewerModal {
             content: content.to_string(),
             show_completed: false,
             scroll_offset: 0,
+            last_max_scroll: None,
             selected_line: 0,
             follow_selection: true,
             last_visible_raw_indices: Vec::new(),
@@ -227,14 +230,16 @@ impl NoteViewerModal {
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> NoteViewerAction {
         match mouse.kind {
             MouseEventKind::ScrollDown => {
-                let total_lines = if !self.last_visible_raw_indices.is_empty() {
-                    self.last_visible_raw_indices.len()
-                } else {
-                    self.content.lines().count()
-                };
-                let (_, dialog_h) = self.dialog_dimensions(area);
-                let content_h = dialog_h.saturating_sub(4).max(1) as usize;
-                let max_scroll = total_lines.saturating_sub(content_h);
+                let max_scroll = self.last_max_scroll.unwrap_or_else(|| {
+                    let total_lines = if !self.last_visible_raw_indices.is_empty() {
+                        self.last_visible_raw_indices.len()
+                    } else {
+                        self.content.lines().count()
+                    };
+                    let (_, dialog_h) = self.dialog_dimensions(area);
+                    let content_h = dialog_h.saturating_sub(4).max(1) as usize;
+                    total_lines.saturating_sub(content_h)
+                });
                 self.scroll_offset = self
                     .scroll_offset
                     .min(max_scroll)
@@ -244,7 +249,10 @@ impl NoteViewerModal {
                 NoteViewerAction::None
             }
             MouseEventKind::ScrollUp => {
-                self.scroll_offset = self.scroll_offset.saturating_sub(2);
+                let cur = self
+                    .last_max_scroll
+                    .map_or(self.scroll_offset, |m| self.scroll_offset.min(m));
+                self.scroll_offset = cur.saturating_sub(2);
                 self.follow_selection = false;
                 NoteViewerAction::None
             }
@@ -500,6 +508,7 @@ impl NoteViewerModal {
         }
 
         let max_scroll = visible_entries.len().saturating_sub(content_h);
+        self.last_max_scroll = Some(max_scroll);
         self.scroll_offset = self.scroll_offset.min(max_scroll);
         let eff_scroll = self.scroll_offset;
 

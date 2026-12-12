@@ -86,11 +86,12 @@ pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
 pub use modals::{
     compute_modal_inner, compute_modal_rect, draw_box_drop_shadow, is_close_button_clicked,
-    render_animated_modal_frame, render_modal_frame, render_modal_with_layout, solve_modal_in_area,
-    wrap_prompt_text, AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal,
-    BackgroundFocus, ColorGridModal, ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal,
-    FilePickerFocus, FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus,
-    InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal, NoteConflictChoice,
+    render_animated_modal_frame, render_modal_frame, render_modal_scrollbar,
+    render_modal_with_layout, solve_modal_in_area, wrap_prompt_text, AsciiGridModal,
+    BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, ColorGridModal,
+    ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
+    FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus, InputModal,
+    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, NoteConflictChoice,
     NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal,
     RadioModal, StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal,
     ToggleChoice, ToggleModal, MODE_OPTIONS, SCALING_OPTIONS,
