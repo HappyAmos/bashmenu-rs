@@ -248,6 +248,12 @@ impl TerminalGuard {
         self.fb_device.is_some()
     }
 
+    /// Returns whether the active Linux framebuffer device has a loaded
+    /// TrueType/OpenType Nerd Font capable of rendering Nerd Font glyphs.
+    pub fn has_framebuffer_nerd_font(&self) -> bool {
+        self.fb_device.as_ref().is_some_and(|fb| fb.has_nerd_font())
+    }
+
     /// Updates the default theme background color used by framebuffer rendering.
     pub fn set_default_bg(&mut self, bg: Color) {
         self.default_bg = bg;
@@ -266,6 +272,9 @@ impl TerminalGuard {
             cell.set_symbol("\u{ffff}");
         }
         self.terminal.swap_buffers();
+        if let Some(ref mut fb) = self.fb_device {
+            fb.invalidate_cache();
+        }
     }
 
     /// Renders a frame wrapped in DEC Mode 2026 Synchronized Output

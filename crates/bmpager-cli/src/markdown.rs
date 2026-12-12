@@ -312,6 +312,9 @@ struct MarkdownRenderer {
     pending_space: bool,
     /// Target URL for markdown links being rendered
     link_url: Option<String>,
+    /// Whether at least one token of the active `link_url` has already been
+    /// emitted on `current_line` (so intra-link spaces stay underlined and clickable)
+    link_emitted_in_span: bool,
     /// Target path/URL for a markdown image tag currently being parsed
     image_dest: Option<String>,
     /// Accumulated alt text for the active markdown image tag
@@ -402,6 +405,7 @@ impl MarkdownRenderer {
             pending_task_marker: None,
             pending_space: false,
             link_url: None,
+            link_emitted_in_span: false,
             image_dest: None,
             image_alt: String::new(),
             base_dir,
@@ -604,21 +608,60 @@ impl MarkdownRenderer {
             self.current_line.push_str(word);
             self.current_line_vis = prefix_vis + word_vis;
             self.pending_space = false;
+            self.link_emitted_in_span = self.link_url.is_some();
         } else {
             let sep_w = usize::from(self.pending_space);
             if self.current_line_vis + sep_w + word_vis <= self.width {
-                if self.pending_space {
-                    self.current_line.push(' ');
+                let mut merged_into_link = false;
+                if self.pending_space && self.link_emitted_in_span {
+                    if let Some(ref url) = self.link_url {
+                        let open_osc = format!("\x1b]8;;{}\x1b\\", url);
+                        let close_osc = "\x1b]8;;\x1b\\";
+                        if self.current_line.ends_with(close_osc) && word.starts_with(&open_osc) {
+                            let link_esc = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Link,
+                                false,
+                                false,
+                                true,
+                                false,
+                            );
+                            let after_open = &word[open_osc.len()..];
+                            let reset_close = "\x1b[0m\x1b]8;;\x1b\\";
+                            if self.current_line.ends_with(reset_close)
+                                && after_open.starts_with(&link_esc)
+                            {
+                                let keep = self.current_line.len() - reset_close.len();
+                                self.current_line.truncate(keep);
+                                self.current_line.push(' ');
+                                self.current_line.push_str(&after_open[link_esc.len()..]);
+                            } else {
+                                let keep = self.current_line.len() - close_osc.len();
+                                self.current_line.truncate(keep);
+                                self.current_line.push_str(&link_esc);
+                                self.current_line.push(' ');
+                                self.current_line.push_str("\x1b[0m");
+                                self.current_line.push_str(after_open);
+                            }
+                            merged_into_link = true;
+                        }
+                    }
                 }
-                self.current_line.push_str(word);
+                if !merged_into_link {
+                    if self.pending_space {
+                        self.current_line.push(' ');
+                    }
+                    self.current_line.push_str(word);
+                }
                 self.current_line_vis += sep_w + word_vis;
                 self.pending_space = false;
+                self.link_emitted_in_span = self.link_url.is_some();
             } else {
                 self.flush_line();
                 let indent_vis = self.write_line_prefix(true);
                 self.current_line.push_str(word);
                 self.current_line_vis = indent_vis + word_vis;
                 self.pending_space = false;
+                self.link_emitted_in_span = self.link_url.is_some();
             }
         }
     }
@@ -765,9 +808,11 @@ impl MarkdownRenderer {
                 }
                 Event::Start(Tag::Link { dest_url, .. }) => {
                     self.link_url = Some(dest_url.to_string());
+                    self.link_emitted_in_span = false;
                 }
                 Event::End(TagEnd::Link) => {
                     self.link_url = None;
+                    self.link_emitted_in_span = false;
                 }
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     self.image_dest = Some(dest_url.to_string());
@@ -2905,6 +2950,33 @@ Custom target paragraph with <b>bold</b>, <i>italic</i>, <u>under</u>, and <kbd>
         assert!(
             rtl_line.starts_with("   "),
             "expected RTL right-aligned padding, got: {rtl_line:?}"
+        );
+    }
+
+    #[test]
+    fn test_multi_word_link_keeps_spaces_underlined_and_clickable_as_single_osc8_span() {
+        let md = "See [Click Here Now](https://example.com) today.\n";
+        let rendered = render_markdown_full(md, 80, None, true, false);
+        let line = rendered
+            .text
+            .lines()
+            .find(|l| l.contains("Click Here Now"))
+            .expect("rendered line should contain continuous 'Click Here Now'");
+
+        // Exactly ONE OSC 8 open sequence for the whole multi-word link
+        let osc_open = "\x1b]8;;https://example.com\x1b\\";
+        assert_eq!(
+            line.matches(osc_open).count(),
+            1,
+            "Multi-word link must be a single continuous OSC 8 span: {line:?}"
+        );
+
+        // Clicking on the space between "Click" and "Here" (visual col 9: "See Click Here")
+        // must still hit the link, while the space before "Click" (col 3) must NOT.
+        assert!(crate::links::find_link_at_column(line, 1, 3).is_none());
+        assert_eq!(
+            crate::links::find_link_at_column(line, 1, 9).map(|l| l.url),
+            Some("https://example.com".to_string())
         );
     }
 }

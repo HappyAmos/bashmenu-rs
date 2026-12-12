@@ -62,10 +62,10 @@ pub use macro_engine::{
     find_message_macro_span, full_file_location, get_runtime_path_mode, init_no_save_mode,
     init_runtime_path_mode, interpolate_placeholders, is_no_save_mode, parse_markdown_frontmatter,
     parse_markdown_frontmatter_full, parse_picker_macro, posix_shell_quote,
-    resolve_config_dot_path, resolve_dev_dir, resolve_workspace_version, set_no_save_mode,
-    set_runtime_path_mode, shell_quote_for_context, MacroContext, MarkdownFrontmatter,
-    MessageMacroData, PickerSpec, RuntimePathMode, ToastNotification, ToastSeverity, ENV_NO_SAVE,
-    NO_SAVE_ERROR_MSG,
+    resolve_config_dot_path, resolve_dev_dir, resolve_fonts_dir, resolve_workspace_version,
+    set_no_save_mode, set_runtime_path_mode, shell_quote_for_context, MacroContext,
+    MarkdownFrontmatter, MessageMacroData, PickerSpec, RuntimePathMode, ToastNotification,
+    ToastSeverity, ENV_NO_SAVE, NO_SAVE_ERROR_MSG,
 };
 pub use menu::{
     load_menu, resolve_linked_menu_path, save_menu, ConfirmAction, ConfirmActionDetails,

@@ -193,6 +193,7 @@ primary signature slot (listed first below):
 | `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `none` | Optional border around this cell/pane. |
 | `title` | string | Optional pane title override (used by `menuedit` and `shortcutedit`). |
 | `src` | filename | Sub-layout `.html` file reference (required on `menuedit`'s `inspector` cell). |
+| `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
 
 ### `<object>` Attributes
 
@@ -203,7 +204,15 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | :--- | :--- | :--- |
 | `type` | slot name | Required modal slot name (also accepts `data-slot`). |
 | `data` | string | Optional payload hint associated with the slot. |
-| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `active-token`, `border`, `title` | Behave identically to the same attributes on `<td>` / `<tbody>`. |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `active-token`, `border`, `title`, `scrollbar` | Behave identically to the same attributes on `<td>` / `<tbody>`. |
+
+- **`scrollbar="true|false"`:** Explicitly enables or disables the vertical
+  scrollbar for a modal slot on `<td>`, `<th>`, `<col>`, or an `<object>`
+  inside a table cell (for example, `<td id="modal-body" scrollbar="false">`
+  or `<object type="modal-body" scrollbar="true" />`). When omitted, each
+  modal uses its built-in default: `RadioModal`, `FilePickerModal`,
+  `StreamOutputModal`, `MessageModal`, and `TypePickerModal` default to
+  `true`, while `ThemePickerModal` defaults to `false`.
 
 ### `<hr>` Attributes
 

@@ -28,10 +28,12 @@ pub use bbcode::{
 };
 pub use borders::ResolvedWindowBorders;
 pub use clipboard::{base64_encode, get_clipboard_text, set_clipboard_text};
+pub use fb_font::{list_installed_nerd_fonts, FbTtfFont, RasterizedTtfGlyph};
 pub use framebuffer::{
-    blit_rgb_to_buffer, ensure_framebuffer_access_interactive, format_pixel_16, format_pixel_32,
-    is_desktop_terminal, is_framebuffer_available, is_framebuffer_permission_denied,
-    is_linux_console, render_ratatui_buffer_to_slice, write_pixel_to_slice, FramebufferDevice,
+    blend_pixel_in_slice, blit_rgb_to_buffer, ensure_framebuffer_access_interactive,
+    format_pixel_16, format_pixel_32, is_desktop_terminal, is_framebuffer_available,
+    is_framebuffer_permission_denied, is_linux_console, render_ratatui_buffer_to_slice,
+    render_ratatui_buffer_to_slice_incremental, write_pixel_to_slice, FramebufferDevice,
 };
 pub use gutter::{
     format_spread_gutter_line, gutter_text_width, has_hidden_gutter_text, parse_help_tokens,
@@ -84,11 +86,12 @@ pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
 pub use modals::{
     compute_modal_inner, compute_modal_rect, draw_box_drop_shadow, is_close_button_clicked,
-    render_animated_modal_frame, render_modal_frame, render_modal_with_layout, solve_modal_in_area,
-    wrap_prompt_text, AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal,
-    BackgroundFocus, ColorGridModal, ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal,
-    FilePickerFocus, FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus,
-    InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal, NoteConflictChoice,
+    render_animated_modal_frame, render_modal_frame, render_modal_scrollbar,
+    render_modal_with_layout, solve_modal_in_area, wrap_prompt_text, AsciiGridModal,
+    BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, ColorGridModal,
+    ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
+    FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus, InputModal,
+    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, NoteConflictChoice,
     NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal,
     RadioModal, StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal,
     ToggleChoice, ToggleModal, MODE_OPTIONS, SCALING_OPTIONS,

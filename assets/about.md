@@ -24,3 +24,4 @@ title: Current Bashmenu Environment
 | Layout File | {layout_file} |
 | Scripts Dir | {scripts_dir} |
 | Templates Dir | {templates_dir} |
+| Fonts Dir | {fonts_dir} |

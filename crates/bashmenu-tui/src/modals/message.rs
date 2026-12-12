@@ -264,8 +264,9 @@ impl MessageModal {
             buf.set_line(body_rect.x + 1, y, line, avail_line_w);
         }
 
-        // 2. Render scrollbar flush inside the right border if message exceeds visible height
-        if inner.width >= 4 {
+        // 2. Render scrollbar flush inside the right border if enabled by layout
+        //    and message exceeds visible height
+        if geom.slot_scrollbar("modal-body", true) && inner.width >= 4 {
             super::frame::render_modal_scrollbar(
                 inner.x + inner.width.saturating_sub(1),
                 body_rect.y + top_pad,

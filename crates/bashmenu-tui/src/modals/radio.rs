@@ -1,6 +1,6 @@
 //! Radio selection modal dialog presenting options with radio buttons.
 
-use super::frame::{compute_modal_inner, is_close_button_clicked};
+use super::frame::{compute_modal_inner, is_close_button_clicked, render_modal_scrollbar};
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
@@ -50,6 +50,12 @@ pub struct RadioModal {
     pub cursor_idx: usize,
     /// Focused button index (`None` = list, `Some(0)` = Ok, `Some(1)` = Cancel)
     pub focused_btn: Option<usize>,
+    /// Vertical scroll offset for overflowing option lists
+    scroll_offset: std::cell::Cell<usize>,
+    /// Last rendered visible option row count (for mouse wheel & hit-testing)
+    last_visible_rows: std::cell::Cell<usize>,
+    /// When true, `render()` adjusts `scroll_offset` to keep `cursor_idx` in view
+    follow_cursor: std::cell::Cell<bool>,
     /// Horizontal marquee tracker for overflowing highlighted option labels
     pub marquee: MarqueeTracker,
 }
@@ -77,6 +83,9 @@ impl RadioModal {
             selected_val,
             cursor_idx,
             focused_btn: None,
+            scroll_offset: std::cell::Cell::new(0),
+            last_visible_rows: std::cell::Cell::new(0),
+            follow_cursor: std::cell::Cell::new(true),
             marquee: MarqueeTracker::default(),
         }
     }
@@ -99,6 +108,7 @@ impl RadioModal {
                     }
                     self.cursor_idx = idx;
                     self.selected_val = self.options[idx].0.clone();
+                    self.follow_cursor.set(true);
                 }
                 None
             }
@@ -110,6 +120,7 @@ impl RadioModal {
                     self.cursor_idx -= 1;
                     self.marquee.reset();
                 }
+                self.follow_cursor.set(true);
                 None
             }
             KeyCode::Down | KeyCode::Char('j') => {
@@ -121,6 +132,41 @@ impl RadioModal {
                         self.focused_btn = Some(0);
                     }
                 }
+                self.follow_cursor.set(true);
+                None
+            }
+            KeyCode::PageUp => {
+                let step = self.last_visible_rows.get().max(5);
+                self.focused_btn = None;
+                self.cursor_idx = self.cursor_idx.saturating_sub(step);
+                self.marquee.reset();
+                self.follow_cursor.set(true);
+                None
+            }
+            KeyCode::PageDown => {
+                let step = self.last_visible_rows.get().max(5);
+                self.focused_btn = None;
+                if !self.options.is_empty() {
+                    self.cursor_idx = (self.cursor_idx + step).min(self.options.len() - 1);
+                }
+                self.marquee.reset();
+                self.follow_cursor.set(true);
+                None
+            }
+            KeyCode::Home => {
+                self.focused_btn = None;
+                self.cursor_idx = 0;
+                self.marquee.reset();
+                self.follow_cursor.set(true);
+                None
+            }
+            KeyCode::End => {
+                self.focused_btn = None;
+                if !self.options.is_empty() {
+                    self.cursor_idx = self.options.len() - 1;
+                }
+                self.marquee.reset();
+                self.follow_cursor.set(true);
                 None
             }
             KeyCode::Left | KeyCode::Char('h') => {
@@ -197,7 +243,7 @@ impl RadioModal {
             Vec::new()
         };
         let msg_count = msg_lines.len().max(1);
-        let max_h = area.height.saturating_sub(2);
+        let max_h = area.height.saturating_sub(2).min(18);
         let dialog_w = max_w.max(20.min(max_w));
         let dialog_h = ((msg_count + self.options.len() + 6) as u16)
             .min(max_h)
@@ -205,53 +251,95 @@ impl RadioModal {
         (dialog_w, dialog_h)
     }
 
-    /// Handles immediate mouse click
+    /// Handles immediate mouse click and mouse wheel scrolling
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Option<String>> {
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
-            let row = mouse.row;
-            let col = mouse.column;
-            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-            let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
-            let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
-            let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
-            let (inner_area, msg_lines) = self.compute_layout(area);
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                let visible = self.last_visible_rows.get();
+                if visible > 0 && self.options.len() > visible {
+                    let max_scroll = self.options.len().saturating_sub(visible);
+                    let next = self.scroll_offset.get().min(max_scroll).saturating_sub(2);
+                    self.scroll_offset.set(next);
+                    self.follow_cursor.set(false);
+                } else if self.cursor_idx > 0 {
+                    self.cursor_idx -= 1;
+                    self.marquee.reset();
+                }
+                return None;
+            }
+            MouseEventKind::ScrollDown => {
+                let visible = self.last_visible_rows.get();
+                if visible > 0 && self.options.len() > visible {
+                    let max_scroll = self.options.len().saturating_sub(visible);
+                    let next = self
+                        .scroll_offset
+                        .get()
+                        .min(max_scroll)
+                        .saturating_add(2)
+                        .min(max_scroll);
+                    self.scroll_offset.set(next);
+                    self.follow_cursor.set(false);
+                } else if self.cursor_idx + 1 < self.options.len() {
+                    self.cursor_idx += 1;
+                    self.marquee.reset();
+                }
+                return None;
+            }
+            MouseEventKind::Down(MouseButton::Left) => {}
+            _ => return None,
+        }
 
-            if is_close_button_clicked(inner_area, row, col) {
+        let row = mouse.row;
+        let col = mouse.column;
+        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+        let (inner_area, msg_lines) = self.compute_layout(area);
+
+        if is_close_button_clicked(inner_area, row, col) {
+            return Some(None);
+        }
+
+        // Check option clicks inside solved modal-body slot
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+        let opt_start_y = body_rect.y + 1 + msg_lines.len() as u16 + 1;
+        let visible_opts = (body_rect.y + body_rect.height).saturating_sub(opt_start_y) as usize;
+        let max_scroll = self.options.len().saturating_sub(visible_opts);
+        let scroll = self.scroll_offset.get().min(max_scroll);
+        if row >= opt_start_y
+            && row < body_rect.y + body_rect.height
+            && col >= body_rect.x
+            && col < body_rect.x + body_rect.width
+        {
+            let idx = scroll + (row - opt_start_y) as usize;
+            if let Some((val, _)) = self.options.get(idx) {
+                if self.cursor_idx != idx || self.focused_btn.is_some() {
+                    self.marquee.reset();
+                }
+                self.cursor_idx = idx;
+                self.selected_val = val.clone();
+                self.focused_btn = None;
+                self.follow_cursor.set(true);
+                return None;
+            }
+        }
+
+        // Check button clicks inside solved modal-buttons slot
+        let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
+            Rect::new(
+                inner_area.x,
+                inner_area.y + inner_area.height.saturating_sub(2),
+                inner_area.width,
+                1,
+            )
+        });
+        if row == btn_rect.y && col >= btn_rect.x && col < btn_rect.x + btn_rect.width {
+            let center_x = btn_rect.x + btn_rect.width / 2;
+            if col < center_x {
+                return Some(Some(self.selected_val.clone()));
+            } else {
                 return Some(None);
-            }
-
-            // Check option clicks inside solved modal-body slot
-            let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
-            let opt_start_y = body_rect.y + 1 + msg_lines.len() as u16 + 1;
-            for (idx, (val, _)) in self.options.iter().enumerate() {
-                let opt_y = opt_start_y + idx as u16;
-                if row == opt_y && col >= body_rect.x && col < body_rect.x + body_rect.width {
-                    if self.cursor_idx != idx || self.focused_btn.is_some() {
-                        self.marquee.reset();
-                    }
-                    self.cursor_idx = idx;
-                    self.selected_val = val.clone();
-                    self.focused_btn = None;
-                    return None;
-                }
-            }
-
-            // Check button clicks inside solved modal-buttons slot
-            let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
-                Rect::new(
-                    inner_area.x,
-                    inner_area.y + inner_area.height.saturating_sub(2),
-                    inner_area.width,
-                    1,
-                )
-            });
-            if row == btn_rect.y && col >= btn_rect.x && col < btn_rect.x + btn_rect.width {
-                let center_x = btn_rect.x + btn_rect.width / 2;
-                if col < center_x {
-                    return Some(Some(self.selected_val.clone()));
-                } else {
-                    return Some(None);
-                }
             }
         }
         None
@@ -290,10 +378,41 @@ impl RadioModal {
             }
         }
 
-        // 2. Render Options with Radio Buttons inside solved modal-body slot
+        // 2. Render Options with Radio Buttons inside solved modal-body slot (scrollable)
         let opt_start_y = body_rect.y + 1 + msg_lines.len() as u16 + 1;
-        for (idx, (val, label)) in self.options.iter().enumerate() {
-            let opt_y = opt_start_y + idx as u16;
+        let visible_opts = (body_rect.y + body_rect.height).saturating_sub(opt_start_y) as usize;
+        self.last_visible_rows.set(visible_opts);
+
+        let needs_scrollbar = geom.slot_scrollbar("modal-body", true)
+            && self.options.len() > visible_opts
+            && visible_opts >= 3;
+        let max_scroll = self.options.len().saturating_sub(visible_opts);
+        let mut scroll = self.scroll_offset.get().min(max_scroll);
+        if self.follow_cursor.get() && visible_opts > 0 {
+            if self.cursor_idx < scroll {
+                scroll = self.cursor_idx;
+            } else if self.cursor_idx >= scroll + visible_opts {
+                scroll = self.cursor_idx.saturating_sub(visible_opts - 1);
+            }
+        }
+        scroll = scroll.min(max_scroll);
+        self.scroll_offset.set(scroll);
+
+        let opt_avail_w = if needs_scrollbar {
+            inner_avail_w.saturating_sub(1)
+        } else {
+            inner_avail_w
+        };
+
+        for (row_i, (val, label)) in self
+            .options
+            .iter()
+            .skip(scroll)
+            .take(visible_opts)
+            .enumerate()
+        {
+            let idx = scroll + row_i;
+            let opt_y = opt_start_y + row_i as u16;
             if opt_y >= body_rect.y + body_rect.height {
                 break;
             }
@@ -304,10 +423,10 @@ impl RadioModal {
             let radio_mark = if is_checked { "(●)" } else { "(○)" };
             let prefix = format!(" {} {}. ", radio_mark, idx + 1);
             let prefix_w = UnicodeWidthStr::width(prefix.as_str());
-            let display_text = if prefix_w >= inner_avail_w {
-                truncate_with_ellipsis(&prefix, inner_avail_w)
+            let display_text = if prefix_w >= opt_avail_w {
+                truncate_with_ellipsis(&prefix, opt_avail_w)
             } else {
-                let label_avail_w = inner_avail_w - prefix_w;
+                let label_avail_w = opt_avail_w - prefix_w;
                 let display_label = if UnicodeWidthStr::width(label.as_str()) > label_avail_w {
                     if is_cursor {
                         get_marquee_slice(
@@ -335,6 +454,18 @@ impl RadioModal {
             };
 
             buf.set_string(body_rect.x + 1, opt_y, &display_text, row_style);
+        }
+
+        if needs_scrollbar {
+            render_modal_scrollbar(
+                body_rect.x + body_rect.width.saturating_sub(1),
+                opt_start_y,
+                visible_opts,
+                self.options.len(),
+                scroll,
+                styles,
+                buf,
+            );
         }
 
         // 3. Render Buttons: [ Ok ]  [ Cancel ] inside solved modal-buttons slot

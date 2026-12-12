@@ -680,6 +680,14 @@ fn validate_config_file(path: &Path) -> bool {
             ));
         }
     }
+    if let Some(ref fbf) = s.framebuffer_font {
+        if fbf.trim().is_empty() {
+            errors.push(
+                "'settings.framebuffer_font': must not be empty (expected auto, none, or a .ttf/.otf font name/path)"
+                    .to_string(),
+            );
+        }
+    }
     if let Some(ref nfw) = s.nerd_font_width {
         let norm = nfw.trim().to_ascii_lowercase();
         if !matches!(norm.as_str(), "auto" | "fixed" | "1" | "2") {

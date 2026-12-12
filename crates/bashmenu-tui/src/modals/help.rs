@@ -20,6 +20,8 @@ pub struct HelpModal {
     pub lines: Vec<String>,
     /// Vertical scroll offset in lines
     pub scroll_offset: usize,
+    /// Last computed maximum scroll offset from `render()` for clamping scroll input
+    last_max_scroll: std::cell::Cell<Option<usize>>,
     /// Horizontal marquee ticker for overflowing value cells in 3-column tables
     pub marquee: MarqueeTracker,
     /// Whether overflowing cells in the final column of 3+ column tables scroll via marquee
@@ -37,6 +39,7 @@ impl HelpModal {
             raw_content: content.to_string(),
             lines,
             scroll_offset: 0,
+            last_max_scroll: std::cell::Cell::new(None),
             marquee: MarqueeTracker::default(),
             marquee_last_col: false,
             bbcode_last_col: false,
@@ -70,19 +73,29 @@ impl HelpModal {
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => true,
             KeyCode::Up | KeyCode::Char('k') => {
-                self.scroll_offset = self.scroll_offset.saturating_sub(1);
+                let cur = self
+                    .last_max_scroll
+                    .get()
+                    .map_or(self.scroll_offset, |m| self.scroll_offset.min(m));
+                self.scroll_offset = cur.saturating_sub(1);
                 false
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                self.scroll_offset += 1;
+                let next = self.scroll_offset.saturating_add(1);
+                self.scroll_offset = self.last_max_scroll.get().map_or(next, |m| next.min(m));
                 false
             }
             KeyCode::PageUp => {
-                self.scroll_offset = self.scroll_offset.saturating_sub(15);
+                let cur = self
+                    .last_max_scroll
+                    .get()
+                    .map_or(self.scroll_offset, |m| self.scroll_offset.min(m));
+                self.scroll_offset = cur.saturating_sub(15);
                 false
             }
             KeyCode::PageDown => {
-                self.scroll_offset += 15;
+                let next = self.scroll_offset.saturating_add(15);
+                self.scroll_offset = self.last_max_scroll.get().map_or(next, |m| next.min(m));
                 false
             }
             KeyCode::Home => {
@@ -90,7 +103,10 @@ impl HelpModal {
                 false
             }
             KeyCode::End => {
-                self.scroll_offset = self.lines.len().saturating_sub(10);
+                self.scroll_offset = self
+                    .last_max_scroll
+                    .get()
+                    .unwrap_or_else(|| self.lines.len().saturating_sub(10));
                 false
             }
             _ => false,
@@ -108,11 +124,16 @@ impl HelpModal {
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> bool {
         match mouse.kind {
             MouseEventKind::ScrollDown => {
-                self.scroll_offset += 2;
+                let next = self.scroll_offset.saturating_add(2);
+                self.scroll_offset = self.last_max_scroll.get().map_or(next, |m| next.min(m));
                 false
             }
             MouseEventKind::ScrollUp => {
-                self.scroll_offset = self.scroll_offset.saturating_sub(2);
+                let cur = self
+                    .last_max_scroll
+                    .get()
+                    .map_or(self.scroll_offset, |m| self.scroll_offset.min(m));
+                self.scroll_offset = cur.saturating_sub(2);
                 false
             }
             MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
@@ -322,6 +343,7 @@ impl HelpModal {
         }
 
         let max_scroll = wrapped_lines.len().saturating_sub(content_h);
+        self.last_max_scroll.set(Some(max_scroll));
         let eff_scroll = self.scroll_offset.min(max_scroll);
 
         for (i, line) in wrapped_lines

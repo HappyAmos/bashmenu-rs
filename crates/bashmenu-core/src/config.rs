@@ -300,6 +300,11 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framebuffer: Option<String>,
 
+    /// Optional TrueType/OpenType Nerd Font for `/dev/fb0` framebuffer mode
+    /// ("auto", "none", a font filename, or an absolute `.ttf`/`.otf` path).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub framebuffer_font: Option<String>,
+
     /// Active locale identifier (e.g. "en_US", "es_ES")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
@@ -731,6 +736,19 @@ impl BashMenuConfig {
                 self.settings.framebuffer = match &value {
                     serde_json::Value::String(s) => Some(s.clone()),
                     serde_json::Value::Bool(b) => Some(b.to_string()),
+                    _ => None,
+                };
+            }
+            "settings.framebuffer_font" => {
+                self.settings.framebuffer_font = match &value {
+                    serde_json::Value::String(s) => {
+                        let trimmed = s.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_string())
+                        }
+                    }
                     _ => None,
                 };
             }
