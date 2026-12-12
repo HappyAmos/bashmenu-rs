@@ -1053,8 +1053,10 @@ pub struct FramebufferDevice {
     /// Optional pure-Rust TrueType/Nerd Font rasterizer and glyph cache
     ttf_font: Option<FbTtfFont>,
     /// Previous Ratatui buffer rendered into `backbuffer` for incremental cell diffing
+    #[allow(dead_code)]
     prev_buffer: Option<Buffer>,
     /// Default background color used when `prev_buffer` was rendered
+    #[allow(dead_code)]
     prev_default_bg: Color,
     /// Horizontal visible resolution in pixels
     pub width: u32,

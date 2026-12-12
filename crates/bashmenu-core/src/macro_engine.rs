@@ -1058,7 +1058,7 @@ pub fn resolve_fonts_dir(home_dir: &Path) -> PathBuf {
         if os_fonts.is_dir() {
             return os_fonts;
         }
-        return user_fonts;
+        user_fonts
     }
 
     #[cfg(target_os = "windows")]
@@ -1080,7 +1080,7 @@ pub fn resolve_fonts_dir(home_dir: &Path) -> PathBuf {
             }
         }
         let _ = home_dir;
-        return PathBuf::from("C:\\Windows\\Fonts");
+        PathBuf::from("C:\\Windows\\Fonts")
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
