@@ -1166,15 +1166,17 @@ fn test_fonts_dir_placeholder_prefers_existing_user_fonts_dir() {
     let config = BashMenuConfig::default();
     let ctx = MacroContext::new(&config).with_home_dir(tmp.clone());
 
+    let resolved = interpolate_placeholders("{fonts_dir}", &ctx);
+    let alias = interpolate_placeholders("{fonts}", &ctx);
+    assert_eq!(resolved, alias);
+    assert!(!resolved.is_empty());
+
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let xdg_overrides = std::env::var("XDG_DATA_HOME")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .is_some_and(|s| Path::new(&s).join("fonts").is_dir());
-        let resolved = interpolate_placeholders("{fonts_dir}", &ctx);
-        let alias = interpolate_placeholders("{fonts}", &ctx);
-        assert_eq!(resolved, alias);
         if !xdg_overrides {
             assert_eq!(resolved, user_fonts.to_string_lossy());
         }
