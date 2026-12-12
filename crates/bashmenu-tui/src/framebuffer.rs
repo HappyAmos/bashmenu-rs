@@ -5,7 +5,7 @@
 //! 16-bit and 32-bit TrueColor image blitting and Ratatui buffer compositing
 //! on minimal Linux consoles.
 
-use crate::fb_font::{draw_bitmap_glyph, draw_procedural_glyph, CellPixelRect};
+use crate::fb_font::{draw_bitmap_glyph, draw_procedural_glyph, CellPixelRect, FbTtfFont};
 use crate::wallpaper::{color_to_rgb, resolve_wallpaper_path, scale_image};
 use bashmenu_core::WallpaperConfig;
 use image::{imageops, Rgb, RgbImage};
@@ -82,6 +82,237 @@ pub fn write_pixel_to_slice(
     }
 }
 
+/// Alpha-blends foreground `(r, g, b)` with coverage `alpha` (`0..=255`) onto
+/// the existing pixel at `(px, py)` in a framebuffer backbuffer slice.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn blend_pixel_in_slice(
+    target: &mut [u8],
+    px: u32,
+    py: u32,
+    width: u32,
+    height: u32,
+    line_length: u32,
+    bpp: u32,
+    red_offset: u32,
+    green_offset: u32,
+    blue_offset: u32,
+    r: u8,
+    g: u8,
+    b: u8,
+    alpha: u8,
+) {
+    if alpha == 0 || px >= width || py >= height {
+        return;
+    }
+    if alpha == 255 {
+        write_pixel_to_slice(
+            target,
+            px,
+            py,
+            width,
+            height,
+            line_length,
+            bpp,
+            red_offset,
+            green_offset,
+            blue_offset,
+            r,
+            g,
+            b,
+        );
+        return;
+    }
+    let bpp_bytes = (bpp / 8) as usize;
+    if bpp_bytes == 0 {
+        return;
+    }
+    let px_offset = (py as usize) * (line_length as usize) + (px as usize) * bpp_bytes;
+    if px_offset + bpp_bytes > target.len() {
+        return;
+    }
+
+    let (bg_r, bg_g, bg_b) = if bpp == 32 {
+        let cur = u32::from_ne_bytes([
+            target[px_offset],
+            target[px_offset + 1],
+            target[px_offset + 2],
+            target[px_offset + 3],
+        ]);
+        (
+            ((cur >> red_offset) & 0xFF) as u8,
+            ((cur >> green_offset) & 0xFF) as u8,
+            ((cur >> blue_offset) & 0xFF) as u8,
+        )
+    } else if bpp == 16 {
+        let cur = u16::from_ne_bytes([target[px_offset], target[px_offset + 1]]);
+        let r5 = ((cur >> 11) & 0x1F) as u8;
+        let g6 = ((cur >> 5) & 0x3F) as u8;
+        let b5 = (cur & 0x1F) as u8;
+        (
+            (r5 << 3) | (r5 >> 2),
+            (g6 << 2) | (g6 >> 4),
+            (b5 << 3) | (b5 >> 2),
+        )
+    } else if bpp == 24 {
+        if red_offset == 16 {
+            (
+                target[px_offset + 2],
+                target[px_offset + 1],
+                target[px_offset],
+            )
+        } else {
+            (
+                target[px_offset],
+                target[px_offset + 1],
+                target[px_offset + 2],
+            )
+        }
+    } else {
+        return;
+    };
+
+    let a = alpha as u16;
+    let inv = 255 - a;
+    let out_r = ((r as u16 * a + bg_r as u16 * inv + 127) / 255) as u8;
+    let out_g = ((g as u16 * a + bg_g as u16 * inv + 127) / 255) as u8;
+    let out_b = ((b as u16 * a + bg_b as u16 * inv + 127) / 255) as u8;
+
+    if bpp == 32 {
+        let val = format_pixel_32(out_r, out_g, out_b, red_offset, green_offset, blue_offset);
+        target[px_offset..px_offset + 4].copy_from_slice(&val.to_ne_bytes());
+    } else if bpp == 16 {
+        let val = format_pixel_16(out_r, out_g, out_b);
+        target[px_offset..px_offset + 2].copy_from_slice(&val.to_ne_bytes());
+    } else if bpp == 24 {
+        if red_offset == 16 {
+            target[px_offset] = out_b;
+            target[px_offset + 1] = out_g;
+            target[px_offset + 2] = out_r;
+        } else {
+            target[px_offset] = out_r;
+            target[px_offset + 1] = out_g;
+            target[px_offset + 2] = out_b;
+        }
+    }
+}
+
+/// Fills a rectangular pixel region `(x0..x1, y0..y1)` with a solid RGB color
+/// using pre-encoded pixel bytes per scanline.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn fill_rect_solid(
+    target: &mut [u8],
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    width: u32,
+    height: u32,
+    line_length: u32,
+    bpp: u32,
+    red_offset: u32,
+    green_offset: u32,
+    blue_offset: u32,
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let bpp_bytes = (bpp / 8) as usize;
+    if bpp_bytes == 0 || x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let rx1 = x1.min(width);
+    let ry1 = y1.min(height);
+    if x0 >= rx1 || y0 >= ry1 {
+        return;
+    }
+    let stride = line_length as usize;
+    let x_start = (x0 as usize) * bpp_bytes;
+    let x_end = (rx1 as usize) * bpp_bytes;
+
+    if bpp == 32 {
+        let bytes = format_pixel_32(r, g, b, red_offset, green_offset, blue_offset).to_ne_bytes();
+        for py in y0..ry1 {
+            let row_start = (py as usize) * stride + x_start;
+            let row_end = (py as usize) * stride + x_end;
+            if row_end > target.len() {
+                break;
+            }
+            for chunk in target[row_start..row_end].as_chunks_mut::<4>().0 {
+                *chunk = bytes;
+            }
+        }
+    } else if bpp == 16 {
+        let bytes = format_pixel_16(r, g, b).to_ne_bytes();
+        for py in y0..ry1 {
+            let row_start = (py as usize) * stride + x_start;
+            let row_end = (py as usize) * stride + x_end;
+            if row_end > target.len() {
+                break;
+            }
+            for chunk in target[row_start..row_end].as_chunks_mut::<2>().0 {
+                *chunk = bytes;
+            }
+        }
+    } else if bpp == 24 {
+        let bytes = if red_offset == 16 {
+            [b, g, r]
+        } else {
+            [r, g, b]
+        };
+        for py in y0..ry1 {
+            let row_start = (py as usize) * stride + x_start;
+            let row_end = (py as usize) * stride + x_end;
+            if row_end > target.len() {
+                break;
+            }
+            for chunk in target[row_start..row_end].as_chunks_mut::<3>().0 {
+                *chunk = bytes;
+            }
+        }
+    }
+}
+
+/// Copies a rectangular pixel region `(x0..x1, y0..y1)` from `src` (e.g. a
+/// pre-scaled wallpaper buffer) into `target`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn copy_rect_from_slice(
+    src: &[u8],
+    target: &mut [u8],
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    width: u32,
+    height: u32,
+    line_length: u32,
+    bpp: u32,
+) {
+    let bpp_bytes = (bpp / 8) as usize;
+    if bpp_bytes == 0 || x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let rx1 = x1.min(width);
+    let ry1 = y1.min(height);
+    if x0 >= rx1 || y0 >= ry1 {
+        return;
+    }
+    let stride = line_length as usize;
+    let x_start = (x0 as usize) * bpp_bytes;
+    let x_end = (rx1 as usize) * bpp_bytes;
+    let max_len = src.len().min(target.len());
+    for py in y0..ry1 {
+        let row_start = (py as usize) * stride + x_start;
+        let row_end = (py as usize) * stride + x_end;
+        if row_end > max_len {
+            break;
+        }
+        target[row_start..row_end].copy_from_slice(&src[row_start..row_end]);
+    }
+}
+
 /// Blits an RGB image into an in-memory buffer using 32-bit or 16-bit layouts.
 #[allow(clippy::too_many_arguments)]
 pub fn blit_rgb_to_buffer(
@@ -142,19 +373,60 @@ pub fn render_ratatui_buffer_to_slice(
     green_offset: u32,
     blue_offset: u32,
 ) {
+    let _ = render_ratatui_buffer_to_slice_incremental(
+        buf,
+        None,
+        default_bg,
+        wallpaper_slice,
+        None,
+        target,
+        width,
+        height,
+        line_length,
+        bpp,
+        red_offset,
+        green_offset,
+        blue_offset,
+    );
+}
+
+/// Incrementally renders a Ratatui [`Buffer`] into a framebuffer backbuffer
+/// slice, optionally diffing against `prev_buf` and rasterizing glyphs with an
+/// optional [`FbTtfFont`] (with anti-aliased alpha blitting).
+///
+/// Returns `Some((dirty_y_min, dirty_y_max))` covering the vertical pixel range
+/// modified in `target`, or `None` if no cells changed.
+#[allow(clippy::too_many_arguments)]
+pub fn render_ratatui_buffer_to_slice_incremental(
+    buf: &Buffer,
+    prev_buf: Option<&Buffer>,
+    default_bg: Color,
+    wallpaper_slice: Option<&[u8]>,
+    mut ttf_font: Option<&mut FbTtfFont>,
+    target: &mut [u8],
+    width: u32,
+    height: u32,
+    line_length: u32,
+    bpp: u32,
+    red_offset: u32,
+    green_offset: u32,
+    blue_offset: u32,
+) -> Option<(u32, u32)> {
     let cols = buf.area.width as u32;
     let rows = buf.area.height as u32;
     if cols == 0 || rows == 0 || width == 0 || height == 0 {
-        return;
+        return None;
     }
 
-    let has_full_res_wallpaper = if let Some(wp) = wallpaper_slice {
-        let copy_len = target.len().min(wp.len());
-        target[..copy_len].copy_from_slice(&wp[..copy_len]);
-        true
-    } else {
-        false
-    };
+    let can_diff = prev_buf.is_some_and(|p| p.area == buf.area);
+    let has_full_res_wallpaper = wallpaper_slice.is_some();
+
+    if !can_diff {
+        if let Some(wp) = wallpaper_slice {
+            let copy_len = target.len().min(wp.len());
+            target[..copy_len].copy_from_slice(&wp[..copy_len]);
+        }
+    }
 
     let default_bg_rgb = if default_bg == Color::Reset {
         (0, 0, 0)
@@ -162,12 +434,33 @@ pub fn render_ratatui_buffer_to_slice(
         color_to_rgb(default_bg)
     };
 
+    let mut dirty_y_min = u32::MAX;
+    let mut dirty_y_max = 0u32;
+
     for row in 0..rows {
         let y0 = (row * height) / rows;
         let y1 = ((row + 1) * height) / rows;
         if y0 >= y1 {
             continue;
         }
+
+        // Fast row-level skip when diffing against the previous frame.
+        if let Some(prev) = prev_buf.filter(|_| can_diff) {
+            let mut row_dirty = false;
+            for col in 0..cols {
+                let pos = (buf.area.x + col as u16, buf.area.y + row as u16);
+                if buf[pos] != prev[pos] {
+                    row_dirty = true;
+                    break;
+                }
+            }
+            if !row_dirty {
+                continue;
+            }
+        }
+
+        dirty_y_min = dirty_y_min.min(y0);
+        dirty_y_max = dirty_y_max.max(y1);
 
         let mut skip_next_wide = false;
         for col in 0..cols {
@@ -177,9 +470,49 @@ pub fn render_ratatui_buffer_to_slice(
                 continue;
             }
 
-            let cell = &buf[(buf.area.x + col as u16, buf.area.y + row as u16)];
+            let pos = (buf.area.x + col as u16, buf.area.y + row as u16);
+            let cell = &buf[pos];
             let sym = cell.symbol();
             let ch = sym.chars().next().unwrap_or(' ');
+            let is_wide =
+                unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1) > 1 && col + 1 < cols;
+
+            if skip_next_wide {
+                skip_next_wide = false;
+                continue;
+            }
+
+            if is_wide {
+                skip_next_wide = true;
+            }
+
+            // Cell-level skip when diffing (also repaint if previous or adjacent
+            // wide cell changed so wide glyphs never leave stale pixels).
+            if let Some(prev) = prev_buf.filter(|_| can_diff) {
+                let mut cell_dirty = *cell != prev[pos];
+                if !cell_dirty && is_wide {
+                    let next_pos = (buf.area.x + col as u16 + 1, buf.area.y + row as u16);
+                    cell_dirty = buf[next_pos] != prev[next_pos];
+                }
+                if !cell_dirty && col > 0 {
+                    let prev_pos = (buf.area.x + col as u16 - 1, buf.area.y + row as u16);
+                    let prev_ch = prev[prev_pos].symbol().chars().next().unwrap_or(' ');
+                    if unicode_width::UnicodeWidthChar::width(prev_ch).unwrap_or(1) > 1
+                        && buf[prev_pos] != prev[prev_pos]
+                    {
+                        cell_dirty = true;
+                    }
+                }
+                if !cell_dirty {
+                    continue;
+                }
+            }
+
+            let glyph_x1 = if is_wide {
+                ((col + 2) * width) / cols
+            } else {
+                x1
+            };
 
             let mut fg_rgb = if cell.fg == Color::Reset {
                 (255, 255, 255)
@@ -209,41 +542,52 @@ pub fn render_ratatui_buffer_to_slice(
                 );
             }
 
-            // 1. Paint cell background unless transparent over full-res wallpaper
-            if !transparent_bg {
-                for py in y0..y1 {
-                    for px in x0..x1 {
-                        write_pixel_to_slice(
+            // 1. Paint cell background (or restore wallpaper pixels on incremental update)
+            if transparent_bg {
+                if can_diff {
+                    if let Some(wp) = wallpaper_slice {
+                        copy_rect_from_slice(
+                            wp,
                             target,
-                            px,
-                            py,
+                            x0,
+                            y0,
+                            glyph_x1,
+                            y1,
                             width,
                             height,
                             line_length,
                             bpp,
-                            red_offset,
-                            green_offset,
-                            blue_offset,
-                            bg_rgb.0,
-                            bg_rgb.1,
-                            bg_rgb.2,
                         );
                     }
                 }
-            }
-
-            if skip_next_wide {
-                skip_next_wide = false;
-                continue;
-            }
-
-            if unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1) > 1 && col + 1 < cols {
-                skip_next_wide = true;
+            } else {
+                fill_rect_solid(
+                    target,
+                    x0,
+                    y0,
+                    glyph_x1,
+                    y1,
+                    width,
+                    height,
+                    line_length,
+                    bpp,
+                    red_offset,
+                    green_offset,
+                    blue_offset,
+                    bg_rgb.0,
+                    bg_rgb.1,
+                    bg_rgb.2,
+                );
             }
 
             // 2. Paint cell foreground glyph
             if ch != ' ' && ch != '\0' {
-                let rect = CellPixelRect { x0, y0, x1, y1 };
+                let rect = CellPixelRect {
+                    x0,
+                    y0,
+                    x1: glyph_x1,
+                    y1,
+                };
                 let bold = cell.modifier.contains(Modifier::BOLD);
                 let underlined = cell.modifier.contains(Modifier::UNDERLINED);
 
@@ -266,26 +610,56 @@ pub fn render_ratatui_buffer_to_slice(
                 });
 
                 if !handled {
-                    draw_bitmap_glyph(ch, rect, bold, underlined, |px, py| {
-                        write_pixel_to_slice(
-                            target,
-                            px,
-                            py,
-                            width,
-                            height,
-                            line_length,
-                            bpp,
-                            red_offset,
-                            green_offset,
-                            blue_offset,
-                            fg_rgb.0,
-                            fg_rgb.1,
-                            fg_rgb.2,
-                        );
-                    });
+                    let ttf_handled = if let Some(font) = ttf_font.as_deref_mut() {
+                        font.draw_glyph(ch, rect, bold, underlined, |px, py, alpha| {
+                            blend_pixel_in_slice(
+                                target,
+                                px,
+                                py,
+                                width,
+                                height,
+                                line_length,
+                                bpp,
+                                red_offset,
+                                green_offset,
+                                blue_offset,
+                                fg_rgb.0,
+                                fg_rgb.1,
+                                fg_rgb.2,
+                                alpha,
+                            );
+                        })
+                    } else {
+                        false
+                    };
+
+                    if !ttf_handled {
+                        draw_bitmap_glyph(ch, rect, bold, underlined, |px, py| {
+                            write_pixel_to_slice(
+                                target,
+                                px,
+                                py,
+                                width,
+                                height,
+                                line_length,
+                                bpp,
+                                red_offset,
+                                green_offset,
+                                blue_offset,
+                                fg_rgb.0,
+                                fg_rgb.1,
+                                fg_rgb.2,
+                            );
+                        });
+                    }
                 }
             } else if cell.modifier.contains(Modifier::UNDERLINED) {
-                let rect = CellPixelRect { x0, y0, x1, y1 };
+                let rect = CellPixelRect {
+                    x0,
+                    y0,
+                    x1: glyph_x1,
+                    y1,
+                };
                 draw_bitmap_glyph(' ', rect, false, true, |px, py| {
                     write_pixel_to_slice(
                         target,
@@ -305,6 +679,14 @@ pub fn render_ratatui_buffer_to_slice(
                 });
             }
         }
+    }
+
+    if !can_diff {
+        Some((0, height))
+    } else if dirty_y_min < dirty_y_max {
+        Some((dirty_y_min, dirty_y_max))
+    } else {
+        None
     }
 }
 
@@ -668,6 +1050,12 @@ pub struct FramebufferDevice {
     wallpaper_key: Option<FbWallpaperCacheKey>,
     /// Whether full-resolution pixel wallpaper mode (`-i` / `--image`) is active
     image_mode: bool,
+    /// Optional pure-Rust TrueType/Nerd Font rasterizer and glyph cache
+    ttf_font: Option<FbTtfFont>,
+    /// Previous Ratatui buffer rendered into `backbuffer` for incremental cell diffing
+    prev_buffer: Option<Buffer>,
+    /// Default background color used when `prev_buffer` was rendered
+    prev_default_bg: Color,
     /// Horizontal visible resolution in pixels
     pub width: u32,
     /// Vertical visible resolution in pixels
@@ -736,6 +1124,8 @@ impl FramebufferDevice {
                 return None;
             }
 
+            let ttf_font = FbTtfFont::discover_system_nerd_font();
+
             Some(Self {
                 _file: file,
                 mmap_ptr: mmap_ptr as *mut u8,
@@ -744,6 +1134,9 @@ impl FramebufferDevice {
                 wallpaper_fb: None,
                 wallpaper_key: None,
                 image_mode: false,
+                ttf_font,
+                prev_buffer: None,
+                prev_default_bg: Color::Reset,
                 width: vinfo.xres,
                 height: vinfo.yres,
                 bpp: vinfo.bits_per_pixel,
@@ -759,8 +1152,30 @@ impl FramebufferDevice {
         }
     }
 
+    /// Returns `true` if a TrueType/OpenType Nerd Font was loaded for `/dev/fb0`.
+    pub fn has_nerd_font(&self) -> bool {
+        self.ttf_font.as_ref().is_some_and(|f| f.has_nerd_glyphs())
+    }
+
+    /// Loads or reloads the TrueType/OpenType font used for `/dev/fb0` rendering
+    /// according to `settings.framebuffer_font` (`"auto"`, `"none"`, filename,
+    /// or path) and invalidates the incremental diff cache.
+    pub fn set_font(&mut self, spec: Option<&str>) {
+        self.ttf_font = FbTtfFont::load_configured(spec);
+        self.prev_buffer = None;
+    }
+
+    /// Invalidates the incremental frame diff cache so the next `render_buffer`
+    /// repaints and flushes the full framebuffer.
+    pub fn invalidate_cache(&mut self) {
+        self.prev_buffer = None;
+    }
+
     /// Enables or disables full-resolution pixel wallpaper mode (`-i` / `--image`).
     pub fn set_image_mode(&mut self, enabled: bool) {
+        if self.image_mode != enabled {
+            self.prev_buffer = None;
+        }
         self.image_mode = enabled;
         if !enabled {
             self.wallpaper_fb = None;
@@ -877,51 +1292,74 @@ impl FramebufferDevice {
 
         self.wallpaper_fb = Some(wp_bytes);
         self.wallpaper_key = Some(key);
+        self.prev_buffer = None;
     }
 
-    /// Flushes `self.backbuffer` into `/dev/fb0` via both memory-mapped video
-    /// RAM and `pwrite()` so DRM shadow-buffered drivers (`i915drmfb`,
-    /// `simpledrm`, `amdgpudrmfb`, `virtio_gpu`) trigger dirty-damage updates.
+    /// Flushes the dirty scanline range `[y_start, y_end)` of `self.backbuffer`
+    /// into `/dev/fb0` via both memory-mapped video RAM and `pwrite()` so DRM
+    /// shadow-buffered drivers (`i915drmfb`, `simpledrm`, `amdgpudrmfb`,
+    /// `virtio_gpu`) trigger dirty-damage updates without copying the entire
+    /// screen when only a few rows changed.
     #[cfg(target_os = "linux")]
-    fn flush_backbuffer(&mut self) {
+    fn flush_backbuffer_rows(&mut self, y_start: u32, y_end: u32) {
         use std::os::unix::io::AsRawFd;
 
-        if self.mmap_ptr.is_null() || self.smem_len == 0 {
+        if self.mmap_ptr.is_null() || self.smem_len == 0 || y_start >= y_end {
             return;
         }
         let copy_len = self.smem_len.min(self.backbuffer.len());
         if copy_len == 0 {
             return;
         }
+        let stride = self.line_length as usize;
+        let byte_start = ((y_start as usize) * stride).min(copy_len);
+        let byte_end = ((y_end as usize) * stride).min(copy_len);
+        if byte_start >= byte_end {
+            return;
+        }
+        let dirty_len = byte_end - byte_start;
         let target_slice = unsafe { std::slice::from_raw_parts_mut(self.mmap_ptr, self.smem_len) };
-        target_slice[..copy_len].copy_from_slice(&self.backbuffer[..copy_len]);
+        target_slice[byte_start..byte_end].copy_from_slice(&self.backbuffer[byte_start..byte_end]);
         let _ = unsafe {
             libc::pwrite(
                 self._file.as_raw_fd(),
-                self.backbuffer.as_ptr() as *const libc::c_void,
-                copy_len,
-                0,
+                self.backbuffer.as_ptr().add(byte_start) as *const libc::c_void,
+                dirty_len,
+                byte_start as libc::off_t,
             )
         };
     }
 
-    /// Renders a Ratatui [`Buffer`] into the off-screen backbuffer and flushes
-    /// it atomically to `/dev/fb0` video memory.
+    /// Flushes the entire `self.backbuffer` into `/dev/fb0`.
+    #[cfg(target_os = "linux")]
+    fn flush_backbuffer(&mut self) {
+        self.flush_backbuffer_rows(0, self.height);
+    }
+
+    /// Renders a Ratatui [`Buffer`] into the off-screen backbuffer (diffing
+    /// against the previous frame) and flushes only the modified scanlines to
+    /// `/dev/fb0` video memory.
     pub fn render_buffer(&mut self, buf: &Buffer, default_bg: Color) {
         #[cfg(target_os = "linux")]
         {
             if self.mmap_ptr.is_null() || self.smem_len == 0 {
                 return;
             }
+            if self.prev_default_bg != default_bg {
+                self.prev_buffer = None;
+                self.prev_default_bg = default_bg;
+            }
             let wp_slice = if self.image_mode {
                 self.wallpaper_fb.as_deref()
             } else {
                 None
             };
-            render_ratatui_buffer_to_slice(
+            let dirty = render_ratatui_buffer_to_slice_incremental(
                 buf,
+                self.prev_buffer.as_ref(),
                 default_bg,
                 wp_slice,
+                self.ttf_font.as_mut(),
                 &mut self.backbuffer,
                 self.width,
                 self.height,
@@ -931,7 +1369,10 @@ impl FramebufferDevice {
                 self.green_offset,
                 self.blue_offset,
             );
-            self.flush_backbuffer();
+            self.prev_buffer = Some(buf.clone());
+            if let Some((y0, y1)) = dirty {
+                self.flush_backbuffer_rows(y0, y1);
+            }
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -946,6 +1387,7 @@ impl FramebufferDevice {
             if self.mmap_ptr.is_null() || self.smem_len == 0 {
                 return;
             }
+            self.prev_buffer = None;
             blit_rgb_to_buffer(
                 img,
                 &mut self.backbuffer,
@@ -982,25 +1424,24 @@ impl FramebufferDevice {
             if self.mmap_ptr.is_null() || self.smem_len == 0 {
                 return;
             }
-            for y in 0..self.height {
-                for x in 0..self.width {
-                    write_pixel_to_slice(
-                        &mut self.backbuffer,
-                        x,
-                        y,
-                        self.width,
-                        self.height,
-                        self.line_length,
-                        self.bpp,
-                        self.red_offset,
-                        self.green_offset,
-                        self.blue_offset,
-                        r,
-                        g,
-                        b,
-                    );
-                }
-            }
+            self.prev_buffer = None;
+            fill_rect_solid(
+                &mut self.backbuffer,
+                0,
+                0,
+                self.width,
+                self.height,
+                self.width,
+                self.height,
+                self.line_length,
+                self.bpp,
+                self.red_offset,
+                self.green_offset,
+                self.blue_offset,
+                r,
+                g,
+                b,
+            );
             self.flush_backbuffer();
         }
         #[cfg(not(target_os = "linux"))]
@@ -1191,5 +1632,117 @@ mod tests {
             assert!(!validate_framebuffer_device_path("/dev/null"));
             assert!(!validate_framebuffer_device_path("/tmp/fb0"));
         }
+    }
+
+    #[test]
+    fn test_blend_pixel_in_slice_32bit_and_16bit() {
+        // 32-bit BGRA/XRGB (red_offset=16, green_offset=8, blue_offset=0)
+        let mut buf32 = vec![0u8; 4 * 4]; // 2x2
+        fill_rect_solid(&mut buf32, 0, 0, 2, 2, 2, 2, 8, 32, 16, 8, 0, 20, 40, 60);
+
+        // Alpha 0 leaves background untouched
+        blend_pixel_in_slice(&mut buf32, 0, 0, 2, 2, 8, 32, 16, 8, 0, 0, 255, 0, 0);
+        let p0 = u32::from_ne_bytes([buf32[0], buf32[1], buf32[2], buf32[3]]);
+        assert_eq!(p0, format_pixel_32(20, 40, 60, 16, 8, 0));
+
+        // Alpha 255 writes full foreground green
+        blend_pixel_in_slice(&mut buf32, 1, 0, 2, 2, 8, 32, 16, 8, 0, 0, 255, 0, 255);
+        let p1 = u32::from_ne_bytes([buf32[4], buf32[5], buf32[6], buf32[7]]);
+        assert_eq!(p1, format_pixel_32(0, 255, 0, 16, 8, 0));
+
+        // Alpha 128 blends ~50% red (255, 0, 0) over (20, 40, 60)
+        blend_pixel_in_slice(&mut buf32, 0, 1, 2, 2, 8, 32, 16, 8, 0, 255, 0, 0, 128);
+        let p2 = u32::from_ne_bytes([buf32[8], buf32[9], buf32[10], buf32[11]]);
+        let r = ((p2 >> 16) & 0xFF) as u8;
+        let g = ((p2 >> 8) & 0xFF) as u8;
+        let b = (p2 & 0xFF) as u8;
+        assert!((135..=141).contains(&r), "expected ~138, got {r}");
+        assert!((18..=22).contains(&g), "expected ~20, got {g}");
+        assert!((28..=32).contains(&b), "expected ~30, got {b}");
+
+        // 16-bit RGB565 alpha blend
+        let mut buf16 = vec![0u8; 2 * 2]; // 2x1
+        fill_rect_solid(&mut buf16, 0, 0, 2, 1, 2, 1, 4, 16, 11, 5, 0, 0, 0, 0);
+        blend_pixel_in_slice(&mut buf16, 0, 0, 2, 1, 4, 16, 11, 5, 0, 0, 255, 0, 255);
+        let px16 = u16::from_ne_bytes([buf16[0], buf16[1]]);
+        assert_eq!(px16, format_pixel_16(0, 255, 0));
+    }
+
+    #[test]
+    fn test_incremental_buffer_diff_dirty_rows() {
+        use ratatui::layout::Rect;
+        use ratatui::style::Style;
+
+        let area = Rect::new(0, 0, 4, 4);
+        let mut buf1 = Buffer::empty(area);
+        buf1[(0, 0)]
+            .set_char('A')
+            .set_style(Style::default().fg(Color::Rgb(0, 255, 0)));
+        buf1[(0, 1)]
+            .set_char('B')
+            .set_style(Style::default().fg(Color::Rgb(255, 0, 0)));
+
+        let width = 32u32;
+        let height = 64u32;
+        let stride = width * 4;
+        let mut target = vec![0u8; (stride * height) as usize];
+
+        // First render (no prev_buf) dirties full height
+        let dirty1 = render_ratatui_buffer_to_slice_incremental(
+            &buf1,
+            None,
+            Color::Reset,
+            None,
+            None,
+            &mut target,
+            width,
+            height,
+            stride,
+            32,
+            16,
+            8,
+            0,
+        );
+        assert_eq!(dirty1, Some((0, height)));
+
+        // Identical second frame returns None (0 dirty rows)
+        let dirty2 = render_ratatui_buffer_to_slice_incremental(
+            &buf1,
+            Some(&buf1),
+            Color::Reset,
+            None,
+            None,
+            &mut target,
+            width,
+            height,
+            stride,
+            32,
+            16,
+            8,
+            0,
+        );
+        assert_eq!(dirty2, None);
+
+        // Changing ONLY row 2 dirties ONLY row 2's pixel band (32..48)
+        let mut buf2 = buf1.clone();
+        buf2[(1, 2)]
+            .set_char('C')
+            .set_style(Style::default().fg(Color::Rgb(0, 200, 255)));
+        let dirty3 = render_ratatui_buffer_to_slice_incremental(
+            &buf2,
+            Some(&buf1),
+            Color::Reset,
+            None,
+            None,
+            &mut target,
+            width,
+            height,
+            stride,
+            32,
+            16,
+            8,
+            0,
+        );
+        assert_eq!(dirty3, Some((32, 48)));
     }
 }

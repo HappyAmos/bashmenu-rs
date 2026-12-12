@@ -213,6 +213,11 @@ pub struct MacroContext<'a> {
     pub layout: Option<String>,
     /// Active live HTML note layout filename override (e.g. "note-layout.html")
     pub note_layout: Option<String>,
+    /// Optional runtime override for `{nf:...}` adaptive glyph rendering (e.g.,
+    /// forced `false` on a raw Linux virtual console) without mutating
+    /// `config.settings.use_nerd_fonts`, so `{settings.use_nerd_fonts}` always
+    /// reflects the saved configuration value.
+    pub use_nerd_fonts: Option<bool>,
     /// Application release version from Cargo.toml workspace.package.version
     pub version: String,
     /// Whether running in repository isolation mode (`--repo`)
@@ -288,6 +293,7 @@ impl<'a> MacroContext<'a> {
             tty_mode: None,
             layout: None,
             note_layout: None,
+            use_nerd_fonts: None,
             version,
             repo_mode,
             local_mode,
@@ -347,6 +353,13 @@ impl<'a> MacroContext<'a> {
         self
     }
 
+    /// Overrides whether `{nf:...}` adaptive glyphs render Nerd Font / emoji
+    /// tiers without mutating `config.settings.use_nerd_fonts`.
+    pub fn with_use_nerd_fonts(mut self, use_nerd: bool) -> Self {
+        self.use_nerd_fonts = Some(use_nerd);
+        self
+    }
+
     /// Returns true if running in repository isolation mode (`--repo`).
     pub fn is_repo_mode(&self) -> bool {
         self.repo_mode
@@ -398,6 +411,14 @@ impl<'a> MacroContext<'a> {
             }
         }
         self.home_dir.join(".cache/bashmenu")
+    }
+
+    /// Returns `{fonts_dir}`: the smartest existing user or system font storage
+    /// directory on the current platform (`$XDG_DATA_HOME/fonts`,
+    /// `~/.local/share/fonts`, `~/.fonts`, `/usr/local/share/fonts`,
+    /// `/usr/share/fonts`, macOS `Library/Fonts`, or Windows `Fonts`).
+    pub fn fonts_dir(&self) -> PathBuf {
+        resolve_fonts_dir(&self.home_dir)
     }
 
     /// Sets an explicit application version for the context.
@@ -1016,6 +1037,86 @@ pub fn detect_tty_mode() -> String {
         force_fb,
     )
     .to_string()
+}
+
+/// Resolves `{fonts_dir}` to the most appropriate existing user or system font
+/// directory for the current platform, preferring user-writable font directories
+/// (such as `$XDG_DATA_HOME/fonts` or `~/.local/share/fonts` where Nerd Font
+/// installers place fonts) before falling back to system font directories.
+pub fn resolve_fonts_dir(home_dir: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        let user_fonts = home_dir.join("Library/Fonts");
+        if user_fonts.is_dir() {
+            return user_fonts;
+        }
+        let sys_fonts = PathBuf::from("/Library/Fonts");
+        if sys_fonts.is_dir() {
+            return sys_fonts;
+        }
+        let os_fonts = PathBuf::from("/System/Library/Fonts");
+        if os_fonts.is_dir() {
+            return os_fonts;
+        }
+        return user_fonts;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            if !local_app.trim().is_empty() {
+                let user_fonts = PathBuf::from(local_app).join("Microsoft\\Windows\\Fonts");
+                if user_fonts.is_dir() {
+                    return user_fonts;
+                }
+            }
+        }
+        if let Ok(windir) = std::env::var("WINDIR") {
+            if !windir.trim().is_empty() {
+                let win_fonts = PathBuf::from(windir).join("Fonts");
+                if win_fonts.is_dir() {
+                    return win_fonts;
+                }
+            }
+        }
+        let _ = home_dir;
+        return PathBuf::from("C:\\Windows\\Fonts");
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(xdg_data) = std::env::var("XDG_DATA_HOME") {
+            let trimmed = xdg_data.trim();
+            if !trimmed.is_empty() {
+                let xdg_fonts = PathBuf::from(trimmed).join("fonts");
+                if xdg_fonts.is_dir() {
+                    return xdg_fonts;
+                }
+            }
+        }
+        let local_fonts = home_dir.join(".local/share/fonts");
+        if local_fonts.is_dir() {
+            return local_fonts;
+        }
+        let legacy_fonts = home_dir.join(".fonts");
+        if legacy_fonts.is_dir() {
+            return legacy_fonts;
+        }
+        let usr_local = PathBuf::from("/usr/local/share/fonts");
+        if usr_local.is_dir()
+            && std::fs::read_dir(&usr_local)
+                .ok()
+                .and_then(|mut it| it.next())
+                .is_some()
+        {
+            return usr_local;
+        }
+        let usr_share = PathBuf::from("/usr/share/fonts");
+        if usr_share.is_dir() {
+            return usr_share;
+        }
+        local_fonts
+    }
 }
 
 /// Extracts workspace.package.version from Cargo.toml if available,
@@ -2634,7 +2735,9 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
 
     // Step 2. Adaptive glyph: {nf:...} (prefers Nerd Font glyph if use_nerd_fonts is enabled)
     if res.contains("{nf:") {
-        let use_nerd = ctx.config.settings.use_nerd_fonts.unwrap_or(true);
+        let use_nerd = ctx
+            .use_nerd_fonts
+            .unwrap_or_else(|| ctx.config.settings.use_nerd_fonts.unwrap_or(true));
         res = NF_RE
             .replace_all(&res, |caps: &Captures| resolve_glyph(&caps[0], use_nerd))
             .to_string();
@@ -2709,6 +2812,11 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
         let shortcuts_file = ctx.shortcuts_file().to_string_lossy().to_string();
         direct_map.insert("{shortcuts_file}", shortcuts_file.clone());
         direct_map.insert("{shortcuts}", shortcuts_file);
+    }
+    if res.contains("{fonts_dir}") || res.contains("{fonts}") {
+        let fonts_dir = ctx.fonts_dir().to_string_lossy().to_string();
+        direct_map.insert("{fonts_dir}", fonts_dir.clone());
+        direct_map.insert("{fonts}", fonts_dir);
     }
 
     // Shell profiles and editor configs (guarded to avoid disk stats per frame)

@@ -232,9 +232,14 @@ impl NoteViewerModal {
                 } else {
                     self.content.lines().count()
                 };
-                if self.scroll_offset + 2 < total_lines {
-                    self.scroll_offset += 2;
-                }
+                let (_, dialog_h) = self.dialog_dimensions(area);
+                let content_h = dialog_h.saturating_sub(4).max(1) as usize;
+                let max_scroll = total_lines.saturating_sub(content_h);
+                self.scroll_offset = self
+                    .scroll_offset
+                    .min(max_scroll)
+                    .saturating_add(2)
+                    .min(max_scroll);
                 self.follow_selection = false;
                 NoteViewerAction::None
             }

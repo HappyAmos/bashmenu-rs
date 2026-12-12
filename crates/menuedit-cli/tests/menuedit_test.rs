@@ -1700,24 +1700,33 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
     assert_eq!(act, None);
     assert_eq!(picker.selected_idx, 0);
 
-    // Test mouse scrolling
-    let area = Rect::new(0, 0, 80, 24);
+    // Test mouse scrolling in a short viewport where items overflow
+    let short_area = Rect::new(0, 0, 80, 10);
     let scroll_down = MouseEvent {
         kind: MouseEventKind::ScrollDown,
         column: 40,
-        row: 12,
+        row: 5,
         modifiers: KeyModifiers::NONE,
     };
-    picker.handle_mouse(scroll_down, area);
+    picker.handle_mouse(scroll_down, short_area);
     assert!(picker.scroll_offset > 0);
+
+    // Repeated scrolling down clamps at max_scroll instead of overshooting
+    for _ in 0..50 {
+        picker.handle_mouse(scroll_down, short_area);
+    }
+    let clamped_bottom = picker.scroll_offset;
 
     let scroll_up = MouseEvent {
         kind: MouseEventKind::ScrollUp,
         column: 40,
-        row: 12,
+        row: 5,
         modifiers: KeyModifiers::NONE,
     };
-    picker.handle_mouse(scroll_up, area);
+    picker.handle_mouse(scroll_up, short_area);
+    assert!(picker.scroll_offset < clamped_bottom);
+
+    let area = Rect::new(0, 0, 80, 24);
 
     // Test rendering on standard area
     let theme = bashmenu_core::Theme::default();
@@ -1853,15 +1862,18 @@ fn test_item_edit_modal_horizontal_scrolling_and_mouse_interactions() {
     assert_eq!(modal.current_control(), FocusControl::TitleInput);
     assert_eq!(modal.title_input.cursor, 3); // inner.x + 3 is start of field, inner.x + 6 is char 3
 
-    // Mouse scroll wheel changes scroll_offset
+    // Mouse scroll wheel changes scroll_offset when the form overflows the viewport
+    let short_area = Rect::new(0, 0, 80, 14);
+    let mut short_buf = Buffer::empty(short_area);
+    let short_inner = modal.render(short_area, &styles, &mut short_buf);
     let old_scroll = modal.scroll_offset;
     let mouse_scroll = MouseEvent {
         kind: MouseEventKind::ScrollDown,
-        column: inner.x + 10,
-        row: inner.y + 10,
+        column: short_inner.x + 10,
+        row: short_inner.y + 4,
         modifiers: KeyModifiers::NONE,
     };
-    modal.handle_mouse(mouse_scroll, area);
+    modal.handle_mouse(mouse_scroll, short_area);
     assert_eq!(modal.scroll_offset, old_scroll + 2);
 }
 

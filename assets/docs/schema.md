@@ -73,6 +73,7 @@ Top-level YAML keys:
 | `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"`, or ms. |
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or `50..2000` ms. |
 | `framebuffer` | string | — | `"auto"`, `"true"`, or `"false"`. |
+| `framebuffer_font` | string | `"auto"` | TrueType/OpenType Nerd Font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
 | `locale` | string | — | Locale code (e.g., `"en_US"`, `"es_ES"`). |
 | `max_menu_depth` | int | `16` (min `1`) | Maximum allowed nesting depth for linked external menus and submenus. |
 
@@ -82,6 +83,14 @@ to user menu divider items in `#menu`; standalone layout `<hr />` dividers and
 plugin divider rows in `#plugins` remain visible even when `display_dividers`
 is `false`. Pressing `F6` (`{keys_toggle}`) toggles shortcuts for the current
 session only without overwriting `bashmenu.yml`.
+
+`framebuffer_font` applies only while rendering in Linux `/dev/fb0` framebuffer
+mode (desktop terminal emulators control their own font). When a `.ttf`/`.otf`
+Nerd Font is loaded on `/dev/fb0`, `bashmenu` rasterizes glyphs via `fontdue`
+and alpha-blends them in each cell's foreground RGB color (including over
+full-resolution wallpapers). Also selectable in `defaults/bashmenu.mnu` under
+Options & Settings (`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`)
+and validated by `ymlcheck`.
 
 Animation aliases accepted in `bashmenu.yml`:
 

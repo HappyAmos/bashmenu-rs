@@ -54,6 +54,8 @@ pub struct StreamOutputModal {
     pub lines: Vec<String>,
     /// Vertical scroll offset in lines (non-VT100 mode)
     pub scroll_offset: usize,
+    /// Last computed maximum scroll offset in line mode (for clamping scroll input)
+    last_max_scroll: std::cell::Cell<Option<usize>>,
     /// Whether viewport automatically follows the latest output line
     pub auto_scroll: bool,
     /// Whether the background child process is actively executing
@@ -92,6 +94,7 @@ impl StreamOutputModal {
             show_command: false,
             lines: Vec::new(),
             scroll_offset: 0,
+            last_max_scroll: std::cell::Cell::new(None),
             auto_scroll: true,
             is_running: false,
             exit_code: None,
@@ -396,13 +399,21 @@ impl StreamOutputModal {
 
     /// Adjusts VT100 scrollback (or line-mode `scroll_offset`) up by `delta` lines.
     fn scroll_up(&mut self, delta: usize) {
-        self.auto_scroll = false;
         if let Some(ref mut parser) = self.vt_parser {
+            self.auto_scroll = false;
             self.vt_scrollback = self.vt_scrollback.saturating_add(delta);
             parser.screen_mut().set_scrollback(self.vt_scrollback);
             self.vt_scrollback = parser.screen().scrollback();
         } else {
-            self.scroll_offset = self.scroll_offset.saturating_sub(delta);
+            let cur = if self.auto_scroll {
+                self.last_max_scroll.get().unwrap_or(self.scroll_offset)
+            } else {
+                self.last_max_scroll
+                    .get()
+                    .map_or(self.scroll_offset, |m| self.scroll_offset.min(m))
+            };
+            self.auto_scroll = false;
+            self.scroll_offset = cur.saturating_sub(delta);
         }
     }
 
@@ -416,7 +427,15 @@ impl StreamOutputModal {
                 self.auto_scroll = true;
             }
         } else {
-            self.scroll_offset = self.scroll_offset.saturating_add(delta);
+            let next = self.scroll_offset.saturating_add(delta);
+            if let Some(max_s) = self.last_max_scroll.get() {
+                self.scroll_offset = next.min(max_s);
+                if self.scroll_offset >= max_s {
+                    self.auto_scroll = true;
+                }
+            } else {
+                self.scroll_offset = next;
+            }
         }
     }
 
@@ -691,6 +710,7 @@ impl StreamOutputModal {
             // 1b. Render line-buffered streaming output
             let total_lines = self.lines.len();
             let max_scroll = total_lines.saturating_sub(content_h);
+            self.last_max_scroll.set(Some(max_scroll));
 
             let eff_scroll = if self.auto_scroll {
                 max_scroll

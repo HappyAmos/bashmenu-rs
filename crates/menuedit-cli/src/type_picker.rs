@@ -141,9 +141,9 @@ impl ItemTypePickerModal {
                     self.selected_idx += 1;
                     self.marquee.reset();
                 }
-                if self.scroll_offset + 1 < ITEM_TYPES.len() {
-                    self.scroll_offset += 1;
-                }
+                let visible_rows = inner.height.saturating_sub(2) as usize;
+                let max_scroll = ITEM_TYPES.len().saturating_sub(visible_rows.max(1));
+                self.scroll_offset = self.scroll_offset.saturating_add(1).min(max_scroll);
                 None
             }
             MouseEventKind::ScrollUp => {

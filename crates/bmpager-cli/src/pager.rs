@@ -672,7 +672,14 @@ impl Pager {
             }
             MouseEventKind::ScrollDown => {
                 let before = self.top_line;
-                self.top_line = self.top_line.saturating_add(WHEEL_STEP);
+                let max_wheel = self
+                    .total
+                    .saturating_sub(self.page_rows)
+                    .saturating_add(1)
+                    .max(1);
+                if self.top_line < max_wheel {
+                    self.top_line = self.top_line.saturating_add(WHEEL_STEP).min(max_wheel);
+                }
                 self.clamp_top();
                 self.top_line != before
             }
@@ -2431,6 +2438,21 @@ mod tests {
         assert_eq!(pager.top_line, 1);
         // Scrolling up at line 1 is a no-op
         assert!(!pager.handle_mouse(scroll_up));
+
+        // Scrolling down repeatedly past the bottom clamps at max_wheel so a single
+        // ScrollUp immediately moves back up without unwinding overshoot.
+        let max_wheel = pager
+            .total
+            .saturating_sub(pager.page_rows)
+            .saturating_add(1)
+            .max(1);
+        for _ in 0..50 {
+            pager.handle_mouse(scroll_down);
+        }
+        assert_eq!(pager.top_line, max_wheel);
+        assert!(!pager.handle_mouse(scroll_down));
+        assert!(pager.handle_mouse(scroll_up));
+        assert_eq!(pager.top_line, max_wheel.saturating_sub(3).max(1));
 
         // Same-width resize (e.g. duplicate SIGWINCH or height-only change) skips rebuild_lines
         assert!(!pager.handle_resize_to(80, 30));

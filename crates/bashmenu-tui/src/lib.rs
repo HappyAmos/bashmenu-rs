@@ -28,10 +28,12 @@ pub use bbcode::{
 };
 pub use borders::ResolvedWindowBorders;
 pub use clipboard::{base64_encode, get_clipboard_text, set_clipboard_text};
+pub use fb_font::{list_installed_nerd_fonts, FbTtfFont, RasterizedTtfGlyph};
 pub use framebuffer::{
-    blit_rgb_to_buffer, ensure_framebuffer_access_interactive, format_pixel_16, format_pixel_32,
-    is_desktop_terminal, is_framebuffer_available, is_framebuffer_permission_denied,
-    is_linux_console, render_ratatui_buffer_to_slice, write_pixel_to_slice, FramebufferDevice,
+    blend_pixel_in_slice, blit_rgb_to_buffer, ensure_framebuffer_access_interactive,
+    format_pixel_16, format_pixel_32, is_desktop_terminal, is_framebuffer_available,
+    is_framebuffer_permission_denied, is_linux_console, render_ratatui_buffer_to_slice,
+    render_ratatui_buffer_to_slice_incremental, write_pixel_to_slice, FramebufferDevice,
 };
 pub use gutter::{
     format_spread_gutter_line, gutter_text_width, has_hidden_gutter_text, parse_help_tokens,

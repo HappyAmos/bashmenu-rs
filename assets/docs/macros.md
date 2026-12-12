@@ -106,6 +106,7 @@ plugins, modals, and `[IMH]` documents.
 | `{scripts_dir}` / `{scripts}` | `{config_dir}/scripts`. |
 | `{cache_dir}` / `{cache}` | Cache folder (`~/.cache/bashmenu`; also sets `$CACHE_DIR`). |
 | `{notebooks_dir}` / `{notebooks}` | Notebooks folder (`{config_dir}/notebooks`, or `{config_dir}` with `--repo`). |
+| `{fonts_dir}` / `{fonts}` | Smartest existing user or system font directory (`$XDG_DATA_HOME/fonts` → `~/.local/share/fonts` → `~/.fonts` → `/usr/local/share/fonts` → `/usr/share/fonts` on Linux; `~/Library/Fonts` → `/Library/Fonts` on macOS; `%LOCALAPPDATA%\Microsoft\Windows\Fonts` → `%WINDIR%\Fonts` on Windows). Default starting folder for the custom font picker in `Linux Framebuffer Nerd Font`. |
 | `{shortcuts_file}` / `{shortcuts}` | Path to active `shortcuts.yml`. |
 | `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}` | Full canonical paths to each loaded configuration file. |
 | `{bashrc}`, `{bash_aliases}`, `{zshrc}`, `{profile}`, `{bash_profile}`, `{zprofile}`, `{shell_profile}` | Common shell profile paths. |

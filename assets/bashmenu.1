@@ -622,6 +622,18 @@ Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 (auto, image, true, false) or at launch via the
 .B \-i, \-\-image
 flag for full-resolution pixel wallpapers.
+Optional TrueType/OpenType Nerd Font rendering in /dev/fb0 mode is configured via
+.I settings.framebuffer_font
+(default: auto; accepts auto, none, a font filename, or a .ttf/.otf path, and
+is overridable via
+.BR BASHMENU_FB_FONT )
+or in Options & Settings ("Linux Framebuffer Nerd Font [{settings.framebuffer_font}]").
+This setting applies only while rendering in Linux /dev/fb0 framebuffer mode
+(desktop terminal emulators control their own font); when a Nerd Font .ttf/.otf
+is loaded,
+.B bashmenu
+rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
+RGB color, including over full-resolution pixel wallpapers.
 Pressing Ctrl+G toggles expansion of the help gutter immediately via keyboard; stationary mouse hover expansion delay for the help gutter is configured via
 .I settings.help_gutter_delay
 in seconds (default: 4.0; setting to 0 disables delay for instant expansion). When expanded, the help gutter dynamically increases row count to display all hidden shortcuts without affecting the fixed status gutter top border or visible menu items.
@@ -889,6 +901,9 @@ Cache directory ({home}/.cache/bashmenu, always). Sets $CACHE_DIR.
 .TP
 .B {notebooks_dir}, {notebooks}
 Notebooks directory ({config_dir}/notebooks, or {config_dir} under --repo).
+.TP
+.B {fonts_dir}, {fonts}
+Smartest existing user or system font storage directory on the current platform ($XDG_DATA_HOME/fonts, ~/.local/share/fonts, ~/.fonts, /usr/local/share/fonts, or /usr/share/fonts on Linux; ~/Library/Fonts or /Library/Fonts on macOS; %LOCALAPPDATA%\eMicrosoft\eWindows\eFonts or %WINDIR%\eFonts on Windows). Used as the default starting directory for the custom font file picker in "Linux Framebuffer Nerd Font".
 .TP
 .B {shortcuts_file}, {shortcuts}
 Full path to the active shortcuts.yml keyboard shortcuts file ({config_dir}/shortcuts.yml).

@@ -650,9 +650,13 @@ impl NoteEditorModal {
         match mouse.kind {
             MouseEventKind::ScrollDown => {
                 let (vlines, _) = self.compute_visual_lines(self.last_inner_w);
-                if self.scroll_offset + 2 < vlines.len() {
-                    self.scroll_offset += 2;
-                }
+                let content_h = self.last_inner_rect.height.saturating_sub(2).max(1) as usize;
+                let max_scroll = vlines.len().saturating_sub(content_h);
+                self.scroll_offset = self
+                    .scroll_offset
+                    .min(max_scroll)
+                    .saturating_add(2)
+                    .min(max_scroll);
                 NoteEditorAction::None
             }
             MouseEventKind::ScrollUp => {

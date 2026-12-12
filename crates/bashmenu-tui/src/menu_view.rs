@@ -177,6 +177,11 @@ pub struct MenuView {
     record_token_regions: bool,
     /// Coarse-to-specific `(Rect, token_key)` regions recorded on the last `render()`.
     token_regions: Vec<(Rect, &'static str)>,
+    /// Cached MacroContext dev_dir/home_dir/version so `render()` avoids per-frame
+    /// filesystem probing (`Cargo.toml`, `canonicalize`, `read_link`).
+    cached_home_dir: std::path::PathBuf,
+    cached_dev_dir: std::path::PathBuf,
+    cached_version: String,
 }
 
 impl MenuView {
@@ -200,6 +205,10 @@ impl MenuView {
 
         let mut config = BashMenuConfig::default();
         config.settings.use_nerd_fonts = Some(use_nerd_fonts);
+        let base_ctx = MacroContext::new(&config);
+        let cached_home_dir = base_ctx.home_dir;
+        let cached_dev_dir = base_ctx.dev_dir;
+        let cached_version = base_ctx.version;
         let hover_duration =
             std::time::Duration::from_secs_f64(config.help_gutter_delay().max(0.0));
 
@@ -226,6 +235,9 @@ impl MenuView {
             hit_map: HitMap::new(),
             record_token_regions: false,
             token_regions: Vec::new(),
+            cached_home_dir,
+            cached_dev_dir,
+            cached_version,
         };
         view.ensure_selectable();
         view
@@ -475,7 +487,6 @@ impl MenuView {
         self.gutter_hover
             .set_duration(std::time::Duration::from_secs_f64(delay.max(0.0)));
         self.config = config;
-        self.config.settings.use_nerd_fonts = Some(self.use_nerd_fonts);
     }
 
     /// Update theme styles
@@ -483,10 +494,10 @@ impl MenuView {
         self.styles = styles;
     }
 
-    /// Update nerd fonts rendering mode
+    /// Update nerd fonts rendering mode (runtime glyph capability; does not
+    /// overwrite `self.config.settings.use_nerd_fonts`).
     pub fn set_use_nerd_fonts(&mut self, use_nerd: bool) {
         self.use_nerd_fonts = use_nerd;
-        self.config.settings.use_nerd_fonts = Some(use_nerd);
     }
 
     /// Update status gutter template or value
@@ -1917,12 +1928,46 @@ impl MenuView {
 
         // 2. Render Header (Top Border) at win.y
         let cfg = self.config.clone();
-        let mut macro_ctx = MacroContext::new(&cfg)
-            .with_allow_command_macros(self.allow_command_macros)
-            .with_layout(self.layout.name.clone());
-        macro_ctx.window_width = w;
-        macro_ctx.screen_width = area.width as usize;
-        macro_ctx.window_height = win.height as usize;
+        let (config_dir, dev_dir, repo_mode, local_mode) =
+            match bashmenu_core::get_runtime_path_mode() {
+                bashmenu_core::RuntimePathMode::Standard
+                | bashmenu_core::RuntimePathMode::NoConfig { .. } => (
+                    bashmenu_core::get_user_config_dir(),
+                    self.cached_dev_dir.clone(),
+                    false,
+                    false,
+                ),
+                bashmenu_core::RuntimePathMode::Repo { dev_dir } => {
+                    (dev_dir.join("defaults"), dev_dir, true, false)
+                }
+                bashmenu_core::RuntimePathMode::Local { config_dir } => {
+                    (config_dir, self.cached_dev_dir.clone(), false, true)
+                }
+            };
+        let macro_ctx = MacroContext {
+            config: &cfg,
+            config_dir,
+            home_dir: self.cached_home_dir.clone(),
+            dev_dir,
+            config_path: None,
+            menu_path: None,
+            themes_path: None,
+            shortcuts_path: None,
+            cheat_path: None,
+            color_mode: None,
+            tty_mode: None,
+            layout: Some(self.layout.name.clone()),
+            note_layout: None,
+            use_nerd_fonts: Some(self.use_nerd_fonts),
+            version: self.cached_version.clone(),
+            repo_mode,
+            local_mode,
+            allow_command_macros: self.allow_command_macros,
+            window_width: w,
+            window_height: win.height as usize,
+            screen_width: area.width as usize,
+            extra_vars: std::collections::HashMap::new(),
+        };
 
         let mut marquee_overflow = false;
 

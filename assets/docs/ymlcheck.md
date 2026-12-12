@@ -59,8 +59,9 @@ mutually exclusive.
 - **`-c` / `--config`:** Checks `bashmenu.yml` structure, non-empty `theme`,
   and setting bounds (`tabstop`, `toast_timeout`, `help_gutter_delay`,
   `transition`, `transition_speed`, `modal_animation`,
-  `modal_animation_speed`, `marquee_speed`, `framebuffer`, `nerd_font_width`,
-  `background` options, and `plugins` fields):
+  `modal_animation_speed`, `marquee_speed`, `framebuffer`,
+  `framebuffer_font`, `nerd_font_width`, `background` options, and `plugins`
+  fields):
   - **`settings.transition`:** `fade`, `curtain`, `dissolve` (`dither`,
     `pixel`), `matrix` (`rain`, `cyber`), `slide_left` (`slideleft`,
     `slide`), `slide_right` (`slideright`), `blinds` (`venetian`, `slats`),

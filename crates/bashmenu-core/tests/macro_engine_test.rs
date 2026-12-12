@@ -1130,3 +1130,55 @@ fn test_interactive_message_macro_delimiters_and_chaining() {
     assert_eq!(p_shorthand.param_modal_title(), "");
     assert_eq!(p_shorthand.param_modal_prompt(), "Enter name:");
 }
+
+#[test]
+fn test_use_nerd_fonts_runtime_override_preserves_config_display() {
+    let mut config = BashMenuConfig::default();
+    config.settings.use_nerd_fonts = Some(true);
+
+    // Simulates a bare Linux console where runtime rendering forces Nerd Fonts off
+    // while bashmenu.yml still has `settings.use_nerd_fonts: true`.
+    let ctx = MacroContext::new(&config).with_use_nerd_fonts(false);
+
+    // {settings.use_nerd_fonts} MUST report the saved config value ("true")
+    assert_eq!(
+        interpolate_placeholders("Enable Nerd Fonts [{settings.use_nerd_fonts}]", &ctx),
+        "Enable Nerd Fonts [true]"
+    );
+    // {nf:...} MUST still downgrade to the ASCII fallback (">")
+    assert_eq!(interpolate_placeholders("{nf:>:#f105}", &ctx), ">");
+
+    // And when runtime override is true, {nf:...} renders the Nerd Font glyph
+    let ctx_on = MacroContext::new(&config).with_use_nerd_fonts(true);
+    assert_eq!(
+        interpolate_placeholders("{nf:>:#f105}", &ctx_on),
+        "\u{f105}"
+    );
+}
+
+#[test]
+fn test_fonts_dir_placeholder_prefers_existing_user_fonts_dir() {
+    let tmp = std::env::temp_dir().join(format!("bashmenu_fonts_dir_{}", std::process::id()));
+    let user_fonts = tmp.join(".local/share/fonts");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&user_fonts).expect("create fake user fonts dir");
+
+    let config = BashMenuConfig::default();
+    let ctx = MacroContext::new(&config).with_home_dir(tmp.clone());
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let xdg_overrides = std::env::var("XDG_DATA_HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .is_some_and(|s| Path::new(&s).join("fonts").is_dir());
+        let resolved = interpolate_placeholders("{fonts_dir}", &ctx);
+        let alias = interpolate_placeholders("{fonts}", &ctx);
+        assert_eq!(resolved, alias);
+        if !xdg_overrides {
+            assert_eq!(resolved, user_fonts.to_string_lossy());
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
