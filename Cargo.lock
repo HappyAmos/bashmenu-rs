@@ -154,7 +154,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bashedit-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "bashmenu-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "bashmenu-core"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "libc",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "bashmenu-tui"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "bmpager-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
@@ -382,7 +382,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "cheat-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
@@ -1290,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "menuedit-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
@@ -2487,7 +2487,7 @@ dependencies = [
 
 [[package]]
 name = "themeedit-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
@@ -3097,7 +3097,7 @@ dependencies = [
 
 [[package]]
 name = "ymlcheck-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "bashmenu-core",
