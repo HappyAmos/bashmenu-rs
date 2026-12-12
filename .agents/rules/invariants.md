@@ -57,7 +57,11 @@
 - **Framebuffer (`--image`/`-i`):** On Linux `/dev/fb0` (`settings.framebuffer:
   auto|true|image`), `FramebufferDevice` renders 24-bit TrueColor while
   `TerminalOutput` suppresses stdout ANSI; `--image`/`-i` composites full-res
-  pixel wallpaper.
+  pixel wallpaper. `FbTtfFont` (`fontdue`, `settings.framebuffer_font`,
+  `{fonts_dir}` picker root) rasterizes and alpha-blends Nerd Font `.ttf`/`.otf`
+  glyphs using `prev_buffer` cell diffing and dirty-row flushing. Never mutate
+  `config.settings.use_nerd_fonts` for runtime fallbacks—use
+  `MacroContext::with_use_nerd_fonts()`.
 - **Themes (`bashmenu.themes` / `themeedit`):**
   - Built-in non-deletable `[ default ]` (index 0, no ANSI colors,
     `Modifier::REVERSED`, `[ ]` unfocused inputs, `Ctrl+S` -> Save As) and
@@ -126,6 +130,9 @@
   (`h`/`H`/`.`/`Ctrl+H`); `NoteViewer` uses `Modifier::REVERSED`; `TextInput`
   cursor matches fg; Unicode-safe editing + clipboard; toasts bottom-right
   (`▌`, dismiss on timeout/click, never run empty commands).
+- **Scroll Clamping:** Clamp `ScrollDown` to `max_scroll` (and `ScrollUp` via
+  `saturating_sub`) in input handlers—never accumulate unclamped scroll offsets
+  that only clamp during `render()`.
 - **`[IMH]`, PTY, Syntax & Companion Tools:**
   - `[IMH]`: shared `bashmenu-core::html`, `<section>`, `<form>`/`<fieldset>`/
     `<row>`/`<col>`, `BASHMENU_FORM_JSON`, `--ui-rpc-goto`/`--ui-rpc-set-content`.
