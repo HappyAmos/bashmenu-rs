@@ -483,6 +483,7 @@ pub fn parse_layout_template(
                         title: non_empty_attr(&attrs, "title"),
                         src: non_empty_attr(&attrs, "src"),
                         object_data: None,
+                        scrollbar: parse_optional_bool_attr(html_attr(&attrs, "scrollbar")),
                         hr: None,
                         static_text: None,
                         children: Vec::new(),
@@ -516,6 +517,7 @@ pub fn parse_layout_template(
                     let obj_border = parse_section_border(html_attr(&attrs, "border"));
                     let obj_title = non_empty_attr(&attrs, "title");
                     let obj_id = non_empty_attr(&attrs, "id");
+                    let obj_scrollbar = parse_optional_bool_attr(html_attr(&attrs, "scrollbar"));
 
                     if let Some(cell) = frame.current_cell.as_mut() {
                         if cell.slot.is_none()
@@ -562,11 +564,15 @@ pub fn parse_layout_template(
                             if cell.title.is_none() {
                                 cell.title = obj_title;
                             }
+                            if let Some(sb) = obj_scrollbar {
+                                cell.scrollbar = Some(sb);
+                            }
                         } else {
                             let child_cell = CellDef {
                                 id: obj_id.clone(),
                                 slot: obj_type,
                                 object_data: obj_data,
+                                scrollbar: obj_scrollbar.or(cell.scrollbar),
                                 colspan: 1,
                                 width: if obj_width == SizeSpec::Auto {
                                     SizeSpec::Flex(1)

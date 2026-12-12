@@ -309,14 +309,27 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     fi
 done
 
-# Symlink assets and locales into user config directory if present
+# Copy assets and locales into user config directory (real directories, not symlinks,
+# so pre-built bundles installed via get.sh / temporary extraction dirs remain intact)
 if [ -d "$SCRIPT_DIR/assets" ]; then
-    ln -sfn "$SCRIPT_DIR/assets" "$CONFIG_DIR/assets"
-    echo "  [+] Symlinked assets -> $CONFIG_DIR/assets"
+    if [ "$OVERWRITE_CONFIG" = "true" ]; then
+        rm -rf "$CONFIG_DIR/assets"
+    elif [ -L "$CONFIG_DIR/assets" ]; then
+        rm -f "$CONFIG_DIR/assets"
+    fi
+    mkdir -p "$CONFIG_DIR/assets"
+    cp -Rf "$SCRIPT_DIR/assets"/. "$CONFIG_DIR/assets/"
+    echo "  [+] Installed assets -> $CONFIG_DIR/assets"
 fi
 if [ -d "$SCRIPT_DIR/locales" ]; then
-    ln -sfn "$SCRIPT_DIR/locales" "$CONFIG_DIR/locales"
-    echo "  [+] Symlinked locales -> $CONFIG_DIR/locales"
+    if [ "$OVERWRITE_CONFIG" = "true" ]; then
+        rm -rf "$CONFIG_DIR/locales"
+    elif [ -L "$CONFIG_DIR/locales" ]; then
+        rm -f "$CONFIG_DIR/locales"
+    fi
+    mkdir -p "$CONFIG_DIR/locales"
+    cp -Rf "$SCRIPT_DIR/locales"/. "$CONFIG_DIR/locales/"
+    echo "  [+] Installed locales -> $CONFIG_DIR/locales"
 fi
 
 # Copy scripts and templates into user config directory (real directories, not symlinks)

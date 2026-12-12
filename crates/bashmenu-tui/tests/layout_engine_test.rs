@@ -1597,3 +1597,67 @@ fn test_hr_length_window_connects_to_outer_window_border_with_tees() {
     assert_eq!(bl_buf[(bl_win.x, bl_y)].symbol(), "─");
     assert_eq!(bl_buf[(bl_win.x + bl_win.width - 1, bl_y)].symbol(), "─");
 }
+
+#[test]
+fn test_modal_body_scrollbar_html_attribute() {
+    use bashmenu_tui::{
+        solve_modal_layout_slots, validate_modal_layout_kind, ModalEvalFlags, ModalLayoutKind,
+    };
+    use ratatui::layout::Rect;
+
+    let area = Rect::new(0, 0, 60, 20);
+
+    // 1. Explicit scrollbar="false" on <td id="modal-body">
+    let html_td_false = r#"<!DOCTYPE html>
+    <html lang="{locale.lang}" dir="{locale.dir}">
+      <body border="theme">
+        <table width="100%" height="100%">
+          <tbody id="body" flex="1">
+            <tr><td id="modal-body" scrollbar="false"><object type="modal-body" flex="1" /></td></tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+    let tpl_false =
+        validate_modal_layout_kind(ModalLayoutKind::Universal, "sb-false", html_td_false).unwrap();
+    let geom_false =
+        solve_modal_layout_slots(area, &tpl_false, TextDir::Ltr, &ModalEvalFlags::default());
+    assert!(!geom_false.slot_scrollbar("modal-body", true));
+    assert!(!geom_false.slot_scrollbar("modal-body", false));
+
+    // 2. Explicit scrollbar="true" on <object type="modal-body">
+    let html_obj_true = r#"<!DOCTYPE html>
+    <html lang="{locale.lang}" dir="{locale.dir}">
+      <body border="theme">
+        <table width="100%" height="100%">
+          <tbody id="body" flex="1">
+            <tr><td><object type="modal-body" flex="1" scrollbar="true" /></td></tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+    let tpl_true =
+        validate_modal_layout_kind(ModalLayoutKind::Universal, "sb-true", html_obj_true).unwrap();
+    let geom_true =
+        solve_modal_layout_slots(area, &tpl_true, TextDir::Ltr, &ModalEvalFlags::default());
+    assert!(geom_true.slot_scrollbar("modal-body", false));
+    assert!(geom_true.slot_scrollbar("modal-body", true));
+
+    // 3. Omitted scrollbar attribute falls back to the caller's default
+    let html_default = r#"<!DOCTYPE html>
+    <html lang="{locale.lang}" dir="{locale.dir}">
+      <body border="theme">
+        <table width="100%" height="100%">
+          <tbody id="body" flex="1">
+            <tr><td><object type="modal-body" flex="1" /></td></tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+    let tpl_def =
+        validate_modal_layout_kind(ModalLayoutKind::Universal, "sb-def", html_default).unwrap();
+    let geom_def =
+        solve_modal_layout_slots(area, &tpl_def, TextDir::Ltr, &ModalEvalFlags::default());
+    assert!(geom_def.slot_scrollbar("modal-body", true));
+    assert!(!geom_def.slot_scrollbar("modal-body", false));
+}

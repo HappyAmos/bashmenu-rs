@@ -768,6 +768,21 @@ items:
             value: "true"
           - label: Disabled (Standard terminal TUI rendering)
             value: "false"
+      - "Linux Framebuffer Nerd Font [{settings.framebuffer_font}]":
+          type: radio
+          icon: "{nf::#f031}"
+          action: settings.framebuffer_font
+          prompt: "Select TrueType Nerd Font (only applies while in /dev/fb0 framebuffer mode):"
+          interactive: true
+          quiet: false
+          alt_buffer: true
+          title: Linux Framebuffer Nerd Font [{settings.framebuffer_font}]
+          key: settings.framebuffer_font
+          options:
+          - label: Auto (Detect best installed Nerd Font Mono)
+            value: auto
+          - label: Disabled (Use built-in 8x16 bitmap font)
+            value: none
       - "Marquee Speed [{settings.marquee_speed}]":
           type: radio
           icon: "{nf::#f0e7}"

@@ -23,7 +23,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 .SH DESCRIPTION
 .B bashmenu
 is a data-driven, Ratatui-based Text User Interface (TUI) menu engine designed
-for Linux system administration, settings management, and command execution. It
+for cross-platform system administration, settings management, and command execution. It
 reads its menu structure from a YAML-formatted menu file, dynamically
 interpolates configurations and system environment variables, and supports
 custom Nerd Fonts, visual file chooser dialogs, and modular code templates.
@@ -60,7 +60,7 @@ Interactive full-screen terminal text and Markdown pager (\fBbmpager --markdown\
 Fast CLI Markdown cheatsheet search engine and viewer (\fBcheat -l\fR, \fBcheat -s\fR, \fBcheat -d\fR).
 .TP
 .I ymlcheck
-YAML configuration, menu, shortcuts (\fB--shortcuts\fR), and theme validator tool.
+YAML configuration, menu, shortcuts (\fB--shortcuts\fR), theme, notebook (\fB--notebook\fR), cheat (\fB--cheat\fR), HTML layout (\fB--layout\fR), and locale (\fB--locale\fR) validator tool.
 .TP
 .I bashmenu.yml
 Settings configuration database in YAML format.
@@ -180,7 +180,7 @@ Select menu option directly by shortcut hotkey when shortcut badges are enabled.
 Leader key chord prefix opening the which-key shortcut palette overlay.
 .TP
 .B Ctrl+G
-Expand or collapse the left help gutter to reveal all hidden shortcuts.
+Expand or collapse the bottom help gutter to reveal all hidden shortcuts.
 .TP
 .B ENTER
 Execute active selected menu option action.
@@ -302,7 +302,7 @@ filename and writes a valid standalone .mnu YAML file.
 .B Interactive Menu Merge Mode:
 When upgrading BashMenu or adopting upstream additions, menuedit provides an interactive semantic merge engine: \fBmenuedit --merge\fR [--user-menu FILE] [--vanilla-menu FILE] [--output-menu FILE] [--backup FILE] [-y|--yes] [-N|--no-save]. The installer also exposes \fB./install.sh --merge\fR to automatically reconcile existing user menus with new upstream templates, saving a .bak backup and running schema validation via \fBymlcheck -m\fR.
 .SS Built-in Text Editor (bashedit)
-The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, pure-Rust spell checking, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--local] [--repo] [--spell] [-N|--no-save] [FILE].
+The application features a built-in text editor supporting tabs, auto-indent, syntect syntax highlighting, pure-Rust spell checking, colocated swap files, and desktop shortcuts. Command-line options: bashedit [-r|--read-only] [--tabstop N] [--show-whitespace] [--wrap] [--tab-to-spaces BOOL] [--no-auto-indent] [--syntax LANG] [--no-syntax] [-l|--line N] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [--spell] [-N|--no-save] [FILE].
 .TP
 .B F1
 View BashEdit keybindings manual modal dialog.
@@ -370,8 +370,11 @@ Switch to next or previous document tab.
 .B Ctrl+G
 Toggle or collapse the 2-line help gutter legend and its divider to reclaim 3 extra rows for the editor canvas.
 .TP
-.B Ctrl+W
-Where Is (search text within active buffer).
+.B Ctrl+W, Ctrl+F
+Where Is / Find (search text within active buffer).
+.TP
+.B Alt+|, Alt+\e
+Toggle the 80-column margin ruler (\fBcolumn_ruler\fR theme token).
 .TP
 .B Shift+Arrows, Shift+Home, Shift+End
 Select text range (standard desktop text selection).
@@ -400,13 +403,13 @@ Undo or redo edit operations.
 .B Pure-Rust Spell Checker:
 bashedit includes a bundled ~73k-word English dictionary plus a personal wordlist at ~/.config/bashmenu/dictionary.txt (respecting \fB\-\-repo\fR and \fB\-\-local\fR isolation). Spell checking is Markdown- and code-aware, automatically skipping URLs, file paths, {macros}, BBCode tags, inline code, fenced code blocks, acronyms, and snake_case / camelCase identifiers.
 .SS Visual Theme Editor (themeedit)
-Interactive split-screen theme designer with a collapsible token tree (Theme:, Colors:, Borders:) and a 7-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--local] [--repo] [-N|--no-save].
+Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
 .TP
 .B UP, DOWN, k, j
 Navigate collapsible category nodes and tokens (pressing UP or k at row 0 focuses the theme name for inline renaming).
 .TP
 .B LEFT, RIGHT, h, l
-Collapse or expand collapsible token tree category nodes (Theme:, Colors:, Borders:).
+Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Colors:, Borders:).
 .TP
 .B HOME, END, PGUP, PGDN
 Jump to first/last visible row or scroll by 5 rows.
@@ -420,8 +423,8 @@ Cycle to previous or next theme (alphabetically sorted).
 .B F2
 Open interactive Theme Selector modal to choose a theme to edit.
 .TP
-.B TAB, Shift+TAB, p, 1-7
-Cycle or jump between live activity preview tabs (1 Menu, 2 Text Editor, 3 Popup Modals, 4 Menu Editor, 5 Toast Notifications, 6 Theme Editor, 7 Shortcuts Editor), switching which activity receives color edits.
+.B TAB, Shift+TAB, p, 1-8
+Cycle or jump between live activity preview tabs (1 Menu, 2 Text Editor, 3 Popup Modals, 4 Menu Editor, 5 Toast Notifications, 6 Theme Editor, 7 Shortcuts Editor, 8 Syntax), switching which activity receives color edits.
 .TP
 .B F4, b
 Open Background Wallpaper Configuration modal (Image, Opacity, Scaling, Mode, Clustering, Quantization).
@@ -457,8 +460,11 @@ Color Dropper tool: samples the visible pixel color from the clicked location in
 Exit theme editor (prompts to save if modifications exist).
 .SS Interactive Terminal Pager (bmpager)
 .TP
-.B -m, --markdown
-Render input formatted as Markdown (wrapped to terminal window width).
+.B -m, -i, --markdown, --imh, --html
+Render input formatted as Markdown/HTML (wrapped to terminal window width, including inline PNG/JPEG/WebP/animated GIF/SVG images).
+.TP
+.B -t, --tty
+Print formatted/highlighted output directly to stdout and exit without opening the interactive pager.
 .TP
 .B -w, --wrap, --wrap-text
 Soft-wrap non-markdown text lines to window width (can also be toggled live in the viewer with
@@ -466,6 +472,18 @@ Soft-wrap non-markdown text lines to window width (can also be toggled live in t
 or
 .B W
 ).
+.TP
+.B --remote-images
+Opt in to downloading and caching remote http(s):// Markdown images.
+.TP
+.B --base-dir=PATH
+Base directory used to resolve relative Markdown images and links.
+.TP
+.B --syntax=LANG, --no-syntax
+Force a syntax highlighting language or disable syntax highlighting.
+.TP
+.B --theme=NAME
+Override active color theme from bashmenu.themes.
 .TP
 .B -c, --no-color
 Discard ANSI escape sequences instead of rendering colors.
@@ -494,6 +512,9 @@ Associate an explicit file path for editing when paging a stream.
 .B --reload-cmd=CMD
 Re-run CMD to refresh buffer contents after editing.
 .TP
+.B --local, --repo, --no-config, -l/--locale=CODE
+Isolate configuration/theme discovery to CWD, repository defaults/, zero config, or override locale.
+.TP
 .B -N, --no-save
 Load configuration normally, but block all saves (honors BASHMENU_NO_SAVE=1).
 .TP
@@ -521,6 +542,12 @@ Open interactive hyperlink and section anchor selector.
 .B e, E
 Open active file in configured editor (bashedit or $EDITOR).
 .TP
+.B r, R
+Toggle raw unformatted source view.
+.TP
+.B p
+Pause or resume animated GIF playback in Markdown documents.
+.TP
 .B h, ?, F1
 Open scrollable pager help modal.
 .TP
@@ -529,10 +556,10 @@ Close modal or exit pager.
 .SS Cheatsheet Manager (cheat)
 Searches, lists, and displays Markdown cheatsheets from ~/.config/bashmenu/cheat.yml (dir: ~/cheat, overridable via CHEAT_CONFIG). Renders local files via bmpager --markdown with raw standard output fallback. Also supports online lookups via the https://cheat.sh web service using curl.
 .TP
-.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory, -w/--web [query], -t/--tty, -N/--no-save
-View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document), print output directly to stdout instead of opening in bmpager, or block saving/creating cheat.yml with -N/--no-save.
+.B cheat [query], -l/--list [query], -s/--search [query], -d/--directory, -w/--web [query], -t/--tty, -T/--ttyf, --local, --repo, -L/--locale CODE, -N/--no-save
+View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document), print raw output (-t/--tty) or formatted Markdown (-T/--ttyf) directly to stdout, isolate config to CWD (--local) or repository defaults (--repo), override locale, or block saving/creating cheat.yml with -N/--no-save.
 .SS Custom Keyboard Shortcuts Editor (shortcutedit)
-Split-screen visual editor for shortcuts.yml. Launch via shortcutedit [-f|--file FILE] [--local] [--repo] [-N|--no-save], menuedit --shortcuts, or F9 from the main menu.
+Split-screen visual editor for shortcuts.yml. Launch via shortcutedit [-f|--file FILE] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save], menuedit --shortcuts, or F9 from the main menu.
 .TP
 .B UP, DOWN, k, j, HOME, END
 Navigate configured shortcuts list.
@@ -549,20 +576,20 @@ Open placeholders reference, save shortcuts.yml, or exit editor.
 .B Edit Shortcut Modal:
 TAB/DOWN (next field), SHIFT+TAB/UP (prev field), F2/Ctrl+K (capture key), Ctrl+P (placeholders), Ctrl+S (save), ESC (cancel).
 .SS YAML Schema & Syntax Validator (ymlcheck)
-Validates YAML syntax and schemas using mutually exclusive modes (ymlcheck [MODE] <FILES>...): \fB\-c, \-\-config\fR (bashmenu.yml), \fB\-t, \-\-themes, \-\-theme\fR (bashmenu.themes), \fB\-m, \-\-menu\fR (bashmenu.mnu), \fB\-s, \-\-shortcuts, \-\-shortcut\fR (shortcuts.yml), \fB\-l, \-\-locale\fR (locale string tables), and \fB\-y, \-\-yaml\fR (general YAML syntax; also default when omitted).
+Validates YAML syntax and schemas using mutually exclusive modes (ymlcheck [MODE] <FILES>...): \fB\-c, \-\-config\fR (bashmenu.yml), \fB\-t, \-\-themes, \-\-theme\fR (bashmenu.themes), \fB\-m, \-\-menu\fR (bashmenu.mnu), \fB\-s, \-\-shortcuts, \-\-shortcut\fR (shortcuts.yml), \fB\-n, \-\-notebook, \-\-notes\fR (notes.yml), \fB\-C, \-\-cheat\fR (cheat.yml), \fB\-H, \-\-layout, \-\-html\fR (layouts/*.html), \fB\-l, \-\-locale\fR (locale string tables), and \fB\-y, \-\-yaml\fR (general YAML syntax; also default when omitted).
 .SH CONFIGURATION & SCHEMA SPECIFICATIONS
 .SS Settings Store (bashmenu.yml)
 Stores nested, dot-notation accessible key-value settings. Any nested path (e.g.
 settings.dns.ipv4) can be interpolated inside menu files or actions.
 The special setting
 .I settings.status_gutter
-defines which system badges are displayed in the bottom right corner (the status
-gutter). This value is specified as a string of badges separated by pipe symbols
-(|). Neither the status gutter nor the left-aligned help gutter ever exceeds
-50% of the screen width. Badges and help action items are delimited by pipe
-symbols (|) and treated as atomic units. When text exceeds 50% of the screen
-width, overlapping items drop to the next line. Neither gutter ever exceeds two
-lines, with two lines being the maximum allowed height.
+defines which system badges are displayed in the status gutter (placed in the
+bottom-right corner by default in \fImenu.html\fR, or repositioned by custom HTML
+layouts such as \fImenu-top-status.html\fR). This value is specified as a string
+of badges separated by pipe symbols (|). When collapsed, neither the status
+gutter nor the help gutter exceeds 50% of the screen width or two lines; when
+expanded via \fBCtrl+G\fR or stationary mouse hover, the help gutter grows
+dynamically up to 50% of the viewport height to reveal all hidden shortcuts.
 Available badges include:
 .I {user}, {username}
 (current user),
@@ -622,6 +649,18 @@ Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 (auto, image, true, false) or at launch via the
 .B \-i, \-\-image
 flag for full-resolution pixel wallpapers.
+Optional TrueType/OpenType Nerd Font rendering in /dev/fb0 mode is configured via
+.I settings.framebuffer_font
+(default: auto; accepts auto, none, a font filename, or a .ttf/.otf path, and
+is overridable via
+.BR BASHMENU_FB_FONT )
+or in Options & Settings ("Linux Framebuffer Nerd Font [{settings.framebuffer_font}]").
+This setting applies only while rendering in Linux /dev/fb0 framebuffer mode
+(desktop terminal emulators control their own font); when a Nerd Font .ttf/.otf
+is loaded,
+.B bashmenu
+rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
+RGB color, including over full-resolution pixel wallpapers.
 Pressing Ctrl+G toggles expansion of the help gutter immediately via keyboard; stationary mouse hover expansion delay for the help gutter is configured via
 .I settings.help_gutter_delay
 in seconds (default: 4.0; setting to 0 disables delay for instant expansion). When expanded, the help gutter dynamically increases row count to display all hidden shortcuts without affecting the fixed status gutter top border or visible menu items.
@@ -668,7 +707,7 @@ Stored in {config_dir}/shortcuts.yml (default: {defaults_dir}/shortcuts.yml) and
 Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true).
 .TP
 .B shortcuts[]
-Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, theme_selector, layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
+Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, menu, message/popup, info/imarkdown/imh/ihtml, theme_selector, layout_picker, note_layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
 .TP
 .B Built-in action macros (type: builtin)
 {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}.
@@ -702,23 +741,29 @@ Opens file in built-in text editor (bashedit).
 Opens dynamic notes collection menu from YAML file ({notebooks_dir}/notes.yml).
 Supports interactive task-list checkboxes (navigate lines with UP/DOWN/k/j, toggle checkboxes with SPACE or click), show/hide completed tasks ([H]), Markdown/BBCode modal viewers, in-modal NoteEditorModal ([E]: Ctrl+S save, ESC cancel, Ctrl+A/C/X/V, Shift+Arrows selection, Ctrl+Left/Right word jump, Ctrl+Home/End) with smart list auto-formatting, full-screen bashedit ([F]/F3), OSC 52 copy ([C]), help gutter note creation ([INS]/Alt+N), renaming ([ALT+M]), deletion ([DEL]/Alt+D), atomic swap file crash recovery (.<stem>.note.<slug>.swp), and interactive 3-way merge conflict resolution ([Merge], [Overwrite], [Reload], [Save As]).
 .TP
+.B builtin
+Executes a built-in BashMenu action macro specified in \fBaction\fR (e.g., {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {env}, {export_config}, {import_config}).
+.TP
 .B confirm
 Launches Yes/No confirmation dialog box.
 .TP
-.B message
+.B message, popup
 Informational alert or popup dialog.
 .TP
-.B python
-Executes Python script or expression.
+.B info, imarkdown, imh, ihtml
+Opens a Markdown or Interactive Markdown/HTML ([IMH]) document in a popup modal.
 .TP
 .B inject_block
 Installs or uninstalls template blocks inside profiles.
 .TP
 .B theme_selector
-Launches list of registered color themes.
+Legacy standalone type launching the theme picker (prefer \fBtype: builtin\fR with \fB{theme_picker}\fR).
 .TP
-.B layout_picker
-Opens the shared HTML layout picker and saves the selection (or unsets settings.layout when "[ default ] (inherit)" is chosen) in bashmenu.yml.
+.B layout_picker, note_layout_picker
+Legacy standalone types opening the HTML menu or note layout picker and saving to settings.layout / settings.note_layout in bashmenu.yml (prefer \fBtype: builtin\fR).
+.TP
+.B action
+Generic action entry alias.
 .TP
 .B toast
 Triggers a non-blocking, self-dismissing toast notification docked in the bottom-right corner above the status gutter (supports message, title, and seconds/timeout).
@@ -864,7 +909,7 @@ Current system username.
 System host name.
 .TP
 .B {user-mode}
-Current privilege mode ("root" if running with root/sudo privileges, otherwise "user").
+Current privilege mode ("Root" if running with root/sudo privileges, otherwise "User").
 .TP
 .B {env:VAR_NAME}
 Environment variable lookup (e.g., {env:USER}, {env:HOME}).
@@ -889,6 +934,9 @@ Cache directory ({home}/.cache/bashmenu, always). Sets $CACHE_DIR.
 .TP
 .B {notebooks_dir}, {notebooks}
 Notebooks directory ({config_dir}/notebooks, or {config_dir} under --repo).
+.TP
+.B {fonts_dir}, {fonts}
+Smartest existing user or system font storage directory on the current platform ($XDG_DATA_HOME/fonts, ~/.local/share/fonts, ~/.fonts, /usr/local/share/fonts, or /usr/share/fonts on Linux; ~/Library/Fonts or /Library/Fonts on macOS; %LOCALAPPDATA%\eMicrosoft\eWindows\eFonts or %WINDIR%\eFonts on Windows). Used as the default starting directory for the custom font file picker in "Linux Framebuffer Nerd Font".
 .TP
 .B {shortcuts_file}, {shortcuts}
 Full path to the active shortcuts.yml keyboard shortcuts file ({config_dir}/shortcuts.yml).
@@ -924,15 +972,16 @@ Current date (YYYY-MM-DD).
 Short 12-hour and 24-hour current time (excludes seconds; optimal for performance).
 .TP
 .B {battery}
-Current battery percentage (e.g. 84% or N/A). Includes a 5-second
-performance cache.
+Current battery percentage (e.g. 84% or N/A).
 .TP
 .B {battery_stat}, {battery_status}
-Current battery charging status (e.g. Charging, Discharging, Full, or N/A). Includes a 5-second
-performance cache.
+Current battery charging status (e.g. Charging, Discharging, Full, or N/A).
 .TP
 .B {theme}
 Active color theme name from bashmenu.yml (e.g. tokyo_night, dracula).
+.TP
+.B {locale}
+Active interface locale code (e.g. en_US, es_ES).
 .TP
 .B {layout}
 Name of the currently active live HTML layout without the .html extension (e.g. menu, menu-minimal, menu-top-status).
@@ -940,9 +989,14 @@ Name of the currently active live HTML layout without the .html extension (e.g. 
 .B {layout_file}
 Full file path of the currently active live HTML layout file (e.g. ~/.config/bashmenu/layouts/menu-minimal.html).
 .TP
+.B {note_layout}
+Name of the currently active HTML note layout without the .html extension (e.g. note-layout).
+.TP
+.B {note_layout_file}
+Full file path of the currently active HTML note layout file (e.g. ~/.config/bashmenu/layouts/note-layout.html).
+.TP
 .B {localip}
-Primary outbound IPv4 address (e.g. 192.168.1.50). Evaluated on demand
-via UDP socket probe with TTL cache.
+Primary outbound IPv4 address (e.g. 192.168.1.50) via UDP socket probe.
 .TP
 .B {version}
 Application release version string resolved from workspace root Cargo.toml (workspace.package.version) or compile-time release version.
@@ -950,8 +1004,8 @@ Application release version string resolved from workspace root Cargo.toml (work
 .B {utc_seconds}
 Current UTC epoch seconds.
 .TP
-.B {window_width}, {window_height}
-Current active window width (columns) and height (lines) in characters.
+.B {window_width}, {window_height}, {screen_width}
+Current active viewport width/height and full screen width in columns/lines.
 .TP
 .B {ascii:decimal}
 Prints character corresponding to decimal code (uses CP437 for extended ASCII, e.g. {ascii:168} resolves to ¿).
@@ -992,7 +1046,7 @@ Built-in action macros usable anywhere macros or shortcuts are supported (includ
 Current terminal color depth mode (e.g., 3-bit (8 color), 16 color, 256 color, truecolor).
 .TP
 .B {tty_mode}
-Current TTY session mode (e.g., virtual console (tty), pty, serial console (tty)).
+Current TTY session mode (e.g., virtual console (tty), pty, serial console (tty), system console, or non-tty).
 .SS Nerd Fonts & Emoji Adaptive Resolution
 The application resolves icons dynamically using three properties: a fallback
 ASCII character, a Nerd Font PUA code point, and a Unicode emoji icon:
@@ -1059,19 +1113,20 @@ Menu items and dialogs accept an optional no_formatting boolean parameter to dis
 .SS Color Themes Specification (bashmenu.themes)
 Color themes configure the visual color scheme for the main menu, text editor (bashedit), modal popups, visual menu editor (menuedit), toast notifications, visual theme editor (themeedit), and shortcuts editor (shortcutedit). Themes are defined under top-level theme names (dracula, nord, cyberpunk, gruvbox, qbasic, pacman, industry, matrix, monochrome, synthwave, amber_crt, hotdog_stand, etc.) for 256, 16, and 8 color modes.
 .PP
-Supported Theme Elements: background, title, border, text, highlight, highlight_text, accent,
+Supported Theme Elements: background, title, border, inner_border, text, highlight, highlight_text, accent,
 footer, help_text (configures help text in bottom gutter and modal footers),
 plugin (configures text color of background plugin feeds), gutter, selection,
 shortcut_key, divider, toast_info, toast_warning, toast_error, window_close_button,
 scrollbar, shadow (rendered with [fg, -1] syncing drop-shadow bg to fg), whitespace
 (configures non-visible whitespace character color in the text editor), selected_tab,
-unselected_tab, line_numbers, modal_yes_button, modal_no_button, modal_cancel_button,
-and key_color.
+selected_tab_text, unselected_tab, input_box, input_box_text, input_box_unfocused,
+input_box_unfocused_text, line_numbers, modal_yes_button, modal_no_button,
+modal_cancel_button, and key_color.
 .PP
 .B Per-Activity Color Overrides & -1 Inheritance:
 Each color tier (256, 16, 8) contains optional nested override maps for
-\fBbashedit\fR, \fBmodals\fR, \fBmenuedit\fR, \fBtoasts\fR, \fBthemeedit\fR, and
-\fBshortcutedit\fR. Within any activity override section, -1 (for scalars such as
+\fBbashedit\fR (also supports \fBcolumn_ruler\fR), \fBmodals\fR, \fBmenuedit\fR (supports \fBinner_border\fR), \fBtoasts\fR, \fBthemeedit\fR (supports \fBinner_border\fR),
+\fBshortcutedit\fR, and \fBsyntax\fR. Within any activity override section, -1 (for scalars such as
 background and highlight_text) or [-1, -1] (for [fg, bg] pairs) inherits directly from
 the top-level main menu palette. TrueColor values (#rrggbb) selected via the Color Dropper
 or HSV/Hex picker are stored in the 256 tier (including activity override maps) and
@@ -1103,21 +1158,24 @@ Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}
 .B Toast Notification Style (toast:):
 Themes can configure persistent toast layout via a top-level \fBtoast:\fR section (editable in \fBthemeedit\fR under \fITheme: -> Toast Style\fR): \fBstyle\fR accepts \fBbar\fR (default left accent glyph via \fBtoast.char\fR) or \fBframed\fR (severity-colored \fI╓─┐ / ║...│ / ╙─┘\fR borders with 1-character horizontal margins).
 .SS Wallpaper Backgrounds & TrueColor Compositing (settings.background)
-HA Bash Menu features a TrueColor half-block wallpaper compositing engine that renders graphical background images directly behind menus, options, and status lines using ANSI text capabilities.
-Wallpapers can be specified in user settings (\fIsettings.background\fR in bashmenu.yml) or bundled with themes (\fItheme_background\fR in bashmenu.themes).
+HA Bash Menu features a TrueColor half-block and quarter-block wallpaper compositing engine that renders graphical background images directly behind menus, options, and status lines using Unicode block glyphs.
+Wallpapers can be specified in user settings (\fIsettings.background\fR in bashmenu.yml) or bundled with themes (\fIbackground\fR in bashmenu.themes, with aliases \fItheme_background\fR and \fIwallpaper\fR).
 Supported settings:
 .TP
 .B enabled
 Boolean master switch enabling or disabling wallpaper compositing.
 .TP
 .B image
-Path to wallpaper image (PNG or JPG format). Supports system placeholders like {config_dir}.
+Path to wallpaper image (PNG, JPG, WEBP, or GIF format). Supports system placeholders like {config_dir}.
 .TP
 .B opacity
 Float factor between 0.0 (transparent) and 1.0 (opaque), default 0.35. Lower values blend more theme background tint.
 .TP
 .B scaling
 Image scaling mode: "cover" (maintains aspect ratio, auto-cropping), "stretch" (exact fit), "fit" (proportional inside window), "center" (1:1 original size), or "tile" (pattern repeat).
+.TP
+.B mode
+Glyph rendering mode: "halfblock" (default), "quarterblock" (alias "quadrant"), or "auto".
 .TP
 .B clustering
 Integer delta threshold between 0 and 128 (default: 0). Default 0 preserves full photographic fidelity and gradients without horizontal run-length streaking. Values above 0 merge neighboring spans for high-latency connections.
@@ -1139,7 +1197,7 @@ Suspends TUI raw mode and runs directly on the terminal. Setting \fBalt_buffer: 
 Executes the command in the background and streams output in real time into an in-TUI modal dialog. Dialog dimensions can be customized via \fBwindow_percent: N\fR (20% to 100%, default 65%).
 .IP \(bu 2
 .B Interactive Mode (interactive: true / execution_mode: interactive):
-Runs an interactive subprocess session with piped stdin inside the streaming modal frame.
+Runs an interactive subprocess session inside a floating pseudo-terminal (PTY) with VT100 terminal emulation in the streaming modal frame.
 .SS Background Footer Plugins & Plugin Creation
 HA Bash Menu features an asynchronous, background-cached plugin architecture configured under
 .I settings.plugins
@@ -1281,7 +1339,7 @@ interact with the live TUI by invoking \fBBASHMENU_BIN\fR with:
 \fB--ui-rpc-clipboard-copy "<text>"\fR.
 Script blocks are never macro-transpiled so native \fB{ ... }\fR syntax and
 stack-trace line numbers are preserved verbatim across every language.
-See \fBassets/IMARKDOWN.md\fR for a complete guide and widget schema reference.
+See \fBassets/docs/imh.md\fR for a complete guide and widget schema reference.
 .IP \(bu 2
 .B Soft-Refresh, Auto-Run & Page Controls:
 Pressing \fBEnter\fR, \fBTab\fR, or \fBShift+Tab\fR in an input (or toggling a

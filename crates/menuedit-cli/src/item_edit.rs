@@ -741,6 +741,8 @@ pub struct ItemEditModal {
     pub active_control_idx: usize,
     /// Vertical scroll offset in lines for the editor dialog body
     pub scroll_offset: usize,
+    /// Last computed maximum scroll offset from `render()` for clamping mouse scroll
+    last_max_scroll: Option<usize>,
 }
 
 impl ItemEditModal {
@@ -919,6 +921,7 @@ impl ItemEditModal {
             external,
             active_control_idx: 1, // Start on the first field below Change Type
             scroll_offset: 0,
+            last_max_scroll: None,
         }
     }
 
@@ -1894,9 +1897,13 @@ impl ItemEditModal {
                 }
             }
         } else if mouse.kind == MouseEventKind::ScrollDown {
-            self.scroll_offset = self.scroll_offset.saturating_add(2);
+            let next = self.scroll_offset.saturating_add(2);
+            self.scroll_offset = self.last_max_scroll.map_or(next, |m| next.min(m));
         } else if mouse.kind == MouseEventKind::ScrollUp {
-            self.scroll_offset = self.scroll_offset.saturating_sub(2);
+            let cur = self
+                .last_max_scroll
+                .map_or(self.scroll_offset, |m| self.scroll_offset.min(m));
+            self.scroll_offset = cur.saturating_sub(2);
         }
 
         ItemEditResult::Continue
@@ -2680,9 +2687,9 @@ impl ItemEditModal {
                 scroll = pos.saturating_sub(form_h - 1);
             }
         }
-        if scroll >= form_lines.len() {
-            scroll = form_lines.len().saturating_sub(form_h);
-        }
+        let max_scroll = form_lines.len().saturating_sub(form_h);
+        self.last_max_scroll = Some(max_scroll);
+        scroll = scroll.min(max_scroll);
         self.scroll_offset = scroll;
 
         // Ensure active text input cursor is horizontally visible
