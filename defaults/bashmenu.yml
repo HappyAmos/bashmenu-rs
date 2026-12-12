@@ -50,4 +50,5 @@ settings:
   modal_animation_speed: fast
   marquee_speed: normal
   framebuffer: auto
+  framebuffer_font: auto
   locale: auto

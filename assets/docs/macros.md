@@ -27,7 +27,7 @@ are passed directly without shell quoting.
 
 | Directive | Description | Key Attributes |
 | :--- | :--- | :--- |
-| `{param}` | Opens a single-line text input modal. Supports `{param:title="...":text="...":default="..."}` with `"`, `'`, or `` ` `` quotes. | `title`, `text` / `prompt`, `default`, `masked`, `:raw` |
+| `{param}` / `{prompt}` | Opens a single-line text input modal. Supports `{param:title="...":text="...":default="..."}` with `"`, `'`, or `` ` `` quotes (`{prompt}` is accepted as an alias in menu items). | `title`, `text` / `prompt`, `default`, `masked`, `:raw` |
 | `{message:"..."}` | Displays a centered popup message modal with an **OK** button and `[X]` close button. Supports `{message:title="...":text="..."}` and `\n` breaks. | `title`, `text` |
 | `{file_picker}` | Opens a visual file chooser dialog. | `title`, `start_dir`, `:path:<dir>`, `:raw` |
 | `{file_picker_new}` / `{file_picker:new}` | File chooser that lets you create **new files** by pressing `n` or `N`. | `title`, `start_dir`, `:path:<dir>` |
@@ -67,7 +67,7 @@ folder `/home/user/Pictures`):
 | `{file_picker:dir}` | Parent directory (`/home/user/Pictures`) |
 | `{file_picker:ext}` | Extension with leading dot (`.png`, or empty if none) |
 | `{dir_picker:name}` | Folder name only (`Pictures`) |
-| `{dir_picker:dir}` | Parent directory of the folder (`/home/user`) |
+| `{dir_picker:dir}` / `{dir_picker:parent}` | Parent directory of the folder (`/home/user`) |
 
 Modifiers also combine with creation mode and starting paths, such as
 `{file_picker_new:path:~/notes:stem}`.
@@ -96,7 +96,7 @@ plugins, modals, and `[IMH]` documents.
 | :--- | :--- |
 | `{user}` / `{username}` | Current system username. |
 | `{host}` / `{hostname}` | System hostname. |
-| `{user-mode}` | `"root"` when running with root/sudo privileges, else `"user"`. |
+| `{user-mode}` | `"Root"` when running with root/sudo privileges, else `"User"`. |
 | `{env:VAR_NAME}` | Value of environment variable `VAR_NAME`. |
 | `{home}` | User home directory. |
 | `{dev_dir}` / `{dev}` | Local Git repository root directory. |
@@ -104,8 +104,9 @@ plugins, modals, and `[IMH]` documents.
 | `{config_dir}` / `{config}` | Active config folder (`~/.config/bashmenu`, `{defaults_dir}` with `--repo`, or current directory with `--local`). |
 | `{templates_dir}` / `{templates}` | `{config_dir}/templates`. |
 | `{scripts_dir}` / `{scripts}` | `{config_dir}/scripts`. |
-| `{cache_dir}` / `{cache}` | Cache folder (`~/.cache/bashmenu`; also sets `$CACHE_DIR`). |
+| `{cache_dir}` / `{cache}` | Cache folder (`settings.cache_dir`, `$XDG_CACHE_HOME/bashmenu`, or `~/.cache/bashmenu`; also sets `$CACHE_DIR`). |
 | `{notebooks_dir}` / `{notebooks}` | Notebooks folder (`{config_dir}/notebooks`, or `{config_dir}` with `--repo`). |
+| `{fonts_dir}` / `{fonts}` | Smartest existing user or system font directory (`$XDG_DATA_HOME/fonts` → `~/.local/share/fonts` → `~/.fonts` → `/usr/local/share/fonts` → `/usr/share/fonts` on Linux; `~/Library/Fonts` → `/Library/Fonts` on macOS; `%LOCALAPPDATA%\Microsoft\Windows\Fonts` → `%WINDIR%\Fonts` on Windows). Default starting folder for the custom font picker in `Linux Framebuffer Nerd Font`. |
 | `{shortcuts_file}` / `{shortcuts}` | Path to active `shortcuts.yml`. |
 | `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}` | Full canonical paths to each loaded configuration file. |
 | `{bashrc}`, `{bash_aliases}`, `{zshrc}`, `{profile}`, `{bash_profile}`, `{zprofile}`, `{shell_profile}` | Common shell profile paths. |
@@ -121,18 +122,19 @@ plugins, modals, and `[IMH]` documents.
 | `{time_12}`, `{time_12_short}`, `{time_24}`, `{time_24_short}` | Current time in 12-hour or 24-hour format (with or without seconds). |
 | `{date_time_12}`, `{date_time_12_short}`, `{date_time_24}`, `{date_time_24_short}` | Combined date and time formats. |
 | `{utc_seconds}` | Current UTC Unix timestamp in seconds. |
-| `{battery}` | Battery percentage (e.g., `84%` or `N/A`; 5-second cache). |
-| `{battery_stat}` / `{battery_status}` | Charging state (`Charging`, `Discharging`, `Full`, or `N/A`; 5-second cache). |
-| `{localip}` | Primary outbound IPv4 address (cached with TTL). |
+| `{battery}` | Battery percentage (e.g., `84%` or `N/A`). |
+| `{battery_stat}` / `{battery_status}` | Charging state (`Charging`, `Discharging`, `Full`, or `N/A`). |
+| `{localip}` | Primary outbound IPv4 address. |
 | `{theme}` | Active color theme name from `bashmenu.yml`. |
+| `{locale}` | Active interface locale code (e.g., `en_US`, `es_ES`). |
 | `{layout}` | Active HTML layout name without `.html` (e.g., `menu`, `menu-top-status`). |
 | `{layout_file}` | Full path to the active HTML layout file. |
 | `{note_layout}` | Active HTML note layout name without `.html` (e.g., `note-layout`). |
 | `{note_layout_file}` | Full path to the active HTML note layout file. |
 | `{version}` | Application version string. |
-| `{color_mode}` | Detected terminal color depth (`8 color`, `16 color`, `256 color`, `truecolor`). |
-| `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, or `serial console (tty)`). |
-| `{window_width}`, `{window_height}` | Current terminal width in columns and height in rows. |
+| `{color_mode}` | Detected terminal color depth (`3-bit (8 color)`, `16 color`, `256 color`, `truecolor`). |
+| `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, `serial console (tty)`, `system console`, or `non-tty`). |
+| `{window_width}`, `{window_height}`, `{screen_width}` | Current viewport width/height and full screen width in columns/rows. |
 | `{divider}` | Themed horizontal rule line. |
 | `{ascii:NNN}` | Character by decimal CP437 code (for example, `{ascii:168}` → `¿`). |
 
@@ -144,7 +146,7 @@ plugins, modals, and `[IMH]` documents.
 | `{command:cmd}` / `{cmd:cmd}` | Runs `cmd` in the system shell, trims trailing whitespace, and inserts stdout (30-second cache; cleared on `F5`). |
 | `{toast:SECS:"Msg"}` / `{toast:"Msg"}` | Shows a non-blocking toast notification for `SECS` seconds and expands to an empty string. |
 | `{env}` / `{environment}` | Opens an environment overview table showing active config paths, version, theme, and layout. |
-| `{info:<path>}` / `{imarkdown:<path>}` | Opens a Markdown or `[IMH]` document in a scrollable popup modal (supports YAML frontmatter `title`, `width`, `height`, `interactive`). |
+| `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` | Opens a Markdown or `[IMH]` document in a scrollable popup modal (supports YAML frontmatter `title`, `width`, `height`, `interactive`). |
 | `{menu: <path>}` | Opens an external `.mnu` file located anywhere on the system as a live submenu (supports nested placeholders like `{home}`, `{config_dir}`, `~`, and relative paths resolved against the active `.mnu` directory first; works in `bashmenu.mnu` and `shortcuts.yml`; enforces cycle detection and `settings.max_menu_depth`). |
 | `{concat: "a": "b"}` | Joins two or more colon-separated strings or nested macros. |
 | `{{placeholder}}` | Double-brace escape: renders literal `{placeholder}` without expanding it (e.g., `{{user}}` → `{user}`). |

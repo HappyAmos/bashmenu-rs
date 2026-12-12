@@ -268,6 +268,18 @@ impl ThemePickerModal {
             buf.set_string(body_rect.x, y, &padded_name, row_style);
         }
 
+        if geom.slot_scrollbar("modal-body", false) && self.themes.len() > list_h && list_h >= 3 {
+            super::frame::render_modal_scrollbar(
+                body_rect.x + body_rect.width.saturating_sub(1),
+                body_rect.y + top_pad,
+                list_h,
+                self.themes.len(),
+                self.scroll_offset,
+                styles,
+                buf,
+            );
+        }
+
         // Footer inside solved modal-footer slot
         if let Some(footer_rect) = geom.slot("modal-footer") {
             let mut footer_style = styles.help_text;

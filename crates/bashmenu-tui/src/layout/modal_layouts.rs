@@ -664,6 +664,8 @@ pub struct ModalLayoutGeometry {
     pub slots: HashMap<String, Rect>,
     /// Optional theme token attached to each solved slot.
     pub slot_tokens: HashMap<String, Option<String>>,
+    /// Optional `scrollbar="true|false"` override attached to each solved slot.
+    pub slot_scrollbars: HashMap<String, Option<bool>>,
     /// Any `<hr />` divider rows with their full [`super::ast::HrDef`] and
     /// optional theme token.
     pub dividers: Vec<(Rect, super::ast::HrDef, Option<String>)>,
@@ -683,6 +685,16 @@ impl ModalLayoutGeometry {
         self.slot_tokens
             .get(&name.to_ascii_lowercase())
             .and_then(|o| o.as_deref())
+    }
+
+    /// Returns whether a scrollbar should be rendered for `name`, honoring any
+    /// explicit `scrollbar="true|false"` HTML attribute on the slot's `<td>` or
+    /// `<object>` and falling back to `default` when omitted.
+    pub fn slot_scrollbar(&self, name: &str, default: bool) -> bool {
+        self.slot_scrollbars
+            .get(&name.to_ascii_lowercase())
+            .and_then(|o| *o)
+            .unwrap_or(default)
     }
 }
 
@@ -711,6 +723,7 @@ pub fn solve_modal_layout_slots(
 
     let mut slots: HashMap<String, Rect> = HashMap::new();
     let mut slot_tokens: HashMap<String, Option<String>> = HashMap::new();
+    let mut slot_scrollbars: HashMap<String, Option<bool>> = HashMap::new();
     let mut dividers: Vec<(Rect, super::ast::HrDef, Option<String>)> = Vec::new();
     let mut extra_items: Vec<ExtraLayoutItem> = Vec::new();
 
@@ -733,7 +746,12 @@ pub fn solve_modal_layout_slots(
                         .or_else(|| row_token.map(str::to_string))
                         .or_else(|| section_token.map(str::to_string));
                     slots.insert(key.clone(), rect);
-                    slot_tokens.insert(key, tok);
+                    slot_tokens.insert(key.clone(), tok);
+                    slot_scrollbars.insert(key, cell.scrollbar);
+                    if let Some(id_name) = cell.id.as_deref() {
+                        let id_key = id_name.to_ascii_lowercase();
+                        slot_scrollbars.entry(id_key).or_insert(cell.scrollbar);
+                    }
                 } else if let Some(hr) = &cell.hr {
                     let tok = cell
                         .token
@@ -813,7 +831,12 @@ pub fn solve_modal_layout_slots(
                             .or_else(|| row.token.clone())
                             .or_else(|| sec.token.clone());
                         slots.insert(key.clone(), cell_rect);
-                        slot_tokens.insert(key, tok);
+                        slot_tokens.insert(key.clone(), tok);
+                        slot_scrollbars.insert(key, cell.scrollbar);
+                        if let Some(id_name) = cell.id.as_deref() {
+                            let id_key = id_name.to_ascii_lowercase();
+                            slot_scrollbars.entry(id_key).or_insert(cell.scrollbar);
+                        }
                     } else if let Some(hr) = &cell.hr {
                         matched_known = true;
                         let tok = cell
@@ -857,6 +880,7 @@ pub fn solve_modal_layout_slots(
         body_shadow: layout.body.shadow,
         slots,
         slot_tokens,
+        slot_scrollbars,
         dividers,
         extra_items,
     }

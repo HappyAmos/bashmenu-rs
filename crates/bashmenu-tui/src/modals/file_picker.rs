@@ -814,7 +814,13 @@ impl FilePickerModal {
         });
         let list_y = list_rect.y;
         let list_h = list_rect.height as usize;
-        let list_w = list_rect.width as usize;
+        let needs_scrollbar =
+            geom.slot_scrollbar("file-list", true) && self.items.len() > list_h && list_h >= 3;
+        let list_w = if needs_scrollbar {
+            list_rect.width.saturating_sub(1) as usize
+        } else {
+            list_rect.width as usize
+        };
 
         if self.selected_idx < self.scroll_offset {
             self.scroll_offset = self.selected_idx;
@@ -853,6 +859,18 @@ impl FilePickerModal {
             ]);
 
             buf.set_line(list_rect.x, row_y, &line, list_w as u16);
+        }
+
+        if needs_scrollbar {
+            super::frame::render_modal_scrollbar(
+                list_rect.x + list_rect.width.saturating_sub(1),
+                list_y,
+                list_h,
+                self.items.len(),
+                self.scroll_offset,
+                styles,
+                buf,
+            );
         }
 
         // 3. Bottom controls / Save As inputs (using solved filename-input & modal-buttons slots;

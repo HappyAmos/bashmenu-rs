@@ -102,6 +102,59 @@ fn build_locale_radio_options() -> Vec<(String, String)> {
     options
 }
 
+/// Builds the list of radio modal options for `/dev/fb0` TrueType Nerd Font
+/// selection, combining `auto`, `none`, and dynamically discovered installed
+/// Nerd Font `.ttf`/`.otf` files.
+fn build_framebuffer_font_radio_options() -> Vec<(String, String)> {
+    let mut options = vec![
+        (
+            "auto".to_string(),
+            "Auto (Detect best installed Nerd Font Mono)".to_string(),
+        ),
+        (
+            "none".to_string(),
+            "Disabled (Use built-in 8x16 bitmap font)".to_string(),
+        ),
+        (
+            "__browse__".to_string(),
+            "Browse for custom .ttf / .otf file...".to_string(),
+        ),
+    ];
+
+    let mut seen = std::collections::HashSet::new();
+    for path in bashmenu_tui::list_installed_nerd_fonts() {
+        if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+            let key = fname.to_ascii_lowercase();
+            if seen.insert(key) {
+                options.push((fname.to_string(), fname.to_string()));
+            }
+        }
+    }
+
+    options
+}
+
+/// Computes the effective runtime Nerd Font rendering capability.
+///
+/// On a desktop terminal, honors `config.settings.use_nerd_fonts`.
+/// On `/dev/fb0`, enables Nerd Fonts whenever a TrueType Nerd Font was loaded.
+/// On a bare Linux virtual console without `/dev/fb0`, forces ASCII fallbacks
+/// while leaving `config.settings.use_nerd_fonts` intact for `{settings.use_nerd_fonts}`.
+fn effective_use_nerd_fonts(
+    config: &BashMenuConfig,
+    on_linux_console: bool,
+    has_framebuffer: bool,
+    has_fb_nerd_font: bool,
+) -> bool {
+    let want = config.settings.use_nerd_fonts.unwrap_or(true);
+    let can_render = if has_framebuffer {
+        has_fb_nerd_font
+    } else {
+        !on_linux_console
+    };
+    want && can_render
+}
+
 /// Resolves `MainMenu`, `Modals`, and `Toasts` styles from an optional theme.
 /// When `theme` is `None` (e.g., built-in `[ default ]` or no themes loaded),
 /// uses the no-color built-in `[ default ]` theme styles.
@@ -548,6 +601,8 @@ enum ActiveModal {
     ExportConfigPicker(FilePickerModal),
     /// File browser for selecting a configuration `.zip` bundle to import.
     ImportConfigPicker(FilePickerModal),
+    /// File browser for selecting a custom `.ttf`/`.otf` Nerd Font for `/dev/fb0`.
+    FramebufferFontPicker(FilePickerModal),
     /// Overwrite warning confirmation before importing a configuration `.zip` bundle.
     ConfirmImportConfig(PathBuf, ConfirmModal),
     /// Live process streaming output modal.
@@ -587,7 +642,8 @@ impl ActiveModal {
             ActiveModal::Radio(_, m) => m.dialog_dimensions(area),
             ActiveModal::ItemFilePicker(_, _, m)
             | ActiveModal::ExportConfigPicker(m)
-            | ActiveModal::ImportConfigPicker(m) => m.dialog_dimensions(area),
+            | ActiveModal::ImportConfigPicker(m)
+            | ActiveModal::FramebufferFontPicker(m) => m.dialog_dimensions(area),
             ActiveModal::StreamOutput(m) => m.dialog_dimensions(area),
             ActiveModal::NoteConflict(m) => m.dialog_dimensions(area),
         };
@@ -987,8 +1043,16 @@ fn main() -> Result<()> {
         std::env::set_var("BASHMENU_COLOR_TIER", "truecolor");
     }
 
-    let mut use_nerd =
-        config.settings.use_nerd_fonts.unwrap_or(true) && !on_linux_console && fb_device.is_none();
+    if let Some(ref mut fb) = fb_device {
+        fb.set_font(config.settings.framebuffer_font.as_deref());
+    }
+
+    let mut use_nerd = effective_use_nerd_fonts(
+        &config,
+        on_linux_console,
+        fb_device.is_some(),
+        fb_device.as_ref().is_some_and(|fb| fb.has_nerd_font()),
+    );
     let (mut active_theme_name, active_theme) = resolve_configured_theme(&themes, &config.theme);
     let (mut styles, mut modal_styles, mut toast_styles) =
         resolve_bashmenu_styles(active_theme, use_nerd, config.settings.toast_timeout);
@@ -1060,7 +1124,8 @@ fn main() -> Result<()> {
                 .with_color_mode(active_color_mode)
                 .with_tty_mode(active_tty_mode.clone())
                 .with_layout(active_layout_name.clone())
-                .with_note_layout(active_note_layout_name.clone());
+                .with_note_layout(active_note_layout_name.clone())
+                .with_use_nerd_fonts(use_nerd);
             if let Some(ref rdir) = repo_dir {
                 ctx = ctx.with_dev_dir(rdir.clone());
             }
@@ -1222,6 +1287,7 @@ fn main() -> Result<()> {
 
     // 7. Interactive Event Loop
     let mut need_redraw = true;
+    let mut coalesced_events: usize = 0;
     let mut pending_transition = !standalone_imarkdown;
     let mut modal_anchor: (u16, u16) = (0, 0);
     let mut pending_modal_grow = false;
@@ -1604,7 +1670,18 @@ fn main() -> Result<()> {
             need_redraw = true;
         }
 
-        if need_redraw {
+        let defer_redraw_for_queued_input = need_redraw
+            && pending_action.is_none()
+            && !pending_transition
+            && !pending_modal_grow
+            && matches!(active_modal, ActiveModal::None)
+            && coalesced_events < 12
+            && event::poll(Duration::ZERO).unwrap_or(false);
+
+        if defer_redraw_for_queued_input {
+            coalesced_events += 1;
+        } else if need_redraw {
+            coalesced_events = 0;
             let transition_effect = if pending_transition {
                 pending_transition = false;
                 TransitionEffect::parse(config.settings.transition.as_deref())
@@ -3141,9 +3218,12 @@ fn main() -> Result<()> {
                             save_config_or_toast(&config_path, &config, &mut toast_rack);
                             menu_view.set_config(config.clone());
                             if key_path == "settings.use_nerd_fonts" {
-                                let unf = config.settings.use_nerd_fonts.unwrap_or(true)
-                                    && !on_linux_console
-                                    && !guard.has_framebuffer();
+                                let unf = effective_use_nerd_fonts(
+                                    &config,
+                                    on_linux_console,
+                                    guard.has_framebuffer(),
+                                    guard.has_framebuffer_nerd_font(),
+                                );
                                 use_nerd = unf;
                                 menu_view.set_use_nerd_fonts(unf);
                                 let resolved_t =
@@ -3312,6 +3392,32 @@ fn main() -> Result<()> {
                     };
                     if let Some(opt_val) = submitted {
                         if let Some(selected) = opt_val {
+                            if (key_path == "settings.framebuffer_font"
+                                || key_path == "app.settings.framebuffer_font")
+                                && selected == "__browse__"
+                            {
+                                let start_dir = config
+                                    .settings
+                                    .framebuffer_font
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| {
+                                        !s.is_empty()
+                                            && !s.eq_ignore_ascii_case("auto")
+                                            && !s.eq_ignore_ascii_case("none")
+                                    })
+                                    .map(PathBuf::from)
+                                    .and_then(|p| p.parent().map(Path::to_path_buf))
+                                    .filter(|p| p.is_dir())
+                                    .unwrap_or_else(|| make_macro_ctx!(&config).fonts_dir());
+                                let picker = FilePickerModal::new(
+                                    "Select Nerd Font .ttf/.otf (/dev/fb0 framebuffer mode only)",
+                                    &start_dir,
+                                    false,
+                                );
+                                active_modal = ActiveModal::FramebufferFontPicker(picker);
+                                continue;
+                            }
                             config.set_value(
                                 key_path.as_str(),
                                 serde_json::Value::String(selected.clone()),
@@ -3352,6 +3458,9 @@ fn main() -> Result<()> {
                                 if want_fb {
                                     if !guard.has_framebuffer() {
                                         if let Some(mut new_fb) = FramebufferDevice::open() {
+                                            new_fb.set_font(
+                                                config.settings.framebuffer_font.as_deref(),
+                                            );
                                             new_fb.set_image_mode(use_img);
                                             let wp_cfg = config
                                                 .resolve_wallpaper(themes.get(&active_theme_name));
@@ -3385,6 +3494,59 @@ fn main() -> Result<()> {
                                             4.5,
                                         ));
                                     }
+                                }
+                                let unf = effective_use_nerd_fonts(
+                                    &config,
+                                    on_linux_console,
+                                    guard.has_framebuffer(),
+                                    guard.has_framebuffer_nerd_font(),
+                                );
+                                if unf != use_nerd {
+                                    use_nerd = unf;
+                                    menu_view.set_use_nerd_fonts(use_nerd);
+                                    let resolved_t =
+                                        if bashmenu_core::is_default_theme_spec(&active_theme_name)
+                                        {
+                                            None
+                                        } else {
+                                            themes.get(&active_theme_name)
+                                        };
+                                    (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                        resolved_t,
+                                        use_nerd,
+                                        config.settings.toast_timeout,
+                                    );
+                                    menu_view.set_styles(styles.clone());
+                                }
+                            }
+                            if key_path == "settings.framebuffer_font"
+                                || key_path == "app.settings.framebuffer_font"
+                            {
+                                if let Some(fb) = guard.framebuffer_mut() {
+                                    fb.set_font(config.settings.framebuffer_font.as_deref());
+                                }
+                                let unf = effective_use_nerd_fonts(
+                                    &config,
+                                    on_linux_console,
+                                    guard.has_framebuffer(),
+                                    guard.has_framebuffer_nerd_font(),
+                                );
+                                if unf != use_nerd {
+                                    use_nerd = unf;
+                                    menu_view.set_use_nerd_fonts(use_nerd);
+                                    let resolved_t =
+                                        if bashmenu_core::is_default_theme_spec(&active_theme_name)
+                                        {
+                                            None
+                                        } else {
+                                            themes.get(&active_theme_name)
+                                        };
+                                    (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                        resolved_t,
+                                        use_nerd,
+                                        config.settings.toast_timeout,
+                                    );
+                                    menu_view.set_styles(styles.clone());
                                 }
                             }
                         }
@@ -3496,6 +3658,54 @@ fn main() -> Result<()> {
                         } else {
                             active_modal = ActiveModal::None;
                         }
+                    }
+                }
+                ActiveModal::FramebufferFontPicker(modal) => {
+                    let chosen = match ev {
+                        Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Paste(text) => {
+                            modal.handle_paste(text.as_str());
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(opt_path) = chosen {
+                        if let Some(font_path) = opt_path {
+                            let path_str = font_path.to_string_lossy().to_string();
+                            config.set_value(
+                                "settings.framebuffer_font",
+                                serde_json::Value::String(path_str),
+                            );
+                            save_config_or_toast(&config_path, &config, &mut toast_rack);
+                            menu_view.set_config(config.clone());
+                            if let Some(fb) = guard.framebuffer_mut() {
+                                fb.set_font(config.settings.framebuffer_font.as_deref());
+                            }
+                            let unf = effective_use_nerd_fonts(
+                                &config,
+                                on_linux_console,
+                                guard.has_framebuffer(),
+                                guard.has_framebuffer_nerd_font(),
+                            );
+                            if unf != use_nerd {
+                                use_nerd = unf;
+                                menu_view.set_use_nerd_fonts(use_nerd);
+                                let resolved_t =
+                                    if bashmenu_core::is_default_theme_spec(&active_theme_name) {
+                                        None
+                                    } else {
+                                        themes.get(&active_theme_name)
+                                    };
+                                (styles, modal_styles, toast_styles) = resolve_bashmenu_styles(
+                                    resolved_t,
+                                    use_nerd,
+                                    config.settings.toast_timeout,
+                                );
+                                menu_view.set_styles(styles.clone());
+                            }
+                        }
+                        active_modal = ActiveModal::None;
                     }
                 }
                 ActiveModal::ConfirmImportConfig(src_path, modal) => {
@@ -4091,9 +4301,15 @@ fn main() -> Result<()> {
                                     push_error_toast(&mut toast_rack, &title, msg, 8.0);
                                 }
                             }
-                            use_nerd = config.settings.use_nerd_fonts.unwrap_or(true)
-                                && !on_linux_console
-                                && !guard.has_framebuffer();
+                            if let Some(fb) = guard.framebuffer_mut() {
+                                fb.set_font(config.settings.framebuffer_font.as_deref());
+                            }
+                            use_nerd = effective_use_nerd_fonts(
+                                &config,
+                                on_linux_console,
+                                guard.has_framebuffer(),
+                                guard.has_framebuffer_nerd_font(),
+                            );
                             menu_view.set_use_nerd_fonts(use_nerd);
                             menu_view.set_config(config.clone());
 
@@ -4665,6 +4881,10 @@ fn main() -> Result<()> {
                                         || key_path == "locale"
                                     {
                                         options = build_locale_radio_options();
+                                    } else if key_path == "settings.framebuffer_font"
+                                        || key_path == "app.settings.framebuffer_font"
+                                    {
+                                        options = build_framebuffer_font_radio_options();
                                     }
                                     let curr_val = config
                                         .get_value(key_path)
@@ -5410,7 +5630,8 @@ fn render_active_modal_into(
         }
         ActiveModal::ItemFilePicker(_, _, modal)
         | ActiveModal::ExportConfigPicker(modal)
-        | ActiveModal::ImportConfigPicker(modal) => {
+        | ActiveModal::ImportConfigPicker(modal)
+        | ActiveModal::FramebufferFontPicker(modal) => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::ConfirmImportConfig(_, modal) => {

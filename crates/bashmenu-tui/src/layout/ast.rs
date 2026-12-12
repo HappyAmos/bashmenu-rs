@@ -206,6 +206,9 @@ pub struct CellDef {
     pub src: Option<String>,
     /// Optional W3C `<object data="..." />` payload/hint associated with this slot.
     pub object_data: Option<String>,
+    /// Optional explicit scrollbar visibility override (`scrollbar="true|false"`).
+    /// When `None`, the rendering widget uses its own default.
+    pub scrollbar: Option<bool>,
     /// Optional embedded `<hr />` divider definition.
     pub hr: Option<HrDef>,
     /// Literal static text inside `<td>...</td>` when no slot or `<hr>` is set.

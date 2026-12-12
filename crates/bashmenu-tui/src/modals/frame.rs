@@ -335,7 +335,7 @@ pub fn is_close_button_clicked(inner: Rect, mouse_row: u16, mouse_col: u16) -> b
 }
 
 /// Renders a vertical modal scrollbar at column `sb_x` spanning `start_y..start_y+content_h`.
-pub(crate) fn render_modal_scrollbar(
+pub fn render_modal_scrollbar(
     sb_x: u16,
     start_y: u16,
     content_h: usize,

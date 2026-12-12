@@ -5,6 +5,9 @@
 //! for Unicode Box-Drawing (`U+2500..=U+257F`), Block Elements
 //! (`U+2580..=U+259F`), and geometric UI indicators.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
 /// Bounds of a character cell in framebuffer pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellPixelRect {
@@ -795,6 +798,429 @@ pub fn draw_bitmap_glyph<F>(
             if on {
                 plot_pixel(rect.x0 + dx, rect.y0 + dy);
             }
+        }
+    }
+}
+
+/// Cached 8-bit grayscale alpha coverage bitmap for a rasterized TrueType glyph.
+#[derive(Debug, Clone)]
+pub struct RasterizedTtfGlyph {
+    /// Rasterized bitmap width in pixels.
+    pub width: usize,
+    /// Rasterized bitmap height in pixels.
+    pub height: usize,
+    /// Horizontal bearing offset from cell origin.
+    pub xmin: i32,
+    /// Vertical bearing offset from baseline (positive = upward).
+    pub ymin: i32,
+    /// 8-bit alpha coverage (`0` = transparent, `255` = opaque).
+    pub bitmap: Vec<u8>,
+}
+
+/// Pure-Rust TrueType/OpenType rasterizer and glyph cache for `/dev/fb0`.
+///
+/// Uses [`fontdue`] to parse `.ttf`/`.otf` fonts (including Nerd Fonts with
+/// Supplementary Private Use Area glyphs) and caches rasterized alpha bitmaps
+/// by `(char, cell_height_px)` for fast anti-aliased blitting.
+pub struct FbTtfFont {
+    font: fontdue::Font,
+    has_nerd_glyphs: bool,
+    cache: HashMap<(char, u16), Option<RasterizedTtfGlyph>>,
+}
+
+/// Maximum number of cached `(char, px_height)` entries kept in RAM.
+const MAX_TTF_CACHE_ENTRIES: usize = 4096;
+
+/// Returns `true` if `ch` is in a Unicode Private Use Area typically used by
+/// Nerd Font / Powerline icon glyphs.
+#[inline]
+fn is_nerd_pua(ch: char) -> bool {
+    let cp = ch as u32;
+    (0xE000..=0xF8FF).contains(&cp) || (0xF0000..=0xFFFFD).contains(&cp)
+}
+
+/// Scores a font filename for Nerd Font framebuffer suitability (higher is better).
+/// Returns `0` for non-Nerd fonts or non-TTF/OTF files.
+fn score_nerd_font_path(path: &Path) -> u32 {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "ttf" && ext != "otf" {
+        return 0;
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !name.contains("nerd") {
+        return 0;
+    }
+    let mut score: u32 = 10;
+    if name.contains("nerdfontmono")
+        || name.contains("nerd-font-mono")
+        || name.contains("nerd_font_mono")
+    {
+        score += 50;
+    } else if name.contains("mono") && !name.contains("propo") {
+        score += 35;
+    } else if name.contains("propo") {
+        score = score.saturating_sub(5);
+    }
+    if name.contains("regular") {
+        score += 30;
+    } else if name.contains("medium") || name.contains("book") {
+        score += 15;
+    }
+    if name.contains("italic") || name.contains("oblique") {
+        score = score.saturating_sub(25);
+    }
+    if name.contains("bold")
+        || name.contains("heavy")
+        || name.contains("black")
+        || name.contains("light")
+        || name.contains("thin")
+    {
+        score = score.saturating_sub(15);
+    }
+    if name.contains("symbols") {
+        // Symbols-only Nerd Fonts lack ASCII text glyphs; keep as fallback behind full Mono fonts.
+        score = score.saturating_sub(20);
+    }
+    score.max(1)
+}
+
+/// Recursively collects candidate Nerd Font paths under `dir` up to `max_depth`.
+fn collect_nerd_font_candidates(dir: &Path, max_depth: usize, out: &mut Vec<(u32, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            if max_depth > 0 {
+                collect_nerd_font_candidates(&path, max_depth - 1, out);
+            }
+        } else if ft.is_file() || ft.is_symlink() {
+            let score = score_nerd_font_path(&path);
+            if score > 0 {
+                out.push((score, path));
+            }
+        }
+    }
+}
+
+/// Returns candidate Nerd Font `.ttf`/`.otf` files discovered in standard user
+/// and system font directories, ordered by suitability score (Mono Regular
+/// first) and then path.
+pub fn list_installed_nerd_fonts() -> Vec<PathBuf> {
+    let mut search_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(xdg_data) = std::env::var("XDG_DATA_HOME") {
+        if !xdg_data.trim().is_empty() {
+            search_dirs.push(PathBuf::from(xdg_data).join("fonts"));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            let h = PathBuf::from(home);
+            let local_fonts = h.join(".local/share/fonts");
+            if !search_dirs.contains(&local_fonts) {
+                search_dirs.push(local_fonts);
+            }
+            search_dirs.push(h.join(".fonts"));
+        }
+    }
+    search_dirs.push(PathBuf::from("/usr/local/share/fonts"));
+    search_dirs.push(PathBuf::from("/usr/share/fonts"));
+
+    let mut candidates: Vec<(u32, PathBuf)> = Vec::new();
+    for dir in &search_dirs {
+        if dir.is_dir() {
+            collect_nerd_font_candidates(dir, 4, &mut candidates);
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.into_iter().map(|(_, p)| p).collect()
+}
+
+impl FbTtfFont {
+    /// Parses a TrueType/OpenType font from raw bytes.
+    pub fn from_bytes(data: &[u8]) -> Option<Self> {
+        let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).ok()?;
+        // Probe canonical Nerd Font PUA codepoints (FontAwesome chevron/font/home, Powerline, Codicon).
+        const PROBE_GLYPHS: [char; 5] =
+            ['\u{f105}', '\u{f031}', '\u{e0b0}', '\u{f015}', '\u{ea77}'];
+        let has_nerd_glyphs = PROBE_GLYPHS
+            .iter()
+            .any(|&ch| font.lookup_glyph_index(ch) != 0);
+        Some(Self {
+            font,
+            has_nerd_glyphs,
+            cache: HashMap::new(),
+        })
+    }
+
+    /// Loads a TrueType/OpenType font file from disk.
+    pub fn from_file(path: &Path) -> Option<Self> {
+        let data = std::fs::read(path).ok()?;
+        Self::from_bytes(&data)
+    }
+
+    /// Discovers and loads an installed Nerd Font `.ttf`/`.otf` from standard
+    /// user/system font directories (or `BASHMENU_FB_FONT` if set).
+    pub fn discover_system_nerd_font() -> Option<Self> {
+        if let Ok(explicit) = std::env::var("BASHMENU_FB_FONT") {
+            let trimmed = explicit.trim();
+            if !trimmed.is_empty() {
+                if let Some(f) = Self::from_file(Path::new(trimmed)) {
+                    return Some(f);
+                }
+            }
+        }
+
+        for path in list_installed_nerd_fonts().into_iter().take(16) {
+            if let Some(loaded) = Self::from_file(&path) {
+                if loaded.has_nerd_glyphs {
+                    return Some(loaded);
+                }
+            }
+        }
+        None
+    }
+
+    /// Loads a TrueType/OpenType font according to `settings.framebuffer_font`:
+    /// - `"none"` / `"false"` / `"disabled"`: disables TTF rendering (built-in 8x16 bitmap)
+    /// - `None` / `""` / `"auto"`: auto-discovers the best installed Nerd Font
+    /// - Path or filename / family substring: loads the matching `.ttf`/`.otf` file
+    pub fn load_configured(spec: Option<&str>) -> Option<Self> {
+        let trimmed = spec.map(str::trim).unwrap_or("");
+        let lower = trimmed.to_ascii_lowercase();
+        if matches!(lower.as_str(), "none" | "false" | "disabled" | "off") {
+            return None;
+        }
+        if trimmed.is_empty() || lower == "auto" {
+            return Self::discover_system_nerd_font();
+        }
+
+        // 1. Direct path (with leading ~/ expansion)
+        let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
+            std::env::var("HOME")
+                .map(|h| PathBuf::from(h).join(rest))
+                .unwrap_or_else(|_| PathBuf::from(trimmed))
+        } else {
+            PathBuf::from(trimmed)
+        };
+        if expanded.is_file() {
+            if let Some(loaded) = Self::from_file(&expanded) {
+                return Some(loaded);
+            }
+        }
+
+        // 2. Match against installed Nerd Fonts by exact filename or substring
+        let installed = list_installed_nerd_fonts();
+        if let Some(exact) = installed.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(trimmed))
+        }) {
+            if let Some(loaded) = Self::from_file(exact) {
+                return Some(loaded);
+            }
+        }
+        if let Some(substr) = installed.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_ascii_lowercase().contains(&lower))
+        }) {
+            if let Some(loaded) = Self::from_file(substr) {
+                return Some(loaded);
+            }
+        }
+
+        // 3. Fallback to auto-discovery if configured font was uninstalled
+        Self::discover_system_nerd_font()
+    }
+
+    /// Returns `true` if the loaded font contains Nerd Font PUA glyphs.
+    pub fn has_nerd_glyphs(&self) -> bool {
+        self.has_nerd_glyphs
+    }
+
+    /// Returns `true` if the loaded font has a glyph outline for `ch`.
+    #[inline]
+    pub fn has_glyph(&self, ch: char) -> bool {
+        self.font.lookup_glyph_index(ch) != 0
+    }
+
+    /// Rasterizes (or fetches from cache) `ch` at `px_size` pixels.
+    fn get_or_rasterize(&mut self, ch: char, px_size: u16) -> Option<&RasterizedTtfGlyph> {
+        let key = (ch, px_size);
+        if !self.cache.contains_key(&key) {
+            if self.cache.len() >= MAX_TTF_CACHE_ENTRIES {
+                self.cache.clear();
+            }
+            let entry = if self.font.lookup_glyph_index(ch) == 0 {
+                None
+            } else {
+                let (metrics, bitmap) = self.font.rasterize(ch, px_size as f32);
+                Some(RasterizedTtfGlyph {
+                    width: metrics.width,
+                    height: metrics.height,
+                    xmin: metrics.xmin,
+                    ymin: metrics.ymin,
+                    bitmap,
+                })
+            };
+            self.cache.insert(key, entry);
+        }
+        self.cache.get(&key).and_then(|o| o.as_ref())
+    }
+
+    /// Draws `ch` into `rect` via `plot_alpha(px, py, alpha)`.
+    ///
+    /// Returns `true` if the glyph existed in the loaded font and was rendered;
+    /// returns `false` if the font lacks `ch` so the caller can fall back to
+    /// [`draw_bitmap_glyph`].
+    pub fn draw_glyph<F>(
+        &mut self,
+        ch: char,
+        rect: CellPixelRect,
+        bold: bool,
+        underlined: bool,
+        mut plot_alpha: F,
+    ) -> bool
+    where
+        F: FnMut(u32, u32, u8),
+    {
+        let cw = rect.x1.saturating_sub(rect.x0);
+        let ch_px = rect.y1.saturating_sub(rect.y0);
+        if cw == 0 || ch_px == 0 {
+            return true;
+        }
+        if !self.has_glyph(ch) {
+            return false;
+        }
+
+        // Choose a font pixel size that fits cleanly within the cell height.
+        let pua = is_nerd_pua(ch);
+        let px_size_f = if pua {
+            (ch_px as f32 * 0.90).clamp(8.0, 256.0)
+        } else {
+            (ch_px as f32 * 0.85).clamp(8.0, 256.0)
+        };
+        let px_size = px_size_f.round() as u16;
+        let line_metrics = self.font.horizontal_line_metrics(px_size as f32);
+
+        let Some(glyph) = self.get_or_rasterize(ch, px_size) else {
+            return false;
+        };
+
+        let gw = glyph.width as i32;
+        let gh = glyph.height as i32;
+
+        if gw > 0 && gh > 0 {
+            let (origin_x, origin_y) = if pua {
+                // Center Nerd Font PUA icons cleanly inside the cell rect.
+                let ox = rect.x0 as i32 + ((cw as i32 - gw) / 2);
+                let oy = rect.y0 as i32 + ((ch_px as i32 - gh) / 2);
+                (ox, oy)
+            } else {
+                let baseline_y = if let Some(lm) = line_metrics {
+                    let total = (lm.ascent - lm.descent).max(1.0);
+                    rect.y0 as i32 + ((ch_px as f32) * (lm.ascent / total)).round() as i32
+                } else {
+                    rect.y0 as i32 + ((ch_px as f32) * 0.80).round() as i32
+                };
+                let ox = rect.x0 as i32 + glyph.xmin.max(0);
+                let oy = baseline_y - glyph.ymin - gh;
+                (ox, oy)
+            };
+
+            let x_min = rect.x0 as i32;
+            let x_max = rect.x1 as i32;
+            let y_min = rect.y0 as i32;
+            let y_max = rect.y1 as i32;
+
+            for gy in 0..glyph.height {
+                let py = origin_y + gy as i32;
+                if py < y_min || py >= y_max {
+                    continue;
+                }
+                let row_off = gy * glyph.width;
+                for gx in 0..glyph.width {
+                    let px = origin_x + gx as i32;
+                    if px < x_min || px >= x_max {
+                        continue;
+                    }
+                    let mut alpha = glyph.bitmap[row_off + gx];
+                    if bold && gx > 0 {
+                        alpha = alpha.max(glyph.bitmap[row_off + gx - 1]);
+                    }
+                    if alpha > 0 {
+                        plot_alpha(px as u32, py as u32, alpha);
+                    }
+                }
+            }
+        }
+
+        if underlined {
+            let uy = rect.y1.saturating_sub(2).max(rect.y0);
+            for px in rect.x0..rect.x1 {
+                plot_alpha(px, uy, 255);
+            }
+        }
+
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_score_nerd_font_path_prioritizes_mono_regular() {
+        let mono_reg = score_nerd_font_path(Path::new("UbuntuMonoNerdFontMono-Regular.ttf"));
+        let mono_bold = score_nerd_font_path(Path::new("UbuntuMonoNerdFontMono-Bold.ttf"));
+        let mono_italic = score_nerd_font_path(Path::new("UbuntuMonoNerdFontMono-Italic.ttf"));
+        let propo_reg = score_nerd_font_path(Path::new("UbuntuMonoNerdFontPropo-Regular.ttf"));
+        let non_nerd = score_nerd_font_path(Path::new("DejaVuSansMono.ttf"));
+        let non_font = score_nerd_font_path(Path::new("UbuntuMonoNerdFontMono-Regular.txt"));
+
+        assert_eq!(non_nerd, 0);
+        assert_eq!(non_font, 0);
+        assert!(mono_reg > mono_bold);
+        assert!(mono_reg > mono_italic);
+        assert!(mono_reg > propo_reg);
+    }
+
+    #[test]
+    fn test_discover_and_rasterize_nerd_font_if_installed() {
+        if let Some(mut font) = FbTtfFont::discover_system_nerd_font() {
+            assert!(font.has_nerd_glyphs());
+            let rect = CellPixelRect {
+                x0: 0,
+                y0: 0,
+                x1: 12,
+                y1: 24,
+            };
+            let mut non_zero_pixels = 0usize;
+            let drawn = font.draw_glyph('\u{f105}', rect, false, false, |px, py, alpha| {
+                assert!(px < rect.x1 && py < rect.y1);
+                if alpha > 0 {
+                    non_zero_pixels += 1;
+                }
+            });
+            assert!(drawn);
+            assert!(
+                non_zero_pixels > 0,
+                "Expected rasterized Nerd Font glyph to produce alpha coverage"
+            );
         }
     }
 }

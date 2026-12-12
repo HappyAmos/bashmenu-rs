@@ -206,6 +206,8 @@ pub struct Pager {
     pub raw_content: String,
     /// Multi-frame animated GIFs anchored to line offsets in `lines`
     pub animations: Vec<crate::markdown::AnimatedImage>,
+    /// When `true`, pauses playback of all animated GIFs in the document (`p` key)
+    pub animations_paused: bool,
     /// Exact anchor map (lowercased anchor ID -> 1-indexed rendered line)
     pub anchors: std::collections::HashMap<String, usize>,
     /// Active theme styles used for viewport solid background, base text, status bar, and modals
@@ -296,6 +298,7 @@ impl Pager {
             lines,
             raw_content,
             animations: Vec::new(),
+            animations_paused: false,
             anchors: std::collections::HashMap::new(),
             theme_styles: bashmenu_tui::ResolvedThemeStyles::builtin_default(),
             syntax_palette: bashmenu_tui::ResolvedSyntaxPalette::default(),
@@ -368,11 +371,29 @@ impl Pager {
         self
     }
 
+    /// Toggles pause/play for all animated GIFs in the current document (`p`).
+    pub fn toggle_animations_paused(&mut self) {
+        if self.animations.is_empty() {
+            self.message = "No animations in document".to_string();
+            return;
+        }
+        self.animations_paused = !self.animations_paused;
+        if self.animations_paused {
+            self.message = "Animations paused (press 'p' to resume)".to_string();
+        } else {
+            let now = Instant::now();
+            for anim in &mut self.animations {
+                anim.next_tick = now;
+            }
+            self.message = "Animations resumed".to_string();
+        }
+    }
+
     /// Returns the shortest wait duration until the next visible animated GIF
     /// frame should advance (or pending background frames should be polled), or
-    /// `None` if no animations are currently visible.
+    /// `None` if no animations are currently visible or playback is paused.
     fn next_animation_timeout(&self) -> Option<Duration> {
-        if self.animations.is_empty() {
+        if self.animations.is_empty() || self.animations_paused {
             return None;
         }
         let view_start = self.top_line.saturating_sub(1);
@@ -405,7 +426,7 @@ impl Pager {
     /// Advances any visible animated GIF whose frame deadline has elapsed,
     /// swapping its pre-rendered lines in place. Returns `true` if any frame changed.
     pub fn tick_animations(&mut self) -> bool {
-        if self.animations.is_empty() {
+        if self.animations.is_empty() || self.animations_paused {
             return false;
         }
         let view_start = self.top_line.saturating_sub(1);
@@ -651,7 +672,14 @@ impl Pager {
             }
             MouseEventKind::ScrollDown => {
                 let before = self.top_line;
-                self.top_line = self.top_line.saturating_add(WHEEL_STEP);
+                let max_wheel = self
+                    .total
+                    .saturating_sub(self.page_rows)
+                    .saturating_add(1)
+                    .max(1);
+                if self.top_line < max_wheel {
+                    self.top_line = self.top_line.saturating_add(WHEEL_STEP).min(max_wheel);
+                }
                 self.clamp_top();
                 self.top_line != before
             }
@@ -848,6 +876,10 @@ impl Pager {
                 self.toggle_raw();
                 clear_message = false;
             }
+            KeyCode::Char('p') | KeyCode::Char('P') => {
+                self.toggle_animations_paused();
+                clear_message = false;
+            }
             KeyCode::Char('h') | KeyCode::Char('?') | KeyCode::F(1) => {
                 show_help_modal(
                     self.args.strip_colors,
@@ -876,7 +908,7 @@ impl Pager {
             t!("bmpager.status_empty")
         } else if self.top_line <= 1 {
             t!("bmpager.status_top")
-        } else if self.top_line >= self.total {
+        } else if last_shown >= self.total || self.top_line >= self.total {
             t!("bmpager.status_bot")
         } else {
             let pct = ((self.top_line * 100 + self.total / 2) / self.total).min(100);
@@ -1963,6 +1995,33 @@ mod tests {
             pager.lines[start]
         );
 
+        // Pressing 'p' pauses animation playback and freezes ticks
+        let exit = pager
+            .handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('p'),
+                KeyModifiers::NONE,
+            ))
+            .expect("handle 'p'");
+        assert!(!exit);
+        assert!(pager.animations_paused);
+        assert!(pager.next_animation_timeout().is_none());
+        pager.animations[0].next_tick = Instant::now() - Duration::from_secs(1);
+        assert!(
+            !pager.tick_animations(),
+            "tick_animations must not advance frames while paused"
+        );
+
+        // Pressing 'p' again resumes playback
+        let _ = pager
+            .handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('p'),
+                KeyModifiers::NONE,
+            ))
+            .expect("handle 'p' resume");
+        assert!(!pager.animations_paused);
+        assert!(pager.next_animation_timeout().is_some());
+        assert!(pager.tick_animations(), "resumed animation should tick");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2379,6 +2438,21 @@ mod tests {
         assert_eq!(pager.top_line, 1);
         // Scrolling up at line 1 is a no-op
         assert!(!pager.handle_mouse(scroll_up));
+
+        // Scrolling down repeatedly past the bottom clamps at max_wheel so a single
+        // ScrollUp immediately moves back up without unwinding overshoot.
+        let max_wheel = pager
+            .total
+            .saturating_sub(pager.page_rows)
+            .saturating_add(1)
+            .max(1);
+        for _ in 0..50 {
+            pager.handle_mouse(scroll_down);
+        }
+        assert_eq!(pager.top_line, max_wheel);
+        assert!(!pager.handle_mouse(scroll_down));
+        assert!(pager.handle_mouse(scroll_up));
+        assert_eq!(pager.top_line, max_wheel.saturating_sub(3).max(1));
 
         // Same-width resize (e.g. duplicate SIGWINCH or height-only change) skips rebuild_lines
         assert!(!pager.handle_resize_to(80, 30));
