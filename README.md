@@ -15,7 +15,7 @@
 
 ## What On Earth Is This?
 
-BashMenu is an almost endlessly customizable bash program/script launcher. It uses HTML layout files to render it's views, HTML/Markdown to implement forms, Yaml files to store customizations. It uses ASCII half-blocks to render background images in Truecolor, falling back to 256/26/8 color modes.
+BashMenu is an almost endlessly customizable bash program/script launcher. It uses HTML layout files to render its views, HTML/Markdown to implement forms, and YAML files to store customizations. It uses Unicode half-block and quarter-block glyphs to render background images in TrueColor, falling back to 256/16/8 color modes.
 
 In addition to being a script launcher, it's also a built-in text editor, a visual theme editor, a keyboard shortcuts editor (defaulting to a `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu editor, a custom pager that renders basic Markdown and HTML in a terminal, a cheatsheet management tool (list, search, etc.) that uses the built-in pager to display Markdown, an interactive Markdown/HTML engine for easily creating forms (using almost any scripting language), and a collection of small utility scripts.
 
@@ -23,7 +23,7 @@ BashMenu (`bm`) uses curly braces (`{}`) to include environment variables, custo
 
 Don't know how to implement something? BashMenu includes helpful references for every step of customization. If you're in the editor, there is a handy reference to not only common Markdown formatting, but also HTML, built-in placeholders and macros.
 
-Installation is fairly simple if you already have Rust installed. Just clone this GitHub repository, then run the `install.sh` script. The script copies binaries and symlinks to `~/.local/bin/`. Configuration files are stored in `~/.config/bashmenu`, while cache files are stored in `~/.cache/bashmenu`. A utility script, `uninstall.sh`, is included in the repository root to remove binaries and symlinks from `~/.local/bin` and optionally remove configuration and cache files from `~/.config/bashmenu` and `~/.cache/bashmenu`. The repository itself is not removed when running `uninstall.sh`.
+You can install pre-built release binaries in one command with `get.sh` (or via `.deb` / `cargo binstall`), or clone this GitHub repository and run `install.sh` to build from source. Both paths install binaries and symlinks to `~/.local/bin/` (or `/usr/local/bin/` as root), with configuration stored in `~/.config/bashmenu` and caches stored in `~/.cache/bashmenu`. A utility script, `uninstall.sh`, is included in the repository root to remove installed binaries and symlinks and optionally remove `~/.config/bashmenu` and `~/.cache/bashmenu` (leaving any cloned repository intact).
 
 I welcome contributors to help find bugs, do multi-platform testing, write translations, provide feedback, etc.
 
@@ -33,7 +33,7 @@ I welcome contributors to help find bugs, do multi-platform testing, write trans
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
   - `themeedit`: Visual theme & palette editor with 256/Truecolor color picker, CP437 ASCII picker, and split-screen live preview.
   - `bashedit`: Terminal text editor with universal clipboard, limited syntax highlighting, and auto-indent.
-  - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing, hyperlinks, limited image (half-block) support, soft word wrap, and editing shortcuts.
+  - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing, hyperlinks, inline image support (PNG, JPEG, WebP, animated GIF, SVG/SVGZ, plus opt-in `--remote-images`), soft word wrap, and editing shortcuts.
   - `cheat`: CLI Markdown cheatsheet search engine and viewer.
   - `ymlcheck`: Stand-alone YAML schema validator and configuration linter.
 
@@ -171,7 +171,7 @@ If you don't like the preconfigured keyboard shortcuts, you can always change th
 
 ![Popup Shell](assets/images/popup-shell.png)
 
-You can launch shell scripts or commands in a couple of different ways. First, in a full-screen console that can optionally pause on script/command completion. Second, you can launch a script in a popup modal in two ways: streaming mode, where the command runs in the background and its output is printed to the popup form (fine forquick-running scripts, such as `hostname -I`), or a popup terminal modal, which is basically a small terminal running inside your terminal.
+You can launch shell scripts or commands in a couple of different ways. First, in a full-screen console that can optionally pause on script/command completion. Second, you can launch a script in a popup modal in two ways: streaming mode, where the command runs in the background and its output is printed to the popup form (fine for quick-running scripts, such as `hostname -I`), or a popup terminal modal, which is basically a small terminal running inside your terminal.
 
 ![MenuEdit](assets/images/menuedit.png)
 

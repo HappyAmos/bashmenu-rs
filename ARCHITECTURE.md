@@ -20,8 +20,12 @@ bashmenu-rs/
 ├── Cargo.toml                    # Root workspace manifest
 ├── rustfmt.toml                  # Workspace Rust formatting standard
 ├── bashmenu.sh                   # POSIX/Bash launcher trampoline
-├── install.sh                    # Multi-binary release installer (~/.local/bin)
+├── get.sh                        # Pre-built release binary bootstrapper (SHA-256 verified)
+├── install.sh                    # Multi-binary release/source installer (~/.local/bin)
 ├── uninstall.sh                  # Uninstallation script
+├── defaults/                     # Default configs, menus, themes, scripts, templates, HTML layouts
+├── assets/                       # Documentation, about/demo Markdown, wallpapers, man page
+├── locales/                      # YAML localization catalogs (en_us, es_es, ar_sa, etc.)
 └── crates/
     ├── bashmenu-core/            # Shared data models, Serde loaders, macro & plugin engines, notebooks
     ├── bashmenu-tui/             # Reusable Ratatui widgets, custom borders, modals, wallpaper, transitions, fb
@@ -39,9 +43,9 @@ bashmenu-rs/
 ## 3. Subsystem Specifications
 
 ### 3.1 Data Models & Serialization (`bashmenu-core`)
-- **`config.rs`**: Loads, modifies, and serializes `bashmenu.yml` (`BashMenuConfig`). Always preserves the top-level `CONFIG_HEADER` documentation comments via `save_config()`. Supports `settings.transition` (`"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipe_down"`, `"instant"`, `"none"`), `settings.modal_animation` (`"zoom"`, `"none"`), and `settings.framebuffer` (`"auto"`, `"image"`, `"true"`, `"false"`).
-- **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, commands, scripts, file editors, notebooks, toast popups, and confirmation dialogs. Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
-- **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color ANSI fallbacks, marquee configuration, CP437 ASCII translations, and custom box-drawing borders.
+- **`config.rs`**: Loads, modifies, and serializes `bashmenu.yml` (`BashMenuConfig`). Always preserves the top-level `CONFIG_HEADER` documentation comments via `save_config()`. Supports `settings.transition` (`"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`, `"instant"`, `"none"`), `settings.modal_animation` (`"zoom"`, `"explode"`, `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`), `settings.framebuffer` (`"auto"`, `"image"`, `"true"`, `"false"`), `settings.framebuffer_font`, `settings.marquee_speed`, `settings.help_gutter_delay`, `settings.locale`, `settings.max_menu_depth`, `settings.display_*` (`ThemeBoolSetting`), and `settings.*_layout` overrides.
+- **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, and confirmation dialogs. Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
+- **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
 - **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`, `ShortcutEntry`). Enforces key normalization (`normalize_key_spec`), chord validation, and header comment preservation (`SHORTCUTS_HEADER`).
 - **`notebook.rs`**: Parses YAML notebooks (`Notebook`, `NotebookNote`) with markdown formatting, multi-line notes, and CRUD state management. Handles swap files (`.<stem>.note.<slug>.swp`) and non-conflicting 3-way line merges (`merge_note_content`) with conflict markers.
 
@@ -50,9 +54,9 @@ bashmenu-rs/
   1. CP437 ASCII `{ascii:NNN}` lookup (0..=255).
   2. Adaptive `{nf:[char]:[nerd]:[emoji]}` glyph resolver based on `use_nerd_fonts`.
   3. Environment variables `{env:NAME}`.
-  4. Runtime builtins (`{home}`, `{dev_dir}`, `{dev}`, `{defaults_dir}`, `{defaults}`, `{config_dir}`, `{config}`, `{scripts_dir}`, `{templates_dir}`, `{notebooks_dir}`, `{cache_dir}`, `{shortcuts_file}`, `{shortcuts}`).
+  4. Runtime builtins (`{home}`, `{dev_dir}`/`{dev}`, `{defaults_dir}`/`{defaults}`, `{config_dir}`/`{config}`, `{scripts_dir}`/`{scripts}`, `{templates_dir}`/`{templates}`, `{notebooks_dir}`/`{notebooks}`, `{fonts_dir}`/`{fonts}`, `{cache_dir}`/`{cache}`, `{shortcuts_file}`/`{shortcuts}`, `{layout}`, `{layout_file}`, `{note_layout}`, `{note_layout_file}`, `{locale}`, `{color_mode}`, `{tty_mode}`, `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}`, `{user}`, `{host}`, `{user-mode}`, `{version}`, `{theme}`, `{divider}`, `{window_width}`, `{window_height}`, `{screen_width}`, `{date}`, `{time_*}`, `{date_time_*}`, `{utc_seconds}`, `{localip}`, `{battery}`, `{battery_stat}`, and profile paths).
   5. Dot-notation configuration paths (`{user.<key>}`, `{settings.<key>}`, `{app.<key>}`).
-  6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{env}` / `{environment}` (environment overview modal), `{info:<path>}` (Markdown modal), `{param}` / `{prompt}` (interactive input), `{file_picker}` / `{dir_picker}`, and `{toast:SECS:"MSG"}`.
+  6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{env}` / `{environment}` (environment overview modal), `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` (Markdown/`[IMH]` modal), `{menu: <path>}` (linked external `.mnu` submenu), `{concat: ...}`, `{message:...}`, `{param}`, `{file_picker}` / `{dir_picker}`, `{toast:SECS:"MSG"}`, and `{{...}}` double-brace escaping.
 - **Strict 4-Column Icon Slot Invariant**:
   - `format_icon_slot()` guarantees visual width `vis_w + pad_w = 4` across all emojis, Nerd Font glyphs, and double-width characters.
 
@@ -84,10 +88,10 @@ bashmenu-rs/
   - Text inside popup modals MUST NEVER exceed visible window width. Prompts, error messages, and status lines are word-wrapped via `wrap_prompt_text()` or clamped to available inner columns.
 - **Wallpaper Compositor (`wallpaper.rs`)**:
   - `WallpaperCompositor` renders TrueColor half-block (`▀`) and quarter-block quadrant (`QUADRANT_GLYPHS`) backgrounds with aspect scaling (cover, fit, stretch, center, tile), brightness dimming, color clustering, quantization, and caching.
-- **Direct Linux Framebuffer Engine (`framebuffer.rs`)**:
-  - Self-contained `/dev/fb0` hardware rendering using Linux `ioctl(FBIOGET_VSCREENINFO)` / `ioctl(FBIOGET_FSCREENINFO)` and `mmap` for direct TrueColor and 16-bit RGB video RAM blitting on minimal Linux VT consoles.
+- **Direct Linux Framebuffer Engine (`framebuffer.rs` & `fb_font.rs`)**:
+  - Self-contained `/dev/fb0` hardware rendering using Linux `ioctl(FBIOGET_VSCREENINFO)` / `ioctl(FBIOGET_FSCREENINFO)` and `mmap` for direct TrueColor and 16-bit RGB video RAM blitting on minimal Linux VT consoles, paired with `fb_font.rs` (`fontdue` TrueType/OpenType Nerd Font rasterization via `settings.framebuffer_font` / `BASHMENU_FB_FONT` and alpha-blending over full-resolution wallpapers, falling back to an 8x16 bitmap font and procedural box/block glyphs).
 - **Visual Screen Transitions (`transition.rs` & `terminal.rs`)**:
-  - Synchronized DEC Mode 2026 transitions (`TransitionEffect`: `Fade`, `Curtain`, `Dissolve`, `Matrix`, `SlideLeft`, `SlideRight`, `Blinds`, `Iris`, `WipeDown`, `Instant`, `None`) executed via `draw_with_transition` and `draw_with_transition_out`, plus modal zoom animations (`ModalAnimation`: `Zoom`, `None`) via `animate_modal_grow` and `animate_modal_shrink`. Occurs on application launch, menu page/submenu navigation, notebook changes, paging, modal dialogs, and application switches.
+  - Synchronized DEC Mode 2026 transitions (`TransitionEffect`: `Fade`, `Curtain`, `Dissolve`, `Matrix`, `SlideLeft`, `SlideRight`, `Blinds`, `Iris`, `WipeDown`, `Shatter`, `Vortex`, `Crt`, `Glitch`, `Instant`, `None`) executed via `draw_with_transition` and `draw_with_transition_out`, plus modal animations (`ModalAnimation`: `Zoom`, `Explode`, `Crt`, `Drop`, `Vortex`, `Glitch`, `None`) via `animate_modal_grow` and `animate_modal_shrink`. Occurs on application launch, menu page/submenu navigation, notebook changes, paging, modal dialogs, and application switches.
 - **Adaptive Color Depth Fallback (`style.rs`)**:
   - Native `ColorTier` detection (`Color8`, `Color16`, `Color256`, `TrueColor`) inspecting `BASHMENU_COLOR_TIER`, `COLORTERM`, and `TERM`. Automatically maps TrueColor/256 palettes down to ANSI 16 and standard 8 colors using Euclidean RGB distance calculations when running on minimal consoles (`TERM=linux`).
 
@@ -103,12 +107,12 @@ bashmenu-rs/
   - Menu items always have 100% priority over plugins; plugin rows automatically shrink or drop to 0 if viewport height is constrained.
 
 ### 3.5 Standalone & Companion CLI Tools
-- **`bashmenu` (`bm`)**: Primary interactive menu system with submenu stacks, dynamic plugin rendering, visual transitions, screensavers, and child process suspension.
+- **`bashmenu` (`bm`)**: Primary interactive menu system with submenu stacks, dynamic plugin rendering, visual transitions, screensavers, child process suspension, config bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`, `-i`/`--image`, `-l`/`--locale`, `--no-config`, and `-N`/`--no-save`.
 - **`menuedit`**: Visual menu hierarchy tree editor with submenu dive/return, add/edit/delete/move actions, and type mutation.
 - **`shortcutedit` (`menuedit --shortcuts`)**: Split-screen keyboard shortcuts editor with chord capture (`KeyCaptureModal`), leader configuration, and execution mode selection.
 - **`themeedit`**: Visual theme & palette editor with split-screen live preview, 2D color/ASCII pickers, wallpaper background configuration modal with cursor inversion, and `<Ctrl+S>` direct disk save.
 - **`bashedit`**: Full-screen terminal text editor utilizing Unicode line buffers (`Vec<String>`) with a bounded 100-snapshot undo/redo stack, colocated `.<filename>.swp` swap files, crash recovery prompts, and universal clipboard support.
-- **`bmpager`**: Standalone native terminal pager with CommonMark markdown parsing, fenced code block framing, OSC 8 clickable hyperlinks, search navigation, and vim-like keybindings.
+- **`bmpager`**: Standalone native terminal pager with CommonMark markdown parsing, fenced code block framing, OSC 8 clickable hyperlinks, inline image rendering (PNG/JPEG/WebP/animated GIF/SVG/SVGZ plus opt-in `--remote-images` and `--base-dir`), `-i`/`--imh`/`--html`, `-t`/`--tty`, `--theme`, `--syntax`/`--no-syntax`, `-N`/`--no-save`, search navigation, and vim-like keybindings.
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,

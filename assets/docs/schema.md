@@ -60,7 +60,7 @@ Top-level YAML keys:
 | `leaders_layout` | string | Inherit | Leader settings modal layout (fallback `modal-leaders.html`). |
 | `shortcut_modal_layout` | string | Inherit | Shortcut edit modal layout (fallback `modal-shortcutedit.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
-| `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`). |
+| `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`, `"1"`, `"2"`). |
 | `status_gutter` | string | — | Template string for bottom status gutter. |
 | `inactivity_timeout` | map | — | `{ milliseconds: <u64>, command: <str> }`. |
 | `refresh_interval` | number/str | — | Periodic refresh interval in seconds. |
@@ -68,11 +68,11 @@ Top-level YAML keys:
 | `plugins` | map | — | Plugin layout and plugin definitions. |
 | `background` | str / map | — | Wallpaper path or `WallpaperConfig` map. |
 | `transition` | string | — | `"instant"`, `"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`, `"none"`. |
-| `transition_speed` | string | — | `"fast"`, `"normal"`, `"slow"`, or ms. |
+| `transition_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
 | `modal_animation` | string | `"zoom"` | `"zoom"`, `"explode"`, `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`. |
-| `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"`, or ms. |
-| `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or `50..2000` ms. |
-| `framebuffer` | string | — | `"auto"`, `"true"`, or `"false"`. |
+| `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
+| `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or ms (clamped `50..2000` at runtime; `ymlcheck` accepts any `> 0`). |
+| `framebuffer` | string | — | `"auto"`, `"image"`, `"true"`, or `"false"`. |
 | `framebuffer_font` | string | `"auto"` | TrueType/OpenType Nerd Font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
 | `locale` | string | — | Locale code (e.g., `"en_US"`, `"es_ES"`). |
 | `max_menu_depth` | int | `16` (min `1`) | Maximum allowed nesting depth for linked external menus and submenus. |
@@ -177,20 +177,31 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | Key | Type | Description |
 | :--- | :--- | :--- |
 | `type` | string | Item action type (default `command`). |
+| `label` | string | Explicit row label (legacy alternative to label-as-key syntax). |
+| `title` | string | Custom dialog or inspector title override. |
 | `icon` | string | Leading glyph in 4-column icon slot. |
 | `action` / `command` | string | Shell command or built-in macro. |
 | `script` | string | Script path for `type: script`. |
 | `file` | string | File path for `editor`, `notebook`, or `menu`. |
 | `key` | string | Config key for `config` / `toggle` / `radio`. |
-| `prompt` / `message` | string | Prompt or body text for modals. |
+| `options` | list | Option list (`{ label, value }`) for `type: radio`. |
+| `prompt` / `message` / `text` | string | Prompt or body text for modals (`text` aliases `message`). |
+| `picker` | string | Visual picker mode (`"file"` or `"dir"`). |
+| `masked` | bool | Mask typed characters with `*` in config/param prompts. |
+| `no_formatting` | bool | Disable BBCode tag parsing for this item. |
 | `start_dir` | string | Working directory for execution. |
-| `execution_mode` | string | `console`, `streaming`, or `interactive`. |
+| `execution_mode` / `exec_mode` | string | `console`, `streaming`, or `interactive` (legacy `stream: true` aliases `streaming`). |
 | `window_percent` | uint | Floating modal size (`20..=100`). |
 | `show_command` | bool | Pin `$ <command>` row in floating console. |
 | `interactive` | bool | Requires interactive session. |
 | `quiet` | bool | Suppress pause prompt in console mode. |
 | `alt_buffer` | bool | Run in alternate screen buffer. |
+| `show_whitespace` | bool | Open `type: editor` with visible whitespace glyphs. |
 | `tabstop` | uint | Editor tabstop override. |
+| `refresh` / `external` | bool | Reload menu after execution / launch detached externally. |
+| `transition` | bool | Set `false` to opt this item out of screen transitions. |
+| `timeout` | float | Toast duration in seconds for `type: toast`. |
+| `template` / `target` / `block_id` | string | Template path, target file, and marker ID for `inject_block`. |
 | `on_yes` / `on_no` | str / map | Confirm dialog outcomes (`ConfirmAction`). |
 | `submenu` | map | Nested `{ title, items }` container. |
 
@@ -260,7 +271,7 @@ remain visible even when `display_dividers` is `false`.
 | `scaling` | string | `"cover"` | `cover`, `stretch`, `fit`, `center`, `tile`. |
 | `clustering` | uint | `0` | Horizontal delta threshold (`0..128`). |
 | `quantization` | uint | `1` | Color channel quantization (`>= 1`). |
-| `mode` | string | `"halfblock"` | `"halfblock"` or `"quarterblock"`. |
+| `mode` | string | `"halfblock"` | `"halfblock"`, `"quarterblock"` (alias `"quadrant"`), or `"auto"`. |
 
 ### Color Value Formats by Palette Tier
 
@@ -287,17 +298,18 @@ Quote the tier keys so YAML treats them as strings. There is no separate
 - **Scalar tokens (single value):** `background`, `highlight_text`,
   `selected_tab_text`, `input_box_text`, `input_box_unfocused_text`.
 - **Pair tokens (`[fg, bg]`):** `title`, `text`, `highlight`, `border`,
-  `divider`, `accent`, `selection`, `selected_tab`, `unselected_tab`,
-  `input_box`, `input_box_unfocused`, `line_numbers`, `whitespace`,
-  `shortcut_key`, `key_color`, `help_text`, `plugin`, `gutter`, `footer`,
-  `window_close_button`, `scrollbar`, `shadow`, `modal_yes_button`,
+  `inner_border`, `divider`, `accent`, `selection`, `selected_tab`,
+  `unselected_tab`, `input_box`, `input_box_unfocused`, `line_numbers`,
+  `whitespace`, `shortcut_key`, `key_color`, `help_text`, `plugin`, `gutter`,
+  `footer`, `window_close_button`, `scrollbar`, `shadow`, `modal_yes_button`,
   `modal_no_button`, `modal_cancel_button`, `toast_info`, `toast_warning`,
   `toast_error`.
 - **Inheritance (`-1`):** A `-1` in a background slot (for example `[255, -1]`)
   keeps the container background transparent. Inside an activity override,
   `-1` or `[-1, -1]` inherits the base theme token.
 - **Activity override sub-maps:** Place optional sub-maps inside a palette
-  tier for `bashedit`, `modals`, `menuedit`, `toasts`, `themeedit`,
+  tier for `bashedit` (also supports `column_ruler`), `modals`, `menuedit`
+  (supports `inner_border`), `toasts`, `themeedit` (supports `inner_border`),
   `shortcutedit`, and `syntax` (`text`, `comment`, `keyword`, `type_name`,
   `function`, `string`, `number`, `constant`, `variable`, `operator`,
   `attribute`, `heading`, `heading_2`, `heading_3`, `emphasis`, `code`,
@@ -400,7 +412,7 @@ my_theme:
 | :--- | :--- | :--- | :--- |
 | `key` | string | required | Direct combo (`F1`, `ctrl+g`) or `<leader> x`. |
 | `description` | string | Auto | Label in gutter and leader popup. |
-| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `menu`. |
+| `type` | string | `command` | `builtin`, `command`, `script`, `editor`, `toast`, `confirm`, `notebook`, `menu`, `message`/`popup`, `info`/`imarkdown`/`imh`/`ihtml`, `theme_selector`, `layout_picker`, `note_layout_picker`. |
 | `action` | string | — | Command, built-in macro, or target path. |
 | `command` / `script` / `file` | string | — | Explicit type-specific target aliases. |
 | `title` / `message` / `prompt` | string | — | Modal or toast text overrides. |

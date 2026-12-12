@@ -74,6 +74,15 @@ mutually exclusive.
     `beam`), `drop` (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`,
     `blackhole`), `glitch` (`static`, `tear`), `none` (`disabled`, `off`,
     `false`, `0`, `instant`).
+  - **`settings.framebuffer`:** `auto`, `image`, `true`, `false` (and
+    boolean aliases `1`, `0`, `yes`, `no`, `on`, `off`).
+  - **`settings.framebuffer_font`:** Must be a non-empty string (`auto`,
+    `none`, a font filename, or a `.ttf`/`.otf` path).
+  - **Speed settings:** `transition_speed` and `modal_animation_speed`
+    accept `fast`, `normal`, `slow`, `quick`, `medium`, `default`, or any
+    positive integer ms (`> 0`). `marquee_speed` accepts `fast`, `normal`,
+    `slow`, or any positive integer ms (`> 0`; clamped to `50..2000` ms at
+    runtime).
 - **`-m` / `--menu`:** Checks `bashmenu.mnu` hierarchy and verifies every
   item `type` (including `builtin`), `execution_mode`, `window_percent`,
   `tabstop`, `submenu` block, `radio` `key` or `action`, and `inject_block`
@@ -81,9 +90,10 @@ mutually exclusive.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, and `toast.style`.
-- **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates key
-  specifications against reserved-key rules, checks for duplicate active key
-  bindings, and verifies `window_percent` bounds.
+- **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates
+  `leader_key` and shortcut key specifications against reserved-key rules,
+  requires non-empty `description` on non-`builtin` entries, checks for
+  duplicate active key bindings, and verifies `window_percent` bounds.
 - **`-n` / `--notebook`:** Checks `notes.yml` structure, verifies a non-empty
   `notebook.title`, and checks that every note entry is well-formed with a
   non-empty title.
