@@ -41,21 +41,49 @@ I welcome contributors to help find bugs, do multi-platform testing, write trans
 
 ## Installation
 
-### Prerequisites
-- Linux, macOS, Windows, FreeBSD, or WSL.
-- Rust tool-chain (1.80+ recommended): [https://rustup.rs](https://rustup.rs)
-- Many of the provided scripts include their own requirements. Most of them let you know if something is missing.
+### Quick Install (Pre-Built Binaries)
 
-### Quick Install
+Install the latest release on Linux or macOS with `get.sh`:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
+```
+
+The bootstrap script auto-detects your OS and architecture (preferring static
+`musl` binaries on Linux for broad distro compatibility), downloads the
+release tarball and `SHA256SUMS.txt`, verifies the SHA-256 checksum, and runs
+`./install.sh`. Pass options such as `--version vX.Y.Z`, `--merge`,
+`--overwrite`, or `-y` via `sh -s -- ...`:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh -s -- --merge -y
+```
+
+Alternative pre-built install options:
+
+- **Debian / Ubuntu (`.deb`):** Download the `.deb` package from
+  [Releases](https://github.com/HappyAmos/bashmenu-rs/releases/latest) and run
+  `sudo apt install ./bashmenu-rs_*.deb`.
+- **Cargo Binstall:** Run `cargo binstall bashmenu-cli`.
+
+### Build from Source
+
+Prerequisites:
+
+- Linux, macOS, Windows, FreeBSD, or WSL.
+- Rust toolchain (1.80+ recommended): [https://rustup.rs](https://rustup.rs)
+  (required when building from source).
+- Many of the provided scripts include their own requirements; most will let
+  you know if something is missing.
+
 ```bash
 git clone https://github.com/HappyAmos/bashmenu-rs.git
 cd bashmenu-rs
 ./install.sh
 ```
 
-The installer builds all workspace binaries in release mode and installs them to `$HOME/.local/bin` (or `/usr/local/bin` if running as root).
-
-As of now, the only installation method is via cloning the repo.
+The installer builds all workspace binaries in release mode and installs them
+to `$HOME/.local/bin` (or `/usr/local/bin` if running as root).
 
 ---
 

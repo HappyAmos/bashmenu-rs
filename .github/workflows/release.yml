@@ -12,8 +12,14 @@ on:
         required: true
         type: string
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-release:
@@ -27,14 +33,44 @@ jobs:
             os: ubuntu-latest
             apt_packages: ""
             linker: ""
+            deb_arch: amd64
+            archive_ext: tar.gz
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             apt_packages: musl-tools
             linker: ""
+            deb_arch: ""
+            archive_ext: tar.gz
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
             apt_packages: gcc-aarch64-linux-gnu
             linker: aarch64-linux-gnu-gcc
+            deb_arch: arm64
+            archive_ext: tar.gz
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            apt_packages: musl-tools
+            linker: ""
+            deb_arch: ""
+            archive_ext: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-15
+            apt_packages: ""
+            linker: ""
+            deb_arch: ""
+            archive_ext: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-15
+            apt_packages: ""
+            linker: ""
+            deb_arch: ""
+            archive_ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            apt_packages: ""
+            linker: ""
+            deb_arch: ""
+            archive_ext: zip
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -43,12 +79,13 @@ jobs:
 
       - name: Install system dependencies
         if: matrix.apt_packages != ''
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y ${{ matrix.apt_packages }}
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
 
@@ -58,13 +95,16 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Build Release Binaries
+        shell: bash
         run: |
           if [ -n "${{ matrix.linker }}" ]; then
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="${{ matrix.linker }}"
           fi
           cargo build --release --workspace --target ${{ matrix.target }}
 
-      - name: Package Release Bundle
+      - name: Package Release Bundle (Unix)
+        if: matrix.archive_ext == 'tar.gz'
+        shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
@@ -73,14 +113,9 @@ jobs:
           mkdir -p "${PKG_NAME}/bin"
 
           # Copy all 8 workspace binaries
-          cp "target/${{ matrix.target }}/release/bashmenu" "${PKG_NAME}/bin/"
-          cp "target/${{ matrix.target }}/release/ymlcheck" "${PKG_NAME}/bin/"
-          cp "target/${{ matrix.target }}/release/menuedit" "${PKG_NAME}/bin/"
-          cp "target/${{ matrix.target }}/release/shortcutedit" "${PKG_NAME}/bin/"
-          cp "target/${{ matrix.target }}/release/themeedit" "${PKG_NAME}/bin/"
-          cp "target/${{ matrix.target }}/release/bashedit" "${PKG_NAME}/bin/"
-          cp "target/${{ matrix.target }}/release/bmpager" "${PKG_NAME}/bin/"
-          cp "target/${{ matrix.target }}/release/cheat" "${PKG_NAME}/bin/"
+          for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+            cp "target/${{ matrix.target }}/release/${bin}" "${PKG_NAME}/bin/"
+          done
           (cd "${PKG_NAME}/bin" && ln -sf bashmenu bm)
 
           # Copy configurations, scripts, templates (inside defaults/), assets, and documentation
@@ -94,7 +129,73 @@ jobs:
           cp TRANSLATIONS.md "${PKG_NAME}/"
 
           tar -czf "${PKG_NAME}.tar.gz" "${PKG_NAME}"
-          sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
+          else
+            shasum -a 256 "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
+          fi
+
+      - name: Package Debian .deb Bundle
+        if: matrix.deb_arch != ''
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME:-0.0.0}}"
+          DEB_VER="${TAG#v}"
+          DEB_ARCH="${{ matrix.deb_arch }}"
+          DEB_ROOT="deb-stage"
+          DEB_FILE="bashmenu-rs_${DEB_VER}_${DEB_ARCH}.deb"
+
+          mkdir -p "${DEB_ROOT}/DEBIAN" \
+                   "${DEB_ROOT}/usr/bin" \
+                   "${DEB_ROOT}/usr/share/bashmenu" \
+                   "${DEB_ROOT}/usr/share/man/man1"
+
+          for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+            install -m 0755 "target/${{ matrix.target }}/release/${bin}" "${DEB_ROOT}/usr/bin/${bin}"
+          done
+          ln -sf bashmenu "${DEB_ROOT}/usr/bin/bm"
+
+          cp -r defaults locales assets "${DEB_ROOT}/usr/share/bashmenu/"
+          install -m 0644 assets/bashmenu.1 "${DEB_ROOT}/usr/share/man/man1/bashmenu.1"
+
+          cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
+          Package: bashmenu-rs
+          Version: ${DEB_VER}
+          Section: utils
+          Priority: optional
+          Architecture: ${DEB_ARCH}
+          Maintainer: Andrew <happyamos-rs@anglernook.com>
+          Homepage: https://github.com/HappyAmos/bashmenu-rs
+          Description: Multi-platform terminal menu system and TUI utility suite
+           BashMenu-RS provides a customizable terminal menu, menu/theme/shortcut
+           editors, text editor, markdown pager, cheatsheet viewer, and YAML linter.
+          EOF
+
+          dpkg-deb --build --root-owner-group "${DEB_ROOT}" "${DEB_FILE}"
+          sha256sum "${DEB_FILE}" > "${DEB_FILE}.sha256"
+
+      - name: Package Release Bundle (Windows)
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } elseif ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "snapshot" }
+          $pkgName = "bashmenu-rs-$tag-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "$pkgName\bin" | Out-Null
+
+          foreach ($bin in @("bashmenu", "ymlcheck", "menuedit", "shortcutedit", "themeedit", "bashedit", "bmpager", "cheat")) {
+            Copy-Item "target\${{ matrix.target }}\release\$bin.exe" "$pkgName\bin\"
+          }
+
+          Copy-Item -Recurse locales, assets, defaults "$pkgName\"
+          Copy-Item README.md, LICENSE, TRANSLATIONS.md "$pkgName\"
+
+          Compress-Archive -Path $pkgName -DestinationPath "$pkgName.zip" -Force
+          $hash = (Get-FileHash "$pkgName.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $pkgName.zip" | Out-File -Encoding ascii "$pkgName.zip.sha256"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -103,6 +204,10 @@ jobs:
           path: |
             bashmenu-rs-*.tar.gz
             bashmenu-rs-*.tar.gz.sha256
+            bashmenu-rs-*.zip
+            bashmenu-rs-*.zip.sha256
+            bashmenu-rs_*.deb
+            bashmenu-rs_*.deb.sha256
 
   publish-release:
     name: Publish Release
@@ -116,9 +221,21 @@ jobs:
           merge-multiple: true
 
       - name: Generate Combined Checksums
+        shell: bash
         run: |
-          sha256sum bashmenu-rs-*.tar.gz > SHA256SUMS.txt
+          shopt -s nullglob
+          files=(bashmenu-rs-*.tar.gz bashmenu-rs-*.zip bashmenu-rs_*.deb)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Attest Build Provenance
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            bashmenu-rs-*.tar.gz
+            bashmenu-rs-*.zip
+            bashmenu-rs_*.deb
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
@@ -129,4 +246,8 @@ jobs:
           files: |
             bashmenu-rs-*.tar.gz
             bashmenu-rs-*.tar.gz.sha256
+            bashmenu-rs-*.zip
+            bashmenu-rs-*.zip.sha256
+            bashmenu-rs_*.deb
+            bashmenu-rs_*.deb.sha256
             SHA256SUMS.txt
