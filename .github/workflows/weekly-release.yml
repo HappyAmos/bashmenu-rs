@@ -239,6 +239,8 @@ jobs:
     if: needs.tag-on-release-merge.outputs.tag != ''
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.tag-on-release-merge.outputs.tag }}
