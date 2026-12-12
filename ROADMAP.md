@@ -1,10 +1,13 @@
 # BashMenu-RS Roadmap
 
 This roadmap outlines planned improvements for BashMenu-RS. It builds on what
-already exists in the workspace today—compiled Rust binaries, the `get.sh`
-pre-built installer, `.deb` packages, `cargo-binstall` metadata, `/dev/fb0`
-framebuffer rendering with `fontdue`, and the 16-family HTML layout engine—and
-focuses on cleaner system integration, easier installs, and ongoing polish.
+is already released on `main`—compiled Rust binaries, `/dev/fb0` framebuffer
+rendering, the full-resolution wallpaper compositor, and the 16-family HTML
+layout engine—alongside features currently staged on `exp` for the next
+release (`get.sh`, `.deb` packages, `cargo-binstall` metadata, and `fontdue`
+TrueType/OpenType Nerd Font rasterization via `settings.framebuffer_font` and
+`{fonts_dir}`), focusing on cleaner system integration, easier installs, and
+ongoing polish.
 
 > Milestones below reflect current priorities and are not fixed release dates.
 > Contributions and feedback are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -22,10 +25,11 @@ application data and prepares BashMenu-RS for clean OS package installs:
   `~/.local/share/bashmenu`):** Move shipped read-only reference material
   (`assets/` documentation, sample demos, and bundled `locales/` catalogs) out
   of `~/.config/bashmenu/`.
-- **System-wide package fallback (`/usr/share/bashmenu`):** Resolve shared
-  `assets/` and `locales/` from `/usr/share/bashmenu` first or as a fallback
-  for `.deb` and distro-packaged installations, while still honoring user
-  overrides in `$XDG_DATA_HOME/bashmenu`.
+- **System-wide package fallback (`/usr/share/bashmenu`):** Locale discovery
+  already probes `/usr/share/bashmenu/locales/`; extend that model so shared
+  `assets/` and `locales/` resolve cleanly from `/usr/share/bashmenu` for
+  `.deb` and distro-packaged installations, while still honoring user overrides
+  in `$XDG_DATA_HOME/bashmenu`.
 - **User configuration (`$XDG_CONFIG_HOME/bashmenu`, default
   `~/.config/bashmenu`):** Keep `~/.config/bashmenu/` strictly for
   user-editable files (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`,
@@ -42,11 +46,12 @@ application data and prepares BashMenu-RS for clean OS package installs:
 
 ## 2. Pre-Built Binary & Packaging
 
-BashMenu-RS already ships multi-platform release archives with
-`SHA256SUMS.txt` verification via `get.sh` (preferring static `musl` builds on
-Linux), Debian/Ubuntu `.deb` packages, and `cargo-binstall` metadata in
-`crates/bashmenu-cli/Cargo.toml`. Next steps expand installation and updates
-without requiring a Rust toolchain:
+On `exp` (staged for the upcoming release), BashMenu-RS adds multi-platform
+release archives with `SHA256SUMS.txt` verification via `get.sh` (preferring
+static `musl` builds on Linux), Debian/Ubuntu `.deb` packages, and
+`cargo-binstall` metadata in `crates/bashmenu-cli/Cargo.toml`. Building on that
+foundation, next steps expand installation and updates without requiring a
+Rust toolchain:
 
 - **In-app pre-built binary self-updater:** Add a built-in update flow that
   fetches and verifies `SHA256SUMS.txt` and pre-built GitHub Release archives
@@ -68,8 +73,8 @@ Alongside directory hygiene and packaging, work continues on hardware console
 support, localization, and layout flexibility:
 
 - **Linux `/dev/fb0` framebuffer refinements:** Improve font metrics, cell
-  sizing, and fallback glyph coverage on top of the current `fontdue`
-  TrueType/OpenType Nerd Font rasterizer (`settings.framebuffer_font`) and
+  sizing, and fallback glyph coverage on top of the `fontdue` TrueType/OpenType
+  Nerd Font rasterizer (`settings.framebuffer_font`, staged on `exp`) and the
   full-resolution pixel wallpaper compositor.
 - **Community locales & translations:** Expand language coverage beyond the
   bundled translations using `ymlcheck -l` parity validation and improve
