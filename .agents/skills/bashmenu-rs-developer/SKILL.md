@@ -22,7 +22,7 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
 | :--- | :--- | :--- |
 | `crates/bashmenu-core` | Lib | Config/YAML schemas, 6-tier macros, HTML/IMH parser, glyphs, plugins, i18n, syntax. |
 | `crates/bashmenu-tui` | Lib | Ratatui widgets, HTML layouts, borders, drop shadows, pickers, modals, BBCode, fb0. |
-| `crates/bashmenu-cli` | Bin (`bashmenu`) | Main menu loop, item dispatcher, PTY/streaming modals, `[IMH]` runner, plugins. |
+| `crates/bashmenu-cli` | Bins (`bashmenu`, `bm-kitty`) | Main menu loop, item dispatcher, PTY/streaming modals, `[IMH]` runner, plugins, `/dev/fb0` Kitty wrapper. |
 | `crates/menuedit-cli` | Bins (`menuedit`, `shortcutedit`) | Visual `bashmenu.mnu` tree editor, `--merge`, and `shortcuts.yml` editor. |
 | `crates/themeedit-cli` | Bin (`themeedit`) | Split-screen `bashmenu.themes` editor with 8 live activity previews. |
 | `crates/bashedit-cli` | Bin (`bashedit`) | Multi-tab Unicode text editor with colocated `.swp` crash recovery. |
