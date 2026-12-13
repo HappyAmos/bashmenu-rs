@@ -44,6 +44,8 @@ pub enum MenuAction {
     LayoutPicker,
     /// Open HTML note layout picker modal (`{note_layout_picker}`)
     NoteLayoutPicker,
+    /// Open Linux TTY mouse & touchpad settings modal (`{mouse_settings}`)
+    MouseSettings,
     /// Open configuration `.zip` export file picker (`{export_config}`)
     ExportConfig,
     /// Open configuration `.zip` import file picker (`{import_config}`)
@@ -1266,6 +1268,7 @@ impl MenuView {
             "{theme_picker}" => Some(MenuAction::ThemeSelector),
             "{layout_picker}" => Some(MenuAction::LayoutPicker),
             "{note_layout_picker}" => Some(MenuAction::NoteLayoutPicker),
+            "{mouse_settings}" => Some(MenuAction::MouseSettings),
             "{export_config}" => Some(MenuAction::ExportConfig),
             "{import_config}" => Some(MenuAction::ImportConfig),
             "{text_editor}" => Some(MenuAction::LaunchEditor),

@@ -34,10 +34,11 @@ use bashmenu_core::{
 use bashmenu_tui::{
     install_panic_hook, is_framebuffer_available, ColorTier, ConfirmChoice, ConfirmModal,
     FilePickerModal, FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal,
-    ModalAnimation, NoteConflictChoice, NoteConflictModal, NoteEditorAction, NoteEditorModal,
-    NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles, ShortcutDispatchResult,
-    ShortcutDispatcher, StreamOutputAction, StreamOutputModal, TerminalGuard, ThemeActivity,
-    ThemePickerModal, ToastRack, ToggleChoice, ToggleModal, TransitionEffect, TransitionSpeed,
+    ModalAnimation, MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal,
+    NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal,
+    ResolvedThemeStyles, ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction,
+    StreamOutputModal, TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice,
+    ToggleModal, TransitionEffect, TransitionSpeed, TtyMouseConfig,
 };
 use clap::Parser;
 use crossterm::event::{Event, KeyCode};
@@ -528,6 +529,8 @@ enum ActiveModal {
     LayoutPicker(RadioModal),
     /// Interactive HTML note layout template picker modal (`{note_layout_picker}`)
     NoteLayoutPicker(RadioModal),
+    /// Interactive Linux TTY mouse & touchpad settings modal (`{mouse_settings}`)
+    MouseConfig(MouseConfigModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -621,6 +624,7 @@ impl ActiveModal {
             ActiveModal::LayoutPicker(m) | ActiveModal::NoteLayoutPicker(m) => {
                 m.dialog_dimensions(area)
             }
+            ActiveModal::MouseConfig(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -1047,6 +1051,13 @@ fn main() -> Result<()> {
         fb.set_font(config.settings.framebuffer_font.as_deref());
     }
 
+    bashmenu_tui::tty_mouse::apply_config(TtyMouseConfig {
+        enabled: config.settings.tty_mouse_enabled.unwrap_or(true),
+        touchpad_enabled: config.settings.tty_touchpad_enabled.unwrap_or(true),
+        speed: config.settings.tty_mouse_speed.unwrap_or(1.0),
+        natural_scroll: config.settings.tty_mouse_natural_scroll.unwrap_or(false),
+    });
+
     let mut use_nerd = effective_use_nerd_fonts(
         &config,
         on_linux_console,
@@ -1190,6 +1201,9 @@ fn main() -> Result<()> {
             fb.set_wallpaper(initial_wallpaper.as_ref(), styles.background);
             menu_view.set_framebuffer_image_mode(true);
         }
+    } else if guard.supports_kitty_wallpaper() {
+        guard.set_kitty_wallpaper(initial_wallpaper.as_ref(), styles.background);
+        menu_view.set_framebuffer_image_mode(true);
     } else if fb_perm_denied {
         toast_rack.add(ToastNotification::new(
             t!("bashmenu.toast_fb_perm_msg"),
@@ -1956,10 +1970,48 @@ fn main() -> Result<()> {
                             let wp_config = config.resolve_wallpaper(resolved_t);
                             if let Some(fb) = guard.framebuffer_mut() {
                                 fb.set_wallpaper(wp_config.as_ref(), styles.background);
+                            } else if guard.supports_kitty_wallpaper() {
+                                guard.set_kitty_wallpaper(wp_config.as_ref(), styles.background);
                             }
                             menu_view.set_wallpaper(wp_config);
                         }
                         active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::MouseConfig(modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => MouseConfigAction::None,
+                    };
+                    match action {
+                        MouseConfigAction::None => {}
+                        MouseConfigAction::Cancel => {
+                            active_modal = ActiveModal::None;
+                        }
+                        MouseConfigAction::Apply(new_cfg) => {
+                            config.settings.tty_mouse_enabled = Some(new_cfg.enabled);
+                            config.settings.tty_touchpad_enabled = Some(new_cfg.touchpad_enabled);
+                            config.settings.tty_mouse_speed = Some(new_cfg.speed);
+                            config.settings.tty_mouse_natural_scroll = Some(new_cfg.natural_scroll);
+                            save_config_or_toast(&config_path, &config, &mut toast_rack);
+                            menu_view.set_config(config.clone());
+                            bashmenu_tui::tty_mouse::apply_config(new_cfg);
+                            toast_rack.add(ToastNotification::new(
+                                format!(
+                                    "Mouse settings saved (speed {:.2}x, touchpad {})",
+                                    new_cfg.speed,
+                                    if new_cfg.touchpad_enabled {
+                                        "on"
+                                    } else {
+                                        "off"
+                                    }
+                                ),
+                                Some("Mouse Settings".to_string()),
+                                toast_styles.toast_timeout,
+                            ));
+                            active_modal = ActiveModal::None;
+                        }
                     }
                 }
                 ActiveModal::LayoutPicker(modal) => {
@@ -4184,6 +4236,24 @@ fn main() -> Result<()> {
                                 ),
                             );
                         }
+                        MenuAction::MouseSettings => {
+                            let cur_cfg = TtyMouseConfig {
+                                enabled: config.settings.tty_mouse_enabled.unwrap_or(true),
+                                touchpad_enabled: config
+                                    .settings
+                                    .tty_touchpad_enabled
+                                    .unwrap_or(true),
+                                speed: config.settings.tty_mouse_speed.unwrap_or(1.0),
+                                natural_scroll: config
+                                    .settings
+                                    .tty_mouse_natural_scroll
+                                    .unwrap_or(false),
+                            };
+                            active_modal = ActiveModal::MouseConfig(MouseConfigModal::new(
+                                "Linux TTY Mouse & Touchpad Settings",
+                                cur_cfg,
+                            ));
+                        }
                         MenuAction::ExportConfig => {
                             if cli.no_config {
                                 push_error_toast(
@@ -4360,6 +4430,8 @@ fn main() -> Result<()> {
                             let wp_config = config.resolve_wallpaper(active_theme);
                             if let Some(fb) = guard.framebuffer_mut() {
                                 fb.set_wallpaper(wp_config.as_ref(), styles.background);
+                            } else if guard.supports_kitty_wallpaper() {
+                                guard.set_kitty_wallpaper(wp_config.as_ref(), styles.background);
                             }
                             menu_view.set_wallpaper(wp_config);
 
@@ -5580,6 +5652,9 @@ fn render_active_modal_into(
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::MouseConfig(modal) => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Input(modal) => {

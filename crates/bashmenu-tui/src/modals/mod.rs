@@ -10,6 +10,7 @@ pub mod help;
 pub mod input;
 pub mod interactive_md;
 pub mod message;
+pub mod mouse_config;
 pub mod note_conflict;
 pub mod note_editor;
 pub mod note_viewer;
@@ -36,6 +37,7 @@ pub use interactive_md::{
     FormFocus, InputFieldState, InteractiveFormAction, InteractiveMarkdownModal,
 };
 pub use message::MessageModal;
+pub use mouse_config::{MouseConfigAction, MouseConfigModal, MouseFocus, MOUSE_SPEED_PRESETS};
 pub use note_conflict::{NoteConflictChoice, NoteConflictModal};
 pub use note_editor::{NoteEditorAction, NoteEditorModal};
 pub use note_viewer::{wrap_footer_tokens, NoteViewerAction, NoteViewerModal};

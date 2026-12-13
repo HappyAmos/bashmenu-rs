@@ -51,4 +51,8 @@ settings:
   marquee_speed: normal
   framebuffer: auto
   framebuffer_font: auto
+  tty_mouse_enabled: true
+  tty_touchpad_enabled: true
+  tty_mouse_speed: 1.0
+  tty_mouse_natural_scroll: false
   locale: auto

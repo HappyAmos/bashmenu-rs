@@ -11,7 +11,8 @@
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
-- [Linux Framebuffer Mode (`--image`)](#framebuffer)
+- [Kitty Graphics Protocol Wallpapers](#kitty-wallpapers)
+- [Linux Console: Framebuffer (`--image`) & TTY Mouse](#framebuffer)
 - [Related Configuration Files](#related-files)
 
 ---
@@ -83,7 +84,12 @@ Menu items run in one of three modes:
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
 - **Interactive (`interactive`):** Runs inside a floating pseudo-terminal
-  (PTY) with VT100 terminal emulation for interactive programs.
+  (PTY) with VT100 terminal emulation for interactive programs (`exec_mode:
+  interactive`, `execution_mode: interactive`, or `floating: true`). On
+  Unix, the child PTY environment sets `TERM=xterm-256color` and
+  `COLORTERM=truecolor` so tools such as `chafa` (`terminal_radar.sh`),
+  `btop`, and `bat` emit 24-bit TrueColor output even when `bashmenu` is
+  running on a bare Linux TTY (`/dev/fb0`).
 
 Built-in modals include confirmation prompts, text inputs, file/directory
 pickers, radio lists, toggles, notebooks, theme and layout pickers, and
@@ -122,8 +128,8 @@ paths:
   `{user.<key>}`
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
-  `{layout_picker}`, `{note_layout_picker}`, `{export_config}`,
-  `{import_config}`
+  `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
+  `{export_config}`, `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
 
@@ -173,12 +179,99 @@ For the complete tag, form widget, and UI-RPC specification, see
 
 ---
 
+<a id="kitty-wallpapers"></a>
+## Kitty Graphics Protocol Wallpapers
+
+When running in **Kitty**, **Ghostty**, or **WezTerm**, `bashmenu` renders
+configured wallpapers (`settings.background` or theme `background`) at full
+pixel resolution behind the TUI text layer instead of using half-block or
+quarter-block characters.
+
+- **Auto-detection:** Checks `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`,
+  `TERM`, and `TERM_PROGRAM`. It is skipped on bare Linux virtual consoles,
+  where `/dev/fb0` takes precedence.
+- **Layered rendering:** Uploads an opacity-blended PNG image at
+  `z = -1073741825` (`< INT32_MIN / 2`). Menu cells using `Color::Reset`
+  stay transparent over the wallpaper, while modals, toasts, and highlight
+  bars keep solid, opaque backgrounds on top.
+- **Caching and lifecycle:** Images are cached by terminal cell size, pixel
+  dimensions, theme background color, scaling mode, and opacity, and are
+  automatically cleared when suspending for child commands or exiting.
+- **Opt-out:** Export `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to disable Kitty
+  Graphics rendering and fall back to Unicode half-block or quarter-block
+  wallpapers.
+
+---
+
 <a id="framebuffer"></a>
-## Linux Framebuffer Mode (`--image`)
+## Linux Console: Framebuffer (`--image`) & TTY Mouse
 
 On a Linux virtual console (TTY), pass `-i` / `--image` (or set
 `settings.framebuffer` in `bashmenu.yml`) to render full-resolution
-TrueColor wallpapers directly to `/dev/fb0`.
+TrueColor wallpapers directly to `/dev/fb0`. Set `settings.framebuffer_font`
+(or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
+`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
+(without disabling TTY mouse support).
+
+### Linux Virtual Console (True TTY) Mouse Support
+
+Bare Linux virtual consoles (`/dev/tty1`–`/dev/tty6`) do not emit terminal
+mouse escape sequences on `stdin`. BashMenu automatically enables native TTY
+mouse support across `bashmenu`, `bashedit`, `menuedit`, `themeedit`,
+`bmpager`, and `shortcutedit` on true Linux consoles while acting as a
+zero-overhead no-op in desktop terminals (`gnome-terminal`, SSH, macOS, and
+Windows).
+
+When `settings.tty_touchpad_enabled: true` (default), backends are tried in
+priority order:
+
+1. **Linux `evdev` (`/dev/input/event*`):** Pure Rust multi-touch touchpad and
+   USB mouse reader. Provides **pixel-smooth `/dev/fb0` pointer movement**,
+   calibrated touchpad sensitivity, **2-finger vertical scrolling**, and
+   **single-finger tap-to-click** (`< 220ms`), plus simultaneous USB mouse
+   support. Requires `input` group membership (then log out and back in; no
+   `gpm` needed):
+
+   ```sh
+   sudo usermod -aG input "$USER"
+   ```
+
+2. **GPM (`/dev/gpmctl`):** Zero extra user groups (`sudo apt install gpm`),
+   cell-snapped pointer, no 2-finger touchpad scroll.
+3. **Raw `/dev/input/mice`:** ImPS/2 4-byte wheel / 3-byte PS/2 fallback (also
+   requires `input` group).
+
+When `tty_touchpad_enabled: false`, `evdev` is skipped in favor of GPM or
+`/dev/input/mice`. Event delivery from `evdev` and `/dev/input/mice` pauses
+automatically when you switch away to another virtual console (`Ctrl+Alt+F2`).
+
+### Mouse & Touchpad Settings (`bashmenu.yml` & Modal)
+
+Open **Options & Settings** -> **Linux TTY Mouse & Touchpad Settings**
+(`{mouse_settings}` builtin action) to open the interactive modal driven by
+`defaults/layouts/modal-mouse.html` (`ModalLayoutKind::Mouse`), or edit
+`bashmenu.yml` directly:
+
+- `settings.tty_mouse_enabled` (bool, default `true`)
+- `settings.tty_touchpad_enabled` (bool, default `true`)
+- `settings.tty_mouse_speed` (float `0.25`..=`3.0`, default `1.0`)
+- `settings.tty_mouse_natural_scroll` (bool, default `false`)
+- `settings.mouse_layout` / theme `mouse_layout` (optional custom HTML layout
+  overriding `defaults/layouts/modal-mouse.html`, customizable in `themeedit`
+  under **Mouse Settings Layout**)
+
+Pointer rendering and troubleshooting:
+
+- **Framebuffer pointer:** On `/dev/fb0`, BashMenu draws a 12×17 arrow pointer
+  directly onto the framebuffer (pixel-smooth with `evdev` and
+  `/dev/input/mice`).
+- **Text TTY pointer:** When using `evdev` or raw `/dev/input/mice` without GPM
+  on a plain text TTY, BashMenu highlights the cell under the cursor with
+  inverted colors (`TerminalGuard` tools). With GPM on a text TTY, GPM draws
+  its native text cursor.
+- **Disable override:** `BASHMENU_FB_DISABLE=1` no longer disables TTY mouse;
+  only `BASHMENU_TTY_MOUSE_DISABLE=1` or `settings.tty_mouse_enabled: false`
+  disables it.
 
 ---
 

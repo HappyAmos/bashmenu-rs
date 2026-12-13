@@ -83,6 +83,10 @@ including tables, heading anchors (`<a id="...">`), and inline images.
   internal `#anchor`, open a linked local file, or launch an external URL.
   Press `Backspace` to return to your previous position.
 - Open the viewed file in an editor (`e`) unless `--view-only` is set.
+- **Linux virtual console (TTY) mouse:** On `/dev/tty1`–`/dev/tty6`, `bmpager`
+  automatically reads mouse clicks and wheel scrolls from GPM (`/dev/gpmctl`)
+  or `/dev/input/mice` (`input` group). Set `BASHMENU_TTY_MOUSE_DISABLE=1` to
+  disable TTY mouse input. See [bashmenu.md](bashmenu.md#framebuffer) for setup.
 
 ---
 

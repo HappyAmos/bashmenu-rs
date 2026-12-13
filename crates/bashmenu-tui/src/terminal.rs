@@ -145,6 +145,8 @@ pub struct TerminalGuard {
     suppress_stdout: Arc<AtomicBool>,
     /// Optional direct Linux framebuffer (`/dev/fb0`) renderer
     fb_device: Option<FramebufferDevice>,
+    /// Optional Kitty Graphics Protocol (`z=-1`) full-resolution wallpaper manager
+    kitty_wallpaper: Option<crate::kitty_graphics::KittyWallpaperState>,
     /// Default theme background color used by framebuffer compositor
     default_bg: Color,
     /// When true, drop keeps alternate screen buffer (used for child TUIs)
@@ -199,10 +201,17 @@ impl TerminalGuard {
         let suppress_stdout = Arc::new(AtomicBool::new(false));
         let backend = CrosstermBackend::new(TerminalOutput::new(stdout, suppress_stdout.clone()));
         let terminal = Terminal::new(backend)?;
+        let kitty_wallpaper =
+            if fb_device.is_none() && crate::kitty_graphics::supports_kitty_graphics() {
+                Some(crate::kitty_graphics::KittyWallpaperState::new())
+            } else {
+                None
+            };
         let mut guard = Self {
             terminal,
             suppress_stdout,
             fb_device: None,
+            kitty_wallpaper,
             default_bg: Color::Black,
             keep_alt_on_drop,
             keyboard_enhanced,
@@ -250,6 +259,29 @@ impl TerminalGuard {
         self.fb_device.is_some()
     }
 
+    /// Returns whether Kitty Graphics Protocol full-resolution wallpaper
+    /// rendering is active (Kitty, Ghostty, WezTerm; inactive when `/dev/fb0`
+    /// is attached).
+    pub fn supports_kitty_wallpaper(&self) -> bool {
+        self.kitty_wallpaper.is_some() && self.fb_device.is_none()
+    }
+
+    /// Updates the Kitty Graphics Protocol background wallpaper configuration.
+    /// Has no effect on terminals that do not support the Kitty Graphics Protocol.
+    pub fn set_kitty_wallpaper(
+        &mut self,
+        config: Option<&bashmenu_core::WallpaperConfig>,
+        theme_bg: Color,
+    ) {
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.set_config(config.cloned(), theme_bg);
+            if !kw.is_enabled() {
+                kw.clear(self.terminal.backend_mut());
+                let _ = self.terminal.backend_mut().flush();
+            }
+        }
+    }
+
     /// Returns whether the active Linux framebuffer device has a loaded
     /// TrueType/OpenType Nerd Font capable of rendering Nerd Font glyphs.
     pub fn has_framebuffer_nerd_font(&self) -> bool {
@@ -289,6 +321,11 @@ impl TerminalGuard {
     {
         let has_fb = self.fb_device.is_some();
         if !has_fb {
+            if let Some(ref mut kw) = self.kitty_wallpaper {
+                if let Ok(sz) = self.terminal.size() {
+                    kw.sync_to_writer(self.terminal.backend_mut(), sz.width, sz.height);
+                }
+            }
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026h\x1b[0m");
         }
         let fb_opt = self.fb_device.as_mut();
@@ -463,6 +500,9 @@ impl TerminalGuard {
         F: FnOnce() -> io::Result<R>,
     {
         let had_fb = self.fb_device.is_some();
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.clear(self.terminal.backend_mut());
+        }
         if let Some(ref mut fb) = self.fb_device {
             fb.clear(0, 0, 0);
         }
@@ -526,6 +566,9 @@ impl TerminalGuard {
         F: FnOnce() -> io::Result<R>,
     {
         let had_fb = self.fb_device.is_some();
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.clear(self.terminal.backend_mut());
+        }
         if let Some(ref mut fb) = self.fb_device {
             fb.clear(0, 0, 0);
         }
@@ -1910,6 +1953,9 @@ impl Drop for TerminalGuard {
     fn drop(&mut self) {
         crate::tty_mouse::release();
         crate::tty_mouse::set_framebuffer_active(false);
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.clear(self.terminal.backend_mut());
+        }
         let had_fb = self.fb_device.is_some();
         if let Some(ref mut fb) = self.fb_device {
             fb.clear(0, 0, 0);

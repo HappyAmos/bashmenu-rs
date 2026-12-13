@@ -1005,6 +1005,9 @@ fn main() -> Result<()> {
                     {
                         need_redraw = true;
                     }
+                    if bashmenu_tui::tty_mouse::is_active() {
+                        need_redraw = true;
+                    }
                     continue;
                 }
                 footer_hover.handle_interaction();

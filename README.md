@@ -15,7 +15,12 @@
 
 ## What On Earth Is This?
 
-BashMenu is an almost endlessly customizable bash program/script launcher. It uses HTML layout files to render its views, HTML/Markdown to implement forms, and YAML files to store customizations. It uses Unicode half-block and quarter-block glyphs to render background images in TrueColor, falling back to 256/16/8 color modes.
+BashMenu is an almost endlessly customizable bash program/script launcher. It
+uses HTML layout files to render its views, HTML/Markdown to implement forms,
+and YAML files to store customizations. It renders full-resolution wallpapers
+via the Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) or `/dev/fb0`, and
+falls back to Unicode half/quarter-block glyphs in TrueColor or 256/16/8
+color modes.
 
 In addition to being a script launcher, it's also a built-in text editor, a visual theme editor, a keyboard shortcuts editor (defaulting to a `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu editor, a custom pager that renders basic Markdown and HTML in a terminal, a cheatsheet management tool (list, search, etc.) that uses the built-in pager to display Markdown, an interactive Markdown/HTML engine for easily creating forms (using almost any scripting language), and a collection of small utility scripts.
 
@@ -43,11 +48,23 @@ I welcome contributors to help find bugs, do multi-platform testing, write trans
 
 ### Quick Install (Pre-Built Binaries)
 
-Install the latest release on Linux or macOS with `get.sh`:
+Install the latest stable release on Linux or macOS with `get.sh`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
 ```
+
+**Nightly / Development (rolling pre-release):**
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh -s -- --version nightly
+```
+
+This installs the rolling `nightly` pre-release (Linux
+`x86_64-unknown-linux-musl`, built manually from `dev` via
+`.github/workflows/nightly-release.yml`). It is marked as a GitHub pre-release
+so default `get.sh` installs stay on the latest stable release.
 
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the
@@ -135,6 +152,86 @@ bm --locale es_es
 ```
 
 BashMenu tries to autodetect language when it starts up, but if it fails, you can set it manually, and permanently by going to `Options & Settings`, and clicking `Language / Locale`. 
+
+## Full-Resolution Wallpapers (Kitty Graphics Protocol)
+
+In **Kitty**, **Ghostty**, and **WezTerm**, BashMenu automatically renders
+configured wallpapers as full-resolution, opacity-blended PNG images behind
+the TUI text layer:
+
+- **Auto-detection:** Inspects `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`,
+  `TERM`, and `TERM_PROGRAM`. Disabled on bare Linux consoles, where
+  `/dev/fb0` takes precedence.
+- **Layered transparency:** Placed at `z = -1073741825` (`< INT32_MIN / 2`)
+  so menu background cells (`Color::Reset`) stay transparent over the image
+  while modals, toasts, and highlight bars remain solid and opaque on top.
+- **Caching & cleanup:** Cached per terminal size, pixel dimensions, theme
+  background, and wallpaper config, and cleared automatically on suspend or
+  exit.
+- **Opt-out:** Set `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to fall back to
+  Unicode half-block or quarter-block rendering.
+
+## Linux Console (TTY) & Framebuffer
+
+On a bare Linux virtual console (`/dev/tty1`–`/dev/tty6`), BashMenu supports
+both direct `/dev/fb0` framebuffer graphics and native mouse input without
+requiring X11, Wayland, `kmscon`, or `fbterm`.
+
+- **Framebuffer graphics (`/dev/fb0`):** Pass `-i` / `--image` (or set
+  `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
+  wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
+  `BASHMENU_FB_FONT`).
+- **Virtual console mouse support:** Works automatically across all six
+  interactive TUI tools (`bashmenu`, `bashedit`, `menuedit`, `shortcutedit`,
+  `themeedit`, and `bmpager`), while remaining a zero-overhead no-op in
+  desktop terminals (`gnome-terminal`, SSH, macOS, and Windows).
+
+When `settings.tty_touchpad_enabled: true` (default), BashMenu selects a TTY
+mouse backend in priority order:
+
+1. **Linux `evdev` (`/dev/input/event*`):** Pure Rust multi-touch touchpad and
+   USB mouse reader. Provides **pixel-smooth `/dev/fb0` pointer movement**,
+   calibrated touchpad sensitivity, **2-finger vertical scrolling**, and
+   **single-finger tap-to-click** (`< 220ms`), plus simultaneous USB mouse
+   support. Requires `input` group membership (then log out and back in; no
+   `gpm` needed):
+
+   ```sh
+   sudo usermod -aG input "$USER"
+   ```
+
+2. **GPM (`/dev/gpmctl`):** Zero extra user groups (`sudo apt install gpm`),
+   cell-snapped pointer, no 2-finger touchpad scroll.
+3. **Raw `/dev/input/mice`:** ImPS/2 4-byte wheel / 3-byte PS/2 fallback (also
+   requires `input` group membership).
+
+When `tty_touchpad_enabled: false`, BashMenu skips `evdev` and prefers GPM or
+`/dev/input/mice`. Event delivery from `evdev` and `/dev/input/mice` pauses
+automatically when you switch away to another virtual console (such as
+`Ctrl+Alt+F2`).
+
+**Pointer rendering, settings, and override:**
+
+- **Framebuffer pointer:** In `/dev/fb0` framebuffer mode, BashMenu renders a
+  12×17 arrow pointer directly onto the framebuffer (pixel-smooth with `evdev`
+  and `/dev/input/mice`).
+- **Text TTY pointer:** On plain text TTYs using `evdev` or `/dev/input/mice`
+  without GPM, BashMenu highlights the cell under the pointer with inverted
+  colors (when GPM is active on a text TTY, GPM draws its native text cursor).
+- **Interactive modal & `bashmenu.yml` settings:** Open **Options & Settings**
+  -> **Linux TTY Mouse & Touchpad Settings** (`{mouse_settings}` builtin
+  action, driven by `defaults/layouts/modal-mouse.html`), or configure keys in
+  `bashmenu.yml`:
+  - `settings.tty_mouse_enabled` (bool, default `true`)
+  - `settings.tty_touchpad_enabled` (bool, default `true`)
+  - `settings.tty_mouse_speed` (float `0.25`..=`3.0`, default `1.0`)
+  - `settings.tty_mouse_natural_scroll` (bool, default `false`)
+  - `settings.mouse_layout` / theme `mouse_layout` (optional custom HTML layout
+    overriding `defaults/layouts/modal-mouse.html`, customizable in `themeedit`
+    under **Mouse Settings Layout**)
+- **Disable override:** `BASHMENU_FB_DISABLE=1` no longer disables TTY mouse;
+  only `BASHMENU_TTY_MOUSE_DISABLE=1` or `settings.tty_mouse_enabled: false`
+  disables it.
 
 ## Customization
 

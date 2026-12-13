@@ -661,6 +661,40 @@ is loaded,
 .B bashmenu
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
 RGB color, including over full-resolution pixel wallpapers.
+.PP
+.B Linux Virtual Console (True TTY) Mouse & Touchpad Support:
+On bare Linux virtual consoles (/dev/tty1\-/dev/tty6), \fBbashmenu\fR,
+\fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, and
+\fBbmpager\fR automatically enable mouse support while remaining a zero-overhead
+no-op in desktop terminals, SSH, macOS, and Windows. When
+\fIsettings.tty_touchpad_enabled\fR is \fBtrue\fR (default), backends are
+prioritized as: (1) Linux \fBevdev\fR (\fI/dev/input/event*\fR) pure Rust
+multi-touch touchpad & USB mouse reader providing pixel-smooth \fI/dev/fb0\fR
+pointer movement, calibrated touchpad sensitivity, 2-finger vertical scrolling,
+single-finger tap-to-click (< 220ms), and simultaneous USB mouse support
+(requires \fIinput\fR group membership via \fBsudo usermod -aG input "$USER"\fR,
+then log out and back in; no \fBgpm\fR needed); (2) \fBgpm\fR over
+\fI/dev/gpmctl\fR (zero extra user groups via \fBsudo apt install gpm\fR,
+cell-snapped pointer, no 2-finger touchpad scroll); then (3) raw
+\fI/dev/input/mice\fR (ImPS/2 4-byte wheel / 3-byte PS/2 fallback; also requires
+\fIinput\fR group). Event delivery from \fBevdev\fR and \fI/dev/input/mice\fR
+automatically pauses when switching virtual consoles. Framebuffer mode
+(/dev/fb0) draws a 12x17 arrow pointer (pixel-smooth with \fBevdev\fR and
+\fI/dev/input/mice\fR); plain text TTYs invert the hovered cell under
+\fBevdev\fR or \fI/dev/input/mice\fR without GPM. \fBBASHMENU_FB_DISABLE=1\fR no
+longer disables TTY mouse; only \fBBASHMENU_TTY_MOUSE_DISABLE=1\fR or
+\fIsettings.tty_mouse_enabled: false\fR disables it. Configure options
+interactively via the \fBLinux TTY Mouse & Touchpad Settings\fR modal
+(\fB{mouse_settings}\fR builtin action in Options & Settings, driven by
+\fIdefaults/layouts/modal-mouse.html\fR) or in \fIbashmenu.yml\fR via
+\fIsettings.tty_mouse_enabled\fR (bool, default \fBtrue\fR),
+\fIsettings.tty_touchpad_enabled\fR (bool, default \fBtrue\fR),
+\fIsettings.tty_mouse_speed\fR (float \fB0.25\fR..=\fB3.0\fR, default \fB1.0\fR),
+\fIsettings.tty_mouse_natural_scroll\fR (bool, default \fBfalse\fR), and
+\fIsettings.mouse_layout\fR / theme \fImouse_layout\fR (optional custom HTML
+layout overriding \fIdefaults/layouts/modal-mouse.html\fR, customizable in
+\fBthemeedit\fR under "Mouse Settings Layout").
+.PP
 Pressing Ctrl+G toggles expansion of the help gutter immediately via keyboard; stationary mouse hover expansion delay for the help gutter is configured via
 .I settings.help_gutter_delay
 in seconds (default: 4.0; setting to 0 disables delay for instant expansion). When expanded, the help gutter dynamically increases row count to display all hidden shortcuts without affecting the fixed status gutter top border or visible menu items.
@@ -710,7 +744,7 @@ Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in 
 Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, menu, message/popup, info/imarkdown/imh/ihtml, theme_selector, layout_picker, note_layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
 .TP
 .B Built-in action macros (type: builtin)
-{help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}.
+{help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {mouse_settings}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}.
 .SH SECTION TYPES
 .TP
 .B submenu
@@ -742,7 +776,7 @@ Opens dynamic notes collection menu from YAML file ({notebooks_dir}/notes.yml).
 Supports interactive task-list checkboxes (navigate lines with UP/DOWN/k/j, toggle checkboxes with SPACE or click), show/hide completed tasks ([H]), Markdown/BBCode modal viewers, in-modal NoteEditorModal ([E]: Ctrl+S save, ESC cancel, Ctrl+A/C/X/V, Shift+Arrows selection, Ctrl+Left/Right word jump, Ctrl+Home/End) with smart list auto-formatting, full-screen bashedit ([F]/F3), OSC 52 copy ([C]), help gutter note creation ([INS]/Alt+N), renaming ([ALT+M]), deletion ([DEL]/Alt+D), atomic swap file crash recovery (.<stem>.note.<slug>.swp), and interactive 3-way merge conflict resolution ([Merge], [Overwrite], [Reload], [Save As]).
 .TP
 .B builtin
-Executes a built-in BashMenu action macro specified in \fBaction\fR (e.g., {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {env}, {export_config}, {import_config}).
+Executes a built-in BashMenu action macro specified in \fBaction\fR (e.g., {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {mouse_settings}, {env}, {export_config}, {import_config}).
 .TP
 .B confirm
 Launches Yes/No confirmation dialog box.
@@ -1039,7 +1073,7 @@ Double-brace escaping: renders literal {<placeholder>} without expanding its val
 .B {bashmenu_yml}, {bashmenu_mnu}, {bashmenu_themes}, {shortcuts_yml}, {cheat_yml}
 Full canonical paths to the currently loaded configuration, menu, theme, shortcuts, and cheatsheet YAML files.
 .TP
-.B {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}
+.B {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {mouse_settings}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}
 Built-in action macros usable anywhere macros or shortcuts are supported (including shortcuts.yml with type: builtin and bashmenu.mnu) to invoke core BashMenu actions, modals, configuration bundle export/import, and companion editors. {layout_picker} opens the shared HTML layout picker and saves the choice to settings.layout in bashmenu.yml. When description is omitted on a built-in shortcut, its label is automatically localized from locales/*.yml.
 .TP
 .B {color_mode}
@@ -1182,6 +1216,19 @@ Integer delta threshold between 0 and 128 (default: 0). Default 0 preserves full
 .TP
 .B quantization
 Color channel quantization step between 1 and 32 (default: 1). Default 1 retains full 24-bit TrueColor depth without banding.
+.PP
+.B Kitty Graphics Protocol Full-Resolution Wallpapers:
+In \fBKitty\fR, \fBGhostty\fR, and \fBWezTerm\fR (auto-detected via
+\fBKITTY_WINDOW_ID\fR, \fBGHOSTTY_RESOURCES_DIR\fR, \fBTERM\fR, or
+\fBTERM_PROGRAM\fR when not running on a Linux console, where \fI/dev/fb0\fR
+takes precedence), \fBbashmenu\fR uploads a scaled, opacity-blended PNG
+wallpaper behind the TUI text layer at \fBz = -1073741825\fR (< INT32_MIN / 2).
+Menu cells with \fBColor::Reset\fR remain transparent over the image while
+modals, toasts, and highlight bars stay solid and opaque on top. Wallpapers
+are cached per terminal size, pixel dimensions, theme background, and
+wallpaper config, and are cleared automatically on suspend or exit. Set
+\fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR to opt out and fall back to Unicode
+half-block or quarter-block rendering.
 .SH MODULARITY & PLUGINS
 .SS Dynamic Block Injection
 The inject_block type installs templates inside profile files (e.g. .bashrc).

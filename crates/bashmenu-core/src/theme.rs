@@ -557,6 +557,10 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shortcut_modal_layout: Option<String>,
 
+    /// Optional HTML layout template name for the Linux TTY mouse settings modal (`modal-mouse.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mouse_layout: Option<String>,
+
     /// Selection indicator symbol
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator: Option<String>,
