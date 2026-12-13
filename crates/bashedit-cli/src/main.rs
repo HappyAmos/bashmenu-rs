@@ -22,7 +22,7 @@ use bashmenu_tui::{
 };
 use clap::Parser;
 use crossterm::event::{
-    self, Event, KeyCode, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEventKind,
+    Event, KeyCode, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -1336,8 +1336,8 @@ fn main() -> Result<()> {
         };
 
         // 9. Event Handling
-        if event::poll(poll_dur)? {
-            let ev = event::read()?;
+        if bashmenu_tui::poll_event(poll_dur)? {
+            let ev = bashmenu_tui::read_event()?;
 
             // Ignore mouse movement and key release events to eliminate latency and tearing
             if let Event::Mouse(m) = &ev {

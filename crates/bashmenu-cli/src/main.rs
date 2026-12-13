@@ -40,7 +40,7 @@ use bashmenu_tui::{
     ThemePickerModal, ToastRack, ToggleChoice, ToggleModal, TransitionEffect, TransitionSpeed,
 };
 use clap::Parser;
-use crossterm::event::{self, Event, KeyCode};
+use crossterm::event::{Event, KeyCode};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1676,7 +1676,7 @@ fn main() -> Result<()> {
             && !pending_modal_grow
             && matches!(active_modal, ActiveModal::None)
             && coalesced_events < 12
-            && event::poll(Duration::ZERO).unwrap_or(false);
+            && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
 
         if defer_redraw_for_queued_input {
             coalesced_events += 1;
@@ -1826,11 +1826,11 @@ fn main() -> Result<()> {
             has_plugins,
         );
 
-        if pending_action.is_some() || event::poll(poll_timeout)? {
+        if pending_action.is_some() || bashmenu_tui::poll_event(poll_timeout)? {
             let ev = if pending_action.is_some() {
                 Event::FocusGained
             } else {
-                event::read()?
+                bashmenu_tui::read_event()?
             };
             if matches!(ev, Event::Key(_) | Event::Mouse(_) | Event::FocusGained) {
                 last_interaction = Instant::now();
@@ -1841,6 +1841,9 @@ fn main() -> Result<()> {
                         && !shortcut_dispatcher.is_leader_pending()
                         && menu_view.handle_mouse_move(m.column, m.row, area)
                     {
+                        need_redraw = true;
+                    }
+                    if bashmenu_tui::tty_mouse::is_active() {
                         need_redraw = true;
                     }
                     continue;

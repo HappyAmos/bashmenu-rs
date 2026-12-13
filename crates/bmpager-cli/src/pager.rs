@@ -10,8 +10,8 @@ use crate::links::{
 use bashmenu_core::t;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers, MouseButton,
-    MouseEvent, MouseEventKind,
+    DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -640,7 +640,7 @@ impl Pager {
     /// Reads the next terminal event, retrying transparently on `EINTR`.
     fn read_event_retry() -> std::io::Result<Event> {
         loop {
-            match event::read() {
+            match bashmenu_tui::read_event() {
                 Ok(ev) => return Ok(ev),
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(err) => return Err(err),
@@ -651,7 +651,7 @@ impl Pager {
     /// Polls for a pending terminal event, retrying transparently on `EINTR`.
     fn poll_event_retry(timeout: Duration) -> std::io::Result<bool> {
         loop {
-            match event::poll(timeout) {
+            match bashmenu_tui::poll_event(timeout) {
                 Ok(ready) => return Ok(ready),
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(err) => return Err(err),
@@ -742,6 +742,7 @@ impl Pager {
             keep_alt,
             restore_title: !keep_alt,
         };
+        let _tty_mouse_guard = bashmenu_tui::TtyMouseGuard::start();
 
         let prev_cols = self.cols;
         self.query_size();
@@ -1477,7 +1478,7 @@ impl Pager {
             print!("{}", modal_frame);
             out.flush()?;
 
-            if let Event::Key(key) = event::read()? {
+            if let Event::Key(key) = bashmenu_tui::read_event()? {
                 match key.code {
                     KeyCode::Up | KeyCode::Char('k') => {
                         sel = sel.saturating_sub(1);

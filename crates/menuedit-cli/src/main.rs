@@ -15,7 +15,7 @@ use bashmenu_tui::{
     ThemeActivity, ToastRack,
 };
 use clap::Parser;
-use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use menuedit_cli::{
     build_inspector_data, delete_item, export_menu_schema, find_item_mut, find_node_path,
     flatten_tree, get_type_badge, import_menu_schema, indent_item, insert_item_after,
@@ -1155,8 +1155,8 @@ fn main() -> Result<()> {
 
         toast_rack.tick();
 
-        if event::poll(Duration::from_millis(50))? {
-            let ev = event::read()?;
+        if bashmenu_tui::poll_event(Duration::from_millis(50))? {
+            let ev = bashmenu_tui::read_event()?;
             if let Event::Mouse(m) = &ev {
                 if m.kind == MouseEventKind::Moved {
                     let in_footer = geom.footer_rect.is_some_and(|fr| {

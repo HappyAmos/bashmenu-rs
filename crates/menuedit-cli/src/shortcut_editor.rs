@@ -13,7 +13,7 @@ use bashmenu_tui::{
     ConfirmModal, FilePickerModal, HelpGutterHover, HelpModal, ResolvedThemeStyles, TerminalGuard,
     TextInput, ThemeActivity, ToastRack,
 };
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -1911,7 +1911,7 @@ pub fn run_shortcut_editor_with_layout(
         ];
         let inner_w = area.width.saturating_sub(4) as usize;
 
-        if !event::poll(Duration::from_millis(50))? {
+        if !bashmenu_tui::poll_event(Duration::from_millis(50))? {
             let has_hidden = has_hidden_gutter_text(&help_items, inner_w, 2);
             if matches!(active_modal, ActiveShortcutModal::None)
                 && state
@@ -1936,7 +1936,7 @@ pub fn run_shortcut_editor_with_layout(
             }
             continue;
         }
-        let ev = event::read()?;
+        let ev = bashmenu_tui::read_event()?;
         if let Event::Key(k) = &ev {
             if k.kind == crossterm::event::KeyEventKind::Release {
                 continue;
@@ -1945,6 +1945,9 @@ pub fn run_shortcut_editor_with_layout(
         }
         if let Event::Mouse(m) = &ev {
             if m.kind == MouseEventKind::Moved {
+                if bashmenu_tui::tty_mouse::is_active() {
+                    need_redraw = true;
+                }
                 let gutter_y = area.height.saturating_sub(4);
                 let in_gutter = m.row >= gutter_y && m.row < area.height;
                 let has_hidden =
