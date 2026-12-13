@@ -313,6 +313,7 @@ enum InstallSource {
     /// Non-git local source build.
     Source,
     /// System package managed by `dpkg`/`apt`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Dpkg,
 }
 
