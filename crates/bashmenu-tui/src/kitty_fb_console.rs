@@ -16,10 +16,10 @@ use std::process::Command;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::style::Color;
 
-use crate::framebuffer::{
-    is_framebuffer_available, is_linux_console, FbKittyOverlay, FramebufferDevice,
-    PreconvertedFbImage,
-};
+#[cfg(target_os = "linux")]
+use crate::framebuffer::{is_framebuffer_available, is_linux_console};
+use crate::framebuffer::{FbKittyOverlay, FramebufferDevice, PreconvertedFbImage};
+#[cfg(target_os = "linux")]
 use crate::kitty_graphics::supports_kitty_graphics;
 
 /// Configuration options for launching [`run_kitty_fb_console`].
