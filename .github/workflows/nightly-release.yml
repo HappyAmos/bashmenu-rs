@@ -60,8 +60,8 @@ jobs:
           PKG_NAME="bashmenu-rs-${TAG}-${TARGET}"
           mkdir -p "${PKG_NAME}/bin"
 
-          # Copy all 8 workspace binaries
-          for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+          # Copy all 9 workspace binaries
+          for bin in bashmenu bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
             cp "target/${TARGET}/release/${bin}" "${PKG_NAME}/bin/"
           done
           (cd "${PKG_NAME}/bin" && ln -sf bashmenu bm)
