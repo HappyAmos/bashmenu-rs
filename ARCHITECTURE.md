@@ -89,7 +89,27 @@ bashmenu-rs/
 - **Wallpaper Compositor (`wallpaper.rs`)**:
   - `WallpaperCompositor` renders TrueColor half-block (`▀`) and quarter-block quadrant (`QUADRANT_GLYPHS`) backgrounds with aspect scaling (cover, fit, stretch, center, tile), brightness dimming, color clustering, quantization, and caching.
 - **Direct Linux Framebuffer Engine (`framebuffer.rs` & `fb_font.rs`)**:
-  - Self-contained `/dev/fb0` hardware rendering using Linux `ioctl(FBIOGET_VSCREENINFO)` / `ioctl(FBIOGET_FSCREENINFO)` and `mmap` for direct TrueColor and 16-bit RGB video RAM blitting on minimal Linux VT consoles, paired with `fb_font.rs` (`fontdue` TrueType/OpenType Nerd Font rasterization via `settings.framebuffer_font` / `BASHMENU_FB_FONT` and alpha-blending over full-resolution wallpapers, falling back to an 8x16 bitmap font and procedural box/block glyphs).
+  - Self-contained `/dev/fb0` hardware rendering using Linux
+    `ioctl(FBIOGET_VSCREENINFO)` / `ioctl(FBIOGET_FSCREENINFO)` and `mmap` for
+    direct TrueColor and 16-bit RGB video RAM blitting on minimal Linux VT
+    consoles, paired with `fb_font.rs` (`fontdue` TrueType/OpenType Nerd Font
+    rasterization via `settings.framebuffer_font` / `BASHMENU_FB_FONT` and
+    alpha-blending over full-resolution wallpapers, falling back to an 8x16
+    bitmap font and procedural box/block glyphs). When TTY mouse support is
+    active, `framebuffer.rs` composites a 12×17 arrow software pointer with
+    lossless backbuffer save/restore.
+- **Linux Virtual Console (TTY) Mouse Subsystem (`tty_mouse.rs`)**:
+  - Hybrid mouse input layer for bare Linux consoles (`/dev/tty1`–`/dev/tty6`),
+    shared across `bashmenu`, `bashedit`, `menuedit`, `shortcutedit`,
+    `themeedit` (via `TerminalGuard`), and `bmpager` (via `TtyMouseGuard`).
+    Delegates directly to `crossterm::event` with zero overhead outside Linux
+    consoles (desktop terminals, SSH, macOS, Windows) or when
+    `BASHMENU_TTY_MOUSE_DISABLE=1` is set.
+  - Prioritizes the `gpm` daemon over `/dev/gpmctl` (no extra groups) and
+    falls back to raw `/dev/input/mice` (4-byte ImPS/2 wheel knock with 3-byte
+    PS/2 read-only fallback, `input` group), pausing delivery when the process
+    VT is not foreground (`VT_GETSTATE`). On plain text TTYs without GPM,
+    `TerminalGuard::draw` inverts the hovered cell (`Modifier::REVERSED`).
 - **Visual Screen Transitions (`transition.rs` & `terminal.rs`)**:
   - Synchronized DEC Mode 2026 transitions (`TransitionEffect`: `Fade`, `Curtain`, `Dissolve`, `Matrix`, `SlideLeft`, `SlideRight`, `Blinds`, `Iris`, `WipeDown`, `Shatter`, `Vortex`, `Crt`, `Glitch`, `Instant`, `None`) executed via `draw_with_transition` and `draw_with_transition_out`, plus modal animations (`ModalAnimation`: `Zoom`, `Explode`, `Crt`, `Drop`, `Vortex`, `Glitch`, `None`) via `animate_modal_grow` and `animate_modal_shrink`. Occurs on application launch, menu page/submenu navigation, notebook changes, paging, modal dialogs, and application switches.
 - **Adaptive Color Depth Fallback (`style.rs`)**:

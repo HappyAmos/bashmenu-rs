@@ -124,6 +124,15 @@ BashMenu detects your platform, color depth, and terminal session at startup:
   (`/dev/tty1`–`/dev/tty6`, `TERM=linux`), `bashmenu --image` renders TrueColor
   (32-bit) and 16-bit (RGB565) wallpaper backgrounds directly via Linux
   framebuffer `ioctl` and `mmap` calls—no `fbterm` or `kmscon` required.
+- **Linux virtual console (TTY) mouse support:** On true Linux consoles
+  (`/dev/tty1`–`/dev/tty6`), `bashmenu`, `bashedit`, `menuedit`,
+  `shortcutedit`, `themeedit`, and `bmpager` automatically attach to GPM
+  (`/dev/gpmctl`) or fall back to raw `/dev/input/mice` (ImPS/2 wheel / PS/2,
+  requiring `input` group membership). Framebuffer mode draws a 12×17 arrow
+  pointer; plain text TTYs invert the hovered cell under raw `/dev/input/mice`.
+  Set `BASHMENU_TTY_MOUSE_DISABLE=1` to disable TTY mouse support. Outside
+  Linux consoles (desktop terminals, SSH, macOS, Windows), it is a
+  zero-overhead no-op. See [bashmenu.md](bashmenu.md#framebuffer) for setup.
 
 ---
 

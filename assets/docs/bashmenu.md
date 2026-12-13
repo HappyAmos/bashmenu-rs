@@ -11,7 +11,7 @@
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
-- [Linux Framebuffer Mode (`--image`)](#framebuffer)
+- [Linux Console: Framebuffer (`--image`) & TTY Mouse](#framebuffer)
 - [Related Configuration Files](#related-files)
 
 ---
@@ -174,11 +174,48 @@ For the complete tag, form widget, and UI-RPC specification, see
 ---
 
 <a id="framebuffer"></a>
-## Linux Framebuffer Mode (`--image`)
+## Linux Console: Framebuffer (`--image`) & TTY Mouse
 
 On a Linux virtual console (TTY), pass `-i` / `--image` (or set
 `settings.framebuffer` in `bashmenu.yml`) to render full-resolution
-TrueColor wallpapers directly to `/dev/fb0`.
+TrueColor wallpapers directly to `/dev/fb0`. Set `settings.framebuffer_font`
+(or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
+`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output.
+
+### Linux Virtual Console (True TTY) Mouse Support
+
+Bare Linux virtual consoles (`/dev/tty1`–`/dev/tty6`) do not emit terminal
+mouse escape sequences on `stdin`. BashMenu automatically enables native TTY
+mouse support across `bashmenu`, `bashedit`, `menuedit`, `themeedit`,
+`bmpager`, and `shortcutedit` on true Linux consoles while acting as a
+zero-overhead no-op in desktop terminals (`gnome-terminal`, SSH, macOS, and
+Windows).
+
+Backends are tried in priority order:
+
+1. **GPM (`/dev/gpmctl` — recommended):** Install and run `gpm` (for example,
+   `sudo apt install gpm`). No extra user groups are required.
+2. **Raw `/dev/input/mice` fallback:** Uses the 4-byte ImPS/2 wheel protocol
+   with a 3-byte PS/2 read-only fallback when GPM is unavailable. Grant read
+   access by adding your user to the `input` group and logging back in:
+
+   ```bash
+   sudo usermod -aG input "$USER"
+   ```
+
+   Event delivery pauses automatically when you switch away to another virtual
+   console (`Ctrl+Alt+F2`).
+
+Pointer rendering and troubleshooting:
+
+- **Framebuffer pointer:** On `/dev/fb0`, BashMenu draws a 12×17 arrow pointer
+  directly onto the framebuffer.
+- **Text TTY pointer:** When using raw `/dev/input/mice` without GPM on a
+  plain text TTY, BashMenu highlights the cell under the cursor with inverted
+  colors (`TerminalGuard` tools). With GPM on a text TTY, GPM draws its native
+  text cursor.
+- **Emergency disable:** Export `BASHMENU_TTY_MOUSE_DISABLE=1` to disable TTY
+  mouse handling without affecting other terminal features.
 
 ---
 

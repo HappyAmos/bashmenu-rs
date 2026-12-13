@@ -661,6 +661,20 @@ is loaded,
 .B bashmenu
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
 RGB color, including over full-resolution pixel wallpapers.
+.PP
+.B Linux Virtual Console (True TTY) Mouse Support:
+On bare Linux virtual consoles (/dev/tty1\-/dev/tty6), \fBbashmenu\fR,
+\fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, and
+\fBbmpager\fR automatically enable mouse support while remaining a zero-overhead
+no-op in desktop terminals, SSH, macOS, and Windows. Backends are prioritized
+as: (1) \fBgpm\fR over \fI/dev/gpmctl\fR (no extra user groups required), then
+(2) raw \fI/dev/input/mice\fR (ImPS/2 4-byte wheel protocol with 3-byte PS/2
+read-only fallback; requires \fIinput\fR group membership and automatically pauses
+when switching virtual consoles). Framebuffer mode (/dev/fb0) draws a 12x17
+arrow pointer; plain text TTYs invert the hovered cell under raw
+\fI/dev/input/mice\fR without GPM. Set \fBBASHMENU_TTY_MOUSE_DISABLE=1\fR to
+disable Linux TTY mouse handling.
+.PP
 Pressing Ctrl+G toggles expansion of the help gutter immediately via keyboard; stationary mouse hover expansion delay for the help gutter is configured via
 .I settings.help_gutter_delay
 in seconds (default: 4.0; setting to 0 disables delay for instant expansion). When expanded, the help gutter dynamically increases row count to display all hidden shortcuts without affecting the fixed status gutter top border or visible menu items.
