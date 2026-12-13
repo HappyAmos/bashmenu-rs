@@ -43,11 +43,23 @@ I welcome contributors to help find bugs, do multi-platform testing, write trans
 
 ### Quick Install (Pre-Built Binaries)
 
-Install the latest release on Linux or macOS with `get.sh`:
+Install the latest stable release on Linux or macOS with `get.sh`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
 ```
+
+**Nightly / Development (rolling pre-release):**
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh -s -- --version nightly
+```
+
+This installs the rolling `nightly` pre-release (Linux
+`x86_64-unknown-linux-musl`, built manually from `dev` via
+`.github/workflows/nightly-release.yml`). It is marked as a GitHub pre-release
+so default `get.sh` installs stay on the latest stable release.
 
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the
@@ -135,6 +147,47 @@ bm --locale es_es
 ```
 
 BashMenu tries to autodetect language when it starts up, but if it fails, you can set it manually, and permanently by going to `Options & Settings`, and clicking `Language / Locale`. 
+
+## Linux Console (TTY) & Framebuffer
+
+On a bare Linux virtual console (`/dev/tty1`–`/dev/tty6`), BashMenu supports
+both direct `/dev/fb0` framebuffer graphics and native mouse input without
+requiring X11, Wayland, `kmscon`, or `fbterm`.
+
+- **Framebuffer graphics (`/dev/fb0`):** Pass `-i` / `--image` (or set
+  `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
+  wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
+  `BASHMENU_FB_FONT`).
+- **Virtual console mouse support:** Works automatically across all five
+  interactive TUI tools (`bashmenu`, `bashedit`, `menuedit`, `themeedit`, and
+  `bmpager`, as well as `shortcutedit`), while remaining a zero-overhead no-op
+  in desktop terminals (`gnome-terminal`, SSH, macOS, and Windows).
+
+BashMenu selects a TTY mouse backend in priority order:
+
+1. **GPM (`/dev/gpmctl` — recommended):** Install and start the `gpm` daemon
+   (for example, `sudo apt install gpm`). No extra user groups are required.
+2. **Raw `/dev/input/mice` fallback:** Used automatically if GPM is not
+   running. Uses the 4-byte ImPS/2 scroll-wheel protocol with a 3-byte PS/2
+   read-only fallback. Add your user to the `input` group and log out and back
+   in so BashMenu can read the device:
+
+   ```bash
+   sudo usermod -aG input "$USER"
+   ```
+
+   Raw mouse delivery pauses automatically when you switch away to another
+   virtual console (such as `Ctrl+Alt+F2`).
+
+**Pointer rendering and override:**
+
+- In `/dev/fb0` framebuffer mode, BashMenu renders a 12×17 arrow pointer
+  directly onto the framebuffer.
+- On plain text TTYs using raw `/dev/input/mice` without GPM, BashMenu
+  highlights the cell under the pointer with inverted colors (when GPM is
+  active on a text TTY, GPM draws its own native text cursor).
+- Set `BASHMENU_TTY_MOUSE_DISABLE=1` in your environment to disable Linux TTY
+  mouse handling if needed.
 
 ## Customization
 
