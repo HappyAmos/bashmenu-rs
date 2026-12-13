@@ -132,6 +132,7 @@ plugins, modals, and `[IMH]` documents.
 | `{note_layout}` | Active HTML note layout name without `.html` (e.g., `note-layout`). |
 | `{note_layout_file}` | Full path to the active HTML note layout file. |
 | `{version}` | Application version string. |
+| `{build}` | Compile-time build channel and short Git commit hash (e.g., `Weekly: 7fe8957`, `Nightly: 7fe8957`, or `Dev: 7fe8957`). |
 | `{color_mode}` | Detected terminal color depth (`3-bit (8 color)`, `16 color`, `256 color`, `truecolor`). |
 | `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, `serial console (tty)`, `system console`, or `non-tty`). |
 | `{window_width}`, `{window_height}`, `{screen_width}` | Current viewport width/height and full screen width in columns/rows. |
@@ -161,6 +162,7 @@ Use these in `shortcuts.yml` (`type: builtin`) or `bashmenu.mnu` (`type: builtin
 | `{theme_picker}` | Open the interactive theme selector modal. |
 | `{layout_picker}` | Open the HTML menu layout picker modal. |
 | `{note_layout_picker}` | Open the HTML note layout picker modal. |
+| `{mouse_settings}` | Open the Linux TTY mouse and touchpad settings modal. |
 | `{text_editor}` | Launch `bashedit` text editor. |
 | `{menu_editor}` | Launch `menuedit` menu editor. |
 | `{refresh}` | Refresh menu, plugins, and command cache. |

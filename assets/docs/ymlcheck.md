@@ -44,7 +44,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-H`, `--layout` | `--html` | Validate any of the 16 app or modal layout templates (`layouts/*.html`). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version information and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-l`) are
 mutually exclusive.
@@ -84,9 +84,9 @@ mutually exclusive.
     `slow`, or any positive integer ms (`> 0`; clamped to `50..2000` ms at
     runtime).
 - **`-m` / `--menu`:** Checks `bashmenu.mnu` hierarchy and verifies every
-  item `type` (including `builtin`), `execution_mode`, `window_percent`,
-  `tabstop`, `submenu` block, `radio` `key` or `action`, and `inject_block`
-  `template` and `target` fields.
+  item `type` (including `builtin`), `execution_mode` (`console`, `streaming`,
+  `interactive`, `kitty_console`), `window_percent`, `tabstop`, `submenu` block,
+  `radio` `key` or `action`, and `inject_block` `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, and `toast.style`.

@@ -190,7 +190,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `masked` | bool | Mask typed characters with `*` in config/param prompts. |
 | `no_formatting` | bool | Disable BBCode tag parsing for this item. |
 | `start_dir` | string | Working directory for execution. |
-| `execution_mode` / `exec_mode` | string | `console`, `streaming`, or `interactive` (legacy `stream: true` aliases `streaming`). |
+| `execution_mode` / `exec_mode` | string | `console`, `kitty_console`, `streaming`, or `interactive` (legacy `stream: true` aliases `streaming`). |
 | `window_percent` | uint | Floating modal size (`20..=100`). |
 | `show_command` | bool | Pin `$ <command>` row in floating console. |
 | `interactive` | bool | Requires interactive session. |
@@ -417,7 +417,7 @@ my_theme:
 | `command` / `script` / `file` | string | — | Explicit type-specific target aliases. |
 | `title` / `message` / `prompt` | string | — | Modal or toast text overrides. |
 | `start_dir` | string | — | Working directory for execution. |
-| `execution_mode` | string | `console` | `console`, `streaming`, or `interactive`. |
+| `execution_mode` | string | `console` | `console`, `kitty_console`, `streaming`, or `interactive`. |
 | `window_percent` | uint | — | Floating modal size (`20..=100`). |
 | `quiet` | bool | `false` | Suppress pause prompt in console mode. |
 | `alt_buffer` | bool | `true` | Run in alternate screen buffer. |
@@ -428,13 +428,14 @@ my_theme:
 
 ### Built-In Action Macros (`type: builtin`)
 
-When `type: builtin` is set, `action` accepts any of these 17 macros (and
+When `type: builtin` is set, `action` accepts any of these 18 macros (and
 omitting `description` auto-fills the localized label):
 
 `{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
-`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`,
-`{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`,
-`{select}`, `{toggle_gutter}`, `{export_config}`, `{import_config}`.
+`{mouse_settings}`, `{text_editor}`, `{menu_editor}`, `{refresh}`,
+`{keys_toggle}`, `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`,
+`{env}`, `{back}`, `{select}`, `{toggle_gutter}`, `{export_config}`,
+`{import_config}`.
 
 ### Example `shortcuts.yml`
 

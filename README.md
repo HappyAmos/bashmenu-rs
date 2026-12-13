@@ -32,17 +32,21 @@ You can install pre-built release binaries in one command with `get.sh` (or via 
 
 I welcome contributors to help find bugs, do multi-platform testing, write translations, provide feedback, etc.
 
-- **Interactive Companion Tool Suite**:
-  - `bashmenu` (`bm`): Main interactive menu system with nested submenus. Also acts as the engine for interactive Markdown/HTML.
+- **Interactive Companion Tool Suite (9 binaries):**
+  - `bashmenu` (`bm`): Main interactive menu system with nested submenus. Also
+    acts as the engine for interactive Markdown/HTML.
+  - `bm-kitty`: Standalone Kitty Graphics Protocol terminal wrapper for bare
+    Linux TTYs (`/dev/fb0`), with zero-overhead passthrough in Kitty, Ghostty,
+    and WezTerm.
   - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and type mutation.
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
   - `themeedit`: Visual theme & palette editor with 256/Truecolor color picker, CP437 ASCII picker, and split-screen live preview.
   - `bashedit`: Terminal text editor with universal clipboard, limited syntax highlighting, and auto-indent.
   - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing,
     hyperlinks, inline image support (full-resolution PNGs in Kitty, Ghostty,
-    and WezTerm, plus Unicode half-block fallback for PNG, JPEG, WebP, animated
-    GIF, SVG/SVGZ, and opt-in `--remote-images`), soft word wrap, and editing
-    shortcuts.
+    and WezTerm, plus single-pass `/dev/fb0` pixel PNGs on Linux consoles and
+    Unicode half-block fallback for PNG, JPEG, WebP, animated GIF, SVG/SVGZ,
+    and opt-in `--remote-images`), soft word wrap, and editing shortcuts.
   - `cheat`: CLI Markdown cheatsheet search engine and viewer.
   - `ymlcheck`: Stand-alone YAML schema validator and configuration linter.
 
@@ -246,7 +250,10 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
 - **Framebuffer graphics (`/dev/fb0`):** Pass `-i` / `--image` (or set
   `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
   wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
-  `BASHMENU_FB_FONT`).
+  `BASHMENU_FB_FONT`). `bmpager` automatically uses `/dev/fb0` TrueColor
+  rendering with single-pass inline pixel PNGs on Linux consoles, and `bm-kitty`
+  (or `execution_mode: kitty_console`) runs Kitty Graphics Protocol apps on
+  `/dev/fb0` with native passthrough in Kitty, Ghostty, and WezTerm.
 - **Virtual console mouse support:** Works automatically across all six
   interactive TUI tools (`bashmenu`, `bashedit`, `menuedit`, `shortcutedit`,
   `themeedit`, and `bmpager`), while remaining a zero-overhead no-op in
@@ -338,7 +345,11 @@ If you don't like the preconfigured keyboard shortcuts, you can always change th
 
 ![Popup Shell](assets/images/popup-shell.png)
 
-You can launch shell scripts or commands in a couple of different ways. First, in a full-screen console that can optionally pause on script/command completion. Second, you can launch a script in a popup modal in two ways: streaming mode, where the command runs in the background and its output is printed to the popup form (fine for quick-running scripts, such as `hostname -I`), or a popup terminal modal, which is basically a small terminal running inside your terminal.
+You can launch shell scripts or commands in four ways: full-screen console
+(with optional completion pause), `bm-kitty Console` (`kitty_console` — native
+passthrough in Kitty/Ghostty/WezTerm or `/dev/fb0` Kitty Graphics on bare Linux
+TTYs), streaming mode (background output printed to a popup modal), or an
+interactive floating PTY modal terminal.
 
 ![MenuEdit](assets/images/menuedit.png)
 
@@ -384,7 +395,7 @@ The project is structured as a multi-crate Cargo workspace:
 crates/
 ├── bashmenu-core/    # Shared data models (Serde), macro engine, glyphs, plugin runner, notebooks
 ├── bashmenu-tui/     # Reusable Ratatui widgets, custom borders, modals, wallpaper, transitions, fb
-├── bashmenu-cli/     # Main 'bashmenu' binary
+├── bashmenu-cli/     # Main 'bashmenu' and 'bm-kitty' binaries
 ├── ymlcheck-cli/     # Standalone 'ymlcheck' validator binary
 ├── menuedit-cli/     # Visual 'menuedit' and 'shortcutedit' binaries
 ├── themeedit-cli/    # Visual 'themeedit' palette editor binary

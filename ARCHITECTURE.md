@@ -29,7 +29,7 @@ bashmenu-rs/
 └── crates/
     ├── bashmenu-core/            # Shared data models, Serde loaders, macro & plugin engines, notebooks
     ├── bashmenu-tui/             # Reusable Ratatui widgets, custom borders, modals, wallpaper, transitions, fb
-    ├── bashmenu-cli/             # Main interactive application executable (bashmenu / bm)
+    ├── bashmenu-cli/             # Main app (bashmenu / bm) and Kitty TTY wrapper (bm-kitty)
     ├── ymlcheck-cli/             # YAML schema validator and configuration linter (ymlcheck)
     ├── menuedit-cli/             # Visual menu tree editor (menuedit) & shortcut editor (shortcutedit)
     ├── themeedit-cli/            # Visual theme & palette editor with split preview (themeedit)
@@ -57,7 +57,13 @@ bashmenu-rs/
   Linux TTY mouse/touchpad settings (`settings.tty_mouse_enabled`,
   `settings.tty_touchpad_enabled`, `settings.tty_mouse_speed`,
   `settings.tty_mouse_natural_scroll`).
-- **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, and confirmation dialogs. Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
+- **Compile-Time Build Metadata (`build.rs`, `lib.rs`)**:
+  - Stamps `BASHMENU_BUILD_CHANNEL` (`Weekly`, `Nightly`, or `Dev`),
+    `BASHMENU_BUILD_COMMIT` (short 7-char Git SHA via `BASHMENU_GIT_SHA` or
+    `git rev-parse --short=7 HEAD`), `BASHMENU_BUILD_INFO` (`"<Channel>: <sha>"`),
+    and `FULL_VERSION` (`"<version> | <Channel>: <sha>"`), used by `-V` /
+    `--version` across all 9 workspace binaries.
+- **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, confirmation dialogs, and all four `ExecutionMode` variants (`Console`, `KittyConsole`, `Streaming`, `Interactive`). Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
 - **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
 - **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`, `ShortcutEntry`). Enforces key normalization (`normalize_key_spec`), chord validation, and header comment preservation (`SHORTCUTS_HEADER`).
 - **`notebook.rs`**: Parses YAML notebooks (`Notebook`, `NotebookNote`) with markdown formatting, multi-line notes, and CRUD state management. Handles swap files (`.<stem>.note.<slug>.swp`) and non-conflicting 3-way line merges (`merge_note_content`) with conflict markers.
@@ -67,7 +73,7 @@ bashmenu-rs/
   1. CP437 ASCII `{ascii:NNN}` lookup (0..=255).
   2. Adaptive `{nf:[char]:[nerd]:[emoji]}` glyph resolver based on `use_nerd_fonts`.
   3. Environment variables `{env:NAME}`.
-  4. Runtime builtins (`{home}`, `{dev_dir}`/`{dev}`, `{defaults_dir}`/`{defaults}`, `{config_dir}`/`{config}`, `{scripts_dir}`/`{scripts}`, `{templates_dir}`/`{templates}`, `{notebooks_dir}`/`{notebooks}`, `{fonts_dir}`/`{fonts}`, `{cache_dir}`/`{cache}`, `{shortcuts_file}`/`{shortcuts}`, `{layout}`, `{layout_file}`, `{note_layout}`, `{note_layout_file}`, `{locale}`, `{color_mode}`, `{tty_mode}`, `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}`, `{user}`, `{host}`, `{user-mode}`, `{version}`, `{theme}`, `{divider}`, `{window_width}`, `{window_height}`, `{screen_width}`, `{date}`, `{time_*}`, `{date_time_*}`, `{utc_seconds}`, `{localip}`, `{battery}`, `{battery_stat}`, and profile paths).
+  4. Runtime builtins (`{home}`, `{dev_dir}`/`{dev}`, `{defaults_dir}`/`{defaults}`, `{config_dir}`/`{config}`, `{scripts_dir}`/`{scripts}`, `{templates_dir}`/`{templates}`, `{notebooks_dir}`/`{notebooks}`, `{fonts_dir}`/`{fonts}`, `{cache_dir}`/`{cache}`, `{shortcuts_file}`/`{shortcuts}`, `{layout}`, `{layout_file}`, `{note_layout}`, `{note_layout_file}`, `{locale}`, `{color_mode}`, `{tty_mode}`, `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}`, `{user}`, `{host}`, `{user-mode}`, `{version}`, `{build}`, `{theme}`, `{divider}`, `{window_width}`, `{window_height}`, `{screen_width}`, `{date}`, `{time_*}`, `{date_time_*}`, `{utc_seconds}`, `{localip}`, `{battery}`, `{battery_stat}`, and profile paths).
   5. Dot-notation configuration paths (`{user.<key>}`, `{settings.<key>}`, `{app.<key>}`).
   6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{env}` / `{environment}` (environment overview modal), `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` (Markdown/`[IMH]` modal), `{menu: <path>}` (linked external `.mnu` submenu), `{concat: ...}`, `{message:...}`, `{param}`, `{file_picker}` / `{dir_picker}`, `{toast:SECS:"MSG"}`, and `{{...}}` double-brace escaping.
 - **Strict 4-Column Icon Slot Invariant**:
@@ -135,9 +141,23 @@ bashmenu-rs/
     consoles, paired with `fb_font.rs` (`fontdue` TrueType/OpenType Nerd Font
     rasterization via `settings.framebuffer_font` / `BASHMENU_FB_FONT` and
     alpha-blending over full-resolution wallpapers, falling back to an 8x16
-    bitmap font and procedural box/block glyphs). When TTY mouse support is
-    active, `framebuffer.rs` composites a 12×17 arrow software pointer with
-    lossless backbuffer save/restore.
+    bitmap font and procedural box/block glyphs). Also provides single-pass
+    inline pixel PNG overlay compositing (`prepare_inline_image()`,
+    `render_buffer_with_overlays()`) used by `bmpager` and z-ordered frame
+    compositing (`render_kitty_frame()`) used by `kitty_fb_console.rs`. When
+    TTY mouse support is active, `framebuffer.rs` composites a 12×17 arrow
+    software pointer with lossless backbuffer save/restore.
+- **Linux `/dev/fb0` Kitty Graphics Terminal Wrapper (`kitty_fb_console.rs`)**:
+  - Powers both `bm-kitty` and `ExecutionMode::KittyConsole` (`kitty_console`).
+    On Kitty, Ghostty, and WezTerm (or non-Linux hosts), passes commands through
+    natively with zero overhead. On bare Linux consoles with `/dev/fb0`
+    (`should_use_fb_kitty_console()`), spawns the child inside a POSIX PTY with
+    `TERM=xterm-kitty`, `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and
+    pixel `winsize`, intercepts Kitty Graphics Protocol APC commands
+    (`\x1b_G...\x1b\\`), decodes RGB/RGBA/PNG payloads (direct base64, file,
+    temp file, or POSIX shared memory), and composites z-ordered images, the
+    `vt100` cell grid, and the software mouse cursor onto `/dev/fb0` in a single
+    pass.
 - **Linux Virtual Console (TTY) Mouse Subsystem (`tty_mouse.rs`)**:
   - Hybrid mouse and multi-touch touchpad layer for bare Linux consoles
     (`/dev/tty1`–`/dev/tty6`), shared across `bashmenu`, `bashedit`,
@@ -183,12 +203,16 @@ bashmenu-rs/
 ### 3.5 Standalone & Companion CLI Tools
 - **`bashmenu` (`bm`)**: Primary interactive menu system with submenu stacks,
   dynamic plugin rendering, visual transitions, screensavers, child process
-  suspension, config bundle `--export`/`--import`, standalone
-  `--imarkdown`/`--imh`, `-i`/`--image`, `-l`/`--locale`, `--no-config`,
-  `-N`/`--no-save`, and in-place `--update` (`--weekly`/`--stable`,
-  `--nightly`, `--update-version`, `--merge`/`--merge-menu`, `--update-menu`,
-  `--force-binary`) with `.install-meta` (`mode=binary|git|source`) and
-  `dpkg -S` source detection.
+  suspension (including `kitty_console` via `kitty_fb_console.rs`), config
+  bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`,
+  `-i`/`--image`, `-l`/`--locale`, `--no-config`, `-N`/`--no-save`, and in-place
+  `--update` (`--weekly`/`--stable`, `--nightly`, `--update-version`,
+  `--merge`/`--merge-menu`, `--update-menu`, `--force-binary`) with
+  `.install-meta` (`mode=binary|git|source`) and `dpkg -S` source detection.
+- **`bm-kitty`**: Standalone Kitty Graphics Protocol terminal wrapper (`--font`,
+  `-c`/`--config`, `-V`/`--version`, `<COMMAND>...`). Passes through natively
+  on Kitty/Ghostty/WezTerm and wraps commands in `/dev/fb0` Kitty Graphics
+  emulation on bare Linux TTYs.
 - **`menuedit`**: Visual menu hierarchy tree editor with submenu dive/return, add/edit/delete/move actions, and type mutation.
 - **`shortcutedit` (`menuedit --shortcuts`)**: Split-screen keyboard shortcuts editor with chord capture (`KeyCaptureModal`), leader configuration, and execution mode selection.
 - **`themeedit`**: Visual theme & palette editor with split-screen live preview, 2D color/ASCII pickers, wallpaper background configuration modal with cursor inversion, and `<Ctrl+S>` direct disk save.
@@ -197,13 +221,15 @@ bashmenu-rs/
   parsing, fenced code block framing, OSC 8 clickable hyperlinks, inline image
   rendering (full-resolution PNGs via Kitty Graphics Protocol in Kitty,
   Ghostty, and WezTerm with single-upload caching, smooth vertical scroll
-  cropping, help-modal placement clearing, and exit/resize cleanup, plus
-  automatic Unicode half-block fallback for PNG/JPEG/WebP/animated GIF/SVG/SVGZ
-  and non-TTY pipes or `BASHMENU_KITTY_GRAPHICS_DISABLE=1`, and opt-in
-  `--remote-images` / `--base-dir`), intentional omission of background
-  wallpapers for maximum readability, `-i`/`--imh`/`--html`, `-t`/`--tty`,
-  `--theme`, `--syntax`/`--no-syntax`, `-N`/`--no-save`, search navigation, and
-  vim-like keybindings.
+  cropping, help-modal placement clearing, and exit/resize cleanup; native
+  `/dev/fb0` TrueColor UI and single-pass inline pixel PNG overlays on bare
+  Linux TTYs unless `BASHMENU_FB_DISABLE=1`; plus automatic Unicode half-block
+  fallback for PNG/JPEG/WebP/animated GIF/SVG/SVGZ and non-TTY pipes or
+  `BASHMENU_KITTY_GRAPHICS_DISABLE=1`, and opt-in `--remote-images` /
+  `--base-dir`), intentional omission of background wallpapers for maximum
+  readability, `-i`/`--imh`/`--html`, `-t`/`--tty`, `--theme`,
+  `--syntax`/`--no-syntax`, `-N`/`--no-save`, search navigation, and vim-like
+  keybindings.
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,

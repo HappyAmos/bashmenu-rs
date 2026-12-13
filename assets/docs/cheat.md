@@ -45,7 +45,7 @@ cheat --web curl
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-N`, `--no-save` | — | Load config normally, but block saving or creating `cheat.yml`. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version information and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 

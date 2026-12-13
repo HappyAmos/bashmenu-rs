@@ -24,7 +24,7 @@
 `bashmenu` is the main terminal user interface (TUI) menu launcher for
 BashMenu. It displays hierarchical menus from `bashmenu.mnu`, runs shell
 commands and scripts, renders background plugins, and opens companion tools
-(`bashedit`, `menuedit`, `themeedit`, `shortcutedit`, and `bmpager`).
+(`bashedit`, `menuedit`, `themeedit`, `shortcutedit`, `bmpager`, and `bm-kitty`).
 
 ![Main menu preview](../images/main-menu.png)
 
@@ -64,7 +64,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version information and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -85,10 +85,15 @@ You can also launch it with the `bm` symlink created by the installer.
 <a id="execution-modes"></a>
 ## Execution Modes and Modals
 
-Menu items run in one of three modes:
+Menu items run in one of four modes:
 
 - **Console (`console`):** Suspends the TUI and runs in the terminal (using
   an alternate buffer unless `alt_buffer: false`).
+- **bm-kitty Console (`kitty_console`):** Passes through natively with zero
+  overhead on **Kitty**, **Ghostty**, and **WezTerm**, or automatically wraps
+  execution in the `/dev/fb0` Kitty Graphics Protocol terminal engine on bare
+  Linux TTYs. Also available standalone as `bm-kitty [--font <FONT>]
+  [-c <CONFIG>] <COMMAND>...`.
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
 - **Interactive (`interactive`):** Runs inside a floating pseudo-terminal
@@ -130,7 +135,7 @@ memory.
 paths:
 
 - **Paths & Environment:** `{home}`, `{config_dir}`, `{defaults_dir}`,
-  `{scripts_dir}`, `{dev_dir}`, `{env:VAR}`
+  `{scripts_dir}`, `{dev_dir}`, `{version}`, `{build}`, `{env:VAR}`
 - **Configuration:** `{theme}`, `{layout}`, `{layout_file}`,
   `{note_layout}`, `{note_layout_file}`, `{app.<key>}`, `{settings.<key>}`,
   `{user.<key>}`

@@ -14,6 +14,7 @@ specification, or feature guide.
 | Chapter | Tool | Summary |
 | :--- | :--- | :--- |
 | [bashmenu.md](bashmenu.md) | `bashmenu` (`bm`) | Main interactive menu engine, CLI flags, navigation, execution modes, and framebuffer mode. |
+| [bashmenu.md](bashmenu.md#execution-modes) | `bm-kitty` | Standalone Kitty Graphics Protocol terminal wrapper (`/dev/fb0` on Linux TTYs, native passthrough in Kitty/Ghostty/WezTerm). |
 | [menuedit.md](menuedit.md) | `menuedit` | Visual menu tree editor, property inspector, import/export (`F6`/`F7`), and `--merge`. |
 | [bashedit.md](bashedit.md) | `bashedit` | Built-in text editor with syntax highlighting, spell check (`F10`/`F12`), and swap recovery. |
 | [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |

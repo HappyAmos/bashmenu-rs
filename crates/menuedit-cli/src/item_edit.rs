@@ -829,25 +829,11 @@ impl ItemEditModal {
             .map(|t| t.to_string())
             .unwrap_or_else(|| "4".to_string());
 
-        let is_stream = item
-            .extra
-            .get("stream")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-            || item.interactive == Some(false);
-        let is_interactive = item.extra.get("exec_mode").and_then(|v| v.as_str())
-            == Some("interactive")
-            || item
-                .extra
-                .get("floating")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-        let exec_mode = if is_stream {
-            0
-        } else if is_interactive {
-            1
-        } else {
-            2
+        let exec_mode = match item.execution_mode() {
+            bashmenu_core::ExecutionMode::Streaming => 0,
+            bashmenu_core::ExecutionMode::Interactive => 1,
+            bashmenu_core::ExecutionMode::Console => 2,
+            bashmenu_core::ExecutionMode::KittyConsole => 3,
         };
 
         let window_percent_val = item
@@ -1106,7 +1092,7 @@ impl ItemEditModal {
                     controls.push(FocusControl::WindowPercentInput);
                     controls.push(FocusControl::ShowCommandChk);
                 }
-                if self.exec_mode == 2 {
+                if self.exec_mode == 2 || self.exec_mode == 3 {
                     controls.push(FocusControl::AltBufferChk);
                 }
                 controls.push(FocusControl::QuietChk);
@@ -1492,11 +1478,11 @@ impl ItemEditModal {
             }
             FocusControl::ExecModeSelector => match code {
                 KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('k') => {
-                    self.exec_mode = (self.exec_mode + 2) % 3;
+                    self.exec_mode = (self.exec_mode + 3) % 4;
                     return ItemEditResult::Continue;
                 }
                 KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('j') | KeyCode::Char(' ') => {
-                    self.exec_mode = (self.exec_mode + 1) % 3;
+                    self.exec_mode = (self.exec_mode + 1) % 4;
                     return ItemEditResult::Continue;
                 }
                 KeyCode::Char('1') => {
@@ -1509,6 +1495,10 @@ impl ItemEditModal {
                 }
                 KeyCode::Char('3') => {
                     self.exec_mode = 2;
+                    return ItemEditResult::Continue;
+                }
+                KeyCode::Char('4') => {
+                    self.exec_mode = 3;
                     return ItemEditResult::Continue;
                 }
                 _ => {}
@@ -1858,10 +1848,10 @@ impl ItemEditModal {
                                 self.toggle_checkbox(*ctrl);
                             }
                         }
-                        FormRow::ExecMode { mode, .. } => {
+                        FormRow::ExecMode { .. } => {
                             if is_left_down {
                                 self.set_focus(FocusControl::ExecModeSelector);
-                                self.exec_mode = *mode;
+                                self.exec_mode = (self.exec_mode + 1) % 4;
                             }
                         }
                         FormRow::MultiLineInputRow {
@@ -2207,6 +2197,19 @@ impl ItemEditModal {
                     serde_json::Value::Bool(self.show_command),
                 );
             }
+            3 => {
+                item.extra
+                    .insert("stream".to_string(), serde_json::Value::Bool(false));
+                item.extra.insert(
+                    "exec_mode".to_string(),
+                    serde_json::Value::String("kitty_console".to_string()),
+                );
+                item.extra.remove("floating");
+                item.extra.remove("show_command");
+                item.interactive = Some(true);
+                item.quiet = Some(self.quiet);
+                item.alt_buffer = Some(self.alt_buffer);
+            }
             _ => {
                 item.extra
                     .insert("stream".to_string(), serde_json::Value::Bool(false));
@@ -2528,7 +2531,7 @@ impl ItemEditModal {
                     });
                 }
 
-                if self.exec_mode == 2 {
+                if self.exec_mode == 2 || self.exec_mode == 3 {
                     form_lines.push(FormRow::Checkbox {
                         ctrl: FocusControl::AltBufferChk,
                         label: t!("menuedit.chk_alt_buffer"),
@@ -3136,9 +3139,10 @@ impl FormRow {
             }
             FormRow::ExecMode { mode, is_active } => {
                 let mode_str = match mode {
-                    0 => format!(" ● 📡 {} ", t!("menuedit.mode_streaming")),
-                    1 => format!(" ● 💬 {} ", t!("menuedit.mode_interactive")),
-                    _ => format!(" ● 🖥️ {} ", t!("menuedit.mode_console")),
+                    0 => format!(" ● \u{f09e} {} ", t!("menuedit.mode_streaming")),
+                    1 => format!(" ● \u{f075} {} ", t!("menuedit.mode_interactive")),
+                    3 => " ● \u{f03e} bm-kitty Console (Kitty Graphics / FB0) ".to_string(),
+                    _ => format!(" ● \u{f120} {} ", t!("menuedit.mode_console")),
                 };
                 let style = if *is_active {
                     styles.highlight.add_modifier(Modifier::BOLD)
