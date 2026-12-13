@@ -2076,7 +2076,12 @@ fn decode_image_bytes(
         }
     }
 
-    if gif_mode != GifDecodeMode::StaticFirstFrame && bashmenu_tui::supports_kitty_graphics() {
+    let wants_pixel_images = gif_mode != GifDecodeMode::StaticFirstFrame
+        && (bashmenu_tui::supports_kitty_graphics()
+            || (std::env::var("BASHMENU_FB_DISABLE").as_deref() != Ok("1")
+                && bashmenu_tui::is_linux_console()
+                && bashmenu_tui::is_framebuffer_available()));
+    if wants_pixel_images {
         if let Some((png_bytes, pixel_w, pixel_h, cols, rows)) =
             decode_image_or_svg_for_kitty(&raw_bytes, max_cols, max_rows)
         {

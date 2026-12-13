@@ -254,6 +254,41 @@ pub fn full_file_location(path: &Path) -> String {
     }
 }
 
+struct MacroDevCacheEntry {
+    home_dir: PathBuf,
+    default_cfg_dir: PathBuf,
+    dev_dir: PathBuf,
+    version: String,
+}
+
+/// Process-wide cache for `(home_dir, default_cfg_dir) -> (dev_dir, version)` so
+/// frequent [`MacroContext::new`] calls (e.g. during TUI frame rendering) perform
+/// zero repeated filesystem walks or `Cargo.toml` reads.
+static MACRO_DEV_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<MacroDevCacheEntry>>> =
+    std::sync::OnceLock::new();
+
+fn cached_dev_dir_and_version(home_dir: &Path, default_cfg_dir: &Path) -> (PathBuf, String) {
+    let lock = MACRO_DEV_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some(ref entry) = *guard {
+            if entry.home_dir == home_dir && entry.default_cfg_dir == default_cfg_dir {
+                return (entry.dev_dir.clone(), entry.version.clone());
+            }
+        }
+    }
+    let dev = resolve_dev_dir(home_dir, default_cfg_dir);
+    let ver = resolve_workspace_version(&dev);
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(MacroDevCacheEntry {
+            home_dir: home_dir.to_path_buf(),
+            default_cfg_dir: default_cfg_dir.to_path_buf(),
+            dev_dir: dev.clone(),
+            version: ver.clone(),
+        });
+    }
+    (dev, ver)
+}
+
 impl<'a> MacroContext<'a> {
     /// Creates a default context with detected environment paths, inheriting the
     /// active process-wide [`RuntimePathMode`] (`Standard`, `--repo`, or `--local`).
@@ -262,22 +297,22 @@ impl<'a> MacroContext<'a> {
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/"));
         let default_cfg_dir = crate::config::get_user_config_dir();
-        let (config_dir, dev_dir, repo_mode, local_mode, allow_command_macros) =
+        let (config_dir, dev_dir, version, repo_mode, local_mode, allow_command_macros) =
             match get_runtime_path_mode() {
                 RuntimePathMode::Standard | RuntimePathMode::NoConfig { .. } => {
-                    let dev = resolve_dev_dir(&home_dir, &default_cfg_dir);
-                    (default_cfg_dir, dev, false, false, true)
+                    let (dev, ver) = cached_dev_dir_and_version(&home_dir, &default_cfg_dir);
+                    (default_cfg_dir, dev, ver, false, false, true)
                 }
                 RuntimePathMode::Repo { dev_dir } => {
                     let defaults = dev_dir.join("defaults");
-                    (defaults, dev_dir, true, false, true)
+                    let ver = resolve_workspace_version(&dev_dir);
+                    (defaults, dev_dir, ver, true, false, true)
                 }
                 RuntimePathMode::Local { config_dir } => {
-                    let dev = resolve_dev_dir(&home_dir, &default_cfg_dir);
-                    (config_dir, dev, false, true, false)
+                    let (dev, ver) = cached_dev_dir_and_version(&home_dir, &default_cfg_dir);
+                    (config_dir, dev, ver, false, true, false)
                 }
             };
-        let version = resolve_workspace_version(&dev_dir);
 
         Self {
             config,

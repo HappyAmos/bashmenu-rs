@@ -210,6 +210,12 @@ pub struct Pager {
     pub kitty_images: Vec<crate::markdown::InlineKittyImage>,
     /// Set of Kitty image IDs already transmitted into Kitty's image cache
     uploaded_kitty_ids: std::collections::HashSet<u32>,
+    /// Optional `TerminalGuard` active when running on a bare Linux TTY (`/dev/fb0`)
+    fb_guard: Option<bashmenu_tui::TerminalGuard>,
+    /// Cached decoded RGB images for `/dev/fb0` inline PNG blitting
+    fb_decoded_images: std::collections::HashMap<u32, image::RgbImage>,
+    /// Tracks whether the previous `/dev/fb0` frame blitted an inline PNG
+    fb_had_inline_image: bool,
     /// When `true`, pauses playback of all animated GIFs in the document (`p` key)
     pub animations_paused: bool,
     /// Exact anchor map (lowercased anchor ID -> 1-indexed rendered line)
@@ -307,6 +313,9 @@ impl Pager {
             animations: Vec::new(),
             kitty_images: Vec::new(),
             uploaded_kitty_ids: std::collections::HashSet::new(),
+            fb_guard: None,
+            fb_decoded_images: std::collections::HashMap::new(),
+            fb_had_inline_image: false,
             animations_paused: false,
             anchors: std::collections::HashMap::new(),
             theme_styles: bashmenu_tui::ResolvedThemeStyles::builtin_default(),
@@ -501,6 +510,7 @@ impl Pager {
             let _ = stdout().flush();
             self.uploaded_kitty_ids.clear();
         }
+        self.fb_decoded_images.clear();
         if self.args.markdown && !self.raw_mode {
             self.lazy_syntax = None;
             let rendered = crate::markdown::render_markdown_themed_with_gif_mode(
@@ -524,6 +534,7 @@ impl Pager {
         } else {
             self.animations.clear();
             self.kitty_images.clear();
+            self.fb_decoded_images.clear();
             self.anchors.clear();
             let can_highlight = !self.args.no_syntax
                 && !self.args.strip_colors
@@ -727,6 +738,7 @@ impl Pager {
                 }
                 false
             }
+            MouseEventKind::Moved => self.fb_guard.is_some(),
             _ => false,
         }
     }
@@ -751,23 +763,42 @@ impl Pager {
 
     /// Runs the interactive pager event loop until the user exits.
     pub fn run(&mut self) -> anyhow::Result<()> {
-        let keep_alt = std::env::var("BASHMENU_CHILD_ALT").as_deref() == Ok("1");
-        let window_title = bashmenu_tui::runtime_window_title();
-        enable_raw_mode()?;
-        let mut out = stdout();
-        if keep_alt {
-            execute!(out, EnableMouseCapture, Hide)?;
-            bashmenu_tui::set_window_title(&mut out, &window_title);
+        let use_fb = std::env::var("BASHMENU_FB_DISABLE").as_deref() != Ok("1")
+            && bashmenu_tui::is_linux_console()
+            && bashmenu_tui::is_framebuffer_available();
+
+        let _legacy_guards = if use_fb {
+            let mut tg = bashmenu_tui::TerminalGuard::init()?;
+            tg.set_default_bg(self.theme_styles.background);
+            if let Some(fb) = tg.framebuffer_mut() {
+                let cfg_path = bashmenu_core::get_user_config_dir().join("bashmenu.yml");
+                if let Ok(cfg) = bashmenu_core::load_config(&cfg_path) {
+                    fb.set_font(cfg.settings.framebuffer_font.as_deref());
+                }
+            }
+            self.fb_guard = Some(tg);
+            None
         } else {
-            execute!(out, EnterAlternateScreen, EnableMouseCapture, Hide)?;
-            bashmenu_tui::push_window_title(&mut out, &window_title);
-        }
-        out.flush()?;
-        let _guard = PagerTerminalGuard {
-            keep_alt,
-            restore_title: !keep_alt,
+            let keep_alt = std::env::var("BASHMENU_CHILD_ALT").as_deref() == Ok("1");
+            let window_title = bashmenu_tui::runtime_window_title();
+            enable_raw_mode()?;
+            let mut out = stdout();
+            if keep_alt {
+                execute!(out, EnableMouseCapture, Hide)?;
+                bashmenu_tui::set_window_title(&mut out, &window_title);
+            } else {
+                execute!(out, EnterAlternateScreen, EnableMouseCapture, Hide)?;
+                bashmenu_tui::push_window_title(&mut out, &window_title);
+            }
+            out.flush()?;
+            Some((
+                PagerTerminalGuard {
+                    keep_alt,
+                    restore_title: !keep_alt,
+                },
+                bashmenu_tui::TtyMouseGuard::start(),
+            ))
         };
-        let _tty_mouse_guard = bashmenu_tui::TtyMouseGuard::start();
 
         let prev_cols = self.cols;
         self.query_size();
@@ -834,6 +865,7 @@ impl Pager {
             }
         }
 
+        self.fb_guard = None;
         Ok(())
     }
 
@@ -883,6 +915,11 @@ impl Pager {
                 clear_message = false;
             }
             KeyCode::Char('l') | KeyCode::Char('o') => {
+                if !self.kitty_images.is_empty() {
+                    let _ = stdout().write_all(bashmenu_tui::kitty_free_all_images_sequence());
+                    let _ = stdout().flush();
+                    self.uploaded_kitty_ids.clear();
+                }
                 self.choose_link()?;
                 clear_message = false;
             }
@@ -891,6 +928,11 @@ impl Pager {
                 clear_message = false;
             }
             KeyCode::Char('e') | KeyCode::Char('E') => {
+                if !self.kitty_images.is_empty() {
+                    let _ = stdout().write_all(bashmenu_tui::kitty_free_all_images_sequence());
+                    let _ = stdout().flush();
+                    self.uploaded_kitty_ids.clear();
+                }
                 self.open_in_editor()?;
                 clear_message = false;
             }
@@ -907,15 +949,20 @@ impl Pager {
                 clear_message = false;
             }
             KeyCode::Char('h') | KeyCode::Char('?') | KeyCode::F(1) => {
-                if !self.kitty_images.is_empty() {
-                    let _ = stdout().write_all(bashmenu_tui::kitty_clear_placements_sequence());
-                    let _ = stdout().flush();
+                if self.fb_guard.is_some() {
+                    self.show_help_modal_fb()?;
+                } else {
+                    if !self.kitty_images.is_empty() {
+                        let _ = stdout().write_all(bashmenu_tui::kitty_free_all_images_sequence());
+                        let _ = stdout().flush();
+                        self.uploaded_kitty_ids.clear();
+                    }
+                    show_help_modal(
+                        self.args.strip_colors,
+                        &self.theme_styles,
+                        &self.syntax_palette,
+                    )?;
                 }
-                show_help_modal(
-                    self.args.strip_colors,
-                    &self.theme_styles,
-                    &self.syntax_palette,
-                )?;
             }
             _ => {
                 let key_str = format!("{:?}", key.code);
@@ -1261,11 +1308,186 @@ impl Pager {
         )
     }
 
+    /// Renders the Help modal through `TerminalGuard` when `/dev/fb0` is active.
+    fn show_help_modal_fb(&mut self) -> anyhow::Result<()> {
+        let help_md = include_str!("../../../assets/docs/bmpager.md");
+        let mut modal = bashmenu_tui::HelpModal::new("bmpager Help", help_md);
+        let styles = self.theme_styles.clone();
+        if let Some(ref mut tg) = self.fb_guard {
+            if self.fb_had_inline_image {
+                if let Some(fb) = tg.framebuffer_mut() {
+                    fb.invalidate_cache();
+                }
+                self.fb_had_inline_image = false;
+            }
+            loop {
+                tg.draw(|f| {
+                    let area = f.area();
+                    modal.render(area, &styles, f.buffer_mut());
+                })?;
+                match Self::read_event_retry()? {
+                    Event::Key(k) => {
+                        if matches!(
+                            k.code,
+                            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('h') | KeyCode::F(1)
+                        ) || modal.handle_key(k.code)
+                        {
+                            break;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        let sz = tg.terminal_mut().size()?;
+                        let area = ratatui::layout::Rect::new(0, 0, sz.width, sz.height);
+                        if modal.handle_mouse(m, area) {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(fb) = tg.framebuffer_mut() {
+                fb.invalidate_cache();
+            }
+        }
+        Ok(())
+    }
+
+    /// Renders visible lines, status bar, and inline pixel PNGs directly onto `/dev/fb0`
+    /// via `TerminalGuard` when running on a bare Linux TTY.
+    fn render_framebuffer(&mut self, last_shown: usize, bar_line: &str) -> anyhow::Result<()> {
+        let mut rendered_lines: Vec<String> = Vec::with_capacity(self.page_rows);
+        let mut wrap_cache: Option<(usize, Vec<String>)> = None;
+        for line_idx in self.top_line..=last_shown {
+            let raw_line = self.display_line_for_render(line_idx - 1, &mut wrap_cache);
+            let clipped = clip_ansi_line(&raw_line, self.cols, self.args.strip_colors);
+            rendered_lines.push(clipped);
+        }
+
+        // Pre-decode any visible inline PNGs into RGB cache once.
+        let view_start = self.top_line.saturating_sub(1);
+        let view_end = last_shown;
+        for img in &self.kitty_images {
+            let img_end = img.start_line.saturating_add(img.rows);
+            if img_end > view_start
+                && img.start_line < view_end
+                && !self.fb_decoded_images.contains_key(&img.id)
+            {
+                if let Ok(dyn_img) = image::load_from_memory(&img.png_bytes) {
+                    self.fb_decoded_images.insert(img.id, dyn_img.to_rgb8());
+                }
+            }
+        }
+
+        let theme_styles = self.theme_styles.clone();
+        let page_rows = self.page_rows;
+        let strip_colors = self.args.strip_colors;
+        let cols = self.cols;
+        let had_inline = self.fb_had_inline_image;
+        let mut drew_inline = false;
+
+        if let Some(ref mut tg) = self.fb_guard {
+            if had_inline {
+                if let Some(fb) = tg.framebuffer_mut() {
+                    fb.invalidate_cache();
+                }
+            }
+            tg.draw(|f| {
+                let area = f.area();
+                let buf = f.buffer_mut();
+                let base_style = ratatui::style::Style::default()
+                    .fg(theme_styles.text.fg.unwrap_or(ratatui::style::Color::White))
+                    .bg(theme_styles.background);
+                for y in area.top()..area.bottom() {
+                    for x in area.left()..area.right() {
+                        buf[(x, y)].reset();
+                        buf[(x, y)].set_style(base_style);
+                    }
+                }
+                for (row_idx, line_str) in rendered_lines.iter().enumerate() {
+                    if row_idx >= area.height.saturating_sub(1) as usize {
+                        break;
+                    }
+                    let rat_line = if strip_colors {
+                        ratatui::text::Line::styled(line_str.as_str(), base_style)
+                    } else {
+                        bashmenu_tui::ansi_to_line(line_str, base_style)
+                    };
+                    buf.set_line(0, row_idx as u16, &rat_line, area.width);
+                }
+                let tilde_style = ratatui::style::Style::default()
+                    .fg(theme_styles
+                        .gutter
+                        .fg
+                        .unwrap_or(ratatui::style::Color::DarkGray))
+                    .bg(theme_styles.background);
+                for r in rendered_lines.len()..page_rows.min(area.height.saturating_sub(1) as usize)
+                {
+                    buf.set_string(0, r as u16, "~", tilde_style);
+                }
+                if area.height > 0 {
+                    let bar_y = area.height - 1;
+                    let padded = format!("{:<width$}", bar_line, width = area.width as usize);
+                    buf.set_stringn(
+                        0,
+                        bar_y,
+                        &padded,
+                        area.width as usize,
+                        theme_styles.highlight,
+                    );
+                }
+            })?;
+
+            if !self.kitty_images.is_empty() {
+                if let Ok(sz) = tg.terminal_mut().size() {
+                    if let Some(fb) = tg.framebuffer_mut() {
+                        let cell_w = (fb.width / (sz.width.max(1) as u32)).max(1);
+                        let cell_h = (fb.height / (sz.height.max(1) as u32)).max(1);
+                        for img in &self.kitty_images {
+                            let img_start = img.start_line;
+                            let img_end = img.start_line.saturating_add(img.rows);
+                            if img_end <= view_start || img_start >= view_end || img.rows == 0 {
+                                continue;
+                            }
+                            let Some(rgb) = self.fb_decoded_images.get(&img.id) else {
+                                continue;
+                            };
+                            let vis_start = img_start.max(view_start);
+                            let vis_end = img_end.min(view_end);
+                            let skip_rows = vis_start - img_start;
+                            let vis_rows = vis_end - vis_start;
+                            if vis_rows == 0 {
+                                continue;
+                            }
+                            let dst_y = ((vis_start - view_start) as u32) * cell_h;
+                            let crop_y = ((skip_rows as u64 * img.pixel_h as u64)
+                                / (img.rows as u64))
+                                as u32;
+                            let crop_h = (((vis_rows as u64 * img.pixel_h as u64)
+                                / (img.rows as u64))
+                                as u32)
+                                .max(1)
+                                .min(img.pixel_h.saturating_sub(crop_y).max(1));
+                            let dst_w = (img.cols.min(cols).max(1) as u32) * cell_w;
+                            let dst_h = (vis_rows as u32) * cell_h;
+                            fb.blit_subrect_cropped(rgb, 0, dst_y, crop_y, crop_h, dst_w, dst_h);
+                            drew_inline = true;
+                        }
+                    }
+                }
+            }
+        }
+        self.fb_had_inline_image = drew_inline;
+        Ok(())
+    }
+
     /// Redraws visible document lines, trailing tildes, and status bar into stdout.
     fn render(&mut self) -> anyhow::Result<()> {
         let last_shown = (self.top_line + self.page_rows - 1).min(self.total);
         self.ensure_visible_highlighted(last_shown);
         let bar_line = self.build_bar(last_shown);
+        if self.fb_guard.is_some() {
+            return self.render_framebuffer(last_shown, &bar_line);
+        }
         let base_sgr = self.viewport_base_sgr();
         let tilde_sgr = self.tilde_sgr();
         let bar_sgr = self.status_bar_sgr();
@@ -1701,7 +1923,9 @@ impl Pager {
             let _ = stdout().flush();
             self.uploaded_kitty_ids.clear();
         }
+        self.fb_decoded_images.clear();
         self.kitty_images.clear();
+        self.fb_decoded_images.clear();
         self.anchors.clear();
         self.lazy_syntax = None;
         self.lines.clear();
@@ -1921,26 +2145,37 @@ impl Pager {
             }
         };
 
-        // Temporarily leave raw mode, mouse capture, and alternate screen
-        execute!(stdout(), DisableMouseCapture, Show, LeaveAlternateScreen)?;
-        disable_raw_mode()?;
-        #[cfg(unix)]
-        bashmenu_tui::ensure_terminal_sane();
+        let err_msg = if let Some(ref mut tg) = self.fb_guard {
+            let tf = target_file.clone();
+            let top = self.top_line;
+            let em = self.args.editor_mode.clone();
+            tg.suspend(|| {
+                open_editor(&tf, top, em.as_deref())
+                    .map_err(|e| std::io::Error::other(e.to_string()))
+            })?
+        } else {
+            // Temporarily leave raw mode, mouse capture, and alternate screen
+            execute!(stdout(), DisableMouseCapture, Show, LeaveAlternateScreen)?;
+            disable_raw_mode()?;
+            #[cfg(unix)]
+            bashmenu_tui::ensure_terminal_sane();
 
-        let err_msg = open_editor(
-            &target_file,
-            self.top_line,
-            self.args.editor_mode.as_deref(),
-        )?;
+            let res = open_editor(
+                &target_file,
+                self.top_line,
+                self.args.editor_mode.as_deref(),
+            )?;
 
-        // Re-enter raw mode, mouse capture, and alternate screen
-        #[cfg(unix)]
-        bashmenu_tui::ensure_terminal_sane();
-        enable_raw_mode()?;
-        execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, Hide)?;
-        let window_title = bashmenu_tui::runtime_window_title();
-        bashmenu_tui::set_window_title(&mut stdout(), &window_title);
-        stdout().flush()?;
+            // Re-enter raw mode, mouse capture, and alternate screen
+            #[cfg(unix)]
+            bashmenu_tui::ensure_terminal_sane();
+            enable_raw_mode()?;
+            execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, Hide)?;
+            let window_title = bashmenu_tui::runtime_window_title();
+            bashmenu_tui::set_window_title(&mut stdout(), &window_title);
+            stdout().flush()?;
+            res
+        };
 
         if let Some(err) = err_msg {
             self.message = err;
