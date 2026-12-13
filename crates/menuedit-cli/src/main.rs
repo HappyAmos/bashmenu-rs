@@ -757,6 +757,9 @@ fn main() -> Result<()> {
                 .add_modifier(Modifier::BOLD);
 
                 let tree_content_w = tree_inner.width;
+                let tree_macro_ctx = cfg
+                    .as_ref()
+                    .map(|c| MacroContext::new(c).with_allow_command_macros(false));
                 for (idx, node) in visible_nodes
                     .iter()
                     .skip(tree_scroll)
@@ -795,9 +798,8 @@ fn main() -> Result<()> {
                             .as_deref()
                             .filter(|s| !s.trim().is_empty())
                             .unwrap_or(default_icon_str);
-                        let exp_icon = if let Some(ref c) = cfg {
-                            let ctx = MacroContext::new(c).with_allow_command_macros(false);
-                            interpolate_placeholders(raw_icon, &ctx)
+                        let exp_icon = if let Some(ref ctx) = tree_macro_ctx {
+                            interpolate_placeholders(raw_icon, ctx)
                         } else {
                             raw_icon.to_string()
                         };

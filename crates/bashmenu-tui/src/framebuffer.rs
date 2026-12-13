@@ -1577,6 +1577,100 @@ impl FramebufferDevice {
         }
     }
 
+    /// Blits a vertically cropped region `(src_y .. src_y + src_h)` of `img`
+    /// onto `(dst_x, dst_y)` spanning `(dst_w, dst_h)` pixels in the framebuffer
+    /// backbuffer and flushes only those scanlines (preserving the software
+    /// mouse pointer on top).
+    #[allow(clippy::too_many_arguments)]
+    pub fn blit_subrect_cropped(
+        &mut self,
+        img: &RgbImage,
+        dst_x: u32,
+        dst_y: u32,
+        src_y: u32,
+        src_h: u32,
+        dst_w: u32,
+        dst_h: u32,
+    ) {
+        #[cfg(target_os = "linux")]
+        {
+            if self.mmap_ptr.is_null()
+                || self.smem_len == 0
+                || dst_w == 0
+                || dst_h == 0
+                || src_h == 0
+                || img.width() == 0
+                || img.height() == 0
+                || dst_x >= self.width
+                || dst_y >= self.height
+            {
+                return;
+            }
+            // Temporarily erase software pointer so the image doesn't clobber its backup
+            let prev_cursor = self.cursor_backup.take();
+            if let Some(ref backup) = prev_cursor {
+                restore_software_cursor_in_slice(&mut self.backbuffer, self.line_length, backup);
+            }
+
+            let draw_w = dst_w.min(self.width - dst_x);
+            let draw_h = dst_h.min(self.height - dst_y);
+            let src_w = img.width();
+            let max_src_y = img.height().saturating_sub(1);
+
+            for dy in 0..draw_h {
+                let sy =
+                    (src_y + ((dy as u64 * src_h as u64) / (dst_h as u64)) as u32).min(max_src_y);
+                let py = dst_y + dy;
+                for dx in 0..draw_w {
+                    let sx = (((dx as u64 * src_w as u64) / (dst_w as u64)) as u32)
+                        .min(src_w.saturating_sub(1));
+                    let p = img.get_pixel(sx, sy);
+                    write_pixel_to_slice(
+                        &mut self.backbuffer,
+                        dst_x + dx,
+                        py,
+                        self.width,
+                        self.height,
+                        self.line_length,
+                        self.bpp,
+                        self.red_offset,
+                        self.green_offset,
+                        self.blue_offset,
+                        p[0],
+                        p[1],
+                        p[2],
+                    );
+                }
+            }
+
+            let mut flush_y0 = dst_y;
+            let mut flush_y1 = (dst_y + draw_h).min(self.height);
+            if let Some(backup) = prev_cursor {
+                self.cursor_backup = draw_software_cursor_to_slice(
+                    &mut self.backbuffer,
+                    backup.px,
+                    backup.py,
+                    self.width,
+                    self.height,
+                    self.line_length,
+                    self.bpp,
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                );
+                if let Some(ref cur) = self.cursor_backup {
+                    flush_y0 = flush_y0.min(cur.py);
+                    flush_y1 = flush_y1.max((cur.py + cur.h).min(self.height));
+                }
+            }
+            self.flush_backbuffer_rows(flush_y0, flush_y1);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (img, dst_x, dst_y, src_y, src_h, dst_w, dst_h);
+        }
+    }
+
     /// Blits an image directly onto the mapped framebuffer video memory.
     pub fn blit(&mut self, img: &RgbImage) {
         #[cfg(target_os = "linux")]

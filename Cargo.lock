@@ -311,6 +311,7 @@ dependencies = [
  "crossterm",
  "image",
  "pulldown-cmark",
+ "ratatui",
  "regex",
  "resvg",
  "sha2 0.11.3",
