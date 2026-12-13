@@ -599,6 +599,7 @@ help:
     | {{localip}} | Dirección IPv4 saliente principal | {localip} |
     | {{user-mode}} | Nivel de privilegios (User o Root) | {user-mode} |
     | {{version}} | Versión de lanzamiento de la aplicación | {version} |
+    | {{build}} | Canal de compilación y hash corto de commit Git | {build} |
     | {{theme}} | Nombre del tema de color activo | {theme} |
     | {{layout}} | Nombre del diseño HTML activo (sin `.html`) | {layout} |
     | {{layout_file}} | Ruta completa al archivo de diseño HTML activo | {layout_file} |
@@ -644,6 +645,7 @@ help:
     | {{help}} | Acción integrada: abre el manual de documentación de BashMenu |
     | {{theme_picker}} | Acción integrada: abre el selector interactivo de temas |
     | {{layout_picker}} | Acción integrada: abre el selector interactivo de diseños HTML |
+    | {{mouse_settings}} | Acción integrada: abre el modal de ajustes de ratón y panel táctil TTY en Linux |
     | {{text_editor}} | Acción integrada: inicia el editor de texto bashedit |
     | {{menu_editor}} | Acción integrada: inicia menuedit en el elemento activo |
     | {{refresh}} | Acción integrada: recarga configuración, menú, temas y plugins |
