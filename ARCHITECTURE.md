@@ -124,6 +124,10 @@ bashmenu-rs/
     image while modals, toasts, and highlight bars stay opaque on top.
   - Caches uploads by image path, cell/pixel dimensions, theme background,
     opacity, and scaling mode, and emits delete sequences on suspend or exit.
+  - Also exposes reusable inline PNG helpers (`encode_kitty_transmit_png`,
+    `encode_kitty_place_cropped`, `kitty_clear_placements_sequence`,
+    `kitty_free_all_images_sequence`, and `query_terminal_cell_pixel_size`)
+    used by `bmpager` for inline Markdown images (`id >= 100`).
 - **Direct Linux Framebuffer Engine (`framebuffer.rs` & `fb_font.rs`)**:
   - Self-contained `/dev/fb0` hardware rendering using Linux
     `ioctl(FBIOGET_VSCREENINFO)` / `ioctl(FBIOGET_FSCREENINFO)` and `mmap` for
@@ -153,9 +157,13 @@ bashmenu-rs/
     cell-snapped pointer, no 2-finger scroll); (3) raw `/dev/input/mice`
     (ImPS/2 4-byte wheel / 3-byte PS/2 fallback, `input` group).
   - Event delivery from `evdev` and `/dev/input/mice` pauses automatically
-    when the process VT is not foreground (`VT_GETSTATE`). On plain text TTYs
-    without GPM, `TerminalGuard::draw` inverts the hovered cell
-    (`Modifier::REVERSED`).
+    when the process VT is not foreground (`VT_GETSTATE`). When `evdev` starts
+    alongside a running `gpm` daemon on the same Linux TTY,
+    `try_suppress_gpm_cursor()` opens a silent non-blocking `/dev/gpmctl`
+    connection with `default_mask = 0` so GPM hides its text-block cursor
+    while BashMenu owns the screen, restoring it automatically on exit or
+    suspend (`release()` / `pause()`). On plain text TTYs without GPM,
+    `TerminalGuard::draw` inverts the hovered cell (`Modifier::REVERSED`).
 - **Visual Screen Transitions (`transition.rs` & `terminal.rs`)**:
   - Synchronized DEC Mode 2026 transitions (`TransitionEffect`: `Fade`, `Curtain`, `Dissolve`, `Matrix`, `SlideLeft`, `SlideRight`, `Blinds`, `Iris`, `WipeDown`, `Shatter`, `Vortex`, `Crt`, `Glitch`, `Instant`, `None`) executed via `draw_with_transition` and `draw_with_transition_out`, plus modal animations (`ModalAnimation`: `Zoom`, `Explode`, `Crt`, `Drop`, `Vortex`, `Glitch`, `None`) via `animate_modal_grow` and `animate_modal_shrink`. Occurs on application launch, menu page/submenu navigation, notebook changes, paging, modal dialogs, and application switches.
 - **Adaptive Color Depth Fallback (`style.rs`)**:
@@ -173,12 +181,29 @@ bashmenu-rs/
   - Menu items always have 100% priority over plugins; plugin rows automatically shrink or drop to 0 if viewport height is constrained.
 
 ### 3.5 Standalone & Companion CLI Tools
-- **`bashmenu` (`bm`)**: Primary interactive menu system with submenu stacks, dynamic plugin rendering, visual transitions, screensavers, child process suspension, config bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`, `-i`/`--image`, `-l`/`--locale`, `--no-config`, and `-N`/`--no-save`.
+- **`bashmenu` (`bm`)**: Primary interactive menu system with submenu stacks,
+  dynamic plugin rendering, visual transitions, screensavers, child process
+  suspension, config bundle `--export`/`--import`, standalone
+  `--imarkdown`/`--imh`, `-i`/`--image`, `-l`/`--locale`, `--no-config`,
+  `-N`/`--no-save`, and in-place `--update` (`--weekly`/`--stable`,
+  `--nightly`, `--update-version`, `--merge`/`--merge-menu`, `--update-menu`,
+  `--force-binary`) with `.install-meta` (`mode=binary|git|source`) and
+  `dpkg -S` source detection.
 - **`menuedit`**: Visual menu hierarchy tree editor with submenu dive/return, add/edit/delete/move actions, and type mutation.
 - **`shortcutedit` (`menuedit --shortcuts`)**: Split-screen keyboard shortcuts editor with chord capture (`KeyCaptureModal`), leader configuration, and execution mode selection.
 - **`themeedit`**: Visual theme & palette editor with split-screen live preview, 2D color/ASCII pickers, wallpaper background configuration modal with cursor inversion, and `<Ctrl+S>` direct disk save.
 - **`bashedit`**: Full-screen terminal text editor utilizing Unicode line buffers (`Vec<String>`) with a bounded 100-snapshot undo/redo stack, colocated `.<filename>.swp` swap files, crash recovery prompts, and universal clipboard support.
-- **`bmpager`**: Standalone native terminal pager with CommonMark markdown parsing, fenced code block framing, OSC 8 clickable hyperlinks, inline image rendering (PNG/JPEG/WebP/animated GIF/SVG/SVGZ plus opt-in `--remote-images` and `--base-dir`), `-i`/`--imh`/`--html`, `-t`/`--tty`, `--theme`, `--syntax`/`--no-syntax`, `-N`/`--no-save`, search navigation, and vim-like keybindings.
+- **`bmpager`**: Standalone native terminal pager with CommonMark markdown
+  parsing, fenced code block framing, OSC 8 clickable hyperlinks, inline image
+  rendering (full-resolution PNGs via Kitty Graphics Protocol in Kitty,
+  Ghostty, and WezTerm with single-upload caching, smooth vertical scroll
+  cropping, help-modal placement clearing, and exit/resize cleanup, plus
+  automatic Unicode half-block fallback for PNG/JPEG/WebP/animated GIF/SVG/SVGZ
+  and non-TTY pipes or `BASHMENU_KITTY_GRAPHICS_DISABLE=1`, and opt-in
+  `--remote-images` / `--base-dir`), intentional omission of background
+  wallpapers for maximum readability, `-i`/`--imh`/`--html`, `-t`/`--tty`,
+  `--theme`, `--syntax`/`--no-syntax`, `-N`/`--no-save`, search navigation, and
+  vim-like keybindings.
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,

@@ -206,6 +206,10 @@ pub struct Pager {
     pub raw_content: String,
     /// Multi-frame animated GIFs anchored to line offsets in `lines`
     pub animations: Vec<crate::markdown::AnimatedImage>,
+    /// Full-resolution inline PNG images rendered via Kitty Graphics Protocol
+    pub kitty_images: Vec<crate::markdown::InlineKittyImage>,
+    /// Set of Kitty image IDs already transmitted into Kitty's image cache
+    uploaded_kitty_ids: std::collections::HashSet<u32>,
     /// When `true`, pauses playback of all animated GIFs in the document (`p` key)
     pub animations_paused: bool,
     /// Exact anchor map (lowercased anchor ID -> 1-indexed rendered line)
@@ -254,6 +258,9 @@ struct PagerTerminalGuard {
 impl Drop for PagerTerminalGuard {
     fn drop(&mut self) {
         let mut out = stdout();
+        if bashmenu_tui::supports_kitty_graphics() {
+            let _ = out.write_all(bashmenu_tui::kitty_free_all_images_sequence());
+        }
         let _ = execute!(out, DisableMouseCapture);
         if self.restore_title {
             bashmenu_tui::pop_window_title(&mut out);
@@ -298,6 +305,8 @@ impl Pager {
             lines,
             raw_content,
             animations: Vec::new(),
+            kitty_images: Vec::new(),
+            uploaded_kitty_ids: std::collections::HashSet::new(),
             animations_paused: false,
             anchors: std::collections::HashMap::new(),
             theme_styles: bashmenu_tui::ResolvedThemeStyles::builtin_default(),
@@ -362,6 +371,15 @@ impl Pager {
     /// Attaches decoded animated GIF metadata for viewport-aware playback.
     pub fn with_animations(mut self, animations: Vec<crate::markdown::AnimatedImage>) -> Self {
         self.animations = animations;
+        self
+    }
+
+    /// Attaches full-resolution Kitty Graphics Protocol inline PNG images to this pager.
+    pub fn with_kitty_images(
+        mut self,
+        kitty_images: Vec<crate::markdown::InlineKittyImage>,
+    ) -> Self {
+        self.kitty_images = kitty_images;
         self
     }
 
@@ -478,6 +496,11 @@ impl Pager {
                 .map(Path::to_path_buf)
         });
 
+        if !self.uploaded_kitty_ids.is_empty() {
+            let _ = stdout().write_all(bashmenu_tui::kitty_free_all_images_sequence());
+            let _ = stdout().flush();
+            self.uploaded_kitty_ids.clear();
+        }
         if self.args.markdown && !self.raw_mode {
             self.lazy_syntax = None;
             let rendered = crate::markdown::render_markdown_themed_with_gif_mode(
@@ -491,6 +514,7 @@ impl Pager {
                 crate::markdown::GifDecodeMode::BackgroundStream,
             );
             self.animations = rendered.animations;
+            self.kitty_images = rendered.kitty_images;
             self.anchors = rendered.anchors;
             let mut rebuilt: Vec<String> = rendered.text.lines().map(|s| s.to_string()).collect();
             if rebuilt.len() > self.args.max_lines {
@@ -499,6 +523,7 @@ impl Pager {
             self.lines = rebuilt;
         } else {
             self.animations.clear();
+            self.kitty_images.clear();
             self.anchors.clear();
             let can_highlight = !self.args.no_syntax
                 && !self.args.strip_colors
@@ -882,6 +907,10 @@ impl Pager {
                 clear_message = false;
             }
             KeyCode::Char('h') | KeyCode::Char('?') | KeyCode::F(1) => {
+                if !self.kitty_images.is_empty() {
+                    let _ = stdout().write_all(bashmenu_tui::kitty_clear_placements_sequence());
+                    let _ = stdout().flush();
+                }
                 show_help_modal(
                     self.args.strip_colors,
                     &self.theme_styles,
@@ -1272,7 +1301,49 @@ impl Pager {
         ));
 
         let mut out = stdout();
+        if !self.kitty_images.is_empty() {
+            let _ = out.write_all(bashmenu_tui::kitty_clear_placements_sequence());
+        }
         print!("{}", frame);
+        if !self.kitty_images.is_empty() {
+            let view_start = self.top_line.saturating_sub(1);
+            let view_end = last_shown; // exclusive 0-based end index
+            for img in &self.kitty_images {
+                let img_start = img.start_line;
+                let img_end = img.start_line.saturating_add(img.rows);
+                if img_end <= view_start || img_start >= view_end || img.rows == 0 {
+                    continue;
+                }
+                if self.uploaded_kitty_ids.insert(img.id) {
+                    let tx = bashmenu_tui::encode_kitty_transmit_png(img.id, &img.png_bytes);
+                    let _ = out.write_all(&tx);
+                }
+                let vis_start = img_start.max(view_start);
+                let vis_end = img_end.min(view_end);
+                let skip_rows = vis_start - img_start;
+                let vis_rows = vis_end - vis_start;
+                if vis_rows == 0 {
+                    continue;
+                }
+                let screen_row = (vis_start - view_start + 1) as u16;
+                let crop_y = ((skip_rows as u64 * img.pixel_h as u64) / (img.rows as u64)) as u32;
+                let crop_h = (((vis_rows as u64 * img.pixel_h as u64) / (img.rows as u64)) as u32)
+                    .max(1)
+                    .min(img.pixel_h.saturating_sub(crop_y).max(1));
+                let disp_cols = img.cols.min(self.cols).max(1) as u16;
+                let place = bashmenu_tui::encode_kitty_place_cropped(
+                    img.id,
+                    screen_row,
+                    1,
+                    crop_y,
+                    crop_h,
+                    img.pixel_w,
+                    disp_cols,
+                    vis_rows as u16,
+                );
+                let _ = out.write_all(&place);
+            }
+        }
         out.flush()?;
         Ok(())
     }
@@ -1625,6 +1696,12 @@ impl Pager {
             anim.cancel_pending();
         }
         self.animations.clear();
+        if !self.uploaded_kitty_ids.is_empty() {
+            let _ = stdout().write_all(bashmenu_tui::kitty_free_all_images_sequence());
+            let _ = stdout().flush();
+            self.uploaded_kitty_ids.clear();
+        }
+        self.kitty_images.clear();
         self.anchors.clear();
         self.lazy_syntax = None;
         self.lines.clear();

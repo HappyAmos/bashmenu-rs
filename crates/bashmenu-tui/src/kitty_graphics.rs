@@ -124,6 +124,86 @@ pub fn kitty_delete_wallpaper_sequence() -> &'static [u8] {
     b"\x1b_Ga=d,d=i,i=1,q=2\x1b\\"
 }
 
+/// Transmits `png_bytes` into Kitty's image cache under `image_id` (`a=t`)
+/// without displaying it yet, so subsequent scroll placements only send a
+/// tiny `a=p` command with zero re-upload.
+pub fn encode_kitty_transmit_png(image_id: u32, png_bytes: &[u8]) -> Vec<u8> {
+    let b64 = base64_encode(png_bytes);
+    let b64_bytes = b64.as_bytes();
+    if b64_bytes.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(b64_bytes.len() + 128);
+    let chunks: Vec<&[u8]> = b64_bytes.chunks(KITTY_CHUNK_SIZE).collect();
+    let last_idx = chunks.len().saturating_sub(1);
+    for (idx, chunk) in chunks.into_iter().enumerate() {
+        let more = if idx < last_idx { 1 } else { 0 };
+        if idx == 0 {
+            let header = format!("\x1b_Ga=t,f=100,i={},q=2,m={};", image_id, more);
+            out.extend_from_slice(header.as_bytes());
+        } else {
+            let header = format!("\x1b_Gm={},q=2;", more);
+            out.extend_from_slice(header.as_bytes());
+        }
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(b"\x1b\\");
+    }
+    out
+}
+
+/// Places an already-transmitted Kitty image (`image_id`) at 1-based terminal
+/// coordinates `(screen_row, screen_col)` with source vertical crop
+/// `(crop_y, crop_h)` spanning `(cols, rows)` terminal cells (`C=1`, `q=2`).
+#[allow(clippy::too_many_arguments)]
+pub fn encode_kitty_place_cropped(
+    image_id: u32,
+    screen_row_1based: u16,
+    screen_col_1based: u16,
+    crop_y: u32,
+    crop_h: u32,
+    img_w: u32,
+    cols: u16,
+    rows: u16,
+) -> Vec<u8> {
+    format!(
+        "\x1b[s\x1b[{};{}H\x1b_Ga=p,i={},p=1,x=0,y={},w={},h={},c={},r={},C=1,q=2\x1b\\\x1b[u",
+        screen_row_1based.max(1),
+        screen_col_1based.max(1),
+        image_id,
+        crop_y,
+        img_w.max(1),
+        crop_h.max(1),
+        cols.max(1),
+        rows.max(1),
+    )
+    .into_bytes()
+}
+
+/// Deletes all currently visible Kitty image placements on screen while keeping
+/// uploaded PNG data cached in Kitty's memory (lowercase `d=a`).
+pub fn kitty_clear_placements_sequence() -> &'static [u8] {
+    b"\x1b_Ga=d,d=a,q=2\x1b\\"
+}
+
+/// Deletes all Kitty image placements AND frees all uploaded image data from
+/// Kitty's memory (uppercase `d=A`).
+pub fn kitty_free_all_images_sequence() -> &'static [u8] {
+    b"\x1b_Ga=d,d=A,q=2\x1b\\"
+}
+
+/// Queries the terminal's cell pixel dimensions `(cell_w_px, cell_h_px)`,
+/// falling back to `(10, 20)` when the terminal does not report pixel size.
+pub fn query_terminal_cell_pixel_size() -> (u32, u32) {
+    if let Ok(ws) = crossterm::terminal::window_size() {
+        if ws.width > 0 && ws.height > 0 && ws.columns > 0 && ws.rows > 0 {
+            let cw = ((ws.width as u32) / (ws.columns as u32)).clamp(4, 64);
+            let ch = ((ws.height as u32) / (ws.rows as u32)).clamp(8, 128);
+            return (cw, ch);
+        }
+    }
+    (10, 20)
+}
+
 /// Queries the terminal's pixel dimensions `(width_px, height_px)` for the
 /// given `(cols, rows)` cell grid, falling back to `cols*10 × rows*20` (capped
 /// at 1920×1080) when the terminal does not report pixel dimensions.
@@ -382,6 +462,25 @@ mod tests {
         assert_eq!(
             kitty_delete_wallpaper_sequence(),
             b"\x1b_Ga=d,d=i,i=1,q=2\x1b\\"
+        );
+        assert_eq!(
+            kitty_clear_placements_sequence(),
+            b"\x1b_Ga=d,d=a,q=2\x1b\\"
+        );
+        assert_eq!(kitty_free_all_images_sequence(), b"\x1b_Ga=d,d=A,q=2\x1b\\");
+    }
+
+    #[test]
+    fn test_encode_kitty_transmit_and_place_cropped() {
+        let tx = String::from_utf8(encode_kitty_transmit_png(100, &[1, 2, 3, 4])).unwrap();
+        assert!(tx.starts_with("\x1b_Ga=t,f=100,i=100,q=2,m=0;"));
+        assert!(tx.ends_with("\x1b\\"));
+
+        let pl =
+            String::from_utf8(encode_kitty_place_cropped(100, 3, 1, 40, 120, 400, 40, 6)).unwrap();
+        assert_eq!(
+            pl,
+            "\x1b[s\x1b[3;1H\x1b_Ga=p,i=100,p=1,x=0,y=40,w=400,h=120,c=40,r=6,C=1,q=2\x1b\\\x1b[u"
         );
     }
 }
