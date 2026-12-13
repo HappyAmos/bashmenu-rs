@@ -503,6 +503,10 @@ impl ThemeEditorState {
                 kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::ShortcutEdit),
             },
             TokenItem {
+                label: "Mouse Settings Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Mouse),
+            },
+            TokenItem {
                 label: "Indicator".to_string(),
                 kind: TokenKind::Indicator,
             },
@@ -1766,6 +1770,7 @@ impl ThemeEditorState {
             K::ItemEdit => self.current_theme.itemedit_layout.as_deref(),
             K::Leaders => self.current_theme.leaders_layout.as_deref(),
             K::ShortcutEdit => self.current_theme.shortcut_modal_layout.as_deref(),
+            K::Mouse => self.current_theme.mouse_layout.as_deref(),
         }
     }
 
@@ -1789,6 +1794,7 @@ impl ThemeEditorState {
             K::ItemEdit => self.current_theme.itemedit_layout = cleaned.clone(),
             K::Leaders => self.current_theme.leaders_layout = cleaned.clone(),
             K::ShortcutEdit => self.current_theme.shortcut_modal_layout = cleaned.clone(),
+            K::Mouse => self.current_theme.mouse_layout = cleaned.clone(),
         }
         self.is_modified = true;
         self.status_message = match cleaned {
@@ -2333,6 +2339,7 @@ impl ThemeEditorState {
                     bashmenu_tui::ModalLayoutKind::ItemEdit => key == "itemedit_layout",
                     bashmenu_tui::ModalLayoutKind::Leaders => key == "leaders_layout",
                     bashmenu_tui::ModalLayoutKind::ShortcutEdit => key == "shortcut_modal_layout",
+                    bashmenu_tui::ModalLayoutKind::Mouse => key == "mouse_layout",
                 },
                 TokenKind::Indicator => {
                     key == "indicator" || key == "selection_indicator" || key == "cursor_indicator"

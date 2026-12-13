@@ -244,6 +244,10 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shortcut_modal_layout: Option<String>,
 
+    /// Optional HTML layout template name for the Linux TTY mouse settings modal (`modal-mouse.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mouse_layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,
@@ -304,6 +308,23 @@ pub struct Settings {
     /// ("auto", "none", a font filename, or an absolute `.ttf`/`.otf` path).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framebuffer_font: Option<String>,
+
+    /// Enable Linux virtual console (true TTY) mouse support (default: `true`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tty_mouse_enabled: Option<bool>,
+
+    /// Enable Linux `evdev` multi-touch touchpad support (pixel-smooth pointer
+    /// and 2-finger vertical scrolling) on true TTYs (default: `true`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tty_touchpad_enabled: Option<bool>,
+
+    /// Pointer speed multiplier for Linux TTY mouse/touchpad (`0.25`..=`3.0`, default: `1.0`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tty_mouse_speed: Option<f32>,
+
+    /// Invert 2-finger touchpad vertical scroll direction ("natural scrolling", default: `false`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tty_mouse_natural_scroll: Option<bool>,
 
     /// Active locale identifier (e.g. "en_US", "es_ES")
     #[serde(skip_serializing_if = "Option::is_none")]

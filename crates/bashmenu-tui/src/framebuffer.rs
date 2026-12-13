@@ -1521,15 +1521,21 @@ impl FramebufferDevice {
             );
             self.prev_buffer = Some(buf.clone());
 
-            let new_cursor_pos = crate::tty_mouse::cursor_cell().map(|(col, row)| {
-                let cols = buf.area.width.max(1) as u32;
-                let rows = buf.area.height.max(1) as u32;
-                let cell_w = (self.width / cols).max(1);
-                let cell_h = (self.height / rows).max(1);
-                let px = (col as u32 * cell_w).min(self.width.saturating_sub(1));
-                let py = (row as u32 * cell_h).min(self.height.saturating_sub(1));
-                (px, py)
-            });
+            let new_cursor_pos = if let Some((nx, ny)) = crate::tty_mouse::cursor_normalized() {
+                let px = ((nx as u32) * self.width.saturating_sub(1)) / 65535;
+                let py = ((ny as u32) * self.height.saturating_sub(1)) / 65535;
+                Some((px, py))
+            } else {
+                crate::tty_mouse::cursor_cell().map(|(col, row)| {
+                    let cols = buf.area.width.max(1) as u32;
+                    let rows = buf.area.height.max(1) as u32;
+                    let cell_w = (self.width / cols).max(1);
+                    let cell_h = (self.height / rows).max(1);
+                    let px = (col as u32 * cell_w).min(self.width.saturating_sub(1));
+                    let py = (row as u32 * cell_h).min(self.height.saturating_sub(1));
+                    (px, py)
+                })
+            };
 
             let new_cursor_y = if let Some((px, py)) = new_cursor_pos {
                 self.cursor_backup = draw_software_cursor_to_slice(

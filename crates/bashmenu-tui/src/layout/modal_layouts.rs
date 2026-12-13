@@ -49,6 +49,9 @@ pub const BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT: &str =
 /// Compiled-in default shortcut edit modal layout (`defaults/layouts/modal-shortcutedit.html`).
 pub const BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT: &str =
     include_str!("../../../../defaults/layouts/modal-shortcutedit.html");
+/// Compiled-in default Linux TTY mouse settings modal layout (`defaults/layouts/modal-mouse.html`).
+pub const BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-mouse.html");
 
 /// Discriminator for every declarative HTML modal layout family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,11 +74,13 @@ pub enum ModalLayoutKind {
     Leaders,
     /// Shortcut edit dialog (`modal-shortcutedit.html`: `ShortcutEditModal`).
     ShortcutEdit,
+    /// Linux TTY mouse & touchpad settings dialog (`modal-mouse.html`: `MouseConfigModal`).
+    Mouse,
 }
 
 impl ModalLayoutKind {
-    /// All 9 modal layout families in canonical order.
-    pub const ALL: [Self; 9] = [
+    /// All 10 modal layout families in canonical order.
+    pub const ALL: [Self; 10] = [
         Self::Universal,
         Self::GridPicker,
         Self::ColorPicker,
@@ -85,6 +90,7 @@ impl ModalLayoutKind {
         Self::ItemEdit,
         Self::Leaders,
         Self::ShortcutEdit,
+        Self::Mouse,
     ];
 
     /// Default template stem name (without `.html`).
@@ -99,6 +105,7 @@ impl ModalLayoutKind {
             Self::ItemEdit => "modal-itemedit",
             Self::Leaders => "modal-leaders",
             Self::ShortcutEdit => "modal-shortcutedit",
+            Self::Mouse => "modal-mouse",
         }
     }
 
@@ -114,6 +121,7 @@ impl ModalLayoutKind {
             Self::ItemEdit => "Item Edit Modal",
             Self::Leaders => "Leader Settings Modal",
             Self::ShortcutEdit => "Shortcut Edit Modal",
+            Self::Mouse => "Mouse Settings Modal",
         }
     }
 
@@ -129,6 +137,7 @@ impl ModalLayoutKind {
             Self::ItemEdit => BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
             Self::Leaders => BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
             Self::ShortcutEdit => BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
+            Self::Mouse => BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT,
         }
     }
 
@@ -162,6 +171,13 @@ impl ModalLayoutKind {
                 "sc-target",
                 "sc-mode",
                 "sc-flags",
+            ],
+            Self::Mouse => &[
+                "mouse-enabled",
+                "mouse-touchpad",
+                "mouse-speed",
+                "mouse-natural-scroll",
+                "mouse-status",
             ],
         }
     }
@@ -448,7 +464,7 @@ pub fn init_active_modal_layouts(
     theme: Option<&bashmenu_core::Theme>,
 ) {
     let dir = super::active_layouts_config_dir();
-    let pairs: [(ModalLayoutKind, Option<&str>); 9] = [
+    let pairs: [(ModalLayoutKind, Option<&str>); 10] = [
         (
             ModalLayoutKind::Universal,
             settings
@@ -502,6 +518,12 @@ pub fn init_active_modal_layouts(
             settings
                 .and_then(|s| s.shortcut_modal_layout.as_deref())
                 .or_else(|| theme.and_then(|t| t.shortcut_modal_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::Mouse,
+            settings
+                .and_then(|s| s.mouse_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.mouse_layout.as_deref())),
         ),
     ];
 

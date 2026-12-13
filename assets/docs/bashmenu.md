@@ -122,8 +122,8 @@ paths:
   `{user.<key>}`
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
-  `{layout_picker}`, `{note_layout_picker}`, `{export_config}`,
-  `{import_config}`
+  `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
+  `{export_config}`, `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
 
@@ -180,7 +180,8 @@ On a Linux virtual console (TTY), pass `-i` / `--image` (or set
 `settings.framebuffer` in `bashmenu.yml`) to render full-resolution
 TrueColor wallpapers directly to `/dev/fb0`. Set `settings.framebuffer_font`
 (or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
-`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output.
+`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
+(without disabling TTY mouse support).
 
 ### Linux Virtual Console (True TTY) Mouse Support
 
@@ -191,31 +192,56 @@ mouse support across `bashmenu`, `bashedit`, `menuedit`, `themeedit`,
 zero-overhead no-op in desktop terminals (`gnome-terminal`, SSH, macOS, and
 Windows).
 
-Backends are tried in priority order:
+When `settings.tty_touchpad_enabled: true` (default), backends are tried in
+priority order:
 
-1. **GPM (`/dev/gpmctl` — recommended):** Install and run `gpm` (for example,
-   `sudo apt install gpm`). No extra user groups are required.
-2. **Raw `/dev/input/mice` fallback:** Uses the 4-byte ImPS/2 wheel protocol
-   with a 3-byte PS/2 read-only fallback when GPM is unavailable. Grant read
-   access by adding your user to the `input` group and logging back in:
+1. **Linux `evdev` (`/dev/input/event*`):** Pure Rust multi-touch touchpad and
+   USB mouse reader. Provides **pixel-smooth `/dev/fb0` pointer movement**,
+   calibrated touchpad sensitivity, **2-finger vertical scrolling**, and
+   **single-finger tap-to-click** (`< 220ms`), plus simultaneous USB mouse
+   support. Requires `input` group membership (then log out and back in; no
+   `gpm` needed):
 
-   ```bash
+   ```sh
    sudo usermod -aG input "$USER"
    ```
 
-   Event delivery pauses automatically when you switch away to another virtual
-   console (`Ctrl+Alt+F2`).
+2. **GPM (`/dev/gpmctl`):** Zero extra user groups (`sudo apt install gpm`),
+   cell-snapped pointer, no 2-finger touchpad scroll.
+3. **Raw `/dev/input/mice`:** ImPS/2 4-byte wheel / 3-byte PS/2 fallback (also
+   requires `input` group).
+
+When `tty_touchpad_enabled: false`, `evdev` is skipped in favor of GPM or
+`/dev/input/mice`. Event delivery from `evdev` and `/dev/input/mice` pauses
+automatically when you switch away to another virtual console (`Ctrl+Alt+F2`).
+
+### Mouse & Touchpad Settings (`bashmenu.yml` & Modal)
+
+Open **Options & Settings** -> **Linux TTY Mouse & Touchpad Settings**
+(`{mouse_settings}` builtin action) to open the interactive modal driven by
+`defaults/layouts/modal-mouse.html` (`ModalLayoutKind::Mouse`), or edit
+`bashmenu.yml` directly:
+
+- `settings.tty_mouse_enabled` (bool, default `true`)
+- `settings.tty_touchpad_enabled` (bool, default `true`)
+- `settings.tty_mouse_speed` (float `0.25`..=`3.0`, default `1.0`)
+- `settings.tty_mouse_natural_scroll` (bool, default `false`)
+- `settings.mouse_layout` / theme `mouse_layout` (optional custom HTML layout
+  overriding `defaults/layouts/modal-mouse.html`, customizable in `themeedit`
+  under **Mouse Settings Layout**)
 
 Pointer rendering and troubleshooting:
 
 - **Framebuffer pointer:** On `/dev/fb0`, BashMenu draws a 12×17 arrow pointer
-  directly onto the framebuffer.
-- **Text TTY pointer:** When using raw `/dev/input/mice` without GPM on a
-  plain text TTY, BashMenu highlights the cell under the cursor with inverted
-  colors (`TerminalGuard` tools). With GPM on a text TTY, GPM draws its native
-  text cursor.
-- **Emergency disable:** Export `BASHMENU_TTY_MOUSE_DISABLE=1` to disable TTY
-  mouse handling without affecting other terminal features.
+  directly onto the framebuffer (pixel-smooth with `evdev` and
+  `/dev/input/mice`).
+- **Text TTY pointer:** When using `evdev` or raw `/dev/input/mice` without GPM
+  on a plain text TTY, BashMenu highlights the cell under the cursor with
+  inverted colors (`TerminalGuard` tools). With GPM on a text TTY, GPM draws
+  its native text cursor.
+- **Disable override:** `BASHMENU_FB_DISABLE=1` no longer disables TTY mouse;
+  only `BASHMENU_TTY_MOUSE_DISABLE=1` or `settings.tty_mouse_enabled: false`
+  disables it.
 
 ---
 

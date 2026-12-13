@@ -158,36 +158,57 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
   `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
   wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
   `BASHMENU_FB_FONT`).
-- **Virtual console mouse support:** Works automatically across all five
-  interactive TUI tools (`bashmenu`, `bashedit`, `menuedit`, `themeedit`, and
-  `bmpager`, as well as `shortcutedit`), while remaining a zero-overhead no-op
-  in desktop terminals (`gnome-terminal`, SSH, macOS, and Windows).
+- **Virtual console mouse support:** Works automatically across all six
+  interactive TUI tools (`bashmenu`, `bashedit`, `menuedit`, `shortcutedit`,
+  `themeedit`, and `bmpager`), while remaining a zero-overhead no-op in
+  desktop terminals (`gnome-terminal`, SSH, macOS, and Windows).
 
-BashMenu selects a TTY mouse backend in priority order:
+When `settings.tty_touchpad_enabled: true` (default), BashMenu selects a TTY
+mouse backend in priority order:
 
-1. **GPM (`/dev/gpmctl` — recommended):** Install and start the `gpm` daemon
-   (for example, `sudo apt install gpm`). No extra user groups are required.
-2. **Raw `/dev/input/mice` fallback:** Used automatically if GPM is not
-   running. Uses the 4-byte ImPS/2 scroll-wheel protocol with a 3-byte PS/2
-   read-only fallback. Add your user to the `input` group and log out and back
-   in so BashMenu can read the device:
+1. **Linux `evdev` (`/dev/input/event*`):** Pure Rust multi-touch touchpad and
+   USB mouse reader. Provides **pixel-smooth `/dev/fb0` pointer movement**,
+   calibrated touchpad sensitivity, **2-finger vertical scrolling**, and
+   **single-finger tap-to-click** (`< 220ms`), plus simultaneous USB mouse
+   support. Requires `input` group membership (then log out and back in; no
+   `gpm` needed):
 
-   ```bash
+   ```sh
    sudo usermod -aG input "$USER"
    ```
 
-   Raw mouse delivery pauses automatically when you switch away to another
-   virtual console (such as `Ctrl+Alt+F2`).
+2. **GPM (`/dev/gpmctl`):** Zero extra user groups (`sudo apt install gpm`),
+   cell-snapped pointer, no 2-finger touchpad scroll.
+3. **Raw `/dev/input/mice`:** ImPS/2 4-byte wheel / 3-byte PS/2 fallback (also
+   requires `input` group membership).
 
-**Pointer rendering and override:**
+When `tty_touchpad_enabled: false`, BashMenu skips `evdev` and prefers GPM or
+`/dev/input/mice`. Event delivery from `evdev` and `/dev/input/mice` pauses
+automatically when you switch away to another virtual console (such as
+`Ctrl+Alt+F2`).
 
-- In `/dev/fb0` framebuffer mode, BashMenu renders a 12×17 arrow pointer
-  directly onto the framebuffer.
-- On plain text TTYs using raw `/dev/input/mice` without GPM, BashMenu
-  highlights the cell under the pointer with inverted colors (when GPM is
-  active on a text TTY, GPM draws its own native text cursor).
-- Set `BASHMENU_TTY_MOUSE_DISABLE=1` in your environment to disable Linux TTY
-  mouse handling if needed.
+**Pointer rendering, settings, and override:**
+
+- **Framebuffer pointer:** In `/dev/fb0` framebuffer mode, BashMenu renders a
+  12×17 arrow pointer directly onto the framebuffer (pixel-smooth with `evdev`
+  and `/dev/input/mice`).
+- **Text TTY pointer:** On plain text TTYs using `evdev` or `/dev/input/mice`
+  without GPM, BashMenu highlights the cell under the pointer with inverted
+  colors (when GPM is active on a text TTY, GPM draws its native text cursor).
+- **Interactive modal & `bashmenu.yml` settings:** Open **Options & Settings**
+  -> **Linux TTY Mouse & Touchpad Settings** (`{mouse_settings}` builtin
+  action, driven by `defaults/layouts/modal-mouse.html`), or configure keys in
+  `bashmenu.yml`:
+  - `settings.tty_mouse_enabled` (bool, default `true`)
+  - `settings.tty_touchpad_enabled` (bool, default `true`)
+  - `settings.tty_mouse_speed` (float `0.25`..=`3.0`, default `1.0`)
+  - `settings.tty_mouse_natural_scroll` (bool, default `false`)
+  - `settings.mouse_layout` / theme `mouse_layout` (optional custom HTML layout
+    overriding `defaults/layouts/modal-mouse.html`, customizable in `themeedit`
+    under **Mouse Settings Layout**)
+- **Disable override:** `BASHMENU_FB_DISABLE=1` no longer disables TTY mouse;
+  only `BASHMENU_TTY_MOUSE_DISABLE=1` or `settings.tty_mouse_enabled: false`
+  disables it.
 
 ## Customization
 

@@ -79,9 +79,9 @@ pub use layout::{
     BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
     BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
     BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT,
-    BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
-    BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT, BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
+    BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
@@ -92,10 +92,11 @@ pub use modals::{
     BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, ColorGridModal,
     ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
     FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus, InputModal,
-    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, NoteConflictChoice,
-    NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal,
-    RadioModal, StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal,
-    ToggleChoice, ToggleModal, MODE_OPTIONS, SCALING_OPTIONS,
+    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
+    MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
+    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
+    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS,
+    MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{
@@ -114,7 +115,7 @@ pub use toast::{ActiveToast, ToastRack};
 pub use transition::{
     dim_color, interpolate_zoom_rect, ModalAnimation, TransitionEffect, TransitionSpeed,
 };
-pub use tty_mouse::{poll_event, read_event, TtyMouseBackend, TtyMouseGuard};
+pub use tty_mouse::{poll_event, read_event, TtyMouseBackend, TtyMouseConfig, TtyMouseGuard};
 pub use wallpaper::{
     color_to_rgb, composite_buffer, derive_palette_from_image, derive_palette_from_main_menu,
     downsample_color_value_to_16, downsample_color_value_to_8, downsample_palette_to_16,

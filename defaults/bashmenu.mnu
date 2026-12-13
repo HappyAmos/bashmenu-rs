@@ -783,6 +783,13 @@ items:
             value: auto
           - label: Disabled (Use built-in 8x16 bitmap font)
             value: none
+      - "Linux TTY Mouse & Touchpad Settings":
+          type: builtin
+          action: "{mouse_settings}"
+          icon: "{nf::#f037d}"
+          interactive: true
+          quiet: false
+          alt_buffer: true
       - "Marquee Speed [{settings.marquee_speed}]":
           type: radio
           icon: "{nf::#f0e7}"

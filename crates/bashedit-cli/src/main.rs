@@ -575,6 +575,14 @@ fn main() -> Result<()> {
         toast_rack.add(toast);
     }
 
+    let mut need_redraw = true;
+    let mut coalesced_events: usize = 0;
+    let mut last_size = (0u16, 0u16);
+    let mut tab_click_regions: Vec<(usize, u16, u16)> = Vec::new();
+    let mut tab_close_regions: Vec<(usize, u16, u16)> = Vec::new();
+    let mut add_tab_region: Option<(u16, u16)> = None;
+    let mut footer_hit_regions: Vec<FooterHitRegion> = Vec::new();
+
     loop {
         // Forward any transient editor status messages to toast notifications so the
         // bottom status bar stays strictly reserved for permanent status indicators.
@@ -608,6 +616,10 @@ fn main() -> Result<()> {
         };
 
         let size = guard.terminal_mut().size()?;
+        if (size.width, size.height) != last_size {
+            last_size = (size.width, size.height);
+            need_redraw = true;
+        }
         let area = Rect::new(0, 0, size.width, size.height);
         let locale_dir = bashmenu_core::active_locale_dir();
 
@@ -694,222 +706,341 @@ fn main() -> Result<()> {
             }
         }
 
-        let mut tab_click_regions: Vec<(usize, u16, u16)> = Vec::new();
-        let mut tab_close_regions: Vec<(usize, u16, u16)> = Vec::new();
-        let mut add_tab_region: Option<(u16, u16)> = None;
-        let mut footer_hit_regions: Vec<FooterHitRegion> = Vec::new();
+        let defer_redraw = need_redraw
+            && coalesced_events < 12
+            && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
 
-        guard.draw(|f| {
-            let buf = f.buffer_mut();
+        if defer_redraw {
+            coalesced_events += 1;
+        } else if need_redraw {
+            coalesced_events = 0;
+            need_redraw = false;
+            tab_click_regions.clear();
+            tab_close_regions.clear();
+            add_tab_region = None;
+            footer_hit_regions.clear();
 
-            // Clear screen area with background style
-            for y in area.y..area.y + area.height {
-                for x in area.x..area.x + area.width {
-                    buf[(x, y)].reset();
-                    buf[(x, y)].set_bg(styles.background);
-                }
-            }
+            guard.draw(|f| {
+                let buf = f.buffer_mut();
 
-            if area.width < 10 || area.height < 6 {
-                return;
-            }
-
-            // Optional outer window frame & shadow when body border != none
-            if geom.body_shadow {
-                bashmenu_tui::draw_box_drop_shadow(geom.window_rect, area, &styles, buf);
-            }
-            if geom.body_border != bashmenu_tui::BorderSpec::None {
-                use ratatui::widgets::{Block, BorderType, Borders, Widget};
-                let btype = match geom.body_border {
-                    bashmenu_tui::BorderSpec::Double => BorderType::Double,
-                    bashmenu_tui::BorderSpec::Rounded => BorderType::Rounded,
-                    _ => BorderType::Plain,
-                };
-                let blk = Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(btype)
-                    .border_style(Style::default().fg(styles.border).bg(styles.background))
-                    .style(Style::default().bg(styles.background));
-                blk.render(geom.window_rect, buf);
-            }
-
-            // 1. Header Bar (driven by bashedit.html)
-            if let Some(hdr_rect) = geom.header_rect {
-                let active_name = tabs[active_tab_idx]
-                    .file_path
-                    .as_ref()
-                    .and_then(|p| p.file_name())
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "Untitled".to_string());
-                let header_title = active_layout
-                    .title
-                    .as_deref()
-                    .map(|tpl| format!("  {}  ", tpl.replace("{file}", &active_name)))
-                    .unwrap_or_else(|| format!("  BashEdit - {}  ", active_name));
-
-                let base_hdr = bashmenu_tui::resolve_layout_token(
-                    &styles,
-                    geom.header_token.as_deref().or(Some("title")),
-                );
-                let header_bg = base_hdr.bg.unwrap_or(styles.background);
-                let header_bg_style = base_hdr.bg(header_bg).add_modifier(Modifier::BOLD);
-
-                for x in hdr_rect.x..hdr_rect.x + hdr_rect.width {
-                    buf[(x, hdr_rect.y)].set_style(header_bg_style);
-                }
-
-                let title_x = hdr_rect.x
-                    + (hdr_rect
-                        .width
-                        .saturating_sub(header_title.chars().count() as u16))
-                        / 2;
-                let clipped_title: String =
-                    header_title.chars().take(hdr_rect.width as usize).collect();
-                buf.set_string(title_x, hdr_rect.y, &clipped_title, header_bg_style);
-
-                let close_btn_label = " [X] ";
-                if hdr_rect.width >= close_btn_label.len() as u16 {
-                    let close_btn_x = hdr_rect.x + hdr_rect.width - close_btn_label.len() as u16;
-                    buf.set_string(
-                        close_btn_x,
-                        hdr_rect.y,
-                        close_btn_label,
-                        styles
-                            .window_close_button
-                            .bg(header_bg)
-                            .add_modifier(Modifier::BOLD),
-                    );
-                }
-            }
-
-            // 2. Tab Bar (driven by bashedit.html)
-            if let Some(tab_rect) = geom.tabs_rect {
-                let tab_bar_style = bashmenu_tui::resolve_layout_token(
-                    &styles,
-                    geom.tabs_token.as_deref().or(Some("unselected_tab")),
-                )
-                .bg(styles.background);
-
-                for x in tab_rect.x..tab_rect.x + tab_rect.width {
-                    buf[(x, tab_rect.y)].set_style(tab_bar_style);
-                }
-
-                let tab_right = tab_rect.x + tab_rect.width;
-                let mut tab_x = tab_rect.x + 1;
-                for (idx, tab) in tabs.iter().enumerate() {
-                    if tab_x >= tab_right {
-                        break;
+                // Clear screen area with background style
+                for y in area.y..area.y + area.height {
+                    for x in area.x..area.x + area.width {
+                        buf[(x, y)].reset();
+                        buf[(x, y)].set_bg(styles.background);
                     }
-                    let name = tab
+                }
+
+                if area.width < 10 || area.height < 6 {
+                    return;
+                }
+
+                // Optional outer window frame & shadow when body border != none
+                if geom.body_shadow {
+                    bashmenu_tui::draw_box_drop_shadow(geom.window_rect, area, &styles, buf);
+                }
+                if geom.body_border != bashmenu_tui::BorderSpec::None {
+                    use ratatui::widgets::{Block, BorderType, Borders, Widget};
+                    let btype = match geom.body_border {
+                        bashmenu_tui::BorderSpec::Double => BorderType::Double,
+                        bashmenu_tui::BorderSpec::Rounded => BorderType::Rounded,
+                        _ => BorderType::Plain,
+                    };
+                    let blk = Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(btype)
+                        .border_style(Style::default().fg(styles.border).bg(styles.background))
+                        .style(Style::default().bg(styles.background));
+                    blk.render(geom.window_rect, buf);
+                }
+
+                // 1. Header Bar (driven by bashedit.html)
+                if let Some(hdr_rect) = geom.header_rect {
+                    let active_name = tabs[active_tab_idx]
                         .file_path
                         .as_ref()
                         .and_then(|p| p.file_name())
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| "Untitled".to_string());
-                    let mod_str = if tab.is_modified { " *" } else { "" };
-                    let tab_label = format!(" {}: {}{} ", idx + 1, name, mod_str);
-                    let rem = (tab_right - tab_x) as usize;
-                    let clipped_lbl: String = tab_label.chars().take(rem).collect();
-                    let label_len = clipped_lbl.chars().count() as u16;
+                    let header_title = active_layout
+                        .title
+                        .as_deref()
+                        .map(|tpl| format!("  {}  ", tpl.replace("{file}", &active_name)))
+                        .unwrap_or_else(|| format!("  BashEdit - {}  ", active_name));
 
-                    let is_active = idx == active_tab_idx;
-                    let tab_style = if is_active {
-                        styles.selected_tab.add_modifier(Modifier::BOLD)
-                    } else {
-                        styles.unselected_tab
-                    };
+                    let base_hdr = bashmenu_tui::resolve_layout_token(
+                        &styles,
+                        geom.header_token.as_deref().or(Some("title")),
+                    );
+                    let header_bg = base_hdr.bg.unwrap_or(styles.background);
+                    let header_bg_style = base_hdr.bg(header_bg).add_modifier(Modifier::BOLD);
 
-                    buf.set_string(tab_x, tab_rect.y, &clipped_lbl, tab_style);
-                    let start_x = tab_x;
-                    tab_x += label_len;
-                    tab_click_regions.push((idx, start_x, tab_x));
-
-                    if tabs.len() > 1 && tab_x + 3 <= tab_right {
-                        let close_x = tab_x;
-                        buf.set_string(close_x, tab_rect.y, " ✕ ", styles.window_close_button);
-                        tab_x += 3;
-                        tab_close_regions.push((idx, close_x, tab_x));
-                    }
-                }
-
-                if tab_x + 7 <= tab_right {
-                    let add_x = tab_x;
-                    buf.set_string(add_x, tab_rect.y, " [ + ] ", styles.accent);
-                    tab_x += 7;
-                    add_tab_region = Some((add_x, tab_x));
-                }
-            }
-
-            // 3. Editor Canvas (driven by bashedit.html line_numbers + canvas rects)
-            let tilde_x = geom
-                .line_numbers_rect
-                .map_or(text_start_x, |r| r.x.saturating_add(1));
-            let (vis_doc_start, vis_doc_end) = if soft_wrap {
-                let first_v = tabs[active_tab_idx].scroll_row;
-                let last_v = (first_v + editor_canvas_h).min(v_lines.len());
-                if first_v < last_v {
-                    (v_lines[first_v].doc_row, v_lines[last_v - 1].doc_row + 1)
-                } else {
-                    (0, 0)
-                }
-            } else {
-                let s = tabs[active_tab_idx].scroll_row;
-                let e = (s + editor_canvas_h).min(tabs[active_tab_idx].lines.len());
-                (s, e)
-            };
-            if syntax_enabled && vis_doc_start < vis_doc_end {
-                tabs[active_tab_idx].ensure_syntax_highlighted(vis_doc_end);
-            }
-
-            let active_tab = &tabs[active_tab_idx];
-            let selection_range = active_tab.get_selection_range();
-            let text_base_bg = styles.text.bg.unwrap_or(styles.background);
-            type WrappedRowCache = (usize, Vec<char>, Vec<Option<Style>>, Vec<(usize, usize)>);
-            let mut cached_wrapped_row: Option<WrappedRowCache> = None;
-            let spell_fenced = if spell_enabled {
-                compute_fenced_code_flags(&active_tab.lines)
-            } else {
-                Vec::new()
-            };
-            let spell_err_fg = styles.toast_error;
-            let mut ch_buf = [0u8; 4];
-
-            for view_row in 0..editor_canvas_h {
-                let screen_y = editor_canvas_y + view_row as u16;
-
-                if soft_wrap {
-                    let v_idx = active_tab.scroll_row + view_row;
-
-                    if v_idx >= v_lines.len() {
-                        buf.set_string(tilde_x, screen_y, "~", styles.line_numbers);
-                        continue;
+                    for x in hdr_rect.x..hdr_rect.x + hdr_rect.width {
+                        buf[(x, hdr_rect.y)].set_style(header_bg_style);
                     }
 
-                    let vl = &v_lines[v_idx];
-                    let doc_row = vl.doc_row;
+                    let title_x = hdr_rect.x
+                        + (hdr_rect
+                            .width
+                            .saturating_sub(header_title.chars().count() as u16))
+                            / 2;
+                    let clipped_title: String =
+                        header_title.chars().take(hdr_rect.width as usize).collect();
+                    buf.set_string(title_x, hdr_rect.y, &clipped_title, header_bg_style);
 
-                    if let Some(ln_rect) = geom.line_numbers_rect {
-                        let ln_style = bashmenu_tui::resolve_layout_token(
-                            &styles,
-                            geom.line_numbers_token.as_deref().or(Some("line_numbers")),
+                    let close_btn_label = " [X] ";
+                    if hdr_rect.width >= close_btn_label.len() as u16 {
+                        let close_btn_x =
+                            hdr_rect.x + hdr_rect.width - close_btn_label.len() as u16;
+                        buf.set_string(
+                            close_btn_x,
+                            hdr_rect.y,
+                            close_btn_label,
+                            styles
+                                .window_close_button
+                                .bg(header_bg)
+                                .add_modifier(Modifier::BOLD),
                         );
-                        let l_num_str = if vl.is_first_chunk {
-                            format!("{:>4} │ ", doc_row + 1)
-                        } else {
-                            "     │ ".to_string()
-                        };
-                        let clipped_ln: String =
-                            l_num_str.chars().take(ln_rect.width as usize).collect();
-                        buf.set_string(ln_rect.x, screen_y, &clipped_ln, ln_style);
+                    }
+                }
+
+                // 2. Tab Bar (driven by bashedit.html)
+                if let Some(tab_rect) = geom.tabs_rect {
+                    let tab_bar_style = bashmenu_tui::resolve_layout_token(
+                        &styles,
+                        geom.tabs_token.as_deref().or(Some("unselected_tab")),
+                    )
+                    .bg(styles.background);
+
+                    for x in tab_rect.x..tab_rect.x + tab_rect.width {
+                        buf[(x, tab_rect.y)].set_style(tab_bar_style);
                     }
 
-                    let need_refresh = cached_wrapped_row
-                        .as_ref()
-                        .is_none_or(|(r, _, _, _)| *r != doc_row);
-                    if need_refresh {
+                    let tab_right = tab_rect.x + tab_rect.width;
+                    let mut tab_x = tab_rect.x + 1;
+                    for (idx, tab) in tabs.iter().enumerate() {
+                        if tab_x >= tab_right {
+                            break;
+                        }
+                        let name = tab
+                            .file_path
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "Untitled".to_string());
+                        let mod_str = if tab.is_modified { " *" } else { "" };
+                        let tab_label = format!(" {}: {}{} ", idx + 1, name, mod_str);
+                        let rem = (tab_right - tab_x) as usize;
+                        let clipped_lbl: String = tab_label.chars().take(rem).collect();
+                        let label_len = clipped_lbl.chars().count() as u16;
+
+                        let is_active = idx == active_tab_idx;
+                        let tab_style = if is_active {
+                            styles.selected_tab.add_modifier(Modifier::BOLD)
+                        } else {
+                            styles.unselected_tab
+                        };
+
+                        buf.set_string(tab_x, tab_rect.y, &clipped_lbl, tab_style);
+                        let start_x = tab_x;
+                        tab_x += label_len;
+                        tab_click_regions.push((idx, start_x, tab_x));
+
+                        if tabs.len() > 1 && tab_x + 3 <= tab_right {
+                            let close_x = tab_x;
+                            buf.set_string(close_x, tab_rect.y, " ✕ ", styles.window_close_button);
+                            tab_x += 3;
+                            tab_close_regions.push((idx, close_x, tab_x));
+                        }
+                    }
+
+                    if tab_x + 7 <= tab_right {
+                        let add_x = tab_x;
+                        buf.set_string(add_x, tab_rect.y, " [ + ] ", styles.accent);
+                        tab_x += 7;
+                        add_tab_region = Some((add_x, tab_x));
+                    }
+                }
+
+                // 3. Editor Canvas (driven by bashedit.html line_numbers + canvas rects)
+                let tilde_x = geom
+                    .line_numbers_rect
+                    .map_or(text_start_x, |r| r.x.saturating_add(1));
+                let (vis_doc_start, vis_doc_end) = if soft_wrap {
+                    let first_v = tabs[active_tab_idx].scroll_row;
+                    let last_v = (first_v + editor_canvas_h).min(v_lines.len());
+                    if first_v < last_v {
+                        (v_lines[first_v].doc_row, v_lines[last_v - 1].doc_row + 1)
+                    } else {
+                        (0, 0)
+                    }
+                } else {
+                    let s = tabs[active_tab_idx].scroll_row;
+                    let e = (s + editor_canvas_h).min(tabs[active_tab_idx].lines.len());
+                    (s, e)
+                };
+                if syntax_enabled && vis_doc_start < vis_doc_end {
+                    tabs[active_tab_idx].ensure_syntax_highlighted(vis_doc_end);
+                }
+
+                let active_tab = &tabs[active_tab_idx];
+                let selection_range = active_tab.get_selection_range();
+                let text_base_bg = styles.text.bg.unwrap_or(styles.background);
+                type WrappedRowCache = (usize, Vec<char>, Vec<Option<Style>>, Vec<(usize, usize)>);
+                let mut cached_wrapped_row: Option<WrappedRowCache> = None;
+                let spell_fenced = if spell_enabled {
+                    compute_fenced_code_flags(&active_tab.lines)
+                } else {
+                    Vec::new()
+                };
+                let spell_err_fg = styles.toast_error;
+                let mut ch_buf = [0u8; 4];
+
+                for view_row in 0..editor_canvas_h {
+                    let screen_y = editor_canvas_y + view_row as u16;
+
+                    if soft_wrap {
+                        let v_idx = active_tab.scroll_row + view_row;
+
+                        if v_idx >= v_lines.len() {
+                            buf.set_string(tilde_x, screen_y, "~", styles.line_numbers);
+                            continue;
+                        }
+
+                        let vl = &v_lines[v_idx];
+                        let doc_row = vl.doc_row;
+
+                        if let Some(ln_rect) = geom.line_numbers_rect {
+                            let ln_style = bashmenu_tui::resolve_layout_token(
+                                &styles,
+                                geom.line_numbers_token.as_deref().or(Some("line_numbers")),
+                            );
+                            let l_num_str = if vl.is_first_chunk {
+                                format!("{:>4} │ ", doc_row + 1)
+                            } else {
+                                "     │ ".to_string()
+                            };
+                            let clipped_ln: String =
+                                l_num_str.chars().take(ln_rect.width as usize).collect();
+                            buf.set_string(ln_rect.x, screen_y, &clipped_ln, ln_style);
+                        }
+
+                        let need_refresh = cached_wrapped_row
+                            .as_ref()
+                            .is_none_or(|(r, _, _, _)| *r != doc_row);
+                        if need_refresh {
+                            let line_str = &active_tab.lines[doc_row];
+                            let chars: Vec<char> = line_str.chars().collect();
+                            let row_styles = if syntax_enabled {
+                                active_tab
+                                    .cached_syntax_line(doc_row)
+                                    .map(|spans| {
+                                        build_line_char_styles(
+                                            line_str,
+                                            spans,
+                                            &styles.syntax,
+                                            text_base_bg,
+                                        )
+                                    })
+                                    .unwrap_or_default()
+                            } else {
+                                Vec::new()
+                            };
+                            let row_spell = if spell_enabled {
+                                spell_checker
+                                    .as_ref()
+                                    .map(|sc| {
+                                        sc.find_misspelled_spans_in_line(
+                                            line_str,
+                                            spell_fenced.get(doc_row).copied().unwrap_or(false),
+                                        )
+                                    })
+                                    .unwrap_or_default()
+                            } else {
+                                Vec::new()
+                            };
+                            cached_wrapped_row = Some((doc_row, chars, row_styles, row_spell));
+                        }
+                        let (_, chars, row_char_styles, row_spell_spans) =
+                            cached_wrapped_row.as_ref().unwrap();
+                        let slice_len = vl.end_col.saturating_sub(vl.start_col);
+
+                        for view_col in 0..text_w {
+                            let doc_col = vl.start_col + view_col;
+                            let screen_x = text_start_x + view_col as u16;
+
+                            if view_col < slice_len {
+                                let raw_ch = chars.get(doc_col).copied().unwrap_or(' ');
+                                let is_cursor = doc_row == active_tab.cursor_row
+                                    && doc_col == active_tab.cursor_col;
+                                let is_selected =
+                                    is_cell_selected(selection_range, doc_row, doc_col);
+                                let syn_style = row_char_styles.get(doc_col).copied().flatten();
+                                let (display_ch, mut style) = editor_cell_appearance(
+                                    raw_ch,
+                                    doc_col,
+                                    chars.len(),
+                                    is_cursor,
+                                    is_selected,
+                                    show_whitespace,
+                                    syn_style,
+                                    &styles,
+                                );
+                                if spell_enabled
+                                    && !is_cursor
+                                    && !is_selected
+                                    && is_col_in_spans(row_spell_spans, doc_col)
+                                {
+                                    if spell_err_fg != Color::Reset {
+                                        style = style.fg(spell_err_fg);
+                                    }
+                                    style = style.add_modifier(Modifier::UNDERLINED);
+                                }
+
+                                buf.set_string(
+                                    screen_x,
+                                    screen_y,
+                                    display_ch.encode_utf8(&mut ch_buf),
+                                    style,
+                                );
+                            }
+                        }
+
+                        // Trailing cursor on wrapped row if at end of logical line
+                        if vl.is_last_chunk
+                            && doc_row == active_tab.cursor_row
+                            && active_tab.cursor_col >= vl.end_col
+                        {
+                            let cursor_view_col = slice_len;
+                            if cursor_view_col < text_w {
+                                let cursor_style =
+                                    ResolvedThemeStyles::cursor_style_for(styles.text);
+                                let screen_x = text_start_x + cursor_view_col as u16;
+                                buf.set_string(screen_x, screen_y, " ", cursor_style);
+                            }
+                        }
+                    } else {
+                        let doc_row = active_tab.scroll_row + view_row;
+
+                        if doc_row >= active_tab.lines.len() {
+                            buf.set_string(tilde_x, screen_y, "~", styles.line_numbers);
+                            continue;
+                        }
+
+                        if let Some(ln_rect) = geom.line_numbers_rect {
+                            let ln_style = bashmenu_tui::resolve_layout_token(
+                                &styles,
+                                geom.line_numbers_token.as_deref().or(Some("line_numbers")),
+                            );
+                            let l_num_str = format!("{:>4} │ ", doc_row + 1);
+                            let clipped_ln: String =
+                                l_num_str.chars().take(ln_rect.width as usize).collect();
+                            buf.set_string(ln_rect.x, screen_y, &clipped_ln, ln_style);
+                        }
+
                         let line_str = &active_tab.lines[doc_row];
                         let chars: Vec<char> = line_str.chars().collect();
-                        let row_styles = if syntax_enabled {
+                        let row_char_styles = if syntax_enabled {
                             active_tab
                                 .cached_syntax_line(doc_row)
                                 .map(|spans| {
@@ -924,7 +1055,7 @@ fn main() -> Result<()> {
                         } else {
                             Vec::new()
                         };
-                        let row_spell = if spell_enabled {
+                        let row_spell_spans = if spell_enabled {
                             spell_checker
                                 .as_ref()
                                 .map(|sc| {
@@ -937,17 +1068,10 @@ fn main() -> Result<()> {
                         } else {
                             Vec::new()
                         };
-                        cached_wrapped_row = Some((doc_row, chars, row_styles, row_spell));
-                    }
-                    let (_, chars, row_char_styles, row_spell_spans) =
-                        cached_wrapped_row.as_ref().unwrap();
-                    let slice_len = vl.end_col.saturating_sub(vl.start_col);
+                        for view_col in 0..text_w {
+                            let doc_col = active_tab.scroll_col + view_col;
+                            let screen_x = text_start_x + view_col as u16;
 
-                    for view_col in 0..text_w {
-                        let doc_col = vl.start_col + view_col;
-                        let screen_x = text_start_x + view_col as u16;
-
-                        if view_col < slice_len {
                             let raw_ch = chars.get(doc_col).copied().unwrap_or(' ');
                             let is_cursor = doc_row == active_tab.cursor_row
                                 && doc_col == active_tab.cursor_col;
@@ -966,7 +1090,7 @@ fn main() -> Result<()> {
                             if spell_enabled
                                 && !is_cursor
                                 && !is_selected
-                                && is_col_in_spans(row_spell_spans, doc_col)
+                                && is_col_in_spans(&row_spell_spans, doc_col)
                             {
                                 if spell_err_fg != Color::Reset {
                                     style = style.fg(spell_err_fg);
@@ -981,350 +1105,262 @@ fn main() -> Result<()> {
                                 style,
                             );
                         }
-                    }
 
-                    // Trailing cursor on wrapped row if at end of logical line
-                    if vl.is_last_chunk
-                        && doc_row == active_tab.cursor_row
-                        && active_tab.cursor_col >= vl.end_col
-                    {
-                        let cursor_view_col = slice_len;
-                        if cursor_view_col < text_w {
-                            let cursor_style = ResolvedThemeStyles::cursor_style_for(styles.text);
-                            let screen_x = text_start_x + cursor_view_col as u16;
-                            buf.set_string(screen_x, screen_y, " ", cursor_style);
-                        }
-                    }
-                } else {
-                    let doc_row = active_tab.scroll_row + view_row;
-
-                    if doc_row >= active_tab.lines.len() {
-                        buf.set_string(tilde_x, screen_y, "~", styles.line_numbers);
-                        continue;
-                    }
-
-                    if let Some(ln_rect) = geom.line_numbers_rect {
-                        let ln_style = bashmenu_tui::resolve_layout_token(
-                            &styles,
-                            geom.line_numbers_token.as_deref().or(Some("line_numbers")),
-                        );
-                        let l_num_str = format!("{:>4} │ ", doc_row + 1);
-                        let clipped_ln: String =
-                            l_num_str.chars().take(ln_rect.width as usize).collect();
-                        buf.set_string(ln_rect.x, screen_y, &clipped_ln, ln_style);
-                    }
-
-                    let line_str = &active_tab.lines[doc_row];
-                    let chars: Vec<char> = line_str.chars().collect();
-                    let row_char_styles = if syntax_enabled {
-                        active_tab
-                            .cached_syntax_line(doc_row)
-                            .map(|spans| {
-                                build_line_char_styles(
-                                    line_str,
-                                    spans,
-                                    &styles.syntax,
-                                    text_base_bg,
-                                )
-                            })
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    let row_spell_spans = if spell_enabled {
-                        spell_checker
-                            .as_ref()
-                            .map(|sc| {
-                                sc.find_misspelled_spans_in_line(
-                                    line_str,
-                                    spell_fenced.get(doc_row).copied().unwrap_or(false),
-                                )
-                            })
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    for view_col in 0..text_w {
-                        let doc_col = active_tab.scroll_col + view_col;
-                        let screen_x = text_start_x + view_col as u16;
-
-                        let raw_ch = chars.get(doc_col).copied().unwrap_or(' ');
-                        let is_cursor =
-                            doc_row == active_tab.cursor_row && doc_col == active_tab.cursor_col;
-                        let is_selected = is_cell_selected(selection_range, doc_row, doc_col);
-                        let syn_style = row_char_styles.get(doc_col).copied().flatten();
-                        let (display_ch, mut style) = editor_cell_appearance(
-                            raw_ch,
-                            doc_col,
-                            chars.len(),
-                            is_cursor,
-                            is_selected,
-                            show_whitespace,
-                            syn_style,
-                            &styles,
-                        );
-                        if spell_enabled
-                            && !is_cursor
-                            && !is_selected
-                            && is_col_in_spans(&row_spell_spans, doc_col)
+                        // Cursor rendered at trailing end of line
+                        if doc_row == active_tab.cursor_row && active_tab.cursor_col >= chars.len()
                         {
-                            if spell_err_fg != Color::Reset {
-                                style = style.fg(spell_err_fg);
+                            let cursor_view_col =
+                                active_tab.cursor_col.saturating_sub(active_tab.scroll_col);
+                            if cursor_view_col < text_w {
+                                let cursor_style =
+                                    ResolvedThemeStyles::cursor_style_for(styles.text);
+                                let screen_x = text_start_x + cursor_view_col as u16;
+                                buf.set_string(screen_x, screen_y, " ", cursor_style);
                             }
-                            style = style.add_modifier(Modifier::UNDERLINED);
                         }
+                    }
+                }
 
-                        buf.set_string(
-                            screen_x,
-                            screen_y,
-                            display_ch.encode_utf8(&mut ch_buf),
-                            style,
+                if show_column_ruler {
+                    const COLUMN_RULER_COL: usize = 80;
+                    let ruler_doc_col = COLUMN_RULER_COL - 1;
+                    let scroll_col = if soft_wrap { 0 } else { active_tab.scroll_col };
+                    if ruler_doc_col >= scroll_col {
+                        let view_col = ruler_doc_col - scroll_col;
+                        if view_col < text_w {
+                            let ruler_x = text_start_x + view_col as u16;
+                            let ruler_style = styles.column_ruler;
+                            let ruler_bg = ruler_style
+                                .bg
+                                .filter(|&c| c != Color::Reset)
+                                .or_else(|| ruler_style.fg.filter(|&c| c != Color::Reset));
+                            let sel_bg = styles.selection.bg;
+                            for r_idx in 0..editor_canvas_h {
+                                let y = editor_canvas_y + r_idx as u16;
+                                let cell = &mut buf[(ruler_x, y)];
+                                if cell.modifier.contains(Modifier::REVERSED)
+                                    || (sel_bg.is_some()
+                                        && sel_bg != Some(Color::Reset)
+                                        && Some(cell.bg) == sel_bg)
+                                {
+                                    continue;
+                                }
+                                if cell.symbol().trim().is_empty() {
+                                    let mut st = ruler_style;
+                                    if st.bg.is_none() || st.bg == Some(Color::Reset) {
+                                        st = st.bg(styles.background);
+                                    }
+                                    cell.set_symbol("│");
+                                    cell.set_style(st);
+                                } else if let Some(bg) = ruler_bg {
+                                    cell.set_bg(bg);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Divider Line (driven by bashedit.html)
+                if let Some(div_rect) = geom.divider_rect {
+                    let div_ch = geom
+                        .divider_char
+                        .as_deref()
+                        .filter(|s| !s.is_empty() && !s.starts_with('{'))
+                        .unwrap_or("─");
+                    let rep = div_ch.repeat(div_rect.width as usize);
+                    let clipped: String = rep.chars().take(div_rect.width as usize).collect();
+                    buf.set_string(div_rect.x, div_rect.y, &clipped, styles.divider);
+                }
+
+                // 5. Help Gutter / Legend (driven by bashedit.html)
+                if let Some(help_rect) = geom.help_rect {
+                    let help_inner_x = help_rect.x.saturating_add(1);
+                    let legend_avail_w = help_rect.width.saturating_sub(2) as usize;
+                    let help_tok_style = bashmenu_tui::resolve_layout_token(
+                        &styles,
+                        geom.help_token.as_deref().or(Some("help_text")),
+                    );
+
+                    if help_rect.height >= 1 && legend_avail_w > 0 {
+                        let row1_y = help_rect.y;
+                        let items_r1 = [
+                            ("F1 Help", FooterAction::HelpManual),
+                            ("F2 Whitespace", FooterAction::ToggleWhitespace),
+                            ("F3 ASCII", FooterAction::AsciiTable),
+                            ("F4 Colors", FooterAction::ViewColors),
+                            ("F5 Macros", FooterAction::PlaceholdersHelp),
+                            ("F6 MD", FooterAction::MarkdownPreview),
+                            ("F7 Lineno", FooterAction::ToggleLineno),
+                            ("F8 MD Ref", FooterAction::MarkdownReference),
+                            ("F9 Wrap", FooterAction::ToggleWrap),
+                            ("F10 Spell", FooterAction::ToggleSpell),
+                        ];
+                        let labels_r1: Vec<&str> = items_r1.iter().map(|(lbl, _)| *lbl).collect();
+                        let (line_r1, ranges_r1) =
+                            bashmenu_tui::spread_gutter_line_layout(&labels_r1, legend_avail_w);
+                        buf.set_string(help_inner_x, row1_y, &line_r1, styles.footer);
+
+                        for (idx, (start, end)) in ranges_r1.into_iter().enumerate() {
+                            if idx < items_r1.len() {
+                                let (label, action) = items_r1[idx];
+                                let screen_start = help_inner_x + start as u16;
+                                let screen_end = help_inner_x + end as u16;
+                                buf.set_string(screen_start, row1_y, label, help_tok_style);
+                                footer_hit_regions.push(FooterHitRegion {
+                                    row: row1_y,
+                                    start_x: screen_start,
+                                    end_x: screen_end,
+                                    action,
+                                });
+                            }
+                        }
+                    }
+
+                    if help_rect.height >= 2 && legend_avail_w > 0 {
+                        let row2_y = help_rect.y + 1;
+                        let items_r2 = [
+                            ("F12 Fix", FooterAction::SpellFix),
+                            ("^N Tab", FooterAction::NewTab),
+                            ("^O Open", FooterAction::OpenFile),
+                            ("^S Save", FooterAction::SaveFile),
+                            ("^⇧S SaveAs", FooterAction::SaveFileAs),
+                            ("^F Find", FooterAction::Search),
+                            ("Alt+| Ruler", FooterAction::ToggleColumnRuler),
+                            ("^Z Undo", FooterAction::Undo),
+                            ("Alt+←/→ Tab", FooterAction::NextTab),
+                            ("^Q/ESC Exit", FooterAction::Exit),
+                        ];
+                        let labels_r2: Vec<&str> = items_r2.iter().map(|(lbl, _)| *lbl).collect();
+                        let (line_r2, ranges_r2) =
+                            bashmenu_tui::spread_gutter_line_layout(&labels_r2, legend_avail_w);
+                        buf.set_string(help_inner_x, row2_y, &line_r2, styles.footer);
+
+                        for (idx, (start, end)) in ranges_r2.into_iter().enumerate() {
+                            if idx < items_r2.len() {
+                                let (label, action) = items_r2[idx];
+                                let screen_start = help_inner_x + start as u16;
+                                let screen_end = help_inner_x + end as u16;
+                                buf.set_string(screen_start, row2_y, label, help_tok_style);
+                                footer_hit_regions.push(FooterHitRegion {
+                                    row: row2_y,
+                                    start_x: screen_start,
+                                    end_x: screen_end,
+                                    action,
+                                });
+                            }
+                        }
+                    }
+                }
+
+                // 6. Status Gutter (driven by bashedit.html position + badges cells)
+                if let Some(pos_rect) = geom.position_rect {
+                    let clipped_pos: String =
+                        pos_str.chars().take(pos_rect.width as usize).collect();
+                    buf.set_string(pos_rect.x, pos_rect.y, &clipped_pos, styles.text);
+                }
+
+                if let Some(badges_rect) = geom.badges_rect.or(geom.status_rect) {
+                    let status_snap = EditorStatusSnapshot {
+                        show_whitespace,
+                        auto_indent,
+                        soft_wrap,
+                        syntax_enabled,
+                        syntax_name: active_tab.syntax_name(),
+                        locks: active_locks,
+                        is_read_only: active_tab.is_read_only,
+                        is_modified: active_tab.is_modified,
+                    };
+                    let right_budget = badges_rect.width.saturating_sub(2) as usize;
+                    let mut badges =
+                        build_bashedit_status_badges(status_snap, badges_rect.width < 80);
+                    if spell_enabled {
+                        badges.insert(
+                            0,
+                            StatusBadge {
+                                text: if badges_rect.width < 80 {
+                                    "SPL".to_string()
+                                } else {
+                                    "SPELL".to_string()
+                                },
+                                kind: StatusBadgeKind::Active,
+                            },
                         );
                     }
+                    let measure_badges = |items: &[bashedit_cli::StatusBadge]| -> usize {
+                        items.iter().map(|b| b.text.chars().count()).sum::<usize>()
+                            + items.len().saturating_sub(1) * 2
+                    };
+                    if measure_badges(&badges) > right_budget {
+                        badges = build_bashedit_status_badges(status_snap, true);
+                    }
 
-                    // Cursor rendered at trailing end of line
-                    if doc_row == active_tab.cursor_row && active_tab.cursor_col >= chars.len() {
-                        let cursor_view_col =
-                            active_tab.cursor_col.saturating_sub(active_tab.scroll_col);
-                        if cursor_view_col < text_w {
-                            let cursor_style = ResolvedThemeStyles::cursor_style_for(styles.text);
-                            let screen_x = text_start_x + cursor_view_col as u16;
-                            buf.set_string(screen_x, screen_y, " ", cursor_style);
+                    let total_badges_w = measure_badges(&badges);
+                    let mut bx = (badges_rect.x + badges_rect.width)
+                        .saturating_sub(total_badges_w as u16 + 2)
+                        .max(badges_rect.x);
+                    let max_bx = badges_rect.x + badges_rect.width.saturating_sub(1);
+                    for (idx, badge) in badges.iter().enumerate() {
+                        if idx > 0 {
+                            bx = bx.saturating_add(2);
                         }
+                        if bx >= max_bx {
+                            break;
+                        }
+                        let b_style = match badge.kind {
+                            StatusBadgeKind::Active => styles.accent.add_modifier(Modifier::BOLD),
+                            StatusBadgeKind::Inactive => styles.gutter.add_modifier(Modifier::DIM),
+                            StatusBadgeKind::FileClean => Style::default()
+                                .fg(styles.toast_info)
+                                .add_modifier(Modifier::BOLD),
+                            StatusBadgeKind::FileModified => Style::default()
+                                .fg(styles.toast_warning)
+                                .add_modifier(Modifier::BOLD),
+                            StatusBadgeKind::FileReadOnly => Style::default()
+                                .fg(styles.toast_error)
+                                .add_modifier(Modifier::BOLD),
+                        };
+                        let rem = (max_bx - bx) as usize;
+                        let clipped: String = badge.text.chars().take(rem).collect();
+                        let w = clipped.chars().count() as u16;
+                        buf.set_string(bx, badges_rect.y, &clipped, b_style);
+                        bx = bx.saturating_add(w);
                     }
                 }
-            }
 
-            if show_column_ruler {
-                const COLUMN_RULER_COL: usize = 80;
-                let ruler_doc_col = COLUMN_RULER_COL - 1;
-                let scroll_col = if soft_wrap { 0 } else { active_tab.scroll_col };
-                if ruler_doc_col >= scroll_col {
-                    let view_col = ruler_doc_col - scroll_col;
-                    if view_col < text_w {
-                        let ruler_x = text_start_x + view_col as u16;
-                        let ruler_style = styles.column_ruler;
-                        let ruler_bg = ruler_style
-                            .bg
-                            .filter(|&c| c != Color::Reset)
-                            .or_else(|| ruler_style.fg.filter(|&c| c != Color::Reset));
-                        let sel_bg = styles.selection.bg;
-                        for r_idx in 0..editor_canvas_h {
-                            let y = editor_canvas_y + r_idx as u16;
-                            let cell = &mut buf[(ruler_x, y)];
-                            if cell.modifier.contains(Modifier::REVERSED)
-                                || (sel_bg.is_some()
-                                    && sel_bg != Some(Color::Reset)
-                                    && Some(cell.bg) == sel_bg)
-                            {
-                                continue;
-                            }
-                            if cell.symbol().trim().is_empty() {
-                                let mut st = ruler_style;
-                                if st.bg.is_none() || st.bg == Some(Color::Reset) {
-                                    st = st.bg(styles.background);
-                                }
-                                cell.set_symbol("│");
-                                cell.set_style(st);
-                            } else if let Some(bg) = ruler_bg {
-                                cell.set_bg(bg);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4. Divider Line (driven by bashedit.html)
-            if let Some(div_rect) = geom.divider_rect {
-                let div_ch = geom
-                    .divider_char
-                    .as_deref()
-                    .filter(|s| !s.is_empty() && !s.starts_with('{'))
-                    .unwrap_or("─");
-                let rep = div_ch.repeat(div_rect.width as usize);
-                let clipped: String = rep.chars().take(div_rect.width as usize).collect();
-                buf.set_string(div_rect.x, div_rect.y, &clipped, styles.divider);
-            }
-
-            // 5. Help Gutter / Legend (driven by bashedit.html)
-            if let Some(help_rect) = geom.help_rect {
-                let help_inner_x = help_rect.x.saturating_add(1);
-                let legend_avail_w = help_rect.width.saturating_sub(2) as usize;
-                let help_tok_style = bashmenu_tui::resolve_layout_token(
+                // Render every extra HTML element and nested leaf <td>
+                bashmenu_tui::render_extra_layout_items_in_window(
+                    &geom.extra_items,
+                    geom.dir,
+                    Some(geom.window_rect),
+                    geom.body_border,
                     &styles,
-                    geom.help_token.as_deref().or(Some("help_text")),
+                    buf,
                 );
 
-                if help_rect.height >= 1 && legend_avail_w > 0 {
-                    let row1_y = help_rect.y;
-                    let items_r1 = [
-                        ("F1 Help", FooterAction::HelpManual),
-                        ("F2 Whitespace", FooterAction::ToggleWhitespace),
-                        ("F3 ASCII", FooterAction::AsciiTable),
-                        ("F4 Colors", FooterAction::ViewColors),
-                        ("F5 Macros", FooterAction::PlaceholdersHelp),
-                        ("F6 MD", FooterAction::MarkdownPreview),
-                        ("F7 Lineno", FooterAction::ToggleLineno),
-                        ("F8 MD Ref", FooterAction::MarkdownReference),
-                        ("F9 Wrap", FooterAction::ToggleWrap),
-                        ("F10 Spell", FooterAction::ToggleSpell),
-                    ];
-                    let labels_r1: Vec<&str> = items_r1.iter().map(|(lbl, _)| *lbl).collect();
-                    let (line_r1, ranges_r1) =
-                        bashmenu_tui::spread_gutter_line_layout(&labels_r1, legend_avail_w);
-                    buf.set_string(help_inner_x, row1_y, &line_r1, styles.footer);
+                // 7. Active Toasts
+                toast_rack.render(area, &toast_styles, buf);
 
-                    for (idx, (start, end)) in ranges_r1.into_iter().enumerate() {
-                        if idx < items_r1.len() {
-                            let (label, action) = items_r1[idx];
-                            let screen_start = help_inner_x + start as u16;
-                            let screen_end = help_inner_x + end as u16;
-                            buf.set_string(screen_start, row1_y, label, help_tok_style);
-                            footer_hit_regions.push(FooterHitRegion {
-                                row: row1_y,
-                                start_x: screen_start,
-                                end_x: screen_end,
-                                action,
-                            });
-                        }
-                    }
+                // 8. Modals
+                if let Some(orig) = render_modal(&mut active_modal, area, &modal_styles, &tabs, buf)
+                {
+                    last_grid_origin = orig;
                 }
+            })?;
+        }
 
-                if help_rect.height >= 2 && legend_avail_w > 0 {
-                    let row2_y = help_rect.y + 1;
-                    let items_r2 = [
-                        ("F12 Fix", FooterAction::SpellFix),
-                        ("^N Tab", FooterAction::NewTab),
-                        ("^O Open", FooterAction::OpenFile),
-                        ("^S Save", FooterAction::SaveFile),
-                        ("^⇧S SaveAs", FooterAction::SaveFileAs),
-                        ("^F Find", FooterAction::Search),
-                        ("Alt+| Ruler", FooterAction::ToggleColumnRuler),
-                        ("^Z Undo", FooterAction::Undo),
-                        ("Alt+←/→ Tab", FooterAction::NextTab),
-                        ("^Q/ESC Exit", FooterAction::Exit),
-                    ];
-                    let labels_r2: Vec<&str> = items_r2.iter().map(|(lbl, _)| *lbl).collect();
-                    let (line_r2, ranges_r2) =
-                        bashmenu_tui::spread_gutter_line_layout(&labels_r2, legend_avail_w);
-                    buf.set_string(help_inner_x, row2_y, &line_r2, styles.footer);
-
-                    for (idx, (start, end)) in ranges_r2.into_iter().enumerate() {
-                        if idx < items_r2.len() {
-                            let (label, action) = items_r2[idx];
-                            let screen_start = help_inner_x + start as u16;
-                            let screen_end = help_inner_x + end as u16;
-                            buf.set_string(screen_start, row2_y, label, help_tok_style);
-                            footer_hit_regions.push(FooterHitRegion {
-                                row: row2_y,
-                                start_x: screen_start,
-                                end_x: screen_end,
-                                action,
-                            });
-                        }
-                    }
-                }
-            }
-
-            // 6. Status Gutter (driven by bashedit.html position + badges cells)
-            if let Some(pos_rect) = geom.position_rect {
-                let clipped_pos: String = pos_str.chars().take(pos_rect.width as usize).collect();
-                buf.set_string(pos_rect.x, pos_rect.y, &clipped_pos, styles.text);
-            }
-
-            if let Some(badges_rect) = geom.badges_rect.or(geom.status_rect) {
-                let status_snap = EditorStatusSnapshot {
-                    show_whitespace,
-                    auto_indent,
-                    soft_wrap,
-                    syntax_enabled,
-                    syntax_name: active_tab.syntax_name(),
-                    locks: active_locks,
-                    is_read_only: active_tab.is_read_only,
-                    is_modified: active_tab.is_modified,
-                };
-                let right_budget = badges_rect.width.saturating_sub(2) as usize;
-                let mut badges = build_bashedit_status_badges(status_snap, badges_rect.width < 80);
-                if spell_enabled {
-                    badges.insert(
-                        0,
-                        StatusBadge {
-                            text: if badges_rect.width < 80 {
-                                "SPL".to_string()
-                            } else {
-                                "SPELL".to_string()
-                            },
-                            kind: StatusBadgeKind::Active,
-                        },
-                    );
-                }
-                let measure_badges = |items: &[bashedit_cli::StatusBadge]| -> usize {
-                    items.iter().map(|b| b.text.chars().count()).sum::<usize>()
-                        + items.len().saturating_sub(1) * 2
-                };
-                if measure_badges(&badges) > right_budget {
-                    badges = build_bashedit_status_badges(status_snap, true);
-                }
-
-                let total_badges_w = measure_badges(&badges);
-                let mut bx = (badges_rect.x + badges_rect.width)
-                    .saturating_sub(total_badges_w as u16 + 2)
-                    .max(badges_rect.x);
-                let max_bx = badges_rect.x + badges_rect.width.saturating_sub(1);
-                for (idx, badge) in badges.iter().enumerate() {
-                    if idx > 0 {
-                        bx = bx.saturating_add(2);
-                    }
-                    if bx >= max_bx {
-                        break;
-                    }
-                    let b_style = match badge.kind {
-                        StatusBadgeKind::Active => styles.accent.add_modifier(Modifier::BOLD),
-                        StatusBadgeKind::Inactive => styles.gutter.add_modifier(Modifier::DIM),
-                        StatusBadgeKind::FileClean => Style::default()
-                            .fg(styles.toast_info)
-                            .add_modifier(Modifier::BOLD),
-                        StatusBadgeKind::FileModified => Style::default()
-                            .fg(styles.toast_warning)
-                            .add_modifier(Modifier::BOLD),
-                        StatusBadgeKind::FileReadOnly => Style::default()
-                            .fg(styles.toast_error)
-                            .add_modifier(Modifier::BOLD),
-                    };
-                    let rem = (max_bx - bx) as usize;
-                    let clipped: String = badge.text.chars().take(rem).collect();
-                    let w = clipped.chars().count() as u16;
-                    buf.set_string(bx, badges_rect.y, &clipped, b_style);
-                    bx = bx.saturating_add(w);
-                }
-            }
-
-            // Render every extra HTML element and nested leaf <td>
-            bashmenu_tui::render_extra_layout_items_in_window(
-                &geom.extra_items,
-                geom.dir,
-                Some(geom.window_rect),
-                geom.body_border,
-                &styles,
-                buf,
-            );
-
-            // 7. Active Toasts
-            toast_rack.render(area, &toast_styles, buf);
-
-            // 8. Modals
-            if let Some(orig) = render_modal(&mut active_modal, area, &modal_styles, &tabs, buf) {
-                last_grid_origin = orig;
-            }
-        })?;
-
+        let had_toasts = !toast_rack.is_empty();
         toast_rack.tick();
+        if had_toasts && toast_rack.is_empty() {
+            need_redraw = true;
+        }
         for tab in &mut tabs {
             tab.flush_swap_if_idle(Duration::from_secs(2));
         }
         if last_marquee_tick.elapsed() >= marquee_interval {
             if let ActiveModal::PlaceholdersHelp(ref mut modal) = active_modal {
-                modal.tick_marquee();
+                if modal.tick_marquee() {
+                    need_redraw = true;
+                }
             }
             last_marquee_tick = std::time::Instant::now();
         }
@@ -1342,9 +1378,13 @@ fn main() -> Result<()> {
             // Ignore mouse movement and key release events to eliminate latency and tearing
             if let Event::Mouse(m) = &ev {
                 if m.kind == MouseEventKind::Moved {
+                    if bashmenu_tui::tty_mouse::is_active() {
+                        need_redraw = true;
+                    }
                     continue;
                 }
                 if toast_rack.handle_mouse(m.column, m.row) {
+                    need_redraw = true;
                     continue;
                 }
             }
@@ -1363,6 +1403,7 @@ fn main() -> Result<()> {
                     fallback_locks.num = Some(false);
                 }
             }
+            need_redraw = true;
 
             // Handle active modal
             let handled_modal = handle_active_modal(

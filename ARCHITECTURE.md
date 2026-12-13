@@ -43,7 +43,20 @@ bashmenu-rs/
 ## 3. Subsystem Specifications
 
 ### 3.1 Data Models & Serialization (`bashmenu-core`)
-- **`config.rs`**: Loads, modifies, and serializes `bashmenu.yml` (`BashMenuConfig`). Always preserves the top-level `CONFIG_HEADER` documentation comments via `save_config()`. Supports `settings.transition` (`"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`, `"instant"`, `"none"`), `settings.modal_animation` (`"zoom"`, `"explode"`, `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`), `settings.framebuffer` (`"auto"`, `"image"`, `"true"`, `"false"`), `settings.framebuffer_font`, `settings.marquee_speed`, `settings.help_gutter_delay`, `settings.locale`, `settings.max_menu_depth`, `settings.display_*` (`ThemeBoolSetting`), and `settings.*_layout` overrides.
+- **`config.rs`**: Loads, modifies, and serializes `bashmenu.yml`
+  (`BashMenuConfig`). Always preserves the top-level `CONFIG_HEADER` comments
+  via `save_config()`. Supports `settings.transition` (`"fade"`, `"curtain"`,
+  `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`,
+  `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`,
+  `"instant"`, `"none"`), `settings.modal_animation` (`"zoom"`, `"explode"`,
+  `"crt"`, `"drop"`, `"vortex"`, `"glitch"`, `"none"`), `settings.framebuffer`
+  (`"auto"`, `"image"`, `"true"`, `"false"`), `settings.framebuffer_font`,
+  `settings.marquee_speed`, `settings.help_gutter_delay`, `settings.locale`,
+  `settings.max_menu_depth`, `settings.display_*` (`ThemeBoolSetting`),
+  `settings.*_layout` overrides (including `settings.mouse_layout`), and
+  Linux TTY mouse/touchpad settings (`settings.tty_mouse_enabled`,
+  `settings.tty_touchpad_enabled`, `settings.tty_mouse_speed`,
+  `settings.tty_mouse_natural_scroll`).
 - **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, and confirmation dialogs. Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
 - **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
 - **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`, `ShortcutEntry`). Enforces key normalization (`normalize_key_spec`), chord validation, and header comment preservation (`SHORTCUTS_HEADER`).
@@ -64,10 +77,11 @@ bashmenu-rs/
 - **Declarative HTML Layout Engine (`layout/`)**:
   - Compiles lightweight semantic HTML templates (`defaults/layouts/*.html`)
     into typed `LayoutTemplate` ASTs with no external CSS or browser engine.
-  - Enforces mutually exclusive validation across **16 layout families**:
+  - Enforces mutually exclusive validation across **17 layout families**:
     7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
-    `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 9 modal
-    layouts (`modal.html` plus 8 specialized `<object>`-driven templates).
+    `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 10 modal
+    layouts (`modal.html` plus 9 specialized `<object>`-driven templates,
+    including `modal-mouse.html` for `ModalLayoutKind::Mouse`).
   - Solves nested `<td><table>...</table></td>` grids, arbitrary extra HTML
     sections, border-aware `height="auto"` wrapping, RTL column mirroring,
     `<hr length="window" />` outer-wall T-junctions, and screen-space `HitMap`
@@ -83,6 +97,9 @@ bashmenu-rs/
   - `NoteViewerModal` & `NoteEditorModal`: Rich markdown note inspection and full-featured text editing with word wrapping, selection, and clipboard support.
   - `NoteConflictModal`: Interactive conflict resolution modal offering `[ Merge ]`, `[ Overwrite Disk ]`, `[ Reload Disk ]`, `[ Save As Copy ]`, and `[ Cancel ]`.
   - `RadioModal` & `ToggleModal`: Single-select radio lists and boolean settings toggles.
+  - `MouseConfigModal`: Interactive Linux TTY mouse & multi-touch touchpad
+    settings dialog (`ModalLayoutKind::Mouse`,
+    `defaults/layouts/modal-mouse.html`), launched via `{mouse_settings}`.
   - `StreamOutputModal`: Live streaming command output viewer with percentage-based viewport sizing.
 - **Modal Text Clamping & Word Wrapping Invariant**:
   - Text inside popup modals MUST NEVER exceed visible window width. Prompts, error messages, and status lines are word-wrapped via `wrap_prompt_text()` or clamped to available inner columns.
@@ -99,17 +116,27 @@ bashmenu-rs/
     active, `framebuffer.rs` composites a 12×17 arrow software pointer with
     lossless backbuffer save/restore.
 - **Linux Virtual Console (TTY) Mouse Subsystem (`tty_mouse.rs`)**:
-  - Hybrid mouse input layer for bare Linux consoles (`/dev/tty1`–`/dev/tty6`),
-    shared across `bashmenu`, `bashedit`, `menuedit`, `shortcutedit`,
-    `themeedit` (via `TerminalGuard`), and `bmpager` (via `TtyMouseGuard`).
-    Delegates directly to `crossterm::event` with zero overhead outside Linux
-    consoles (desktop terminals, SSH, macOS, Windows) or when
-    `BASHMENU_TTY_MOUSE_DISABLE=1` is set.
-  - Prioritizes the `gpm` daemon over `/dev/gpmctl` (no extra groups) and
-    falls back to raw `/dev/input/mice` (4-byte ImPS/2 wheel knock with 3-byte
-    PS/2 read-only fallback, `input` group), pausing delivery when the process
-    VT is not foreground (`VT_GETSTATE`). On plain text TTYs without GPM,
-    `TerminalGuard::draw` inverts the hovered cell (`Modifier::REVERSED`).
+  - Hybrid mouse and multi-touch touchpad layer for bare Linux consoles
+    (`/dev/tty1`–`/dev/tty6`), shared across `bashmenu`, `bashedit`,
+    `menuedit`, `shortcutedit`, `themeedit` (via `TerminalGuard`), and
+    `bmpager` (via `TtyMouseGuard`). Delegates directly to `crossterm::event`
+    with zero overhead outside Linux consoles (desktop terminals, SSH,
+    macOS, Windows) or when disabled via `BASHMENU_TTY_MOUSE_DISABLE=1` or
+    `settings.tty_mouse_enabled: false` (`BASHMENU_FB_DISABLE=1` does not
+    disable TTY mouse).
+  - When `tty_touchpad_enabled` is `true` (default), selects backends in
+    priority order: (1) Linux `evdev` (`/dev/input/event*`) pure Rust
+    multi-touch touchpad & USB mouse reader (`input` group, no `gpm` needed)
+    providing normalized sub-cell coordinates for pixel-smooth `/dev/fb0`
+    pointer movement, calibrated touchpad sensitivity, 2-finger vertical
+    scrolling, single-finger tap-to-click (`< 220ms`), and simultaneous USB
+    mouse support; (2) GPM (`/dev/gpmctl`, zero extra user groups,
+    cell-snapped pointer, no 2-finger scroll); (3) raw `/dev/input/mice`
+    (ImPS/2 4-byte wheel / 3-byte PS/2 fallback, `input` group).
+  - Event delivery from `evdev` and `/dev/input/mice` pauses automatically
+    when the process VT is not foreground (`VT_GETSTATE`). On plain text TTYs
+    without GPM, `TerminalGuard::draw` inverts the hovered cell
+    (`Modifier::REVERSED`).
 - **Visual Screen Transitions (`transition.rs` & `terminal.rs`)**:
   - Synchronized DEC Mode 2026 transitions (`TransitionEffect`: `Fade`, `Curtain`, `Dissolve`, `Matrix`, `SlideLeft`, `SlideRight`, `Blinds`, `Iris`, `WipeDown`, `Shatter`, `Vortex`, `Crt`, `Glitch`, `Instant`, `None`) executed via `draw_with_transition` and `draw_with_transition_out`, plus modal animations (`ModalAnimation`: `Zoom`, `Explode`, `Crt`, `Drop`, `Vortex`, `Glitch`, `None`) via `animate_modal_grow` and `animate_modal_shrink`. Occurs on application launch, menu page/submenu navigation, notebook changes, paging, modal dialogs, and application switches.
 - **Adaptive Color Depth Fallback (`style.rs`)**:
@@ -136,7 +163,7 @@ bashmenu-rs/
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
-  locale tables (`-l`), and all 16 app and modal HTML layouts (`-H`).
+  locale tables (`-l`), and all 17 app and modal HTML layouts (`-H`).
 
 ---
 
