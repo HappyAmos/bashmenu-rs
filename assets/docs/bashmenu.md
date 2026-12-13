@@ -11,6 +11,7 @@
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
+- [Kitty Graphics Protocol Wallpapers](#kitty-wallpapers)
 - [Linux Console: Framebuffer (`--image`) & TTY Mouse](#framebuffer)
 - [Related Configuration Files](#related-files)
 
@@ -83,7 +84,12 @@ Menu items run in one of three modes:
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
 - **Interactive (`interactive`):** Runs inside a floating pseudo-terminal
-  (PTY) with VT100 terminal emulation for interactive programs.
+  (PTY) with VT100 terminal emulation for interactive programs (`exec_mode:
+  interactive`, `execution_mode: interactive`, or `floating: true`). On
+  Unix, the child PTY environment sets `TERM=xterm-256color` and
+  `COLORTERM=truecolor` so tools such as `chafa` (`terminal_radar.sh`),
+  `btop`, and `bat` emit 24-bit TrueColor output even when `bashmenu` is
+  running on a bare Linux TTY (`/dev/fb0`).
 
 Built-in modals include confirmation prompts, text inputs, file/directory
 pickers, radio lists, toggles, notebooks, theme and layout pickers, and
@@ -170,6 +176,30 @@ bashmenu --imh ./wizard.md
 
 For the complete tag, form widget, and UI-RPC specification, see
 [schema.md](schema.md#imh-schema).
+
+---
+
+<a id="kitty-wallpapers"></a>
+## Kitty Graphics Protocol Wallpapers
+
+When running in **Kitty**, **Ghostty**, or **WezTerm**, `bashmenu` renders
+configured wallpapers (`settings.background` or theme `background`) at full
+pixel resolution behind the TUI text layer instead of using half-block or
+quarter-block characters.
+
+- **Auto-detection:** Checks `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`,
+  `TERM`, and `TERM_PROGRAM`. It is skipped on bare Linux virtual consoles,
+  where `/dev/fb0` takes precedence.
+- **Layered rendering:** Uploads an opacity-blended PNG image at
+  `z = -1073741825` (`< INT32_MIN / 2`). Menu cells using `Color::Reset`
+  stay transparent over the wallpaper, while modals, toasts, and highlight
+  bars keep solid, opaque backgrounds on top.
+- **Caching and lifecycle:** Images are cached by terminal cell size, pixel
+  dimensions, theme background color, scaling mode, and opacity, and are
+  automatically cleared when suspending for child commands or exiting.
+- **Opt-out:** Export `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to disable Kitty
+  Graphics rendering and fall back to Unicode half-block or quarter-block
+  wallpapers.
 
 ---
 

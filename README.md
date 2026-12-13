@@ -15,7 +15,12 @@
 
 ## What On Earth Is This?
 
-BashMenu is an almost endlessly customizable bash program/script launcher. It uses HTML layout files to render its views, HTML/Markdown to implement forms, and YAML files to store customizations. It uses Unicode half-block and quarter-block glyphs to render background images in TrueColor, falling back to 256/16/8 color modes.
+BashMenu is an almost endlessly customizable bash program/script launcher. It
+uses HTML layout files to render its views, HTML/Markdown to implement forms,
+and YAML files to store customizations. It renders full-resolution wallpapers
+via the Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) or `/dev/fb0`, and
+falls back to Unicode half/quarter-block glyphs in TrueColor or 256/16/8
+color modes.
 
 In addition to being a script launcher, it's also a built-in text editor, a visual theme editor, a keyboard shortcuts editor (defaulting to a `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu editor, a custom pager that renders basic Markdown and HTML in a terminal, a cheatsheet management tool (list, search, etc.) that uses the built-in pager to display Markdown, an interactive Markdown/HTML engine for easily creating forms (using almost any scripting language), and a collection of small utility scripts.
 
@@ -147,6 +152,24 @@ bm --locale es_es
 ```
 
 BashMenu tries to autodetect language when it starts up, but if it fails, you can set it manually, and permanently by going to `Options & Settings`, and clicking `Language / Locale`. 
+
+## Full-Resolution Wallpapers (Kitty Graphics Protocol)
+
+In **Kitty**, **Ghostty**, and **WezTerm**, BashMenu automatically renders
+configured wallpapers as full-resolution, opacity-blended PNG images behind
+the TUI text layer:
+
+- **Auto-detection:** Inspects `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`,
+  `TERM`, and `TERM_PROGRAM`. Disabled on bare Linux consoles, where
+  `/dev/fb0` takes precedence.
+- **Layered transparency:** Placed at `z = -1073741825` (`< INT32_MIN / 2`)
+  so menu background cells (`Color::Reset`) stay transparent over the image
+  while modals, toasts, and highlight bars remain solid and opaque on top.
+- **Caching & cleanup:** Cached per terminal size, pixel dimensions, theme
+  background, and wallpaper config, and cleared automatically on suspend or
+  exit.
+- **Opt-out:** Set `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to fall back to
+  Unicode half-block or quarter-block rendering.
 
 ## Linux Console (TTY) & Framebuffer
 

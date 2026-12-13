@@ -1201,6 +1201,9 @@ fn main() -> Result<()> {
             fb.set_wallpaper(initial_wallpaper.as_ref(), styles.background);
             menu_view.set_framebuffer_image_mode(true);
         }
+    } else if guard.supports_kitty_wallpaper() {
+        guard.set_kitty_wallpaper(initial_wallpaper.as_ref(), styles.background);
+        menu_view.set_framebuffer_image_mode(true);
     } else if fb_perm_denied {
         toast_rack.add(ToastNotification::new(
             t!("bashmenu.toast_fb_perm_msg"),
@@ -1967,6 +1970,8 @@ fn main() -> Result<()> {
                             let wp_config = config.resolve_wallpaper(resolved_t);
                             if let Some(fb) = guard.framebuffer_mut() {
                                 fb.set_wallpaper(wp_config.as_ref(), styles.background);
+                            } else if guard.supports_kitty_wallpaper() {
+                                guard.set_kitty_wallpaper(wp_config.as_ref(), styles.background);
                             }
                             menu_view.set_wallpaper(wp_config);
                         }
@@ -4425,6 +4430,8 @@ fn main() -> Result<()> {
                             let wp_config = config.resolve_wallpaper(active_theme);
                             if let Some(fb) = guard.framebuffer_mut() {
                                 fb.set_wallpaper(wp_config.as_ref(), styles.background);
+                            } else if guard.supports_kitty_wallpaper() {
+                                guard.set_kitty_wallpaper(wp_config.as_ref(), styles.background);
                             }
                             menu_view.set_wallpaper(wp_config);
 

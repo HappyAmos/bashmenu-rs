@@ -100,11 +100,30 @@ bashmenu-rs/
   - `MouseConfigModal`: Interactive Linux TTY mouse & multi-touch touchpad
     settings dialog (`ModalLayoutKind::Mouse`,
     `defaults/layouts/modal-mouse.html`), launched via `{mouse_settings}`.
-  - `StreamOutputModal`: Live streaming command output viewer with percentage-based viewport sizing.
+  - `StreamOutputModal` (`modals/stream_output.rs`): Live streaming command
+    output viewer and embedded VT100 interactive PTY modal with
+    percentage-based viewport sizing. On Unix, interactive PTY sessions set
+    `TERM=xterm-256color` and `COLORTERM=truecolor` so tools like `chafa`,
+    `btop`, and `bat` emit 24-bit TrueColor even when running on a bare Linux
+    TTY (`/dev/fb0`).
 - **Modal Text Clamping & Word Wrapping Invariant**:
   - Text inside popup modals MUST NEVER exceed visible window width. Prompts, error messages, and status lines are word-wrapped via `wrap_prompt_text()` or clamped to available inner columns.
 - **Wallpaper Compositor (`wallpaper.rs`)**:
   - `WallpaperCompositor` renders TrueColor half-block (`▀`) and quarter-block quadrant (`QUADRANT_GLYPHS`) backgrounds with aspect scaling (cover, fit, stretch, center, tile), brightness dimming, color clustering, quantization, and caching.
+- **Kitty Graphics Protocol Wallpaper (`kitty_graphics.rs`)**:
+  - `KittyWallpaperState` (owned by `TerminalGuard`) auto-detects **Kitty**,
+    **Ghostty**, and **WezTerm** via `KITTY_WINDOW_ID`,
+    `GHOSTTY_RESOURCES_DIR`, `TERM`, and `TERM_PROGRAM` when not on a Linux
+    console (`/dev/fb0` takes precedence on bare Linux TTYs) and unless
+    `BASHMENU_KITTY_GRAPHICS_DISABLE=1` is set (which falls back to
+    `WallpaperCompositor`).
+  - Scales and opacity-blends the configured wallpaper against the theme
+    background into a PNG, transmitting base64 APC chunks at
+    `z = -1073741825` (`< INT32_MIN / 2`). `MenuView` sets matching
+    background cells to `Color::Reset` so text floats transparently over the
+    image while modals, toasts, and highlight bars stay opaque on top.
+  - Caches uploads by image path, cell/pixel dimensions, theme background,
+    opacity, and scaling mode, and emits delete sequences on suspend or exit.
 - **Direct Linux Framebuffer Engine (`framebuffer.rs` & `fb_font.rs`)**:
   - Self-contained `/dev/fb0` hardware rendering using Linux
     `ioctl(FBIOGET_VSCREENINFO)` / `ioctl(FBIOGET_FSCREENINFO)` and `mmap` for

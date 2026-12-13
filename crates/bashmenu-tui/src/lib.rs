@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod fb_font;
 pub mod framebuffer;
 pub mod gutter;
+pub mod kitty_graphics;
 pub mod layout;
 pub mod markdown;
 pub mod marquee;
@@ -40,6 +41,10 @@ pub use gutter::{
     format_spread_gutter_line, gutter_text_width, has_hidden_gutter_text, parse_help_tokens,
     spread_gutter_line_layout, truncate_gutter_text, wrap_spread_help_gutter,
     wrap_spread_help_gutter_layout, HelpGutterHover,
+};
+pub use kitty_graphics::{
+    encode_kitty_wallpaper_sequence, evaluate_kitty_graphics_env, kitty_delete_wallpaper_sequence,
+    supports_kitty_graphics, KittyWallpaperState, KITTY_WALLPAPER_IMAGE_ID,
 };
 pub use layout::{
     active_layouts_config_dir, active_modal_layout, build_bashedit_layout_picker_modal,

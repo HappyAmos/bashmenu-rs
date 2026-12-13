@@ -1216,6 +1216,19 @@ Integer delta threshold between 0 and 128 (default: 0). Default 0 preserves full
 .TP
 .B quantization
 Color channel quantization step between 1 and 32 (default: 1). Default 1 retains full 24-bit TrueColor depth without banding.
+.PP
+.B Kitty Graphics Protocol Full-Resolution Wallpapers:
+In \fBKitty\fR, \fBGhostty\fR, and \fBWezTerm\fR (auto-detected via
+\fBKITTY_WINDOW_ID\fR, \fBGHOSTTY_RESOURCES_DIR\fR, \fBTERM\fR, or
+\fBTERM_PROGRAM\fR when not running on a Linux console, where \fI/dev/fb0\fR
+takes precedence), \fBbashmenu\fR uploads a scaled, opacity-blended PNG
+wallpaper behind the TUI text layer at \fBz = -1073741825\fR (< INT32_MIN / 2).
+Menu cells with \fBColor::Reset\fR remain transparent over the image while
+modals, toasts, and highlight bars stay solid and opaque on top. Wallpapers
+are cached per terminal size, pixel dimensions, theme background, and
+wallpaper config, and are cleared automatically on suspend or exit. Set
+\fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR to opt out and fall back to Unicode
+half-block or quarter-block rendering.
 .SH MODULARITY & PLUGINS
 .SS Dynamic Block Injection
 The inject_block type installs templates inside profile files (e.g. .bashrc).
