@@ -1025,8 +1025,11 @@ struct FbFixScreeninfo {
 
 /// Classic 12x17 arrow mouse cursor bitmap for `/dev/fb0` software pointer:
 /// `0` = transparent, `1` = black outline, `2` = white fill.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const FB_CURSOR_W: u32 = 12;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const FB_CURSOR_H: u32 = 17;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const FB_CURSOR_BITMAP: [[u8; 12]; 17] = [
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -1050,6 +1053,7 @@ const FB_CURSOR_BITMAP: [[u8; 12]; 17] = [
 /// Saved backbuffer pixels underneath the last-drawn `/dev/fb0` software mouse
 /// pointer so the pointer can be cleanly erased before the next incremental diff.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct FbCursorBackup {
     px: u32,
     py: u32,
@@ -1062,6 +1066,7 @@ struct FbCursorBackup {
 /// Draws the classic 12x17 arrow cursor at `(px, py)` into `fb_slice`, saving
 /// the overwritten pixels into an [`FbCursorBackup`] for lossless restoration.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn draw_software_cursor_to_slice(
     fb_slice: &mut [u8],
     px: u32,
