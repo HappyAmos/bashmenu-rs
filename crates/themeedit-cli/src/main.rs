@@ -14,7 +14,7 @@ use bashmenu_tui::{
     ThemePickerModal, ToastRack, WallpaperCompositor,
 };
 use clap::Parser;
-use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -992,8 +992,8 @@ fn main() -> Result<()> {
             Duration::from_millis(50)
         };
 
-        if event::poll(poll_dur)? {
-            let ev = event::read()?;
+        if bashmenu_tui::poll_event(poll_dur)? {
+            let ev = bashmenu_tui::read_event()?;
 
             if let Event::Mouse(m) = &ev {
                 if m.kind == MouseEventKind::Moved {

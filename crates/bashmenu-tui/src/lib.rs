@@ -18,6 +18,7 @@ pub mod terminal;
 pub mod text_input;
 pub mod toast;
 pub mod transition;
+pub mod tty_mouse;
 pub mod wallpaper;
 
 pub use ansi::ansi_to_line;
@@ -113,6 +114,7 @@ pub use toast::{ActiveToast, ToastRack};
 pub use transition::{
     dim_color, interpolate_zoom_rect, ModalAnimation, TransitionEffect, TransitionSpeed,
 };
+pub use tty_mouse::{poll_event, read_event, TtyMouseBackend, TtyMouseGuard};
 pub use wallpaper::{
     color_to_rgb, composite_buffer, derive_palette_from_image, derive_palette_from_main_menu,
     downsample_color_value_to_16, downsample_color_value_to_8, downsample_palette_to_16,

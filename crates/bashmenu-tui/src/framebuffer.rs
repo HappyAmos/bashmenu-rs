@@ -1023,6 +1023,135 @@ struct FbFixScreeninfo {
     reserved: [u16; 2],
 }
 
+/// Classic 12x17 arrow mouse cursor bitmap for `/dev/fb0` software pointer:
+/// `0` = transparent, `1` = black outline, `2` = white fill.
+const FB_CURSOR_W: u32 = 12;
+const FB_CURSOR_H: u32 = 17;
+const FB_CURSOR_BITMAP: [[u8; 12]; 17] = [
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 1, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0],
+    [1, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 0],
+    [1, 2, 2, 1, 2, 2, 1, 0, 0, 0, 0, 0],
+    [1, 2, 1, 0, 1, 2, 2, 1, 0, 0, 0, 0],
+    [1, 1, 0, 0, 1, 2, 2, 1, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 1, 2, 2, 1, 0, 0, 0],
+    [0, 0, 0, 0, 0, 1, 2, 2, 1, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0],
+];
+
+/// Saved backbuffer pixels underneath the last-drawn `/dev/fb0` software mouse
+/// pointer so the pointer can be cleanly erased before the next incremental diff.
+#[derive(Debug, Clone)]
+struct FbCursorBackup {
+    px: u32,
+    py: u32,
+    w: u32,
+    h: u32,
+    bytes_per_pixel: usize,
+    pixels: Vec<u8>,
+}
+
+/// Draws the classic 12x17 arrow cursor at `(px, py)` into `fb_slice`, saving
+/// the overwritten pixels into an [`FbCursorBackup`] for lossless restoration.
+#[allow(clippy::too_many_arguments)]
+fn draw_software_cursor_to_slice(
+    fb_slice: &mut [u8],
+    px: u32,
+    py: u32,
+    width: u32,
+    height: u32,
+    line_length: u32,
+    bpp: u32,
+    red_offset: u32,
+    green_offset: u32,
+    blue_offset: u32,
+) -> Option<FbCursorBackup> {
+    let bytes_per_pixel = (bpp / 8) as usize;
+    if bytes_per_pixel == 0 || px >= width || py >= height {
+        return None;
+    }
+    let draw_w = FB_CURSOR_W.min(width - px);
+    let draw_h = FB_CURSOR_H.min(height - py);
+    let stride = line_length as usize;
+    let row_bytes = (draw_w as usize) * bytes_per_pixel;
+    let mut saved = vec![0u8; row_bytes * (draw_h as usize)];
+
+    for dy in 0..draw_h {
+        let fb_y = (py + dy) as usize;
+        let src_start = fb_y * stride + (px as usize) * bytes_per_pixel;
+        let src_end = src_start + row_bytes;
+        if src_end > fb_slice.len() {
+            break;
+        }
+        let dst_start = (dy as usize) * row_bytes;
+        saved[dst_start..dst_start + row_bytes].copy_from_slice(&fb_slice[src_start..src_end]);
+    }
+
+    for dy in 0..draw_h {
+        for dx in 0..draw_w {
+            let color = match FB_CURSOR_BITMAP[dy as usize][dx as usize] {
+                1 => (0u8, 0u8, 0u8),
+                2 => (255u8, 255u8, 255u8),
+                _ => continue,
+            };
+            write_pixel_to_slice(
+                fb_slice,
+                px + dx,
+                py + dy,
+                width,
+                height,
+                line_length,
+                bpp,
+                red_offset,
+                green_offset,
+                blue_offset,
+                color.0,
+                color.1,
+                color.2,
+            );
+        }
+    }
+
+    Some(FbCursorBackup {
+        px,
+        py,
+        w: draw_w,
+        h: draw_h,
+        bytes_per_pixel,
+        pixels: saved,
+    })
+}
+
+/// Restores previously saved pixels under the `/dev/fb0` software mouse pointer.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn restore_software_cursor_in_slice(
+    fb_slice: &mut [u8],
+    line_length: u32,
+    backup: &FbCursorBackup,
+) {
+    let stride = line_length as usize;
+    let row_bytes = (backup.w as usize) * backup.bytes_per_pixel;
+    for dy in 0..backup.h {
+        let fb_y = (backup.py + dy) as usize;
+        let dst_start = fb_y * stride + (backup.px as usize) * backup.bytes_per_pixel;
+        let dst_end = dst_start + row_bytes;
+        let src_start = (dy as usize) * row_bytes;
+        let src_end = src_start + row_bytes;
+        if dst_end > fb_slice.len() || src_end > backup.pixels.len() {
+            break;
+        }
+        fb_slice[dst_start..dst_end].copy_from_slice(&backup.pixels[src_start..src_end]);
+    }
+}
+
 /// Cache key identifying a pre-scaled full-resolution framebuffer wallpaper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FbWallpaperCacheKey {
@@ -1058,6 +1187,9 @@ pub struct FramebufferDevice {
     /// Default background color used when `prev_buffer` was rendered
     #[allow(dead_code)]
     prev_default_bg: Color,
+    /// Saved pixels beneath the last-drawn software mouse cursor (if any)
+    #[allow(dead_code)]
+    cursor_backup: Option<FbCursorBackup>,
     /// Horizontal visible resolution in pixels
     pub width: u32,
     /// Vertical visible resolution in pixels
@@ -1139,6 +1271,7 @@ impl FramebufferDevice {
                 ttf_font,
                 prev_buffer: None,
                 prev_default_bg: Color::Reset,
+                cursor_backup: None,
                 width: vinfo.xres,
                 height: vinfo.yres,
                 bpp: vinfo.bits_per_pixel,
@@ -1165,12 +1298,14 @@ impl FramebufferDevice {
     pub fn set_font(&mut self, spec: Option<&str>) {
         self.ttf_font = FbTtfFont::load_configured(spec);
         self.prev_buffer = None;
+        self.cursor_backup = None;
     }
 
     /// Invalidates the incremental frame diff cache so the next `render_buffer`
     /// repaints and flushes the full framebuffer.
     pub fn invalidate_cache(&mut self) {
         self.prev_buffer = None;
+        self.cursor_backup = None;
     }
 
     /// Enables or disables full-resolution pixel wallpaper mode (`-i` / `--image`).
@@ -1351,6 +1486,14 @@ impl FramebufferDevice {
                 self.prev_buffer = None;
                 self.prev_default_bg = default_bg;
             }
+            let prev_cursor_pos = self.cursor_backup.as_ref().map(|b| (b.px, b.py));
+            let old_cursor_y = if let Some(backup) = self.cursor_backup.take() {
+                restore_software_cursor_in_slice(&mut self.backbuffer, self.line_length, &backup);
+                Some((backup.py, (backup.py + backup.h).min(self.height)))
+            } else {
+                None
+            };
+
             let wp_slice = if self.image_mode {
                 self.wallpaper_fb.as_deref()
             } else {
@@ -1372,8 +1515,49 @@ impl FramebufferDevice {
                 self.blue_offset,
             );
             self.prev_buffer = Some(buf.clone());
-            if let Some((y0, y1)) = dirty {
-                self.flush_backbuffer_rows(y0, y1);
+
+            let new_cursor_pos = crate::tty_mouse::cursor_cell().map(|(col, row)| {
+                let cols = buf.area.width.max(1) as u32;
+                let rows = buf.area.height.max(1) as u32;
+                let cell_w = (self.width / cols).max(1);
+                let cell_h = (self.height / rows).max(1);
+                let px = (col as u32 * cell_w).min(self.width.saturating_sub(1));
+                let py = (row as u32 * cell_h).min(self.height.saturating_sub(1));
+                (px, py)
+            });
+
+            let new_cursor_y = if let Some((px, py)) = new_cursor_pos {
+                self.cursor_backup = draw_software_cursor_to_slice(
+                    &mut self.backbuffer,
+                    px,
+                    py,
+                    self.width,
+                    self.height,
+                    self.line_length,
+                    self.bpp,
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                );
+                self.cursor_backup
+                    .as_ref()
+                    .map(|b| (b.py, (b.py + b.h).min(self.height)))
+            } else {
+                None
+            };
+
+            let cursor_changed = prev_cursor_pos != new_cursor_pos;
+            if dirty.is_some() || cursor_changed {
+                let mut flush_range = dirty;
+                for extra in [old_cursor_y, new_cursor_y].into_iter().flatten() {
+                    flush_range = Some(match flush_range {
+                        Some((y0, y1)) => (y0.min(extra.0), y1.max(extra.1)),
+                        None => extra,
+                    });
+                }
+                if let Some((y0, y1)) = flush_range {
+                    self.flush_backbuffer_rows(y0, y1);
+                }
             }
         }
         #[cfg(not(target_os = "linux"))]
@@ -1390,6 +1574,7 @@ impl FramebufferDevice {
                 return;
             }
             self.prev_buffer = None;
+            self.cursor_backup = None;
             blit_rgb_to_buffer(
                 img,
                 &mut self.backbuffer,
@@ -1427,6 +1612,7 @@ impl FramebufferDevice {
                 return;
             }
             self.prev_buffer = None;
+            self.cursor_backup = None;
             fill_rect_solid(
                 &mut self.backbuffer,
                 0,
@@ -1746,5 +1932,37 @@ mod tests {
             0,
         );
         assert_eq!(dirty3, Some((32, 48)));
+    }
+
+    #[test]
+    fn test_software_cursor_draw_and_restore_is_lossless() {
+        let width = 64u32;
+        let height = 64u32;
+        let stride = width * 4;
+        // Fill with a non-trivial pattern so any restore bug is immediately caught.
+        let original: Vec<u8> = (0..(stride * height) as usize)
+            .map(|i| ((i * 37) & 0xFF) as u8)
+            .collect();
+        let mut fb = original.clone();
+
+        let backup =
+            draw_software_cursor_to_slice(&mut fb, 10, 12, width, height, stride, 32, 16, 8, 0)
+                .expect("cursor backup");
+        assert_eq!(
+            (backup.px, backup.py, backup.w, backup.h),
+            (10, 12, FB_CURSOR_W, FB_CURSOR_H)
+        );
+        // Tip pixel (10, 12) is outline (black = 0,0,0) and interior (11, 14) is fill (white = 255,255,255).
+        assert_ne!(fb, original);
+        let tip_off = (12 * stride + 10 * 4) as usize;
+        assert_eq!(&fb[tip_off..tip_off + 3], &[0, 0, 0]);
+        let fill_off = (14 * stride + 11 * 4) as usize;
+        assert_eq!(&fb[fill_off..fill_off + 3], &[255, 255, 255]);
+
+        restore_software_cursor_in_slice(&mut fb, stride, &backup);
+        assert_eq!(
+            fb, original,
+            "restoring software cursor must be byte-for-byte lossless"
+        );
     }
 }

@@ -214,6 +214,7 @@ impl TerminalGuard {
         if fb_device.is_some() {
             guard.set_framebuffer(fb_device);
         }
+        crate::tty_mouse::acquire();
         Ok(guard)
     }
 
@@ -236,6 +237,7 @@ impl TerminalGuard {
         let _ = self.terminal.backend_mut().flush();
         self.fb_device = fb;
         self.suppress_stdout.store(active, Ordering::Relaxed);
+        crate::tty_mouse::set_framebuffer_active(active);
     }
 
     /// Returns a mutable reference to the attached framebuffer device, if any.
@@ -297,6 +299,14 @@ impl TerminalGuard {
                 render_callback(f);
                 if let Some(fb) = fb_opt {
                     fb.render_buffer(f.buffer_mut(), default_bg);
+                } else if crate::tty_mouse::needs_software_cell_cursor() {
+                    if let Some((cx, cy)) = crate::tty_mouse::cursor_cell() {
+                        let area = f.area();
+                        if cx < area.width && cy < area.height {
+                            let cell = &mut f.buffer_mut()[(cx, cy)];
+                            cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
+                        }
+                    }
                 }
             })
             .map(|_| ());
@@ -442,6 +452,7 @@ impl TerminalGuard {
         while event::poll(Duration::ZERO).unwrap_or(false) {
             let _ = event::read();
         }
+        crate::tty_mouse::drain_queued_events();
     }
 
     /// Suspends terminal raw mode while remaining on alternate screen.
@@ -474,7 +485,9 @@ impl TerminalGuard {
         let prev_env = std::env::var("BASHMENU_CHILD_ALT").ok();
         std::env::set_var("BASHMENU_CHILD_ALT", "1");
 
+        crate::tty_mouse::pause();
         let result = action();
+        crate::tty_mouse::resume();
 
         match prev_env {
             Some(v) => std::env::set_var("BASHMENU_CHILD_ALT", v),
@@ -535,7 +548,9 @@ impl TerminalGuard {
         let _ = self.terminal.backend_mut().flush();
 
         // 2. Execute closure
+        crate::tty_mouse::pause();
         let result = action();
+        crate::tty_mouse::resume();
 
         // 3. Re-enter alternate screen and raw mode
         ensure_terminal_sane();
@@ -1893,6 +1908,8 @@ pub(crate) fn apply_transition_out_frame(
 impl Drop for TerminalGuard {
     /// Restores terminal raw mode, cursor visibility, and alternate screen.
     fn drop(&mut self) {
+        crate::tty_mouse::release();
+        crate::tty_mouse::set_framebuffer_active(false);
         let had_fb = self.fb_device.is_some();
         if let Some(ref mut fb) = self.fb_device {
             fb.clear(0, 0, 0);

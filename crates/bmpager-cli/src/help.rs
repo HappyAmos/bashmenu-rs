@@ -4,7 +4,7 @@ use bashmenu_core::t;
 use bashmenu_tui::{
     color_to_ansi_bg_param, color_to_ansi_fg_param, ResolvedSyntaxPalette, ResolvedThemeStyles,
 };
-use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseEventKind};
 use std::io::{stdout, Write};
 
 /// Applies a mouse wheel scroll event to the help modal's `scroll_top` offset.
@@ -242,7 +242,7 @@ pub fn show_help_modal(
         stdout().flush()?;
 
         // Wait for key or resize event
-        match event::read()? {
+        match bashmenu_tui::read_event()? {
             Event::Key(key) => match key.code {
                 KeyCode::Char('j') | KeyCode::Down | KeyCode::Enter => {
                     if scroll_top < max_scroll {
