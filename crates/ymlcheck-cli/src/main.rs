@@ -235,7 +235,7 @@ const VALID_WALLPAPER_MODES: &[&str] = &["halfblock", "quarterblock", "quadrant"
 #[derive(Parser, Debug)]
 #[command(
     name = "ymlcheck",
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "YAML and layout validator / schema linter for BashMenu"
 )]
 #[command(group(

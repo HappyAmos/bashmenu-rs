@@ -212,8 +212,9 @@ pub struct Pager {
     uploaded_kitty_ids: std::collections::HashSet<u32>,
     /// Optional `TerminalGuard` active when running on a bare Linux TTY (`/dev/fb0`)
     fb_guard: Option<bashmenu_tui::TerminalGuard>,
-    /// Cached decoded RGB images for `/dev/fb0` inline PNG blitting
-    fb_decoded_images: std::collections::HashMap<u32, image::RgbImage>,
+    /// Cached pre-converted `/dev/fb0` native-format inline images `(dst_w, total_h, image)`
+    fb_prepared_images:
+        std::collections::HashMap<u32, (u32, u32, bashmenu_tui::PreconvertedFbImage)>,
     /// Tracks whether the previous `/dev/fb0` frame blitted an inline PNG
     fb_had_inline_image: bool,
     /// When `true`, pauses playback of all animated GIFs in the document (`p` key)
@@ -314,7 +315,7 @@ impl Pager {
             kitty_images: Vec::new(),
             uploaded_kitty_ids: std::collections::HashSet::new(),
             fb_guard: None,
-            fb_decoded_images: std::collections::HashMap::new(),
+            fb_prepared_images: std::collections::HashMap::new(),
             fb_had_inline_image: false,
             animations_paused: false,
             anchors: std::collections::HashMap::new(),
@@ -510,7 +511,7 @@ impl Pager {
             let _ = stdout().flush();
             self.uploaded_kitty_ids.clear();
         }
-        self.fb_decoded_images.clear();
+        self.fb_prepared_images.clear();
         if self.args.markdown && !self.raw_mode {
             self.lazy_syntax = None;
             let rendered = crate::markdown::render_markdown_themed_with_gif_mode(
@@ -534,7 +535,7 @@ impl Pager {
         } else {
             self.animations.clear();
             self.kitty_images.clear();
-            self.fb_decoded_images.clear();
+            self.fb_prepared_images.clear();
             self.anchors.clear();
             let can_highlight = !self.args.no_syntax
                 && !self.args.strip_colors
@@ -829,10 +830,52 @@ impl Pager {
                 Event::Key(key) => {
                     done = self.handle_key(key)?;
                     needs_render = true;
+                    // Coalesce burst key repeats / scroll events before repainting so
+                    // holding arrow keys on slower hardware never lags behind.
+                    let mut coalesced = 0usize;
+                    while !done && coalesced < 8 && Self::poll_event_retry(Duration::ZERO)? {
+                        match Self::read_event_retry()? {
+                            Event::Key(next_key) => {
+                                done = self.handle_key(next_key)?;
+                                coalesced += 1;
+                            }
+                            Event::Mouse(m) => {
+                                self.handle_mouse(m);
+                                coalesced += 1;
+                            }
+                            Event::Resize(w, h) => {
+                                self.handle_resize_to(w as usize, h as usize);
+                                break;
+                            }
+                            _ => break,
+                        }
+                    }
                 }
                 Event::Mouse(mouse) => {
                     if self.handle_mouse(mouse) {
                         needs_render = true;
+                    }
+                    let mut coalesced = 0usize;
+                    while coalesced < 8 && Self::poll_event_retry(Duration::ZERO)? {
+                        match Self::read_event_retry()? {
+                            Event::Mouse(m) => {
+                                if self.handle_mouse(m) {
+                                    needs_render = true;
+                                }
+                                coalesced += 1;
+                            }
+                            Event::Key(next_key) => {
+                                done = self.handle_key(next_key)?;
+                                needs_render = true;
+                                break;
+                            }
+                            Event::Resize(w, h) => {
+                                self.handle_resize_to(w as usize, h as usize);
+                                needs_render = true;
+                                break;
+                            }
+                            _ => break,
+                        }
                     }
                 }
                 Event::Resize(mut w, mut h) => {
@@ -1363,27 +1406,71 @@ impl Pager {
             rendered_lines.push(clipped);
         }
 
-        // Pre-decode any visible inline PNGs into RGB cache once.
+        // Pre-convert any visible inline PNGs into native /dev/fb0 byte format once.
         let view_start = self.top_line.saturating_sub(1);
         let view_end = last_shown;
-        for img in &self.kitty_images {
-            let img_end = img.start_line.saturating_add(img.rows);
-            if img_end > view_start
-                && img.start_line < view_end
-                && !self.fb_decoded_images.contains_key(&img.id)
-            {
-                if let Ok(dyn_img) = image::load_from_memory(&img.png_bytes) {
-                    self.fb_decoded_images.insert(img.id, dyn_img.to_rgb8());
+        let mut cell_h = 16u32;
+        if let Some(ref mut tg) = self.fb_guard {
+            if let Ok(sz) = tg.terminal_mut().size() {
+                if let Some(fb) = tg.framebuffer_mut() {
+                    let cell_w = (fb.width / (sz.width.max(1) as u32)).max(1);
+                    cell_h = (fb.height / (sz.height.max(1) as u32)).max(1);
+                    for img in &self.kitty_images {
+                        let img_end = img.start_line.saturating_add(img.rows);
+                        if img_end <= view_start || img.start_line >= view_end || img.rows == 0 {
+                            continue;
+                        }
+                        let dst_w = (img.cols.min(self.cols).max(1) as u32) * cell_w;
+                        let total_h = (img.rows as u32) * cell_h;
+                        let needs_prep = self
+                            .fb_prepared_images
+                            .get(&img.id)
+                            .is_none_or(|(w, h, _)| *w != dst_w || *h != total_h);
+                        if needs_prep {
+                            if let Ok(dyn_img) = image::load_from_memory(&img.png_bytes) {
+                                let prep =
+                                    fb.prepare_inline_image(&dyn_img.to_rgb8(), dst_w, total_h);
+                                self.fb_prepared_images
+                                    .insert(img.id, (dst_w, total_h, prep));
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        // Build zero-copy overlay descriptors for the single-pass composite.
+        let mut overlays: Vec<bashmenu_tui::FbInlineOverlay<'_>> = Vec::new();
+        for img in &self.kitty_images {
+            let img_start = img.start_line;
+            let img_end = img.start_line.saturating_add(img.rows);
+            if img_end <= view_start || img_start >= view_end || img.rows == 0 {
+                continue;
+            }
+            let Some((_, _, prep)) = self.fb_prepared_images.get(&img.id) else {
+                continue;
+            };
+            let vis_start = img_start.max(view_start);
+            let vis_end = img_end.min(view_end);
+            let skip_rows = vis_start - img_start;
+            let vis_rows = vis_end - vis_start;
+            if vis_rows == 0 {
+                continue;
+            }
+            overlays.push(bashmenu_tui::FbInlineOverlay {
+                image: prep,
+                dst_x: 0,
+                dst_y: ((vis_start - view_start) as u32) * cell_h,
+                src_y: (skip_rows as u32) * cell_h,
+                draw_h: (vis_rows as u32) * cell_h,
+            });
         }
 
         let theme_styles = self.theme_styles.clone();
         let page_rows = self.page_rows;
         let strip_colors = self.args.strip_colors;
-        let cols = self.cols;
         let had_inline = self.fb_had_inline_image;
-        let mut drew_inline = false;
+        let drew_inline = !overlays.is_empty();
 
         if let Some(ref mut tg) = self.fb_guard {
             if had_inline {
@@ -1391,7 +1478,7 @@ impl Pager {
                     fb.invalidate_cache();
                 }
             }
-            tg.draw(|f| {
+            tg.draw_with_fb_overlays(&overlays, |f| {
                 let area = f.area();
                 let buf = f.buffer_mut();
                 let base_style = ratatui::style::Style::default()
@@ -1436,45 +1523,6 @@ impl Pager {
                     );
                 }
             })?;
-
-            if !self.kitty_images.is_empty() {
-                if let Ok(sz) = tg.terminal_mut().size() {
-                    if let Some(fb) = tg.framebuffer_mut() {
-                        let cell_w = (fb.width / (sz.width.max(1) as u32)).max(1);
-                        let cell_h = (fb.height / (sz.height.max(1) as u32)).max(1);
-                        for img in &self.kitty_images {
-                            let img_start = img.start_line;
-                            let img_end = img.start_line.saturating_add(img.rows);
-                            if img_end <= view_start || img_start >= view_end || img.rows == 0 {
-                                continue;
-                            }
-                            let Some(rgb) = self.fb_decoded_images.get(&img.id) else {
-                                continue;
-                            };
-                            let vis_start = img_start.max(view_start);
-                            let vis_end = img_end.min(view_end);
-                            let skip_rows = vis_start - img_start;
-                            let vis_rows = vis_end - vis_start;
-                            if vis_rows == 0 {
-                                continue;
-                            }
-                            let dst_y = ((vis_start - view_start) as u32) * cell_h;
-                            let crop_y = ((skip_rows as u64 * img.pixel_h as u64)
-                                / (img.rows as u64))
-                                as u32;
-                            let crop_h = (((vis_rows as u64 * img.pixel_h as u64)
-                                / (img.rows as u64))
-                                as u32)
-                                .max(1)
-                                .min(img.pixel_h.saturating_sub(crop_y).max(1));
-                            let dst_w = (img.cols.min(cols).max(1) as u32) * cell_w;
-                            let dst_h = (vis_rows as u32) * cell_h;
-                            fb.blit_subrect_cropped(rgb, 0, dst_y, crop_y, crop_h, dst_w, dst_h);
-                            drew_inline = true;
-                        }
-                    }
-                }
-            }
         }
         self.fb_had_inline_image = drew_inline;
         Ok(())
@@ -1923,9 +1971,9 @@ impl Pager {
             let _ = stdout().flush();
             self.uploaded_kitty_ids.clear();
         }
-        self.fb_decoded_images.clear();
+        self.fb_prepared_images.clear();
         self.kitty_images.clear();
-        self.fb_decoded_images.clear();
+        self.fb_prepared_images.clear();
         self.anchors.clear();
         self.lazy_syntax = None;
         self.lines.clear();

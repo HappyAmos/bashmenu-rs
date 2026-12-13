@@ -103,7 +103,7 @@ pub fn parse_cli_args() -> Result<PagerArgs, String> {
             print_usage();
             std::process::exit(0);
         } else if arg == "-V" || arg == "--version" {
-            println!("bmpager {}", env!("CARGO_PKG_VERSION"));
+            println!("bmpager {}", bashmenu_core::FULL_VERSION);
             std::process::exit(0);
         } else if arg == "-i"
             || arg == "--imh"

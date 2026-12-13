@@ -2983,6 +2983,7 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
     }
     if res.contains("{version}") {
         direct_map.insert("{version}", ctx.version.clone());
+        direct_map.insert("{build}", crate::BUILD_INFO.to_string());
     }
     if res.contains("{env}") || res.contains("{environment}") {
         let env_info = ctx.format_env_info();

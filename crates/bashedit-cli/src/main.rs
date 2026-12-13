@@ -36,7 +36,7 @@ use std::time::Duration;
 #[command(
     name = "bashedit",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Terminal text editor with crash recovery, tabs, and colocated swap files"
 )]
 struct Cli {

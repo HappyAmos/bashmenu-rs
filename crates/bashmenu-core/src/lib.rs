@@ -1,5 +1,14 @@
 //! Core domain models, configuration loaders, serializers, and macro engine.
 
+/// Release channel stamped at compile time (`Weekly`, `Nightly`, or `Dev`).
+pub const BUILD_CHANNEL: &str = env!("BASHMENU_BUILD_CHANNEL");
+/// Short Git commit SHA stamped at compile time (e.g. `7fe8957`).
+pub const BUILD_COMMIT: &str = env!("BASHMENU_BUILD_COMMIT");
+/// Formatted build identifier (`"<Channel>: <sha>"`, e.g. `Weekly: 7fe8957` or `Nightly: 7fe8957`).
+pub const BUILD_INFO: &str = env!("BASHMENU_BUILD_INFO");
+/// Full CLI version string (`"<version> | <Channel>: <sha>"`, e.g. `0.1.15 | Nightly: 7fe8957`).
+pub const FULL_VERSION: &str = env!("BASHMENU_FULL_VERSION");
+
 pub mod bundle;
 pub mod config;
 pub mod constants;

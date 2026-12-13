@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[command(
     name = "shortcutedit",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Interactive visual keyboard shortcuts editor for shortcuts.yml"
 )]
 struct Cli {
