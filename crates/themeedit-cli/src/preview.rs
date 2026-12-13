@@ -522,7 +522,7 @@ pub fn build_menu_preview_view(
             is_divider: true,
         },
         PluginDisplayRow {
-            text: " ☁️  Weather: +59°F Overcast  │  Alienware: Online".to_string(),
+            text: " \u{f0c2}  Weather: +59°F Overcast  │  Alienware: Online".to_string(),
             is_divider: false,
         },
         PluginDisplayRow {

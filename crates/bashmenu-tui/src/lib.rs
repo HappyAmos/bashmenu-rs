@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod fb_font;
 pub mod framebuffer;
 pub mod gutter;
+pub mod kitty_fb_console;
 pub mod kitty_graphics;
 pub mod layout;
 pub mod markdown;
@@ -36,12 +37,16 @@ pub use framebuffer::{
     format_pixel_16, format_pixel_32, is_desktop_terminal, is_framebuffer_available,
     is_framebuffer_permission_denied, is_linux_console, render_ratatui_buffer_to_slice,
     render_ratatui_buffer_to_slice_incremental, write_pixel_to_slice, FbInlineOverlay,
-    FramebufferDevice, PreconvertedFbImage,
+    FbKittyOverlay, FramebufferDevice, PreconvertedFbImage,
 };
 pub use gutter::{
     format_spread_gutter_line, gutter_text_width, has_hidden_gutter_text, parse_help_tokens,
     spread_gutter_line_layout, truncate_gutter_text, wrap_spread_help_gutter,
     wrap_spread_help_gutter_layout, HelpGutterHover,
+};
+pub use kitty_fb_console::{
+    run_kitty_fb_console, run_kitty_fb_console_with_fb, should_use_fb_kitty_console,
+    KittyConsoleOptions,
 };
 pub use kitty_graphics::{
     encode_kitty_place_cropped, encode_kitty_transmit_png, encode_kitty_wallpaper_sequence,

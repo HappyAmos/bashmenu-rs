@@ -69,7 +69,7 @@ HAS_PREBUILT=true
 if [ "$BUILD_DEBUG" = "true" ]; then
     HAS_PREBUILT=false
 else
-    for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+    for bin in bashmenu bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
         if [ ! -f "$SCRIPT_DIR/bin/$bin" ]; then
             HAS_PREBUILT=false
             break
@@ -191,7 +191,7 @@ else
 fi
 
 echo "==> Installing binaries to $BIN_DIR..."
-for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+for bin in bashmenu bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
     if [ "$HAS_PREBUILT" = "true" ] && [ -f "$SCRIPT_DIR/bin/$bin" ]; then
         src="$SCRIPT_DIR/bin/$bin"
     else
@@ -528,6 +528,7 @@ echo "    shortcutedit - Visual keyboard shortcuts editor (shortcuts.yml)"
 echo "    themeedit    - Visual theme & palette editor"
 echo "    bashedit     - Text editor with swap file recovery"
 echo "    bmpager      - Standalone native terminal pager with markdown support"
+echo "    bm-kitty     - Run Kitty Graphics apps on /dev/fb0 Linux TTYs (or natively)"
 echo "    ymlcheck     - YAML schema and syntax validator"
 echo "==================================================================="
 

@@ -53,7 +53,7 @@ menuedit
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version information and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -85,6 +85,12 @@ external `.mnu` file. When picking or linking a `.mnu` file in
 Title and Icon fields auto-populate from that file's top-level `title:` and
 `icon:`. Pressing `F4` in `bashmenu` while viewing a linked menu opens that
 linked `.mnu` file directly in `menuedit`.
+
+In `ItemEditModal` (`e` or `Enter` on an item), executable types (`command`,
+`script`) let you choose from four execution modes using `Left`/`Right`,
+`Space`, or `1`–`4`: `Streaming` (`1`), `Interactive` (`2`), `Console` (`3`),
+and `bm-kitty Console` (`4`, saved as `exec_mode: kitty_console` and shown in
+the inspector as `bm-kitty Console (Kitty Graphics / FB0)`).
 
 ![Preview of property editor](../images/menuedit.png)
 

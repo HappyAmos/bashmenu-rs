@@ -860,12 +860,12 @@ fn validate_menu_file(path: &Path) -> bool {
                 let valid = mode_val.as_str().is_some_and(|m| {
                     matches!(
                         m.trim().to_ascii_lowercase().as_str(),
-                        "console" | "streaming" | "interactive"
+                        "console" | "streaming" | "interactive" | "kitty_console"
                     )
                 });
                 if !valid {
                     errors.push(format!(
-                        "'{}.{}': Invalid execution_mode (expected console|streaming|interactive)",
+                        "'{}.{}': Invalid execution_mode (expected console|streaming|interactive|kitty_console)",
                         item_path, item.label
                     ));
                 }

@@ -26,6 +26,13 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-force\-binary\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
 .br
+.B bm-kitty
+[\fB\-\-font\fR \fIfont\fR]
+[\fB\-c\fR|\fB\-\-config\fR \fIfile\fR]
+[\fB\-V\fR|\fB\-\-version\fR]
+\fIcommand\fR
+[\fIargs...\fR]
+.br
 .B bashmenu.sh
 [\fBoptions\fR]
 .SH DESCRIPTION
@@ -56,7 +63,16 @@ Universal POSIX uninstallation script removing installed files and links.
 Launcher wrapper script. Handles binary resolution and environment setup.
 .TP
 .I bashmenu
-Core Ratatui application containing the main menu rendering engine.
+Core Ratatui application containing the main menu rendering engine. All 9
+workspace binaries (\fBbashmenu\fR, \fBbm-kitty\fR, \fBymlcheck\fR,
+\fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, \fBbashedit\fR,
+\fBbmpager\fR, \fBcheat\fR) stamp \fB\-V\fR / \fB\-\-version\fR with
+\fI<version> | Weekly|Nightly|Dev: <sha>\fR.
+.TP
+.I bm-kitty
+Standalone Kitty Graphics Protocol terminal wrapper. Passes through natively in
+Kitty, Ghostty, and WezTerm, and runs an automatic \fI/dev/fb0\fR Kitty
+Graphics terminal wrapper on bare Linux TTYs.
 .TP
 .I bashedit
 Built-in terminal text editor engine with swap file management.
@@ -335,7 +351,7 @@ Exit editor (prompts to save if modifications exist).
 
 .PP
 .B ItemEditModal Dialog Keybindings:
-F2 / CTRL+S (OK / apply item changes), CTRL+T (Change item type), CTRL+A / F3 (ASCII table), CTRL+N / F4 (Glyphs), CTRL+P / F5 (Placeholders), LEFT / RIGHT / h / l / SPACE / 1-3 (Select execution mode), F1 (Item property help), ESC (Cancel).
+F2 / CTRL+S (OK / apply item changes), CTRL+T (Change item type), CTRL+A / F3 (ASCII table), CTRL+N / F4 (Glyphs), CTRL+P / F5 (Placeholders), LEFT / RIGHT / h / l / SPACE / 1-4 (Select execution mode), F1 (Item property help), ESC (Cancel).
 
 .PP
 .B Menu Focus Synchronization & Property Inspector Previews:
@@ -519,10 +535,13 @@ including inline PNG/JPEG/WebP/animated GIF/SVG images). In \fBKitty\fR,
 \fBGhostty\fR, and \fBWezTerm\fR, inline PNG, JPEG, WebP, and SVG images render
 as full-resolution PNGs via the Kitty Graphics Protocol (uploaded and cached once
 per document, smoothly cropped when scrolling off the top or bottom, cleared
-behind help modals, and freed on exit or resize); \fBbmpager\fR intentionally
-omits background wallpapers for maximum text readability and falls back
-automatically to Unicode half-blocks on other terminals, in non-TTY pipes, or
-when \fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR is set.
+behind help modals, and freed on exit or resize); on bare Linux virtual
+consoles with \fI/dev/fb0\fR (unless \fBBASHMENU_FB_DISABLE=1\fR), \fBbmpager\fR
+renders TrueColor text and pre-converted inline pixel PNGs in a single pass
+directly to the framebuffer. \fBbmpager\fR intentionally omits background
+wallpapers for maximum text readability and falls back automatically to Unicode
+half-blocks on other terminals, in non-TTY pipes, or when
+\fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR is set.
 .TP
 .B -t, --tty
 Print formatted/highlighted output directly to stdout and exit without opening the interactive pager.
@@ -806,7 +825,7 @@ Stored in {config_dir}/shortcuts.yml (default: {defaults_dir}/shortcuts.yml) and
 Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true).
 .TP
 .B shortcuts[]
-Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, menu, message/popup, info/imarkdown/imh/ihtml, theme_selector, layout_picker, note_layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
+Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, menu, message/popup, info/imarkdown/imh/ihtml, theme_selector, layout_picker, note_layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, kitty_console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
 .TP
 .B Built-in action macros (type: builtin)
 {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {mouse_settings}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}.
@@ -1100,6 +1119,9 @@ Primary outbound IPv4 address (e.g. 192.168.1.50) via UDP socket probe.
 .B {version}
 Application release version string resolved from workspace root Cargo.toml (workspace.package.version) or compile-time release version.
 .TP
+.B {build}
+Compile-time build channel and short Git commit hash (e.g., \fBWeekly: 7fe8957\fR, \fBNightly: 7fe8957\fR, or \fBDev: 7fe8957\fR).
+.TP
 .B {utc_seconds}
 Current UTC epoch seconds.
 .TP
@@ -1299,11 +1321,14 @@ half-block or quarter-block rendering.
 The inject_block type installs templates inside profile files (e.g. .bashrc).
 It wraps the template in markers (# CODEBLOCK:block_id:START/END) to manage
 interactive installs, updates, and uninstalls.
-.SS Subprocess Execution Modes (Console, Streaming, Interactive)
-Commands and scripts support three subprocess execution modes:
+.SS Subprocess Execution Modes (Console, bm-kitty Console, Streaming, Interactive)
+Commands and scripts support four subprocess execution modes:
 .IP \(bu 2
 .B Console Mode (execution_mode: console / default):
 Suspends TUI raw mode and runs directly on the terminal. Setting \fBalt_buffer: true\fR preserves the alternate screen buffer; setting \fBquiet: true\fR suppresses the return prompt.
+.IP \(bu 2
+.B bm-kitty Console Mode (execution_mode: kitty_console, badge [KTY]):
+Runs with native zero-overhead passthrough on Kitty, Ghostty, and WezTerm, or automatically wraps execution in the \fI/dev/fb0\fR Kitty Graphics Protocol terminal engine on bare Linux TTYs. Respects \fBalt_buffer\fR and \fBquiet\fR when running directly on the terminal.
 .IP \(bu 2
 .B Streaming Output Mode (stream: true / execution_mode: streaming):
 Executes the command in the background and streams output in real time into an in-TUI modal dialog. Dialog dimensions can be customized via \fBwindow_percent: N\fR (20% to 100%, default 65%).

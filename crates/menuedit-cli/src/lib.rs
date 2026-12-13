@@ -456,6 +456,9 @@ pub fn build_inspector_data(
             format!("Interactive ({}% window)", item.window_percent())
         }
         bashmenu_core::ExecutionMode::Console => "Console (Full-screen terminal)".to_string(),
+        bashmenu_core::ExecutionMode::KittyConsole => {
+            "bm-kitty Console (Kitty Graphics / FB0)".to_string()
+        }
     };
     properties.push(InspectorProperty {
         key: "Execution Mode".to_string(),

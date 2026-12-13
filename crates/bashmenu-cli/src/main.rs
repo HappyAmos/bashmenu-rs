@@ -5762,7 +5762,8 @@ fn main() -> Result<()> {
                                                     active_modal = ActiveModal::StreamOutput(modal);
                                                     need_redraw = true;
                                                 }
-                                                ExecutionMode::Console => {
+                                                ExecutionMode::Console
+                                                | ExecutionMode::KittyConsole => {
                                                     let is_quiet = item.quiet.unwrap_or(false);
                                                     let use_alt = item.alt_buffer.unwrap_or(true);
                                                     let trans_enabled = item.transition_enabled();
@@ -5785,37 +5786,60 @@ fn main() -> Result<()> {
                                                             );
                                                         }
                                                     }
-                                                    let run_console = || -> std::io::Result<()> {
-                                                        if use_alt {
-                                                            let mut stdout = std::io::stdout();
-                                                            let _ = stdout
-                                                                .write_all(b"\x1b[0m\x1b[H\x1b[2J");
-                                                            let _ = stdout.flush();
-                                                        }
-                                                        if !is_quiet {
-                                                            println!(
-                                                                "\n--- Running Command: {} ---\n",
-                                                                effective_cmd
+                                                    let use_fb_kitty = mode
+                                                        == ExecutionMode::KittyConsole
+                                                        && guard.has_framebuffer()
+                                                        && bashmenu_tui::should_use_fb_kitty_console(
+                                                            true,
+                                                        );
+                                                    if use_fb_kitty {
+                                                        if let Some(fb) = guard.framebuffer_mut() {
+                                                            let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
+                                                                &effective_cmd,
+                                                                None,
+                                                                fb,
+                                                                styles.background,
                                                             );
+                                                            fb.invalidate_cache();
                                                         }
-                                                        let _ = Command::new("/bin/bash")
-                                                            .arg("-c")
-                                                            .arg(&effective_cmd)
-                                                            .status();
-                                                        if !is_quiet {
-                                                            println!("\n--------------------------------------------------");
-                                                            print!("Press [ENTER] to return to menu...");
-                                                            let _ = std::io::stdout().flush();
-                                                            let mut input = String::new();
-                                                            let _ = std::io::stdin()
-                                                                .read_line(&mut input);
-                                                        }
-                                                        Ok(())
-                                                    };
-                                                    if use_alt {
-                                                        let _ = guard.suspend_keep_alt(run_console);
                                                     } else {
-                                                        let _ = guard.suspend(run_console);
+                                                        let run_console =
+                                                            || -> std::io::Result<()> {
+                                                                if use_alt {
+                                                                    let mut stdout =
+                                                                        std::io::stdout();
+                                                                    let _ = stdout.write_all(
+                                                                        b"\x1b[0m\x1b[H\x1b[2J",
+                                                                    );
+                                                                    let _ = stdout.flush();
+                                                                }
+                                                                if !is_quiet {
+                                                                    println!(
+                                                                        "\n--- Running Command: {} ---\n",
+                                                                        effective_cmd
+                                                                    );
+                                                                }
+                                                                let _ = Command::new("/bin/bash")
+                                                                    .arg("-c")
+                                                                    .arg(&effective_cmd)
+                                                                    .status();
+                                                                if !is_quiet {
+                                                                    println!("\n--------------------------------------------------");
+                                                                    print!("Press [ENTER] to return to menu...");
+                                                                    let _ =
+                                                                        std::io::stdout().flush();
+                                                                    let mut input = String::new();
+                                                                    let _ = std::io::stdin()
+                                                                        .read_line(&mut input);
+                                                                }
+                                                                Ok(())
+                                                            };
+                                                        if use_alt {
+                                                            let _ =
+                                                                guard.suspend_keep_alt(run_console);
+                                                        } else {
+                                                            let _ = guard.suspend(run_console);
+                                                        }
                                                     }
                                                     last_interaction = Instant::now();
                                                     if trans_enabled {

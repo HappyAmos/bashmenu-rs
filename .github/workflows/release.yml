@@ -119,8 +119,8 @@ jobs:
           PKG_NAME="bashmenu-rs-${TAG}-${{ matrix.target }}"
           mkdir -p "${PKG_NAME}/bin"
 
-          # Copy all 8 workspace binaries
-          for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+          # Copy all 9 workspace binaries
+          for bin in bashmenu bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
             cp "target/${{ matrix.target }}/release/${bin}" "${PKG_NAME}/bin/"
           done
           (cd "${PKG_NAME}/bin" && ln -sf bashmenu bm)
@@ -159,7 +159,7 @@ jobs:
                    "${DEB_ROOT}/usr/share/bashmenu" \
                    "${DEB_ROOT}/usr/share/man/man1"
 
-          for bin in bashmenu ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+          for bin in bashmenu bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
             install -m 0755 "target/${{ matrix.target }}/release/${bin}" "${DEB_ROOT}/usr/bin/${bin}"
           done
           ln -sf bashmenu "${DEB_ROOT}/usr/bin/bm"
@@ -193,7 +193,7 @@ jobs:
           $pkgName = "bashmenu-rs-$tag-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path "$pkgName\bin" | Out-Null
 
-          foreach ($bin in @("bashmenu", "ymlcheck", "menuedit", "shortcutedit", "themeedit", "bashedit", "bmpager", "cheat")) {
+          foreach ($bin in @("bashmenu", "bm-kitty", "ymlcheck", "menuedit", "shortcutedit", "themeedit", "bashedit", "bmpager", "cheat")) {
             Copy-Item "target\${{ matrix.target }}\release\$bin.exe" "$pkgName\bin\"
           }
 

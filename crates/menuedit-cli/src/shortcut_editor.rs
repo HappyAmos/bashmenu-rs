@@ -234,6 +234,7 @@ pub fn format_shortcut_inspector(
         let mode = entry.effective_execution_mode();
         let mode_label = match mode {
             ExecutionMode::Console => "Console (Full Terminal)",
+            ExecutionMode::KittyConsole => "bm-kitty Console (Kitty Graphics / FB0)",
             ExecutionMode::Streaming => "Streaming (Floating Output Modal)",
             ExecutionMode::Interactive => "Interactive (Floating Stdin/Stdout Modal)",
         };
@@ -1243,7 +1244,8 @@ impl ShortcutEditModal {
                 if row == y {
                     self.focus_idx = 7;
                     self.execution_mode = match self.execution_mode {
-                        ExecutionMode::Console => ExecutionMode::Streaming,
+                        ExecutionMode::Console => ExecutionMode::KittyConsole,
+                        ExecutionMode::KittyConsole => ExecutionMode::Streaming,
                         ExecutionMode::Streaming => ExecutionMode::Interactive,
                         ExecutionMode::Interactive => ExecutionMode::Console,
                     };
@@ -1537,6 +1539,11 @@ impl ShortcutEditModal {
             } else {
                 "( )"
             };
+            let k_mark = if self.execution_mode == ExecutionMode::KittyConsole {
+                "(•)"
+            } else {
+                "( )"
+            };
             let s_mark = if self.execution_mode == ExecutionMode::Streaming {
                 "(•)"
             } else {
@@ -1547,15 +1554,21 @@ impl ShortcutEditModal {
             } else {
                 "( )"
             };
-            let mode_line = if field_w >= 44 {
+            let mode_line = if field_w >= 54 {
                 format!(
-                    "{} Console   {} Streaming   {} Interactive",
-                    c_mark, s_mark, i_mark
+                    "{} Console  {} bm-kitty  {} Streaming  {} Interactive",
+                    c_mark, k_mark, s_mark, i_mark
                 )
-            } else if field_w >= 34 {
-                format!("{} Console  {} Stream  {} Inter", c_mark, s_mark, i_mark)
+            } else if field_w >= 40 {
+                format!(
+                    "{} Con  {} bm-kitty  {} Str  {} Int",
+                    c_mark, k_mark, s_mark, i_mark
+                )
             } else {
-                format!("{} Con  {} Str  {} Int", c_mark, s_mark, i_mark)
+                format!(
+                    "{} Con {} Kty {} Str {} Int",
+                    c_mark, k_mark, s_mark, i_mark
+                )
             };
             let mode_clipped: String = mode_line.chars().take(field_w as usize).collect();
             let mode_style = if self.focus_idx == 7 {
@@ -2381,13 +2394,15 @@ pub fn run_shortcut_editor_with_layout(
                         KeyCode::Left if modal.focus_idx == 7 => {
                             modal.execution_mode = match modal.execution_mode {
                                 ExecutionMode::Console => ExecutionMode::Interactive,
-                                ExecutionMode::Streaming => ExecutionMode::Console,
+                                ExecutionMode::KittyConsole => ExecutionMode::Console,
+                                ExecutionMode::Streaming => ExecutionMode::KittyConsole,
                                 ExecutionMode::Interactive => ExecutionMode::Streaming,
                             };
                         }
                         KeyCode::Right | KeyCode::Char(' ') if modal.focus_idx == 7 => {
                             modal.execution_mode = match modal.execution_mode {
-                                ExecutionMode::Console => ExecutionMode::Streaming,
+                                ExecutionMode::Console => ExecutionMode::KittyConsole,
+                                ExecutionMode::KittyConsole => ExecutionMode::Streaming,
                                 ExecutionMode::Streaming => ExecutionMode::Interactive,
                                 ExecutionMode::Interactive => ExecutionMode::Console,
                             };
@@ -2437,7 +2452,8 @@ pub fn run_shortcut_editor_with_layout(
                             }
                             7 => {
                                 modal.execution_mode = match modal.execution_mode {
-                                    ExecutionMode::Console => ExecutionMode::Streaming,
+                                    ExecutionMode::Console => ExecutionMode::KittyConsole,
+                                    ExecutionMode::KittyConsole => ExecutionMode::Streaming,
                                     ExecutionMode::Streaming => ExecutionMode::Interactive,
                                     ExecutionMode::Interactive => ExecutionMode::Console,
                                 };
