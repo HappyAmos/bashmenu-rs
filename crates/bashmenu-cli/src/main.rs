@@ -210,7 +210,7 @@ fn resolve_configured_theme<'a>(
 #[command(
     name = "bashmenu",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Modern, high-performance terminal menu system in Rust"
 )]
 struct Cli {

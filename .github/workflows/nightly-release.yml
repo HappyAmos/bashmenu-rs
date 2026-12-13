@@ -50,6 +50,8 @@ jobs:
 
       - name: Build Release Binaries
         shell: bash
+        env:
+          BASHMENU_BUILD_CHANNEL: Nightly
         run: cargo build --release --workspace --target "${TARGET}"
 
       - name: Package Nightly Bundle

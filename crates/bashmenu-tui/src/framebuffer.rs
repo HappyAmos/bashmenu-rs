@@ -1157,6 +1157,31 @@ fn restore_software_cursor_in_slice(
     }
 }
 
+/// Pre-scaled, device-format inline image ready for zero-overhead scanline
+/// `memcpy` into [`FramebufferDevice`]'s backbuffer.
+#[derive(Debug, Clone)]
+pub struct PreconvertedFbImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Row stride in bytes (`width * (bpp / 8)`).
+    pub stride: usize,
+    /// Device-native pixel bytes matching the active `/dev/fb0` `bpp` and channel offsets.
+    pub pixels: Vec<u8>,
+}
+
+/// Borrowed descriptor for a vertically cropped [`PreconvertedFbImage`] region
+/// to composite on top of the Ratatui text layer in a single framebuffer pass.
+#[derive(Debug, Clone, Copy)]
+pub struct FbInlineOverlay<'a> {
+    pub image: &'a PreconvertedFbImage,
+    pub dst_x: u32,
+    pub dst_y: u32,
+    pub src_y: u32,
+    pub draw_h: u32,
+}
+
 /// Cache key identifying a pre-scaled full-resolution framebuffer wallpaper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FbWallpaperCacheKey {
@@ -1482,6 +1507,57 @@ impl FramebufferDevice {
     /// against the previous frame) and flushes only the modified scanlines to
     /// `/dev/fb0` video memory.
     pub fn render_buffer(&mut self, buf: &Buffer, default_bg: Color) {
+        self.render_buffer_with_overlays(buf, default_bg, &[]);
+    }
+
+    /// Pre-scales `img` to `(target_w, target_h)` and converts it once into this
+    /// framebuffer's native pixel format so scrolling only performs raw scanline
+    /// `copy_from_slice` operations.
+    pub fn prepare_inline_image(
+        &self,
+        img: &RgbImage,
+        target_w: u32,
+        target_h: u32,
+    ) -> PreconvertedFbImage {
+        let w = target_w.max(1);
+        let h = target_h.max(1);
+        let bytes_per_pixel = (self.bpp / 8).max(1) as usize;
+        let stride = (w as usize) * bytes_per_pixel;
+        let resized = if img.width() == w && img.height() == h {
+            img.clone()
+        } else {
+            image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle)
+        };
+        let mut pixels = vec![0u8; stride * (h as usize)];
+        blit_rgb_to_buffer(
+            &resized,
+            &mut pixels,
+            w,
+            h,
+            stride as u32,
+            self.bpp,
+            self.red_offset,
+            self.green_offset,
+            self.blue_offset,
+        );
+        PreconvertedFbImage {
+            width: w,
+            height: h,
+            stride,
+            pixels,
+        }
+    }
+
+    /// Renders a Ratatui [`Buffer`] AND any pre-converted inline pixel overlays
+    /// into `self.backbuffer` in **one single pass**, draws the software mouse
+    /// pointer on top, and flushes `/dev/fb0` **once** (eliminating double-flush
+    /// jitter and per-pixel scaling overhead).
+    pub fn render_buffer_with_overlays(
+        &mut self,
+        buf: &Buffer,
+        default_bg: Color,
+        overlays: &[FbInlineOverlay<'_>],
+    ) {
         #[cfg(target_os = "linux")]
         {
             if self.mmap_ptr.is_null() || self.smem_len == 0 {
@@ -1504,7 +1580,7 @@ impl FramebufferDevice {
             } else {
                 None
             };
-            let dirty = render_ratatui_buffer_to_slice_incremental(
+            let mut dirty = render_ratatui_buffer_to_slice_incremental(
                 buf,
                 self.prev_buffer.as_ref(),
                 default_bg,
@@ -1520,6 +1596,44 @@ impl FramebufferDevice {
                 self.blue_offset,
             );
             self.prev_buffer = Some(buf.clone());
+
+            // Fast scanline memcpy for pre-converted inline PNG overlays
+            let bpp_bytes = (self.bpp / 8) as usize;
+            let fb_stride = self.line_length as usize;
+            if bpp_bytes > 0 {
+                for ov in overlays {
+                    if ov.draw_h == 0
+                        || ov.dst_x >= self.width
+                        || ov.dst_y >= self.height
+                        || ov.src_y >= ov.image.height
+                    {
+                        continue;
+                    }
+                    let copy_w = ov.image.width.min(self.width - ov.dst_x) as usize;
+                    let copy_bytes = copy_w * bpp_bytes;
+                    let max_h = ov
+                        .draw_h
+                        .min(self.height - ov.dst_y)
+                        .min(ov.image.height - ov.src_y);
+                    for dy in 0..max_h {
+                        let src_off = ((ov.src_y + dy) as usize) * ov.image.stride;
+                        let dst_off = ((ov.dst_y + dy) as usize) * fb_stride
+                            + (ov.dst_x as usize) * bpp_bytes;
+                        if src_off + copy_bytes <= ov.image.pixels.len()
+                            && dst_off + copy_bytes <= self.backbuffer.len()
+                        {
+                            self.backbuffer[dst_off..dst_off + copy_bytes]
+                                .copy_from_slice(&ov.image.pixels[src_off..src_off + copy_bytes]);
+                        }
+                    }
+                    let oy0 = ov.dst_y;
+                    let oy1 = (ov.dst_y + max_h).min(self.height);
+                    dirty = Some(match dirty {
+                        Some((y0, y1)) => (y0.min(oy0), y1.max(oy1)),
+                        None => (oy0, oy1),
+                    });
+                }
+            }
 
             let new_cursor_pos = if let Some((nx, ny)) = crate::tty_mouse::cursor_normalized() {
                 let px = ((nx as u32) * self.width.saturating_sub(1)) / 65535;
@@ -1573,7 +1687,7 @@ impl FramebufferDevice {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (buf, default_bg);
+            let _ = (buf, default_bg, overlays);
         }
     }
 

@@ -4,7 +4,7 @@ use clap::Parser;
 
 /// Command-line arguments for cheatsheet search, listing, and rendering.
 #[derive(Parser, Debug, Clone)]
-#[command(name = "cheat", about = "Query and display cheatsheets.", version)]
+#[command(name = "cheat", about = "Query and display cheatsheets.", version = bashmenu_core::FULL_VERSION)]
 pub struct CliArgs {
     /// Search query to display markdown file.
     #[arg(value_name = "query")]

@@ -94,7 +94,7 @@ struct FooterHitRegion {
 #[command(
     name = "menuedit",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Interactive visual menu editor with side-by-side tree and property inspector"
 )]
 struct Cli {

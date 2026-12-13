@@ -34,7 +34,7 @@ use themeedit_cli::{
 #[command(
     name = "themeedit",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Interactive visual theme editor with side-by-side token editing and multi-view previews"
 )]
 struct Cli {

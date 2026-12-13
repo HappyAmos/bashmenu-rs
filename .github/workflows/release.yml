@@ -101,6 +101,8 @@ jobs:
 
       - name: Build Release Binaries
         shell: bash
+        env:
+          BASHMENU_BUILD_CHANNEL: Weekly
         run: |
           if [ -n "${{ matrix.linker }}" ]; then
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="${{ matrix.linker }}"

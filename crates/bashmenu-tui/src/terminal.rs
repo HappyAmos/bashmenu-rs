@@ -319,6 +319,19 @@ impl TerminalGuard {
     where
         F: FnOnce(&mut Frame<'_>),
     {
+        self.draw_with_fb_overlays(&[], render_callback)
+    }
+
+    /// Renders a frame and composites any pre-converted `/dev/fb0` inline pixel
+    /// overlays in one single backbuffer pass and one `/dev/fb0` flush.
+    pub fn draw_with_fb_overlays<F>(
+        &mut self,
+        overlays: &[crate::framebuffer::FbInlineOverlay<'_>],
+        render_callback: F,
+    ) -> io::Result<()>
+    where
+        F: FnOnce(&mut Frame<'_>),
+    {
         let has_fb = self.fb_device.is_some();
         if !has_fb {
             if let Some(ref mut kw) = self.kitty_wallpaper {
@@ -335,7 +348,7 @@ impl TerminalGuard {
             .draw(|f| {
                 render_callback(f);
                 if let Some(fb) = fb_opt {
-                    fb.render_buffer(f.buffer_mut(), default_bg);
+                    fb.render_buffer_with_overlays(f.buffer_mut(), default_bg, overlays);
                 } else if crate::tty_mouse::needs_software_cell_cursor() {
                     if let Some((cx, cy)) = crate::tty_mouse::cursor_cell() {
                         let area = f.area();
