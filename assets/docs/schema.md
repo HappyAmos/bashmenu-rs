@@ -59,6 +59,7 @@ Top-level YAML keys:
 | `itemedit_layout` | string | Inherit | Menu item edit modal layout (fallback `modal-itemedit.html`). |
 | `leaders_layout` | string | Inherit | Leader settings modal layout (fallback `modal-leaders.html`). |
 | `shortcut_modal_layout` | string | Inherit | Shortcut edit modal layout (fallback `modal-shortcutedit.html`). |
+| `mouse_layout` | string | Inherit | Linux TTY mouse settings modal layout (fallback `modal-mouse.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
 | `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`, `"1"`, `"2"`). |
 | `status_gutter` | string | — | Template string for bottom status gutter. |
@@ -231,6 +232,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `itemedit_layout` | string | Menu item edit modal layout (overridden by `settings.itemedit_layout`). |
 | `leaders_layout` | string | Leader settings modal layout (overridden by `settings.leaders_layout`). |
 | `shortcut_modal_layout` | string | Shortcut edit modal layout (overridden by `settings.shortcut_modal_layout`). |
+| `mouse_layout` | string | Linux TTY mouse settings modal layout (overridden by `settings.mouse_layout`). |
 | `indicator` | string | Selection indicator symbol (e.g., `"> "`). |
 | `default_icon` | string | Fallback icon when item has no `icon`. |
 | `display_indicators` | bool | Show selection indicators by default (`true` when omitted). |
@@ -534,10 +536,10 @@ BashMenu loads `.html` layout templates from the active `layouts/` folder
 `{dev_dir}/defaults/layouts/` under `--repo`), falling back to compiled-in
 templates when a file is missing or invalid.
 
-There are **16 layout families** in total: **7 application layouts**
+There are **17 layout families** in total: **7 application layouts**
 (`menu.html`, `note-layout.html`, `menuedit.html`, `menuedit-inspector.html`,
-`bashedit.html`, `themeedit.html`, `shortcutedit.html`) and **9 modal
-layouts** (`modal.html` plus 8 specialized modal templates).
+`bashedit.html`, `themeedit.html`, `shortcutedit.html`) and **10 modal
+layouts** (`modal.html` plus 9 specialized modal templates).
 
 **Precedence:** `--layout <NAME>` (on `menuedit`, `shortcutedit`, `bashedit`,
 and `themeedit`) overrides `settings.*_layout` in `bashmenu.yml`, which
@@ -560,7 +562,7 @@ scrollbar. When omitted, `RadioModal`, `FilePickerModal`, `StreamOutputModal`,
 See the complete [HTML Layouts Reference (`layouts.md`)](layouts.md) for:
 
 - Required `data-slot`, `<object type="..." />`, and `src="..."` markers for
-  all 16 layout types.
+  all 17 layout types.
 - Valid HTML tags, attributes, nested `<td><table>...</table></td>` tables, and
   arbitrary extra HTML elements.
 - `<hr length="window" />` outer-wall T-junction rules and border-aware
