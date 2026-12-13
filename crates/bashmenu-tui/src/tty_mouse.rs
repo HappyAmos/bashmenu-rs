@@ -1322,6 +1322,28 @@ mod platform {
         None
     }
 
+    /// Opens a silent non-blocking connection to `/dev/gpmctl` with
+    /// `default_mask = 0` so a running `gpm` daemon suppresses its own text
+    /// block cursor on `vc` while our `evdev` or `/dev/input/mice` backend
+    /// owns the screen. Dropping the returned [`UnixStream`] automatically
+    /// restores GPM's cursor for the user's shell.
+    fn try_suppress_gpm_cursor(vc: Option<i32>) -> Option<UnixStream> {
+        let vc_num = vc?;
+        let mut stream = UnixStream::connect("/dev/gpmctl").ok()?;
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+        let connect = GpmConnect {
+            event_mask: (GPM_MOVE | GPM_DRAG | GPM_DOWN | GPM_UP) as u16,
+            default_mask: 0,
+            min_mod: 0,
+            max_mod: u16::MAX,
+            pid: std::process::id() as i32,
+            vc: vc_num,
+        };
+        stream.write_all(&connect.to_ne_bytes()).ok()?;
+        let _ = stream.set_nonblocking(true);
+        Some(stream)
+    }
+
     /// Attempts to discover Linux `evdev` touchpads and mice under
     /// `/dev/input/event*` and spawn a unified reader thread.
     fn try_start_evdev(my_vc: Option<i32>, stop: Arc<AtomicBool>) -> Option<ActiveReader> {
@@ -1335,6 +1357,9 @@ mod platform {
         if devices.is_empty() {
             return None;
         }
+
+        // Suppress GPM's text-block cursor on this VT if gpm is also running.
+        let mut gpm_suppress = try_suppress_gpm_cursor(my_vc);
 
         let default_range = devices
             .iter()
@@ -1367,6 +1392,10 @@ mod platform {
                     .collect();
 
                 while !stop_clone.load(Ordering::Relaxed) {
+                    if let Some(ref mut gpm_sock) = gpm_suppress {
+                        let mut discard = [0u8; 256];
+                        while gpm_sock.read(&mut discard).is_ok_and(|n| n > 0) {}
+                    }
                     for p in &mut pollfds {
                         p.revents = 0;
                     }

@@ -38,7 +38,11 @@ I welcome contributors to help find bugs, do multi-platform testing, write trans
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
   - `themeedit`: Visual theme & palette editor with 256/Truecolor color picker, CP437 ASCII picker, and split-screen live preview.
   - `bashedit`: Terminal text editor with universal clipboard, limited syntax highlighting, and auto-indent.
-  - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing, hyperlinks, inline image support (PNG, JPEG, WebP, animated GIF, SVG/SVGZ, plus opt-in `--remote-images`), soft word wrap, and editing shortcuts.
+  - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing,
+    hyperlinks, inline image support (full-resolution PNGs in Kitty, Ghostty,
+    and WezTerm, plus Unicode half-block fallback for PNG, JPEG, WebP, animated
+    GIF, SVG/SVGZ, and opt-in `--remote-images`), soft word wrap, and editing
+    shortcuts.
   - `cheat`: CLI Markdown cheatsheet search engine and viewer.
   - `ymlcheck`: Stand-alone YAML schema validator and configuration linter.
 
@@ -69,11 +73,15 @@ so default `get.sh` installs stay on the latest stable release.
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the
 release tarball and `SHA256SUMS.txt`, verifies the SHA-256 checksum, and runs
-`./install.sh`. Pass options such as `--version vX.Y.Z`, `--merge`,
-`--overwrite`, or `-y` via `sh -s -- ...`:
+`./install.sh`. Pass options such as `--weekly` / `--stable` (default),
+`--nightly` (rolling pre-release), `--version vX.Y.Z`, `--binaries-only`
+(skip user config initialization/prompts), `--merge`, `--overwrite`, or `-y`
+via `sh -s -- ...`:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh -s -- --merge -y
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh \
+  | sh -s -- --merge -y
 ```
 
 Alternative pre-built install options:
@@ -82,6 +90,45 @@ Alternative pre-built install options:
   [Releases](https://github.com/HappyAmos/bashmenu-rs/releases/latest) and run
   `sudo apt install ./bashmenu-rs_*.deb`.
 - **Cargo Binstall:** Run `cargo binstall bashmenu-cli`.
+
+### Updating In-Place (`bm --update`)
+
+Update an existing installation in-place without touching your personal
+configurations (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`,
+`shortcuts.yml`, `cheat.yml`, or notebooks):
+
+```bash
+# Update to the latest weekly/stable release (binaries, assets, locales, man page)
+bm --update
+# Equivalent explicit channel flags:
+bm --update --weekly
+bm --update --stable
+
+# Update to the rolling nightly pre-release
+bm --update --nightly
+
+# Install a specific release tag
+bm --update --update-version v0.1.15
+
+# Merge new default menu items or reset bashmenu.mnu (.bak saved) during update
+bm --update --merge
+bm --update --update-menu
+
+# Force pre-built binaries even when a local git-clone install is detected
+bm --update --force-binary
+```
+
+How `bm --update` detects your install source:
+
+- **`.deb` / `apt` installs:** On Linux, if the binary lives under `/usr/bin`
+  and `dpkg -S` owns it, `bm --update` exits cleanly and reminds you to
+  upgrade via `apt` / a newer `.deb` package instead of clobbering system files.
+- **Git-clone vs. binary installs:** `install.sh` records provenance in
+  `~/.config/bashmenu/.install-meta` (`mode=binary`, `mode=git` + `repo_dir`,
+  or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in
+  `repo_dir` and rebuilds with `./install.sh --binaries-only` (or `--merge` /
+  `--update-menu` if passed). Pass `--force-binary` to switch to pre-built
+  release binaries instead.
 
 ### Build from Source
 
@@ -100,7 +147,9 @@ cd bashmenu-rs
 ```
 
 The installer builds all workspace binaries in release mode and installs them
-to `$HOME/.local/bin` (or `/usr/local/bin` if running as root).
+to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). Pass
+`./install.sh --binaries-only` when updating from source to refresh binaries,
+assets, locales, and the man page while leaving user configs untouched.
 
 ---
 
@@ -171,6 +220,23 @@ the TUI text layer:
 - **Opt-out:** Set `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to fall back to
   Unicode half-block or quarter-block rendering.
 
+### Inline Images in `bmpager` (Kitty Graphics Protocol)
+
+In **Kitty**, **Ghostty**, and **WezTerm**, `bmpager --markdown` renders inline
+Markdown and HTML images (`PNG`, `JPEG`, `WebP`, and `SVG`) as crisp
+full-resolution PNGs via the Kitty Graphics Protocol:
+
+- **Cached & smoothly cropped:** Each image is transmitted once per document
+  and smoothly cropped when scrolling off the top or bottom of the screen.
+  Placements are cleared behind help modals and freed automatically on exit or
+  terminal resize.
+- **Maximum readability:** `bmpager` intentionally does **not** draw background
+  wallpapers so document text and inline images remain sharp and easy to read.
+- **Automatic fallback:** On other terminals, in non-TTY pipes, or when
+  `BASHMENU_KITTY_GRAPHICS_DISABLE=1` is set, `bmpager` automatically falls
+  back to Unicode half-block (`▀`/`▄`) TrueColor rendering (small SVG badges
+  and animated GIFs also use half-blocks).
+
 ## Linux Console (TTY) & Framebuffer
 
 On a bare Linux virtual console (`/dev/tty1`–`/dev/tty6`), BashMenu supports
@@ -199,6 +265,10 @@ mouse backend in priority order:
    ```sh
    sudo usermod -aG input "$USER"
    ```
+
+   If `gpm` is also running on the same TTY, `bashmenu` opens a silent
+   `/dev/gpmctl` connection with `default_mask = 0` so GPM hides its text-block
+   cursor while `bashmenu` owns the screen and restores it on exit or suspend.
 
 2. **GPM (`/dev/gpmctl`):** Zero extra user groups (`sudo apt install gpm`),
    cell-snapped pointer, no 2-finger touchpad scroll.

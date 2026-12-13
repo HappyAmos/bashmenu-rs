@@ -43,8 +43,10 @@ pub use gutter::{
     wrap_spread_help_gutter_layout, HelpGutterHover,
 };
 pub use kitty_graphics::{
-    encode_kitty_wallpaper_sequence, evaluate_kitty_graphics_env, kitty_delete_wallpaper_sequence,
-    supports_kitty_graphics, KittyWallpaperState, KITTY_WALLPAPER_IMAGE_ID,
+    encode_kitty_place_cropped, encode_kitty_transmit_png, encode_kitty_wallpaper_sequence,
+    evaluate_kitty_graphics_env, kitty_clear_placements_sequence, kitty_delete_wallpaper_sequence,
+    kitty_free_all_images_sequence, query_terminal_cell_pixel_size, supports_kitty_graphics,
+    KittyWallpaperState, KITTY_WALLPAPER_IMAGE_ID, KITTY_WALLPAPER_Z_INDEX,
 };
 pub use layout::{
     active_layouts_config_dir, active_modal_layout, build_bashedit_layout_picker_modal,

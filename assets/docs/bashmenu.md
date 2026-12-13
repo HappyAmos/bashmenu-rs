@@ -11,6 +11,7 @@
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
+- [Updating In-Place (`--update`)](#self-update)
 - [Kitty Graphics Protocol Wallpapers](#kitty-wallpapers)
 - [Linux Console: Framebuffer (`--image`) & TTY Mouse](#framebuffer)
 - [Related Configuration Files](#related-files)
@@ -55,6 +56,13 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
 | `--imh` | `<FILE>` | Alias for `--imarkdown`. |
+| `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
+| `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
+| `--nightly` | — | With `--update`: pull rolling `nightly` pre-release. |
+| `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.15`). |
+| `--merge`, `--merge-menu` | — | With `--update`: interactively merge `bashmenu.mnu`. |
+| `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
+| `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version information and exit. |
 
@@ -179,6 +187,46 @@ For the complete tag, form widget, and UI-RPC specification, see
 
 ---
 
+<a id="self-update"></a>
+## Updating In-Place (`--update`)
+
+Run `bashmenu --update` (or `bm --update`) to refresh binaries, assets,
+locales, and the manual page without touching your personal configuration files
+(`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`,
+`cheat.yml`, or notebooks).
+
+- **Stable / weekly channel (default):** `bm --update` or
+  `bm --update --weekly` (alias `--stable`) installs the latest stable
+  release.
+- **Nightly channel:** `bm --update --nightly` installs the rolling `nightly`
+  pre-release.
+- **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
+  release tag.
+- **Menu updates:** Pass `--merge` (or `--merge-menu`) to interactively merge
+  new default menu entries into `bashmenu.mnu`, or `--update-menu` to replace
+  `bashmenu.mnu` with the latest template (saving a `.bak` backup first). Add
+  `-y` / `--yes` to skip confirmation prompts.
+
+`bashmenu` automatically detects how it was installed so it does not clobber
+local checkouts or fight system package managers:
+
+1. **Debian packages (`dpkg` / `apt`):** On Linux, if the binary is under
+   `/usr/bin` and owned by `dpkg -S`, `bm --update` exits cleanly and reminds
+   you to update with `apt` or a newer `.deb` package.
+2. **Installer provenance (`.install-meta`):** `install.sh` records
+   `~/.config/bashmenu/.install-meta` (`mode=binary`, `mode=git` with
+   `repo_dir`, or `mode=source`). For `mode=git`, `bm --update` runs
+   `git pull --ff-only` in `repo_dir` and rebuilds with
+   `./install.sh --binaries-only` (or `--merge` / `--update-menu`). Pass
+   `--force-binary` to override git-clone detection and switch to pre-built
+   release binaries via `get.sh`.
+
+When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`
+and `get.sh --weekly` / `--stable`, `--nightly`, and `--binaries-only` expose
+the same update behavior.
+
+---
+
 <a id="kitty-wallpapers"></a>
 ## Kitty Graphics Protocol Wallpapers
 
@@ -235,6 +283,11 @@ priority order:
    ```sh
    sudo usermod -aG input "$USER"
    ```
+
+   When `evdev` is active alongside a running `gpm` daemon on the same Linux
+   TTY, `bashmenu` opens a silent `/dev/gpmctl` connection with
+   `default_mask = 0` so GPM hides its text-block cursor while `bashmenu` owns
+   the screen and restores it on exit or suspend.
 
 2. **GPM (`/dev/gpmctl`):** Zero extra user groups (`sudo apt install gpm`),
    cell-snapped pointer, no 2-finger touchpad scroll.

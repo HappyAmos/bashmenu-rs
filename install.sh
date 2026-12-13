@@ -11,6 +11,7 @@ set -e
 UPDATE_MENU=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
+BINARIES_ONLY=false
 ASSUME_YES=false
 BUILD_DEBUG=false
 NOTIFY=false
@@ -18,6 +19,9 @@ for arg in "$@"; do
     case "$arg" in
         -d|--debug)
             BUILD_DEBUG=true
+            ;;
+        --binaries-only)
+            BINARIES_ONLY=true
             ;;
         --merge|--merge-menu)
             MERGE_MENU=true
@@ -39,6 +43,7 @@ for arg in "$@"; do
             echo ""
             echo "Options:"
             echo "  -d, --debug             Build and install debug binaries (faster compile times)"
+            echo "  --binaries-only         Update binaries, assets, locales, and man page without modifying user configs"
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
@@ -255,6 +260,17 @@ if [ "$OVERWRITE_CONFIG" = "true" ]; then
     fi
 fi
 mkdir -p "$CONFIG_DIR"
+
+# Record install provenance so `bm --update` can distinguish binary vs git-clone installs
+if [ "$HAS_PREBUILT" = "true" ]; then
+    printf 'mode=binary\n' > "$CONFIG_DIR/.install-meta"
+elif [ -d "$SCRIPT_DIR/.git" ]; then
+    printf 'mode=git\nrepo_dir=%s\n' "$SCRIPT_DIR" > "$CONFIG_DIR/.install-meta"
+else
+    printf 'mode=source\n' > "$CONFIG_DIR/.install-meta"
+fi
+
+if [ "$BINARIES_ONLY" != "true" ]; then
 for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     src="$SCRIPT_DIR/defaults/$cfg"
     if [ ! -f "$src" ]; then
@@ -308,6 +324,7 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
         echo "      (Run './install.sh --update-menu' to update to latest vanilla layout with .bak backup)"
     fi
 done
+fi
 
 # Copy assets and locales into user config directory (real directories, not symlinks,
 # so pre-built bundles installed via get.sh / temporary extraction dirs remain intact)

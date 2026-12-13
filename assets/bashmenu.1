@@ -18,6 +18,14 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-y\fR|\fB\-\-yes\fR]
 [\fB\-\-imarkdown\fR|\fB\-\-imh\fR \fIfile\fR]
 .br
+.B bashmenu
+\fB\-\-update\fR
+[\fB\-\-weekly\fR|\fB\-\-stable\fR|\fB\-\-nightly\fR]
+[\fB\-\-update\-version\fR \fItag\fR]
+[\fB\-\-merge\fR|\fB\-\-merge\-menu\fR|\fB\-\-update\-menu\fR]
+[\fB\-\-force\-binary\fR]
+[\fB\-y\fR|\fB\-\-yes\fR]
+.br
 .B bashmenu.sh
 [\fBoptions\fR]
 .SH DESCRIPTION
@@ -29,8 +37,17 @@ interpolates configurations and system environment variables, and supports
 custom Nerd Fonts, visual file chooser dialogs, and modular code templates.
 .SH COMPONENT FILES
 .TP
+.I get.sh
+Pre-built release binary bootstrapper with SHA-256 verification. Supports
+\fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR,
+\fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
+\fB\-\-update\-menu\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
+.TP
 .I install.sh
-Universal POSIX installation script with package manager detection.
+Universal POSIX installation script. Supports \fB\-\-binaries\-only\fR (update
+binaries, assets, locales, and man page without modifying user configs),
+\fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-overwrite\fR, and
+\fB\-d\fR/\fB\-\-debug\fR.
 .TP
 .I uninstall.sh
 Universal POSIX uninstallation script removing installed files and links.
@@ -81,6 +98,42 @@ The application provides a local man page for terminal-based help:
 .TP
 .I assets/bashmenu.1
 Terminal manual page for HA Bash Menu.
+.SH IN-PLACE SELF-UPDATER (bm --update)
+.B bashmenu \-\-update
+(or \fBbm \-\-update\fR) updates binaries, assets, locales, and the manual page
+in-place without modifying personal configuration files in
+\fI~/.config/bashmenu/\fR.
+.TP
+.B \-\-update, \-\-weekly, \-\-stable
+Update to the latest stable/weekly release (default channel).
+.TP
+.B \-\-nightly
+Update to the rolling \fBnightly\fR pre-release channel.
+.TP
+.B \-\-update\-version TAG
+Install a specific release tag (for example, \fBv0.1.15\fR).
+.TP
+.B \-\-merge, \-\-merge\-menu
+Interactively merge newly added default menu items into \fIbashmenu.mnu\fR
+during the update (passes through to \fBinstall.sh\fR / \fBget.sh\fR).
+.TP
+.B \-\-update\-menu
+Replace \fIbashmenu.mnu\fR with the latest vanilla template during the update
+(saving a \fI.bak\fR backup).
+.TP
+.B \-\-force\-binary
+Override git-clone detection and switch to pre-built release binaries.
+.PP
+.B Automatic Install-Source Detection:
+On Linux, if the running binary is under \fI/usr/bin\fR and owned by
+\fBdpkg \-S\fR, \fBbm \-\-update\fR exits cleanly and directs you to update
+through \fBapt\fR or a newer \fI.deb\fR package. Otherwise it reads
+\fI~/.config/bashmenu/.install-meta\fR written by \fIinstall.sh\fR
+(\fBmode=binary\fR, \fBmode=git\fR with \fBrepo_dir\fR, or \fBmode=source\fR):
+git-clone installs run \fBgit pull \-\-ff\-only\fR in \fBrepo_dir\fR followed
+by \fB./install.sh \-\-binaries\-only\fR (unless \fB\-\-force\-binary\fR,
+\fB\-\-merge\fR, or \fB\-\-update\-menu\fR is given), while binary/source
+installs download and run \fIget.sh\fR.
 .SH DYNAMIC SCRIPTS & TEMPLATES
 .SS Provided Utility Scripts (scripts/)
 These custom utility scripts are stored inside the scripts directory:
@@ -461,7 +514,15 @@ Exit theme editor (prompts to save if modifications exist).
 .SS Interactive Terminal Pager (bmpager)
 .TP
 .B -m, -i, --markdown, --imh, --html
-Render input formatted as Markdown/HTML (wrapped to terminal window width, including inline PNG/JPEG/WebP/animated GIF/SVG images).
+Render input formatted as Markdown/HTML (wrapped to terminal window width,
+including inline PNG/JPEG/WebP/animated GIF/SVG images). In \fBKitty\fR,
+\fBGhostty\fR, and \fBWezTerm\fR, inline PNG, JPEG, WebP, and SVG images render
+as full-resolution PNGs via the Kitty Graphics Protocol (uploaded and cached once
+per document, smoothly cropped when scrolling off the top or bottom, cleared
+behind help modals, and freed on exit or resize); \fBbmpager\fR intentionally
+omits background wallpapers for maximum text readability and falls back
+automatically to Unicode half-blocks on other terminals, in non-TTY pipes, or
+when \fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR is set.
 .TP
 .B -t, --tty
 Print formatted/highlighted output directly to stdout and exit without opening the interactive pager.
@@ -677,7 +738,11 @@ then log out and back in; no \fBgpm\fR needed); (2) \fBgpm\fR over
 \fI/dev/gpmctl\fR (zero extra user groups via \fBsudo apt install gpm\fR,
 cell-snapped pointer, no 2-finger touchpad scroll); then (3) raw
 \fI/dev/input/mice\fR (ImPS/2 4-byte wheel / 3-byte PS/2 fallback; also requires
-\fIinput\fR group). Event delivery from \fBevdev\fR and \fI/dev/input/mice\fR
+\fIinput\fR group). When \fBevdev\fR starts alongside a running \fBgpm\fR
+daemon on the same Linux TTY, \fBbashmenu\fR opens a silent \fI/dev/gpmctl\fR
+connection with \fBdefault_mask = 0\fR so GPM hides its text-block cursor while
+\fBbashmenu\fR owns the screen and restores it automatically on exit or suspend.
+Event delivery from \fBevdev\fR and \fI/dev/input/mice\fR
 automatically pauses when switching virtual consoles. Framebuffer mode
 (/dev/fb0) draws a 12x17 arrow pointer (pixel-smooth with \fBevdev\fR and
 \fI/dev/input/mice\fR); plain text TTYs invert the hovered cell under

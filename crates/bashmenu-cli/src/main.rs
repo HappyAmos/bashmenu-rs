@@ -273,6 +273,250 @@ struct Cli {
     /// Alias for --imarkdown (run an interactive Markdown/HTML document)
     #[arg(long = "imh", value_name = "FILE", conflicts_with = "imarkdown")]
     imh: Option<PathBuf>,
+
+    /// Update BashMenu-RS in-place (auto-detects binary vs git-clone vs dpkg install)
+    #[arg(long = "update")]
+    update: bool,
+
+    /// With --update: pull the rolling `nightly` pre-release channel
+    #[arg(long = "nightly", conflicts_with = "weekly")]
+    nightly: bool,
+
+    /// With --update: pull the latest weekly/stable release channel (default)
+    #[arg(long = "weekly", visible_alias = "stable", conflicts_with = "nightly")]
+    weekly: bool,
+
+    /// With --update: install a specific release tag (e.g. `v0.1.15`)
+    #[arg(long = "update-version", value_name = "TAG")]
+    update_version: Option<String>,
+
+    /// With --update: interactively merge newly added default menu items into bashmenu.mnu
+    #[arg(long = "merge", visible_alias = "merge-menu")]
+    merge: bool,
+
+    /// With --update: replace user menu with latest vanilla template (saves .bak backup)
+    #[arg(long = "update-menu")]
+    update_menu: bool,
+
+    /// With --update: force pre-built binary update even if a git-clone install is detected
+    #[arg(long = "force-binary")]
+    force_binary: bool,
+}
+
+/// Detected installation provenance recorded by `install.sh` in `.install-meta`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InstallSource {
+    /// Pre-built release bundle installed via `get.sh`.
+    Binary,
+    /// Local git repository checkout at `PathBuf`.
+    Git(PathBuf),
+    /// Non-git local source build.
+    Source,
+    /// System package managed by `dpkg`/`apt`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Dpkg,
+}
+
+/// Parses `~/.config/bashmenu/.install-meta` contents into an [`InstallSource`].
+fn parse_install_meta(content: &str) -> InstallSource {
+    let mut mode = None;
+    let mut repo_dir = None;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(v) = trimmed.strip_prefix("mode=") {
+            mode = Some(v.trim());
+        } else if let Some(v) = trimmed.strip_prefix("repo_dir=") {
+            let p = v.trim();
+            if !p.is_empty() {
+                repo_dir = Some(PathBuf::from(p));
+            }
+        }
+    }
+    match mode {
+        Some("git") => match repo_dir {
+            Some(dir) => InstallSource::Git(dir),
+            None => InstallSource::Source,
+        },
+        Some("source") => InstallSource::Source,
+        _ => InstallSource::Binary,
+    }
+}
+
+/// Builds the argument list passed to `get.sh` for a binary self-update.
+fn build_get_sh_args(
+    nightly: bool,
+    version: Option<&str>,
+    merge: bool,
+    update_menu: bool,
+    yes: bool,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(tag) = version.filter(|s| !s.trim().is_empty()) {
+        args.push("--version".to_string());
+        args.push(tag.trim().to_string());
+    } else if nightly {
+        args.push("--nightly".to_string());
+    } else {
+        args.push("--weekly".to_string());
+    }
+    if merge {
+        args.push("--merge".to_string());
+    } else if update_menu {
+        args.push("--update-menu".to_string());
+    } else {
+        args.push("--binaries-only".to_string());
+    }
+    if yes {
+        args.push("-y".to_string());
+    }
+    args
+}
+
+/// Detects whether this BashMenu-RS installation came from `dpkg`, a local git
+/// clone, or a pre-built release bundle.
+fn detect_install_source() -> InstallSource {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if exe.starts_with("/usr/bin") {
+                if let Ok(status) = std::process::Command::new("dpkg")
+                    .arg("-S")
+                    .arg(&exe)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                {
+                    if status.success() {
+                        return InstallSource::Dpkg;
+                    }
+                }
+            }
+        }
+    }
+
+    let meta_path = bashmenu_core::get_user_config_dir().join(".install-meta");
+    if let Ok(content) = std::fs::read_to_string(&meta_path) {
+        return parse_install_meta(&content);
+    }
+    InstallSource::Binary
+}
+
+/// Executes `bm --update` according to the detected installation provenance.
+fn run_self_update(cli: &Cli) -> Result<()> {
+    let source = detect_install_source();
+    match source {
+        InstallSource::Dpkg => {
+            println!("BashMenu-RS appears to be installed as a system Debian package (dpkg/apt).");
+            println!(
+                "Please update it using your system package manager or install a newer .deb release."
+            );
+            return Ok(());
+        }
+        InstallSource::Git(ref repo_dir) if !cli.force_binary => {
+            if !repo_dir.join(".git").exists() {
+                eprintln!(
+                    "Recorded git checkout at '{}' no longer exists. Re-run with --force-binary to switch to pre-built binaries.",
+                    repo_dir.display()
+                );
+                std::process::exit(1);
+            }
+            println!(
+                "==> Detected git-clone installation at {}",
+                repo_dir.display()
+            );
+            println!("==> Running git pull --ff-only...");
+            let pull = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo_dir)
+                .args(["pull", "--ff-only"])
+                .status()?;
+            if !pull.success() {
+                eprintln!(
+                    "git pull failed (local uncommitted changes or diverged branch). Resolve in '{}' or run with --force-binary.",
+                    repo_dir.display()
+                );
+                std::process::exit(1);
+            }
+            let mut install_args: Vec<&str> = Vec::new();
+            if cli.merge {
+                install_args.push("--merge");
+            } else if cli.update_menu {
+                install_args.push("--update-menu");
+            } else {
+                install_args.push("--binaries-only");
+            }
+            if cli.yes {
+                install_args.push("-y");
+            }
+            println!(
+                "==> Running {}/install.sh {}...",
+                repo_dir.display(),
+                install_args.join(" ")
+            );
+            let status = std::process::Command::new("sh")
+                .arg(repo_dir.join("install.sh"))
+                .args(&install_args)
+                .status()?;
+            if !status.success() {
+                std::process::exit(status.code().unwrap_or(1));
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    // Pre-built binary update via get.sh (uses `dev` branch get.sh when --nightly is set).
+    let repo =
+        std::env::var("BASHMENU_REPO").unwrap_or_else(|_| "HappyAmos/bashmenu-rs".to_string());
+    let script_branch = if cli.nightly { "dev" } else { "main" };
+    let script_url = format!(
+        "https://raw.githubusercontent.com/{}/{}/get.sh",
+        repo, script_branch
+    );
+    let tmp_path = std::env::temp_dir().join(format!("bashmenu-update-{}.sh", std::process::id()));
+
+    println!("==> Fetching updater from {}...", script_url);
+    let dl_ok = std::process::Command::new("curl")
+        .args(["--proto", "=https", "--tlsv1.2", "-fsSL", &script_url, "-o"])
+        .arg(&tmp_path)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+        || std::process::Command::new("wget")
+            .args(["--https-only", "-qO"])
+            .arg(&tmp_path)
+            .arg(&script_url)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+    if !dl_ok || !tmp_path.exists() {
+        let _ = std::fs::remove_file(&tmp_path);
+        eprintln!(
+            "Failed to download updater script from {} (ensure curl or wget is installed and online).",
+            script_url
+        );
+        std::process::exit(1);
+    }
+
+    let args = build_get_sh_args(
+        cli.nightly,
+        cli.update_version.as_deref(),
+        cli.merge,
+        cli.update_menu,
+        cli.yes,
+    );
+    let status = std::process::Command::new("sh")
+        .arg(&tmp_path)
+        .args(&args)
+        .status();
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let exit_status = status?;
+    if !exit_status.success() {
+        std::process::exit(exit_status.code().unwrap_or(1));
+    }
+    Ok(())
 }
 
 /// Navigation action executed once a suspended interactive Markdown script completes.
@@ -835,6 +1079,11 @@ fn main() -> Result<()> {
     }
 
     bashmenu_core::init_no_save_mode(cli.no_save);
+
+    // Handle headless --update CLI self-updater before launching TUI
+    if cli.update {
+        return run_self_update(&cli);
+    }
 
     // Handle headless --export / --import CLI operations before launching TUI
     if cli.export.is_some() || cli.import.is_some() {
@@ -5849,5 +6098,33 @@ mod tests {
         theme.layout = None;
         cfg.settings.layout = None;
         assert_eq!(resolve_layout_name(&cfg, Some(&theme)), None);
+    }
+
+    #[test]
+    fn test_parse_install_meta_and_build_get_sh_args() {
+        assert_eq!(parse_install_meta("mode=binary\n"), InstallSource::Binary);
+        assert_eq!(
+            parse_install_meta("mode=git\nrepo_dir=/home/user/bashmenu-rs\n"),
+            InstallSource::Git(PathBuf::from("/home/user/bashmenu-rs"))
+        );
+        assert_eq!(parse_install_meta("mode=source\n"), InstallSource::Source);
+        assert_eq!(parse_install_meta(""), InstallSource::Binary);
+
+        assert_eq!(
+            build_get_sh_args(true, None, false, false, false),
+            vec!["--nightly", "--binaries-only"]
+        );
+        assert_eq!(
+            build_get_sh_args(true, None, true, false, true),
+            vec!["--nightly", "--merge", "-y"]
+        );
+        assert_eq!(
+            build_get_sh_args(false, None, false, true, false),
+            vec!["--weekly", "--update-menu"]
+        );
+        assert_eq!(
+            build_get_sh_args(false, Some("v0.1.15"), false, false, false),
+            vec!["--version", "v0.1.15", "--binaries-only"]
+        );
     }
 }
