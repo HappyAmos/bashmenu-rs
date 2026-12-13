@@ -233,7 +233,7 @@ pub fn inspect_config_bundle(src_zip: &Path) -> Result<usize> {
         let Some(rel) = entry.enclosed_name() else {
             return Err(BashMenuError::Schema(format!(
                 "Refusing unsafe path in zip archive: '{}'",
-                entry.name()
+                entry.name().as_deref().unwrap_or("<invalid utf-8>")
             )));
         };
         if entry.is_dir() {
@@ -314,7 +314,7 @@ pub fn import_config_bundle(src_zip: &Path, target_dir: &Path) -> Result<BundleR
         let Some(rel) = entry.enclosed_name() else {
             return Err(BashMenuError::Schema(format!(
                 "Refusing unsafe path in zip archive: '{}'",
-                entry.name()
+                entry.name().as_deref().unwrap_or("<invalid utf-8>")
             )));
         };
         if entry.is_dir() {
