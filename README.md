@@ -5,12 +5,17 @@
 [![ShellCheck](https://github.com/HappyAmos/bashmenu-rs/actions/workflows/shellcheck-app.yml/badge.svg)](https://github.com/HappyAmos/bashmenu-rs/actions/workflows/shellcheck-app.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-[Usage Documentation](assets/docs/index.md)  [Development Documentation](https://happyamos.github.io/bashmenu-rs)
+[Usage Documentation](assets/docs/index.md) |
+[Development Documentation](https://happyamos.github.io/bashmenu-rs)
 
-> Fast terminal menu system, cheatsheet and Markdown pager, and interactive Markdown engine built in **Rust + Bash scripting** using **Ratatui** and **Crossterm**.
+> Fast terminal menu system, cheatsheet and Markdown pager, and interactive
+> Markdown engine built in **Rust** and **Bash** using **Ratatui** and
+> **Crossterm**.
 
 ---
+
 ![Bashmenu Preview](assets/images/bashmenu.gif)
+
 ---
 
 ## What On Earth Is This?
@@ -22,15 +27,35 @@ via the Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) or `/dev/fb0`, and
 falls back to Unicode half/quarter-block glyphs in TrueColor or 256/16/8
 color modes.
 
-In addition to being a script launcher, it's also a built-in text editor, a visual theme editor, a keyboard shortcuts editor (defaulting to a `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu editor, a custom pager that renders basic Markdown and HTML in a terminal, a cheatsheet management tool (list, search, etc.) that uses the built-in pager to display Markdown, an interactive Markdown/HTML engine for easily creating forms (using almost any scripting language), and a collection of small utility scripts.
+In addition to being a script launcher, it's also a built-in text editor, a
+visual theme editor, a keyboard shortcuts editor (defaulting to a
+`<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu
+editor, a custom pager that renders basic Markdown and HTML in a terminal, a
+cheatsheet management tool (list, search, etc.) that uses the built-in pager to
+display Markdown, an interactive Markdown/HTML engine for easily creating forms
+(using almost any scripting language), and a collection of small utility
+scripts.
 
-BashMenu (`bm`) uses curly braces (`{}`) to include environment variables, custom scripts, macros, dynamic data, and more. All `{}` placeholders/macros can be used in scripts, commands, the status gutter, plugins, etc.
+BashMenu (`bm`) uses curly braces (`{}`) to include environment variables,
+custom scripts, macros, dynamic data, and more. All `{}` placeholders/macros
+can be used in scripts, commands, the status gutter, plugins, etc.
 
-Don't know how to implement something? BashMenu includes helpful references for every step of customization. If you're in the editor, there is a handy reference to not only common Markdown formatting, but also HTML, built-in placeholders and macros.
+Don't know how to implement something? BashMenu includes helpful references for
+every step of customization. If you're in the editor, there is a handy
+reference to not only common Markdown formatting, but also HTML, built-in
+placeholders and macros.
 
-You can install pre-built release binaries in one command with `get.sh` (or via `.deb` / `cargo binstall`), or clone this GitHub repository and run `install.sh` to build from source. Both paths install binaries and symlinks to `~/.local/bin/` (or `/usr/local/bin/` as root), with configuration stored in `~/.config/bashmenu` and caches stored in `~/.cache/bashmenu`. A utility script, `uninstall.sh`, is included in the repository root to remove installed binaries and symlinks and optionally remove `~/.config/bashmenu` and `~/.cache/bashmenu` (leaving any cloned repository intact).
+You can install pre-built release binaries in one command with `get.sh` (or via
+`.deb` / `cargo binstall`), or clone this GitHub repository and run
+`install.sh` to build from source. Both paths install binaries and symlinks to
+`~/.local/bin/` (or `/usr/local/bin/` as root), with configuration stored in
+`~/.config/bashmenu` and caches stored in `~/.cache/bashmenu`. A utility
+script, `uninstall.sh`, is included in the repository root to remove installed
+binaries and symlinks and optionally remove `~/.config/bashmenu` and
+`~/.cache/bashmenu` (leaving any cloned repository intact).
 
-I welcome contributors to help find bugs, do multi-platform testing, write translations, provide feedback, etc.
+I welcome contributors to help find bugs, do multi-platform testing, write
+translations, provide feedback, etc.
 
 - **Interactive Companion Tool Suite (9 binaries):**
   - `bashmenu` (`bm`): Main interactive menu system with nested submenus. Also
@@ -38,10 +63,13 @@ I welcome contributors to help find bugs, do multi-platform testing, write trans
   - `bm-kitty`: Standalone Kitty Graphics Protocol terminal wrapper for bare
     Linux TTYs (`/dev/fb0`), with zero-overhead passthrough in Kitty, Ghostty,
     and WezTerm.
-  - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and type mutation.
+  - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and
+    type mutation.
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
-  - `themeedit`: Visual theme & palette editor with 256/Truecolor color picker, CP437 ASCII picker, and split-screen live preview.
-  - `bashedit`: Terminal text editor with universal clipboard, limited syntax highlighting, and auto-indent.
+  - `themeedit`: Visual theme & palette editor with 256/Truecolor color picker,
+    CP437 ASCII picker, and split-screen live preview.
+  - `bashedit`: Terminal text editor with universal clipboard, limited syntax
+    highlighting, and auto-indent.
   - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing,
     hyperlinks, inline image support (full-resolution PNGs in Kitty, Ghostty,
     and WezTerm, plus single-pass `/dev/fb0` pixel PNGs on Linux consoles and
@@ -66,7 +94,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmo
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
-  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh -s -- --version nightly
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh \
+  | sh -s -- --nightly
 ```
 
 This installs the rolling `nightly` pre-release (Linux
@@ -93,7 +122,15 @@ Alternative pre-built install options:
 - **Debian / Ubuntu (`.deb`):** Download the `.deb` package from
   [Releases](https://github.com/HappyAmos/bashmenu-rs/releases/latest) and run
   `sudo apt install ./bashmenu-rs_*.deb`.
+- **Windows (`.zip`):** Download the `x86_64-pc-windows-msvc.zip` archive from
+  [Releases](https://github.com/HappyAmos/bashmenu-rs/releases/latest) and
+  extract it to a folder on your `PATH`.
 - **Cargo Binstall:** Run `cargo binstall bashmenu-cli`.
+
+> **Tip:** On Linux and macOS, `get.sh` and `./install.sh` place commands in
+> `~/.local/bin`. If your terminal says `bm: command not found`, add
+> `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc` or `~/.zshrc` and
+> restart your shell.
 
 ### Updating In-Place (`bm --update`)
 
@@ -155,6 +192,27 @@ to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). Pass
 `./install.sh --binaries-only` when updating from source to refresh binaries,
 assets, locales, and the man page while leaving user configs untouched.
 
+### Uninstalling
+
+From a cloned repository, run:
+
+```bash
+./uninstall.sh
+```
+
+If you installed via `get.sh` without cloning the repository, you can run the
+uninstaller directly (pass `--keep-settings` to keep `~/.config/bashmenu` or
+`--remove-settings` to delete it):
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/uninstall.sh \
+  | sh -s -- --keep-settings
+```
+
+If you installed the `.deb` package, remove it with
+`sudo apt remove bashmenu-rs`.
+
 ---
 
 ## Quick Start
@@ -195,16 +253,22 @@ cheat rust
 
 # Search cheat.sh
 cheat --web tar
+
+# Run a Kitty Graphics app on a bare Linux TTY (or natively in Kitty)
+bm-kitty terminal-browser open https://example.com
 ```
 
 ## Localization
 
-Support is built-in for Left-To-Right and Right-To-Left layouts, and alternative language files. To open bashmenu with support for Spanish readers:
+Support is built-in for Left-To-Right and Right-To-Left layouts, and
+alternative language files. To open bashmenu with support for Spanish readers:
 ```bash
 bm --locale es_es
 ```
 
-BashMenu tries to autodetect language when it starts up, but if it fails, you can set it manually, and permanently by going to `Options & Settings`, and clicking `Language / Locale`. 
+BashMenu tries to autodetect language when it starts up, but if it fails, you
+can set it manually and permanently by going to `Options & Settings` and
+clicking `Language / Locale`.
 
 ## Full-Resolution Wallpapers (Kitty Graphics Protocol)
 
@@ -254,9 +318,9 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
   rendering with single-pass inline pixel PNGs on Linux consoles, and `bm-kitty`
   (or `execution_mode: kitty_console`) runs Kitty Graphics Protocol apps on
   `/dev/fb0` with native passthrough in Kitty, Ghostty, and WezTerm.
-- **Virtual console mouse support:** Works automatically across all six
-  interactive TUI tools (`bashmenu`, `bashedit`, `menuedit`, `shortcutedit`,
-  `themeedit`, and `bmpager`), while remaining a zero-overhead no-op in
+- **Virtual console mouse support:** Works automatically across all seven
+  interactive TUI tools (`bashmenu`, `bm-kitty`, `bashedit`, `menuedit`,
+  `shortcutedit`, `themeedit`, and `bmpager`), while doing nothing extra in
   desktop terminals (`gnome-terminal`, SSH, macOS, and Windows).
 
 When `settings.tty_touchpad_enabled: true` (default), BashMenu selects a TTY
@@ -312,36 +376,87 @@ automatically when you switch away to another virtual console (such as
 
 ## Customization
 
-The sky is the limit here! Layouts are just HTML files with ids and `{placeholders}` to tell BashMenu where everything is supposed to be. Menu files are just yaml files with a flexible enough schema, that you can get it to do virtually anything. It has built-in support for custom radio buttons, check boxes, confirmation and info popup modals, forms (see Interactive Markdown/HTML), `{placeholders}` to display almost any environment variable (via `{env:VARIABLE}`) as well as some built-in text macros like {battery} or {localip}. Macros to launch built-in functions are also available, to launch the theme picker, language picker, help modals, etc. The entire configuration menu is built using available macros and placeholders, it's not a hardcoded  menu, if you decided to remove it, you could do so quite easily, or you could add to it. A selection of themes have been included that further expand customization options, with a built-in theme editor to change the color of almost anything, or half-block ANSI characters to display background images. Most of BashMenu's keyboard shortcuts are also customizable. The included Shortcuts tool (F9 from Main Menu on vanilla install) allows you to customize the function keys, as well as custom leader key (ctrl + space) shortcuts.
+The sky is the limit here! Layouts are HTML files with IDs and `{placeholders}`
+to tell BashMenu where everything goes. Menu files are YAML files flexible
+enough to do almost anything. You get built-in support for custom radio
+buttons, checkboxes, confirmation and info popups, forms (see Interactive
+Markdown/HTML), and `{placeholders}` that show environment variables (via
+`{env:VARIABLE}`) or built-in text macros like `{battery}` and `{localip}`.
+Macros can also launch built-in features like the theme picker, language
+picker, and help popups. The entire Settings menu is built from these same
+macros and placeholders—it is not a hardcoded menu, so you can edit, expand, or
+remove it easily. Included themes and the built-in theme editor let you change
+almost any color or display background images. Most keyboard shortcuts are
+customizable too: press `F9` from the Main Menu (default install) to open the
+Shortcuts editor and customize function keys or leader-key (`Ctrl+Space`)
+shortcuts.
 
-As if that wasn't enough, the included interactive markdown/HTML allow you to create simple scripts using a combination of markdown/html and practically any scripting language you decide, all in the same document. Specially labeled code blocks in your document can have a two way conversation with BashMenu's renderer, allowing you to create interactive forms. Interactive markdown files also have access to most of the placeholders and macros, so displaying data is quite simple. Because all of these placeholders and macros are easy to forget, the included text editor (BashEdit) includes shortcuts to some helpful documentation you can reference, all without leaving the program! Interactive Markdown/HTML documents can be run through BashMenu, specifying the item type as `iMarkdown` (Interactive Markdown/HTML). You can also run them directly from the command line `bashmenu --imh imh_demo.html`.
+As if that wasn't enough, the included interactive Markdown/HTML support lets
+you create simple scripts using a combination of Markdown/HTML and practically
+any scripting language you decide, all in the same document. Specially labeled
+code blocks in your document can have a two-way conversation with BashMenu's
+renderer, allowing you to create interactive forms. Interactive Markdown files
+also have access to most of the placeholders and macros, so displaying data is
+quite simple. Because all of these placeholders and macros are easy to forget,
+the included text editor (BashEdit) includes shortcuts to helpful documentation
+you can reference without leaving the program! Interactive Markdown/HTML
+documents can be run through BashMenu by setting the item type to `iMarkdown`
+(Interactive Markdown/HTML), or directly from the command line with
+`bashmenu --imh imh_demo.html`.
 
 ---
 ## Take a Tour!
 
 ![Main Menu](assets/images/main-menu.png)
 
-First, you get a main menu preconfigured with some default options. If you don't like the built-in options, you can easily delete them in MenuEdit (hint: press `F4` to launch it). From this screen, you can see the help gutter, configurable status gutter, and a sample plugin displaying the [On This Day](https://today.zenquotes.io) article.
+First, you get a main menu preconfigured with some default options. If you
+don't like the built-in options, you can easily delete them in MenuEdit (hint:
+press `F4` to launch it). From this screen, you can see the help gutter,
+configurable status gutter, and a sample plugin displaying the
+[On This Day](https://today.zenquotes.io) article.
 
 ![Status Gutter](assets/images/status-gutter.png)
 
-This is a single-line popup text modal used to change the value of the status gutter visible in the bottom right of the image. BashMenu uses a lot of placeholders/macros, such as `{user}` or `{battery}`, to create shortcuts to useful information. Placeholders and macros are used everywhere in BashMenu. In BashEdit and other locations throughout the suite, you'll find handy popup reference modals. You may also notice the use of BBCode in the gutter! Pretty much wherever text is displayed or can be configured, you can use placeholders and BBCode.
+This is a single-line popup text modal used to change the value of the status
+gutter visible in the bottom right of the image. BashMenu uses a lot of
+placeholders/macros, such as `{user}` or `{battery}`, to create shortcuts to
+useful information. Placeholders and macros are used everywhere in BashMenu. In
+BashEdit and other locations throughout the suite, you'll find handy popup
+reference modals. You may also notice the use of BBCode in the gutter! Pretty
+much wherever text is displayed or can be configured, you can use placeholders
+and BBCode.
 
 ![Notebooks](assets/images/notebook.png)
 
-This is a notebook. Notebooks are just YAML files. They can hold as many individual notes as you like, and you can have as many notebooks as you want. Notes use Markdown for formatting. When you first open a note, it's in View mode, where you can interact with checkboxes if you use it like a TODO list. You can press `<e>` to open the note editor.
+This is a notebook. Notebooks are just YAML files. They can hold as many
+individual notes as you like, and you can have as many notebooks as you want.
+Notes use Markdown for formatting. When you first open a note, it's in View
+mode, where you can interact with checkboxes if you use it like a TODO list.
+You can press `<e>` to open the note editor.
 
 ![BashEdit](assets/images/bashedit-syntax.png)
 
-This is BashEdit, a built-in text editor. It's pretty simple, easy to theme, and comes with a couple of useful shortcuts, such as an ASCII reference, a list of built-in placeholders and macros, and a Markdown reference. Being an editor, it includes auto-indent, a whitespace visibility toggle, tab-to-spaces, word wrap, a multi-tab workspace, and a hotkey to launch the built-in pager (`bmpager`) to preview rendered Markdown. BashMenu supports common `Ctrl+C`, `Ctrl+V`, `Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard shortcuts.
+This is BashEdit, a built-in text editor. It's pretty simple, easy to theme,
+and comes with a couple of useful shortcuts, such as an ASCII reference, a list
+of built-in placeholders and macros, and a Markdown reference. Being an editor,
+it includes auto-indent, a whitespace visibility toggle, tab-to-spaces, word
+wrap, a multi-tab workspace, and a hotkey to launch the built-in pager
+(`bmpager`) to preview rendered Markdown. BashMenu supports common `Ctrl+C`,
+`Ctrl+V`, `Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard shortcuts.
 
 ![Interactive Markdown Form](assets/images/interactive-markdown-form.png)
 
-This is an example of an interactive Markdown form. Basically, it's Markdown-formatted with built-in hooks to Bash scripts in the same document. `bashmenu` is the binary responsible for rendering these forms, and it can be used outside of the menu itself.
+This is an example of an interactive Markdown form. Basically, it's
+Markdown-formatted with built-in hooks to Bash scripts in the same document.
+`bashmenu` is the binary responsible for rendering these forms, and it can be
+used outside of the menu itself.
 
 ![Shortcuts](assets/images/shortcuts.png)
 
-If you don't like the preconfigured keyboard shortcuts, you can always change them. By default, `<F9>` launches the keyboard shortcuts editor, where you can configure them however you like. You can use shortcuts to launch iMarkdown forms or applications, run scripts, or do whatever else you fancy.
+If you don't like the preconfigured keyboard shortcuts, you can always change
+them. By default, `<F9>` launches the keyboard shortcuts editor, where you can
+configure them however you like. You can use shortcuts to launch iMarkdown
+forms or applications, run scripts, or do whatever else you fancy.
 
 ![Popup Shell](assets/images/popup-shell.png)
 
@@ -353,19 +468,52 @@ interactive floating PTY modal terminal.
 
 ![MenuEdit](assets/images/menuedit.png)
 
-MenuEdit is what makes it so easy to create menu entries to launch custom forms, scripts, applications—whatever you like! The image above shows the menu entry for the `lspci` command displayed in the previous image. Like Nerd Fonts? BashMenu uses `{nf:>:#f08ae}` (`{nf:ascii_fallback:#nerdfont}`) formatted placeholders to display them. Don't know any Nerd Font hex codes offhand? There's a script you can launch right from the popup window in the image above by pressing `F4` to do a simple search!
+MenuEdit is what makes it so easy to create menu entries to launch custom
+forms, scripts, applications—whatever you like! The image above shows the menu
+entry for the `lspci` command displayed in the previous image. Like Nerd Fonts?
+BashMenu uses `{nf:>:#f08ae}` (`{nf:ascii_fallback:#nerdfont}`) formatted
+placeholders to display them. Don't know any Nerd Font hex codes offhand?
+There's a script you can launch right from the popup window in the image above
+by pressing `F4` to do a simple search!
 
 ![ThemeEdit](assets/images/themeedit.png)
 
-ThemeEdit makes it super simple to modify existing themes or create your own from scratch. You can even load an image and have the theme auto-populate color settings using colors from the image. The editor breaks the suite down into tabs (cycle using `Tab`). All tabs (and the applications they represent) derive their basic color theme from the main menu theme (Tab 1). Each tab allows you to override any element. If you aren't sure which element goes with which color token, just click on it with your mouse—the associated color token will auto-focus.
+ThemeEdit makes it super simple to modify existing themes or create your own
+from scratch. You can even load an image and have the theme auto-populate color
+settings using colors from the image. The editor breaks the suite down into
+tabs (cycle using `Tab`). All tabs (and the applications they represent) derive
+their basic color theme from the main menu theme (Tab 1). Each tab allows you
+to override any element. If you aren't sure which element goes with which color
+token, just click on it with your mouse—the associated color token will
+auto-focus.
 
 ![Settings](assets/images/settings.png)
 
-BashMenu comes preconfigured with some default settings, but you are free to tweak them as you like. Options & Settings is where you'll find a lot of convenient shortcuts to different settings. One of the great things about BashMenu is its ability to load and save data straight to its YAML configuration files just by referencing its location in the YAML file (e.g., `{settings.marquee_speed}`). Every settings option is just a standard menu item. In MenuEdit, press `<e>` on any selected item to open its properties editor.
+BashMenu comes preconfigured with some default settings, but you are free to
+tweak them as you like. Options & Settings is where you'll find a lot of
+convenient shortcuts to different settings. One of the great things about
+BashMenu is its ability to load and save data straight to its YAML
+configuration files just by referencing its location in the YAML file (e.g.,
+`{settings.marquee_speed}`). Every settings option is just a standard menu
+item. In MenuEdit, press `<e>` on any selected item to open its properties
+editor.
 
 ![Multiple Configurations](assets/images/multi-config.png)
 
-You don't have any configuration files when you first clone BashMenu, but there is a set of skeleton files in the cloned repository's `defaults` folder. If you run `./install.sh` in the cloned repo, an automated installer runs the Rust/Cargo build process, installs the binaries to `~/.local/bin` by default, and copies the default configuration files to `~/.config/bashmenu`. If you run `bashmenu` from any location after installation, it loads your configuration from `~/.config/bashmenu`. If you run it with the `--local` flag, it looks for configuration files in your current directory, making it possible to maintain multiple configurations on the same machine. If you run `bashmenu` with the `--local` flag in a directory that contains no configuration files at all, a wizard will pop up asking if you'd like to load a basic configuration from the repository's `defaults` folder. If you choose no, you will get bare-minimum configuration files, with the exception of the Options & Settings submenu, Help, and Exit.
+You don't have any configuration files when you first clone BashMenu, but there
+is a set of skeleton files in the cloned repository's `defaults` folder. If you
+run `./install.sh` in the cloned repo, an automated installer runs the
+Rust/Cargo build process, installs the binaries to `~/.local/bin` by default,
+and copies the default configuration files to `~/.config/bashmenu`. If you run
+`bashmenu` from any location after installation, it loads your configuration
+from `~/.config/bashmenu`. If you run it with the `--local` flag, it looks for
+configuration files in your current directory, making it possible to maintain
+multiple configurations on the same machine. If you run `bashmenu` with the
+`--local` flag in a directory that contains no configuration files at all, a
+wizard will pop up asking if you'd like to load a basic configuration from the
+repository's `defaults` folder. If you choose no, you will get bare-minimum
+configuration files, with the exception of the Options & Settings submenu,
+Help, and Exit.
 
 You can also export and import your entire active configuration directory
 (configs, themes, menus, shortcuts, layouts, scripts, notebooks, wallpapers,
@@ -379,11 +527,18 @@ disk.
 
 ![BMPager](assets/images/bmpager.png)
 
-BMPager is a streaming/file pager. You can pipe commands into it, use it to read text files, and—with the `--markdown` flag—render Markdown. It supports up, down, page up, and page down navigation, clickable links, and a keyboard shortcut to edit the currently loaded file.
+BMPager is a streaming/file pager. You can pipe commands into it, use it to
+read text files, and—with the `--markdown` flag—render Markdown. It supports
+up, down, page up, and page down navigation, clickable links, and a keyboard
+shortcut to edit the currently loaded file.
 
 ![Cheat](assets/images/cheat-pager.png)
 
-Cheat is basically a wrapper for `bmpager`. It's a command-line tool for searching your cheatsheets directory by filename or by YAML frontmatter tag, or querying the online `https://cheat.sh` web service via `curl` with `-w` / `--web` (e.g., `cheat --web curl`, or `cheat --web` for the standard `https://cheat.sh` document).
+Cheat is basically a wrapper for `bmpager`. It's a command-line tool for
+searching your cheatsheets directory by filename or by YAML frontmatter tag, or
+querying the online `https://cheat.sh` web service via `curl` with `-w` /
+`--web` (e.g., `cheat --web curl`, or `cheat --web` for the standard
+`https://cheat.sh` document).
 
 ---
 
@@ -413,7 +568,8 @@ specifications, see the [BashMenu Documentation](assets/docs/index.md) and
 
 ## Development & Contributing
 
-We welcome contributions! Please read our [Contributing Guide](CONTRIBUTING.md) to learn about our development workflow and architecture invariants.
+We welcome contributions! Please read our [Contributing Guide](CONTRIBUTING.md)
+to learn about our development workflow and architecture invariants.
 
 You can run common developer tasks using the included `Makefile`:
 ```bash
@@ -431,8 +587,20 @@ make test
 
 ## Community & Security
 
-- **Contributing Guide:** See [CONTRIBUTING.md](CONTRIBUTING.md) for developer setup and PR guidelines.
-- **Project Roadmap:** See [ROADMAP.md](ROADMAP.md) for upcoming XDG directory alignment, packaging, and TUI polish milestones.
-- **Translations & Localization:** Want to translate BashMenu into your native language? See the [Translation Quick-Start Guide](TRANSLATIONS.md) (no coding required!).
-- **Code of Conduct:** Please review our [Community Guidelines](CODE_OF_CONDUCT.md) for participation standards.
-- **Security Policy:** To report security concerns privately, please consult our [Security Policy](SECURITY.md).
+- **Contributing Guide:** See [CONTRIBUTING.md](CONTRIBUTING.md) for developer
+  setup and pull-request guidelines.
+- **Project Roadmap:** See [ROADMAP.md](ROADMAP.md) for upcoming XDG directory
+  alignment, packaging, and TUI polish milestones.
+- **Translations & Localization:** Want to translate BashMenu into your native
+  language? See the [Translation Quick-Start Guide](TRANSLATIONS.md) (no coding
+  required!).
+- **Code of Conduct:** Please review our
+  [Community Guidelines](CODE_OF_CONDUCT.md) for participation standards.
+- **Security Policy:** To report security concerns privately, please consult
+  our [Security Policy](SECURITY.md).
+
+---
+
+## License
+
+BashMenu-RS is licensed under the [MIT License](LICENSE).
