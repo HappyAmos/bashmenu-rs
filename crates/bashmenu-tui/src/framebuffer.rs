@@ -1023,6 +1023,183 @@ struct FbFixScreeninfo {
     reserved: [u16; 2],
 }
 
+/// Classic 12x17 arrow mouse cursor bitmap for `/dev/fb0` software pointer:
+/// `0` = transparent, `1` = black outline, `2` = white fill.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const FB_CURSOR_W: u32 = 12;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const FB_CURSOR_H: u32 = 17;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const FB_CURSOR_BITMAP: [[u8; 12]; 17] = [
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 1, 0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0],
+    [1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0],
+    [1, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 0],
+    [1, 2, 2, 1, 2, 2, 1, 0, 0, 0, 0, 0],
+    [1, 2, 1, 0, 1, 2, 2, 1, 0, 0, 0, 0],
+    [1, 1, 0, 0, 1, 2, 2, 1, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 1, 2, 2, 1, 0, 0, 0],
+    [0, 0, 0, 0, 0, 1, 2, 2, 1, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0],
+];
+
+/// Saved backbuffer pixels underneath the last-drawn `/dev/fb0` software mouse
+/// pointer so the pointer can be cleanly erased before the next incremental diff.
+#[derive(Debug, Clone)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct FbCursorBackup {
+    px: u32,
+    py: u32,
+    w: u32,
+    h: u32,
+    bytes_per_pixel: usize,
+    pixels: Vec<u8>,
+}
+
+/// Draws the classic 12x17 arrow cursor at `(px, py)` into `fb_slice`, saving
+/// the overwritten pixels into an [`FbCursorBackup`] for lossless restoration.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn draw_software_cursor_to_slice(
+    fb_slice: &mut [u8],
+    px: u32,
+    py: u32,
+    width: u32,
+    height: u32,
+    line_length: u32,
+    bpp: u32,
+    red_offset: u32,
+    green_offset: u32,
+    blue_offset: u32,
+) -> Option<FbCursorBackup> {
+    let bytes_per_pixel = (bpp / 8) as usize;
+    if bytes_per_pixel == 0 || px >= width || py >= height {
+        return None;
+    }
+    let draw_w = FB_CURSOR_W.min(width - px);
+    let draw_h = FB_CURSOR_H.min(height - py);
+    let stride = line_length as usize;
+    let row_bytes = (draw_w as usize) * bytes_per_pixel;
+    let mut saved = vec![0u8; row_bytes * (draw_h as usize)];
+
+    for dy in 0..draw_h {
+        let fb_y = (py + dy) as usize;
+        let src_start = fb_y * stride + (px as usize) * bytes_per_pixel;
+        let src_end = src_start + row_bytes;
+        if src_end > fb_slice.len() {
+            break;
+        }
+        let dst_start = (dy as usize) * row_bytes;
+        saved[dst_start..dst_start + row_bytes].copy_from_slice(&fb_slice[src_start..src_end]);
+    }
+
+    for dy in 0..draw_h {
+        for dx in 0..draw_w {
+            let color = match FB_CURSOR_BITMAP[dy as usize][dx as usize] {
+                1 => (0u8, 0u8, 0u8),
+                2 => (255u8, 255u8, 255u8),
+                _ => continue,
+            };
+            write_pixel_to_slice(
+                fb_slice,
+                px + dx,
+                py + dy,
+                width,
+                height,
+                line_length,
+                bpp,
+                red_offset,
+                green_offset,
+                blue_offset,
+                color.0,
+                color.1,
+                color.2,
+            );
+        }
+    }
+
+    Some(FbCursorBackup {
+        px,
+        py,
+        w: draw_w,
+        h: draw_h,
+        bytes_per_pixel,
+        pixels: saved,
+    })
+}
+
+/// Restores previously saved pixels under the `/dev/fb0` software mouse pointer.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn restore_software_cursor_in_slice(
+    fb_slice: &mut [u8],
+    line_length: u32,
+    backup: &FbCursorBackup,
+) {
+    let stride = line_length as usize;
+    let row_bytes = (backup.w as usize) * backup.bytes_per_pixel;
+    for dy in 0..backup.h {
+        let fb_y = (backup.py + dy) as usize;
+        let dst_start = fb_y * stride + (backup.px as usize) * backup.bytes_per_pixel;
+        let dst_end = dst_start + row_bytes;
+        let src_start = (dy as usize) * row_bytes;
+        let src_end = src_start + row_bytes;
+        if dst_end > fb_slice.len() || src_end > backup.pixels.len() {
+            break;
+        }
+        fb_slice[dst_start..dst_end].copy_from_slice(&backup.pixels[src_start..src_end]);
+    }
+}
+
+/// Pre-scaled, device-format inline image ready for zero-overhead scanline
+/// `memcpy` into [`FramebufferDevice`]'s backbuffer.
+#[derive(Debug, Clone)]
+pub struct PreconvertedFbImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Row stride in bytes (`width * (bpp / 8)`).
+    pub stride: usize,
+    /// Device-native pixel bytes matching the active `/dev/fb0` `bpp` and channel offsets.
+    pub pixels: Vec<u8>,
+}
+
+/// Borrowed descriptor for a vertically cropped [`PreconvertedFbImage`] region
+/// to composite on top of the Ratatui text layer in a single framebuffer pass.
+#[derive(Debug, Clone, Copy)]
+pub struct FbInlineOverlay<'a> {
+    pub image: &'a PreconvertedFbImage,
+    pub dst_x: u32,
+    pub dst_y: u32,
+    pub src_y: u32,
+    pub draw_h: u32,
+}
+
+/// Borrowed descriptor for a Kitty Graphics Protocol image placement to
+/// composite onto [`FramebufferDevice`] in a single atomic pass.
+#[derive(Debug, Clone, Copy)]
+pub struct FbKittyOverlay<'a> {
+    /// Pre-converted device-native pixel buffer (used for fast opaque scanline copies).
+    pub image: &'a PreconvertedFbImage,
+    /// Optional raw RGBA bytes (`4 * image.width * image.height`) when the image
+    /// contains translucent pixels (`alpha < 255`) requiring alpha blending.
+    pub rgba: Option<&'a [u8]>,
+    pub dst_x: u32,
+    pub dst_y: u32,
+    pub src_x: u32,
+    pub src_y: u32,
+    pub draw_w: u32,
+    pub draw_h: u32,
+    pub z: i32,
+}
+
 /// Cache key identifying a pre-scaled full-resolution framebuffer wallpaper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FbWallpaperCacheKey {
@@ -1058,6 +1235,9 @@ pub struct FramebufferDevice {
     /// Default background color used when `prev_buffer` was rendered
     #[allow(dead_code)]
     prev_default_bg: Color,
+    /// Saved pixels beneath the last-drawn software mouse cursor (if any)
+    #[allow(dead_code)]
+    cursor_backup: Option<FbCursorBackup>,
     /// Horizontal visible resolution in pixels
     pub width: u32,
     /// Vertical visible resolution in pixels
@@ -1139,6 +1319,7 @@ impl FramebufferDevice {
                 ttf_font,
                 prev_buffer: None,
                 prev_default_bg: Color::Reset,
+                cursor_backup: None,
                 width: vinfo.xres,
                 height: vinfo.yres,
                 bpp: vinfo.bits_per_pixel,
@@ -1165,12 +1346,14 @@ impl FramebufferDevice {
     pub fn set_font(&mut self, spec: Option<&str>) {
         self.ttf_font = FbTtfFont::load_configured(spec);
         self.prev_buffer = None;
+        self.cursor_backup = None;
     }
 
     /// Invalidates the incremental frame diff cache so the next `render_buffer`
     /// repaints and flushes the full framebuffer.
     pub fn invalidate_cache(&mut self) {
         self.prev_buffer = None;
+        self.cursor_backup = None;
     }
 
     /// Enables or disables full-resolution pixel wallpaper mode (`-i` / `--image`).
@@ -1342,6 +1525,57 @@ impl FramebufferDevice {
     /// against the previous frame) and flushes only the modified scanlines to
     /// `/dev/fb0` video memory.
     pub fn render_buffer(&mut self, buf: &Buffer, default_bg: Color) {
+        self.render_buffer_with_overlays(buf, default_bg, &[]);
+    }
+
+    /// Pre-scales `img` to `(target_w, target_h)` and converts it once into this
+    /// framebuffer's native pixel format so scrolling only performs raw scanline
+    /// `copy_from_slice` operations.
+    pub fn prepare_inline_image(
+        &self,
+        img: &RgbImage,
+        target_w: u32,
+        target_h: u32,
+    ) -> PreconvertedFbImage {
+        let w = target_w.max(1);
+        let h = target_h.max(1);
+        let bytes_per_pixel = (self.bpp / 8).max(1) as usize;
+        let stride = (w as usize) * bytes_per_pixel;
+        let resized = if img.width() == w && img.height() == h {
+            img.clone()
+        } else {
+            image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle)
+        };
+        let mut pixels = vec![0u8; stride * (h as usize)];
+        blit_rgb_to_buffer(
+            &resized,
+            &mut pixels,
+            w,
+            h,
+            stride as u32,
+            self.bpp,
+            self.red_offset,
+            self.green_offset,
+            self.blue_offset,
+        );
+        PreconvertedFbImage {
+            width: w,
+            height: h,
+            stride,
+            pixels,
+        }
+    }
+
+    /// Renders a Ratatui [`Buffer`] AND any pre-converted inline pixel overlays
+    /// into `self.backbuffer` in **one single pass**, draws the software mouse
+    /// pointer on top, and flushes `/dev/fb0` **once** (eliminating double-flush
+    /// jitter and per-pixel scaling overhead).
+    pub fn render_buffer_with_overlays(
+        &mut self,
+        buf: &Buffer,
+        default_bg: Color,
+        overlays: &[FbInlineOverlay<'_>],
+    ) {
         #[cfg(target_os = "linux")]
         {
             if self.mmap_ptr.is_null() || self.smem_len == 0 {
@@ -1351,12 +1585,20 @@ impl FramebufferDevice {
                 self.prev_buffer = None;
                 self.prev_default_bg = default_bg;
             }
+            let prev_cursor_pos = self.cursor_backup.as_ref().map(|b| (b.px, b.py));
+            let old_cursor_y = if let Some(backup) = self.cursor_backup.take() {
+                restore_software_cursor_in_slice(&mut self.backbuffer, self.line_length, &backup);
+                Some((backup.py, (backup.py + backup.h).min(self.height)))
+            } else {
+                None
+            };
+
             let wp_slice = if self.image_mode {
                 self.wallpaper_fb.as_deref()
             } else {
                 None
             };
-            let dirty = render_ratatui_buffer_to_slice_incremental(
+            let mut dirty = render_ratatui_buffer_to_slice_incremental(
                 buf,
                 self.prev_buffer.as_ref(),
                 default_bg,
@@ -1372,13 +1614,484 @@ impl FramebufferDevice {
                 self.blue_offset,
             );
             self.prev_buffer = Some(buf.clone());
-            if let Some((y0, y1)) = dirty {
-                self.flush_backbuffer_rows(y0, y1);
+
+            // Fast scanline memcpy for pre-converted inline PNG overlays
+            let bpp_bytes = (self.bpp / 8) as usize;
+            let fb_stride = self.line_length as usize;
+            if bpp_bytes > 0 {
+                for ov in overlays {
+                    if ov.draw_h == 0
+                        || ov.dst_x >= self.width
+                        || ov.dst_y >= self.height
+                        || ov.src_y >= ov.image.height
+                    {
+                        continue;
+                    }
+                    let copy_w = ov.image.width.min(self.width - ov.dst_x) as usize;
+                    let copy_bytes = copy_w * bpp_bytes;
+                    let max_h = ov
+                        .draw_h
+                        .min(self.height - ov.dst_y)
+                        .min(ov.image.height - ov.src_y);
+                    for dy in 0..max_h {
+                        let src_off = ((ov.src_y + dy) as usize) * ov.image.stride;
+                        let dst_off = ((ov.dst_y + dy) as usize) * fb_stride
+                            + (ov.dst_x as usize) * bpp_bytes;
+                        if src_off + copy_bytes <= ov.image.pixels.len()
+                            && dst_off + copy_bytes <= self.backbuffer.len()
+                        {
+                            self.backbuffer[dst_off..dst_off + copy_bytes]
+                                .copy_from_slice(&ov.image.pixels[src_off..src_off + copy_bytes]);
+                        }
+                    }
+                    let oy0 = ov.dst_y;
+                    let oy1 = (ov.dst_y + max_h).min(self.height);
+                    dirty = Some(match dirty {
+                        Some((y0, y1)) => (y0.min(oy0), y1.max(oy1)),
+                        None => (oy0, oy1),
+                    });
+                }
+            }
+
+            let new_cursor_pos = if let Some((nx, ny)) = crate::tty_mouse::cursor_normalized() {
+                let px = ((nx as u32) * self.width.saturating_sub(1)) / 65535;
+                let py = ((ny as u32) * self.height.saturating_sub(1)) / 65535;
+                Some((px, py))
+            } else {
+                crate::tty_mouse::cursor_cell().map(|(col, row)| {
+                    let cols = buf.area.width.max(1) as u32;
+                    let rows = buf.area.height.max(1) as u32;
+                    let cell_w = (self.width / cols).max(1);
+                    let cell_h = (self.height / rows).max(1);
+                    let px = (col as u32 * cell_w).min(self.width.saturating_sub(1));
+                    let py = (row as u32 * cell_h).min(self.height.saturating_sub(1));
+                    (px, py)
+                })
+            };
+
+            let new_cursor_y = if let Some((px, py)) = new_cursor_pos {
+                self.cursor_backup = draw_software_cursor_to_slice(
+                    &mut self.backbuffer,
+                    px,
+                    py,
+                    self.width,
+                    self.height,
+                    self.line_length,
+                    self.bpp,
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                );
+                self.cursor_backup
+                    .as_ref()
+                    .map(|b| (b.py, (b.py + b.h).min(self.height)))
+            } else {
+                None
+            };
+
+            let cursor_changed = prev_cursor_pos != new_cursor_pos;
+            if dirty.is_some() || cursor_changed {
+                let mut flush_range = dirty;
+                for extra in [old_cursor_y, new_cursor_y].into_iter().flatten() {
+                    flush_range = Some(match flush_range {
+                        Some((y0, y1)) => (y0.min(extra.0), y1.max(extra.1)),
+                        None => extra,
+                    });
+                }
+                if let Some((y0, y1)) = flush_range {
+                    self.flush_backbuffer_rows(y0, y1);
+                }
             }
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (buf, default_bg);
+            let _ = (buf, default_bg, overlays);
+        }
+    }
+
+    /// Converts raw `RGBA` (`4 * width * height` bytes) into a device-native
+    /// [`PreconvertedFbImage`]. Returns `(preconverted, true)` if any pixel has
+    /// `alpha < 255` (indicating alpha blending is needed), or `(preconverted, false)`
+    /// when the image is fully opaque and eligible for fast scanline `memcpy`.
+    pub fn prepare_rgba_image(
+        &self,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+    ) -> (PreconvertedFbImage, bool) {
+        let w = width.max(1);
+        let h = height.max(1);
+        let bpp_bytes = (self.bpp / 8).max(1) as usize;
+        let stride = (w as usize) * bpp_bytes;
+        let mut pixels = vec![0u8; stride * (h as usize)];
+        let mut has_alpha = false;
+        let expected_px = (w as usize).saturating_mul(h as usize);
+        let avail_px = (rgba.len() / 4).min(expected_px);
+
+        if self.bpp == 32 {
+            for idx in 0..avail_px {
+                let s = idx * 4;
+                let r = rgba[s];
+                let g = rgba[s + 1];
+                let b = rgba[s + 2];
+                let a = rgba[s + 3];
+                if a < 255 {
+                    has_alpha = true;
+                }
+                let px = format_pixel_32(
+                    r,
+                    g,
+                    b,
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                );
+                let d = idx * 4;
+                pixels[d..d + 4].copy_from_slice(&px.to_ne_bytes());
+            }
+        } else if self.bpp == 24 {
+            for idx in 0..avail_px {
+                let s = idx * 4;
+                let r = rgba[s];
+                let g = rgba[s + 1];
+                let b = rgba[s + 2];
+                if rgba[s + 3] < 255 {
+                    has_alpha = true;
+                }
+                let d = idx * 3;
+                if self.red_offset == 16 {
+                    pixels[d] = b;
+                    pixels[d + 1] = g;
+                    pixels[d + 2] = r;
+                } else {
+                    pixels[d] = r;
+                    pixels[d + 1] = g;
+                    pixels[d + 2] = b;
+                }
+            }
+        } else if self.bpp == 16 {
+            for idx in 0..avail_px {
+                let s = idx * 4;
+                let r = rgba[s];
+                let g = rgba[s + 1];
+                let b = rgba[s + 2];
+                if rgba[s + 3] < 255 {
+                    has_alpha = true;
+                }
+                let px = format_pixel_16(r, g, b);
+                let d = idx * 2;
+                pixels[d..d + 2].copy_from_slice(&px.to_ne_bytes());
+            }
+        }
+
+        (
+            PreconvertedFbImage {
+                width: w,
+                height: h,
+                stride,
+                pixels,
+            },
+            has_alpha,
+        )
+    }
+
+    /// Converts raw `RGB` (`3 * width * height` bytes) into a device-native
+    /// [`PreconvertedFbImage`] ready for fast scanline `memcpy`.
+    pub fn prepare_rgb_image(&self, rgb: &[u8], width: u32, height: u32) -> PreconvertedFbImage {
+        let w = width.max(1);
+        let h = height.max(1);
+        let bpp_bytes = (self.bpp / 8).max(1) as usize;
+        let stride = (w as usize) * bpp_bytes;
+        let mut pixels = vec![0u8; stride * (h as usize)];
+        let expected_px = (w as usize).saturating_mul(h as usize);
+        let avail_px = (rgb.len() / 3).min(expected_px);
+
+        if self.bpp == 32 {
+            for idx in 0..avail_px {
+                let s = idx * 3;
+                let px = format_pixel_32(
+                    rgb[s],
+                    rgb[s + 1],
+                    rgb[s + 2],
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                );
+                let d = idx * 4;
+                pixels[d..d + 4].copy_from_slice(&px.to_ne_bytes());
+            }
+        } else if self.bpp == 24 {
+            for idx in 0..avail_px {
+                let s = idx * 3;
+                let d = idx * 3;
+                if self.red_offset == 16 {
+                    pixels[d] = rgb[s + 2];
+                    pixels[d + 1] = rgb[s + 1];
+                    pixels[d + 2] = rgb[s];
+                } else {
+                    pixels[d] = rgb[s];
+                    pixels[d + 1] = rgb[s + 1];
+                    pixels[d + 2] = rgb[s + 2];
+                }
+            }
+        } else if self.bpp == 16 {
+            for idx in 0..avail_px {
+                let s = idx * 3;
+                let px = format_pixel_16(rgb[s], rgb[s + 1], rgb[s + 2]);
+                let d = idx * 2;
+                pixels[d..d + 2].copy_from_slice(&px.to_ne_bytes());
+            }
+        }
+
+        PreconvertedFbImage {
+            width: w,
+            height: h,
+            stride,
+            pixels,
+        }
+    }
+
+    /// Renders a Ratatui [`Buffer`] AND z-ordered [`FbKittyOverlay`] placements
+    /// into `self.backbuffer` in a single pass, draws the software mouse pointer
+    /// on top, and flushes `/dev/fb0` once.
+    pub fn render_kitty_frame(
+        &mut self,
+        buf: &Buffer,
+        default_bg: Color,
+        overlays: &[FbKittyOverlay<'_>],
+    ) {
+        #[cfg(target_os = "linux")]
+        {
+            if self.mmap_ptr.is_null() || self.smem_len == 0 {
+                return;
+            }
+            // Full repaint guarantees deleted/moved Kitty placements leave no stale pixels.
+            self.prev_buffer = None;
+            self.prev_default_bg = default_bg;
+
+            if let Some(backup) = self.cursor_backup.take() {
+                restore_software_cursor_in_slice(&mut self.backbuffer, self.line_length, &backup);
+            }
+
+            let _ = render_ratatui_buffer_to_slice_incremental(
+                buf,
+                None,
+                default_bg,
+                None,
+                self.ttf_font.as_mut(),
+                &mut self.backbuffer,
+                self.width,
+                self.height,
+                self.line_length,
+                self.bpp,
+                self.red_offset,
+                self.green_offset,
+                self.blue_offset,
+            );
+
+            let bpp_bytes = (self.bpp / 8) as usize;
+            let fb_stride = self.line_length as usize;
+            if bpp_bytes > 0 {
+                for ov in overlays {
+                    if ov.draw_w == 0
+                        || ov.draw_h == 0
+                        || ov.dst_x >= self.width
+                        || ov.dst_y >= self.height
+                        || ov.src_x >= ov.image.width
+                        || ov.src_y >= ov.image.height
+                    {
+                        continue;
+                    }
+                    let copy_w = ov
+                        .draw_w
+                        .min(self.width - ov.dst_x)
+                        .min(ov.image.width - ov.src_x);
+                    let copy_h = ov
+                        .draw_h
+                        .min(self.height - ov.dst_y)
+                        .min(ov.image.height - ov.src_y);
+                    if let Some(rgba) = ov.rgba {
+                        let img_w = ov.image.width as usize;
+                        for dy in 0..copy_h {
+                            let sy = (ov.src_y + dy) as usize;
+                            let py = ov.dst_y + dy;
+                            for dx in 0..copy_w {
+                                let sx = (ov.src_x + dx) as usize;
+                                let off = (sy * img_w + sx) * 4;
+                                if off + 4 <= rgba.len() {
+                                    let a = rgba[off + 3];
+                                    if a == 0 {
+                                        continue;
+                                    }
+                                    blend_pixel_in_slice(
+                                        &mut self.backbuffer,
+                                        ov.dst_x + dx,
+                                        py,
+                                        self.width,
+                                        self.height,
+                                        self.line_length,
+                                        self.bpp,
+                                        self.red_offset,
+                                        self.green_offset,
+                                        self.blue_offset,
+                                        rgba[off],
+                                        rgba[off + 1],
+                                        rgba[off + 2],
+                                        a,
+                                    );
+                                }
+                            }
+                        }
+                    } else {
+                        let copy_bytes = (copy_w as usize) * bpp_bytes;
+                        let src_x_bytes = (ov.src_x as usize) * bpp_bytes;
+                        let dst_x_bytes = (ov.dst_x as usize) * bpp_bytes;
+                        for dy in 0..copy_h {
+                            let src_off =
+                                ((ov.src_y + dy) as usize) * ov.image.stride + src_x_bytes;
+                            let dst_off = ((ov.dst_y + dy) as usize) * fb_stride + dst_x_bytes;
+                            if src_off + copy_bytes <= ov.image.pixels.len()
+                                && dst_off + copy_bytes <= self.backbuffer.len()
+                            {
+                                self.backbuffer[dst_off..dst_off + copy_bytes].copy_from_slice(
+                                    &ov.image.pixels[src_off..src_off + copy_bytes],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            let new_cursor_pos = if let Some((nx, ny)) = crate::tty_mouse::cursor_normalized() {
+                let px = ((nx as u32) * self.width.saturating_sub(1)) / 65535;
+                let py = ((ny as u32) * self.height.saturating_sub(1)) / 65535;
+                Some((px, py))
+            } else {
+                crate::tty_mouse::cursor_cell().map(|(col, row)| {
+                    let cols = buf.area.width.max(1) as u32;
+                    let rows = buf.area.height.max(1) as u32;
+                    let cell_w = (self.width / cols).max(1);
+                    let cell_h = (self.height / rows).max(1);
+                    let px = (col as u32 * cell_w).min(self.width.saturating_sub(1));
+                    let py = (row as u32 * cell_h).min(self.height.saturating_sub(1));
+                    (px, py)
+                })
+            };
+
+            if let Some((px, py)) = new_cursor_pos {
+                self.cursor_backup = draw_software_cursor_to_slice(
+                    &mut self.backbuffer,
+                    px,
+                    py,
+                    self.width,
+                    self.height,
+                    self.line_length,
+                    self.bpp,
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                );
+            }
+
+            self.flush_backbuffer_rows(0, self.height);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (buf, default_bg, overlays);
+        }
+    }
+
+    /// Blits a vertically cropped region `(src_y .. src_y + src_h)` of `img`
+    /// onto `(dst_x, dst_y)` spanning `(dst_w, dst_h)` pixels in the framebuffer
+    /// backbuffer and flushes only those scanlines (preserving the software
+    /// mouse pointer on top).
+    #[allow(clippy::too_many_arguments)]
+    pub fn blit_subrect_cropped(
+        &mut self,
+        img: &RgbImage,
+        dst_x: u32,
+        dst_y: u32,
+        src_y: u32,
+        src_h: u32,
+        dst_w: u32,
+        dst_h: u32,
+    ) {
+        #[cfg(target_os = "linux")]
+        {
+            if self.mmap_ptr.is_null()
+                || self.smem_len == 0
+                || dst_w == 0
+                || dst_h == 0
+                || src_h == 0
+                || img.width() == 0
+                || img.height() == 0
+                || dst_x >= self.width
+                || dst_y >= self.height
+            {
+                return;
+            }
+            // Temporarily erase software pointer so the image doesn't clobber its backup
+            let prev_cursor = self.cursor_backup.take();
+            if let Some(ref backup) = prev_cursor {
+                restore_software_cursor_in_slice(&mut self.backbuffer, self.line_length, backup);
+            }
+
+            let draw_w = dst_w.min(self.width - dst_x);
+            let draw_h = dst_h.min(self.height - dst_y);
+            let src_w = img.width();
+            let max_src_y = img.height().saturating_sub(1);
+
+            for dy in 0..draw_h {
+                let sy =
+                    (src_y + ((dy as u64 * src_h as u64) / (dst_h as u64)) as u32).min(max_src_y);
+                let py = dst_y + dy;
+                for dx in 0..draw_w {
+                    let sx = (((dx as u64 * src_w as u64) / (dst_w as u64)) as u32)
+                        .min(src_w.saturating_sub(1));
+                    let p = img.get_pixel(sx, sy);
+                    write_pixel_to_slice(
+                        &mut self.backbuffer,
+                        dst_x + dx,
+                        py,
+                        self.width,
+                        self.height,
+                        self.line_length,
+                        self.bpp,
+                        self.red_offset,
+                        self.green_offset,
+                        self.blue_offset,
+                        p[0],
+                        p[1],
+                        p[2],
+                    );
+                }
+            }
+
+            let mut flush_y0 = dst_y;
+            let mut flush_y1 = (dst_y + draw_h).min(self.height);
+            if let Some(backup) = prev_cursor {
+                self.cursor_backup = draw_software_cursor_to_slice(
+                    &mut self.backbuffer,
+                    backup.px,
+                    backup.py,
+                    self.width,
+                    self.height,
+                    self.line_length,
+                    self.bpp,
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                );
+                if let Some(ref cur) = self.cursor_backup {
+                    flush_y0 = flush_y0.min(cur.py);
+                    flush_y1 = flush_y1.max((cur.py + cur.h).min(self.height));
+                }
+            }
+            self.flush_backbuffer_rows(flush_y0, flush_y1);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (img, dst_x, dst_y, src_y, src_h, dst_w, dst_h);
         }
     }
 
@@ -1390,6 +2103,7 @@ impl FramebufferDevice {
                 return;
             }
             self.prev_buffer = None;
+            self.cursor_backup = None;
             blit_rgb_to_buffer(
                 img,
                 &mut self.backbuffer,
@@ -1427,6 +2141,7 @@ impl FramebufferDevice {
                 return;
             }
             self.prev_buffer = None;
+            self.cursor_backup = None;
             fill_rect_solid(
                 &mut self.backbuffer,
                 0,
@@ -1746,5 +2461,37 @@ mod tests {
             0,
         );
         assert_eq!(dirty3, Some((32, 48)));
+    }
+
+    #[test]
+    fn test_software_cursor_draw_and_restore_is_lossless() {
+        let width = 64u32;
+        let height = 64u32;
+        let stride = width * 4;
+        // Fill with a non-trivial pattern so any restore bug is immediately caught.
+        let original: Vec<u8> = (0..(stride * height) as usize)
+            .map(|i| ((i * 37) & 0xFF) as u8)
+            .collect();
+        let mut fb = original.clone();
+
+        let backup =
+            draw_software_cursor_to_slice(&mut fb, 10, 12, width, height, stride, 32, 16, 8, 0)
+                .expect("cursor backup");
+        assert_eq!(
+            (backup.px, backup.py, backup.w, backup.h),
+            (10, 12, FB_CURSOR_W, FB_CURSOR_H)
+        );
+        // Tip pixel (10, 12) is outline (black = 0,0,0) and interior (11, 14) is fill (white = 255,255,255).
+        assert_ne!(fb, original);
+        let tip_off = (12 * stride + 10 * 4) as usize;
+        assert_eq!(&fb[tip_off..tip_off + 3], &[0, 0, 0]);
+        let fill_off = (14 * stride + 11 * 4) as usize;
+        assert_eq!(&fb[fill_off..fill_off + 3], &[255, 255, 255]);
+
+        restore_software_cursor_in_slice(&mut fb, stride, &backup);
+        assert_eq!(
+            fb, original,
+            "restoring software cursor must be byte-for-byte lossless"
+        );
     }
 }

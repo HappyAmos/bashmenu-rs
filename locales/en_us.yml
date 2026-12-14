@@ -601,6 +601,7 @@ help:
     | {{localip}} | Primary outbound IPv4 address | {localip} |
     | {{user-mode}} | Privilege level (User or Root) | {user-mode} |
     | {{version}} | Application release version | {version} |
+    | {{build}} | Compile-time build channel and short Git commit hash | {build} |
     | {{theme}} | Active color theme name | {theme} |
     | {{layout}} | Active live HTML layout name (without `.html`) | {layout} |
     | {{layout_file}} | Full path to active live HTML layout file | {layout_file} |
@@ -646,6 +647,7 @@ help:
     | {{help}} | Built-in action: opens BashMenu documentation manual |
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |
     | {{layout_picker}} | Built-in action: opens interactive HTML layout picker modal |
+    | {{mouse_settings}} | Built-in action: opens Linux TTY mouse and touchpad settings modal |
     | {{text_editor}} | Built-in action: launches bashedit text editor |
     | {{menu_editor}} | Built-in action: launches menuedit focused on active menu item |
     | {{refresh}} | Built-in action: reloads config, menu, themes, plugins, and gutters |

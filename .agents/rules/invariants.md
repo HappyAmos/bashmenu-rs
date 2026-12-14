@@ -21,6 +21,9 @@
 - **Desktop Notifications:** After any merge—or anytime the user asks to be
   notified when a task finishes—run `notify-send "<title>" "<message>"`
   (best-effort).
+- **Testing Checklist Tracking:** As fixes and features land, append concise
+  verification items to the `BashMenu TODO` note in
+  `~/.config/bashmenu/notebooks/notes.yml` when present on the host.
 
 ## 1. Git, PR & CI Workflow
 - **PR Workflow:** `main` is protected (`GH013`). Follow
@@ -62,6 +65,17 @@
   glyphs using `prev_buffer` cell diffing and dirty-row flushing. Never mutate
   `config.settings.use_nerd_fonts` for runtime fallbacks—use
   `MacroContext::with_use_nerd_fonts()`.
+- **Kitty Graphics & `bm-kitty`:** In Kitty/Ghostty/WezTerm, render wallpapers
+  at `z = -1073741825` so modals stay opaque on top; in `bmpager`, render
+  inline PNGs (never background wallpapers) and clear/reload around modals.
+  `ExecutionMode::KittyConsole` (`kitty_console`, `[KTY]`) and `bm-kitty` run
+  `/dev/fb0` Kitty Graphics on bare Linux TTYs (with native passthrough on
+  Kitty-capable terminals) while keeping `Console` mode untouched. Guard all
+  Linux-only `/dev/fb0` imports with `#[cfg(target_os = "linux")]`.
+- **Linux TTY Mouse & Touchpad:** Prefer `evdev` (`/dev/input/event*`) with
+  automatic GPM cursor suppression (silent `/dev/gpmctl` with `default_mask=0`
+  so two cursors never appear), falling back to GPM then `/dev/input/mice`.
+  Config lives in `modal-mouse.html` / `{mouse_settings}`.
 - **Themes (`bashmenu.themes` / `themeedit`):**
   - Built-in non-deletable `[ default ]` (index 0, no ANSI colors,
     `Modifier::REVERSED`, `[ ]` unfocused inputs, `Ctrl+S` -> Save As) and
@@ -132,7 +146,8 @@
   (`▌`, dismiss on timeout/click, never run empty commands).
 - **Scroll Clamping:** Clamp `ScrollDown` to `max_scroll` (and `ScrollUp` via
   `saturating_sub`) in input handlers—never accumulate unclamped scroll offsets
-  that only clamp during `render()`.
+  that only clamp during `render()`. Support `scrollbar="true|false"` on
+  `<td id="modal-body">` (keep `ThemePickerModal` clean without a scrollbar).
 - **`[IMH]`, PTY, Syntax & Companion Tools:**
   - `[IMH]`: shared `bashmenu-core::html`, `<section>`, `<form>`/`<fieldset>`/
     `<row>`/`<col>`, `BASHMENU_FORM_JSON`, `--ui-rpc-goto`/`--ui-rpc-set-content`.
@@ -159,8 +174,10 @@
   (<=24,000 bytes).
 - **Hard Bans:** Never bind `<F11>`; no naked `.unwrap()`/`.expect()` in
   runtime loops; no inescapable loops (`Esc`/`q`/`Ctrl+C`); no hardcoded paths
-  or secrets; no hardcoded user-facing strings (use `t!(...)`); pure-Rust deps
-  only (no `serde_yml`/`libyml`); no external WM/tool deps (`kmscon`/`fbterm`).
+  or secrets; no hardcoded user-facing strings (use `t!(...)`); no hardcoded
+  color emojis in Rust UI pickers/widgets/previews (use Nerd Font glyphs or
+  `{nf:...}`); pure-Rust deps only (no `serde_yml`/`libyml`); no external
+  WM/tool deps (`kmscon`/`fbterm`).
 - **Testing:** Reproduce bugs against unmodified defaults in a failing test
   first; add cross-view parity assertions. `CARGO_BIN_EXE_<bin>` tests live in
   that crate's `tests/`; cross-crate runs use `cargo ... -p <pkg> --bin <bin>`.
@@ -168,17 +185,18 @@
   `[tokens]`). Keep 6 doc tiers in sync (`bashmenu-tui`, `menuedit-cli`,
   `bashedit-cli`, `bmpager-cli`, `assets/docs/*`, `assets/bashmenu.1`). Shell
   scripts start with `#!/usr/bin/env bash` + `# SCRIPT:`/`# DESCRIPTION:`;
-  install user tools to `$HOME/.local/bin`.
+  install user tools to `$HOME/.local/bin`. Wrap Markdown prose to <=80 cols
+  and leave blank lines around `---` horizontal rules.
 
 ## 5. Issues & Install/Uninstall
 - **GitHub Issues:** `gh issue` is authoritative (`Closes #<n>` in PR).
   Precedence: `CRITICAL`>`BUG`>`RESPONSIVENESS`>`UI`>`FEATURE`>`REQUEST`>
   `RESEARCH`. Post brief status updates every 2 min on tasks >1 min.
-- **`install.sh`:** Release build (`--workspace`); install all 8 binaries
-  (`bashmenu`, `ymlcheck`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`,
-  `bmpager`, `cheat`) + `bm` symlink + `bashmenu.1`; non-destructive config
-  seed; `--merge` (`menuedit --merge` + `.bak` + `ymlcheck -m` rollback);
-  `--update-menu` (`.bak`); `--notify` (best-effort `notify-send` on finish);
-  summary banner lists `cheat`.
-- **`uninstall.sh`:** Remove all 8 binaries + `bm` + `bashmenu.1`; prompt keep
+- **`install.sh`:** Release build (`--workspace`); install all 9 binaries
+  (`bashmenu`, `bm-kitty`, `ymlcheck`, `menuedit`, `shortcutedit`,
+  `themeedit`, `bashedit`, `bmpager`, `cheat`) + `bm` symlink + `bashmenu.1`;
+  non-destructive config seed; `--merge` (`menuedit --merge` + `.bak` +
+  `ymlcheck -m` rollback); `--update-menu` (`.bak`); `--notify` (best-effort
+  `notify-send` on finish); summary banner lists `cheat`.
+- **`uninstall.sh`:** Remove all 9 binaries + `bm` + `bashmenu.1`; prompt keep
   `~/.config/bashmenu` (`[Y/n]`); support `-k`/`--keep-*`, `--remove-*`, `-y`.

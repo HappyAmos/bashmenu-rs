@@ -93,17 +93,21 @@ When you select the menu item:
 <a id="execution-modes"></a>
 ## Subprocess Execution Modes
 
-Menu items and shortcuts support three subprocess execution modes:
+Menu items and shortcuts support four subprocess execution modes:
 
 1. **Console Mode (`execution_mode: console`, default):**
    Suspends the TUI and runs the command directly in your terminal.
    - `alt_buffer: true` (default) uses the alternate screen buffer.
    - `quiet: true` skips the `"Press [ENTER] to return to menu..."` pause.
-2. **Streaming Mode (`execution_mode: streaming` or `stream: true`):**
+2. **bm-kitty Console Mode (`execution_mode: kitty_console`, badge `[KTY]`):**
+   Passes through natively on Kitty, Ghostty, and WezTerm, or automatically
+   runs the `/dev/fb0` Kitty Graphics Protocol terminal wrapper on bare Linux
+   TTYs. Also available standalone via `bm-kitty`.
+3. **Streaming Mode (`execution_mode: streaming` or `stream: true`):**
    Runs the command in the background and streams stdout/stderr live inside a
    floating `StreamOutputModal` popup.
    - `window_percent: N` sets modal size (`20`–`100`, default `65`).
-3. **Interactive Mode (`execution_mode: interactive` or `interactive: true`):**
+4. **Interactive Mode (`execution_mode: interactive` or `interactive: true`):**
    Runs the child program inside a floating pseudo-terminal (PTY) with VT100
    emulation so you can interact with it inside the modal window.
 

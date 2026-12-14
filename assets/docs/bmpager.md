@@ -7,6 +7,7 @@
 - [Overview](#overview)
 - [Command-Line Options](#cli-options)
 - [Plain Text vs. Formatted Mode](#modes)
+- [Inline Images (Kitty Graphics Protocol & Half-Blocks)](#inline-images)
 - [Navigation, Search, and Hyperlinks](#navigation)
 - [Syntax Highlighting and Themes](#syntax)
 - [Non-TTY Passthrough](#passthrough)
@@ -57,7 +58,7 @@ bmpager --imh assets/docs/bashmenu.md
 | `-l`, `--locale <CODE>` | Auto | Override active display locale. |
 | `-N`, `--no-save` | `false` | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print usage information and exit. |
-| `-V`, `--version` | — | Print version information and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -69,6 +70,37 @@ bmpager --imh assets/docs/bashmenu.md
 including tables, heading anchors (`<a id="...">`), and inline images.
 
 ![Mode comparison](../images/bmpager-modes.png)
+
+---
+
+<a id="inline-images"></a>
+## Inline Images (Kitty Graphics Protocol & Half-Blocks)
+
+In **Kitty**, **Ghostty**, and **WezTerm**, `bmpager` renders inline Markdown
+and HTML images (`PNG`, `JPEG`, `WebP`, and `SVG`, including opt-in
+`--remote-images`) as crisp full-resolution PNGs using the Kitty Graphics
+Protocol:
+
+- **Single-upload caching:** Each image is transmitted once per document and
+  reused across redraws with smooth vertical pixel cropping when scrolled
+  partially off the top or bottom of the viewport.
+- **Clean lifecycle:** Image placements are cleared before opening the help
+  modal (`h` / `?` / `F1`), and uploaded images are freed automatically on
+  terminal resize, raw-mode toggle (`r`), or exit.
+- **Linux framebuffer (`/dev/fb0`):** On bare Linux virtual consoles
+  (`/dev/tty1`–`/dev/tty6`) when `/dev/fb0` is available (unless
+  `BASHMENU_FB_DISABLE=1`), `bmpager` renders TrueColor text (using
+  `settings.framebuffer_font` when configured) and pre-converted inline pixel
+  PNG overlays in a single pass directly to the framebuffer—avoiding flicker
+  and per-frame scaling overhead while smoothly cropping images during scroll.
+- **No background wallpapers:** `bmpager` intentionally omits background
+  wallpapers and uses solid theme colors so document text and inline images
+  remain maximally readable.
+- **Automatic fallback:** On other terminals, in non-TTY pipes (including
+  `-t` / `--tty`), when `BASHMENU_KITTY_GRAPHICS_DISABLE=1` is set, or on
+  text TTYs with `BASHMENU_FB_DISABLE=1`, `bmpager` automatically falls back
+  to Unicode half-block (`▀`/`▄`) TrueColor rendering. Compact SVG badges and
+  animated GIFs also render as Unicode half-blocks.
 
 ---
 

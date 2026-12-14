@@ -10,6 +10,10 @@ repository.workspace = true
 name = "bashmenu"
 path = "src/main.rs"
 
+[[bin]]
+name = "bm-kitty"
+path = "src/bm_kitty.rs"
+
 [dependencies]
 bashmenu-core = { workspace = true }
 bashmenu-tui = { workspace = true }

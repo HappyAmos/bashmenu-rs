@@ -7,6 +7,8 @@ pub mod clipboard;
 pub mod fb_font;
 pub mod framebuffer;
 pub mod gutter;
+pub mod kitty_fb_console;
+pub mod kitty_graphics;
 pub mod layout;
 pub mod markdown;
 pub mod marquee;
@@ -18,6 +20,7 @@ pub mod terminal;
 pub mod text_input;
 pub mod toast;
 pub mod transition;
+pub mod tty_mouse;
 pub mod wallpaper;
 
 pub use ansi::ansi_to_line;
@@ -33,12 +36,23 @@ pub use framebuffer::{
     blend_pixel_in_slice, blit_rgb_to_buffer, ensure_framebuffer_access_interactive,
     format_pixel_16, format_pixel_32, is_desktop_terminal, is_framebuffer_available,
     is_framebuffer_permission_denied, is_linux_console, render_ratatui_buffer_to_slice,
-    render_ratatui_buffer_to_slice_incremental, write_pixel_to_slice, FramebufferDevice,
+    render_ratatui_buffer_to_slice_incremental, write_pixel_to_slice, FbInlineOverlay,
+    FbKittyOverlay, FramebufferDevice, PreconvertedFbImage,
 };
 pub use gutter::{
     format_spread_gutter_line, gutter_text_width, has_hidden_gutter_text, parse_help_tokens,
     spread_gutter_line_layout, truncate_gutter_text, wrap_spread_help_gutter,
     wrap_spread_help_gutter_layout, HelpGutterHover,
+};
+pub use kitty_fb_console::{
+    run_kitty_fb_console, run_kitty_fb_console_with_fb, should_use_fb_kitty_console,
+    KittyConsoleOptions,
+};
+pub use kitty_graphics::{
+    encode_kitty_place_cropped, encode_kitty_transmit_png, encode_kitty_wallpaper_sequence,
+    evaluate_kitty_graphics_env, kitty_clear_placements_sequence, kitty_delete_wallpaper_sequence,
+    kitty_free_all_images_sequence, query_terminal_cell_pixel_size, supports_kitty_graphics,
+    KittyWallpaperState, KITTY_WALLPAPER_IMAGE_ID, KITTY_WALLPAPER_Z_INDEX,
 };
 pub use layout::{
     active_layouts_config_dir, active_modal_layout, build_bashedit_layout_picker_modal,
@@ -78,9 +92,9 @@ pub use layout::{
     BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
     BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
     BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT,
-    BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
-    BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT, BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
+    BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
@@ -91,10 +105,11 @@ pub use modals::{
     BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, ColorGridModal,
     ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
     FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus, InputModal,
-    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, NoteConflictChoice,
-    NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal,
-    RadioModal, StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal,
-    ToggleChoice, ToggleModal, MODE_OPTIONS, SCALING_OPTIONS,
+    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
+    MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
+    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
+    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS,
+    MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{
@@ -113,6 +128,7 @@ pub use toast::{ActiveToast, ToastRack};
 pub use transition::{
     dim_color, interpolate_zoom_rect, ModalAnimation, TransitionEffect, TransitionSpeed,
 };
+pub use tty_mouse::{poll_event, read_event, TtyMouseBackend, TtyMouseConfig, TtyMouseGuard};
 pub use wallpaper::{
     color_to_rgb, composite_buffer, derive_palette_from_image, derive_palette_from_main_menu,
     downsample_color_value_to_16, downsample_color_value_to_8, downsample_palette_to_16,

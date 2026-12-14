@@ -15,7 +15,7 @@
 <a id="purpose"></a>
 ## Purpose
 
-`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and all 16
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and all 17
 BashMenu app and modal HTML layout templates from the command line.
 
 It exists to catch typos, missing keys, out-of-range settings and color
@@ -41,10 +41,10 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
 | `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
-| `-H`, `--layout` | `--html` | Validate any of the 16 app or modal layout templates (`layouts/*.html`). |
+| `-H`, `--layout` | `--html` | Validate any of the 17 app or modal layout templates (`layouts/*.html`). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version information and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-l`) are
 mutually exclusive.
@@ -84,9 +84,9 @@ mutually exclusive.
     `slow`, or any positive integer ms (`> 0`; clamped to `50..2000` ms at
     runtime).
 - **`-m` / `--menu`:** Checks `bashmenu.mnu` hierarchy and verifies every
-  item `type` (including `builtin`), `execution_mode`, `window_percent`,
-  `tabstop`, `submenu` block, `radio` `key` or `action`, and `inject_block`
-  `template` and `target` fields.
+  item `type` (including `builtin`), `execution_mode` (`console`, `streaming`,
+  `interactive`, `kitty_console`), `window_percent`, `tabstop`, `submenu` block,
+  `radio` `key` or `action`, and `inject_block` `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, and `toast.style`.
@@ -100,9 +100,9 @@ mutually exclusive.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
 - **`-H` / `--layout`:** Checks an HTML template (`layouts/*.html`) against
-  all 16 mutually exclusive layout families: the 7 app layouts (`bashmenu`,
+  all 17 mutually exclusive layout families: the 7 app layouts (`bashmenu`,
   `bashmenu-notes`, `menuedit`, `menuedit-inspector`, `bashedit`,
-  `themeedit`, `shortcutedit`) and 9 modal layouts (`modal.html` plus 8
+  `themeedit`, `shortcutedit`) and 10 modal layouts (`modal.html` plus 9
   specialized modal templates). See [layouts.md](layouts.md).
 - **`-l` / `--locale`:** Checks a translation file (such as
   `locales/es_es.yml`) for key parity and placeholder variable parity against

@@ -145,6 +145,8 @@ pub struct TerminalGuard {
     suppress_stdout: Arc<AtomicBool>,
     /// Optional direct Linux framebuffer (`/dev/fb0`) renderer
     fb_device: Option<FramebufferDevice>,
+    /// Optional Kitty Graphics Protocol (`z=-1`) full-resolution wallpaper manager
+    kitty_wallpaper: Option<crate::kitty_graphics::KittyWallpaperState>,
     /// Default theme background color used by framebuffer compositor
     default_bg: Color,
     /// When true, drop keeps alternate screen buffer (used for child TUIs)
@@ -199,10 +201,17 @@ impl TerminalGuard {
         let suppress_stdout = Arc::new(AtomicBool::new(false));
         let backend = CrosstermBackend::new(TerminalOutput::new(stdout, suppress_stdout.clone()));
         let terminal = Terminal::new(backend)?;
+        let kitty_wallpaper =
+            if fb_device.is_none() && crate::kitty_graphics::supports_kitty_graphics() {
+                Some(crate::kitty_graphics::KittyWallpaperState::new())
+            } else {
+                None
+            };
         let mut guard = Self {
             terminal,
             suppress_stdout,
             fb_device: None,
+            kitty_wallpaper,
             default_bg: Color::Black,
             keep_alt_on_drop,
             keyboard_enhanced,
@@ -214,6 +223,7 @@ impl TerminalGuard {
         if fb_device.is_some() {
             guard.set_framebuffer(fb_device);
         }
+        crate::tty_mouse::acquire();
         Ok(guard)
     }
 
@@ -236,6 +246,7 @@ impl TerminalGuard {
         let _ = self.terminal.backend_mut().flush();
         self.fb_device = fb;
         self.suppress_stdout.store(active, Ordering::Relaxed);
+        crate::tty_mouse::set_framebuffer_active(active);
     }
 
     /// Returns a mutable reference to the attached framebuffer device, if any.
@@ -246,6 +257,29 @@ impl TerminalGuard {
     /// Returns whether a direct Linux framebuffer device is currently active.
     pub fn has_framebuffer(&self) -> bool {
         self.fb_device.is_some()
+    }
+
+    /// Returns whether Kitty Graphics Protocol full-resolution wallpaper
+    /// rendering is active (Kitty, Ghostty, WezTerm; inactive when `/dev/fb0`
+    /// is attached).
+    pub fn supports_kitty_wallpaper(&self) -> bool {
+        self.kitty_wallpaper.is_some() && self.fb_device.is_none()
+    }
+
+    /// Updates the Kitty Graphics Protocol background wallpaper configuration.
+    /// Has no effect on terminals that do not support the Kitty Graphics Protocol.
+    pub fn set_kitty_wallpaper(
+        &mut self,
+        config: Option<&bashmenu_core::WallpaperConfig>,
+        theme_bg: Color,
+    ) {
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.set_config(config.cloned(), theme_bg);
+            if !kw.is_enabled() {
+                kw.clear(self.terminal.backend_mut());
+                let _ = self.terminal.backend_mut().flush();
+            }
+        }
     }
 
     /// Returns whether the active Linux framebuffer device has a loaded
@@ -285,8 +319,26 @@ impl TerminalGuard {
     where
         F: FnOnce(&mut Frame<'_>),
     {
+        self.draw_with_fb_overlays(&[], render_callback)
+    }
+
+    /// Renders a frame and composites any pre-converted `/dev/fb0` inline pixel
+    /// overlays in one single backbuffer pass and one `/dev/fb0` flush.
+    pub fn draw_with_fb_overlays<F>(
+        &mut self,
+        overlays: &[crate::framebuffer::FbInlineOverlay<'_>],
+        render_callback: F,
+    ) -> io::Result<()>
+    where
+        F: FnOnce(&mut Frame<'_>),
+    {
         let has_fb = self.fb_device.is_some();
         if !has_fb {
+            if let Some(ref mut kw) = self.kitty_wallpaper {
+                if let Ok(sz) = self.terminal.size() {
+                    kw.sync_to_writer(self.terminal.backend_mut(), sz.width, sz.height);
+                }
+            }
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026h\x1b[0m");
         }
         let fb_opt = self.fb_device.as_mut();
@@ -296,7 +348,15 @@ impl TerminalGuard {
             .draw(|f| {
                 render_callback(f);
                 if let Some(fb) = fb_opt {
-                    fb.render_buffer(f.buffer_mut(), default_bg);
+                    fb.render_buffer_with_overlays(f.buffer_mut(), default_bg, overlays);
+                } else if crate::tty_mouse::needs_software_cell_cursor() {
+                    if let Some((cx, cy)) = crate::tty_mouse::cursor_cell() {
+                        let area = f.area();
+                        if cx < area.width && cy < area.height {
+                            let cell = &mut f.buffer_mut()[(cx, cy)];
+                            cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
+                        }
+                    }
                 }
             })
             .map(|_| ());
@@ -442,6 +502,7 @@ impl TerminalGuard {
         while event::poll(Duration::ZERO).unwrap_or(false) {
             let _ = event::read();
         }
+        crate::tty_mouse::drain_queued_events();
     }
 
     /// Suspends terminal raw mode while remaining on alternate screen.
@@ -452,6 +513,9 @@ impl TerminalGuard {
         F: FnOnce() -> io::Result<R>,
     {
         let had_fb = self.fb_device.is_some();
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.clear(self.terminal.backend_mut());
+        }
         if let Some(ref mut fb) = self.fb_device {
             fb.clear(0, 0, 0);
         }
@@ -474,7 +538,9 @@ impl TerminalGuard {
         let prev_env = std::env::var("BASHMENU_CHILD_ALT").ok();
         std::env::set_var("BASHMENU_CHILD_ALT", "1");
 
+        crate::tty_mouse::pause();
         let result = action();
+        crate::tty_mouse::resume();
 
         match prev_env {
             Some(v) => std::env::set_var("BASHMENU_CHILD_ALT", v),
@@ -513,6 +579,9 @@ impl TerminalGuard {
         F: FnOnce() -> io::Result<R>,
     {
         let had_fb = self.fb_device.is_some();
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.clear(self.terminal.backend_mut());
+        }
         if let Some(ref mut fb) = self.fb_device {
             fb.clear(0, 0, 0);
         }
@@ -535,7 +604,9 @@ impl TerminalGuard {
         let _ = self.terminal.backend_mut().flush();
 
         // 2. Execute closure
+        crate::tty_mouse::pause();
         let result = action();
+        crate::tty_mouse::resume();
 
         // 3. Re-enter alternate screen and raw mode
         ensure_terminal_sane();
@@ -1893,6 +1964,11 @@ pub(crate) fn apply_transition_out_frame(
 impl Drop for TerminalGuard {
     /// Restores terminal raw mode, cursor visibility, and alternate screen.
     fn drop(&mut self) {
+        crate::tty_mouse::release();
+        crate::tty_mouse::set_framebuffer_active(false);
+        if let Some(ref mut kw) = self.kitty_wallpaper {
+            kw.clear(self.terminal.backend_mut());
+        }
         let had_fb = self.fb_device.is_some();
         if let Some(ref mut fb) = self.fb_device {
             fb.clear(0, 0, 0);

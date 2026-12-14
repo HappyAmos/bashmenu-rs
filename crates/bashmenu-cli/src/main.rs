@@ -34,13 +34,14 @@ use bashmenu_core::{
 use bashmenu_tui::{
     install_panic_hook, is_framebuffer_available, ColorTier, ConfirmChoice, ConfirmModal,
     FilePickerModal, FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal,
-    ModalAnimation, NoteConflictChoice, NoteConflictModal, NoteEditorAction, NoteEditorModal,
-    NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles, ShortcutDispatchResult,
-    ShortcutDispatcher, StreamOutputAction, StreamOutputModal, TerminalGuard, ThemeActivity,
-    ThemePickerModal, ToastRack, ToggleChoice, ToggleModal, TransitionEffect, TransitionSpeed,
+    ModalAnimation, MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal,
+    NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal,
+    ResolvedThemeStyles, ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction,
+    StreamOutputModal, TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice,
+    ToggleModal, TransitionEffect, TransitionSpeed, TtyMouseConfig,
 };
 use clap::Parser;
-use crossterm::event::{self, Event, KeyCode};
+use crossterm::event::{Event, KeyCode};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -209,7 +210,7 @@ fn resolve_configured_theme<'a>(
 #[command(
     name = "bashmenu",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Modern, high-performance terminal menu system in Rust"
 )]
 struct Cli {
@@ -272,6 +273,250 @@ struct Cli {
     /// Alias for --imarkdown (run an interactive Markdown/HTML document)
     #[arg(long = "imh", value_name = "FILE", conflicts_with = "imarkdown")]
     imh: Option<PathBuf>,
+
+    /// Update BashMenu-RS in-place (auto-detects binary vs git-clone vs dpkg install)
+    #[arg(long = "update")]
+    update: bool,
+
+    /// With --update: pull the rolling `nightly` pre-release channel
+    #[arg(long = "nightly", conflicts_with = "weekly")]
+    nightly: bool,
+
+    /// With --update: pull the latest weekly/stable release channel (default)
+    #[arg(long = "weekly", visible_alias = "stable", conflicts_with = "nightly")]
+    weekly: bool,
+
+    /// With --update: install a specific release tag (e.g. `v0.1.15`)
+    #[arg(long = "update-version", value_name = "TAG")]
+    update_version: Option<String>,
+
+    /// With --update: interactively merge newly added default menu items into bashmenu.mnu
+    #[arg(long = "merge", visible_alias = "merge-menu")]
+    merge: bool,
+
+    /// With --update: replace user menu with latest vanilla template (saves .bak backup)
+    #[arg(long = "update-menu")]
+    update_menu: bool,
+
+    /// With --update: force pre-built binary update even if a git-clone install is detected
+    #[arg(long = "force-binary")]
+    force_binary: bool,
+}
+
+/// Detected installation provenance recorded by `install.sh` in `.install-meta`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InstallSource {
+    /// Pre-built release bundle installed via `get.sh`.
+    Binary,
+    /// Local git repository checkout at `PathBuf`.
+    Git(PathBuf),
+    /// Non-git local source build.
+    Source,
+    /// System package managed by `dpkg`/`apt`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Dpkg,
+}
+
+/// Parses `~/.config/bashmenu/.install-meta` contents into an [`InstallSource`].
+fn parse_install_meta(content: &str) -> InstallSource {
+    let mut mode = None;
+    let mut repo_dir = None;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(v) = trimmed.strip_prefix("mode=") {
+            mode = Some(v.trim());
+        } else if let Some(v) = trimmed.strip_prefix("repo_dir=") {
+            let p = v.trim();
+            if !p.is_empty() {
+                repo_dir = Some(PathBuf::from(p));
+            }
+        }
+    }
+    match mode {
+        Some("git") => match repo_dir {
+            Some(dir) => InstallSource::Git(dir),
+            None => InstallSource::Source,
+        },
+        Some("source") => InstallSource::Source,
+        _ => InstallSource::Binary,
+    }
+}
+
+/// Builds the argument list passed to `get.sh` for a binary self-update.
+fn build_get_sh_args(
+    nightly: bool,
+    version: Option<&str>,
+    merge: bool,
+    update_menu: bool,
+    yes: bool,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(tag) = version.filter(|s| !s.trim().is_empty()) {
+        args.push("--version".to_string());
+        args.push(tag.trim().to_string());
+    } else if nightly {
+        args.push("--nightly".to_string());
+    } else {
+        args.push("--weekly".to_string());
+    }
+    if merge {
+        args.push("--merge".to_string());
+    } else if update_menu {
+        args.push("--update-menu".to_string());
+    } else {
+        args.push("--binaries-only".to_string());
+    }
+    if yes {
+        args.push("-y".to_string());
+    }
+    args
+}
+
+/// Detects whether this BashMenu-RS installation came from `dpkg`, a local git
+/// clone, or a pre-built release bundle.
+fn detect_install_source() -> InstallSource {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if exe.starts_with("/usr/bin") {
+                if let Ok(status) = std::process::Command::new("dpkg")
+                    .arg("-S")
+                    .arg(&exe)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                {
+                    if status.success() {
+                        return InstallSource::Dpkg;
+                    }
+                }
+            }
+        }
+    }
+
+    let meta_path = bashmenu_core::get_user_config_dir().join(".install-meta");
+    if let Ok(content) = std::fs::read_to_string(&meta_path) {
+        return parse_install_meta(&content);
+    }
+    InstallSource::Binary
+}
+
+/// Executes `bm --update` according to the detected installation provenance.
+fn run_self_update(cli: &Cli) -> Result<()> {
+    let source = detect_install_source();
+    match source {
+        InstallSource::Dpkg => {
+            println!("BashMenu-RS appears to be installed as a system Debian package (dpkg/apt).");
+            println!(
+                "Please update it using your system package manager or install a newer .deb release."
+            );
+            return Ok(());
+        }
+        InstallSource::Git(ref repo_dir) if !cli.force_binary => {
+            if !repo_dir.join(".git").exists() {
+                eprintln!(
+                    "Recorded git checkout at '{}' no longer exists. Re-run with --force-binary to switch to pre-built binaries.",
+                    repo_dir.display()
+                );
+                std::process::exit(1);
+            }
+            println!(
+                "==> Detected git-clone installation at {}",
+                repo_dir.display()
+            );
+            println!("==> Running git pull --ff-only...");
+            let pull = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo_dir)
+                .args(["pull", "--ff-only"])
+                .status()?;
+            if !pull.success() {
+                eprintln!(
+                    "git pull failed (local uncommitted changes or diverged branch). Resolve in '{}' or run with --force-binary.",
+                    repo_dir.display()
+                );
+                std::process::exit(1);
+            }
+            let mut install_args: Vec<&str> = Vec::new();
+            if cli.merge {
+                install_args.push("--merge");
+            } else if cli.update_menu {
+                install_args.push("--update-menu");
+            } else {
+                install_args.push("--binaries-only");
+            }
+            if cli.yes {
+                install_args.push("-y");
+            }
+            println!(
+                "==> Running {}/install.sh {}...",
+                repo_dir.display(),
+                install_args.join(" ")
+            );
+            let status = std::process::Command::new("sh")
+                .arg(repo_dir.join("install.sh"))
+                .args(&install_args)
+                .status()?;
+            if !status.success() {
+                std::process::exit(status.code().unwrap_or(1));
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    // Pre-built binary update via get.sh (uses `dev` branch get.sh when --nightly is set).
+    let repo =
+        std::env::var("BASHMENU_REPO").unwrap_or_else(|_| "HappyAmos/bashmenu-rs".to_string());
+    let script_branch = if cli.nightly { "dev" } else { "main" };
+    let script_url = format!(
+        "https://raw.githubusercontent.com/{}/{}/get.sh",
+        repo, script_branch
+    );
+    let tmp_path = std::env::temp_dir().join(format!("bashmenu-update-{}.sh", std::process::id()));
+
+    println!("==> Fetching updater from {}...", script_url);
+    let dl_ok = std::process::Command::new("curl")
+        .args(["--proto", "=https", "--tlsv1.2", "-fsSL", &script_url, "-o"])
+        .arg(&tmp_path)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+        || std::process::Command::new("wget")
+            .args(["--https-only", "-qO"])
+            .arg(&tmp_path)
+            .arg(&script_url)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+    if !dl_ok || !tmp_path.exists() {
+        let _ = std::fs::remove_file(&tmp_path);
+        eprintln!(
+            "Failed to download updater script from {} (ensure curl or wget is installed and online).",
+            script_url
+        );
+        std::process::exit(1);
+    }
+
+    let args = build_get_sh_args(
+        cli.nightly,
+        cli.update_version.as_deref(),
+        cli.merge,
+        cli.update_menu,
+        cli.yes,
+    );
+    let status = std::process::Command::new("sh")
+        .arg(&tmp_path)
+        .args(&args)
+        .status();
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let exit_status = status?;
+    if !exit_status.success() {
+        std::process::exit(exit_status.code().unwrap_or(1));
+    }
+    Ok(())
 }
 
 /// Navigation action executed once a suspended interactive Markdown script completes.
@@ -528,6 +773,8 @@ enum ActiveModal {
     LayoutPicker(RadioModal),
     /// Interactive HTML note layout template picker modal (`{note_layout_picker}`)
     NoteLayoutPicker(RadioModal),
+    /// Interactive Linux TTY mouse & touchpad settings modal (`{mouse_settings}`)
+    MouseConfig(MouseConfigModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -621,6 +868,7 @@ impl ActiveModal {
             ActiveModal::LayoutPicker(m) | ActiveModal::NoteLayoutPicker(m) => {
                 m.dialog_dimensions(area)
             }
+            ActiveModal::MouseConfig(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -831,6 +1079,11 @@ fn main() -> Result<()> {
     }
 
     bashmenu_core::init_no_save_mode(cli.no_save);
+
+    // Handle headless --update CLI self-updater before launching TUI
+    if cli.update {
+        return run_self_update(&cli);
+    }
 
     // Handle headless --export / --import CLI operations before launching TUI
     if cli.export.is_some() || cli.import.is_some() {
@@ -1047,6 +1300,13 @@ fn main() -> Result<()> {
         fb.set_font(config.settings.framebuffer_font.as_deref());
     }
 
+    bashmenu_tui::tty_mouse::apply_config(TtyMouseConfig {
+        enabled: config.settings.tty_mouse_enabled.unwrap_or(true),
+        touchpad_enabled: config.settings.tty_touchpad_enabled.unwrap_or(true),
+        speed: config.settings.tty_mouse_speed.unwrap_or(1.0),
+        natural_scroll: config.settings.tty_mouse_natural_scroll.unwrap_or(false),
+    });
+
     let mut use_nerd = effective_use_nerd_fonts(
         &config,
         on_linux_console,
@@ -1190,6 +1450,9 @@ fn main() -> Result<()> {
             fb.set_wallpaper(initial_wallpaper.as_ref(), styles.background);
             menu_view.set_framebuffer_image_mode(true);
         }
+    } else if guard.supports_kitty_wallpaper() {
+        guard.set_kitty_wallpaper(initial_wallpaper.as_ref(), styles.background);
+        menu_view.set_framebuffer_image_mode(true);
     } else if fb_perm_denied {
         toast_rack.add(ToastNotification::new(
             t!("bashmenu.toast_fb_perm_msg"),
@@ -1676,7 +1939,7 @@ fn main() -> Result<()> {
             && !pending_modal_grow
             && matches!(active_modal, ActiveModal::None)
             && coalesced_events < 12
-            && event::poll(Duration::ZERO).unwrap_or(false);
+            && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
 
         if defer_redraw_for_queued_input {
             coalesced_events += 1;
@@ -1826,11 +2089,11 @@ fn main() -> Result<()> {
             has_plugins,
         );
 
-        if pending_action.is_some() || event::poll(poll_timeout)? {
+        if pending_action.is_some() || bashmenu_tui::poll_event(poll_timeout)? {
             let ev = if pending_action.is_some() {
                 Event::FocusGained
             } else {
-                event::read()?
+                bashmenu_tui::read_event()?
             };
             if matches!(ev, Event::Key(_) | Event::Mouse(_) | Event::FocusGained) {
                 last_interaction = Instant::now();
@@ -1841,6 +2104,9 @@ fn main() -> Result<()> {
                         && !shortcut_dispatcher.is_leader_pending()
                         && menu_view.handle_mouse_move(m.column, m.row, area)
                     {
+                        need_redraw = true;
+                    }
+                    if bashmenu_tui::tty_mouse::is_active() {
                         need_redraw = true;
                     }
                     continue;
@@ -1953,10 +2219,48 @@ fn main() -> Result<()> {
                             let wp_config = config.resolve_wallpaper(resolved_t);
                             if let Some(fb) = guard.framebuffer_mut() {
                                 fb.set_wallpaper(wp_config.as_ref(), styles.background);
+                            } else if guard.supports_kitty_wallpaper() {
+                                guard.set_kitty_wallpaper(wp_config.as_ref(), styles.background);
                             }
                             menu_view.set_wallpaper(wp_config);
                         }
                         active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::MouseConfig(modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => MouseConfigAction::None,
+                    };
+                    match action {
+                        MouseConfigAction::None => {}
+                        MouseConfigAction::Cancel => {
+                            active_modal = ActiveModal::None;
+                        }
+                        MouseConfigAction::Apply(new_cfg) => {
+                            config.settings.tty_mouse_enabled = Some(new_cfg.enabled);
+                            config.settings.tty_touchpad_enabled = Some(new_cfg.touchpad_enabled);
+                            config.settings.tty_mouse_speed = Some(new_cfg.speed);
+                            config.settings.tty_mouse_natural_scroll = Some(new_cfg.natural_scroll);
+                            save_config_or_toast(&config_path, &config, &mut toast_rack);
+                            menu_view.set_config(config.clone());
+                            bashmenu_tui::tty_mouse::apply_config(new_cfg);
+                            toast_rack.add(ToastNotification::new(
+                                format!(
+                                    "Mouse settings saved (speed {:.2}x, touchpad {})",
+                                    new_cfg.speed,
+                                    if new_cfg.touchpad_enabled {
+                                        "on"
+                                    } else {
+                                        "off"
+                                    }
+                                ),
+                                Some("Mouse Settings".to_string()),
+                                toast_styles.toast_timeout,
+                            ));
+                            active_modal = ActiveModal::None;
+                        }
                     }
                 }
                 ActiveModal::LayoutPicker(modal) => {
@@ -4181,6 +4485,24 @@ fn main() -> Result<()> {
                                 ),
                             );
                         }
+                        MenuAction::MouseSettings => {
+                            let cur_cfg = TtyMouseConfig {
+                                enabled: config.settings.tty_mouse_enabled.unwrap_or(true),
+                                touchpad_enabled: config
+                                    .settings
+                                    .tty_touchpad_enabled
+                                    .unwrap_or(true),
+                                speed: config.settings.tty_mouse_speed.unwrap_or(1.0),
+                                natural_scroll: config
+                                    .settings
+                                    .tty_mouse_natural_scroll
+                                    .unwrap_or(false),
+                            };
+                            active_modal = ActiveModal::MouseConfig(MouseConfigModal::new(
+                                "Linux TTY Mouse & Touchpad Settings",
+                                cur_cfg,
+                            ));
+                        }
                         MenuAction::ExportConfig => {
                             if cli.no_config {
                                 push_error_toast(
@@ -4357,6 +4679,8 @@ fn main() -> Result<()> {
                             let wp_config = config.resolve_wallpaper(active_theme);
                             if let Some(fb) = guard.framebuffer_mut() {
                                 fb.set_wallpaper(wp_config.as_ref(), styles.background);
+                            } else if guard.supports_kitty_wallpaper() {
+                                guard.set_kitty_wallpaper(wp_config.as_ref(), styles.background);
                             }
                             menu_view.set_wallpaper(wp_config);
 
@@ -5438,7 +5762,8 @@ fn main() -> Result<()> {
                                                     active_modal = ActiveModal::StreamOutput(modal);
                                                     need_redraw = true;
                                                 }
-                                                ExecutionMode::Console => {
+                                                ExecutionMode::Console
+                                                | ExecutionMode::KittyConsole => {
                                                     let is_quiet = item.quiet.unwrap_or(false);
                                                     let use_alt = item.alt_buffer.unwrap_or(true);
                                                     let trans_enabled = item.transition_enabled();
@@ -5461,37 +5786,60 @@ fn main() -> Result<()> {
                                                             );
                                                         }
                                                     }
-                                                    let run_console = || -> std::io::Result<()> {
-                                                        if use_alt {
-                                                            let mut stdout = std::io::stdout();
-                                                            let _ = stdout
-                                                                .write_all(b"\x1b[0m\x1b[H\x1b[2J");
-                                                            let _ = stdout.flush();
-                                                        }
-                                                        if !is_quiet {
-                                                            println!(
-                                                                "\n--- Running Command: {} ---\n",
-                                                                effective_cmd
+                                                    let use_fb_kitty = mode
+                                                        == ExecutionMode::KittyConsole
+                                                        && guard.has_framebuffer()
+                                                        && bashmenu_tui::should_use_fb_kitty_console(
+                                                            true,
+                                                        );
+                                                    if use_fb_kitty {
+                                                        if let Some(fb) = guard.framebuffer_mut() {
+                                                            let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
+                                                                &effective_cmd,
+                                                                None,
+                                                                fb,
+                                                                styles.background,
                                                             );
+                                                            fb.invalidate_cache();
                                                         }
-                                                        let _ = Command::new("/bin/bash")
-                                                            .arg("-c")
-                                                            .arg(&effective_cmd)
-                                                            .status();
-                                                        if !is_quiet {
-                                                            println!("\n--------------------------------------------------");
-                                                            print!("Press [ENTER] to return to menu...");
-                                                            let _ = std::io::stdout().flush();
-                                                            let mut input = String::new();
-                                                            let _ = std::io::stdin()
-                                                                .read_line(&mut input);
-                                                        }
-                                                        Ok(())
-                                                    };
-                                                    if use_alt {
-                                                        let _ = guard.suspend_keep_alt(run_console);
                                                     } else {
-                                                        let _ = guard.suspend(run_console);
+                                                        let run_console =
+                                                            || -> std::io::Result<()> {
+                                                                if use_alt {
+                                                                    let mut stdout =
+                                                                        std::io::stdout();
+                                                                    let _ = stdout.write_all(
+                                                                        b"\x1b[0m\x1b[H\x1b[2J",
+                                                                    );
+                                                                    let _ = stdout.flush();
+                                                                }
+                                                                if !is_quiet {
+                                                                    println!(
+                                                                        "\n--- Running Command: {} ---\n",
+                                                                        effective_cmd
+                                                                    );
+                                                                }
+                                                                let _ = Command::new("/bin/bash")
+                                                                    .arg("-c")
+                                                                    .arg(&effective_cmd)
+                                                                    .status();
+                                                                if !is_quiet {
+                                                                    println!("\n--------------------------------------------------");
+                                                                    print!("Press [ENTER] to return to menu...");
+                                                                    let _ =
+                                                                        std::io::stdout().flush();
+                                                                    let mut input = String::new();
+                                                                    let _ = std::io::stdin()
+                                                                        .read_line(&mut input);
+                                                                }
+                                                                Ok(())
+                                                            };
+                                                        if use_alt {
+                                                            let _ =
+                                                                guard.suspend_keep_alt(run_console);
+                                                        } else {
+                                                            let _ = guard.suspend(run_console);
+                                                        }
                                                     }
                                                     last_interaction = Instant::now();
                                                     if trans_enabled {
@@ -5577,6 +5925,9 @@ fn render_active_modal_into(
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::LayoutPicker(modal) | ActiveModal::NoteLayoutPicker(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::MouseConfig(modal) => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Input(modal) => {
@@ -5771,5 +6122,33 @@ mod tests {
         theme.layout = None;
         cfg.settings.layout = None;
         assert_eq!(resolve_layout_name(&cfg, Some(&theme)), None);
+    }
+
+    #[test]
+    fn test_parse_install_meta_and_build_get_sh_args() {
+        assert_eq!(parse_install_meta("mode=binary\n"), InstallSource::Binary);
+        assert_eq!(
+            parse_install_meta("mode=git\nrepo_dir=/home/user/bashmenu-rs\n"),
+            InstallSource::Git(PathBuf::from("/home/user/bashmenu-rs"))
+        );
+        assert_eq!(parse_install_meta("mode=source\n"), InstallSource::Source);
+        assert_eq!(parse_install_meta(""), InstallSource::Binary);
+
+        assert_eq!(
+            build_get_sh_args(true, None, false, false, false),
+            vec!["--nightly", "--binaries-only"]
+        );
+        assert_eq!(
+            build_get_sh_args(true, None, true, false, true),
+            vec!["--nightly", "--merge", "-y"]
+        );
+        assert_eq!(
+            build_get_sh_args(false, None, false, true, false),
+            vec!["--weekly", "--update-menu"]
+        );
+        assert_eq!(
+            build_get_sh_args(false, Some("v0.1.15"), false, false, false),
+            vec!["--version", "v0.1.15", "--binaries-only"]
+        );
     }
 }

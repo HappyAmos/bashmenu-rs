@@ -1,0 +1,486 @@
+//! Full-resolution terminal background wallpaper rendering via the
+//! **Kitty Graphics Protocol** (supported by Kitty, Ghostty, and WezTerm).
+//!
+//! Renders the configured wallpaper image behind the TUI text layer (`z=-1`)
+//! using PNG-encoded base64 APC chunks (`\x1b_G...;\x1b\\`). Menu background
+//! cells with `Color::Reset` become transparent so crisp vector text and Nerd
+//! Fonts float directly over the full-resolution image, while modals, toasts,
+//! and highlight bars remain opaque on top.
+
+use crate::clipboard::base64_encode;
+use crate::wallpaper::{color_to_rgb, resolve_wallpaper_path, scale_image};
+use bashmenu_core::WallpaperConfig;
+use image::{ImageFormat, Rgb};
+use ratatui::style::Color;
+use std::io::{self, Cursor, Write};
+
+/// Fixed Kitty Graphics Protocol image/placement ID reserved for the wallpaper.
+pub const KITTY_WALLPAPER_IMAGE_ID: u32 = 1;
+
+/// Kitty Graphics Protocol z-index below `INT32_MIN / 2` (`-1073741824`) so
+/// Kitty draws the wallpaper *below* non-default cell background colors.
+/// Cells with `Color::Reset` remain transparent over the photo, while modals,
+/// toasts, and highlight bars stay 100% solid and opaque on top.
+pub const KITTY_WALLPAPER_Z_INDEX: i32 = -1_073_741_825;
+
+/// Maximum base64 payload bytes per Kitty Graphics Protocol chunk (spec limit: 4096).
+const KITTY_CHUNK_SIZE: usize = 4096;
+
+/// Pure helper evaluating whether the terminal environment supports the
+/// Kitty Graphics Protocol without mutating global state.
+pub fn evaluate_kitty_graphics_env(
+    term: Option<&str>,
+    term_program: Option<&str>,
+    kitty_window_id: Option<&str>,
+    ghostty_resources_dir: Option<&str>,
+    disable_flag: bool,
+    is_linux_console: bool,
+) -> bool {
+    if disable_flag || is_linux_console {
+        return false;
+    }
+    if kitty_window_id.is_some_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
+    if ghostty_resources_dir.is_some_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
+    if let Some(t) = term {
+        let lower = t.trim().to_ascii_lowercase();
+        if lower.contains("kitty") || lower.contains("ghostty") {
+            return true;
+        }
+    }
+    if let Some(tp) = term_program {
+        let lower = tp.trim().to_ascii_lowercase();
+        if lower == "ghostty" || lower == "wezterm" || lower == "kitty" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if the current terminal emulator supports the Kitty Graphics
+/// Protocol (Kitty, Ghostty, or WezTerm) and `BASHMENU_KITTY_GRAPHICS_DISABLE`
+/// is not set to `"1"`.
+pub fn supports_kitty_graphics() -> bool {
+    let disable = std::env::var("BASHMENU_KITTY_GRAPHICS_DISABLE").as_deref() == Ok("1");
+    let is_console = crate::framebuffer::is_linux_console();
+    let term = std::env::var("TERM").ok();
+    let term_program = std::env::var("TERM_PROGRAM").ok();
+    let kitty_wid = std::env::var("KITTY_WINDOW_ID").ok();
+    let ghostty_dir = std::env::var("GHOSTTY_RESOURCES_DIR").ok();
+    evaluate_kitty_graphics_env(
+        term.as_deref(),
+        term_program.as_deref(),
+        kitty_wid.as_deref(),
+        ghostty_dir.as_deref(),
+        disable,
+        is_console,
+    )
+}
+
+/// Encodes `png_bytes` into a Kitty Graphics Protocol APC sequence that
+/// transmits and displays the image at cell `(1, 1)` spanning `cols × rows`
+/// behind all text (`z=-1`), using `q=2` quiet mode and `C=1` (no cursor move).
+pub fn encode_kitty_wallpaper_sequence(png_bytes: &[u8], cols: u16, rows: u16) -> Vec<u8> {
+    let b64 = base64_encode(png_bytes);
+    let b64_bytes = b64.as_bytes();
+    let mut out = Vec::with_capacity(b64_bytes.len() + 256);
+
+    // Save cursor, move to top-left (1,1), emit chunked image, restore cursor.
+    out.extend_from_slice(b"\x1b[s\x1b[1;1H");
+
+    if b64_bytes.is_empty() {
+        out.extend_from_slice(b"\x1b[u");
+        return out;
+    }
+
+    let chunks: Vec<&[u8]> = b64_bytes.chunks(KITTY_CHUNK_SIZE).collect();
+    let last_idx = chunks.len().saturating_sub(1);
+    for (idx, chunk) in chunks.into_iter().enumerate() {
+        let more = if idx < last_idx { 1 } else { 0 };
+        if idx == 0 {
+            let header = format!(
+                "\x1b_Ga=T,f=100,i={},p=1,z={},c={},r={},C=1,q=2,m={};",
+                KITTY_WALLPAPER_IMAGE_ID, KITTY_WALLPAPER_Z_INDEX, cols, rows, more
+            );
+            out.extend_from_slice(header.as_bytes());
+        } else {
+            let header = format!("\x1b_Gm={},q=2;", more);
+            out.extend_from_slice(header.as_bytes());
+        }
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(b"\x1b\\");
+    }
+
+    out.extend_from_slice(b"\x1b[u");
+    out
+}
+
+/// Returns the Kitty Graphics Protocol escape sequence that deletes the
+/// background wallpaper image (id [`KITTY_WALLPAPER_IMAGE_ID`]).
+pub fn kitty_delete_wallpaper_sequence() -> &'static [u8] {
+    b"\x1b_Ga=d,d=i,i=1,q=2\x1b\\"
+}
+
+/// Transmits `png_bytes` into Kitty's image cache under `image_id` (`a=t`)
+/// without displaying it yet, so subsequent scroll placements only send a
+/// tiny `a=p` command with zero re-upload.
+pub fn encode_kitty_transmit_png(image_id: u32, png_bytes: &[u8]) -> Vec<u8> {
+    let b64 = base64_encode(png_bytes);
+    let b64_bytes = b64.as_bytes();
+    if b64_bytes.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(b64_bytes.len() + 128);
+    let chunks: Vec<&[u8]> = b64_bytes.chunks(KITTY_CHUNK_SIZE).collect();
+    let last_idx = chunks.len().saturating_sub(1);
+    for (idx, chunk) in chunks.into_iter().enumerate() {
+        let more = if idx < last_idx { 1 } else { 0 };
+        if idx == 0 {
+            let header = format!("\x1b_Ga=t,f=100,i={},q=2,m={};", image_id, more);
+            out.extend_from_slice(header.as_bytes());
+        } else {
+            let header = format!("\x1b_Gm={},q=2;", more);
+            out.extend_from_slice(header.as_bytes());
+        }
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(b"\x1b\\");
+    }
+    out
+}
+
+/// Places an already-transmitted Kitty image (`image_id`) at 1-based terminal
+/// coordinates `(screen_row, screen_col)` with source vertical crop
+/// `(crop_y, crop_h)` spanning `(cols, rows)` terminal cells (`C=1`, `q=2`).
+#[allow(clippy::too_many_arguments)]
+pub fn encode_kitty_place_cropped(
+    image_id: u32,
+    screen_row_1based: u16,
+    screen_col_1based: u16,
+    crop_y: u32,
+    crop_h: u32,
+    img_w: u32,
+    cols: u16,
+    rows: u16,
+) -> Vec<u8> {
+    format!(
+        "\x1b[s\x1b[{};{}H\x1b_Ga=p,i={},p=1,x=0,y={},w={},h={},c={},r={},C=1,q=2\x1b\\\x1b[u",
+        screen_row_1based.max(1),
+        screen_col_1based.max(1),
+        image_id,
+        crop_y,
+        img_w.max(1),
+        crop_h.max(1),
+        cols.max(1),
+        rows.max(1),
+    )
+    .into_bytes()
+}
+
+/// Deletes all currently visible Kitty image placements on screen while keeping
+/// uploaded PNG data cached in Kitty's memory (lowercase `d=a`).
+pub fn kitty_clear_placements_sequence() -> &'static [u8] {
+    b"\x1b_Ga=d,d=a,q=2\x1b\\"
+}
+
+/// Deletes all Kitty image placements AND frees all uploaded image data from
+/// Kitty's memory (uppercase `d=A`).
+pub fn kitty_free_all_images_sequence() -> &'static [u8] {
+    b"\x1b_Ga=d,d=A,q=2\x1b\\"
+}
+
+/// Queries the terminal's cell pixel dimensions `(cell_w_px, cell_h_px)`,
+/// falling back to `(10, 20)` when the terminal does not report pixel size.
+pub fn query_terminal_cell_pixel_size() -> (u32, u32) {
+    if let Ok(ws) = crossterm::terminal::window_size() {
+        if ws.width > 0 && ws.height > 0 && ws.columns > 0 && ws.rows > 0 {
+            let cw = ((ws.width as u32) / (ws.columns as u32)).clamp(4, 64);
+            let ch = ((ws.height as u32) / (ws.rows as u32)).clamp(8, 128);
+            return (cw, ch);
+        }
+    }
+    (10, 20)
+}
+
+/// Queries the terminal's pixel dimensions `(width_px, height_px)` for the
+/// given `(cols, rows)` cell grid, falling back to `cols*10 × rows*20` (capped
+/// at 1920×1080) when the terminal does not report pixel dimensions.
+fn query_terminal_pixel_size(cols: u16, rows: u16) -> (u32, u32) {
+    if let Ok(ws) = crossterm::terminal::window_size() {
+        if ws.width > 0 && ws.height > 0 {
+            return ((ws.width as u32).min(2560), (ws.height as u32).min(1440));
+        }
+    }
+    let fallback_w = ((cols as u32).max(1) * 10).clamp(320, 1920);
+    let fallback_h = ((rows as u32).max(1) * 20).clamp(200, 1080);
+    (fallback_w, fallback_h)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KittyWallpaperCacheKey {
+    image_path: String,
+    cols: u16,
+    rows: u16,
+    pixel_w: u32,
+    pixel_h: u32,
+    theme_bg_rgb: (u8, u8, u8),
+    opacity_milli: u32,
+    scaling: String,
+}
+
+/// Stateful Kitty Graphics Protocol wallpaper cache and emitter owned by
+/// [`crate::TerminalGuard`].
+#[derive(Debug, Default)]
+pub struct KittyWallpaperState {
+    /// Active wallpaper configuration, if enabled.
+    config: Option<WallpaperConfig>,
+    /// Theme background color used for opacity pre-blending.
+    theme_bg: Color,
+    /// Cache key of the last successfully uploaded Kitty wallpaper.
+    uploaded_key: Option<KittyWallpaperCacheKey>,
+    /// Whether an image is currently placed on the terminal screen.
+    is_displayed: bool,
+}
+
+impl KittyWallpaperState {
+    /// Creates an empty Kitty wallpaper state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns `true` if a Kitty wallpaper is currently configured and enabled.
+    pub fn is_enabled(&self) -> bool {
+        self.config
+            .as_ref()
+            .is_some_and(|c| c.enabled && c.image.is_some())
+    }
+
+    /// Updates the desired wallpaper configuration and theme background color.
+    /// Does not write to stdout until [`Self::sync_to_writer`] is called.
+    pub fn set_config(&mut self, config: Option<WallpaperConfig>, theme_bg: Color) {
+        self.config = config;
+        self.theme_bg = theme_bg;
+    }
+
+    /// Marks the uploaded image as needing re-upload (e.g. after terminal
+    /// suspend/resume).
+    pub fn invalidate(&mut self) {
+        self.uploaded_key = None;
+        self.is_displayed = false;
+    }
+
+    /// Deletes any displayed Kitty wallpaper image from `writer`.
+    pub fn clear<W: Write>(&mut self, writer: &mut W) {
+        if self.is_displayed {
+            let _ = writer.write_all(kitty_delete_wallpaper_sequence());
+            self.is_displayed = false;
+            self.uploaded_key = None;
+        }
+    }
+
+    /// Ensures the terminal's `z=-1` Kitty wallpaper matches the current
+    /// configuration and `(cols, rows)` dimensions, uploading only on change.
+    pub fn sync_to_writer<W: Write>(&mut self, writer: &mut W, cols: u16, rows: u16) {
+        if cols == 0 || rows == 0 {
+            return;
+        }
+
+        let Some(ref cfg) = self.config else {
+            self.clear(writer);
+            return;
+        };
+        if !cfg.enabled {
+            self.clear(writer);
+            return;
+        }
+        let Some(ref img_str) = cfg.image else {
+            self.clear(writer);
+            return;
+        };
+        let Some(resolved_path) = resolve_wallpaper_path(img_str) else {
+            self.clear(writer);
+            return;
+        };
+
+        let (pixel_w, pixel_h) = query_terminal_pixel_size(cols, rows);
+        let theme_bg_rgb = if self.theme_bg == Color::Reset {
+            (0, 0, 0)
+        } else {
+            color_to_rgb(self.theme_bg)
+        };
+        let op = cfg.opacity.clamp(0.0, 1.0);
+        let op_milli = (op * 1000.0).round() as u32;
+        let scaling = cfg.scaling.to_ascii_lowercase();
+
+        let key = KittyWallpaperCacheKey {
+            image_path: resolved_path.to_string_lossy().to_string(),
+            cols,
+            rows,
+            pixel_w,
+            pixel_h,
+            theme_bg_rgb,
+            opacity_milli: op_milli,
+            scaling: scaling.clone(),
+        };
+
+        if self.is_displayed && self.uploaded_key.as_ref() == Some(&key) {
+            return;
+        }
+
+        let Ok(dyn_img) = image::open(&resolved_path) else {
+            self.clear(writer);
+            return;
+        };
+        let raw_rgb = dyn_img.to_rgb8();
+        let mut scaled = scale_image(&raw_rgb, pixel_w, pixel_h, &scaling, theme_bg_rgb);
+
+        if op_milli < 1000 {
+            let inv_op = 1.0 - op;
+            let (bg_r, bg_g, bg_b) = (
+                theme_bg_rgb.0 as f32,
+                theme_bg_rgb.1 as f32,
+                theme_bg_rgb.2 as f32,
+            );
+            for y in 0..scaled.height() {
+                for x in 0..scaled.width() {
+                    let p = scaled.get_pixel(x, y);
+                    let r = ((p[0] as f32) * op + bg_r * inv_op)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    let g = ((p[1] as f32) * op + bg_g * inv_op)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    let b = ((p[2] as f32) * op + bg_b * inv_op)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    scaled.put_pixel(x, y, Rgb([r, g, b]));
+                }
+            }
+        }
+
+        let mut png_bytes = Vec::new();
+        if image::DynamicImage::ImageRgb8(scaled)
+            .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .is_err()
+        {
+            return;
+        }
+
+        let seq = encode_kitty_wallpaper_sequence(&png_bytes, cols, rows);
+        let _ = writer.write_all(&seq);
+        let _ = writer.flush();
+        self.uploaded_key = Some(key);
+        self.is_displayed = true;
+    }
+}
+
+/// Convenience helper returning `io::Result<()>` for writing delete sequence.
+pub fn write_kitty_delete<W: Write>(writer: &mut W) -> io::Result<()> {
+    writer.write_all(kitty_delete_wallpaper_sequence())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_evaluate_kitty_graphics_env_detection() {
+        assert!(evaluate_kitty_graphics_env(
+            Some("xterm-kitty"),
+            None,
+            Some("1"),
+            None,
+            false,
+            false
+        ));
+        assert!(evaluate_kitty_graphics_env(
+            Some("xterm-256color"),
+            Some("ghostty"),
+            None,
+            None,
+            false,
+            false
+        ));
+        assert!(evaluate_kitty_graphics_env(
+            Some("xterm-256color"),
+            Some("WezTerm"),
+            None,
+            None,
+            false,
+            false
+        ));
+        // Plain gnome-terminal / xterm must NOT enable Kitty Graphics Protocol
+        assert!(!evaluate_kitty_graphics_env(
+            Some("xterm-256color"),
+            Some("gnome-terminal"),
+            None,
+            None,
+            false,
+            false
+        ));
+        // Disable flag and Linux console always force false
+        assert!(!evaluate_kitty_graphics_env(
+            Some("xterm-kitty"),
+            Some("kitty"),
+            Some("1"),
+            None,
+            true,
+            false
+        ));
+        assert!(!evaluate_kitty_graphics_env(
+            Some("xterm-kitty"),
+            Some("kitty"),
+            Some("1"),
+            None,
+            false,
+            true
+        ));
+    }
+
+    #[test]
+    fn test_encode_kitty_wallpaper_sequence_single_and_multi_chunk() {
+        let small = vec![1u8, 2, 3, 4];
+        let seq = String::from_utf8(encode_kitty_wallpaper_sequence(&small, 100, 40)).unwrap();
+        assert!(seq.starts_with(
+            "\x1b[s\x1b[1;1H\x1b_Ga=T,f=100,i=1,p=1,z=-1073741825,c=100,r=40,C=1,q=2,m=0;"
+        ));
+        assert!(seq.ends_with("\x1b\\\x1b[u"));
+
+        // Multi-chunk (> 4096 base64 bytes -> > 3072 raw bytes)
+        let large = vec![0xABu8; 4000];
+        let seq_large =
+            String::from_utf8(encode_kitty_wallpaper_sequence(&large, 120, 45)).unwrap();
+        assert!(seq_large.contains("m=1;"));
+        assert!(seq_large.contains("\x1b_Gm=0,q=2;"));
+        assert!(seq_large.ends_with("\x1b\\\x1b[u"));
+    }
+
+    #[test]
+    fn test_kitty_delete_sequence() {
+        assert_eq!(
+            kitty_delete_wallpaper_sequence(),
+            b"\x1b_Ga=d,d=i,i=1,q=2\x1b\\"
+        );
+        assert_eq!(
+            kitty_clear_placements_sequence(),
+            b"\x1b_Ga=d,d=a,q=2\x1b\\"
+        );
+        assert_eq!(kitty_free_all_images_sequence(), b"\x1b_Ga=d,d=A,q=2\x1b\\");
+    }
+
+    #[test]
+    fn test_encode_kitty_transmit_and_place_cropped() {
+        let tx = String::from_utf8(encode_kitty_transmit_png(100, &[1, 2, 3, 4])).unwrap();
+        assert!(tx.starts_with("\x1b_Ga=t,f=100,i=100,q=2,m=0;"));
+        assert!(tx.ends_with("\x1b\\"));
+
+        let pl =
+            String::from_utf8(encode_kitty_place_cropped(100, 3, 1, 40, 120, 400, 40, 6)).unwrap();
+        assert_eq!(
+            pl,
+            "\x1b[s\x1b[3;1H\x1b_Ga=p,i=100,p=1,x=0,y=40,w=400,h=120,c=40,r=6,C=1,q=2\x1b\\\x1b[u"
+        );
+    }
+}

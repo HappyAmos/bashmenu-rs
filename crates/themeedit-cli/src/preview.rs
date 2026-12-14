@@ -276,16 +276,64 @@ pub struct PreviewTabSpan {
     pub label: String,
 }
 
-/// Computes all seven preview tab labels and their clickable header X ranges.
+/// Computes all eight preview tab labels and their clickable header X ranges,
+/// choosing full, short, or compact numbered labels so every tab (including
+/// `8:Syntax`) fits within `right_area.width`.
 pub fn preview_tab_bar_layout(right_area: Rect, active: PreviewMode) -> Vec<PreviewTabSpan> {
-    let use_short = right_area.width < 88;
+    let measure_tier = |tier: u8| -> u16 {
+        // 4 ("┌─[ ") + sum(tab widths) + 3*(n-1) (" | ") + 3 (" ]┐")
+        let mut total: u16 = 4 + 3;
+        for (idx, mode) in PreviewMode::ALL.iter().copied().enumerate() {
+            if idx > 0 {
+                total = total.saturating_add(3);
+            }
+            let base: &str = match tier {
+                0 => mode.tab_label(),
+                1 => mode.short_label(),
+                _ => match mode {
+                    PreviewMode::Menu => "1",
+                    PreviewMode::TextEditor => "2",
+                    PreviewMode::Modals => "3",
+                    PreviewMode::MenuEditor => "4",
+                    PreviewMode::Toast => "5",
+                    PreviewMode::ThemeEditor => "6",
+                    PreviewMode::ShortcutEditor => "7",
+                    PreviewMode::Syntax => "8",
+                },
+            };
+            let w = base.width() as u16 + if mode == active { 4 } else { 0 };
+            total = total.saturating_add(w);
+        }
+        total
+    };
+
+    let tier = if measure_tier(0) <= right_area.width {
+        0
+    } else if measure_tier(1) <= right_area.width {
+        1
+    } else {
+        2
+    };
+
+    let right_limit = right_area
+        .x
+        .saturating_add(right_area.width.saturating_sub(1));
     let mut cur_x = right_area.x.saturating_add(4); // After "┌─[ "
     let mut tabs = Vec::with_capacity(PreviewMode::ALL.len());
     for mode in PreviewMode::ALL {
-        let base = if use_short {
-            mode.short_label()
-        } else {
-            mode.tab_label()
+        let base = match tier {
+            0 => mode.tab_label(),
+            1 => mode.short_label(),
+            _ => match mode {
+                PreviewMode::Menu => "1",
+                PreviewMode::TextEditor => "2",
+                PreviewMode::Modals => "3",
+                PreviewMode::MenuEditor => "4",
+                PreviewMode::Toast => "5",
+                PreviewMode::ThemeEditor => "6",
+                PreviewMode::ShortcutEditor => "7",
+                PreviewMode::Syntax => "8",
+            },
         };
         let label = if mode == active {
             format!("▶ {} ◀", base)
@@ -293,10 +341,12 @@ pub fn preview_tab_bar_layout(right_area: Rect, active: PreviewMode) -> Vec<Prev
             base.to_string()
         };
         let width = label.width() as u16;
+        let x_start = cur_x.min(right_limit);
+        let x_end = cur_x.saturating_add(width).min(right_limit);
         tabs.push(PreviewTabSpan {
             mode,
-            x_start: cur_x,
-            x_end: cur_x.saturating_add(width),
+            x_start,
+            x_end,
             label,
         });
         cur_x = cur_x.saturating_add(width + 3); // " | " separator
@@ -472,7 +522,7 @@ pub fn build_menu_preview_view(
             is_divider: true,
         },
         PluginDisplayRow {
-            text: " ☁️  Weather: +59°F Overcast  │  Alienware: Online".to_string(),
+            text: " \u{f0c2}  Weather: +59°F Overcast  │  Alienware: Online".to_string(),
             is_divider: false,
         },
         PluginDisplayRow {

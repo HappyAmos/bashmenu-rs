@@ -14,7 +14,7 @@ use bashmenu_tui::{
     ThemePickerModal, ToastRack, WallpaperCompositor,
 };
 use clap::Parser;
-use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -34,7 +34,7 @@ use themeedit_cli::{
 #[command(
     name = "themeedit",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Interactive visual theme editor with side-by-side token editing and multi-view previews"
 )]
 struct Cli {
@@ -992,8 +992,8 @@ fn main() -> Result<()> {
             Duration::from_millis(50)
         };
 
-        if event::poll(poll_dur)? {
-            let ev = event::read()?;
+        if bashmenu_tui::poll_event(poll_dur)? {
+            let ev = bashmenu_tui::read_event()?;
 
             if let Event::Mouse(m) = &ev {
                 if m.kind == MouseEventKind::Moved {
@@ -1003,6 +1003,9 @@ fn main() -> Result<()> {
                     if matches!(active_modal, ActiveModal::None)
                         && footer_hover.handle_mouse_move(m.column, m.row, in_gutter && has_hidden)
                     {
+                        need_redraw = true;
+                    }
+                    if bashmenu_tui::tty_mouse::is_active() {
                         need_redraw = true;
                     }
                     continue;
@@ -4371,30 +4374,41 @@ mod tests {
 
     #[test]
     fn test_resolve_clicked_preview_tab_switches_to_exact_tab() {
-        let right_area = Rect::new(43, 2, 100, 24);
-        let tabs = preview_tab_bar_layout(right_area, PreviewMode::Menu);
-        assert_eq!(tabs.len(), PreviewMode::ALL.len());
-        for tab in &tabs {
-            let mid_x = tab.x_start + (tab.x_end - tab.x_start) / 2;
+        for width in [60u16, 92, 100, 110] {
+            let right_area = Rect::new(43, 2, width, 24);
+            let tabs = preview_tab_bar_layout(right_area, PreviewMode::Menu);
+            assert_eq!(tabs.len(), PreviewMode::ALL.len());
+            for tab in &tabs {
+                assert!(
+                    tab.x_end > tab.x_start && tab.x_end < right_area.x + right_area.width,
+                    "Tab {:?} ({:?}) must fit inside width={width} (got {}..{}, right={})",
+                    tab.mode,
+                    tab.label,
+                    tab.x_start,
+                    tab.x_end,
+                    right_area.x + right_area.width
+                );
+                let mid_x = tab.x_start + (tab.x_end - tab.x_start) / 2;
+                assert_eq!(
+                    resolve_clicked_preview_tab(mid_x, right_area.y, right_area, PreviewMode::Menu),
+                    Some(tab.mode),
+                    "Clicking tab {:?} at x={} (width={width}) must switch directly to {:?}",
+                    tab.mode,
+                    mid_x,
+                    tab.mode
+                );
+            }
+            // Clicking a non-header row returns None
             assert_eq!(
-                resolve_clicked_preview_tab(mid_x, right_area.y, right_area, PreviewMode::Menu),
-                Some(tab.mode),
-                "Clicking tab {:?} at x={} must switch directly to {:?}",
-                tab.mode,
-                mid_x,
-                tab.mode
+                resolve_clicked_preview_tab(
+                    tabs[0].x_start,
+                    right_area.y + 1,
+                    right_area,
+                    PreviewMode::Menu
+                ),
+                None
             );
         }
-        // Clicking a non-header row returns None
-        assert_eq!(
-            resolve_clicked_preview_tab(
-                tabs[0].x_start,
-                right_area.y + 1,
-                right_area,
-                PreviewMode::Menu
-            ),
-            None
-        );
     }
 
     #[test]

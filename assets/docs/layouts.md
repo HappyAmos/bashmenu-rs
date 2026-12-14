@@ -5,7 +5,7 @@
 
 - [← Documentation Index](index.md)
 - [1. Overview](#overview)
-- [2. All 16 Layout Types & Required Parts](#layout-types)
+- [2. All 17 Layout Types & Required Parts](#layout-types)
 - [3. Valid HTML Tags & Arbitrary Extra HTML](#valid-tags)
 - [4. Valid Attributes & Properties](#valid-attributes)
 - [5. Border-Aware `height="auto"`](#border-aware-auto)
@@ -25,12 +25,12 @@ data slots directly to terminal regions.
 ---
 
 <a id="layout-types"></a>
-## 2. All 16 Layout Types & Required Parts
+## 2. All 17 Layout Types & Required Parts
 
-BashMenu validates **16 distinct layout families**: **7 application layouts**
-and **9 modal layouts**. Each family has required markers and rejects signature
-slots belonging to other families so templates cannot be loaded into the wrong
-screen.
+BashMenu validates **17 distinct layout families**: **7 application layouts**
+and **10 modal layouts**. Each family has required markers and rejects
+signature slots belonging to other families so templates cannot be loaded into
+the wrong screen.
 
 ### Application Layouts (7)
 
@@ -79,7 +79,7 @@ screen.
      not define `<tbody id="menu">`.
    - **Optional:** `data-slot="leader"` and `data-slot="footer"`.
 
-### Modal Layouts (9)
+### Modal Layouts (10)
 
 Modal layouts use `<object type="..." />` (or `data-slot="..."`) placeholders.
 Each modal kind rejects app layout slots and every sibling modal kind's
@@ -94,6 +94,7 @@ primary signature slot (listed first below):
 | `modal-gridpicker.html` | 16x16 grid picker | `grid-surface`, `grid-status` |
 | `modal-itemedit.html` | Menu item edit | `item-type-bar`, `item-form` (optional: `modal-buttons`, `modal-footer`) |
 | `modal-leaders.html` | Leader settings | `leader-key`, `leader-timeout`, `leader-popup-toggle` (optional: `leader-error`, `modal-buttons`, `modal-footer`) |
+| `modal-mouse.html` | Mouse settings | `mouse-enabled`, `mouse-touchpad`, `mouse-speed`, `mouse-natural-scroll`, `mouse-status` (optional: `modal-buttons`, `modal-footer`) |
 | `modal-shortcutedit.html` | Shortcut edit | `sc-desc`, `sc-key`, `sc-type`, `sc-target`, `sc-mode`, `sc-flags` (optional: `sc-prefix`, `sc-win-size`, `sc-error`, `modal-buttons`, `modal-footer`) |
 | `modal-spellcheck.html` | Spell check | `spell-word`, `spell-context`, `spell-suggestions` (optional: `modal-buttons`, `modal-footer`) |
 
@@ -290,7 +291,7 @@ and assign validated templates for all apps and modals. Selecting
 ### Validating Templates with `ymlcheck -H`
 
 Run `ymlcheck -H` (or `ymlcheck --layout`) on any `.html` file to validate its
-syntax and verify it against all 16 app and modal layout families:
+syntax and verify it against all 17 app and modal layout families:
 
 ```bash
 ymlcheck -H ~/.config/bashmenu/layouts/my-menu.html

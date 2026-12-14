@@ -23,8 +23,11 @@ Downloads and verifies a pre-built BashMenu-RS release tarball from GitHub
 Releases, then delegates installation to the bundle's ./install.sh.
 
 Options:
-  -v, --version TAG       Install a specific release tag (e.g. v0.1.14; default: latest)
+  -v, --version TAG       Install a specific release tag (e.g. v0.1.15; default: latest)
+      --nightly           Install the rolling nightly pre-release (same as --version nightly)
+      --weekly, --stable  Install the latest stable/weekly release (default)
       --target TRIPLE     Override detected Rust target triple
+      --binaries-only     Update binaries, assets, locales, and man page without touching user configs
       --merge             Pass --merge to install.sh (merge new menu items)
       --update-menu       Pass --update-menu to install.sh
       --overwrite         Pass --overwrite to install.sh (backs up ~/.config/bashmenu first)
@@ -48,6 +51,14 @@ while [ "$#" -gt 0 ]; do
             VERSION="${1#*=}"
             shift
             ;;
+        --nightly)
+            VERSION="nightly"
+            shift
+            ;;
+        --weekly|--stable)
+            VERSION=""
+            shift
+            ;;
         --target)
             if [ "$#" -lt 2 ]; then
                 echo "Error: --target requires a target triple argument." >&2
@@ -60,7 +71,7 @@ while [ "$#" -gt 0 ]; do
             TARGET_OVERRIDE="${1#*=}"
             shift
             ;;
-        --merge|--merge-menu|--update-menu|--reset-menu|--overwrite|-y|--yes|--notify)
+        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--overwrite|-y|--yes|--notify)
             INSTALL_ARGS="$INSTALL_ARGS $1"
             shift
             ;;

@@ -303,6 +303,7 @@ impl ShortcutEntry {
                 ExecutionMode::Console => "console",
                 ExecutionMode::Streaming => "streaming",
                 ExecutionMode::Interactive => "interactive",
+                ExecutionMode::KittyConsole => "kitty_console",
             };
             extra.insert(
                 "exec_mode".to_string(),
@@ -403,6 +404,7 @@ impl ShortcutEntry {
                 ExecutionMode::Streaming => "[STR]",
                 ExecutionMode::Interactive => "[INT]",
                 ExecutionMode::Console => "[CON]",
+                ExecutionMode::KittyConsole => "[KTY]",
             },
         }
     }

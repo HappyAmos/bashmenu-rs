@@ -838,7 +838,11 @@ impl FilePickerModal {
             let row_y = list_y + (idx - self.scroll_offset) as u16;
             let is_selected = idx == self.selected_idx;
 
-            let icon = if item.is_dir { "📁 " } else { "📄 " };
+            let icon = if item.is_dir {
+                "\u{f07b} "
+            } else {
+                "\u{f0f6} "
+            };
             let style = if is_selected {
                 styles.highlight.add_modifier(Modifier::BOLD)
             } else {

@@ -15,7 +15,7 @@ use bashmenu_tui::{
     ThemeActivity, ToastRack,
 };
 use clap::Parser;
-use crossterm::event::{self, Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use menuedit_cli::{
     build_inspector_data, delete_item, export_menu_schema, find_item_mut, find_node_path,
     flatten_tree, get_type_badge, import_menu_schema, indent_item, insert_item_after,
@@ -94,7 +94,7 @@ struct FooterHitRegion {
 #[command(
     name = "menuedit",
     author,
-    version,
+    version = bashmenu_core::FULL_VERSION,
     about = "Interactive visual menu editor with side-by-side tree and property inspector"
 )]
 struct Cli {
@@ -578,310 +578,366 @@ fn main() -> Result<()> {
     let mut last_marquee_tick = std::time::Instant::now();
     let mut marquee_tracker = MarqueeTracker::default();
     let mut last_selected_idx = selected_node_idx;
+    let mut need_redraw = true;
+    let mut coalesced_events: usize = 0;
+    let mut last_size = (0u16, 0u16);
+    let mut footer_hit_regions: Vec<FooterHitRegion> = Vec::new();
+    let mut visible_nodes = Vec::new();
+    let mut cached_area = Rect::default();
+    let mut cached_geom = solve_menuedit_layout(
+        Rect::new(0, 0, 80, 24),
+        &active_layout,
+        bashmenu_core::active_locale_dir(),
+        false,
+    );
+    let mut cached_has_hidden = false;
+    let mut cached_tree_inner = pane_inner_rect(cached_geom.tree_rect, cached_geom.tree_border);
+    let mut cached_max_tree_rows = cached_tree_inner.height as usize;
 
     loop {
         if selected_node_idx != last_selected_idx {
             marquee_tracker.reset();
             last_marquee_tick = std::time::Instant::now();
             last_selected_idx = selected_node_idx;
+            need_redraw = true;
         }
         let size = guard.terminal_mut().size()?;
-        let area = Rect::new(0, 0, size.width, size.height);
-        let locale_dir = bashmenu_core::active_locale_dir();
-
-        let visible_nodes = flatten_tree(&menu, &expanded_paths);
-        if !visible_nodes.is_empty() && selected_node_idx >= visible_nodes.len() {
-            selected_node_idx = visible_nodes.len() - 1;
+        if (size.width, size.height) != last_size {
+            last_size = (size.width, size.height);
+            need_redraw = true;
         }
 
-        let items_all = get_footer_items();
-        let all_labels: Vec<&str> = items_all.iter().map(|(lbl, _)| lbl.as_str()).collect();
-        let normal_geom = solve_menuedit_layout(area, &active_layout, locale_dir, false);
-        let normal_footer_w = normal_geom.footer_rect.map_or(0, |r| r.width as usize);
-        let has_hidden = normal_footer_w > 0
-            && bashmenu_tui::has_hidden_gutter_text(&all_labels, normal_footer_w, 2);
-        let is_expanded = footer_hover.is_expanded() && has_hidden && area.height >= 12;
-        let geom = if is_expanded {
-            solve_menuedit_layout(area, &active_layout, locale_dir, true)
-        } else {
-            normal_geom
-        };
+        if need_redraw {
+            let area = Rect::new(0, 0, size.width, size.height);
+            let locale_dir = bashmenu_core::active_locale_dir();
 
-        let tree_inner = pane_inner_rect(geom.tree_rect, geom.tree_border);
-        let max_tree_rows = tree_inner.height as usize;
-        if selected_node_idx < tree_scroll {
-            tree_scroll = selected_node_idx;
-        } else if selected_node_idx >= tree_scroll + max_tree_rows && max_tree_rows > 0 {
-            tree_scroll = selected_node_idx.saturating_sub(max_tree_rows - 1);
-        }
-
-        let mut footer_hit_regions: Vec<FooterHitRegion> = Vec::new();
-
-        guard.draw(|f| {
-            let buf = f.buffer_mut();
-
-            for y in area.y..area.y + area.height {
-                for x in area.x..area.x + area.width {
-                    buf[(x, y)].reset();
-                    buf[(x, y)].set_bg(styles.background);
-                }
+            visible_nodes = flatten_tree(&menu, &expanded_paths);
+            if !visible_nodes.is_empty() && selected_node_idx >= visible_nodes.len() {
+                selected_node_idx = visible_nodes.len() - 1;
             }
 
-            let win_rect = geom.window_rect;
-            if win_rect.width == 0 || win_rect.height == 0 {
-                return;
-            }
-
-            if geom.body_shadow {
-                draw_box_drop_shadow(win_rect, area, &styles, buf);
-            }
-
-            // Root window title & border driven by menuedit.html
-            let file_name = menu_path
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "bashmenu.mnu".to_string());
-            let mod_str = if is_modified { " (Modified)" } else { "" };
-            let title_raw = active_layout
-                .title
-                .as_deref()
-                .map(|tpl| {
-                    let rendered = tpl.replace("{file}", &file_name);
-                    format!("─[ {}{} ]", rendered, mod_str)
-                })
-                .unwrap_or_else(|| format!("─[ Visual Menu Editor - {}{} ]", file_name, mod_str));
-            let title_max_w = (win_rect.width as usize).saturating_sub(6);
-            let title_vis = UnicodeWidthStr::width(title_raw.as_str());
-            let title = if title_vis > title_max_w && title_max_w > 0 {
-                get_marquee_slice(
-                    &title_raw,
-                    title_max_w,
-                    marquee_tracker.offset,
-                    &styles.marquee_char,
-                    styles.marquee_gap,
-                )
+            let items_all = get_footer_items();
+            let all_labels: Vec<&str> = items_all.iter().map(|(lbl, _)| lbl.as_str()).collect();
+            let normal_geom = solve_menuedit_layout(area, &active_layout, locale_dir, false);
+            let normal_footer_w = normal_geom.footer_rect.map_or(0, |r| r.width as usize);
+            let has_hidden = normal_footer_w > 0
+                && bashmenu_tui::has_hidden_gutter_text(&all_labels, normal_footer_w, 2);
+            let is_expanded = footer_hover.is_expanded() && has_hidden && area.height >= 12;
+            let geom = if is_expanded {
+                solve_menuedit_layout(area, &active_layout, locale_dir, true)
             } else {
-                title_raw
+                normal_geom
             };
 
-            if geom.body_border != BorderSpec::None {
-                let border_type = match geom.body_border {
-                    BorderSpec::Double => BorderType::Double,
-                    BorderSpec::Rounded => BorderType::Rounded,
-                    BorderSpec::Theme | BorderSpec::Single | BorderSpec::None => BorderType::Plain,
-                };
-                let root_block = Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(border_type)
-                    .title(title)
-                    .title_style(styles.title)
-                    .border_style(Style::default().fg(styles.border))
-                    .style(Style::default().bg(styles.background));
-                root_block.render(win_rect, buf);
+            let tree_inner = pane_inner_rect(geom.tree_rect, geom.tree_border);
+            let max_tree_rows = tree_inner.height as usize;
+            if selected_node_idx < tree_scroll {
+                tree_scroll = selected_node_idx;
+            } else if selected_node_idx >= tree_scroll + max_tree_rows && max_tree_rows > 0 {
+                tree_scroll = selected_node_idx.saturating_sub(max_tree_rows - 1);
             }
 
-            // Universal [X] close button on top right of the root editor window
-            if win_rect.width > 6 {
-                let close_x = win_rect.x + win_rect.width - 4;
-                buf.set_string(close_x, win_rect.y, "[X]", styles.window_close_button);
-            }
+            cached_area = area;
+            cached_geom = geom;
+            cached_has_hidden = has_hidden;
+            cached_tree_inner = tree_inner;
+            cached_max_tree_rows = max_tree_rows;
+        }
 
-            if win_rect.width < 20 || win_rect.height < 8 {
-                return;
-            }
+        let area = cached_area;
+        let geom = &cached_geom;
+        let has_hidden = cached_has_hidden;
+        let tree_inner = cached_tree_inner;
+        let max_tree_rows = cached_max_tree_rows;
 
-            // Tree Panel (100% positioned & bordered via menuedit.html)
-            let tree_title = geom
-                .tree_title
-                .as_deref()
-                .map(|t| format!("─[ {} ]", t))
-                .unwrap_or_else(|| "─[ Menu Structure ]".to_string());
-            render_pane_border(geom.tree_rect, geom.tree_border, &tree_title, &styles, buf);
+        let defer_redraw = need_redraw
+            && coalesced_events < 12
+            && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
 
-            let tree_text_style = resolve_layout_token(&styles, geom.tree_token.as_deref());
-            let tree_active_style = resolve_layout_token(
-                &styles,
-                geom.tree_active_token.as_deref().or(Some("highlight")),
-            )
-            .add_modifier(Modifier::BOLD);
+        if defer_redraw {
+            coalesced_events += 1;
+        } else if need_redraw {
+            coalesced_events = 0;
+            need_redraw = false;
+            let locale_dir = bashmenu_core::active_locale_dir();
+            let items_all = get_footer_items();
+            let all_labels: Vec<&str> = items_all.iter().map(|(lbl, _)| lbl.as_str()).collect();
+            footer_hit_regions.clear();
 
-            let tree_content_w = tree_inner.width;
-            for (idx, node) in visible_nodes
-                .iter()
-                .skip(tree_scroll)
-                .take(max_tree_rows)
-                .enumerate()
-            {
-                let global_idx = tree_scroll + idx;
-                let row_y = tree_inner.y + idx as u16;
-                let is_sel = global_idx == selected_node_idx;
+            guard.draw(|f| {
+                let buf = f.buffer_mut();
 
-                let indent = "  ".repeat(node.depth);
-                let expand_icon = if node.has_children {
-                    if node.is_expanded {
-                        "▼ "
-                    } else {
-                        "▶ "
+                for y in area.y..area.y + area.height {
+                    for x in area.x..area.x + area.width {
+                        buf[(x, y)].reset();
+                        buf[(x, y)].set_bg(styles.background);
                     }
-                } else {
-                    "  "
-                };
+                }
 
-                let badge = get_type_badge(&node.item);
-                let row_style = if is_sel {
-                    tree_active_style
-                } else {
-                    tree_text_style
-                };
+                let win_rect = geom.window_rect;
+                if win_rect.width == 0 || win_rect.height == 0 {
+                    return;
+                }
 
-                let (icon_span, label_text) = if node.item.is_divider() {
-                    (Span::raw(""), "──────────────── [Divider]".to_string())
-                } else {
-                    let default_icon_str = styles.default_icon.as_str();
-                    let raw_icon = node
-                        .item
-                        .icon
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or(default_icon_str);
-                    let exp_icon = if let Some(ref c) = cfg {
-                        let ctx = MacroContext::new(c).with_allow_command_macros(false);
-                        interpolate_placeholders(raw_icon, &ctx)
-                    } else {
-                        raw_icon.to_string()
-                    };
-                    let icon_slot = bashmenu_core::format_icon_slot(Some(&exp_icon), use_nerd);
-                    (
-                        Span::styled(icon_slot, if is_sel { row_style } else { styles.accent }),
-                        node.item.label.clone(),
-                    )
-                };
+                if geom.body_shadow {
+                    draw_box_drop_shadow(win_rect, area, &styles, buf);
+                }
 
-                let prefix_vis =
-                    node.depth * 2 + 2 + 6 + if node.item.is_divider() { 0 } else { 4 };
-                let avail_for_label = (tree_content_w as usize).saturating_sub(prefix_vis);
-                let label_vis = UnicodeWidthStr::width(label_text.as_str());
-                let disp_label = if is_sel && label_vis > avail_for_label && avail_for_label > 0 {
+                // Root window title & border driven by menuedit.html
+                let file_name = menu_path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "bashmenu.mnu".to_string());
+                let mod_str = if is_modified { " (Modified)" } else { "" };
+                let title_raw = active_layout
+                    .title
+                    .as_deref()
+                    .map(|tpl| {
+                        let rendered = tpl.replace("{file}", &file_name);
+                        format!("─[ {}{} ]", rendered, mod_str)
+                    })
+                    .unwrap_or_else(|| {
+                        format!("─[ Visual Menu Editor - {}{} ]", file_name, mod_str)
+                    });
+                let title_max_w = (win_rect.width as usize).saturating_sub(6);
+                let title_vis = UnicodeWidthStr::width(title_raw.as_str());
+                let title = if title_vis > title_max_w && title_max_w > 0 {
                     get_marquee_slice(
-                        &label_text,
-                        avail_for_label,
+                        &title_raw,
+                        title_max_w,
                         marquee_tracker.offset,
                         &styles.marquee_char,
                         styles.marquee_gap,
                     )
                 } else {
-                    label_text
+                    title_raw
                 };
 
-                let line = Line::from(vec![
-                    Span::styled(indent, row_style),
-                    Span::styled(expand_icon, if is_sel { row_style } else { styles.accent }),
-                    Span::styled(
-                        format!("{:<5} ", badge),
-                        if is_sel {
-                            row_style
-                        } else {
-                            styles.shortcut_key
-                        },
-                    ),
-                    icon_span,
-                    Span::styled(disp_label, row_style),
-                ]);
+                if geom.body_border != BorderSpec::None {
+                    let border_type = match geom.body_border {
+                        BorderSpec::Double => BorderType::Double,
+                        BorderSpec::Rounded => BorderType::Rounded,
+                        BorderSpec::Theme | BorderSpec::Single | BorderSpec::None => {
+                            BorderType::Plain
+                        }
+                    };
+                    let root_block = Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(border_type)
+                        .title(title)
+                        .title_style(styles.title)
+                        .border_style(Style::default().fg(styles.border))
+                        .style(Style::default().bg(styles.background));
+                    root_block.render(win_rect, buf);
+                }
 
-                buf.set_line(tree_inner.x, row_y, &line, tree_content_w);
-            }
+                // Universal [X] close button on top right of the root editor window
+                if win_rect.width > 6 {
+                    let close_x = win_rect.x + win_rect.width - 4;
+                    buf.set_string(close_x, win_rect.y, "[X]", styles.window_close_button);
+                }
 
-            // Property Inspector Panel (shell from menuedit.html, inner bands from src="menuedit-inspector.html")
-            let insp_title = geom
-                .inspector_title
-                .as_deref()
-                .map(|t| format!("───[ {} ]", t))
-                .unwrap_or_else(|| format!("───[ {} ]", t!("menuedit.inspector_title")));
-            render_pane_border(
-                geom.inspector_rect,
-                geom.inspector_border,
-                &insp_title,
-                &styles,
-                buf,
-            );
+                if win_rect.width < 20 || win_rect.height < 8 {
+                    return;
+                }
 
-            let insp_inner = pane_inner_rect(geom.inspector_rect, geom.inspector_border);
-            if insp_inner.width > 0 && insp_inner.height > 0 {
-                let insp_data = visible_nodes.get(selected_node_idx).map(|node| {
-                    build_inspector_data(&node.item, cfg.as_ref(), insp_inner.width as usize)
-                });
-                let preview_rows = insp_data
+                // Tree Panel (100% positioned & bordered via menuedit.html)
+                let tree_title = geom
+                    .tree_title
+                    .as_deref()
+                    .map(|t| format!("─[ {} ]", t))
+                    .unwrap_or_else(|| "─[ Menu Structure ]".to_string());
+                render_pane_border(geom.tree_rect, geom.tree_border, &tree_title, &styles, buf);
+
+                let tree_text_style = resolve_layout_token(&styles, geom.tree_token.as_deref());
+                let tree_active_style = resolve_layout_token(
+                    &styles,
+                    geom.tree_active_token.as_deref().or(Some("highlight")),
+                )
+                .add_modifier(Modifier::BOLD);
+
+                let tree_content_w = tree_inner.width;
+                let tree_macro_ctx = cfg
                     .as_ref()
-                    .map_or(0, |d| d.preview_lines.len() as u16);
-                let insp_geom = solve_menuedit_inspector_layout(
-                    insp_inner,
-                    &active_inspector_layout,
-                    locale_dir,
-                    insp_data.is_some(),
-                    preview_rows,
+                    .map(|c| MacroContext::new(c).with_allow_command_macros(false));
+                for (idx, node) in visible_nodes
+                    .iter()
+                    .skip(tree_scroll)
+                    .take(max_tree_rows)
+                    .enumerate()
+                {
+                    let global_idx = tree_scroll + idx;
+                    let row_y = tree_inner.y + idx as u16;
+                    let is_sel = global_idx == selected_node_idx;
+
+                    let indent = "  ".repeat(node.depth);
+                    let expand_icon = if node.has_children {
+                        if node.is_expanded {
+                            "▼ "
+                        } else {
+                            "▶ "
+                        }
+                    } else {
+                        "  "
+                    };
+
+                    let badge = get_type_badge(&node.item);
+                    let row_style = if is_sel {
+                        tree_active_style
+                    } else {
+                        tree_text_style
+                    };
+
+                    let (icon_span, label_text) = if node.item.is_divider() {
+                        (Span::raw(""), "──────────────── [Divider]".to_string())
+                    } else {
+                        let default_icon_str = styles.default_icon.as_str();
+                        let raw_icon = node
+                            .item
+                            .icon
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or(default_icon_str);
+                        let exp_icon = if let Some(ref ctx) = tree_macro_ctx {
+                            interpolate_placeholders(raw_icon, ctx)
+                        } else {
+                            raw_icon.to_string()
+                        };
+                        let icon_slot = bashmenu_core::format_icon_slot(Some(&exp_icon), use_nerd);
+                        (
+                            Span::styled(icon_slot, if is_sel { row_style } else { styles.accent }),
+                            node.item.label.clone(),
+                        )
+                    };
+
+                    let prefix_vis =
+                        node.depth * 2 + 2 + 6 + if node.item.is_divider() { 0 } else { 4 };
+                    let avail_for_label = (tree_content_w as usize).saturating_sub(prefix_vis);
+                    let label_vis = UnicodeWidthStr::width(label_text.as_str());
+                    let disp_label = if is_sel && label_vis > avail_for_label && avail_for_label > 0
+                    {
+                        get_marquee_slice(
+                            &label_text,
+                            avail_for_label,
+                            marquee_tracker.offset,
+                            &styles.marquee_char,
+                            styles.marquee_gap,
+                        )
+                    } else {
+                        label_text
+                    };
+
+                    let line = Line::from(vec![
+                        Span::styled(indent, row_style),
+                        Span::styled(expand_icon, if is_sel { row_style } else { styles.accent }),
+                        Span::styled(
+                            format!("{:<5} ", badge),
+                            if is_sel {
+                                row_style
+                            } else {
+                                styles.shortcut_key
+                            },
+                        ),
+                        icon_span,
+                        Span::styled(disp_label, row_style),
+                    ]);
+
+                    buf.set_line(tree_inner.x, row_y, &line, tree_content_w);
+                }
+
+                // Property Inspector Panel (shell from menuedit.html, inner bands from src="menuedit-inspector.html")
+                let insp_title = geom
+                    .inspector_title
+                    .as_deref()
+                    .map(|t| format!("───[ {} ]", t))
+                    .unwrap_or_else(|| format!("───[ {} ]", t!("menuedit.inspector_title")));
+                render_pane_border(
+                    geom.inspector_rect,
+                    geom.inspector_border,
+                    &insp_title,
+                    &styles,
+                    buf,
                 );
 
-                if let Some(ref data) = insp_data {
-                    // Header band
-                    if let Some(hdr_rect) = insp_geom.header_rect {
-                        let hdr_style = resolve_layout_token(
-                            &styles,
-                            insp_geom.header_token.as_deref().or(Some("title")),
-                        )
-                        .add_modifier(Modifier::BOLD);
-                        let hdr_w = hdr_rect.width as usize;
-                        let hdr_vis = UnicodeWidthStr::width(data.type_header.as_str());
-                        let disp_hdr = if hdr_vis > hdr_w && hdr_w > 0 {
-                            get_marquee_slice(
-                                &data.type_header,
-                                hdr_w,
-                                marquee_tracker.offset,
-                                &styles.marquee_char,
-                                styles.marquee_gap,
+                let insp_inner = pane_inner_rect(geom.inspector_rect, geom.inspector_border);
+                if insp_inner.width > 0 && insp_inner.height > 0 {
+                    let insp_data = visible_nodes.get(selected_node_idx).map(|node| {
+                        build_inspector_data(&node.item, cfg.as_ref(), insp_inner.width as usize)
+                    });
+                    let preview_rows = insp_data
+                        .as_ref()
+                        .map_or(0, |d| d.preview_lines.len() as u16);
+                    let insp_geom = solve_menuedit_inspector_layout(
+                        insp_inner,
+                        &active_inspector_layout,
+                        locale_dir,
+                        insp_data.is_some(),
+                        preview_rows,
+                    );
+
+                    if let Some(ref data) = insp_data {
+                        // Header band
+                        if let Some(hdr_rect) = insp_geom.header_rect {
+                            let hdr_style = resolve_layout_token(
+                                &styles,
+                                insp_geom.header_token.as_deref().or(Some("title")),
                             )
-                        } else {
-                            data.type_header.clone()
-                        };
-                        buf.set_string(hdr_rect.x, hdr_rect.y, &disp_hdr, hdr_style);
-                    }
+                            .add_modifier(Modifier::BOLD);
+                            let hdr_w = hdr_rect.width as usize;
+                            let hdr_vis = UnicodeWidthStr::width(data.type_header.as_str());
+                            let disp_hdr = if hdr_vis > hdr_w && hdr_w > 0 {
+                                get_marquee_slice(
+                                    &data.type_header,
+                                    hdr_w,
+                                    marquee_tracker.offset,
+                                    &styles.marquee_char,
+                                    styles.marquee_gap,
+                                )
+                            } else {
+                                data.type_header.clone()
+                            };
+                            buf.set_string(hdr_rect.x, hdr_rect.y, &disp_hdr, hdr_style);
+                        }
 
-                    // Optional divider band
-                    if let Some(div_rect) = insp_geom.divider_rect {
-                        let div_ch = insp_geom
-                            .divider_char
-                            .as_deref()
-                            .filter(|s| !s.is_empty() && !s.starts_with('{'))
-                            .unwrap_or("─");
-                        let rep = div_ch.repeat(div_rect.width as usize);
-                        let clipped: String = rep.chars().take(div_rect.width as usize).collect();
-                        buf.set_string(div_rect.x, div_rect.y, &clipped, styles.divider);
-                    }
+                        // Optional divider band
+                        if let Some(div_rect) = insp_geom.divider_rect {
+                            let div_ch = insp_geom
+                                .divider_char
+                                .as_deref()
+                                .filter(|s| !s.is_empty() && !s.starts_with('{'))
+                                .unwrap_or("─");
+                            let rep = div_ch.repeat(div_rect.width as usize);
+                            let clipped: String =
+                                rep.chars().take(div_rect.width as usize).collect();
+                            buf.set_string(div_rect.x, div_rect.y, &clipped, styles.divider);
+                        }
 
-                    // Scrollable repeating property rows
-                    let props_rect = insp_geom.properties_rect;
-                    let props_h = props_rect.height as usize;
-                    for (i, prop) in data
-                        .properties
-                        .iter()
-                        .skip(inspector_scroll)
-                        .take(props_h)
-                        .enumerate()
-                    {
-                        let row_y = props_rect.y + i as u16;
-                        let row_rect = Rect::new(props_rect.x, row_y, props_rect.width, 1);
-                        let kind_style = match prop.kind {
-                            InspectorPropertyKind::Text => styles.text,
-                            InspectorPropertyKind::Accent => styles.accent,
-                            InspectorPropertyKind::Action => styles.shortcut_key,
-                            InspectorPropertyKind::Help => styles.help_text,
-                        };
-                        let key_text = format!("{}: ", prop.key);
-                        let combined_text = format!("{}: {}", prop.key, prop.value);
+                        // Scrollable repeating property rows
+                        let props_rect = insp_geom.properties_rect;
+                        let props_h = props_rect.height as usize;
+                        for (i, prop) in data
+                            .properties
+                            .iter()
+                            .skip(inspector_scroll)
+                            .take(props_h)
+                            .enumerate()
+                        {
+                            let row_y = props_rect.y + i as u16;
+                            let row_rect = Rect::new(props_rect.x, row_y, props_rect.width, 1);
+                            let kind_style = match prop.kind {
+                                InspectorPropertyKind::Text => styles.text,
+                                InspectorPropertyKind::Accent => styles.accent,
+                                InspectorPropertyKind::Action => styles.shortcut_key,
+                                InspectorPropertyKind::Help => styles.help_text,
+                            };
+                            let key_text = format!("{}: ", prop.key);
+                            let combined_text = format!("{}: {}", prop.key, prop.value);
 
-                        if insp_geom.property_cells.is_empty() {
-                            let w = row_rect.width as usize;
-                            let disp =
-                                if UnicodeWidthStr::width(combined_text.as_str()) > w && w > 0 {
+                            if insp_geom.property_cells.is_empty() {
+                                let w = row_rect.width as usize;
+                                let disp = if UnicodeWidthStr::width(combined_text.as_str()) > w
+                                    && w > 0
+                                {
                                     get_marquee_slice(
                                         &combined_text,
                                         w,
@@ -892,271 +948,286 @@ fn main() -> Result<()> {
                                 } else {
                                     combined_text
                                 };
-                            buf.set_string(row_rect.x, row_y, &disp, kind_style);
-                        } else {
-                            let solved_cells = solve_row_cells(
-                                row_rect,
-                                &insp_geom.property_cells,
-                                insp_geom.dir,
-                                |cell| {
+                                buf.set_string(row_rect.x, row_y, &disp, kind_style);
+                            } else {
+                                let solved_cells = solve_row_cells(
+                                    row_rect,
+                                    &insp_geom.property_cells,
+                                    insp_geom.dir,
+                                    |cell| {
+                                        let slot = cell
+                                            .slot
+                                            .as_deref()
+                                            .map(str::to_ascii_lowercase)
+                                            .unwrap_or_default();
+                                        let content_width = match slot.as_str() {
+                                            "key" => {
+                                                UnicodeWidthStr::width(key_text.as_str()) as u16
+                                            }
+                                            "value" => {
+                                                UnicodeWidthStr::width(prop.value.as_str()) as u16
+                                            }
+                                            _ => UnicodeWidthStr::width(combined_text.as_str())
+                                                as u16,
+                                        };
+                                        CellEval {
+                                            visible: true,
+                                            content_width,
+                                        }
+                                    },
+                                );
+
+                                for (c_idx, c_rect) in solved_cells {
+                                    if c_rect.width == 0 {
+                                        continue;
+                                    }
+                                    let cell = &insp_geom.property_cells[c_idx];
                                     let slot = cell
                                         .slot
                                         .as_deref()
                                         .map(str::to_ascii_lowercase)
                                         .unwrap_or_default();
-                                    let content_width = match slot.as_str() {
-                                        "key" => UnicodeWidthStr::width(key_text.as_str()) as u16,
-                                        "value" => {
-                                            UnicodeWidthStr::width(prop.value.as_str()) as u16
+                                    let (raw_text, cell_style) = match slot.as_str() {
+                                        "key" => {
+                                            let st = if prop.kind == InspectorPropertyKind::Text {
+                                                resolve_layout_token(
+                                                    &styles,
+                                                    cell.token.as_deref().or(insp_geom
+                                                        .property_row_token
+                                                        .as_deref()),
+                                                )
+                                            } else {
+                                                kind_style
+                                            };
+                                            (key_text.as_str(), st)
                                         }
-                                        _ => UnicodeWidthStr::width(combined_text.as_str()) as u16,
+                                        "value" => {
+                                            let st = if prop.kind == InspectorPropertyKind::Text {
+                                                resolve_layout_token(
+                                                    &styles,
+                                                    cell.token.as_deref().or(insp_geom
+                                                        .property_row_token
+                                                        .as_deref()),
+                                                )
+                                            } else {
+                                                kind_style
+                                            };
+                                            (prop.value.as_str(), st)
+                                        }
+                                        _ => (combined_text.as_str(), kind_style),
                                     };
-                                    CellEval {
-                                        visible: true,
-                                        content_width,
-                                    }
-                                },
-                            );
-
-                            for (c_idx, c_rect) in solved_cells {
-                                if c_rect.width == 0 {
-                                    continue;
-                                }
-                                let cell = &insp_geom.property_cells[c_idx];
-                                let slot = cell
-                                    .slot
-                                    .as_deref()
-                                    .map(str::to_ascii_lowercase)
-                                    .unwrap_or_default();
-                                let (raw_text, cell_style) = match slot.as_str() {
-                                    "key" => {
-                                        let st = if prop.kind == InspectorPropertyKind::Text {
-                                            resolve_layout_token(
-                                                &styles,
-                                                cell.token
-                                                    .as_deref()
-                                                    .or(insp_geom.property_row_token.as_deref()),
+                                    let cw = c_rect.width as usize;
+                                    let vis_w = UnicodeWidthStr::width(raw_text);
+                                    let disp = if vis_w > cw && cw > 0 {
+                                        if cell.overflow == OverflowMode::Marquee {
+                                            get_marquee_slice(
+                                                raw_text,
+                                                cw,
+                                                marquee_tracker.offset,
+                                                &styles.marquee_char,
+                                                styles.marquee_gap,
                                             )
                                         } else {
-                                            kind_style
-                                        };
-                                        (key_text.as_str(), st)
-                                    }
-                                    "value" => {
-                                        let st = if prop.kind == InspectorPropertyKind::Text {
-                                            resolve_layout_token(
-                                                &styles,
-                                                cell.token
-                                                    .as_deref()
-                                                    .or(insp_geom.property_row_token.as_deref()),
-                                            )
-                                        } else {
-                                            kind_style
-                                        };
-                                        (prop.value.as_str(), st)
-                                    }
-                                    _ => (combined_text.as_str(), kind_style),
-                                };
-                                let cw = c_rect.width as usize;
-                                let vis_w = UnicodeWidthStr::width(raw_text);
-                                let disp = if vis_w > cw && cw > 0 {
-                                    if cell.overflow == OverflowMode::Marquee {
-                                        get_marquee_slice(
-                                            raw_text,
-                                            cw,
-                                            marquee_tracker.offset,
-                                            &styles.marquee_char,
-                                            styles.marquee_gap,
-                                        )
+                                            raw_text.chars().take(cw).collect()
+                                        }
                                     } else {
-                                        raw_text.chars().take(cw).collect()
-                                    }
-                                } else {
-                                    raw_text.to_string()
-                                };
-                                buf.set_string(c_rect.x, c_rect.y, &disp, cell_style);
+                                        raw_text.to_string()
+                                    };
+                                    buf.set_string(c_rect.x, c_rect.y, &disp, cell_style);
+                                }
                             }
                         }
-                    }
 
-                    // Live preview band
-                    if let Some(prev_rect) = insp_geom.preview_rect {
-                        let lbl_style = resolve_layout_token(
-                            &styles,
-                            insp_geom.preview_label_token.as_deref().or(Some("accent")),
-                        )
-                        .add_modifier(Modifier::BOLD);
-                        let val_style = resolve_layout_token(
-                            &styles,
-                            insp_geom.preview_token.as_deref().or(Some("text")),
-                        );
-                        let pw = prev_rect.width as usize;
-                        let lbl_disp: String = data.preview_label.chars().take(pw).collect();
-                        buf.set_string(prev_rect.x, prev_rect.y, &lbl_disp, lbl_style);
-                        for (pi, pline) in data
-                            .preview_lines
-                            .iter()
-                            .take(prev_rect.height.saturating_sub(1) as usize)
-                            .enumerate()
-                        {
-                            let py = prev_rect.y + 1 + pi as u16;
-                            let pdisp: String = pline.chars().take(pw).collect();
-                            buf.set_string(prev_rect.x, py, &pdisp, val_style);
+                        // Live preview band
+                        if let Some(prev_rect) = insp_geom.preview_rect {
+                            let lbl_style = resolve_layout_token(
+                                &styles,
+                                insp_geom.preview_label_token.as_deref().or(Some("accent")),
+                            )
+                            .add_modifier(Modifier::BOLD);
+                            let val_style = resolve_layout_token(
+                                &styles,
+                                insp_geom.preview_token.as_deref().or(Some("text")),
+                            );
+                            let pw = prev_rect.width as usize;
+                            let lbl_disp: String = data.preview_label.chars().take(pw).collect();
+                            buf.set_string(prev_rect.x, prev_rect.y, &lbl_disp, lbl_style);
+                            for (pi, pline) in data
+                                .preview_lines
+                                .iter()
+                                .take(prev_rect.height.saturating_sub(1) as usize)
+                                .enumerate()
+                            {
+                                let py = prev_rect.y + 1 + pi as u16;
+                                let pdisp: String = pline.chars().take(pw).collect();
+                                buf.set_string(prev_rect.x, py, &pdisp, val_style);
+                            }
                         }
+                    } else if let Some(empty_rect) = insp_geom.empty_rect {
+                        let empty_style = resolve_layout_token(
+                            &styles,
+                            insp_geom.empty_token.as_deref().or(Some("text")),
+                        );
+                        buf.set_string(
+                            empty_rect.x.saturating_add(1),
+                            empty_rect.y.saturating_add(1).min(
+                                empty_rect
+                                    .y
+                                    .saturating_add(empty_rect.height.saturating_sub(1)),
+                            ),
+                            t!("menuedit.no_item_selected"),
+                            empty_style,
+                        );
                     }
-                } else if let Some(empty_rect) = insp_geom.empty_rect {
-                    let empty_style = resolve_layout_token(
+                    bashmenu_tui::render_extra_layout_items(
+                        &insp_geom.extra_items,
+                        insp_geom.dir,
                         &styles,
-                        insp_geom.empty_token.as_deref().or(Some("text")),
-                    );
-                    buf.set_string(
-                        empty_rect.x.saturating_add(1),
-                        empty_rect.y.saturating_add(1).min(
-                            empty_rect
-                                .y
-                                .saturating_add(empty_rect.height.saturating_sub(1)),
-                        ),
-                        t!("menuedit.no_item_selected"),
-                        empty_style,
+                        buf,
                     );
                 }
-                bashmenu_tui::render_extra_layout_items(
-                    &insp_geom.extra_items,
-                    insp_geom.dir,
+
+                // Render any additional generic HTML sections or leaf cells declared in menuedit.html
+                let shell_dir = active_layout.effective_dir(locale_dir);
+                bashmenu_tui::render_extra_layout_items_in_window(
+                    &geom.extra_items,
+                    shell_dir,
+                    Some(geom.window_rect),
+                    geom.body_border,
                     &styles,
                     buf,
                 );
-            }
 
-            // Render any additional generic HTML sections or leaf cells declared in menuedit.html
-            let shell_dir = active_layout.effective_dir(locale_dir);
-            bashmenu_tui::render_extra_layout_items_in_window(
-                &geom.extra_items,
-                shell_dir,
-                Some(geom.window_rect),
-                geom.body_border,
-                &styles,
-                buf,
-            );
+                // Footer (100% positioned via menuedit.html)
+                if let Some(footer_rect) = geom.footer_rect {
+                    let footer_w = footer_rect.width as usize;
+                    let footer_rows = footer_rect.height as usize;
+                    let footer_base_style = resolve_layout_token(
+                        &styles,
+                        geom.footer_token.as_deref().or(Some("footer")),
+                    );
+                    let gutter_layouts = bashmenu_tui::wrap_spread_help_gutter_layout(
+                        &all_labels,
+                        footer_w,
+                        footer_rows.max(1),
+                    );
 
-            // Footer (100% positioned via menuedit.html)
-            if let Some(footer_rect) = geom.footer_rect {
-                let footer_w = footer_rect.width as usize;
-                let footer_rows = footer_rect.height as usize;
-                let footer_base_style =
-                    resolve_layout_token(&styles, geom.footer_token.as_deref().or(Some("footer")));
-                let gutter_layouts = bashmenu_tui::wrap_spread_help_gutter_layout(
-                    &all_labels,
-                    footer_w,
-                    footer_rows.max(1),
-                );
-
-                for (r_idx, (line_str, ranges)) in gutter_layouts.into_iter().enumerate() {
-                    let row_y = footer_rect.y + r_idx as u16;
-                    if row_y >= footer_rect.y + footer_rect.height {
-                        break;
-                    }
-                    let clipped_line = if line_str.len() > footer_w {
-                        line_str.chars().take(footer_w).collect::<String>()
-                    } else {
-                        line_str
-                    };
-                    buf.set_string(footer_rect.x, row_y, &clipped_line, footer_base_style);
-                    for (tok_label, start, end) in ranges {
-                        if let Some((_, action)) =
-                            items_all.iter().find(|(lbl, _)| lbl.as_str() == tok_label)
-                        {
-                            let screen_start = footer_rect.x + start as u16;
-                            let screen_end = footer_rect.x + end as u16;
-                            if screen_start < footer_rect.x + footer_rect.width {
-                                let max_tok_w =
-                                    (footer_rect.x + footer_rect.width - screen_start) as usize;
-                                let display_tok = if tok_label.chars().count() > max_tok_w {
-                                    tok_label.chars().take(max_tok_w).collect::<String>()
-                                } else {
-                                    tok_label.to_string()
-                                };
-                                buf.set_string(screen_start, row_y, &display_tok, styles.help_text);
-                                footer_hit_regions.push(FooterHitRegion {
-                                    row: row_y,
-                                    start_x: screen_start,
-                                    end_x: screen_end.min(footer_rect.x + footer_rect.width),
-                                    action: *action,
-                                });
+                    for (r_idx, (line_str, ranges)) in gutter_layouts.into_iter().enumerate() {
+                        let row_y = footer_rect.y + r_idx as u16;
+                        if row_y >= footer_rect.y + footer_rect.height {
+                            break;
+                        }
+                        let clipped_line = if line_str.len() > footer_w {
+                            line_str.chars().take(footer_w).collect::<String>()
+                        } else {
+                            line_str
+                        };
+                        buf.set_string(footer_rect.x, row_y, &clipped_line, footer_base_style);
+                        for (tok_label, start, end) in ranges {
+                            if let Some((_, action)) =
+                                items_all.iter().find(|(lbl, _)| lbl.as_str() == tok_label)
+                            {
+                                let screen_start = footer_rect.x + start as u16;
+                                let screen_end = footer_rect.x + end as u16;
+                                if screen_start < footer_rect.x + footer_rect.width {
+                                    let max_tok_w =
+                                        (footer_rect.x + footer_rect.width - screen_start) as usize;
+                                    let display_tok = if tok_label.chars().count() > max_tok_w {
+                                        tok_label.chars().take(max_tok_w).collect::<String>()
+                                    } else {
+                                        tok_label.to_string()
+                                    };
+                                    buf.set_string(
+                                        screen_start,
+                                        row_y,
+                                        &display_tok,
+                                        styles.help_text,
+                                    );
+                                    footer_hit_regions.push(FooterHitRegion {
+                                        row: row_y,
+                                        start_x: screen_start,
+                                        end_x: screen_end.min(footer_rect.x + footer_rect.width),
+                                        action: *action,
+                                    });
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Render Active Modals
-            match &mut active_modal {
-                ActiveModal::None => {}
-                ActiveModal::TypePicker(modal, _) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::ItemEdit(modal, _, child_opt) => {
-                    modal.render(area, &modal_styles, buf);
-                    if let Some(child) = child_opt {
-                        match child.as_mut() {
-                            ChildModal::TypePicker(m) => {
-                                m.render(area, &modal_styles, buf);
-                            }
-                            ChildModal::FilePicker(m, _) => {
-                                m.render(area, &modal_styles, buf);
-                            }
-                            ChildModal::Help(m) => {
-                                m.render(area, &modal_styles, buf);
-                            }
-                            ChildModal::AsciiPicker(m) => {
-                                m.render(area, &modal_styles, buf);
-                            }
-                            ChildModal::GlyphSearch(m) => {
-                                m.render(area, &modal_styles, buf);
+                // Render Active Modals
+                match &mut active_modal {
+                    ActiveModal::None => {}
+                    ActiveModal::TypePicker(modal, _) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::ItemEdit(modal, _, child_opt) => {
+                        modal.render(area, &modal_styles, buf);
+                        if let Some(child) = child_opt {
+                            match child.as_mut() {
+                                ChildModal::TypePicker(m) => {
+                                    m.render(area, &modal_styles, buf);
+                                }
+                                ChildModal::FilePicker(m, _) => {
+                                    m.render(area, &modal_styles, buf);
+                                }
+                                ChildModal::Help(m) => {
+                                    m.render(area, &modal_styles, buf);
+                                }
+                                ChildModal::AsciiPicker(m) => {
+                                    m.render(area, &modal_styles, buf);
+                                }
+                                ChildModal::GlyphSearch(m) => {
+                                    m.render(area, &modal_styles, buf);
+                                }
                             }
                         }
                     }
+                    ActiveModal::ConfirmDelete(modal, _) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::ConfirmExit(modal) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::Help(modal) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::AsciiPicker(modal) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::GlyphSearch(modal) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::ExportScopePicker(modal) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::ExportFilePicker(modal, _) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::ExportOverwriteConfirm(modal, _, _) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::ImportFilePicker(modal) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
+                    ActiveModal::ImportPlacementPicker(modal, _) => {
+                        modal.render(area, &modal_styles, buf);
+                    }
                 }
-                ActiveModal::ConfirmDelete(modal, _) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::ConfirmExit(modal) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::Help(modal) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::AsciiPicker(modal) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::GlyphSearch(modal) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::ExportScopePicker(modal) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::ExportFilePicker(modal, _) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::ExportOverwriteConfirm(modal, _, _) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::ImportFilePicker(modal) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-                ActiveModal::ImportPlacementPicker(modal, _) => {
-                    modal.render(area, &modal_styles, buf);
-                }
-            }
 
-            // Render floating toast notifications atop everything
-            toast_rack.render(area, &toast_styles, buf);
-        })?;
+                // Render floating toast notifications atop everything
+                toast_rack.render(area, &toast_styles, buf);
+            })?;
+        }
 
+        let had_toasts = !toast_rack.is_empty();
         toast_rack.tick();
+        if had_toasts && toast_rack.is_empty() {
+            need_redraw = true;
+        }
 
-        if event::poll(Duration::from_millis(50))? {
-            let ev = event::read()?;
+        if bashmenu_tui::poll_event(Duration::from_millis(50))? {
+            let ev = bashmenu_tui::read_event()?;
             if let Event::Mouse(m) = &ev {
                 if m.kind == MouseEventKind::Moved {
                     let in_footer = geom.footer_rect.is_some_and(|fr| {
@@ -1165,8 +1236,13 @@ fn main() -> Result<()> {
                             && m.row >= fr.y
                             && m.row < fr.y + fr.height
                     });
-                    if matches!(active_modal, ActiveModal::None) {
-                        footer_hover.handle_mouse_move(m.column, m.row, in_footer && has_hidden);
+                    if matches!(active_modal, ActiveModal::None)
+                        && footer_hover.handle_mouse_move(m.column, m.row, in_footer && has_hidden)
+                    {
+                        need_redraw = true;
+                    }
+                    if bashmenu_tui::tty_mouse::is_active() {
+                        need_redraw = true;
                     }
                     continue;
                 }
@@ -1175,6 +1251,7 @@ fn main() -> Result<()> {
             if let Event::Key(_) = &ev {
                 footer_hover.handle_interaction();
             }
+            need_redraw = true;
 
             match &mut active_modal {
                 ActiveModal::TypePicker(modal, target_path_opt) => match ev {
@@ -2691,31 +2768,44 @@ fn main() -> Result<()> {
                     }
                 }
             }
-        } else if matches!(active_modal, ActiveModal::None) {
-            let _ = footer_hover.check_hover_timeout(has_hidden && area.height >= 12);
+        } else if matches!(active_modal, ActiveModal::None)
+            && footer_hover.check_hover_timeout(has_hidden && area.height >= 12)
+        {
+            need_redraw = true;
         }
 
         if last_marquee_tick.elapsed() >= marquee_interval {
             match &mut active_modal {
                 ActiveModal::None => {
                     marquee_tracker.tick();
+                    need_redraw = true;
                 }
                 ActiveModal::Help(modal) => {
-                    modal.tick_marquee();
+                    if modal.tick_marquee() {
+                        need_redraw = true;
+                    }
                 }
                 ActiveModal::TypePicker(modal, _) => {
-                    modal.tick_marquee();
+                    if modal.tick_marquee() {
+                        need_redraw = true;
+                    }
                 }
                 ActiveModal::ExportScopePicker(modal)
                 | ActiveModal::ImportPlacementPicker(modal, _) => {
-                    modal.tick_marquee();
+                    if modal.tick_marquee() {
+                        need_redraw = true;
+                    }
                 }
                 ActiveModal::ItemEdit(_, _, Some(child)) => match child.as_mut() {
                     ChildModal::Help(modal) => {
-                        modal.tick_marquee();
+                        if modal.tick_marquee() {
+                            need_redraw = true;
+                        }
                     }
                     ChildModal::TypePicker(modal) => {
-                        modal.tick_marquee();
+                        if modal.tick_marquee() {
+                            need_redraw = true;
+                        }
                     }
                     _ => {}
                 },

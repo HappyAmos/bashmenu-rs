@@ -117,14 +117,36 @@ impl AnimatedImage {
     }
 }
 
-/// Rendered Markdown output paired with any embedded animated GIFs and
-/// exact anchor targets (`<a id="...">`, `{#short-id}`, heading slugs).
+/// Inline full-resolution PNG image placed via the Kitty Graphics Protocol
+/// (Kitty, Ghostty, WezTerm) inside reserved blank lines of a Markdown document.
+#[derive(Debug, Clone)]
+pub struct InlineKittyImage {
+    /// Unique Kitty image ID (`>= 100`, separate from wallpaper ID `1`).
+    pub id: u32,
+    /// 0-based line index in [`RenderedMarkdown::text`] where this image starts.
+    pub start_line: usize,
+    /// Number of terminal rows reserved for this image.
+    pub rows: usize,
+    /// Number of terminal columns wide this image spans.
+    pub cols: usize,
+    /// Pixel width of `png_bytes`.
+    pub pixel_w: u32,
+    /// Pixel height of `png_bytes`.
+    pub pixel_h: u32,
+    /// Encoded PNG bytes transmitted once to Kitty's image cache.
+    pub png_bytes: Vec<u8>,
+}
+
+/// Rendered Markdown output paired with any embedded animated GIFs, Kitty
+/// inline PNG images, and exact anchor targets (`<a id="...">`, `{#short-id}`, heading slugs).
 #[derive(Debug, Clone)]
 pub struct RenderedMarkdown {
     /// Full ANSI-formatted Markdown document (with frame 0 embedded for GIFs).
     pub text: String,
     /// Multi-frame animated GIFs present in the document.
     pub animations: Vec<AnimatedImage>,
+    /// Full-resolution inline PNG images rendered via Kitty Graphics Protocol.
+    pub kitty_images: Vec<InlineKittyImage>,
     /// Exact anchor ID (lowercased, without leading `#`) → 1-indexed rendered line.
     pub anchors: HashMap<String, usize>,
 }
@@ -265,6 +287,14 @@ enum PredecodedImage {
     SvgBadge([String; 3], usize),
     /// Static half-block ANSI image lines.
     HalfBlocks(Vec<String>),
+    /// Full-resolution PNG image for Kitty Graphics Protocol inline placement.
+    KittyPng {
+        png_bytes: Vec<u8>,
+        pixel_w: u32,
+        pixel_h: u32,
+        cols: usize,
+        rows: usize,
+    },
     /// Animated GIF with immediate initial frames and optional background stream.
     AnimatedGif {
         frames: Vec<(Vec<String>, Duration)>,
@@ -332,6 +362,8 @@ struct MarkdownRenderer {
     pending_badges: Vec<([String; 3], usize)>,
     /// Multi-frame animated GIFs collected during rendering
     animations: Vec<AnimatedImage>,
+    /// Full-resolution inline Kitty PNG images collected during rendering
+    kitty_images: Vec<InlineKittyImage>,
     /// Whether parser is inside a markdown table
     in_table: bool,
     /// Whether parser is currently in the table header row
@@ -414,6 +446,7 @@ impl MarkdownRenderer {
             predecoded_images,
             pending_badges: Vec::new(),
             animations: Vec::new(),
+            kitty_images: Vec::new(),
             in_table: false,
             table_head: false,
             table_alignments: Vec::new(),
@@ -1763,6 +1796,30 @@ impl MarkdownRenderer {
                     });
                 }
             }
+            Some(PredecodedImage::KittyPng {
+                png_bytes,
+                pixel_w,
+                pixel_h,
+                cols,
+                rows,
+            }) => {
+                self.flush_line();
+                self.ensure_blank_line();
+                let start_line = self.output.bytes().filter(|&b| b == b'\n').count();
+                for _ in 0..rows {
+                    self.output.push('\n');
+                }
+                let id = 100 + self.kitty_images.len() as u32;
+                self.kitty_images.push(InlineKittyImage {
+                    id,
+                    start_line,
+                    rows,
+                    cols,
+                    pixel_w,
+                    pixel_h,
+                    png_bytes,
+                });
+            }
             Some(PredecodedImage::HalfBlocks(rows)) => {
                 self.flush_line();
                 self.ensure_blank_line();
@@ -1786,6 +1843,7 @@ impl MarkdownRenderer {
         RenderedMarkdown {
             text: self.output,
             animations: self.animations,
+            kitty_images: self.kitty_images,
             anchors: self.anchors,
         }
     }
@@ -2015,6 +2073,25 @@ fn decode_image_bytes(
     if raw_bytes.starts_with(b"GIF87a") || raw_bytes.starts_with(b"GIF89a") {
         if let Some(gif_res) = try_decode_gif(raw_bytes.clone(), max_cols, max_rows, gif_mode) {
             return gif_res;
+        }
+    }
+
+    let wants_pixel_images = gif_mode != GifDecodeMode::StaticFirstFrame
+        && (bashmenu_tui::supports_kitty_graphics()
+            || (std::env::var("BASHMENU_FB_DISABLE").as_deref() != Ok("1")
+                && bashmenu_tui::is_linux_console()
+                && bashmenu_tui::is_framebuffer_available()));
+    if wants_pixel_images {
+        if let Some((png_bytes, pixel_w, pixel_h, cols, rows)) =
+            decode_image_or_svg_for_kitty(&raw_bytes, max_cols, max_rows)
+        {
+            return PredecodedImage::KittyPng {
+                png_bytes,
+                pixel_w,
+                pixel_h,
+                cols,
+                rows,
+            };
         }
     }
 
@@ -2590,6 +2667,100 @@ fn compute_target_dimensions(
     let target_w = ((w * scale).round() as u32).max(1);
     let target_h = ((h * scale).round() as u32).max(2);
     (target_w, target_h)
+}
+
+/// Decodes a raster image (PNG/JPEG/WebP) or rasterizes an SVG at full
+/// terminal pixel resolution for Kitty Graphics Protocol inline placement.
+///
+/// Returns `(png_bytes, pixel_w, pixel_h, cell_cols, cell_rows)`.
+fn decode_image_or_svg_for_kitty(
+    bytes: &[u8],
+    max_cols: usize,
+    max_rows: usize,
+) -> Option<(Vec<u8>, u32, u32, usize, usize)> {
+    let (cell_w, cell_h) = bashmenu_tui::query_terminal_cell_pixel_size();
+    let max_px_w = ((max_cols.max(1) as u32) * cell_w).min(1200);
+    let max_px_h = ((max_rows.max(1) as u32) * cell_h).min(800);
+
+    let fit_dims = |src_w: f64, src_h: f64| -> (u32, u32) {
+        let w = src_w.max(1.0);
+        let h = src_h.max(1.0);
+        let scale = (max_px_w as f64 / w).min(max_px_h as f64 / h).min(1.0);
+        (
+            ((w * scale).round() as u32).max(1),
+            ((h * scale).round() as u32).max(1),
+        )
+    };
+
+    let (png_bytes, pixel_w, pixel_h) = if !looks_like_svg(bytes) {
+        let img = image::load_from_memory(bytes).ok()?;
+        let (target_w, target_h) = fit_dims(img.width() as f64, img.height() as f64);
+        let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+        if is_png && img.width() == target_w && img.height() == target_h {
+            (bytes.to_vec(), target_w, target_h)
+        } else {
+            let resized = if img.width() == target_w && img.height() == target_h {
+                img
+            } else {
+                img.resize_exact(target_w, target_h, image::imageops::FilterType::Triangle)
+            };
+            let mut out = Vec::new();
+            resized
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .ok()?;
+            (out, target_w, target_h)
+        }
+    } else {
+        let opt = resvg::usvg::Options {
+            fontdb: svg_fontdb(),
+            ..Default::default()
+        };
+        let tree = resvg::usvg::Tree::from_data(bytes, &opt).ok()?;
+        let size = tree.size();
+        let (target_w, target_h) = fit_dims(size.width() as f64, size.height() as f64);
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(target_w, target_h)?;
+        let sx = target_w as f32 / size.width().max(1.0);
+        let sy = target_h as f32 / size.height().max(1.0);
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::from_scale(sx, sy),
+            &mut pixmap.as_mut(),
+        );
+        let mut rgba = image::RgbaImage::new(target_w, target_h);
+        let src = pixmap.data();
+        for y in 0..target_h {
+            for x in 0..target_w {
+                let idx = ((y * target_w + x) * 4) as usize;
+                let a = src[idx + 3];
+                let (r, g, b) = if a == 0 {
+                    (0, 0, 0)
+                } else if a == 255 {
+                    (src[idx], src[idx + 1], src[idx + 2])
+                } else {
+                    let af = a as f32 / 255.0;
+                    (
+                        ((src[idx] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                        ((src[idx + 1] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                        ((src[idx + 2] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                    )
+                };
+                rgba.put_pixel(x, y, image::Rgba([r, g, b, a]));
+            }
+        }
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .ok()?;
+        (out, target_w, target_h)
+    };
+
+    let cols = ((pixel_w as f64) / (cell_w as f64))
+        .ceil()
+        .clamp(1.0, max_cols.max(1) as f64) as usize;
+    let rows = ((pixel_h as f64) / (cell_h as f64))
+        .ceil()
+        .clamp(1.0, max_rows.max(1) as f64) as usize;
+    Some((png_bytes, pixel_w, pixel_h, cols, rows))
 }
 
 /// Decodes raster image bytes (PNG/JPEG/WebP/GIF) or rasterizes an SVG/SVGZ

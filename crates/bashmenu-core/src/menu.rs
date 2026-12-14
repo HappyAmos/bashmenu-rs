@@ -618,6 +618,7 @@ impl MenuItem {
             match s.to_lowercase().as_str() {
                 "streaming" | "stream" | "popup" | "stream_output" => ExecutionMode::Streaming,
                 "interactive" | "floating" => ExecutionMode::Interactive,
+                "kitty_console" | "bm-kitty" | "bm_kitty" | "kitty" => ExecutionMode::KittyConsole,
                 "console" | "standard" | "terminal" => ExecutionMode::Console,
                 _ => ExecutionMode::Console,
             }
@@ -694,7 +695,7 @@ impl MenuItem {
 
 /// Execution mode for a menu command or action
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum ExecutionMode {
     /// Streams stdout/stderr non-interactively into a sized floating popup modal
     Streaming,
@@ -702,6 +703,9 @@ pub enum ExecutionMode {
     Interactive,
     /// Suspends raw mode, leaves alternate screen, and executes directly on the system terminal
     Console,
+    /// Executes with native Kitty Graphics passthrough on Kitty-capable terminals,
+    /// or via the built-in `/dev/fb0` `bm-kitty` wrapper on bare Linux TTYs
+    KittyConsole,
 }
 
 /// Submenu container holding child items

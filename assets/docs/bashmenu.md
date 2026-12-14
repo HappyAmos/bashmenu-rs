@@ -11,6 +11,8 @@
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
+- [Updating In-Place (`--update`)](#self-update)
+- [Kitty Graphics Protocol Wallpapers](#kitty-wallpapers)
 - [Linux Console: Framebuffer (`--image`) & TTY Mouse](#framebuffer)
 - [Related Configuration Files](#related-files)
 
@@ -22,7 +24,7 @@
 `bashmenu` is the main terminal user interface (TUI) menu launcher for
 BashMenu. It displays hierarchical menus from `bashmenu.mnu`, runs shell
 commands and scripts, renders background plugins, and opens companion tools
-(`bashedit`, `menuedit`, `themeedit`, `shortcutedit`, and `bmpager`).
+(`bashedit`, `menuedit`, `themeedit`, `shortcutedit`, `bmpager`, and `bm-kitty`).
 
 ![Main menu preview](../images/main-menu.png)
 
@@ -54,8 +56,15 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
 | `--imh` | `<FILE>` | Alias for `--imarkdown`. |
+| `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
+| `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
+| `--nightly` | — | With `--update`: pull rolling `nightly` pre-release. |
+| `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.15`). |
+| `--merge`, `--merge-menu` | — | With `--update`: interactively merge `bashmenu.mnu`. |
+| `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
+| `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version information and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -76,14 +85,24 @@ You can also launch it with the `bm` symlink created by the installer.
 <a id="execution-modes"></a>
 ## Execution Modes and Modals
 
-Menu items run in one of three modes:
+Menu items run in one of four modes:
 
 - **Console (`console`):** Suspends the TUI and runs in the terminal (using
   an alternate buffer unless `alt_buffer: false`).
+- **bm-kitty Console (`kitty_console`):** Passes through natively with zero
+  overhead on **Kitty**, **Ghostty**, and **WezTerm**, or automatically wraps
+  execution in the `/dev/fb0` Kitty Graphics Protocol terminal engine on bare
+  Linux TTYs. Also available standalone as `bm-kitty [--font <FONT>]
+  [-c <CONFIG>] <COMMAND>...`.
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
 - **Interactive (`interactive`):** Runs inside a floating pseudo-terminal
-  (PTY) with VT100 terminal emulation for interactive programs.
+  (PTY) with VT100 terminal emulation for interactive programs (`exec_mode:
+  interactive`, `execution_mode: interactive`, or `floating: true`). On
+  Unix, the child PTY environment sets `TERM=xterm-256color` and
+  `COLORTERM=truecolor` so tools such as `chafa` (`terminal_radar.sh`),
+  `btop`, and `bat` emit 24-bit TrueColor output even when `bashmenu` is
+  running on a bare Linux TTY (`/dev/fb0`).
 
 Built-in modals include confirmation prompts, text inputs, file/directory
 pickers, radio lists, toggles, notebooks, theme and layout pickers, and
@@ -116,14 +135,14 @@ memory.
 paths:
 
 - **Paths & Environment:** `{home}`, `{config_dir}`, `{defaults_dir}`,
-  `{scripts_dir}`, `{dev_dir}`, `{env:VAR}`
+  `{scripts_dir}`, `{dev_dir}`, `{version}`, `{build}`, `{env:VAR}`
 - **Configuration:** `{theme}`, `{layout}`, `{layout_file}`,
   `{note_layout}`, `{note_layout_file}`, `{app.<key>}`, `{settings.<key>}`,
   `{user.<key>}`
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
-  `{layout_picker}`, `{note_layout_picker}`, `{export_config}`,
-  `{import_config}`
+  `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
+  `{export_config}`, `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
 
@@ -173,6 +192,70 @@ For the complete tag, form widget, and UI-RPC specification, see
 
 ---
 
+<a id="self-update"></a>
+## Updating In-Place (`--update`)
+
+Run `bashmenu --update` (or `bm --update`) to refresh binaries, assets,
+locales, and the manual page without touching your personal configuration files
+(`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`,
+`cheat.yml`, or notebooks).
+
+- **Stable / weekly channel (default):** `bm --update` or
+  `bm --update --weekly` (alias `--stable`) installs the latest stable
+  release.
+- **Nightly channel:** `bm --update --nightly` installs the rolling `nightly`
+  pre-release.
+- **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
+  release tag.
+- **Menu updates:** Pass `--merge` (or `--merge-menu`) to interactively merge
+  new default menu entries into `bashmenu.mnu`, or `--update-menu` to replace
+  `bashmenu.mnu` with the latest template (saving a `.bak` backup first). Add
+  `-y` / `--yes` to skip confirmation prompts.
+
+`bashmenu` automatically detects how it was installed so it does not clobber
+local checkouts or fight system package managers:
+
+1. **Debian packages (`dpkg` / `apt`):** On Linux, if the binary is under
+   `/usr/bin` and owned by `dpkg -S`, `bm --update` exits cleanly and reminds
+   you to update with `apt` or a newer `.deb` package.
+2. **Installer provenance (`.install-meta`):** `install.sh` records
+   `~/.config/bashmenu/.install-meta` (`mode=binary`, `mode=git` with
+   `repo_dir`, or `mode=source`). For `mode=git`, `bm --update` runs
+   `git pull --ff-only` in `repo_dir` and rebuilds with
+   `./install.sh --binaries-only` (or `--merge` / `--update-menu`). Pass
+   `--force-binary` to override git-clone detection and switch to pre-built
+   release binaries via `get.sh`.
+
+When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`
+and `get.sh --weekly` / `--stable`, `--nightly`, and `--binaries-only` expose
+the same update behavior.
+
+---
+
+<a id="kitty-wallpapers"></a>
+## Kitty Graphics Protocol Wallpapers
+
+When running in **Kitty**, **Ghostty**, or **WezTerm**, `bashmenu` renders
+configured wallpapers (`settings.background` or theme `background`) at full
+pixel resolution behind the TUI text layer instead of using half-block or
+quarter-block characters.
+
+- **Auto-detection:** Checks `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`,
+  `TERM`, and `TERM_PROGRAM`. It is skipped on bare Linux virtual consoles,
+  where `/dev/fb0` takes precedence.
+- **Layered rendering:** Uploads an opacity-blended PNG image at
+  `z = -1073741825` (`< INT32_MIN / 2`). Menu cells using `Color::Reset`
+  stay transparent over the wallpaper, while modals, toasts, and highlight
+  bars keep solid, opaque backgrounds on top.
+- **Caching and lifecycle:** Images are cached by terminal cell size, pixel
+  dimensions, theme background color, scaling mode, and opacity, and are
+  automatically cleared when suspending for child commands or exiting.
+- **Opt-out:** Export `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to disable Kitty
+  Graphics rendering and fall back to Unicode half-block or quarter-block
+  wallpapers.
+
+---
+
 <a id="framebuffer"></a>
 ## Linux Console: Framebuffer (`--image`) & TTY Mouse
 
@@ -180,7 +263,8 @@ On a Linux virtual console (TTY), pass `-i` / `--image` (or set
 `settings.framebuffer` in `bashmenu.yml`) to render full-resolution
 TrueColor wallpapers directly to `/dev/fb0`. Set `settings.framebuffer_font`
 (or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
-`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output.
+`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
+(without disabling TTY mouse support).
 
 ### Linux Virtual Console (True TTY) Mouse Support
 
@@ -191,31 +275,61 @@ mouse support across `bashmenu`, `bashedit`, `menuedit`, `themeedit`,
 zero-overhead no-op in desktop terminals (`gnome-terminal`, SSH, macOS, and
 Windows).
 
-Backends are tried in priority order:
+When `settings.tty_touchpad_enabled: true` (default), backends are tried in
+priority order:
 
-1. **GPM (`/dev/gpmctl` — recommended):** Install and run `gpm` (for example,
-   `sudo apt install gpm`). No extra user groups are required.
-2. **Raw `/dev/input/mice` fallback:** Uses the 4-byte ImPS/2 wheel protocol
-   with a 3-byte PS/2 read-only fallback when GPM is unavailable. Grant read
-   access by adding your user to the `input` group and logging back in:
+1. **Linux `evdev` (`/dev/input/event*`):** Pure Rust multi-touch touchpad and
+   USB mouse reader. Provides **pixel-smooth `/dev/fb0` pointer movement**,
+   calibrated touchpad sensitivity, **2-finger vertical scrolling**, and
+   **single-finger tap-to-click** (`< 220ms`), plus simultaneous USB mouse
+   support. Requires `input` group membership (then log out and back in; no
+   `gpm` needed):
 
-   ```bash
+   ```sh
    sudo usermod -aG input "$USER"
    ```
 
-   Event delivery pauses automatically when you switch away to another virtual
-   console (`Ctrl+Alt+F2`).
+   When `evdev` is active alongside a running `gpm` daemon on the same Linux
+   TTY, `bashmenu` opens a silent `/dev/gpmctl` connection with
+   `default_mask = 0` so GPM hides its text-block cursor while `bashmenu` owns
+   the screen and restores it on exit or suspend.
+
+2. **GPM (`/dev/gpmctl`):** Zero extra user groups (`sudo apt install gpm`),
+   cell-snapped pointer, no 2-finger touchpad scroll.
+3. **Raw `/dev/input/mice`:** ImPS/2 4-byte wheel / 3-byte PS/2 fallback (also
+   requires `input` group).
+
+When `tty_touchpad_enabled: false`, `evdev` is skipped in favor of GPM or
+`/dev/input/mice`. Event delivery from `evdev` and `/dev/input/mice` pauses
+automatically when you switch away to another virtual console (`Ctrl+Alt+F2`).
+
+### Mouse & Touchpad Settings (`bashmenu.yml` & Modal)
+
+Open **Options & Settings** -> **Linux TTY Mouse & Touchpad Settings**
+(`{mouse_settings}` builtin action) to open the interactive modal driven by
+`defaults/layouts/modal-mouse.html` (`ModalLayoutKind::Mouse`), or edit
+`bashmenu.yml` directly:
+
+- `settings.tty_mouse_enabled` (bool, default `true`)
+- `settings.tty_touchpad_enabled` (bool, default `true`)
+- `settings.tty_mouse_speed` (float `0.25`..=`3.0`, default `1.0`)
+- `settings.tty_mouse_natural_scroll` (bool, default `false`)
+- `settings.mouse_layout` / theme `mouse_layout` (optional custom HTML layout
+  overriding `defaults/layouts/modal-mouse.html`, customizable in `themeedit`
+  under **Mouse Settings Layout**)
 
 Pointer rendering and troubleshooting:
 
 - **Framebuffer pointer:** On `/dev/fb0`, BashMenu draws a 12×17 arrow pointer
-  directly onto the framebuffer.
-- **Text TTY pointer:** When using raw `/dev/input/mice` without GPM on a
-  plain text TTY, BashMenu highlights the cell under the cursor with inverted
-  colors (`TerminalGuard` tools). With GPM on a text TTY, GPM draws its native
-  text cursor.
-- **Emergency disable:** Export `BASHMENU_TTY_MOUSE_DISABLE=1` to disable TTY
-  mouse handling without affecting other terminal features.
+  directly onto the framebuffer (pixel-smooth with `evdev` and
+  `/dev/input/mice`).
+- **Text TTY pointer:** When using `evdev` or raw `/dev/input/mice` without GPM
+  on a plain text TTY, BashMenu highlights the cell under the cursor with
+  inverted colors (`TerminalGuard` tools). With GPM on a text TTY, GPM draws
+  its native text cursor.
+- **Disable override:** `BASHMENU_FB_DISABLE=1` no longer disables TTY mouse;
+  only `BASHMENU_TTY_MOUSE_DISABLE=1` or `settings.tty_mouse_enabled: false`
+  disables it.
 
 ---
 

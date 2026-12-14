@@ -84,3 +84,34 @@ support, localization, and layout flexibility:
   modal layout families (`defaults/layouts/*.html`), refine `data-slot` and
   `<object>` ergonomics, and strengthen `ymlcheck -H` authoring feedback. See
   [HTML Layouts Reference](assets/docs/layouts.md).
+
+---
+
+## 4. Standalone Framebuffer Terminal Emulator (`bm-kitty`)
+
+Today, `bm-kitty` acts as a single-command wrapper for running Kitty Graphics
+Protocol applications on bare Linux text consoles (TTYs) via `/dev/fb0`. The
+next major step is evolving `bm-kitty` into a general-purpose standalone Linux
+framebuffer terminal emulator that can host an interactive shell such as
+`bash` cleanly:
+
+- **Visible `/dev/fb0` text cursor:** Render the text cursor directly on the
+  framebuffer so you can always see where you are typing, while still
+  honoring program requests to show or hide the cursor.
+- **Alternate-screen image isolation and scrolling:** Keep Kitty images
+  separated between the normal shell screen and full-screen apps (clearing and
+  restoring placements cleanly when switching screens), and scroll inline
+  images together with normal text output.
+- **Scrollback history and fast incremental redraws:** Add a scrollback
+  buffer (for example, using `Shift+PgUp` and `Shift+PgDn` to review earlier
+  output) alongside incremental dirty-row repaints so only changed lines
+  redraw, keeping interactive typing snappy.
+- **Clean shell job-control and input reset:** Restore terminal input modes
+  and shell job control cleanly whenever nested text interfaces or graphics
+  programs exit back to `bash`, preventing stuck keys or broken prompts.
+- **Global leader-key shortcuts (`shortcuts.yml`):** Watch for the configured
+  BashMenu leader key (default `Ctrl+Space`) inside the terminal so you can
+  launch any shortcut from `shortcuts.yml` (`bashmenu`, `bashedit`, `bmpager`,
+  `cheat`, notebooks, scripts, or interactive Markdown forms) with a clean
+  `/dev/fb0` handoff that returns directly to your shell prompt when done, plus
+  a double-tap passthrough so apps that use the leader key still work.

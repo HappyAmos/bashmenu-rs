@@ -1004,6 +1004,7 @@ fn spawn_unix_pty(
     cmd.arg("-c")
         .arg(cmd_str)
         .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
         .stdin(Stdio::from(slave_stdin))
         .stdout(Stdio::from(slave_stdout))
         .stderr(Stdio::from(slave_stderr));

@@ -109,6 +109,7 @@ fn main() {
             .map(std::path::Path::to_path_buf)
     });
     let mut md_animations = Vec::new();
+    let mut md_kitty_images = Vec::new();
     let mut md_anchors = std::collections::HashMap::new();
     let mut lazy_syntax: Option<pager::LazySyntaxHighlighter> = None;
     let mut lines: Vec<String> = if is_markdown {
@@ -128,6 +129,7 @@ fn main() {
             gif_mode,
         );
         md_animations = rendered.animations;
+        md_kitty_images = rendered.kitty_images;
         md_anchors = rendered.anchors;
         rendered.text.lines().map(|s| s.to_string()).collect()
     } else {
@@ -230,6 +232,7 @@ fn main() {
         .with_syntax_palette(syntax_palette)
         .with_lazy_syntax(lazy_syntax)
         .with_animations(md_animations)
+        .with_kitty_images(md_kitty_images)
         .with_anchors(md_anchors);
     if truncated {
         pager.message = t!("bmpager.stored_lines", count => pager.args.max_lines);
