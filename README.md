@@ -14,7 +14,7 @@
 
 ---
 
-![Bashmenu Preview](assets/images/bashmenu.gif)
+![Bashmenu Preview](assets/images/bashmenu-alaska-train-full-resolution.png)
 
 ---
 
