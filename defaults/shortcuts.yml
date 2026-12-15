@@ -1,17 +1,19 @@
 # ==============================================================================
 # BashMenu Custom Keyboard Shortcuts (shortcuts.yml)
 # ==============================================================================
-# Configure built-in actions, direct key combos (e.g. "F1", "F10", "alt+t",
-# "ctrl+g", "esc", "enter"), and leader-key chords (e.g. "<leader> t") to
-# launch built-in tools, commands, scripts, editors, or toast notifications.
+# Configure custom direct key combos (e.g. "F10", "alt+t", "ctrl+g") and
+# leader-key chords (e.g. "<leader> t", "<leader> g") to launch commands,
+# scripts, editors, toast notifications, or interactive prompts.
 #
 # Built-in action macros (type: builtin):
 #   {help}, {theme_picker}, {text_editor}, {menu_editor}, {refresh},
 #   {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor},
 #   {back}, {select}, {toggle_gutter}
 #
-# Set `show_in_gutter: false` to keep a shortcut active without showing it in
-# the main menu help gutter. Entries render in the exact order listed below.
+# All target fields (action, command, script, file, message) support the full
+# 6-tier BashMenu macro placeholder engine:
+#   {config_dir}, {dev_dir}, {defaults_dir}, {scripts_dir}, {home}, {env:VAR},
+#   {param:prompt=...}, {file_picker:path=...}, {dir_picker}, {toast:3:"..."}
 #
 # Example shortcut entry:
 #   - key: "<leader> u"
@@ -31,56 +33,70 @@ show_leader_hint: true
 shortcuts:
 - key: F1
   type: builtin
-  action: '{help}'
+  action: "{help}"
 - key: F2
   type: builtin
-  action: '{theme_picker}'
+  action: "{theme_picker}"
 - key: F3
   type: builtin
-  action: '{text_editor}'
+  action: "{text_editor}"
 - key: F4
   type: builtin
-  action: '{menu_editor}'
+  action: "{menu_editor}"
 - key: F5
   type: builtin
-  action: '{refresh}'
+  action: "{refresh}"
 - key: F6
   type: builtin
-  action: '{keys_toggle}'
+  action: "{keys_toggle}"
 - key: F7
   type: builtin
-  action: '{user_gutter}'
+  action: "{user_gutter}"
 - key: F8
   type: builtin
-  action: '{theme_editor}'
+  action: "{theme_editor}"
 - key: F9
   type: builtin
-  action: '{shortcut_editor}'
+  action: "{shortcut_editor}"
 - key: esc
   type: builtin
-  action: '{back}'
+  action: "{back}"
 - key: enter
   type: builtin
-  action: '{select}'
+  action: "{select}"
   show_in_gutter: false
 - key: ctrl+g
   type: builtin
-  action: '{toggle_gutter}'
-- key: <leader> t
-  description: Interactive Shell
-  type: command
-  action: '{env:SHELL}'
-  execution_mode: console
-  quiet: true
-  alt_buffer: false
+  action: "{toggle_gutter}"
 - key: <leader> a
   description: Environment Info
   type: script
-  action: '{env}'
-  script: '{env}'
+  action: "{env}"
+  script: "{env}"
   execution_mode: console
   quiet: false
   alt_buffer: true
+- key: <leader> c
+  description: Calulator
+  type: builtin
+  action: "{calculator}"
+- key: <leader> e
+  description: Browse & Edit File
+  type: editor
+  file: "{file_picker:path={config_dir}}"
+  tabstop: 4
+- key: <leader> g
+  description: Git Status Summary
+  type: command
+  action: git -C {dev_dir} status -sb
+  execution_mode: streaming
+  window_percent: 60
+- key: <leader> i
+  description: System Status Toast
+  type: toast
+  action: "Host: {host} | IP: {localip} | Battery: {battery}"
+  title: System Status
+  timeout: 4.0
 - key: <leader> k
   description: KCChase Screensaver
   type: command
@@ -89,26 +105,16 @@ shortcuts:
   execution_mode: console
   quiet: true
   alt_buffer: true
-- key: <leader> g
-  description: Git Status Summary
-  type: command
-  action: git -C {dev_dir} status -sb
-  execution_mode: streaming
-  window_percent: 60
 - key: <leader> p
   description: Ping Target Host
   type: command
   action: ping -c 4 {param:prompt=Enter Host or IP:}
   execution_mode: streaming
   window_percent: 70
-- key: <leader> e
-  description: Browse & Edit File
-  type: editor
-  file: '{file_picker:path={config_dir}}'
-  tabstop: 4
-- key: <leader> i
-  description: System Status Toast
-  type: toast
-  action: 'Host: {host} | IP: {localip} | Battery: {battery}'
-  title: System Status
-  timeout: 4.0
+- key: <leader> t
+  description: Interactive Shell
+  type: command
+  action: "{env:SHELL}"
+  execution_mode: console
+  quiet: true
+  alt_buffer: false
