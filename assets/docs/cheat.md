@@ -40,12 +40,13 @@ cheat --web curl
 | `-d`, `--directory` | — | Print configured cheatsheets directory. |
 | `-w`, `--web` | `[QUERY]` | Fetch from `https://cheat.sh` via `curl`. |
 | `-t`, `--tty` | — | Print directly to stdout instead of pager. |
+| `-T`, `--ttyf` | — | Print formatted Markdown/HTML directly to stdout via `bmpager` and exit. |
 | `--local` | — | Load `cheat.yml` from current directory. |
 | `--repo` | — | Load `cheat.yml` from repo `defaults/`. |
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-N`, `--no-save` | — | Load config normally, but block saving or creating `cheat.yml`. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 

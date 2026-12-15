@@ -76,6 +76,10 @@ Top-level YAML keys:
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or ms (clamped `50..2000` at runtime; `ymlcheck` accepts any `> 0`). |
 | `framebuffer` | string | — | `"auto"`, `"image"`, `"true"`, or `"false"`. |
 | `framebuffer_font` | string | `"auto"` | TrueType/OpenType Nerd Font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
+| `tty_mouse_enabled` | bool | `true` | Enable Linux virtual console (true TTY) mouse support. |
+| `tty_touchpad_enabled` | bool | `true` | Enable Linux `evdev` multi-touch touchpad support on true TTYs. |
+| `tty_mouse_speed` | float | `1.0` (`0.25..=3.0`) | Pointer speed multiplier for Linux TTY mouse and touchpad. |
+| `tty_mouse_natural_scroll` | bool | `false` | Invert 2-finger touchpad vertical scroll direction on true TTYs. |
 | `locale` | string | — | Locale code (e.g., `"en_US"`, `"es_ES"`). |
 | `max_menu_depth` | int | `16` (min `1`) | Maximum allowed nesting depth for linked external menus and submenus. |
 
@@ -615,4 +619,4 @@ When executed, BashMenu exports:
 - `BASHMENU_FORM_JSON`: JSON object containing all current form field
   values (`{"field_id": "value", ...}`).
 
-<!-- TODO: insert minimal runnable [IMH] multi-page form example -->
+For a complete runnable multi-page `[IMH]` form example, see [imh.md](imh.md).

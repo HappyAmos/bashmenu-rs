@@ -567,6 +567,8 @@ help:
     | {{cache}} | Alias for {{cache_dir}} | {cache} |
     | {{notebooks_dir}} | Notebooks directory path ({{config_dir}}/notebooks, or {{config_dir}} with --repo) | {notebooks_dir} |
     | {{notebooks}} | Alias for {{notebooks_dir}} | {notebooks} |
+    | {{fonts_dir}} | Smartest existing user or system font directory | {fonts_dir} |
+    | {{fonts}} | Alias for {{fonts_dir}} | {fonts} |
     | {{shortcuts_file}} | Custom shortcuts file path ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
     | {{shortcuts}} | Alias for {{shortcuts_file}} | {shortcuts} |
     | {{bashmenu_yml}} | Currently loaded bashmenu.yml | {bashmenu_yml} |
@@ -607,6 +609,8 @@ help:
     | {{theme}} | Active color theme name | {theme} |
     | {{layout}} | Active live HTML layout name (without `.html`) | {layout} |
     | {{layout_file}} | Full path to active live HTML layout file | {layout_file} |
+    | {{note_layout}} | Active HTML note layout name (without `.html`) | {note_layout} |
+    | {{note_layout_file}} | Full path to active HTML note layout file | {note_layout_file} |
     | {{locale}} | Active interface locale | {locale} |
     | {{color_mode}} | Current terminal color mode | {color_mode} |
     | {{tty_mode}} | Current TTY mode | {tty_mode} |
@@ -649,8 +653,9 @@ help:
     | {{help}} | Built-in action: opens BashMenu documentation manual |
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |
     | {{layout_picker}} | Built-in action: opens interactive HTML layout picker modal |
+    | {{note_layout_picker}} | Built-in action: opens interactive HTML note layout picker modal |
     | {{mouse_settings}} | Built-in action: opens Linux TTY mouse and touchpad settings modal |
-    | {{calculator}} / {{calc}} | Built-in action: opens popup Standard and Programmer calculator modal |
+    | {{calculator}} / {{calc}} | Built-in action: opens popup calculator (Standard, Programmer, and Convert: Text, units, Ratio) |
     | {{text_editor}} | Built-in action: launches bashedit text editor |
     | {{menu_editor}} | Built-in action: launches menuedit focused on active menu item |
     | {{refresh}} | Built-in action: reloads config, menu, themes, plugins, and gutters |
@@ -661,6 +666,8 @@ help:
     | {{back}} | Built-in action: returns to parent menu or exits |
     | {{select}} | Built-in action: activates the currently selected menu item |
     | {{toggle_gutter}} | Built-in action: toggles help gutter expansion |
+    | {{export_config}} | Built-in action: exports active config directory as a .zip backup bundle |
+    | {{import_config}} | Built-in action: imports a .zip config backup bundle and live-reloads |
     | {{<key.path>}} | Refers to nested key in bashmenu.yml (e.g. {{user.postal_code}}) |
 
     ## Escaping Literal Braces

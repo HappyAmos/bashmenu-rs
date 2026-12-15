@@ -61,12 +61,12 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
 | `--nightly` | — | With `--update`: pull rolling `nightly` pre-release. |
-| `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.15`). |
+| `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.16`). |
 | `--merge`, `--merge-menu` | — | With `--update`: interactively merge `bashmenu.mnu`. |
 | `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -301,10 +301,10 @@ TrueColor wallpapers directly to `/dev/fb0`. Set `settings.framebuffer_font`
 
 Bare Linux virtual consoles (`/dev/tty1`–`/dev/tty6`) do not emit terminal
 mouse escape sequences on `stdin`. BashMenu automatically enables native TTY
-mouse support across `bashmenu`, `bashedit`, `menuedit`, `themeedit`,
-`bmpager`, and `shortcutedit` on true Linux consoles while acting as a
-zero-overhead no-op in desktop terminals (`gnome-terminal`, SSH, macOS, and
-Windows).
+mouse support across all seven TUI tools (`bashmenu`, `bm-kitty`, `bashedit`,
+`menuedit`, `themeedit`, `bmpager`, and `shortcutedit`) on true Linux consoles
+while acting as a zero-overhead no-op in desktop terminals (`gnome-terminal`,
+SSH, macOS, and Windows).
 
 When `settings.tty_touchpad_enabled: true` (default), backends are tried in
 priority order:
