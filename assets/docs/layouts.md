@@ -5,7 +5,7 @@
 
 - [← Documentation Index](index.md)
 - [1. Overview](#overview)
-- [2. All 17 Layout Types & Required Parts](#layout-types)
+- [2. All 18 Layout Types & Required Parts](#layout-types)
 - [3. Valid HTML Tags & Arbitrary Extra HTML](#valid-tags)
 - [4. Valid Attributes & Properties](#valid-attributes)
 - [5. Border-Aware `height="auto"`](#border-aware-auto)
@@ -25,10 +25,10 @@ data slots directly to terminal regions.
 ---
 
 <a id="layout-types"></a>
-## 2. All 17 Layout Types & Required Parts
+## 2. All 18 Layout Types & Required Parts
 
-BashMenu validates **17 distinct layout families**: **7 application layouts**
-and **10 modal layouts**. Each family has required markers and rejects
+BashMenu validates **18 distinct layout families**: **7 application layouts**
+and **11 modal layouts**. Each family has required markers and rejects
 signature slots belonging to other families so templates cannot be loaded into
 the wrong screen.
 
@@ -79,7 +79,7 @@ the wrong screen.
      not define `<tbody id="menu">`.
    - **Optional:** `data-slot="leader"` and `data-slot="footer"`.
 
-### Modal Layouts (10)
+### Modal Layouts (11)
 
 Modal layouts use `<object type="..." />` (or `data-slot="..."`) placeholders.
 Each modal kind rejects app layout slots and every sibling modal kind's
@@ -89,6 +89,7 @@ primary signature slot (listed first below):
 | :--- | :--- | :--- |
 | `modal.html` | Universal modal | `modal-body` (optional: `modal-header`, `modal-buttons`, `modal-footer`) |
 | `modal-background.html` | Wallpaper config | `bg-image`, `bg-opacity`, `bg-scaling`, `bg-mode`, `bg-clustering`, `bg-quantization` (optional: `modal-buttons`) |
+| `modal-calculator.html` | Calculator modal | `calc-mode`, `calc-tape`, `calc-display`, `calc-keypad` (optional: `modal-footer`) |
 | `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
 | `modal-filepicker.html` | File picker | `file-path`, `file-list` (optional: `filename-input`, `modal-buttons`, `modal-footer`) |
 | `modal-gridpicker.html` | 16x16 grid picker | `grid-surface`, `grid-status` |
@@ -291,7 +292,7 @@ and assign validated templates for all apps and modals. Selecting
 ### Validating Templates with `ymlcheck -H`
 
 Run `ymlcheck -H` (or `ymlcheck --layout`) on any `.html` file to validate its
-syntax and verify it against all 17 app and modal layout families:
+syntax and verify it against all 18 app and modal layout families:
 
 ```bash
 ymlcheck -H ~/.config/bashmenu/layouts/my-menu.html

@@ -44,6 +44,8 @@ common:
     note_layout: "Note Layout"
     export_config: "Export Config"
     import_config: "Import Config"
+    mouse_settings: "Mouse Settings"
+    calculator: "Calculator"
     editor: "Editor"
     edit: "Edit"
     refresh: "Refresh"
@@ -648,6 +650,7 @@ help:
     | {{theme_picker}} | Built-in action: opens interactive theme selector modal |
     | {{layout_picker}} | Built-in action: opens interactive HTML layout picker modal |
     | {{mouse_settings}} | Built-in action: opens Linux TTY mouse and touchpad settings modal |
+    | {{calculator}} / {{calc}} | Built-in action: opens popup Standard and Programmer calculator modal |
     | {{text_editor}} | Built-in action: launches bashedit text editor |
     | {{menu_editor}} | Built-in action: launches menuedit focused on active menu item |
     | {{refresh}} | Built-in action: reloads config, menu, themes, plugins, and gutters |
@@ -903,3 +906,7 @@ cli:
         l o               Follow / open link   e               Open in editor
         w W               Toggle soft-wrap     r R             Toggle raw view
         h ? F1            Help manual modal    q Q Ctrl-C Esc  Quit
+
+calculator:
+  title: "Calculator"
+  footer: "Tab:Mode  Space:Key  Del:Clr  ^C:Copy  Esc:Exit"

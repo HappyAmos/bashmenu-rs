@@ -14,11 +14,15 @@ OVERWRITE_CONFIG=false
 BINARIES_ONLY=false
 ASSUME_YES=false
 BUILD_DEBUG=false
+NO_LTO=false
 NOTIFY=false
 for arg in "$@"; do
     case "$arg" in
         -d|--debug)
             BUILD_DEBUG=true
+            ;;
+        --nothin|--no-lto)
+            NO_LTO=true
             ;;
         --binaries-only)
             BINARIES_ONLY=true
@@ -43,6 +47,7 @@ for arg in "$@"; do
             echo ""
             echo "Options:"
             echo "  -d, --debug             Build and install debug binaries (faster compile times)"
+            echo "  --nothin, --no-lto      Disable thin LTO on release builds (faster local release compiles)"
             echo "  --binaries-only         Update binaries, assets, locales, and man page without modifying user configs"
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
@@ -185,6 +190,9 @@ if [ "$HAS_PREBUILT" = "true" ]; then
 elif [ "$BUILD_DEBUG" = "true" ]; then
     echo "==> Building all debug binaries (workspace)..."
     (cd "$SCRIPT_DIR" && cargo build --workspace)
+elif [ "$NO_LTO" = "true" ]; then
+    echo "==> Building all release binaries without thin LTO (workspace)..."
+    (cd "$SCRIPT_DIR" && CARGO_PROFILE_RELEASE_LTO=false cargo build --release --workspace)
 else
     echo "==> Building all release binaries (workspace)..."
     (cd "$SCRIPT_DIR" && cargo build --release --workspace)

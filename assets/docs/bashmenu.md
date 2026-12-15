@@ -8,6 +8,7 @@
 - [Command-Line Options](#cli-options)
 - [Navigation and Mouse Controls](#navigation)
 - [Execution Modes and Modals](#execution-modes)
+- [Built-In Calculator (`--calc`)](#calculator)
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
@@ -56,6 +57,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
 | `--imh` | `<FILE>` | Alias for `--imarkdown`. |
+| `--calc`, `--calculator` | — | Launch the built-in popup calculator directly. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
 | `--nightly` | — | With `--update`: pull rolling `nightly` pre-release. |
@@ -105,8 +107,8 @@ Menu items run in one of four modes:
   running on a bare Linux TTY (`/dev/fb0`).
 
 Built-in modals include confirmation prompts, text inputs, file/directory
-pickers, radio lists, toggles, notebooks, theme and layout pickers, and
-toast notifications.
+pickers, radio lists, toggles, notebooks, theme and layout pickers, a
+3-mode popup calculator, and toast notifications.
 
 You can customize animations in `bashmenu.yml` or **Options & Settings**:
 
@@ -128,6 +130,35 @@ memory.
 
 ---
 
+<a id="calculator"></a>
+## Built-In Calculator (`--calc` / `{calculator}`)
+
+Launch the built-in popup calculator directly from the CLI with
+`bashmenu --calc` (or `--calculator`), or bind `{calculator}` (`{calc}` alias in
+menus) in `bashmenu.mnu` or `shortcuts.yml`. Press `Tab` (or click a mode tab)
+to switch between three modes:
+
+- **Standard mode:** Order-of-operations expression evaluator with parentheses
+  and scientific notation, mixed fractions (e.g. `1 2/3 + 5 5/16` auto-formats
+  to `6 47/48`) plus an `[ X/Y ]` (`f`) fraction/decimal toggle, repeated
+  `Enter`/`=` operation replay, double-`AC` (`Delete`) history clear, memory
+  (`MC`/`MR`/`M+`/`M-`), a 4-line clickable paper tape, arrow-key + numpad +
+  mouse support, and `Ctrl+C` clipboard copy.
+- **Programmer mode (`Tab`):** 64-bit integer math with live simultaneous
+  `HEX`/`DEC`/`OCT`/`BIN` readouts, bitwise operators (`&`, `|`, `^`, `~`,
+  `<<`, `>>`), and base switching via arrows, `[` / `]`, `Alt+H`/`D`/`O`/`B`,
+  or mouse clicks.
+- **Convert mode (`Tab`):** Text encoding (`TXT` <-> `HEX`, `BIN`, `OCT`,
+  `DEC`, `Base64`), six unit categories (`Length`, `Weight`, `Temp`, `Volume`,
+  `Data` `KB`/`KiB`, `Speed`) with unit swap (`s` / `Alt+S`), and **Ratio**
+  (`A : B = C : D` solver with fractions like `1/4` and simplified `A:B`).
+
+Customize its layout via `defaults/layouts/modal-calculator.html`
+(`settings.calculator_layout`, `theme.calculator_layout`, or **Calculator
+Layout** in `themeedit`).
+
+---
+
 <a id="macros"></a>
 ## Macros and Placeholders
 
@@ -142,7 +173,7 @@ paths:
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
   `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
-  `{export_config}`, `{import_config}`
+  `{calculator}` (`{calc}`), `{export_config}`, `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
 

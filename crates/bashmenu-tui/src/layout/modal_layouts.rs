@@ -52,6 +52,9 @@ pub const BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT: &str =
 /// Compiled-in default Linux TTY mouse settings modal layout (`defaults/layouts/modal-mouse.html`).
 pub const BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT: &str =
     include_str!("../../../../defaults/layouts/modal-mouse.html");
+/// Compiled-in default built-in calculator modal layout (`defaults/layouts/modal-calculator.html`).
+pub const BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-calculator.html");
 
 /// Discriminator for every declarative HTML modal layout family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,11 +79,13 @@ pub enum ModalLayoutKind {
     ShortcutEdit,
     /// Linux TTY mouse & touchpad settings dialog (`modal-mouse.html`: `MouseConfigModal`).
     Mouse,
+    /// Built-in Standard & Programmer calculator dialog (`modal-calculator.html`: `CalculatorModal`).
+    Calculator,
 }
 
 impl ModalLayoutKind {
-    /// All 10 modal layout families in canonical order.
-    pub const ALL: [Self; 10] = [
+    /// All 11 modal layout families in canonical order.
+    pub const ALL: [Self; 11] = [
         Self::Universal,
         Self::GridPicker,
         Self::ColorPicker,
@@ -91,6 +96,7 @@ impl ModalLayoutKind {
         Self::Leaders,
         Self::ShortcutEdit,
         Self::Mouse,
+        Self::Calculator,
     ];
 
     /// Default template stem name (without `.html`).
@@ -106,6 +112,7 @@ impl ModalLayoutKind {
             Self::Leaders => "modal-leaders",
             Self::ShortcutEdit => "modal-shortcutedit",
             Self::Mouse => "modal-mouse",
+            Self::Calculator => "modal-calculator",
         }
     }
 
@@ -122,6 +129,7 @@ impl ModalLayoutKind {
             Self::Leaders => "Leader Settings Modal",
             Self::ShortcutEdit => "Shortcut Edit Modal",
             Self::Mouse => "Mouse Settings Modal",
+            Self::Calculator => "Calculator Modal",
         }
     }
 
@@ -138,6 +146,7 @@ impl ModalLayoutKind {
             Self::Leaders => BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
             Self::ShortcutEdit => BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
             Self::Mouse => BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT,
+            Self::Calculator => BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT,
         }
     }
 
@@ -179,6 +188,7 @@ impl ModalLayoutKind {
                 "mouse-natural-scroll",
                 "mouse-status",
             ],
+            Self::Calculator => &["calc-mode", "calc-tape", "calc-display", "calc-keypad"],
         }
     }
 
@@ -464,7 +474,7 @@ pub fn init_active_modal_layouts(
     theme: Option<&bashmenu_core::Theme>,
 ) {
     let dir = super::active_layouts_config_dir();
-    let pairs: [(ModalLayoutKind, Option<&str>); 10] = [
+    let pairs: [(ModalLayoutKind, Option<&str>); 11] = [
         (
             ModalLayoutKind::Universal,
             settings
@@ -524,6 +534,12 @@ pub fn init_active_modal_layouts(
             settings
                 .and_then(|s| s.mouse_layout.as_deref())
                 .or_else(|| theme.and_then(|t| t.mouse_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::Calculator,
+            settings
+                .and_then(|s| s.calculator_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.calculator_layout.as_deref())),
         ),
     ];
 
