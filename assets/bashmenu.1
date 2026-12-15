@@ -129,7 +129,7 @@ Update to the latest stable/weekly release (default channel).
 Update to the rolling \fBnightly\fR pre-release channel.
 .TP
 .B \-\-update\-version TAG
-Install a specific release tag (for example, \fBv0.1.15\fR).
+Install a specific release tag (for example, \fBv0.1.16\fR).
 .TP
 .B \-\-merge, \-\-merge\-menu
 Interactively merge newly added default menu items into \fIbashmenu.mnu\fR
@@ -165,17 +165,11 @@ Interactive menu runner for classic BSD games (adventure, atc, tetris).
 .I scripts/cheat.sh
 Cheatsheet lookup utility launcher trampoline for the native cheat binary.
 .TP
-.I scripts/dnsconfig.sh
-Configures IPv4 and IPv6 DNS addresses for active connections.
-.TP
 .I scripts/games.sh
 Interactive menu runner for terminal games (ninvaders, greed, nsnake).
 .TP
 .I scripts/get_api_key.sh
 Securely retrieves and formats credentials or keys.
-.TP
-.I scripts/getdns.py
-Discovers currently configured upstream system DNS settings.
 .TP
 .I scripts/glyphs.sh
 CLI search utility for discovering Unicode emojis and Nerd Font icons.
@@ -746,8 +740,9 @@ RGB color, including over full-resolution pixel wallpapers.
 .PP
 .B Linux Virtual Console (True TTY) Mouse & Touchpad Support:
 On bare Linux virtual consoles (/dev/tty1\-/dev/tty6), \fBbashmenu\fR,
-\fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, and
-\fBbmpager\fR automatically enable mouse support while remaining a zero-overhead
+\fBbm\-kitty\fR, \fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR,
+\fBthemeedit\fR, and \fBbmpager\fR automatically enable mouse support while
+remaining a zero-overhead
 no-op in desktop terminals, SSH, macOS, and Windows. When
 \fIsettings.tty_touchpad_enabled\fR is \fBtrue\fR (default), backends are
 prioritized as: (1) Linux \fBevdev\fR (\fI/dev/input/event*\fR) pure Rust
@@ -1282,12 +1277,11 @@ top-level \fBwindow:\fR section, and horizontal dividers using a top-level
 window border keys: \fBborder_horizontal_top\fR, \fBborder_horizontal_bottom\fR,
 \fBborder_vertical_left\fR, \fBborder_vertical_right\fR (with \fBborder_horizontal\fR
 and \fBborder_vertical\fR as shorthands), \fBborder_top_left\fR,
-\fBborder_top_right\fR, \fBborder_bottom_left\fR, \fBborder_bottom_right\fR,
-\fBborder_tee_top\fR / \fBtop_tee\fR, \fBborder_tee_bottom\fR / \fBbottom_tee\fR,
-\fBborder_tee_left\fR / \fBleft_tee\fR, \fBborder_tee_right\fR / \fBright_tee\fR,
-\fBborder_cross\fR, \fBgutter_border\fR, \fBgutter_separator\fR, \fBgutter_left_tee\fR,
-\fBgutter_right_tee\fR, \fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR,
-\fBtitle_left_cap\fR, \fBtitle_right_cap\fR, and \fBshadow_char\fR.
+\fBborder_top_right\fR, \fBborder_bottom_left\fR, \fBborder_bottom_right\fR, \fBtop_tee\fR,
+\fBbottom_tee\fR, \fBleft_tee\fR, \fBright_tee\fR, \fBgutter_border\fR,
+\fBgutter_separator\fR, \fBgutter_left_tee\fR, \fBgutter_right_tee\fR,
+\fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR, \fBtitle_left_cap\fR,
+\fBtitle_right_cap\fR, and \fBshadow_char\fR.
 Omitted keys fall back to standard single-line box drawing characters.
 Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}) and outer window borders never override dividers. Dividers only appear in a menu if declared as an option in bashmenu.mnu. Dividers of length \fB{window_width}\fR render within standard margins with vertical borders and no tees; dividers of length \fB{screen_width}\fR run border to border using left and right tees without margins.
 .PP

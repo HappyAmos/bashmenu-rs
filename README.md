@@ -151,7 +151,7 @@ bm --update --stable
 bm --update --nightly
 
 # Install a specific release tag
-bm --update --update-version v0.1.15
+bm --update --update-version v0.1.16
 
 # Merge new default menu items or reset bashmenu.mnu (.bak saved) during update
 bm --update --merge
