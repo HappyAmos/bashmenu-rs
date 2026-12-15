@@ -32,13 +32,13 @@ use bashmenu_core::{
     NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
-    install_panic_hook, is_framebuffer_available, ColorTier, ConfirmChoice, ConfirmModal,
-    FilePickerModal, FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal,
-    ModalAnimation, MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal,
-    NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal,
-    ResolvedThemeStyles, ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction,
-    StreamOutputModal, TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice,
-    ToggleModal, TransitionEffect, TransitionSpeed, TtyMouseConfig,
+    install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ColorTier,
+    ConfirmChoice, ConfirmModal, FilePickerModal, FramebufferDevice, HelpModal, InputModal,
+    MenuAction, MenuView, MessageModal, ModalAnimation, MouseConfigAction, MouseConfigModal,
+    NoteConflictChoice, NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction,
+    NoteViewerModal, RadioModal, ResolvedThemeStyles, ShortcutDispatchResult, ShortcutDispatcher,
+    StreamOutputAction, StreamOutputModal, TerminalGuard, ThemeActivity, ThemePickerModal,
+    ToastRack, ToggleChoice, ToggleModal, TransitionEffect, TransitionSpeed, TtyMouseConfig,
 };
 use clap::Parser;
 use crossterm::event::{Event, KeyCode};
@@ -301,6 +301,10 @@ struct Cli {
     /// With --update: force pre-built binary update even if a git-clone install is detected
     #[arg(long = "force-binary")]
     force_binary: bool,
+
+    /// Launch the built-in popup calculator directly (Standard & Programmer modes)
+    #[arg(long = "calc", visible_alias = "calculator")]
+    calc: bool,
 }
 
 /// Detected installation provenance recorded by `install.sh` in `.install-meta`.
@@ -775,6 +779,8 @@ enum ActiveModal {
     NoteLayoutPicker(RadioModal),
     /// Interactive Linux TTY mouse & touchpad settings modal (`{mouse_settings}`)
     MouseConfig(MouseConfigModal),
+    /// Built-in Standard & Programmer calculator modal (`{calculator}` / `--calc`)
+    Calculator(CalculatorModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -869,6 +875,7 @@ impl ActiveModal {
                 m.dialog_dimensions(area)
             }
             ActiveModal::MouseConfig(m) => return Some(m.dialog_rect(area)),
+            ActiveModal::Calculator(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -1427,7 +1434,13 @@ fn main() -> Result<()> {
     let initial_wallpaper = config.resolve_wallpaper(active_theme);
     menu_view.set_wallpaper(initial_wallpaper.clone());
     apply_menu_display_flags(&mut menu_view, &config, active_theme);
-    let mut active_modal = ActiveModal::None;
+    let mut active_modal = if cli.calc {
+        ActiveModal::Calculator(
+            CalculatorModal::new(t!("calculator.title")).with_footer(t!("calculator.footer")),
+        )
+    } else {
+        ActiveModal::None
+    };
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
     let mut pending_action: Option<MenuAction> = None;
@@ -1918,6 +1931,13 @@ fn main() -> Result<()> {
             need_redraw = true;
         }
 
+        // Periodic check to expire calculator pressed-key flash before drawing
+        if let ActiveModal::Calculator(ref mut c) = active_modal {
+            if c.tick_flash() {
+                need_redraw = true;
+            }
+        }
+
         // Periodic poll for streaming command output
         if let ActiveModal::StreamOutput(ref mut modal) = active_modal {
             if modal.poll_output() {
@@ -2072,6 +2092,7 @@ fn main() -> Result<()> {
             .map(|ms| Duration::from_millis(ms).saturating_sub(last_interaction.elapsed()));
         let has_fast_activity = !toast_rack.is_empty()
             || matches!(active_modal, ActiveModal::StreamOutput(_))
+            || matches!(active_modal, ActiveModal::Calculator(ref c) if c.has_active_flash())
             || active_interactive_md.is_some();
         let has_plugins = config.settings.plugins.as_ref().is_some_and(|v| match v {
             serde_json::Value::Array(arr) => !arr.is_empty(),
@@ -2079,7 +2100,7 @@ fn main() -> Result<()> {
             serde_json::Value::Null => false,
             _ => true,
         });
-        let poll_timeout = compute_idle_poll_timeout(
+        let mut poll_timeout = compute_idle_poll_timeout(
             gutter_remaining,
             marquee_remaining,
             leader_remaining,
@@ -2088,6 +2109,9 @@ fn main() -> Result<()> {
             has_fast_activity,
             has_plugins,
         );
+        if matches!(active_modal, ActiveModal::Calculator(ref c) if c.has_active_flash()) {
+            poll_timeout = poll_timeout.min(Duration::from_millis(15));
+        }
 
         if pending_action.is_some() || bashmenu_tui::poll_event(poll_timeout)? {
             let ev = if pending_action.is_some() {
@@ -2225,6 +2249,25 @@ fn main() -> Result<()> {
                             menu_view.set_wallpaper(wp_config);
                         }
                         active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::Calculator(modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => CalculatorAction::None,
+                    };
+                    match action {
+                        CalculatorAction::None => {}
+                        CalculatorAction::Copy(val) => {
+                            bashmenu_tui::set_clipboard_text(&val);
+                        }
+                        CalculatorAction::Close => {
+                            active_modal = ActiveModal::None;
+                            if cli.calc {
+                                break;
+                            }
+                        }
                     }
                 }
                 ActiveModal::MouseConfig(modal) => {
@@ -4503,6 +4546,12 @@ fn main() -> Result<()> {
                                 cur_cfg,
                             ));
                         }
+                        MenuAction::Calculator => {
+                            active_modal = ActiveModal::Calculator(
+                                CalculatorModal::new(t!("calculator.title"))
+                                    .with_footer(t!("calculator.footer")),
+                            );
+                        }
                         MenuAction::ExportConfig => {
                             if cli.no_config {
                                 push_error_toast(
@@ -5928,6 +5977,9 @@ fn render_active_modal_into(
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::MouseConfig(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Calculator(modal) => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Input(modal) => {

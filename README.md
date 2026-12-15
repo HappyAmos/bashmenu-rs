@@ -20,7 +20,9 @@
 
 ## What On Earth Is This?
 
-BashMenu is an almost endlessly customizable bash program/script launcher. It
+A desktop without a GUI!
+
+BashMenu is an endlessly customizable bash program/script launcher. It
 uses HTML layout files to render its views, HTML/Markdown to implement forms,
 and YAML files to store customizations. It renders full-resolution wallpapers
 via the Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) or `/dev/fb0`, and
@@ -190,7 +192,9 @@ cd bashmenu-rs
 The installer builds all workspace binaries in release mode and installs them
 to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). Pass
 `./install.sh --binaries-only` when updating from source to refresh binaries,
-assets, locales, and the man page while leaving user configs untouched.
+assets, locales, and the man page while leaving user configs untouched. Pass
+`./install.sh --nothin` (alias `--no-lto`) to disable thin LTO for faster
+local release builds.
 
 ### Uninstalling
 
@@ -217,12 +221,21 @@ If you installed the `.deb` package, remove it with
 
 ## Quick Start
 
-Launch the main menu:
+Launch the main menu or built-in calculator:
 ```bash
 bashmenu
 # or using the quick shortcut:
 bm
+
+# launch the built-in 3-mode popup calculator directly:
+bm --calc
 ```
+
+The built-in calculator (`bm --calc` / `{calculator}` or `{calc}`) includes
+**Standard** (order-of-operations math, mixed fractions like `1 2/3 + 5 5/16`
+with `[ X/Y ]` toggle, memory, and paper tape), **Programmer** (64-bit bitwise
+integer math with live `HEX`/`DEC`/`OCT`/`BIN` readouts), and **Convert** (Text
+encoding, 6 unit categories, and `A : B = C : D` ratio solver) modes.
 
 Launch companion tools directly:
 ```bash

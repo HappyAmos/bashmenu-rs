@@ -42,6 +42,8 @@ common:
     note_layout: "Diseño de Nota"
     export_config: "Exportar Config"
     import_config: "Importar Config"
+    mouse_settings: "Ajustes de Ratón"
+    calculator: "Calculadora"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"
@@ -646,6 +648,7 @@ help:
     | {{theme_picker}} | Acción integrada: abre el selector interactivo de temas |
     | {{layout_picker}} | Acción integrada: abre el selector interactivo de diseños HTML |
     | {{mouse_settings}} | Acción integrada: abre el modal de ajustes de ratón y panel táctil TTY en Linux |
+    | {{calculator}} / {{calc}} | Acción integrada: abre la calculadora emergente (Estándar y Programador) |
     | {{text_editor}} | Acción integrada: inicia el editor de texto bashedit |
     | {{menu_editor}} | Acción integrada: inicia menuedit en el elemento activo |
     | {{refresh}} | Acción integrada: recarga configuración, menú, temas y plugins |
@@ -901,3 +904,7 @@ cli:
         l o               Abrir enlace         e               Abrir en editor
         w W               Alternar ajuste      r R             Alternar texto sin formato
         h ? F1            Manual de ayuda      q Q Ctrl-C Esc  Salir
+
+calculator:
+  title: "Calculadora"
+  footer: "Tab:Modo  Esp:Tecla  Del:Clr  ^C:Cop  Esc:Salir"

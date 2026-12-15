@@ -46,6 +46,8 @@ pub enum MenuAction {
     NoteLayoutPicker,
     /// Open Linux TTY mouse & touchpad settings modal (`{mouse_settings}`)
     MouseSettings,
+    /// Open built-in popup modal calculator (`{calculator}` / `{calc}`)
+    Calculator,
     /// Open configuration `.zip` export file picker (`{export_config}`)
     ExportConfig,
     /// Open configuration `.zip` import file picker (`{import_config}`)
@@ -1269,6 +1271,7 @@ impl MenuView {
             "{layout_picker}" => Some(MenuAction::LayoutPicker),
             "{note_layout_picker}" => Some(MenuAction::NoteLayoutPicker),
             "{mouse_settings}" => Some(MenuAction::MouseSettings),
+            "{calculator}" | "{calc}" => Some(MenuAction::Calculator),
             "{export_config}" => Some(MenuAction::ExportConfig),
             "{import_config}" => Some(MenuAction::ImportConfig),
             "{text_editor}" => Some(MenuAction::LaunchEditor),
@@ -1410,6 +1413,11 @@ impl MenuView {
                 } else if is_ext_menu {
                     MenuAction::OpenExternalMenu(Box::new(item))
                 } else {
+                    if let Some(ref cmd) = item.command {
+                        if let Some(action) = self.action_for_builtin_macro(cmd) {
+                            return action;
+                        }
+                    }
                     MenuAction::Execute(Box::new(item))
                 };
             }
@@ -1736,6 +1744,11 @@ impl MenuView {
                         return action;
                     }
                 }
+                if let Some(ref cmd) = item.command {
+                    if let Some(action) = self.action_for_builtin_macro(cmd) {
+                        return action;
+                    }
+                }
                 MenuAction::Execute(Box::new(item))
             }
             MenuItemType::Other(ref s) if s == "notebook" => {
@@ -1776,6 +1789,9 @@ impl MenuView {
                     return MenuAction::OpenExternalMenu(Box::new(item));
                 }
                 if let Some(ref act) = item.action {
+                    if let Some(action) = self.action_for_builtin_macro(act) {
+                        return action;
+                    }
                     if act == "themeedit" || act == "action_theme_editor" {
                         return MenuAction::LaunchThemeEditor;
                     }
@@ -1794,6 +1810,11 @@ impl MenuView {
                         || act == "action_refresh"
                     {
                         return MenuAction::Reload;
+                    }
+                }
+                if let Some(ref cmd) = item.command {
+                    if let Some(action) = self.action_for_builtin_macro(cmd) {
+                        return action;
                     }
                 }
                 MenuAction::Execute(Box::new(item))

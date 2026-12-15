@@ -88,12 +88,12 @@ to sample a cell color with the eyedropper.
 - **`Layouts:` Category Pickers:** Expand `Layouts:` to choose validated
   `.html` templates from `layouts/` for `BashMenu Layout` (`theme.layout`,
   formerly `Layout`), `Note Layout`, `MenuEdit Layout`, `ShortcutEdit Layout`,
-  `BashEdit Layout`, `ThemeEdit Layout`, and all 9 modal layouts (`Modal`,
+  `BashEdit Layout`, `ThemeEdit Layout`, and all 11 modal layouts (`Modal`,
   `Grid Picker`, `Color Picker`, `File Picker`, `Wallpaper Modal`,
-  `SpellCheck Modal`, `Item Edit Modal`, `Leader Settings`, and `Shortcut
-  Modal`). Matching `settings.*_layout` keys in `bashmenu.yml` override theme
-  choices unless set to `"[ default ] (inherit)"`. See
-  [layouts.md](layouts.md).
+  `SpellCheck Modal`, `Item Edit Modal`, `Leader Settings`, `Shortcut Modal`,
+  `Mouse Settings`, and `Calculator Layout`). Matching `settings.*_layout` keys
+  in `bashmenu.yml` override theme choices unless set to
+  `"[ default ] (inherit)"`. See [layouts.md](layouts.md).
 - **Display Toggles (`Theme` category):** Toggle `Display Indicator`,
   `Display Icon`, `Display Shortcut`, and `Display Divider` between `true`
   and `false` to set the theme's menu display defaults live in the
