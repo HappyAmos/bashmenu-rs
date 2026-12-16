@@ -1268,7 +1268,7 @@ impl CalculatorModal {
         let geom = super::frame::solve_modal_in_area(area, 56, 25, &layout, &flags);
         let (mx, my) = (mouse.column, mouse.row);
 
-        if super::frame::is_close_button_clicked(geom.inner_rect, my, mx) {
+        if super::frame::is_window_close_button_clicked(geom.window_rect, my, mx) {
             return CalculatorAction::Close;
         }
 
@@ -2824,5 +2824,33 @@ mod tests {
         }
         calc.handle_key(KeyCode::Enter, KeyModifiers::NONE);
         assert_eq!(calc.formatted_result(), "-3/4");
+    }
+
+    #[test]
+    fn test_close_button_click_matches_outer_window_border() {
+        let mut calc = CalculatorModal::new("Calculator");
+        let area = Rect::new(0, 0, 100, 40);
+        let win = calc.dialog_rect(area);
+        let close_x = win.x + win.width - 4;
+
+        // Clicking `[`, `X`, and `]` on the top border all close the modal
+        for col in close_x..=close_x + 2 {
+            let ev = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: col,
+                row: win.y,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert_eq!(calc.handle_mouse(ev, area), CalculatorAction::Close);
+        }
+
+        // Clicking inside the top padding row below [X] must NOT close the modal
+        let miss = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: close_x + 1,
+            row: win.y + 1,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert_eq!(calc.handle_mouse(miss, area), CalculatorAction::None);
     }
 }
