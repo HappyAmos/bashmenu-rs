@@ -30,6 +30,7 @@ Options:
       --binaries-only     Update binaries, assets, locales, and man page without touching user configs
       --merge             Pass --merge to install.sh (merge new menu items)
       --update-menu       Pass --update-menu to install.sh
+      --update-scripts    Pass --update-scripts to install.sh (apply pending script updates)
       --overwrite         Pass --overwrite to install.sh (backs up ~/.config/bashmenu first)
   -y, --yes               Pass --yes to install.sh (non-interactive)
       --notify            Pass --notify to install.sh
@@ -71,7 +72,7 @@ while [ "$#" -gt 0 ]; do
             TARGET_OVERRIDE="${1#*=}"
             shift
             ;;
-        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--overwrite|-y|--yes|--notify)
+        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--update-scripts|--overwrite|-y|--yes|--notify)
             INSTALL_ARGS="$INSTALL_ARGS $1"
             shift
             ;;
