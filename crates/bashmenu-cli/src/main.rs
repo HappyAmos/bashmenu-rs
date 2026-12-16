@@ -299,6 +299,10 @@ struct Cli {
     #[arg(long = "update-menu")]
     update_menu: bool,
 
+    /// With --update: install updated upstream scripts into ~/.config/bashmenu/scripts (saves .bak for modified copies)
+    #[arg(long = "update-scripts")]
+    update_scripts: bool,
+
     /// With --update: force pre-built binary update even if a git-clone install is detected
     #[arg(long = "force-binary")]
     force_binary: bool,
@@ -357,6 +361,7 @@ fn build_get_sh_args(
     version: Option<&str>,
     merge: bool,
     update_menu: bool,
+    update_scripts: bool,
     yes: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
@@ -374,6 +379,9 @@ fn build_get_sh_args(
         args.push("--update-menu".to_string());
     } else {
         args.push("--binaries-only".to_string());
+    }
+    if update_scripts {
+        args.push("--update-scripts".to_string());
     }
     if yes {
         args.push("-y".to_string());
@@ -454,6 +462,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             } else {
                 install_args.push("--binaries-only");
             }
+            if cli.update_scripts {
+                install_args.push("--update-scripts");
+            }
             if cli.yes {
                 install_args.push("-y");
             }
@@ -513,6 +524,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_version.as_deref(),
         cli.merge,
         cli.update_menu,
+        cli.update_scripts,
         cli.yes,
     );
     let status = std::process::Command::new("sh")
@@ -6278,20 +6290,25 @@ mod tests {
         assert_eq!(parse_install_meta(""), InstallSource::Binary);
 
         assert_eq!(
-            build_get_sh_args(true, None, false, false, false),
+            build_get_sh_args(true, None, false, false, false, false),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(true, None, true, false, true),
+            build_get_sh_args(true, None, true, false, false, true),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
-            build_get_sh_args(false, None, false, true, false),
+            build_get_sh_args(false, None, false, true, false, false),
             vec!["--weekly", "--update-menu"]
         );
         assert_eq!(
-            build_get_sh_args(false, Some("v0.1.15"), false, false, false),
-            vec!["--version", "v0.1.15", "--binaries-only"]
+            build_get_sh_args(false, Some("v0.1.15"), false, false, true, false),
+            vec![
+                "--version",
+                "v0.1.15",
+                "--binaries-only",
+                "--update-scripts"
+            ]
         );
     }
 }
