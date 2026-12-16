@@ -56,6 +56,10 @@ pub const BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT: &str =
 pub const BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT: &str =
     include_str!("../../../../defaults/layouts/modal-calculator.html");
 
+/// Compiled-in default built-in clock/stopwatch/timer modal layout (`defaults/layouts/modal-clock.html`).
+pub const BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-clock.html");
+
 /// Discriminator for every declarative HTML modal layout family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModalLayoutKind {
@@ -81,11 +85,13 @@ pub enum ModalLayoutKind {
     Mouse,
     /// Built-in Standard & Programmer calculator dialog (`modal-calculator.html`: `CalculatorModal`).
     Calculator,
+    /// Built-in Clock, Stopwatch & Countdown Timer dialog (`modal-clock.html`: `ClockModal`).
+    Clock,
 }
 
 impl ModalLayoutKind {
-    /// All 11 modal layout families in canonical order.
-    pub const ALL: [Self; 11] = [
+    /// All 12 modal layout families in canonical order.
+    pub const ALL: [Self; 12] = [
         Self::Universal,
         Self::GridPicker,
         Self::ColorPicker,
@@ -97,6 +103,7 @@ impl ModalLayoutKind {
         Self::ShortcutEdit,
         Self::Mouse,
         Self::Calculator,
+        Self::Clock,
     ];
 
     /// Default template stem name (without `.html`).
@@ -113,6 +120,7 @@ impl ModalLayoutKind {
             Self::ShortcutEdit => "modal-shortcutedit",
             Self::Mouse => "modal-mouse",
             Self::Calculator => "modal-calculator",
+            Self::Clock => "modal-clock",
         }
     }
 
@@ -130,6 +138,7 @@ impl ModalLayoutKind {
             Self::ShortcutEdit => "Shortcut Edit Modal",
             Self::Mouse => "Mouse Settings Modal",
             Self::Calculator => "Calculator Modal",
+            Self::Clock => "Clock Modal",
         }
     }
 
@@ -147,6 +156,7 @@ impl ModalLayoutKind {
             Self::ShortcutEdit => BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
             Self::Mouse => BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT,
             Self::Calculator => BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT,
+            Self::Clock => BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT,
         }
     }
 
@@ -189,6 +199,12 @@ impl ModalLayoutKind {
                 "mouse-status",
             ],
             Self::Calculator => &["calc-mode", "calc-tape", "calc-display", "calc-keypad"],
+            Self::Clock => &[
+                "clock-mode",
+                "clock-display",
+                "clock-controls",
+                "clock-list",
+            ],
         }
     }
 
@@ -474,7 +490,7 @@ pub fn init_active_modal_layouts(
     theme: Option<&bashmenu_core::Theme>,
 ) {
     let dir = super::active_layouts_config_dir();
-    let pairs: [(ModalLayoutKind, Option<&str>); 11] = [
+    let pairs: [(ModalLayoutKind, Option<&str>); 12] = [
         (
             ModalLayoutKind::Universal,
             settings
@@ -540,6 +556,12 @@ pub fn init_active_modal_layouts(
             settings
                 .and_then(|s| s.calculator_layout.as_deref())
                 .or_else(|| theme.and_then(|t| t.calculator_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::Clock,
+            settings
+                .and_then(|s| s.clock_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.clock_layout.as_deref())),
         ),
     ];
 

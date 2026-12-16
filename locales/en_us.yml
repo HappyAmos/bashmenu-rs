@@ -46,6 +46,7 @@ common:
     import_config: "Import Config"
     mouse_settings: "Mouse Settings"
     calculator: "Calculator"
+    clock: "Clock / Timer"
     editor: "Editor"
     edit: "Edit"
     refresh: "Refresh"
@@ -656,6 +657,7 @@ help:
     | {{note_layout_picker}} | Built-in action: opens interactive HTML note layout picker modal |
     | {{mouse_settings}} | Built-in action: opens Linux TTY mouse and touchpad settings modal |
     | {{calculator}} / {{calc}} | Built-in action: opens popup calculator (Standard, Programmer, and Convert: Text, units, Ratio) |
+    | {{clock}} | Built-in action: opens popup Clock, Stopwatch, and Countdown Timer |
     | {{text_editor}} | Built-in action: launches bashedit text editor |
     | {{menu_editor}} | Built-in action: launches menuedit focused on active menu item |
     | {{refresh}} | Built-in action: reloads config, menu, themes, plugins, and gutters |
@@ -917,3 +919,8 @@ cli:
 calculator:
   title: "Calculator"
   footer: "Tab:Mode  Space:Key  Del:Clr  ^C:Copy  Esc:Exit"
+
+clock:
+  title: "Clock & Timer"
+  footer: "Tab:Mode Space:Start L:Lap R:Reset B:Font Esc:Exit"
+  timer_done: "Countdown timer finished!"

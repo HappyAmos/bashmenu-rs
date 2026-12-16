@@ -1353,6 +1353,123 @@ struct LocalTimeStrings {
     time_12_short: String,
 }
 
+/// Cross-platform snapshot of the current local date and time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalClockNow {
+    /// Four-digit calendar year (e.g. `2026`).
+    pub year: i32,
+    /// Calendar month (`1..=12`).
+    pub month: u32,
+    /// Day of month (`1..=31`).
+    pub day: u32,
+    /// Day of week (`0` = Sunday .. `6` = Saturday).
+    pub weekday: u32,
+    /// Hour (`0..=23`).
+    pub hour: u32,
+    /// Minute (`0..=59`).
+    pub minute: u32,
+    /// Second (`0..=59`).
+    pub second: u32,
+}
+
+impl LocalClockNow {
+    /// Formats the time as `HH:MM:SS` or `HH:MM` (24h or 12h with AM/PM).
+    pub fn format_time(&self, use_12h: bool, show_seconds: bool, blink_colon: bool) -> String {
+        let sep = if blink_colon && self.second % 2 == 1 {
+            ' '
+        } else {
+            ':'
+        };
+        if use_12h {
+            let (h12, ampm) = match self.hour {
+                0 => (12, "AM"),
+                1..=11 => (self.hour, "AM"),
+                12 => (12, "PM"),
+                h => (h - 12, "PM"),
+            };
+            if show_seconds {
+                format!(
+                    "{:02}{}{:02}{}{:02} {}",
+                    h12, sep, self.minute, sep, self.second, ampm
+                )
+            } else {
+                format!("{:02}{}{:02} {}", h12, sep, self.minute, ampm)
+            }
+        } else if show_seconds {
+            format!(
+                "{:02}{}{:02}{}{:02}",
+                self.hour, sep, self.minute, sep, self.second
+            )
+        } else {
+            format!("{:02}{}{:02}", self.hour, sep, self.minute)
+        }
+    }
+
+    /// Formats a clean human-readable date line (e.g. `"Tue, Dec 15, 2026"`).
+    pub fn format_date_line(&self) -> String {
+        const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let dow = DAYS.get(self.weekday as usize).copied().unwrap_or("");
+        let mon = MONTHS
+            .get(self.month.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or("");
+        format!("{}, {} {:02}, {:04}", dow, mon, self.day, self.year)
+    }
+}
+
+/// Queries the current system local date and time (via `localtime_r` on Unix,
+/// or UTC fallback on non-Unix targets).
+pub fn current_local_clock() -> LocalClockNow {
+    #[cfg(unix)]
+    {
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        let tm_ptr = unsafe { libc::localtime_r(&now, tm.as_mut_ptr()) };
+        if !tm_ptr.is_null() {
+            let tm = unsafe { tm.assume_init() };
+            return LocalClockNow {
+                year: tm.tm_year + 1900,
+                month: (tm.tm_mon + 1).clamp(1, 12) as u32,
+                day: tm.tm_mday.clamp(1, 31) as u32,
+                weekday: tm.tm_wday.clamp(0, 6) as u32,
+                hour: tm.tm_hour.clamp(0, 23) as u32,
+                minute: tm.tm_min.clamp(0, 59) as u32,
+                second: tm.tm_sec.clamp(0, 59) as u32,
+            };
+        }
+    }
+
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday (4)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    LocalClockNow {
+        year: y as i32,
+        month: m as u32,
+        day: d as u32,
+        weekday,
+        hour: (rem / 3600) as u32,
+        minute: ((rem % 3600) / 60) as u32,
+        second: (rem % 60) as u32,
+    }
+}
+
 /// Queries the system local time (via `localtime_r` on Unix, or UTC fallback on
 /// non-Unix targets) and produces formatted date/time strings.
 fn get_local_time_strings() -> LocalTimeStrings {

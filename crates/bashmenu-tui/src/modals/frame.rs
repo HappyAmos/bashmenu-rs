@@ -334,6 +334,20 @@ pub fn is_close_button_clicked(inner: Rect, mouse_row: u16, mouse_col: u16) -> b
         && mouse_col <= right_x.saturating_sub(1)
 }
 
+/// Returns `true` if the mouse click landed on the `[X]` close button drawn on
+/// the top-right border of `window_rect` (the outer modal frame).
+///
+/// Prefer this over [`is_close_button_clicked`] for HTML-layout modals using
+/// `geom.window_rect`, because `geom.inner_rect` is shrunk by any `padding`
+/// declared on `<body>`.
+pub fn is_window_close_button_clicked(window_rect: Rect, mouse_row: u16, mouse_col: u16) -> bool {
+    if window_rect.width < 8 || window_rect.height < 2 {
+        return false;
+    }
+    let close_x = window_rect.x + window_rect.width - 4;
+    mouse_row == window_rect.y && mouse_col >= close_x && mouse_col <= close_x + 2
+}
+
 /// Renders a vertical modal scrollbar at column `sb_x` spanning `start_y..start_y+content_h`.
 pub fn render_modal_scrollbar(
     sb_x: u16,

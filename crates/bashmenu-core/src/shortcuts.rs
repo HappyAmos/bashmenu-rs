@@ -146,6 +146,7 @@ pub const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("{import_config}", "common.gutters.import_config"),
     ("{mouse_settings}", "common.gutters.mouse_settings"),
     ("{calculator}", "common.gutters.calculator"),
+    ("{clock}", "common.gutters.clock"),
 ];
 
 /// Returns the canonical locale key for a built-in action macro, if recognized.

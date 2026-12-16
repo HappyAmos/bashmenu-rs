@@ -32,13 +32,14 @@ use bashmenu_core::{
     NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
-    install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ColorTier,
-    ConfirmChoice, ConfirmModal, FilePickerModal, FramebufferDevice, HelpModal, InputModal,
-    MenuAction, MenuView, MessageModal, ModalAnimation, MouseConfigAction, MouseConfigModal,
-    NoteConflictChoice, NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction,
-    NoteViewerModal, RadioModal, ResolvedThemeStyles, ShortcutDispatchResult, ShortcutDispatcher,
-    StreamOutputAction, StreamOutputModal, TerminalGuard, ThemeActivity, ThemePickerModal,
-    ToastRack, ToggleChoice, ToggleModal, TransitionEffect, TransitionSpeed, TtyMouseConfig,
+    install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ClockAction,
+    ClockModal, ClockRuntimeState, ColorTier, ConfirmChoice, ConfirmModal, FilePickerModal,
+    FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal, ModalAnimation,
+    MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
+    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles,
+    ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction, StreamOutputModal,
+    TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice, ToggleModal,
+    TransitionEffect, TransitionSpeed, TtyMouseConfig,
 };
 use clap::Parser;
 use crossterm::event::{Event, KeyCode};
@@ -305,6 +306,10 @@ struct Cli {
     /// Launch the built-in popup calculator directly (Standard & Programmer modes)
     #[arg(long = "calc", visible_alias = "calculator")]
     calc: bool,
+
+    /// Launch the built-in popup Clock / Stopwatch / Countdown Timer directly
+    #[arg(long = "clock")]
+    clock: bool,
 }
 
 /// Detected installation provenance recorded by `install.sh` in `.install-meta`.
@@ -781,6 +786,8 @@ enum ActiveModal {
     MouseConfig(MouseConfigModal),
     /// Built-in Standard & Programmer calculator modal (`{calculator}` / `--calc`)
     Calculator(CalculatorModal),
+    /// Built-in Clock / Stopwatch / Countdown Timer modal (`{clock}` / `--clock`)
+    Clock(ClockModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -876,6 +883,7 @@ impl ActiveModal {
             }
             ActiveModal::MouseConfig(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Calculator(m) => return Some(m.dialog_rect(area)),
+            ActiveModal::Clock(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -1434,9 +1442,16 @@ fn main() -> Result<()> {
     let initial_wallpaper = config.resolve_wallpaper(active_theme);
     menu_view.set_wallpaper(initial_wallpaper.clone());
     apply_menu_display_flags(&mut menu_view, &config, active_theme);
+    let mut clock_runtime = ClockRuntimeState::default();
+    let mut last_clock_second: u32 = 99;
     let mut active_modal = if cli.calc {
         ActiveModal::Calculator(
             CalculatorModal::new(t!("calculator.title")).with_footer(t!("calculator.footer")),
+        )
+    } else if cli.clock {
+        ActiveModal::Clock(
+            ClockModal::new(t!("clock.title"), std::mem::take(&mut clock_runtime))
+                .with_footer(t!("clock.footer")),
         )
     } else {
         ActiveModal::None
@@ -1938,6 +1953,43 @@ fn main() -> Result<()> {
             }
         }
 
+        // Background & modal Clock / Stopwatch / Timer tick + completion alert
+        let timer_finished = match active_modal {
+            ActiveModal::Clock(ref mut m) => m.state.poll_timer_finished(),
+            _ => clock_runtime.poll_timer_finished(),
+        };
+        if timer_finished {
+            let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x07");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            toast_rack.add(ToastNotification {
+                message: t!("clock.timer_done"),
+                title: Some(t!("clock.title")),
+                severity: ToastSeverity::Information,
+                timeout_secs: 8.0,
+            });
+            need_redraw = true;
+        }
+        let clock_badge = match active_modal {
+            ActiveModal::Clock(ref m) => m.state.status_badge(),
+            _ => clock_runtime.status_badge(),
+        };
+        if menu_view.set_clock_badge(clock_badge) {
+            need_redraw = true;
+        }
+        if matches!(active_modal, ActiveModal::Clock(ref m) if m.state.tab == bashmenu_tui::ClockTab::Stopwatch && m.state.is_stopwatch_running())
+        {
+            need_redraw = true;
+        } else if matches!(active_modal, ActiveModal::Clock(_))
+            || menu_view.has_clock_widget()
+            || clock_runtime.has_active_background_task()
+        {
+            let cur_sec = bashmenu_core::current_local_clock().second;
+            if cur_sec != last_clock_second {
+                last_clock_second = cur_sec;
+                need_redraw = true;
+            }
+        }
+
         // Periodic poll for streaming command output
         if let ActiveModal::StreamOutput(ref mut modal) = active_modal {
             if modal.poll_output() {
@@ -2111,6 +2163,10 @@ fn main() -> Result<()> {
         );
         if matches!(active_modal, ActiveModal::Calculator(ref c) if c.has_active_flash()) {
             poll_timeout = poll_timeout.min(Duration::from_millis(15));
+        } else if let ActiveModal::Clock(ref m) = active_modal {
+            poll_timeout = poll_timeout.min(m.poll_interval());
+        } else if menu_view.has_clock_widget() || clock_runtime.has_active_background_task() {
+            poll_timeout = poll_timeout.min(Duration::from_millis(250));
         }
 
         if pending_action.is_some() || bashmenu_tui::poll_event(poll_timeout)? {
@@ -2265,6 +2321,29 @@ fn main() -> Result<()> {
                         CalculatorAction::Close => {
                             active_modal = ActiveModal::None;
                             if cli.calc {
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::Clock(modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => ClockAction::None,
+                    };
+                    match action {
+                        ClockAction::None => {}
+                        ClockAction::Copy(val) => {
+                            bashmenu_tui::set_clipboard_text(&val);
+                        }
+                        ClockAction::Close => {
+                            if let ActiveModal::Clock(closed) =
+                                std::mem::replace(&mut active_modal, ActiveModal::None)
+                            {
+                                clock_runtime = closed.into_state();
+                            }
+                            if cli.clock {
                                 break;
                             }
                         }
@@ -4552,6 +4631,15 @@ fn main() -> Result<()> {
                                     .with_footer(t!("calculator.footer")),
                             );
                         }
+                        MenuAction::Clock => {
+                            active_modal = ActiveModal::Clock(
+                                ClockModal::new(
+                                    t!("clock.title"),
+                                    std::mem::take(&mut clock_runtime),
+                                )
+                                .with_footer(t!("clock.footer")),
+                            );
+                        }
                         MenuAction::ExportConfig => {
                             if cli.no_config {
                                 push_error_toast(
@@ -5980,6 +6068,9 @@ fn render_active_modal_into(
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Calculator(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Clock(modal) => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Input(modal) => {

@@ -213,7 +213,7 @@ impl MouseConfigModal {
         let col = mouse.column;
         let row = mouse.row;
 
-        if super::frame::is_close_button_clicked(geom.inner_rect, row, col) {
+        if super::frame::is_window_close_button_clicked(geom.window_rect, row, col) {
             return MouseConfigAction::Cancel;
         }
 

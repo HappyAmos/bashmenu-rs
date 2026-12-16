@@ -18,11 +18,12 @@ pub use modal_layouts::{
     load_modal_layout_kind_with_fallback, load_named_modal_layout_kind, measure_wrapped_text_rows,
     set_active_modal_layout, solve_modal_layout_slots, validate_modal_layout_kind, ModalEvalFlags,
     ModalLayoutGeometry, ModalLayoutKind, BUILTIN_DEFAULT_MODAL_BACKGROUND_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT, BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT, BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT, BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT, BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT,
 };
 
 pub use ast::{
@@ -463,6 +464,9 @@ fn render_generic_leaf_cell_in_window(
     if let Some(ref hr) = cell.hr {
         let tok = cell.token.as_deref().or(row_token).or(section_token);
         render_hr_divider(inner, hr, window_rect, body_border, tok, styles, buf);
+    } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
+        let tok = cell.token.as_deref().or(row_token).or(section_token);
+        render_big_object_cell(inner, cell, tok, dir, styles, buf);
     } else if let Some(ref txt) = cell.static_text {
         let st = resolve_layout_token(
             styles,
@@ -563,9 +567,16 @@ fn render_generic_layout_section_in_window(
         return;
     };
 
+    let single_row_big_obj = rows.len() == 1
+        && rows[0]
+            .cells
+            .iter()
+            .any(|c| matches!(c.slot.as_deref(), Some("clock") | Some("banner")));
+
     for (r_idx, row) in rows.iter().take(inner.height as usize).enumerate() {
         let row_y = inner.y + r_idx as u16;
-        let row_rect = ratatui::layout::Rect::new(inner.x, row_y, inner.width, 1);
+        let row_h = if single_row_big_obj { inner.height } else { 1 };
+        let row_rect = ratatui::layout::Rect::new(inner.x, row_y, inner.width, row_h);
         let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
             let cw = cell
                 .static_text
@@ -589,6 +600,13 @@ fn render_generic_layout_section_in_window(
                     .or(row.token.as_deref())
                     .or(sec.token.as_deref());
                 render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
+            } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
+                let tok = cell
+                    .token
+                    .as_deref()
+                    .or(row.token.as_deref())
+                    .or(sec.token.as_deref());
+                render_big_object_cell(c_rect, cell, tok, dir, styles, buf);
             } else if let Some(ref txt) = cell.static_text {
                 let st = resolve_layout_token(
                     styles,
@@ -611,6 +629,151 @@ fn render_generic_layout_section_in_window(
                 buf.set_string(x, c_rect.y, &clipped, st);
             }
         }
+    }
+}
+
+/// Renders an `<object type="clock" ... />` or `<object type="banner" ... />`
+/// widget inside `rect` using the built-in block-character font engine.
+fn render_big_object_cell(
+    rect: ratatui::layout::Rect,
+    cell: &CellDef,
+    token: Option<&str>,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    use unicode_width::UnicodeWidthStr;
+
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+
+    let font_attr = cell
+        .object_attrs
+        .get("font")
+        .or_else(|| cell.object_attrs.get("style"))
+        .map(String::as_str);
+    let st = resolve_layout_token(styles, token.or(Some("accent")));
+
+    match cell.slot.as_deref() {
+        Some("clock") => {
+            let use_12h = cell
+                .object_attrs
+                .get("format")
+                .map(|v| v.trim().eq_ignore_ascii_case("12h"))
+                .unwrap_or(false);
+            let show_seconds = cell
+                .object_attrs
+                .get("seconds")
+                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+                .unwrap_or(true);
+            let blink = cell
+                .object_attrs
+                .get("blink")
+                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+                .unwrap_or(true);
+            let show_date = cell
+                .object_attrs
+                .get("date")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+                .unwrap_or(false);
+            let font = crate::big_font::BigFontStyle::parse_or_default(
+                font_attr,
+                crate::big_font::BigFontStyle::Led,
+            );
+            let now = bashmenu_core::current_local_clock();
+            let time_str = now.format_time(use_12h, show_seconds, false);
+            let hide_colons = blink && now.second % 2 == 1;
+            let date_rows: u16 = if show_date && rect.height >= 5 { 1 } else { 0 };
+            let clock_h = rect.height.saturating_sub(date_rows);
+            let lines = crate::big_font::render_big_text_fit_with_blink(
+                &time_str,
+                font,
+                rect.width,
+                clock_h,
+                hide_colons,
+            );
+            let total_h = (lines.len() as u16) + date_rows;
+            let start_y = rect
+                .y
+                .saturating_add(rect.height.saturating_sub(total_h) / 2);
+
+            for (i, line) in lines.iter().enumerate() {
+                let y = start_y + i as u16;
+                if y >= rect.y + rect.height {
+                    break;
+                }
+                let clipped: String = line.chars().take(rect.width as usize).collect();
+                let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
+                let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                    bashmenu_core::ResolvedAlign::Left => rect.x,
+                    bashmenu_core::ResolvedAlign::Center => {
+                        rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
+                    }
+                    bashmenu_core::ResolvedAlign::Right => {
+                        rect.x.saturating_add(rect.width.saturating_sub(vis))
+                    }
+                };
+                buf.set_string(x, y, &clipped, st);
+            }
+
+            if date_rows == 1 {
+                let date_y = start_y + lines.len() as u16;
+                if date_y < rect.y + rect.height {
+                    let date_line = now.format_date_line();
+                    let clipped: String = date_line.chars().take(rect.width as usize).collect();
+                    let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
+                    let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                        bashmenu_core::ResolvedAlign::Left => rect.x,
+                        bashmenu_core::ResolvedAlign::Center => {
+                            rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
+                        }
+                        bashmenu_core::ResolvedAlign::Right => {
+                            rect.x.saturating_add(rect.width.saturating_sub(vis))
+                        }
+                    };
+                    buf.set_string(x, date_y, &clipped, styles.help_text);
+                }
+            }
+        }
+        Some("banner") => {
+            let font = crate::big_font::BigFontStyle::parse_or_default(
+                font_attr,
+                crate::big_font::BigFontStyle::Block,
+            );
+            let raw = cell
+                .object_attrs
+                .get("text")
+                .or(cell.object_data.as_ref())
+                .or(cell.static_text.as_ref())
+                .map(String::as_str)
+                .unwrap_or("");
+            let resolved = crate::big_font::resolve_banner_text(raw);
+            let lines =
+                crate::big_font::render_big_text_fit(&resolved, font, rect.width, rect.height);
+            let start_y = rect
+                .y
+                .saturating_add(rect.height.saturating_sub(lines.len() as u16) / 2);
+            for (i, line) in lines.iter().enumerate() {
+                let y = start_y + i as u16;
+                if y >= rect.y + rect.height {
+                    break;
+                }
+                let clipped: String = line.chars().take(rect.width as usize).collect();
+                let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
+                let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                    bashmenu_core::ResolvedAlign::Left => rect.x,
+                    bashmenu_core::ResolvedAlign::Center => {
+                        rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
+                    }
+                    bashmenu_core::ResolvedAlign::Right => {
+                        rect.x.saturating_add(rect.width.saturating_sub(vis))
+                    }
+                };
+                buf.set_string(x, y, &clipped, st);
+            }
+        }
+        _ => {}
     }
 }
 
