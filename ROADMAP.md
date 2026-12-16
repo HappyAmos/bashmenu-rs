@@ -114,3 +114,33 @@ framebuffer terminal emulator that can host an interactive shell such as
   `cheat`, notebooks, scripts, or interactive Markdown forms) with a clean
   `/dev/fb0` handoff that returns directly to your shell prompt when done, plus
   a double-tap passthrough so apps that use the leader key still work.
+
+---
+
+## 5. Downloadable & Shareable Community Plugins
+
+BashMenu-RS already supports custom background scripts, Interactive Markdown
+(`imh`) forms, and UI-RPC (`--ui-rpc`) helpers. The next step is packaging
+those extensions into self-contained plugins that users can share, install,
+and remove cleanly:
+
+- **Self-contained plugin package format (`plugin.yml` manifest):** Package
+  each plugin as a standard folder, `.tar.gz` archive, or GitHub repository
+  installed under `~/.config/bashmenu/plugins/<plugin-id>/`. Uninstalling is as
+  simple as deleting that folder, leaving zero leftover edits in
+  `bashmenu.yml`. The `plugin.yml` manifest defines `id`, `name`, `version`,
+  `author`, `description`, `requires` (external CLI tools), and
+  `min_bashmenu_version`, plus optional declarations for `scripts/`, `menus/`,
+  `layouts/`, `themes/`, and `widget:` (building on background plugin
+  scripts, `imh`, `--ui-rpc`, and future `<object type="plugin" name="..." />`
+  layout widgets).
+- **Zero-server community registry & built-in `{plugins}` manager:** Host a
+  GitHub-based community `registry.yml` index with plugin metadata, release or
+  repository URLs, tags, and SHA-256 checksums, plus direct installs from any
+  GitHub repository (`bm --plugin install <name|user/repo>`). A built-in
+  `{plugins}` TUI manager modal lets you browse, search, install, enable or
+  disable, update, and remove plugins without hand-editing config files.
+- **Security & trust guardrails:** Never run downloaded plugin code silently
+  on install. Verify SHA-256 checksums on registry bundles, inspect
+  `plugin.yml` and review plugin scripts directly in `bmpager`, and require an
+  explicit "Trust & Enable" user confirmation before executing anything.

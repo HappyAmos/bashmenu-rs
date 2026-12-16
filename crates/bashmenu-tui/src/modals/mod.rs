@@ -2,6 +2,7 @@
 
 pub mod background_config;
 pub mod calculator;
+pub mod clock;
 pub mod color_picker;
 pub mod confirm;
 pub mod converter;
@@ -27,6 +28,10 @@ pub use background_config::{
 pub use calculator::{
     eval_programmer, eval_standard, format_f64, format_int_in_base, CalcBase, CalcMode,
     CalculatorAction, CalculatorModal,
+};
+pub use clock::{
+    format_hms, format_stopwatch, ClockAction, ClockModal, ClockRuntimeState, ClockTab,
+    StopwatchLap,
 };
 pub use color_picker::{ColorPickerModal, ColorPickerTab};
 pub use confirm::{ConfirmChoice, ConfirmModal};

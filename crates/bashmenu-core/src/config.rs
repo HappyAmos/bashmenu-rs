@@ -252,6 +252,10 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calculator_layout: Option<String>,
 
+    /// Optional HTML layout template name for the built-in clock/stopwatch/timer modal (`modal-clock.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock_layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,

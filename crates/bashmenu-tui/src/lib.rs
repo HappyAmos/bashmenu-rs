@@ -2,6 +2,7 @@
 
 pub mod ansi;
 pub mod bbcode;
+pub mod big_font;
 pub mod borders;
 pub mod clipboard;
 pub mod fb_font;
@@ -89,13 +90,13 @@ pub use layout::{
     SolvedTreeNode, ThemeEditLayoutGeometry, BUILTIN_DEFAULT_BASHEDIT_LAYOUT,
     BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_LAYOUT,
     BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_MODAL_BACKGROUND_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT, BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT, BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT,
-    BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
-    BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT, BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT, BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
+    BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
@@ -104,13 +105,14 @@ pub use modals::{
     render_animated_modal_frame, render_modal_frame, render_modal_scrollbar,
     render_modal_with_layout, solve_modal_in_area, wrap_prompt_text, AsciiGridModal,
     BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, CalcBase, CalcMode,
-    CalculatorAction, CalculatorModal, ColorGridModal, ColorPickerModal, ColorPickerTab,
-    ConfirmChoice, ConfirmModal, FilePickerFocus, FilePickerModal, FormFocus, HelpModal,
-    InputFieldState, InputFocus, InputModal, InteractiveFormAction, InteractiveMarkdownModal,
-    MessageModal, MouseConfigAction, MouseConfigModal, MouseFocus, NoteConflictChoice,
-    NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal,
-    RadioModal, StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal,
-    ToggleChoice, ToggleModal, MODE_OPTIONS, MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
+    CalculatorAction, CalculatorModal, ClockAction, ClockModal, ClockRuntimeState, ClockTab,
+    ColorGridModal, ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
+    FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus, InputModal,
+    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
+    MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
+    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
+    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS,
+    MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{

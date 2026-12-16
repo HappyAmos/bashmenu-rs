@@ -44,6 +44,7 @@ common:
     import_config: "Importar Config"
     mouse_settings: "Ajustes de Ratón"
     calculator: "Calculadora"
+    clock: "Reloj / Temporizador"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"
@@ -654,6 +655,7 @@ help:
     | {{note_layout_picker}} | Acción integrada: abre el selector interactivo de diseños HTML de notas |
     | {{mouse_settings}} | Acción integrada: abre el modal de ajustes de ratón y panel táctil TTY en Linux |
     | {{calculator}} / {{calc}} | Acción integrada: abre la calculadora emergente (Estándar, Programador y Conversión: Texto, unidades, Proporción) |
+    | {{clock}} | Acción integrada: abre el Reloj, Cronómetro y Temporizador emergente |
     | {{text_editor}} | Acción integrada: inicia el editor de texto bashedit |
     | {{menu_editor}} | Acción integrada: inicia menuedit en el elemento activo |
     | {{refresh}} | Acción integrada: recarga configuración, menú, temas y plugins |
@@ -915,3 +917,8 @@ cli:
 calculator:
   title: "Calculadora"
   footer: "Tab:Modo  Esp:Tecla  Del:Clr  ^C:Cop  Esc:Salir"
+
+clock:
+  title: "Reloj y Temporizador"
+  footer: "Tab:Modo Esp:Inic L:Vuel R:Rein B:Fnt Esc:Salir"
+  timer_done: "¡Temporizador finalizado!"
