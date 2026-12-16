@@ -91,9 +91,9 @@ download_file() {
     url="$1"
     dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$dest"
+        curl --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -fsSL "$url" -o "$dest"
     elif command -v wget >/dev/null 2>&1; then
-        wget --https-only -qO "$dest" "$url"
+        wget --https-only --tries=3 --waitretry=2 -qO "$dest" "$url"
     else
         echo "Error: Neither 'curl' nor 'wget' was found. Please install one and retry." >&2
         exit 1
@@ -103,9 +103,9 @@ download_file() {
 fetch_text() {
     url="$1"
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --tlsv1.2 -fsSL "$url"
+        curl --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -fsSL "$url"
     elif command -v wget >/dev/null 2>&1; then
-        wget --https-only -qO- "$url"
+        wget --https-only --tries=3 --waitretry=2 -qO- "$url"
     else
         echo "Error: Neither 'curl' nor 'wget' was found. Please install one and retry." >&2
         exit 1
