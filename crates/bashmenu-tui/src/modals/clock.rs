@@ -74,6 +74,10 @@ pub struct ClockRuntimeState {
     timer_remaining_paused: Duration,
     timer_deadline: Option<Instant>,
     timer_finished_alerted: bool,
+    /// Stays `true` after a timer hits zero until the user dismisses/resets it.
+    timer_alarm_active: bool,
+    /// Whether audio chime / terminal bell / SSH OSC alerts are muted.
+    pub sound_muted: bool,
 }
 
 impl Default for ClockRuntimeState {
@@ -91,6 +95,8 @@ impl Default for ClockRuntimeState {
             timer_remaining_paused: initial,
             timer_deadline: None,
             timer_finished_alerted: false,
+            timer_alarm_active: false,
+            sound_muted: false,
         }
     }
 }
@@ -106,9 +112,24 @@ impl ClockRuntimeState {
         self.timer_deadline.is_some()
     }
 
-    /// Returns `true` if either stopwatch or timer is actively running.
+    /// Returns `true` if a finished countdown alarm is still awaiting dismissal.
+    pub fn is_timer_alarm_active(&self) -> bool {
+        self.timer_alarm_active
+    }
+
+    /// Clears the flashing finished-timer alarm state.
+    pub fn dismiss_timer_alarm(&mut self) {
+        self.timer_alarm_active = false;
+    }
+
+    /// Toggles audio / bell / SSH notification mute for countdown alerts.
+    pub fn toggle_sound_muted(&mut self) {
+        self.sound_muted = !self.sound_muted;
+    }
+
+    /// Returns `true` if stopwatch, timer, or a flashing timer-done alarm is active.
     pub fn has_active_background_task(&self) -> bool {
-        self.is_stopwatch_running() || self.is_timer_running()
+        self.is_stopwatch_running() || self.is_timer_running() || self.timer_alarm_active
     }
 
     /// Current stopwatch elapsed duration.
@@ -169,6 +190,7 @@ impl ClockRuntimeState {
         self.timer_remaining_paused = dur;
         self.timer_deadline = None;
         self.timer_finished_alerted = false;
+        self.timer_alarm_active = false;
     }
 
     /// Adjusts the timer by `delta_secs` (clamped to `0..=99:59:59`).
@@ -179,10 +201,12 @@ impl ClockRuntimeState {
         if self.timer_deadline.is_some() {
             self.timer_deadline = Some(Instant::now() + dur);
             self.timer_finished_alerted = false;
+            self.timer_alarm_active = false;
         } else {
             self.timer_remaining_paused = dur;
             self.timer_initial = dur;
             self.timer_finished_alerted = false;
+            self.timer_alarm_active = false;
         }
     }
 
@@ -200,6 +224,7 @@ impl ClockRuntimeState {
                 self.timer_remaining_paused = rem;
                 self.timer_deadline = Some(Instant::now() + rem);
                 self.timer_finished_alerted = false;
+                self.timer_alarm_active = false;
             }
         }
     }
@@ -209,6 +234,7 @@ impl ClockRuntimeState {
         self.timer_deadline = None;
         self.timer_remaining_paused = self.timer_initial;
         self.timer_finished_alerted = false;
+        self.timer_alarm_active = false;
     }
 
     /// Checks whether a running countdown timer just reached zero.
@@ -220,6 +246,7 @@ impl ClockRuntimeState {
                 self.timer_remaining_paused = Duration::ZERO;
                 if !self.timer_finished_alerted {
                     self.timer_finished_alerted = true;
+                    self.timer_alarm_active = true;
                     return true;
                 }
             }
@@ -228,8 +255,18 @@ impl ClockRuntimeState {
     }
 
     /// Compact badge for the main menu status gutter when a timer or stopwatch
-    /// is actively running in the background.
+    /// is actively running (or a completed timer alarm is pulsing) in the background.
     pub fn status_badge(&self) -> Option<String> {
+        if self.timer_alarm_active {
+            let blink_on = bashmenu_core::current_local_clock()
+                .second
+                .is_multiple_of(2);
+            return Some(if blink_on {
+                "TMR DONE!".to_string()
+            } else {
+                "TMR 00:00".to_string()
+            });
+        }
         if self.is_timer_running() {
             let rem = self.timer_remaining();
             return Some(format!("TMR {}", format_hms(rem)));
@@ -375,6 +412,10 @@ impl ClockModal {
                 self.state.font = self.state.font.next();
                 return ClockAction::None;
             }
+            KeyCode::Char('m') | KeyCode::Char('M') => {
+                self.state.toggle_sound_muted();
+                return ClockAction::None;
+            }
             _ => {}
         }
 
@@ -414,8 +455,12 @@ impl ClockModal {
             },
             ClockTab::Timer => match code {
                 KeyCode::Char(' ') | KeyCode::Enter => {
-                    self.apply_timer_digits_if_any();
-                    self.state.toggle_timer();
+                    if self.state.is_timer_alarm_active() && self.timer_digits.is_empty() {
+                        self.state.reset_timer();
+                    } else {
+                        self.apply_timer_digits_if_any();
+                        self.state.toggle_timer();
+                    }
                 }
                 KeyCode::Char('r') | KeyCode::Char('R') | KeyCode::Delete => {
                     self.timer_digits.clear();
@@ -573,12 +618,18 @@ impl ClockModal {
                             ));
                             return ClockAction::None;
                         } else if row_idx == 2 {
-                            // 4 action buttons: Start/Pause | -1m | +1m | Reset
-                            let col = (rel_x * 4) / w;
+                            // 5 action buttons: Start/Pause | -1m | +1m | Reset | Mute
+                            let col = (rel_x * 5) / w;
                             match col {
                                 0 => {
-                                    self.apply_timer_digits_if_any();
-                                    self.state.toggle_timer();
+                                    if self.state.is_timer_alarm_active()
+                                        && self.timer_digits.is_empty()
+                                    {
+                                        self.state.reset_timer();
+                                    } else {
+                                        self.apply_timer_digits_if_any();
+                                        self.state.toggle_timer();
+                                    }
                                 }
                                 1 => {
                                     self.timer_digits.clear();
@@ -588,9 +639,12 @@ impl ClockModal {
                                     self.timer_digits.clear();
                                     self.state.adjust_timer_secs(60);
                                 }
-                                _ => {
+                                3 => {
                                     self.timer_digits.clear();
                                     self.state.reset_timer();
+                                }
+                                _ => {
+                                    self.state.toggle_sound_muted();
                                 }
                             }
                             return ClockAction::None;
@@ -688,8 +742,14 @@ impl ClockModal {
                     ClockTab::Timer => {
                         let rem = self.state.timer_remaining();
                         let t = format_hms(rem);
+                        let alarm_blink = self.state.is_timer_alarm_active()
+                            && bashmenu_core::current_local_clock()
+                                .second
+                                .is_multiple_of(2);
                         let sub = if self.state.is_timer_running() {
                             "COUNTING DOWN (runs in background)".to_string()
+                        } else if self.state.is_timer_alarm_active() {
+                            "TIME'S UP! — Space or R to dismiss".to_string()
                         } else if rem.is_zero() {
                             "TIME'S UP! — R to reset".to_string()
                         } else if !self.timer_digits.is_empty() {
@@ -697,7 +757,13 @@ impl ClockModal {
                         } else {
                             "PAUSED — Type digits or click preset".to_string()
                         };
-                        let st = if rem.is_zero() && !self.state.is_timer_running() {
+                        let st = if self.state.is_timer_alarm_active() {
+                            if alarm_blink {
+                                styles.highlight.add_modifier(Modifier::BOLD)
+                            } else {
+                                styles.accent.add_modifier(Modifier::BOLD)
+                            }
+                        } else if rem.is_zero() && !self.state.is_timer_running() {
                             styles.highlight.add_modifier(Modifier::BOLD)
                         } else {
                             styles.accent.add_modifier(Modifier::BOLD)
@@ -788,15 +854,22 @@ impl ClockModal {
                         if r.height >= 3 {
                             let sp_lbl = if self.state.is_timer_running() {
                                 "[ Pause ]"
+                            } else if self.state.is_timer_alarm_active() {
+                                "[ Dismiss ]"
                             } else {
                                 "[ Start ]"
+                            };
+                            let snd_lbl = if self.state.sound_muted {
+                                "[ M:Mute ]"
+                            } else {
+                                "[ M:Snd ]"
                             };
                             draw_button_row(
                                 buf,
                                 r.x,
                                 r.y + 2,
                                 r.width,
-                                &[sp_lbl, "[ -1m ]", "[ +1m ]", "[ R: Reset ]"],
+                                &[sp_lbl, "[ -1m ]", "[ +1m ]", "[ Reset ]", snd_lbl],
                                 styles.text,
                             );
                         }
@@ -843,8 +916,8 @@ impl ClockModal {
                         }
                     }
                     ClockTab::Timer => {
-                        let hint = "Up/Down: +/-1m | Left/Right: +/-10s | 0-9: Type MMSS";
-                        let hw = hint.len().min(w) as u16;
+                        let hint = "Up/Down:±1m | Left/Right:±10s | 0-9:MMSS | M:Mute";
+                        let hw = hint.chars().count().min(w) as u16;
                         let hx = r.x + r.width.saturating_sub(hw) / 2;
                         buf.set_stringn(hx, r.y, hint, w, styles.help_text);
                     }
@@ -898,6 +971,247 @@ fn parse_timer_digit_buffer(digits: &str) -> u64 {
     let mins: u64 = padded[2..4].parse().unwrap_or(0);
     let secs: u64 = padded[4..6].parse().unwrap_or(0);
     hours * 3600 + mins * 60 + secs
+}
+
+/// Returns `true` when running inside an SSH session (`SSH_CONNECTION`,
+/// `SSH_CLIENT`, or `SSH_TTY` is set and non-empty).
+pub fn is_ssh_session() -> bool {
+    ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
+        .iter()
+        .any(|var| std::env::var(var).map(|v| !v.is_empty()).unwrap_or(false))
+}
+
+fn sanitize_osc_text(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if c == ';' { ',' } else { c })
+        .collect()
+}
+
+/// Builds a terminal desktop-notification escape sequence appropriate for the
+/// remote/local terminal emulator, or `None` when OSC notifications should be
+/// skipped (e.g. raw Linux VT, `dumb`, or inside `tmux`).
+pub fn osc_notification_sequence(
+    term: &str,
+    term_program: &str,
+    wt_session: bool,
+    in_tmux: bool,
+    title: &str,
+    body: &str,
+) -> Option<String> {
+    if in_tmux {
+        return None;
+    }
+    let term_lower = term.trim().to_ascii_lowercase();
+    let tp_lower = term_program.trim().to_ascii_lowercase();
+    let clean_title = sanitize_osc_text(title);
+    let clean_body = sanitize_osc_text(body);
+
+    if term_lower.contains("kitty") || tp_lower == "kitty" {
+        return Some(format!(
+            "\x1b]99;i=1:d=0:p=title;{}\x1b\\\x1b]99;i=1:d=1:p=body;{}\x1b\\",
+            clean_title, clean_body
+        ));
+    }
+    if term_lower.is_empty() || term_lower == "linux" || term_lower == "dumb" {
+        return None;
+    }
+    if wt_session || tp_lower == "iterm.app" || tp_lower == "apple_terminal" {
+        return Some(format!("\x1b]9;{}: {}\x07", clean_title, clean_body));
+    }
+    Some(format!(
+        "\x1b]777;notify;{};{}\x07",
+        clean_title, clean_body
+    ))
+}
+
+/// Synthesizes a compact 8 kHz 8-bit mono WAV double-chime in memory so Linux
+/// `aplay` can play an alert even if freedesktop sound files are absent.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn build_beep_wav() -> Vec<u8> {
+    const SAMPLE_RATE: u32 = 8_000;
+    const SEG1_LEN: usize = 1_120; // 140 ms @ 880 Hz
+    const GAP_LEN: usize = 560; // 70 ms silence
+    const SEG2_LEN: usize = 1_600; // 200 ms @ 1175 Hz
+    let num_samples = SEG1_LEN + GAP_LEN + SEG2_LEN;
+    let data_size = num_samples as u32;
+    let file_size = 36 + data_size;
+
+    let mut wav = Vec::with_capacity(44 + num_samples);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&file_size.to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes()); // byte rate
+    wav.extend_from_slice(&1u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&8u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_size.to_le_bytes());
+
+    let push_tone = |buf: &mut Vec<u8>, len: usize, freq_hz: f32| {
+        for i in 0..len {
+            let t = i as f32 / SAMPLE_RATE as f32;
+            // Gentle fade-out envelope on the last 15% to avoid click artifacts
+            let env = if i > (len * 85) / 100 {
+                (len - i) as f32 / ((len * 15) / 100).max(1) as f32
+            } else {
+                1.0
+            };
+            let sample = (std::f32::consts::TAU * freq_hz * t).sin() * env * 90.0 + 128.0;
+            buf.push(sample.clamp(0.0, 255.0) as u8);
+        }
+    };
+
+    push_tone(&mut wav, SEG1_LEN, 880.0);
+    wav.resize(wav.len() + GAP_LEN, 128);
+    push_tone(&mut wav, SEG2_LEN, 1175.0);
+    wav
+}
+
+/// Plays a short audible chime on the local machine's speakers (never called
+/// over SSH). Runs inside a background thread so it cannot block the TUI.
+fn play_local_timer_chime() {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        use std::path::Path;
+        use std::process::{Command, Stdio};
+
+        let sound_files = [
+            "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga",
+            "/usr/share/sounds/freedesktop/stereo/complete.oga",
+            "/usr/share/sounds/freedesktop/stereo/bell.oga",
+        ];
+        for path in sound_files {
+            if Path::new(path).exists() {
+                for player in ["pw-play", "paplay"] {
+                    if let Ok(status) = Command::new(player)
+                        .arg(path)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                    {
+                        if status.success() {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        for event_id in ["alarm-clock-elapsed", "bell"] {
+            if let Ok(status) = Command::new("canberra-gtk-play")
+                .args(["-i", event_id])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                if status.success() {
+                    return;
+                }
+            }
+        }
+
+        if let Ok(mut child) = Command::new("aplay")
+            .args(["-q", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(&build_beep_wav());
+            }
+            let _ = child.wait();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::path::Path;
+        use std::process::{Command, Stdio};
+
+        for path in [
+            "/System/Library/Sounds/Glass.aiff",
+            "/System/Library/Sounds/Ping.aiff",
+        ] {
+            if Path::new(path).exists() {
+                if let Ok(status) = Command::new("afplay")
+                    .arg(path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                {
+                    if status.success() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::process::{Command, Stdio};
+
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "[console]::beep(880, 350)",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// Fires the countdown-completion alert:
+/// - No-op when `muted` is `true` (visual toast & flashing badge still appear).
+/// - Always sends ASCII BEL (`\x07`) to the terminal.
+/// - Over SSH: skips remote speaker playback and emits an OSC desktop
+///   notification (`OSC 99` / `OSC 777` / `OSC 9`) to the user's local terminal.
+/// - Locally: plays an audible chime on the system speakers in a background thread.
+pub fn trigger_timer_alert(title: &str, message: &str, muted: bool) {
+    if muted {
+        return;
+    }
+
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(b"\x07");
+
+    if is_ssh_session() {
+        let term = std::env::var("TERM").unwrap_or_default();
+        let term_program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+        let wt_session = std::env::var("WT_SESSION")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        let in_tmux = std::env::var("TMUX")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        if let Some(seq) =
+            osc_notification_sequence(&term, &term_program, wt_session, in_tmux, title, message)
+        {
+            let _ = stdout.write_all(seq.as_bytes());
+        }
+        let _ = stdout.flush();
+    } else {
+        let _ = stdout.flush();
+        let _ = std::thread::Builder::new()
+            .name("bm-timer-chime".into())
+            .spawn(play_local_timer_chime);
+    }
 }
 
 #[cfg(test)]
@@ -971,5 +1285,86 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         };
         assert_eq!(modal.handle_mouse(miss, area), ClockAction::None);
+    }
+
+    #[test]
+    fn test_timer_alarm_active_badge_and_dismiss() {
+        let mut state = ClockRuntimeState::default();
+        state.set_timer_duration(Duration::from_secs(1));
+        state.timer_deadline = Some(Instant::now() - Duration::from_millis(10));
+        assert!(state.poll_timer_finished());
+        assert!(!state.poll_timer_finished());
+        assert!(state.is_timer_alarm_active());
+        assert!(state.has_active_background_task());
+        let badge = state.status_badge().expect("flashing done badge");
+        assert!(badge == "TMR DONE!" || badge == "TMR 00:00");
+
+        let mut modal = ClockModal::new("Clock", state);
+        modal.state.tab = ClockTab::Timer;
+        modal.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert!(!modal.state.is_timer_alarm_active());
+        assert_eq!(modal.state.timer_remaining(), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn test_sound_mute_toggle_key() {
+        let mut modal = ClockModal::new("Clock", ClockRuntimeState::default());
+        assert!(!modal.state.sound_muted);
+        modal.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        assert!(modal.state.sound_muted);
+        modal.handle_key(KeyCode::Char('M'), KeyModifiers::NONE);
+        assert!(!modal.state.sound_muted);
+    }
+
+    #[test]
+    fn test_osc_notification_sequences() {
+        // Kitty -> OSC 99
+        let kitty = osc_notification_sequence(
+            "xterm-kitty",
+            "kitty",
+            false,
+            false,
+            "Clock;Timer",
+            "Done!\nNow",
+        )
+        .unwrap();
+        assert!(kitty.starts_with("\x1b]99;"));
+        assert!(kitty.contains("Clock,Timer"));
+        assert!(kitty.contains("Done!Now"));
+
+        // WezTerm / xterm-256color -> OSC 777
+        let wez = osc_notification_sequence(
+            "xterm-256color",
+            "WezTerm",
+            false,
+            false,
+            "Clock",
+            "Time's up!",
+        )
+        .unwrap();
+        assert_eq!(wez, "\x1b]777;notify;Clock;Time's up!\x07");
+
+        // Windows Terminal / iTerm2 -> OSC 9
+        let wt =
+            osc_notification_sequence("xterm-256color", "", true, false, "Clock", "Time's up!")
+                .unwrap();
+        assert_eq!(wt, "\x1b]9;Clock: Time's up!\x07");
+
+        // Raw Linux VT, dumb, and tmux -> None
+        assert!(osc_notification_sequence("linux", "", false, false, "Clock", "Done").is_none());
+        assert!(osc_notification_sequence("dumb", "", false, false, "Clock", "Done").is_none());
+        assert!(
+            osc_notification_sequence("xterm-kitty", "kitty", false, true, "Clock", "Done")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_build_beep_wav_header() {
+        let wav = build_beep_wav();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        assert!(wav.len() > 3_000);
     }
 }

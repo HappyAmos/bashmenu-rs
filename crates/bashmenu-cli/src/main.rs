@@ -1966,16 +1966,20 @@ fn main() -> Result<()> {
         }
 
         // Background & modal Clock / Stopwatch / Timer tick + completion alert
-        let timer_finished = match active_modal {
-            ActiveModal::Clock(ref mut m) => m.state.poll_timer_finished(),
-            _ => clock_runtime.poll_timer_finished(),
+        let (timer_finished, timer_muted) = match active_modal {
+            ActiveModal::Clock(ref mut m) => (m.state.poll_timer_finished(), m.state.sound_muted),
+            _ => (
+                clock_runtime.poll_timer_finished(),
+                clock_runtime.sound_muted,
+            ),
         };
         if timer_finished {
-            let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x07");
-            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let title = t!("clock.title");
+            let message = t!("clock.timer_done");
+            bashmenu_tui::trigger_timer_alert(&title, &message, timer_muted);
             toast_rack.add(ToastNotification {
-                message: t!("clock.timer_done"),
-                title: Some(t!("clock.title")),
+                message,
+                title: Some(title),
                 severity: ToastSeverity::Information,
                 timeout_secs: 8.0,
             });
