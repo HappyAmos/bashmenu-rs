@@ -15,7 +15,7 @@
 <a id="purpose"></a>
 ## Purpose
 
-`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and all 18
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and all 19
 BashMenu app and modal HTML layout templates from the command line.
 
 It exists to catch typos, missing keys, out-of-range settings and color
@@ -41,7 +41,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
 | `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
-| `-H`, `--layout` | `--html` | Validate any of the 18 app or modal layout templates (`layouts/*.html`). |
+| `-H`, `--layout` | `--html` | Validate any of the 19 app or modal layout templates (`layouts/*.html`). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
@@ -100,11 +100,11 @@ mutually exclusive.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
 - **`-H` / `--layout`:** Checks an HTML template (`layouts/*.html`) against
-  all 18 mutually exclusive layout families: the 7 app layouts (`bashmenu`,
+  all 19 mutually exclusive layout families: the 7 app layouts (`bashmenu`,
   `bashmenu-notes`, `menuedit`, `menuedit-inspector`, `bashedit`,
-  `themeedit`, `shortcutedit`) and 11 modal layouts (`modal.html` plus 10
-  specialized modal templates, including `modal-calculator.html`). See
-  [layouts.md](layouts.md).
+  `themeedit`, `shortcutedit`) and 12 modal layouts (`modal.html` plus 11
+  specialized modal templates, including `modal-calculator.html` and
+  `modal-clock.html`). See [layouts.md](layouts.md).
 - **`-l` / `--locale`:** Checks a translation file (such as
   `locales/es_es.yml`) for key parity and placeholder variable parity against
   the default `en_US` catalog.

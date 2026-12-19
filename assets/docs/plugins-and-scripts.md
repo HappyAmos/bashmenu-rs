@@ -28,6 +28,7 @@
 | `cheat.sh` | Launcher wrapper for the native `cheat` binary. |
 | `games.sh` | Interactive runner menu for terminal games. |
 | `get_api_key.sh` | Retrieves and formats API keys or credentials. |
+| `get_term_em.sh` | Detects active terminal emulator, SSH hint, or bare Linux TTY. |
 | `glyphs.sh` | Searches Unicode emoji and Nerd Font icons. |
 | `hostname.sh` | Reports hostname, FQDN, kernel, architecture, and OS distribution. |
 | `install_basics.sh` | Cross-platform basic terminal tools installer wrapper. |
@@ -44,6 +45,21 @@
 | `terminal_radar.sh` | Terminal weather radar viewer. |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
+
+### Non-Destructive Script Updates (`--update-scripts`)
+
+`install.sh` never silently overwrites existing scripts in
+`~/.config/bashmenu/scripts/`. It records upstream file hashes in
+`~/.config/bashmenu/scripts/.upstream-hashes` and copies new scripts
+automatically. When an upstream script differs from your installed copy,
+`install.sh` stages the new version under `~/.config/bashmenu/scripts/.updates/`
+and lists the pending updates instead of replacing your file.
+
+Run `./install.sh --update-scripts` (or `bm --update --update-scripts`, or
+`get.sh --update-scripts`) to install staged upstream updates. Any script that
+was modified locally is backed up to `<script>.bak` before replacement. Passing
+`--overwrite` to `install.sh` or `get.sh` replaces all config files after
+saving a `.zip` backup first.
 
 ---
 

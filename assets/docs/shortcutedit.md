@@ -88,11 +88,11 @@ Macros reference.
 ## Built-In Action Macros
 
 When a shortcut uses `type: builtin`, its `action` can reference any of the
-19 built-in BashMenu actions:
+20 built-in BashMenu actions:
 
 `{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
-`{mouse_settings}`, `{calculator}` (`{calc}` alias in menus), `{text_editor}`,
-`{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
+`{mouse_settings}`, `{calculator}` (`{calc}` alias in menus), `{clock}`,
+`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
 `{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`, `{select}`,
 `{toggle_gutter}`, `{export_config}`, and `{import_config}`.
 
