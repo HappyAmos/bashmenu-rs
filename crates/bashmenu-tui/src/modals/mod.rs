@@ -30,8 +30,8 @@ pub use calculator::{
     CalculatorAction, CalculatorModal,
 };
 pub use clock::{
-    format_hms, format_stopwatch, ClockAction, ClockModal, ClockRuntimeState, ClockTab,
-    StopwatchLap,
+    format_hms, format_stopwatch, is_ssh_session, osc_notification_sequence, trigger_timer_alert,
+    ClockAction, ClockModal, ClockRuntimeState, ClockTab, StopwatchLap,
 };
 pub use color_picker::{ColorPickerModal, ColorPickerTab};
 pub use confirm::{ConfirmChoice, ConfirmModal};

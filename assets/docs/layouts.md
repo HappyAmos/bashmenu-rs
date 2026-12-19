@@ -5,11 +5,12 @@
 
 - [← Documentation Index](index.md)
 - [1. Overview](#overview)
-- [2. All 18 Layout Types & Required Parts](#layout-types)
+- [2. All 19 Layout Types & Required Parts](#layout-types)
 - [3. Valid HTML Tags & Arbitrary Extra HTML](#valid-tags)
 - [4. Valid Attributes & Properties](#valid-attributes)
-- [5. Border-Aware `height="auto"`](#border-aware-auto)
-- [6. Discovery, Configuration & Validation](#discovery-config)
+- [5. Big-Font `<object>` Widgets (`clock` & `banner`)](#big-font-objects)
+- [6. Border-Aware `height="auto"`](#border-aware-auto)
+- [7. Discovery, Configuration & Validation](#discovery-config)
 
 ---
 
@@ -25,10 +26,10 @@ data slots directly to terminal regions.
 ---
 
 <a id="layout-types"></a>
-## 2. All 18 Layout Types & Required Parts
+## 2. All 19 Layout Types & Required Parts
 
-BashMenu validates **18 distinct layout families**: **7 application layouts**
-and **11 modal layouts**. Each family has required markers and rejects
+BashMenu validates **19 distinct layout families**: **7 application layouts**
+and **12 modal layouts**. Each family has required markers and rejects
 signature slots belonging to other families so templates cannot be loaded into
 the wrong screen.
 
@@ -79,7 +80,7 @@ the wrong screen.
      not define `<tbody id="menu">`.
    - **Optional:** `data-slot="leader"` and `data-slot="footer"`.
 
-### Modal Layouts (11)
+### Modal Layouts (12)
 
 Modal layouts use `<object type="..." />` (or `data-slot="..."`) placeholders.
 Each modal kind rejects app layout slots and every sibling modal kind's
@@ -90,6 +91,7 @@ primary signature slot (listed first below):
 | `modal.html` | Universal modal | `modal-body` (optional: `modal-header`, `modal-buttons`, `modal-footer`) |
 | `modal-background.html` | Wallpaper config | `bg-image`, `bg-opacity`, `bg-scaling`, `bg-mode`, `bg-clustering`, `bg-quantization` (optional: `modal-buttons`) |
 | `modal-calculator.html` | Calculator modal | `calc-mode`, `calc-tape`, `calc-display`, `calc-keypad` (optional: `modal-footer`) |
+| `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`) |
 | `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
 | `modal-filepicker.html` | File picker | `file-path`, `file-list` (optional: `filename-input`, `modal-buttons`, `modal-footer`) |
 | `modal-gridpicker.html` | 16x16 grid picker | `grid-surface`, `grid-status` |
@@ -234,8 +236,67 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 
 ---
 
+<a id="big-font-objects"></a>
+## 5. Big-Font `<object>` Widgets (`clock` & `banner`)
+
+You can embed enlarged ANSI/Unicode block-character widgets in menu or modal
+layouts using `<object type="clock" />` and `<object type="banner" />` inside a
+`<td>` (or directly in `<body>`). Both widgets default to `token="accent"` and
+render with a built-in zero-dependency 5-style big-font engine:
+
+| Style (`font` / `style`) | Aliases | Height | Appearance |
+| :--- | :--- | :--- | :--- |
+| `led` | `7seg`, `digital` | 4 rows | Crisp 1-pixel 7-segment LED (bare-TTY safe). |
+| `led-bold` | `led_bold`, `ledbold` | 4 rows | Chunky 2-pixel 7-segment LED (bare-TTY safe). |
+| `block` | `half`, `half-block` | 4 rows | Bold retro half-block glyphs (bare-TTY safe). |
+| `compact` | `quad`, `quadrant` | 4 rows | Half-width 2x2 quadrant-block glyphs. |
+| `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |
+
+### Responsive Fallback
+
+When a widget's solved area is smaller than the requested font, the engine
+scales down automatically without awkward clipping:
+
+1. If `tall` is selected and height is under `7` rows, it steps down to
+   `block`.
+2. If the rendered text is wider than the available columns, it tries
+   `compact`.
+3. If it still does not fit or height is under `4` rows, it falls back to
+   plain single-line text.
+
+### `<object type="clock" />` Attributes
+
+Clicking a live `<object type="clock" />` widget in a menu layout opens the
+built-in `{clock}` modal. Supported attributes:
+
+| Attribute | Values | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `font` / `style` | `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Big-digit font style. |
+| `format` | `12h`, `24h` | `24h` | 12-hour or 24-hour clock display. |
+| `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
+| `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
+| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits when height >= `5`. |
+
+### `<object type="banner" />` Attributes
+
+| Attribute | Values | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`). |
+| `font` / `style` | `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Big-font style. |
+
+```html
+<tbody id="header" height="5">
+  <tr>
+    <td><object type="banner" text="BASHMENU" font="block" align="left" /></td>
+    <td width="36"><object type="clock" font="led" format="12h" date="true" align="right" /></td>
+  </tr>
+</tbody>
+```
+
+---
+
 <a id="border-aware-auto"></a>
-## 5. Border-Aware `height="auto"`
+## 6. Border-Aware `height="auto"`
 
 When a `<tbody>` uses `height="auto"`, the solver measures the actual wrapped
 content lines against the section's available inner width (after subtracting
@@ -259,7 +320,7 @@ Because border thickness is added automatically, you do not need to pad
 ---
 
 <a id="discovery-config"></a>
-## 6. Discovery, Configuration & Validation
+## 7. Discovery, Configuration & Validation
 
 ### Template Search Directories
 
@@ -292,7 +353,7 @@ and assign validated templates for all apps and modals. Selecting
 ### Validating Templates with `ymlcheck -H`
 
 Run `ymlcheck -H` (or `ymlcheck --layout`) on any `.html` file to validate its
-syntax and verify it against all 18 app and modal layout families:
+syntax and verify it against all 19 app and modal layout families:
 
 ```bash
 ymlcheck -H ~/.config/bashmenu/layouts/my-menu.html
