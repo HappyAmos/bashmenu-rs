@@ -42,6 +42,9 @@ common:
     note_layout: "Diseño de Nota"
     export_config: "Exportar Config"
     import_config: "Importar Config"
+    mouse_settings: "Ajustes de Ratón"
+    calculator: "Calculadora"
+    clock: "Reloj / Temporizador"
     editor: "Editor"
     edit: "Editar"
     refresh: "Actualizar"
@@ -563,6 +566,8 @@ help:
     | {{cache}} | Alias de {{cache_dir}} | {cache} |
     | {{notebooks_dir}} | Ruta del directorio de cuadernos ({{config_dir}}/notebooks, o {{config_dir}} con --repo) | {notebooks_dir} |
     | {{notebooks}} | Alias de {{notebooks_dir}} | {notebooks} |
+    | {{fonts_dir}} | Directorio de fuentes de usuario o sistema más adecuado | {fonts_dir} |
+    | {{fonts}} | Alias de {{fonts_dir}} | {fonts} |
     | {{shortcuts_file}} | Ruta del archivo de atajos personalizados ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
     | {{shortcuts}} | Alias de {{shortcuts_file}} | {shortcuts} |
     | {{bashmenu_yml}} | Archivo bashmenu.yml cargado actualmente | {bashmenu_yml} |
@@ -603,6 +608,8 @@ help:
     | {{theme}} | Nombre del tema de color activo | {theme} |
     | {{layout}} | Nombre del diseño HTML activo (sin `.html`) | {layout} |
     | {{layout_file}} | Ruta completa al archivo de diseño HTML activo | {layout_file} |
+    | {{note_layout}} | Nombre del diseño HTML de notas activo (sin `.html`) | {note_layout} |
+    | {{note_layout_file}} | Ruta completa al archivo de diseño HTML de notas activo | {note_layout_file} |
     | {{locale}} | Idioma activo de la interfaz | {locale} |
     | {{color_mode}} | Modo de color actual de la terminal | {color_mode} |
     | {{tty_mode}} | Modo TTY actual | {tty_mode} |
@@ -645,7 +652,10 @@ help:
     | {{help}} | Acción integrada: abre el manual de documentación de BashMenu |
     | {{theme_picker}} | Acción integrada: abre el selector interactivo de temas |
     | {{layout_picker}} | Acción integrada: abre el selector interactivo de diseños HTML |
+    | {{note_layout_picker}} | Acción integrada: abre el selector interactivo de diseños HTML de notas |
     | {{mouse_settings}} | Acción integrada: abre el modal de ajustes de ratón y panel táctil TTY en Linux |
+    | {{calculator}} / {{calc}} | Acción integrada: abre la calculadora emergente (Estándar, Programador y Conversión: Texto, unidades, Proporción) |
+    | {{clock}} | Acción integrada: abre el Reloj, Cronómetro y Temporizador emergente |
     | {{text_editor}} | Acción integrada: inicia el editor de texto bashedit |
     | {{menu_editor}} | Acción integrada: inicia menuedit en el elemento activo |
     | {{refresh}} | Acción integrada: recarga configuración, menú, temas y plugins |
@@ -656,6 +666,8 @@ help:
     | {{back}} | Acción integrada: vuelve al menú padre o sale |
     | {{select}} | Acción integrada: activa el elemento de menú seleccionado |
     | {{toggle_gutter}} | Acción integrada: alterna la expansión de la barra de ayuda |
+    | {{export_config}} | Acción integrada: exporta el directorio de configuración activo como respaldo .zip |
+    | {{import_config}} | Acción integrada: importa un archivo de respaldo .zip y recarga en vivo |
     | {{<key.path>}} | Referencia a clave anidada en bashmenu.yml (ej. {{user.postal_code}}) |
 
     ## Escapar llaves literales
@@ -901,3 +913,12 @@ cli:
         l o               Abrir enlace         e               Abrir en editor
         w W               Alternar ajuste      r R             Alternar texto sin formato
         h ? F1            Manual de ayuda      q Q Ctrl-C Esc  Salir
+
+calculator:
+  title: "Calculadora"
+  footer: "Tab:Modo  Esp:Tecla  Del:Clr  ^C:Cop  Esc:Salir"
+
+clock:
+  title: "Reloj y Temporizador"
+  footer: "Tab:Modo Esp:Inic L:Vuel R:Rein B:Fnt Esc:Salir"
+  timer_done: "¡Temporizador finalizado!"

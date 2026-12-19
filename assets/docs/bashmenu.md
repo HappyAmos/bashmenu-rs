@@ -8,6 +8,8 @@
 - [Command-Line Options](#cli-options)
 - [Navigation and Mouse Controls](#navigation)
 - [Execution Modes and Modals](#execution-modes)
+- [Built-In Calculator (`--calc`)](#calculator)
+- [Built-In Clock & Timer (`--clock`)](#clock)
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
@@ -56,15 +58,18 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
 | `--imh` | `<FILE>` | Alias for `--imarkdown`. |
+| `--calc`, `--calculator` | — | Launch the built-in popup calculator directly. |
+| `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
 | `--nightly` | — | With `--update`: pull rolling `nightly` pre-release. |
-| `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.15`). |
+| `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.16`). |
 | `--merge`, `--merge-menu` | — | With `--update`: interactively merge `bashmenu.mnu`. |
 | `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
+| `--update-scripts` | — | With `--update`: install updated scripts (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -105,8 +110,9 @@ Menu items run in one of four modes:
   running on a bare Linux TTY (`/dev/fb0`).
 
 Built-in modals include confirmation prompts, text inputs, file/directory
-pickers, radio lists, toggles, notebooks, theme and layout pickers, and
-toast notifications.
+pickers, radio lists, toggles, notebooks, theme and layout pickers, a
+3-mode popup calculator, a popup clock/stopwatch/timer, and toast
+notifications.
 
 You can customize animations in `bashmenu.yml` or **Options & Settings**:
 
@@ -128,6 +134,82 @@ memory.
 
 ---
 
+<a id="calculator"></a>
+## Built-In Calculator (`--calc` / `{calculator}`)
+
+Launch the built-in popup calculator directly from the CLI with
+`bashmenu --calc` (or `--calculator`), or bind `{calculator}` (`{calc}` alias in
+menus) in `bashmenu.mnu` or `shortcuts.yml`. Press `Tab` (or click a mode tab)
+to switch between three modes:
+
+- **Standard mode:** Order-of-operations expression evaluator with parentheses
+  and scientific notation, mixed fractions (e.g. `1 2/3 + 5 5/16` auto-formats
+  to `6 47/48`) plus an `[ X/Y ]` (`f`) fraction/decimal toggle, repeated
+  `Enter`/`=` operation replay, double-`AC` (`Delete`) history clear, memory
+  (`MC`/`MR`/`M+`/`M-`), a 4-line clickable paper tape, arrow-key + numpad +
+  mouse support, and `Ctrl+C` clipboard copy.
+- **Programmer mode (`Tab`):** 64-bit integer math with live simultaneous
+  `HEX`/`DEC`/`OCT`/`BIN` readouts, bitwise operators (`&`, `|`, `^`, `~`,
+  `<<`, `>>`), and base switching via arrows, `[` / `]`, `Alt+H`/`D`/`O`/`B`,
+  or mouse clicks.
+- **Convert mode (`Tab`):** Text encoding (`TXT` <-> `HEX`, `BIN`, `OCT`,
+  `DEC`, `Base64`), six unit categories (`Length`, `Weight`, `Temp`, `Volume`,
+  `Data` `KB`/`KiB`, `Speed`) with unit swap (`s` / `Alt+S`), and **Ratio**
+  (`A : B = C : D` solver with fractions like `1/4` and simplified `A:B`).
+
+Customize its layout via `defaults/layouts/modal-calculator.html`
+(`settings.calculator_layout`, `theme.calculator_layout`, or **Calculator
+Layout** in `themeedit`).
+
+---
+
+<a id="clock"></a>
+## Built-In Clock & Timer (`--clock` / `{clock}`)
+
+Launch the built-in Clock, Stopwatch, and Countdown Timer directly from the
+CLI with `bashmenu --clock`, bind `{clock}` in `bashmenu.mnu` or
+`shortcuts.yml`, or click an `<object type="clock" />` widget in a custom menu
+layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
+
+- **Clock mode:** Displays live big-digit time with blinking colons and the
+  current date. Press `t` (or click `[ T: 12h ]` / `[ T: 24h ]`) to toggle
+  12-hour/24-hour format, and `s` (or `[ S: Sec ON ]` / `[ S: Sec OFF ]`) to
+  toggle seconds.
+- **Stopwatch mode:** Centisecond split timer (`MM:SS.cc` / `H:MM:SS.cc`).
+  Press `Space` or `Enter` (or click `[ Start ]` / `[ Pause ]`) to start or
+  pause, `l` (`[ L: Lap ]`) to record a lap split, `r` or `Delete`
+  (`[ R: Reset ]`) to reset, and `Up` / `Down` or the mouse wheel to scroll
+  recorded laps.
+- **Timer mode:** Countdown timer (default 5 minutes, up to `99:59:59`). Click
+  quick presets (`[ 1m ]`–`[ 30m ]`), type digits `0`–`9` while paused for
+  custom `HHMMSS` entry (e.g., `500` for `05:00`, `Backspace` to edit), or
+  adjust with `Up`/`Down`/`+`/`-` (±1m) and `Left`/`Right` (±10s). Press
+  `Space` or `Enter` to start or pause, and `r` or `Delete` to reset.
+- **Global controls & background persistence:** Press `b` to cycle the 5
+  big-font styles (`led`, `led-bold`, `block`, `compact`, `tall`), `Ctrl+C` or
+  `c` to copy the active readout to the clipboard, and `Esc` or `q` (or `[X]`)
+  to close the modal. Active stopwatches and timers keep running in the
+  background and display a live status gutter badge (`SW MM:SS` or
+  `TMR MM:SS`).
+- **Timer completion alerts:** When a countdown hits zero, BashMenu shows a
+  toast notification, alternates the status gutter badge between `TMR DONE!`
+  and `TMR 00:00`, and switches the modal button to `[ Dismiss ]` (dismiss with
+  `Space`, `Enter`, `r`, `Delete`, or click). Unless muted with `m` or
+  `[ M:Mute ]` (vs. `[ M:Snd ]`), it also emits ASCII BEL (`\x07`) and either:
+  - **Over SSH:** Sends an OSC desktop notification (`OSC 99` for Kitty,
+    `OSC 9` for iTerm2, Apple Terminal, and Windows Terminal, or `OSC 777` for
+    WezTerm and other xterm-compatible terminals; skipped inside `tmux`,
+    `TERM=linux`, or `TERM=dumb`).
+  - **Locally:** Plays a chime on local speakers in a background thread
+    (`pw-play` / `paplay` / `canberra-gtk-play` / `aplay` on Linux, `afplay` on
+    macOS, or PowerShell beep on Windows).
+
+Customize its layout via `defaults/layouts/modal-clock.html`
+(`settings.clock_layout`, `theme.clock_layout`, or **Clock Layout** in
+`themeedit`).
+
+---
+
 <a id="macros"></a>
 ## Macros and Placeholders
 
@@ -142,7 +224,7 @@ paths:
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
   `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
-  `{export_config}`, `{import_config}`
+  `{calculator}` (`{calc}`), `{clock}`, `{export_config}`, `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
   `{{literal}}` to output literal braces.
 
@@ -207,10 +289,12 @@ locales, and the manual page without touching your personal configuration files
   pre-release.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu updates:** Pass `--merge` (or `--merge-menu`) to interactively merge
-  new default menu entries into `bashmenu.mnu`, or `--update-menu` to replace
-  `bashmenu.mnu` with the latest template (saving a `.bak` backup first). Add
-  `-y` / `--yes` to skip confirmation prompts.
+- **Menu & script updates:** Pass `--merge` (or `--merge-menu`) to
+  interactively merge new default menu entries into `bashmenu.mnu`, or
+  `--update-menu` to replace `bashmenu.mnu` with the latest template (saving a
+  `.bak` backup first). Pass `--update-scripts` to install updated upstream
+  scripts into `~/.config/bashmenu/scripts/` (saving a `.bak` backup if a local
+  copy was modified). Add `-y` / `--yes` to skip confirmation prompts.
 
 `bashmenu` automatically detects how it was installed so it does not clobber
 local checkouts or fight system package managers:
@@ -226,9 +310,11 @@ local checkouts or fight system package managers:
    `--force-binary` to override git-clone detection and switch to pre-built
    release binaries via `get.sh`.
 
-When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`
-and `get.sh --weekly` / `--stable`, `--nightly`, and `--binaries-only` expose
-the same update behavior.
+When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
+`install.sh --update-scripts`, and `get.sh --weekly` / `--stable`, `--nightly`,
+`--binaries-only`, and `--update-scripts` expose the same update behavior.
+`get.sh` automatically retries transient network or CDN failures
+(`curl --retry 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 
 ---
 
@@ -270,10 +356,10 @@ TrueColor wallpapers directly to `/dev/fb0`. Set `settings.framebuffer_font`
 
 Bare Linux virtual consoles (`/dev/tty1`–`/dev/tty6`) do not emit terminal
 mouse escape sequences on `stdin`. BashMenu automatically enables native TTY
-mouse support across `bashmenu`, `bashedit`, `menuedit`, `themeedit`,
-`bmpager`, and `shortcutedit` on true Linux consoles while acting as a
-zero-overhead no-op in desktop terminals (`gnome-terminal`, SSH, macOS, and
-Windows).
+mouse support across all seven TUI tools (`bashmenu`, `bm-kitty`, `bashedit`,
+`menuedit`, `themeedit`, `bmpager`, and `shortcutedit`) on true Linux consoles
+while acting as a zero-overhead no-op in desktop terminals (`gnome-terminal`,
+SSH, macOS, and Windows).
 
 When `settings.tty_touchpad_enabled: true` (default), backends are tried in
 priority order:

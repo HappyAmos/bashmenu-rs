@@ -206,6 +206,9 @@ pub struct CellDef {
     pub src: Option<String>,
     /// Optional W3C `<object data="..." />` payload/hint associated with this slot.
     pub object_data: Option<String>,
+    /// Extra widget-specific attributes captured from `<object ... />` tags
+    /// (e.g. `font`, `style`, `text`, `format`, `seconds`, `blink`, `date`).
+    pub object_attrs: std::collections::BTreeMap<String, String>,
     /// Optional explicit scrollbar visibility override (`scrollbar="true|false"`).
     /// When `None`, the rendering widget uses its own default.
     pub scrollbar: Option<bool>,
@@ -284,6 +287,18 @@ pub struct SectionDef {
 }
 
 impl SectionDef {
+    /// Returns `true` if this section or any nested child cell contains an
+    /// `<object type="clock" />` widget.
+    pub fn contains_clock_object(&self) -> bool {
+        fn cell_has_clock(c: &CellDef) -> bool {
+            c.slot.as_deref() == Some("clock")
+                || c.children.iter().any(SectionDef::contains_clock_object)
+        }
+        match &self.kind {
+            SectionKind::TableBody(rows) => rows.iter().any(|r| r.cells.iter().any(cell_has_clock)),
+            SectionKind::Widget { id } => id == "clock",
+        }
+    }
     /// Returns `true` if any cell in this section contains nested child
     /// sections (e.g. `<td><table>...</table></td>`).
     pub fn has_nested_children(&self) -> bool {
@@ -480,6 +495,16 @@ impl LayoutTemplate {
     /// (`<tbody id="plugins">` or any cell with `data-slot="plugin_row"`).
     pub fn has_plugins_section(&self) -> bool {
         self.section_by_id("plugins").is_some() || self.has_slot("plugin_row")
+    }
+
+    /// Returns `true` if this layout declares at least one `<object type="clock" />`.
+    pub fn has_clock_object(&self) -> bool {
+        self.has_slot("clock")
+            || self
+                .body
+                .sections
+                .iter()
+                .any(SectionDef::contains_clock_object)
     }
 
     /// Returns the ordered list of menu item slots declared in `<tbody id="menu">`

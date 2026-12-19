@@ -1,8 +1,11 @@
 //! Modal dialog framework and visual pickers.
 
 pub mod background_config;
+pub mod calculator;
+pub mod clock;
 pub mod color_picker;
 pub mod confirm;
+pub mod converter;
 pub mod file_picker;
 pub mod frame;
 pub mod grid_picker;
@@ -22,13 +25,25 @@ pub mod toggle;
 pub use background_config::{
     BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, MODE_OPTIONS, SCALING_OPTIONS,
 };
+pub use calculator::{
+    eval_programmer, eval_standard, format_f64, format_int_in_base, CalcBase, CalcMode,
+    CalculatorAction, CalculatorModal,
+};
+pub use clock::{
+    format_hms, format_stopwatch, is_ssh_session, osc_notification_sequence, trigger_timer_alert,
+    ClockAction, ClockModal, ClockRuntimeState, ClockTab, StopwatchLap,
+};
 pub use color_picker::{ColorPickerModal, ColorPickerTab};
 pub use confirm::{ConfirmChoice, ConfirmModal};
+pub use converter::{
+    convert_unit, decode_text, encode_text_all, simplify_ratio, solve_ratio, ConvertCategory,
+    RatioSolution, TextEncodedView, TextEncodingMode, UnitDef,
+};
 pub use file_picker::{FilePickerFocus, FilePickerModal};
 pub use frame::{
     compute_modal_inner, compute_modal_rect, draw_box_drop_shadow, is_close_button_clicked,
-    render_animated_modal_frame, render_modal_frame, render_modal_scrollbar,
-    render_modal_with_layout, solve_modal_in_area,
+    is_window_close_button_clicked, render_animated_modal_frame, render_modal_frame,
+    render_modal_scrollbar, render_modal_with_layout, solve_modal_in_area,
 };
 pub use grid_picker::{AsciiGridModal, ColorGridModal};
 pub use help::HelpModal;

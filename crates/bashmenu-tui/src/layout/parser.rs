@@ -483,6 +483,7 @@ pub fn parse_layout_template(
                         title: non_empty_attr(&attrs, "title"),
                         src: non_empty_attr(&attrs, "src"),
                         object_data: None,
+                        object_attrs: std::collections::BTreeMap::new(),
                         scrollbar: parse_optional_bool_attr(html_attr(&attrs, "scrollbar")),
                         hr: None,
                         static_text: None,
@@ -518,6 +519,14 @@ pub fn parse_layout_template(
                     let obj_title = non_empty_attr(&attrs, "title");
                     let obj_id = non_empty_attr(&attrs, "id");
                     let obj_scrollbar = parse_optional_bool_attr(html_attr(&attrs, "scrollbar"));
+                    let mut obj_attrs = std::collections::BTreeMap::new();
+                    for key in [
+                        "font", "style", "text", "format", "seconds", "blink", "date",
+                    ] {
+                        if let Some(val) = html_attr(&attrs, key) {
+                            obj_attrs.insert(key.to_string(), val.to_string());
+                        }
+                    }
 
                     if let Some(cell) = frame.current_cell.as_mut() {
                         if cell.slot.is_none()
@@ -526,6 +535,7 @@ pub fn parse_layout_template(
                         {
                             cell.slot = obj_type;
                             cell.object_data = obj_data;
+                            cell.object_attrs = obj_attrs;
                             if cell.id.is_none() {
                                 cell.id = obj_id;
                             }
@@ -572,6 +582,7 @@ pub fn parse_layout_template(
                                 id: obj_id.clone(),
                                 slot: obj_type,
                                 object_data: obj_data,
+                                object_attrs: obj_attrs,
                                 scrollbar: obj_scrollbar.or(cell.scrollbar),
                                 colspan: 1,
                                 width: if obj_width == SizeSpec::Auto {
@@ -620,6 +631,7 @@ pub fn parse_layout_template(
                             id: obj_id.clone(),
                             slot: obj_type,
                             object_data: obj_data,
+                            object_attrs: obj_attrs,
                             colspan: 1,
                             width: if obj_width == SizeSpec::Auto {
                                 SizeSpec::Flex(1)

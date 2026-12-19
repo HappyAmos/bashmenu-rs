@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="{locale.lang}" dir="{locale.dir}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{title}</title>
+</head>
+<body border="theme" shadow="true" width="56" height="25" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <tbody id="mode_bar" height="1">
+      <tr>
+        <td><object type="calc-mode" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="tape" height="4">
+      <tr>
+        <td><object type="calc-tape" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="display" height="3">
+      <tr>
+        <td><object type="calc-display" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="keypad" flex="1">
+      <tr>
+        <td><object type="calc-keypad" flex="1" /></td>
+      </tr>
+    </tbody>
+    <tbody id="divider" height="1">
+      <tr>
+        <td><hr char="{theme.divider.char}" length="window" /></td>
+      </tr>
+    </tbody>
+    <tbody id="footer" height="2">
+      <tr>
+        <td><object type="modal-footer" flex="1" align="center" token="help_text" /></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

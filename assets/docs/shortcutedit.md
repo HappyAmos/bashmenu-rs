@@ -41,7 +41,7 @@ shortcutedit
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.15 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -88,13 +88,13 @@ Macros reference.
 ## Built-In Action Macros
 
 When a shortcut uses `type: builtin`, its `action` can reference any of the
-18 built-in BashMenu actions:
+20 built-in BashMenu actions:
 
 `{help}`, `{theme_picker}`, `{layout_picker}`, `{note_layout_picker}`,
-`{mouse_settings}`, `{text_editor}`, `{menu_editor}`, `{refresh}`,
-`{keys_toggle}`, `{user_gutter}`, `{theme_editor}`, `{shortcut_editor}`,
-`{env}`, `{back}`, `{select}`, `{toggle_gutter}`, `{export_config}`, and
-`{import_config}`.
+`{mouse_settings}`, `{calculator}` (`{calc}` alias in menus), `{clock}`,
+`{text_editor}`, `{menu_editor}`, `{refresh}`, `{keys_toggle}`, `{user_gutter}`,
+`{theme_editor}`, `{shortcut_editor}`, `{env}`, `{back}`, `{select}`,
+`{toggle_gutter}`, `{export_config}`, and `{import_config}`.
 
 Use `type: builtin` with `{theme_picker}`, `{layout_picker}`, or
 `{note_layout_picker}` to open the theme or HTML layout pickers and save your

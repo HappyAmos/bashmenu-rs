@@ -1,13 +1,13 @@
 # BashMenu-RS Roadmap
 
 This roadmap outlines planned improvements for BashMenu-RS. It builds on what
-is already released on `main`—compiled Rust binaries, `/dev/fb0` framebuffer
-rendering, the full-resolution wallpaper compositor, and the 16-family HTML
-layout engine—alongside features currently staged on `exp` for the next
-release (`get.sh`, `.deb` packages, `cargo-binstall` metadata, and `fontdue`
-TrueType/OpenType Nerd Font rasterization via `settings.framebuffer_font` and
-`{fonts_dir}`), focusing on cleaner system integration, easier installs, and
-ongoing polish.
+is already released—compiled Rust binaries, `/dev/fb0` framebuffer rendering,
+full-resolution wallpapers, and the 18-family HTML layout engine—alongside
+the `v0.1.16` / `exp` additions (`get.sh`, `.deb` packages, `cargo-binstall`
+metadata, `bm --update`, `fontdue` TrueType Nerd Font rasterization via
+`settings.framebuffer_font` and `{fonts_dir}`, `evdev` TTY touchpad support,
+`{mouse_settings}`, and the 3-mode built-in Calculator), focusing on cleaner
+system integration, easier installs, and ongoing polish.
 
 > Milestones below reflect current priorities and are not fixed release dates.
 > Contributions and feedback are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -46,17 +46,16 @@ application data and prepares BashMenu-RS for clean OS package installs:
 
 ## 2. Pre-Built Binary & Packaging
 
-On `exp` (staged for the upcoming release), BashMenu-RS adds multi-platform
-release archives with `SHA256SUMS.txt` verification via `get.sh` (preferring
-static `musl` builds on Linux), Debian/Ubuntu `.deb` packages, and
-`cargo-binstall` metadata in `crates/bashmenu-cli/Cargo.toml`. Building on that
-foundation, next steps expand installation and updates without requiring a
-Rust toolchain:
+BashMenu-RS (`v0.1.16` / `exp`) includes multi-platform release archives with
+`SHA256SUMS.txt` verification via `get.sh` (preferring static `musl` builds on
+Linux), Debian/Ubuntu `.deb` packages, `cargo-binstall` metadata in
+`crates/bashmenu-cli/Cargo.toml`, and CLI in-place updates via `bm --update`.
+Building on that foundation, next steps expand installation and updates
+without requiring a Rust toolchain:
 
-- **In-app pre-built binary self-updater:** Add a built-in update flow that
-  fetches and verifies `SHA256SUMS.txt` and pre-built GitHub Release archives
-  directly from `bashmenu`, replacing workflows that currently assume `git` and
-  `cargo` are installed locally.
+- **In-app pre-built binary self-updater:** Add an interactive TUI menu entry
+  that runs the `bm --update` (`SHA256SUMS.txt` + GitHub Release) update flow
+  directly inside `bashmenu` without requiring `git` or `cargo` locally.
 - **Windows `install.ps1` parity:** Provide a PowerShell bootstrap and
   installer script matching `get.sh` and `install.sh` for Windows `.zip`
   release bundles, handling checksum verification, `PATH` setup, and Windows
@@ -74,16 +73,16 @@ support, localization, and layout flexibility:
 
 - **Linux `/dev/fb0` framebuffer refinements:** Improve font metrics, cell
   sizing, and fallback glyph coverage on top of the `fontdue` TrueType/OpenType
-  Nerd Font rasterizer (`settings.framebuffer_font`, staged on `exp`) and the
-  full-resolution pixel wallpaper compositor.
+  Nerd Font rasterizer (`settings.framebuffer_font`) and the full-resolution
+  pixel wallpaper compositor.
 - **Community locales & translations:** Expand language coverage beyond the
   bundled translations using `ymlcheck -l` parity validation and improve
   Right-To-Left (RTL) spacing across modals and editors. See
   [TRANSLATIONS.md](TRANSLATIONS.md) to contribute a translation.
-- **HTML layout ecosystem:** Add new templates across the 16 validated app and
-  modal layout families (`defaults/layouts/*.html`), refine `data-slot` and
-  `<object>` ergonomics, and strengthen `ymlcheck -H` authoring feedback. See
-  [HTML Layouts Reference](assets/docs/layouts.md).
+- **HTML layout ecosystem:** Add new templates across the 18 validated app and
+  modal layout families (7 app + 11 modal in `defaults/layouts/*.html`),
+  refine `data-slot` and `<object>` ergonomics, and strengthen `ymlcheck -H`
+  authoring feedback. See [HTML Layouts Reference](assets/docs/layouts.md).
 
 ---
 
@@ -115,3 +114,33 @@ framebuffer terminal emulator that can host an interactive shell such as
   `cheat`, notebooks, scripts, or interactive Markdown forms) with a clean
   `/dev/fb0` handoff that returns directly to your shell prompt when done, plus
   a double-tap passthrough so apps that use the leader key still work.
+
+---
+
+## 5. Downloadable & Shareable Community Plugins
+
+BashMenu-RS already supports custom background scripts, Interactive Markdown
+(`imh`) forms, and UI-RPC (`--ui-rpc`) helpers. The next step is packaging
+those extensions into self-contained plugins that users can share, install,
+and remove cleanly:
+
+- **Self-contained plugin package format (`plugin.yml` manifest):** Package
+  each plugin as a standard folder, `.tar.gz` archive, or GitHub repository
+  installed under `~/.config/bashmenu/plugins/<plugin-id>/`. Uninstalling is as
+  simple as deleting that folder, leaving zero leftover edits in
+  `bashmenu.yml`. The `plugin.yml` manifest defines `id`, `name`, `version`,
+  `author`, `description`, `requires` (external CLI tools), and
+  `min_bashmenu_version`, plus optional declarations for `scripts/`, `menus/`,
+  `layouts/`, `themes/`, and `widget:` (building on background plugin
+  scripts, `imh`, `--ui-rpc`, and future `<object type="plugin" name="..." />`
+  layout widgets).
+- **Zero-server community registry & built-in `{plugins}` manager:** Host a
+  GitHub-based community `registry.yml` index with plugin metadata, release or
+  repository URLs, tags, and SHA-256 checksums, plus direct installs from any
+  GitHub repository (`bm --plugin install <name|user/repo>`). A built-in
+  `{plugins}` TUI manager modal lets you browse, search, install, enable or
+  disable, update, and remove plugins without hand-editing config files.
+- **Security & trust guardrails:** Never run downloaded plugin code silently
+  on install. Verify SHA-256 checksums on registry bundles, inspect
+  `plugin.yml` and review plugin scripts directly in `bmpager`, and require an
+  explicit "Trust & Enable" user confirmation before executing anything.

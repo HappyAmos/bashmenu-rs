@@ -163,6 +163,8 @@ Use these in `shortcuts.yml` (`type: builtin`) or `bashmenu.mnu` (`type: builtin
 | `{layout_picker}` | Open the HTML menu layout picker modal. |
 | `{note_layout_picker}` | Open the HTML note layout picker modal. |
 | `{mouse_settings}` | Open the Linux TTY mouse and touchpad settings modal. |
+| `{calculator}` | Open the built-in popup calculator (`{calc}` alias in menus). |
+| `{clock}` | Open the built-in Clock, Stopwatch, and Countdown Timer modal. |
 | `{text_editor}` | Launch `bashedit` text editor. |
 | `{menu_editor}` | Launch `menuedit` menu editor. |
 | `{refresh}` | Refresh menu, plugins, and command cache. |

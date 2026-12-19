@@ -2,6 +2,7 @@
 
 pub mod ansi;
 pub mod bbcode;
+pub mod big_font;
 pub mod borders;
 pub mod clipboard;
 pub mod fb_font;
@@ -89,6 +90,7 @@ pub use layout::{
     SolvedTreeNode, ThemeEditLayoutGeometry, BUILTIN_DEFAULT_BASHEDIT_LAYOUT,
     BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_LAYOUT,
     BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_MODAL_BACKGROUND_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT, BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT,
     BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
     BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
     BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
@@ -101,11 +103,12 @@ pub use menu_view::{MenuAction, MenuView};
 pub use modals::{
     compute_modal_inner, compute_modal_rect, draw_box_drop_shadow, is_close_button_clicked,
     render_animated_modal_frame, render_modal_frame, render_modal_scrollbar,
-    render_modal_with_layout, solve_modal_in_area, wrap_prompt_text, AsciiGridModal,
-    BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, ColorGridModal,
-    ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
-    FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus, InputModal,
-    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
+    render_modal_with_layout, solve_modal_in_area, trigger_timer_alert, wrap_prompt_text,
+    AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, CalcBase,
+    CalcMode, CalculatorAction, CalculatorModal, ClockAction, ClockModal, ClockRuntimeState,
+    ClockTab, ColorGridModal, ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal,
+    FilePickerFocus, FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus,
+    InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
     MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
     NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
     StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS,
