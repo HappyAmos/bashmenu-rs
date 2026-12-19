@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-19
+
+### Added
+- feat(tui,docs): add clock timer alarm/mute/SSH alerts and sync docs (#215)
+- feat(install): SSH/TTY detection in get_term_em.sh and non-destructive script update tracking (--update-scripts) (#212)
+- feat(tui): add 5-style big-font engine, clock/banner HTML objects, built-in {clock} modal, and carousel/modal polish (#211)
+- feat: built-in Standard/Programmer/Convert/Ratio/Fraction calculator modal, modal-calculator.html, install.sh --nothin, and docs (#207)
+
+### Fixed
+- fix(get.sh): add automatic curl/wget retries for transient CDN errors (#213)
+
+### Changed
+- docs: apply High Impact audit fixes across docs, man page, roadmap, and locales (#208)
+- docs(readme): sync static PNG preview change from main (#206)
+- docs: sync main documentation updates to dev (#204)
+
 ## [0.1.16] - 2026-12-13
 
 ### Added
@@ -434,7 +450,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.16...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.17...HEAD
+[0.1.17]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.13...v0.1.14
