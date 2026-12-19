@@ -6,6 +6,15 @@
 </head>
 <body border="theme" shadow="theme" padding="1 2 0 2">
   <table width="100%" height="100%">
+    <!-- Live big-digit LED clock widget (click to open Clock / Stopwatch / Timer) -->
+    <tbody id="clock" height="5">
+      <tr>
+        <td colspan="3">
+          <object type="clock" format="12h" seconds="true" font="led" date="true" align="center" token="accent" />
+        </td>
+      </tr>
+    </tbody>
+
     <!-- Horizontal menu carousel: selected item stays centered; adjust item-width and visible-siblings as desired -->
     <tbody id="menu" flex="1" scroll="horizontal-carousel" wrap="true" item-width="34" visible-siblings="2">
       <tr data-for="item" data-when="item" token="text" active-token="highlight">

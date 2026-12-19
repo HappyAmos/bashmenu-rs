@@ -9,16 +9,21 @@
 set -e
 
 UPDATE_MENU=false
+UPDATE_SCRIPTS=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
 BINARIES_ONLY=false
 ASSUME_YES=false
 BUILD_DEBUG=false
+NO_LTO=false
 NOTIFY=false
 for arg in "$@"; do
     case "$arg" in
         -d|--debug)
             BUILD_DEBUG=true
+            ;;
+        --nothin|--no-lto)
+            NO_LTO=true
             ;;
         --binaries-only)
             BINARIES_ONLY=true
@@ -28,6 +33,9 @@ for arg in "$@"; do
             ;;
         --update-menu|--reset-menu)
             UPDATE_MENU=true
+            ;;
+        --update-scripts)
+            UPDATE_SCRIPTS=true
             ;;
         --overwrite)
             OVERWRITE_CONFIG=true
@@ -43,9 +51,11 @@ for arg in "$@"; do
             echo ""
             echo "Options:"
             echo "  -d, --debug             Build and install debug binaries (faster compile times)"
+            echo "  --nothin, --no-lto      Disable thin LTO on release builds (faster local release compiles)"
             echo "  --binaries-only         Update binaries, assets, locales, and man page without modifying user configs"
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
+            echo "  --update-scripts        Install updated upstream scripts into ~/.config/bashmenu/scripts (creates .bak for modified copies)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
             echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
             echo "  --notify                Send a desktop notification via notify-send when installation completes"
@@ -185,6 +195,9 @@ if [ "$HAS_PREBUILT" = "true" ]; then
 elif [ "$BUILD_DEBUG" = "true" ]; then
     echo "==> Building all debug binaries (workspace)..."
     (cd "$SCRIPT_DIR" && cargo build --workspace)
+elif [ "$NO_LTO" = "true" ]; then
+    echo "==> Building all release binaries without thin LTO (workspace)..."
+    (cd "$SCRIPT_DIR" && CARGO_PROFILE_RELEASE_LTO=false cargo build --release --workspace)
 else
     echo "==> Building all release binaries (workspace)..."
     (cd "$SCRIPT_DIR" && cargo build --release --workspace)
@@ -349,17 +362,109 @@ if [ -d "$SCRIPT_DIR/locales" ]; then
     echo "  [+] Installed locales -> $CONFIG_DIR/locales"
 fi
 
-# Copy scripts and templates into user config directory (real directories, not symlinks)
+# Portable file content hash helper for script update tracking
+hash_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    else
+        cksum "$1" | awk '{print $1 ":" $2}'
+    fi
+}
+
+# Copy scripts into user config directory without silently overwriting existing user scripts.
+# Tracks upstream file hashes in .upstream-hashes and stages pending updates in .updates/.
 SCRIPTS_SRC="$SCRIPT_DIR/defaults/scripts"
 if [ -d "$SCRIPTS_SRC" ]; then
+    SCRIPTS_DST="$CONFIG_DIR/scripts"
+    HASH_MANIFEST="$SCRIPTS_DST/.upstream-hashes"
+    UPDATES_DIR="$SCRIPTS_DST/.updates"
+
     if [ "$OVERWRITE_CONFIG" = "true" ]; then
-        rm -rf "$CONFIG_DIR/scripts"
-    elif [ -L "$CONFIG_DIR/scripts" ]; then
-        rm -f "$CONFIG_DIR/scripts"
+        rm -rf "$SCRIPTS_DST"
+    elif [ -L "$SCRIPTS_DST" ]; then
+        rm -f "$SCRIPTS_DST"
     fi
-    mkdir -p "$CONFIG_DIR/scripts"
-    cp -Rf "$SCRIPTS_SRC"/. "$CONFIG_DIR/scripts/"
-    echo "  [+] Installed scripts -> $CONFIG_DIR/scripts"
+    mkdir -p "$SCRIPTS_DST"
+
+    TMP_HASHES="$(mktemp "${TMPDIR:-/tmp}/bm-script-hashes.XXXXXX")"
+    TMP_LIST="$(mktemp "${TMPDIR:-/tmp}/bm-script-list.XXXXXX")"
+    TMP_PENDING="$(mktemp "${TMPDIR:-/tmp}/bm-script-pending.XXXXXX")"
+    (cd "$SCRIPTS_SRC" && find . -type f | sed 's|^\./||' | sort) > "$TMP_LIST"
+
+    NEW_SCRIPTS=0
+    APPLIED_SCRIPTS=0
+    PENDING_SCRIPTS=0
+
+    while IFS= read -r rel; do
+        [ -z "$rel" ] && continue
+        src_file="$SCRIPTS_SRC/$rel"
+        dst_file="$SCRIPTS_DST/$rel"
+        upd_file="$UPDATES_DIR/$rel"
+        src_hash="$(hash_file "$src_file")"
+        prev_hash=""
+        if [ -f "$HASH_MANIFEST" ]; then
+            prev_hash="$(awk -v k="$rel" '$2 == k {print $1; exit}' "$HASH_MANIFEST" 2>/dev/null || true)"
+        fi
+
+        if [ ! -f "$dst_file" ]; then
+            mkdir -p "$(dirname "$dst_file")"
+            cp -f "$src_file" "$dst_file"
+            rm -f "$upd_file"
+            printf '%s %s\n' "$src_hash" "$rel" >> "$TMP_HASHES"
+            NEW_SCRIPTS=$((NEW_SCRIPTS + 1))
+        else
+            dst_hash="$(hash_file "$dst_file")"
+            if [ "$src_hash" = "$dst_hash" ]; then
+                rm -f "$upd_file"
+                printf '%s %s\n' "$src_hash" "$rel" >> "$TMP_HASHES"
+            elif [ "$UPDATE_SCRIPTS" = "true" ]; then
+                if [ -n "$prev_hash" ] && [ "$dst_hash" != "$prev_hash" ]; then
+                    cp -f "$dst_file" "${dst_file}.bak"
+                    echo "  [*] Backed up modified script: $rel -> ${rel}.bak"
+                fi
+                mkdir -p "$(dirname "$dst_file")"
+                cp -f "$src_file" "$dst_file"
+                rm -f "$upd_file"
+                printf '%s %s\n' "$src_hash" "$rel" >> "$TMP_HASHES"
+                APPLIED_SCRIPTS=$((APPLIED_SCRIPTS + 1))
+                echo "  [+] Updated script -> $dst_file"
+            else
+                mkdir -p "$(dirname "$upd_file")"
+                cp -f "$src_file" "$upd_file"
+                if [ -n "$prev_hash" ]; then
+                    printf '%s %s\n' "$prev_hash" "$rel" >> "$TMP_HASHES"
+                fi
+                if [ -n "$prev_hash" ] && [ "$dst_hash" != "$prev_hash" ]; then
+                    printf '      - %s (locally modified + upstream updated)\n' "$rel" >> "$TMP_PENDING"
+                else
+                    printf '      - %s (upstream updated)\n' "$rel" >> "$TMP_PENDING"
+                fi
+                PENDING_SCRIPTS=$((PENDING_SCRIPTS + 1))
+            fi
+        fi
+    done < "$TMP_LIST"
+
+    mv -f "$TMP_HASHES" "$HASH_MANIFEST"
+    rm -f "$TMP_LIST"
+    if [ "$PENDING_SCRIPTS" -eq 0 ] && [ -d "$UPDATES_DIR" ]; then
+        rm -rf "$UPDATES_DIR"
+    fi
+
+    if [ "$NEW_SCRIPTS" -gt 0 ] || [ "$APPLIED_SCRIPTS" -gt 0 ]; then
+        echo "  [+] Scripts synced in $SCRIPTS_DST ($NEW_SCRIPTS new, $APPLIED_SCRIPTS updated)"
+    elif [ "$PENDING_SCRIPTS" -eq 0 ]; then
+        echo "  [+] Scripts up to date in $SCRIPTS_DST"
+    fi
+
+    if [ "$PENDING_SCRIPTS" -gt 0 ]; then
+        echo "  [!] Upstream updates available for $PENDING_SCRIPTS script(s) (existing copies were NOT overwritten):"
+        cat "$TMP_PENDING"
+        echo "      Staged in: $UPDATES_DIR"
+        echo "      To apply:  ./install.sh --update-scripts  (or: bm --update --update-scripts)"
+    fi
+    rm -f "$TMP_PENDING"
 fi
 
 TEMPLATES_SRC="$SCRIPT_DIR/defaults/templates"

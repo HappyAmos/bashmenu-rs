@@ -20,7 +20,9 @@
 
 ## What On Earth Is This?
 
-BashMenu is an almost endlessly customizable bash program/script launcher. It
+A desktop without a GUI!
+
+BashMenu is an endlessly customizable bash program/script launcher. It
 uses HTML layout files to render its views, HTML/Markdown to implement forms,
 and YAML files to store customizations. It renders full-resolution wallpapers
 via the Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) or `/dev/fb0`, and
@@ -105,11 +107,12 @@ so default `get.sh` installs stay on the latest stable release.
 
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the
-release tarball and `SHA256SUMS.txt`, verifies the SHA-256 checksum, and runs
+release tarball and `SHA256SUMS.txt` (with automatic retries for transient
+network or CDN errors), verifies the SHA-256 checksum, and runs
 `./install.sh`. Pass options such as `--weekly` / `--stable` (default),
 `--nightly` (rolling pre-release), `--version vX.Y.Z`, `--binaries-only`
-(skip user config initialization/prompts), `--merge`, `--overwrite`, or `-y`
-via `sh -s -- ...`:
+(skip user config initialization/prompts), `--merge`, `--update-scripts`,
+`--overwrite`, or `-y` via `sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -149,11 +152,14 @@ bm --update --stable
 bm --update --nightly
 
 # Install a specific release tag
-bm --update --update-version v0.1.15
+bm --update --update-version v0.1.16
 
 # Merge new default menu items or reset bashmenu.mnu (.bak saved) during update
 bm --update --merge
 bm --update --update-menu
+
+# Apply staged upstream script updates (.bak saved for locally modified copies)
+bm --update --update-scripts
 
 # Force pre-built binaries even when a local git-clone install is detected
 bm --update --force-binary
@@ -190,7 +196,9 @@ cd bashmenu-rs
 The installer builds all workspace binaries in release mode and installs them
 to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). Pass
 `./install.sh --binaries-only` when updating from source to refresh binaries,
-assets, locales, and the man page while leaving user configs untouched.
+assets, locales, and the man page while leaving user configs untouched. Pass
+`./install.sh --nothin` (alias `--no-lto`) to disable thin LTO for faster
+local release builds.
 
 ### Uninstalling
 
@@ -217,12 +225,31 @@ If you installed the `.deb` package, remove it with
 
 ## Quick Start
 
-Launch the main menu:
+Launch the main menu, built-in calculator, or clock/timer:
 ```bash
 bashmenu
 # or using the quick shortcut:
 bm
+
+# launch the built-in 3-mode popup calculator directly:
+bm --calc
+
+# launch the built-in Clock, Stopwatch, and Countdown Timer directly:
+bm --clock
 ```
+
+The built-in calculator (`bm --calc` / `{calculator}` or `{calc}`) includes
+**Standard** (order-of-operations math, mixed fractions like `1 2/3 + 5 5/16`
+with `[ X/Y ]` toggle, memory, and paper tape), **Programmer** (64-bit bitwise
+integer math with live `HEX`/`DEC`/`OCT`/`BIN` readouts), and **Convert** (Text
+encoding, 6 unit categories, and `A : B = C : D` ratio solver) modes.
+
+The built-in clock (`bm --clock` / `{clock}`) includes **Clock**, **Stopwatch**
+(with lap splits), and **Timer** modes using the 5-style big-font engine
+(`led`, `led-bold`, `block`, `compact`, `tall`), continues ticking in the
+background with a live status gutter badge (`SW` / `TMR`), and fires toast,
+flashing badge, ASCII BEL, SSH-aware OSC desktop notifications, and local
+speaker chimes when a countdown finishes (mute with `m`).
 
 Launch companion tools directly:
 ```bash

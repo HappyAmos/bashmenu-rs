@@ -43,6 +43,9 @@ common:
     note_layout: "تخطيط الملاحظات"
     export_config: "تصدير الإعدادات"
     import_config: "استيراد الإعدادات"
+    mouse_settings: "إعدادات الفأرة"
+    calculator: "الآلة الحاسبة"
+    clock: "الساعة / المؤقت"
     editor: "المحرر"
     edit: "تعديل"
     refresh: "تحديث"
@@ -564,6 +567,8 @@ help:
     | {{cache}} | اسم بديل لـ {{cache_dir}} | {cache} |
     | {{notebooks_dir}} | مسار مجلد دفاتر الملاحظات ({{config_dir}}/notebooks أو {{config_dir}} مع --repo) | {notebooks_dir} |
     | {{notebooks}} | اسم بديل لـ {{notebooks_dir}} | {notebooks} |
+    | {{fonts_dir}} | أنسب مجلد خطوط للمستخدم أو النظام | {fonts_dir} |
+    | {{fonts}} | اسم بديل لـ {{fonts_dir}} | {fonts} |
     | {{shortcuts_file}} | مسار ملف الاختصارات المخصصة ({{config_dir}}/shortcuts.yml) | {shortcuts_file} |
     | {{shortcuts}} | اسم بديل لـ {{shortcuts_file}} | {shortcuts} |
     | {{bashmenu_yml}} | ملف bashmenu.yml المحمّل حالياً | {bashmenu_yml} |
@@ -604,6 +609,8 @@ help:
     | {{theme}} | اسم سمة الألوان النشطة | {theme} |
     | {{layout}} | اسم تخطيط HTML النشط (بدون `.html`) | {layout} |
     | {{layout_file}} | المسار الكامل لملف تخطيط HTML النشط | {layout_file} |
+    | {{note_layout}} | اسم تخطيط HTML النشط للملاحظات (بدون `.html`) | {note_layout} |
+    | {{note_layout_file}} | المسار الكامل لملف تخطيط HTML النشط للملاحظات | {note_layout_file} |
     | {{locale}} | لغة الواجهة النشطة | {locale} |
     | {{color_mode}} | وضع ألوان الطرفية الحالي | {color_mode} |
     | {{tty_mode}} | وضع TTY الحالي | {tty_mode} |
@@ -646,7 +653,10 @@ help:
     | {{help}} | إجراء مدمج: يفتح دليل توثيق BashMenu |
     | {{theme_picker}} | إجراء مدمج: يفتح منتقي السمات التفاعلي |
     | {{layout_picker}} | إجراء مدمج: يفتح منتقي تخطيطات HTML التفاعلي |
+    | {{note_layout_picker}} | إجراء مدمج: يفتح منتقي تخطيطات HTML التفاعلي للملاحظات |
     | {{mouse_settings}} | إجراء مدمج: يفتح نافذة إعدادات الفأرة ولوحة اللمس لطرفية Linux TTY |
+    | {{calculator}} / {{calc}} | إجراء مدمج: يفتح الآلة الحاسبة المنبثقة (القياسية والمبرمج والتحويل: نص، وحدات، نسبة) |
+    | {{clock}} | إجراء مدمج: يفتح الساعة وساعة الإيقاف ومؤقت العد التنازلي المنبثق |
     | {{text_editor}} | إجراء مدمج: يشغّل محرر النصوص bashedit |
     | {{menu_editor}} | إجراء مدمج: يشغّل menuedit مع التركيز على العنصر النشط |
     | {{refresh}} | إجراء مدمج: يعيد تحميل الإعدادات والقائمة والسمات والإضافات والأشرطة |
@@ -657,6 +667,8 @@ help:
     | {{back}} | إجراء مدمج: يعود إلى القائمة الأب أو يخرج |
     | {{select}} | إجراء مدمج: يفعّل عنصر القائمة المحدد حالياً |
     | {{toggle_gutter}} | إجراء مدمج: يبدّل توسيع شريط المساعدة |
+    | {{export_config}} | إجراء مدمج: يصدّر مجلد الإعدادات النشط كحزمة نسخ احتياطي .zip |
+    | {{import_config}} | إجراء مدمج: يستورد حزمة نسخ احتياطي .zip ويعيد التحميل مباشرة |
     | {{<key.path>}} | يشير إلى مفتاح متداخل في bashmenu.yml (مثل {{user.postal_code}}) |
 
     ## تهريب الأقواس المعقوفة الحرفية
@@ -902,3 +914,12 @@ cli:
         l o               متابعة/فتح رابط      e               فتح في المحرر
         w W               تبديل الالتفاف       r R             تبديل العرض الخام
         h ? F1            دليل المساعدة        q Q Ctrl-C Esc  خروج
+
+calculator:
+  title: "الآلة الحاسبة"
+  footer: "Tab:وضع  Space:زر  Del:مسح  ^C:نسخ  Esc:خروج"
+
+clock:
+  title: "الساعة والمؤقت"
+  footer: "Tab:وضع Space:بدء L:دورة R:إعادة B:خط Esc:خروج"
+  timer_done: "انتهى مؤقت العد التنازلي!"

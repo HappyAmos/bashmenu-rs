@@ -32,13 +32,14 @@ use bashmenu_core::{
     NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
-    install_panic_hook, is_framebuffer_available, ColorTier, ConfirmChoice, ConfirmModal,
-    FilePickerModal, FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal,
-    ModalAnimation, MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal,
-    NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal,
-    ResolvedThemeStyles, ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction,
-    StreamOutputModal, TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice,
-    ToggleModal, TransitionEffect, TransitionSpeed, TtyMouseConfig,
+    install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ClockAction,
+    ClockModal, ClockRuntimeState, ColorTier, ConfirmChoice, ConfirmModal, FilePickerModal,
+    FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal, ModalAnimation,
+    MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
+    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles,
+    ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction, StreamOutputModal,
+    TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice, ToggleModal,
+    TransitionEffect, TransitionSpeed, TtyMouseConfig,
 };
 use clap::Parser;
 use crossterm::event::{Event, KeyCode};
@@ -298,9 +299,21 @@ struct Cli {
     #[arg(long = "update-menu")]
     update_menu: bool,
 
+    /// With --update: install updated upstream scripts into ~/.config/bashmenu/scripts (saves .bak for modified copies)
+    #[arg(long = "update-scripts")]
+    update_scripts: bool,
+
     /// With --update: force pre-built binary update even if a git-clone install is detected
     #[arg(long = "force-binary")]
     force_binary: bool,
+
+    /// Launch the built-in popup calculator directly (Standard & Programmer modes)
+    #[arg(long = "calc", visible_alias = "calculator")]
+    calc: bool,
+
+    /// Launch the built-in popup Clock / Stopwatch / Countdown Timer directly
+    #[arg(long = "clock")]
+    clock: bool,
 }
 
 /// Detected installation provenance recorded by `install.sh` in `.install-meta`.
@@ -348,6 +361,7 @@ fn build_get_sh_args(
     version: Option<&str>,
     merge: bool,
     update_menu: bool,
+    update_scripts: bool,
     yes: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
@@ -365,6 +379,9 @@ fn build_get_sh_args(
         args.push("--update-menu".to_string());
     } else {
         args.push("--binaries-only".to_string());
+    }
+    if update_scripts {
+        args.push("--update-scripts".to_string());
     }
     if yes {
         args.push("-y".to_string());
@@ -445,6 +462,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             } else {
                 install_args.push("--binaries-only");
             }
+            if cli.update_scripts {
+                install_args.push("--update-scripts");
+            }
             if cli.yes {
                 install_args.push("-y");
             }
@@ -504,6 +524,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_version.as_deref(),
         cli.merge,
         cli.update_menu,
+        cli.update_scripts,
         cli.yes,
     );
     let status = std::process::Command::new("sh")
@@ -775,6 +796,10 @@ enum ActiveModal {
     NoteLayoutPicker(RadioModal),
     /// Interactive Linux TTY mouse & touchpad settings modal (`{mouse_settings}`)
     MouseConfig(MouseConfigModal),
+    /// Built-in Standard & Programmer calculator modal (`{calculator}` / `--calc`)
+    Calculator(CalculatorModal),
+    /// Built-in Clock / Stopwatch / Countdown Timer modal (`{clock}` / `--clock`)
+    Clock(ClockModal),
     /// Single-line generic text input modal.
     Input(InputModal),
     /// Notebook note viewer modal with interactive markdown checklist support.
@@ -869,6 +894,8 @@ impl ActiveModal {
                 m.dialog_dimensions(area)
             }
             ActiveModal::MouseConfig(m) => return Some(m.dialog_rect(area)),
+            ActiveModal::Calculator(m) => return Some(m.dialog_rect(area)),
+            ActiveModal::Clock(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -1427,7 +1454,20 @@ fn main() -> Result<()> {
     let initial_wallpaper = config.resolve_wallpaper(active_theme);
     menu_view.set_wallpaper(initial_wallpaper.clone());
     apply_menu_display_flags(&mut menu_view, &config, active_theme);
-    let mut active_modal = ActiveModal::None;
+    let mut clock_runtime = ClockRuntimeState::default();
+    let mut last_clock_second: u32 = 99;
+    let mut active_modal = if cli.calc {
+        ActiveModal::Calculator(
+            CalculatorModal::new(t!("calculator.title")).with_footer(t!("calculator.footer")),
+        )
+    } else if cli.clock {
+        ActiveModal::Clock(
+            ClockModal::new(t!("clock.title"), std::mem::take(&mut clock_runtime))
+                .with_footer(t!("clock.footer")),
+        )
+    } else {
+        ActiveModal::None
+    };
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
     let mut pending_action: Option<MenuAction> = None;
@@ -1918,6 +1958,54 @@ fn main() -> Result<()> {
             need_redraw = true;
         }
 
+        // Periodic check to expire calculator pressed-key flash before drawing
+        if let ActiveModal::Calculator(ref mut c) = active_modal {
+            if c.tick_flash() {
+                need_redraw = true;
+            }
+        }
+
+        // Background & modal Clock / Stopwatch / Timer tick + completion alert
+        let (timer_finished, timer_muted) = match active_modal {
+            ActiveModal::Clock(ref mut m) => (m.state.poll_timer_finished(), m.state.sound_muted),
+            _ => (
+                clock_runtime.poll_timer_finished(),
+                clock_runtime.sound_muted,
+            ),
+        };
+        if timer_finished {
+            let title = t!("clock.title");
+            let message = t!("clock.timer_done");
+            bashmenu_tui::trigger_timer_alert(&title, &message, timer_muted);
+            toast_rack.add(ToastNotification {
+                message,
+                title: Some(title),
+                severity: ToastSeverity::Information,
+                timeout_secs: 8.0,
+            });
+            need_redraw = true;
+        }
+        let clock_badge = match active_modal {
+            ActiveModal::Clock(ref m) => m.state.status_badge(),
+            _ => clock_runtime.status_badge(),
+        };
+        if menu_view.set_clock_badge(clock_badge) {
+            need_redraw = true;
+        }
+        if matches!(active_modal, ActiveModal::Clock(ref m) if m.state.tab == bashmenu_tui::ClockTab::Stopwatch && m.state.is_stopwatch_running())
+        {
+            need_redraw = true;
+        } else if matches!(active_modal, ActiveModal::Clock(_))
+            || menu_view.has_clock_widget()
+            || clock_runtime.has_active_background_task()
+        {
+            let cur_sec = bashmenu_core::current_local_clock().second;
+            if cur_sec != last_clock_second {
+                last_clock_second = cur_sec;
+                need_redraw = true;
+            }
+        }
+
         // Periodic poll for streaming command output
         if let ActiveModal::StreamOutput(ref mut modal) = active_modal {
             if modal.poll_output() {
@@ -2072,6 +2160,7 @@ fn main() -> Result<()> {
             .map(|ms| Duration::from_millis(ms).saturating_sub(last_interaction.elapsed()));
         let has_fast_activity = !toast_rack.is_empty()
             || matches!(active_modal, ActiveModal::StreamOutput(_))
+            || matches!(active_modal, ActiveModal::Calculator(ref c) if c.has_active_flash())
             || active_interactive_md.is_some();
         let has_plugins = config.settings.plugins.as_ref().is_some_and(|v| match v {
             serde_json::Value::Array(arr) => !arr.is_empty(),
@@ -2079,7 +2168,7 @@ fn main() -> Result<()> {
             serde_json::Value::Null => false,
             _ => true,
         });
-        let poll_timeout = compute_idle_poll_timeout(
+        let mut poll_timeout = compute_idle_poll_timeout(
             gutter_remaining,
             marquee_remaining,
             leader_remaining,
@@ -2088,6 +2177,13 @@ fn main() -> Result<()> {
             has_fast_activity,
             has_plugins,
         );
+        if matches!(active_modal, ActiveModal::Calculator(ref c) if c.has_active_flash()) {
+            poll_timeout = poll_timeout.min(Duration::from_millis(15));
+        } else if let ActiveModal::Clock(ref m) = active_modal {
+            poll_timeout = poll_timeout.min(m.poll_interval());
+        } else if menu_view.has_clock_widget() || clock_runtime.has_active_background_task() {
+            poll_timeout = poll_timeout.min(Duration::from_millis(250));
+        }
 
         if pending_action.is_some() || bashmenu_tui::poll_event(poll_timeout)? {
             let ev = if pending_action.is_some() {
@@ -2225,6 +2321,48 @@ fn main() -> Result<()> {
                             menu_view.set_wallpaper(wp_config);
                         }
                         active_modal = ActiveModal::None;
+                    }
+                }
+                ActiveModal::Calculator(modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => CalculatorAction::None,
+                    };
+                    match action {
+                        CalculatorAction::None => {}
+                        CalculatorAction::Copy(val) => {
+                            bashmenu_tui::set_clipboard_text(&val);
+                        }
+                        CalculatorAction::Close => {
+                            active_modal = ActiveModal::None;
+                            if cli.calc {
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::Clock(modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => ClockAction::None,
+                    };
+                    match action {
+                        ClockAction::None => {}
+                        ClockAction::Copy(val) => {
+                            bashmenu_tui::set_clipboard_text(&val);
+                        }
+                        ClockAction::Close => {
+                            if let ActiveModal::Clock(closed) =
+                                std::mem::replace(&mut active_modal, ActiveModal::None)
+                            {
+                                clock_runtime = closed.into_state();
+                            }
+                            if cli.clock {
+                                break;
+                            }
+                        }
                     }
                 }
                 ActiveModal::MouseConfig(modal) => {
@@ -4503,6 +4641,21 @@ fn main() -> Result<()> {
                                 cur_cfg,
                             ));
                         }
+                        MenuAction::Calculator => {
+                            active_modal = ActiveModal::Calculator(
+                                CalculatorModal::new(t!("calculator.title"))
+                                    .with_footer(t!("calculator.footer")),
+                            );
+                        }
+                        MenuAction::Clock => {
+                            active_modal = ActiveModal::Clock(
+                                ClockModal::new(
+                                    t!("clock.title"),
+                                    std::mem::take(&mut clock_runtime),
+                                )
+                                .with_footer(t!("clock.footer")),
+                            );
+                        }
                         MenuAction::ExportConfig => {
                             if cli.no_config {
                                 push_error_toast(
@@ -5930,6 +6083,12 @@ fn render_active_modal_into(
         ActiveModal::MouseConfig(modal) => {
             modal.render(area, modal_styles, buf);
         }
+        ActiveModal::Calculator(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::Clock(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
         ActiveModal::Input(modal) => {
             modal.render(area, modal_styles, buf);
         }
@@ -6135,20 +6294,25 @@ mod tests {
         assert_eq!(parse_install_meta(""), InstallSource::Binary);
 
         assert_eq!(
-            build_get_sh_args(true, None, false, false, false),
+            build_get_sh_args(true, None, false, false, false, false),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(true, None, true, false, true),
+            build_get_sh_args(true, None, true, false, false, true),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
-            build_get_sh_args(false, None, false, true, false),
+            build_get_sh_args(false, None, false, true, false, false),
             vec!["--weekly", "--update-menu"]
         );
         assert_eq!(
-            build_get_sh_args(false, Some("v0.1.15"), false, false, false),
-            vec!["--version", "v0.1.15", "--binaries-only"]
+            build_get_sh_args(false, Some("v0.1.15"), false, false, true, false),
+            vec![
+                "--version",
+                "v0.1.15",
+                "--binaries-only",
+                "--update-scripts"
+            ]
         );
     }
 }

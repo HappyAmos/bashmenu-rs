@@ -30,6 +30,7 @@ Options:
       --binaries-only     Update binaries, assets, locales, and man page without touching user configs
       --merge             Pass --merge to install.sh (merge new menu items)
       --update-menu       Pass --update-menu to install.sh
+      --update-scripts    Pass --update-scripts to install.sh (apply pending script updates)
       --overwrite         Pass --overwrite to install.sh (backs up ~/.config/bashmenu first)
   -y, --yes               Pass --yes to install.sh (non-interactive)
       --notify            Pass --notify to install.sh
@@ -71,7 +72,7 @@ while [ "$#" -gt 0 ]; do
             TARGET_OVERRIDE="${1#*=}"
             shift
             ;;
-        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--overwrite|-y|--yes|--notify)
+        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--update-scripts|--overwrite|-y|--yes|--notify)
             INSTALL_ARGS="$INSTALL_ARGS $1"
             shift
             ;;
@@ -90,9 +91,9 @@ download_file() {
     url="$1"
     dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$dest"
+        curl --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -fsSL "$url" -o "$dest"
     elif command -v wget >/dev/null 2>&1; then
-        wget --https-only -qO "$dest" "$url"
+        wget --https-only --tries=3 --waitretry=2 -qO "$dest" "$url"
     else
         echo "Error: Neither 'curl' nor 'wget' was found. Please install one and retry." >&2
         exit 1
@@ -102,9 +103,9 @@ download_file() {
 fetch_text() {
     url="$1"
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --tlsv1.2 -fsSL "$url"
+        curl --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -fsSL "$url"
     elif command -v wget >/dev/null 2>&1; then
-        wget --https-only -qO- "$url"
+        wget --https-only --tries=3 --waitretry=2 -qO- "$url"
     else
         echo "Error: Neither 'curl' nor 'wget' was found. Please install one and retry." >&2
         exit 1

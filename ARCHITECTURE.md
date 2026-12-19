@@ -53,10 +53,10 @@ bashmenu-rs/
   (`"auto"`, `"image"`, `"true"`, `"false"`), `settings.framebuffer_font`,
   `settings.marquee_speed`, `settings.help_gutter_delay`, `settings.locale`,
   `settings.max_menu_depth`, `settings.display_*` (`ThemeBoolSetting`),
-  `settings.*_layout` overrides (including `settings.mouse_layout`), and
-  Linux TTY mouse/touchpad settings (`settings.tty_mouse_enabled`,
-  `settings.tty_touchpad_enabled`, `settings.tty_mouse_speed`,
-  `settings.tty_mouse_natural_scroll`).
+  `settings.*_layout` overrides (including `settings.mouse_layout` and
+  `settings.calculator_layout`), and Linux TTY mouse/touchpad settings
+  (`settings.tty_mouse_enabled`, `settings.tty_touchpad_enabled`,
+  `settings.tty_mouse_speed`, `settings.tty_mouse_natural_scroll`).
 - **Compile-Time Build Metadata (`build.rs`, `lib.rs`)**:
   - Stamps `BASHMENU_BUILD_CHANNEL` (`Weekly`, `Nightly`, or `Dev`),
     `BASHMENU_BUILD_COMMIT` (short 7-char Git SHA via `BASHMENU_GIT_SHA` or
@@ -65,7 +65,11 @@ bashmenu-rs/
     `--version` across all 9 workspace binaries.
 - **`menu.rs`**: Custom Serde deserializer mapping list-of-maps menu schemas into strongly-typed `MenuItem` vectors while retaining label-as-key YAML syntax. Supports nested submenus, linked external `.mnu` menus (`type: menu`), built-in action macros (`type: builtin`), commands, scripts, file editors, notebooks, toast popups, confirmation dialogs, and all four `ExecutionMode` variants (`Console`, `KittyConsole`, `Streaming`, `Interactive`). Provides `MenuItem::transition_enabled()` to allow individual items to opt out via `transition: false`.
 - **`theme.rs`**: Multi-tier theme models supporting 256 colors, TrueColor RGB hex, 16-color and 8-color ANSI fallbacks, layout overrides (`*_layout`), `display_*` defaults, marquee/divider/toast configuration (`MarqueeConfig`, `DividerConfig`, `ToastConfig`), CP437 ASCII translations, `WallpaperConfig` (`mode`: `"halfblock"` / `"quarterblock"`), and custom box-drawing borders (`WindowBorders`).
-- **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`, `ShortcutEntry`). Enforces key normalization (`normalize_key_spec`), chord validation, and header comment preservation (`SHORTCUTS_HEADER`).
+- **`shortcuts.rs`**: Parses and serializes `shortcuts.yml` (`ShortcutsConfig`,
+  `ShortcutEntry`). Defines `BUILTIN_ACTIONS` (19 macros including
+  `{mouse_settings}` and `{calculator}`), enforces key normalization
+  (`normalize_key_spec`), chord validation, and header comment preservation
+  (`SHORTCUTS_HEADER`).
 - **`notebook.rs`**: Parses YAML notebooks (`Notebook`, `NotebookNote`) with markdown formatting, multi-line notes, and CRUD state management. Handles swap files (`.<stem>.note.<slug>.swp`) and non-conflicting 3-way line merges (`merge_note_content`) with conflict markers.
 
 ### 3.2 Macro & Glyph Interpolation Engine (`bashmenu-core`)
@@ -83,11 +87,12 @@ bashmenu-rs/
 - **Declarative HTML Layout Engine (`layout/`)**:
   - Compiles lightweight semantic HTML templates (`defaults/layouts/*.html`)
     into typed `LayoutTemplate` ASTs with no external CSS or browser engine.
-  - Enforces mutually exclusive validation across **17 layout families**:
+  - Enforces mutually exclusive validation across **18 layout families**:
     7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
-    `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 10 modal
-    layouts (`modal.html` plus 9 specialized `<object>`-driven templates,
-    including `modal-mouse.html` for `ModalLayoutKind::Mouse`).
+    `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 11 modal
+    layouts (`modal.html` plus 10 specialized `<object>`-driven templates,
+    including `modal-mouse.html` for `ModalLayoutKind::Mouse` and
+    `modal-calculator.html` for `ModalLayoutKind::Calculator`).
   - Solves nested `<td><table>...</table></td>` grids, arbitrary extra HTML
     sections, border-aware `height="auto"` wrapping, RTL column mirroring,
     `<hr length="window" />` outer-wall T-junctions, and screen-space `HitMap`
@@ -106,6 +111,13 @@ bashmenu-rs/
   - `MouseConfigModal`: Interactive Linux TTY mouse & multi-touch touchpad
     settings dialog (`ModalLayoutKind::Mouse`,
     `defaults/layouts/modal-mouse.html`), launched via `{mouse_settings}`.
+  - `CalculatorModal` (`modals/calculator.rs`, `modals/converter.rs`): Built-in
+    3-mode popup calculator (`ModalLayoutKind::Calculator`,
+    `defaults/layouts/modal-calculator.html`), launched via `{calculator}` /
+    `{calc}` or `bashmenu --calc` / `--calculator`. Supports Standard (order of
+    operations, mixed fractions, `[ X/Y ]` toggle, memory, 4-line paper tape),
+    Programmer (64-bit bitwise math, live `HEX`/`DEC`/`OCT`/`BIN`), and
+    Convert (Text encoding, 6 unit categories, `A : B = C : D` ratio solver).
   - `StreamOutputModal` (`modals/stream_output.rs`): Live streaming command
     output viewer and embedded VT100 interactive PTY modal with
     percentage-based viewport sizing. On Unix, interactive PTY sessions set
@@ -205,10 +217,11 @@ bashmenu-rs/
   dynamic plugin rendering, visual transitions, screensavers, child process
   suspension (including `kitty_console` via `kitty_fb_console.rs`), config
   bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`,
-  `-i`/`--image`, `-l`/`--locale`, `--no-config`, `-N`/`--no-save`, and in-place
-  `--update` (`--weekly`/`--stable`, `--nightly`, `--update-version`,
-  `--merge`/`--merge-menu`, `--update-menu`, `--force-binary`) with
-  `.install-meta` (`mode=binary|git|source`) and `dpkg -S` source detection.
+  `--calc`/`--calculator`, `-i`/`--image`, `-l`/`--locale`, `--no-config`,
+  `-N`/`--no-save`, and in-place `--update` (`--weekly`/`--stable`,
+  `--nightly`, `--update-version`, `--merge`/`--merge-menu`, `--update-menu`,
+  `--force-binary`) with `.install-meta` (`mode=binary|git|source`) and
+  `dpkg -S` source detection.
 - **`bm-kitty`**: Standalone Kitty Graphics Protocol terminal wrapper (`--font`,
   `-c`/`--config`, `-V`/`--version`, `<COMMAND>...`). Passes through natively
   on Kitty/Ghostty/WezTerm and wraps commands in `/dev/fb0` Kitty Graphics
@@ -233,7 +246,7 @@ bashmenu-rs/
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
-  locale tables (`-l`), and all 17 app and modal HTML layouts (`-H`).
+  locale tables (`-l`), and all 18 app and modal HTML layouts (`-H`).
 
 ---
 

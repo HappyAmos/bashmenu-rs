@@ -46,6 +46,10 @@ pub enum MenuAction {
     NoteLayoutPicker,
     /// Open Linux TTY mouse & touchpad settings modal (`{mouse_settings}`)
     MouseSettings,
+    /// Open built-in popup modal calculator (`{calculator}` / `{calc}`)
+    Calculator,
+    /// Open built-in popup Clock / Stopwatch / Countdown Timer (`{clock}`)
+    Clock,
     /// Open configuration `.zip` export file picker (`{export_config}`)
     ExportConfig,
     /// Open configuration `.zip` import file picker (`{import_config}`)
@@ -140,6 +144,8 @@ pub struct MenuView {
     use_nerd_fonts: bool,
     /// Raw un-interpolated template string for the status gutter
     status_gutter: String,
+    /// Optional live background clock/stopwatch/timer badge appended to status gutter
+    clock_badge: Option<String>,
     /// Whether to show selection indicator on menu items
     show_indicator: bool,
     /// Whether to show icons on menu items
@@ -219,6 +225,7 @@ impl MenuView {
             styles,
             use_nerd_fonts,
             status_gutter,
+            clock_badge: None,
             show_indicator: true,
             show_icon: true,
             show_shortcuts: true,
@@ -512,6 +519,22 @@ impl MenuView {
     pub fn update_status_gutter(&mut self, gutter: String) -> bool {
         if self.status_gutter != gutter {
             self.status_gutter = gutter;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns `true` if the active HTML layout contains an `<object type="clock" />`.
+    pub fn has_clock_widget(&self) -> bool {
+        self.layout.has_clock_object()
+    }
+
+    /// Updates the live background clock/timer/stopwatch badge shown in the status
+    /// gutter. Returns `true` if changed and a redraw is needed.
+    pub fn set_clock_badge(&mut self, badge: Option<String>) -> bool {
+        if self.clock_badge != badge {
+            self.clock_badge = badge;
             true
         } else {
             false
@@ -853,7 +876,7 @@ impl MenuView {
         let offset = level.scroll_offset;
 
         let content_start_y = area.y + 2;
-        let status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
+        let mut status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
             Vec::new()
         } else {
             self.status_gutter
@@ -862,6 +885,9 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
+        if let Some(ref badge) = self.clock_badge {
+            status_tokens.push(badge.as_str());
+        }
         let (left_gutter_w, right_gutter_w, _) =
             calculate_gutter_dimensions(area.width as usize, &status_tokens);
         let help_tokens = self.get_help_tokens();
@@ -1269,6 +1295,8 @@ impl MenuView {
             "{layout_picker}" => Some(MenuAction::LayoutPicker),
             "{note_layout_picker}" => Some(MenuAction::NoteLayoutPicker),
             "{mouse_settings}" => Some(MenuAction::MouseSettings),
+            "{calculator}" | "{calc}" => Some(MenuAction::Calculator),
+            "{clock}" => Some(MenuAction::Clock),
             "{export_config}" => Some(MenuAction::ExportConfig),
             "{import_config}" => Some(MenuAction::ImportConfig),
             "{text_editor}" => Some(MenuAction::LaunchEditor),
@@ -1410,6 +1438,11 @@ impl MenuView {
                 } else if is_ext_menu {
                     MenuAction::OpenExternalMenu(Box::new(item))
                 } else {
+                    if let Some(ref cmd) = item.command {
+                        if let Some(action) = self.action_for_builtin_macro(cmd) {
+                            return action;
+                        }
+                    }
                     MenuAction::Execute(Box::new(item))
                 };
             }
@@ -1594,19 +1627,25 @@ impl MenuView {
                     }
 
                     // 3. Prefer HitMap recorded during render() for layout-independent hit-testing
-                    if let Some(HitTarget::MenuItem(item_idx)) = self.hit_map.hit_test(col, row) {
-                        let idx = *item_idx;
-                        let is_carousel = self.layout.menu_scroll_mode().is_carousel();
-                        let level = self.current_level();
-                        if idx < level.items.len() && !level.items[idx].is_divider() {
-                            if is_carousel && idx != level.selected_idx {
-                                self.current_level_mut().selected_idx = idx;
-                                self.marquee_tracker.reset();
-                                return MenuAction::None;
-                            }
-                            self.current_level_mut().selected_idx = idx;
-                            return self.activate_selected();
+                    match self.hit_map.hit_test(col, row) {
+                        Some(HitTarget::ClockWidget) => {
+                            return MenuAction::Clock;
                         }
+                        Some(HitTarget::MenuItem(item_idx)) => {
+                            let idx = *item_idx;
+                            let is_carousel = self.layout.menu_scroll_mode().is_carousel();
+                            let level = self.current_level();
+                            if idx < level.items.len() && !level.items[idx].is_divider() {
+                                if is_carousel && idx != level.selected_idx {
+                                    self.current_level_mut().selected_idx = idx;
+                                    self.marquee_tracker.reset();
+                                    return MenuAction::None;
+                                }
+                                self.current_level_mut().selected_idx = idx;
+                                return self.activate_selected();
+                            }
+                        }
+                        _ => {}
                     }
 
                     // 4. Fallback geometry calculation when handle_mouse is invoked prior to render()
@@ -1736,6 +1775,11 @@ impl MenuView {
                         return action;
                     }
                 }
+                if let Some(ref cmd) = item.command {
+                    if let Some(action) = self.action_for_builtin_macro(cmd) {
+                        return action;
+                    }
+                }
                 MenuAction::Execute(Box::new(item))
             }
             MenuItemType::Other(ref s) if s == "notebook" => {
@@ -1776,6 +1820,9 @@ impl MenuView {
                     return MenuAction::OpenExternalMenu(Box::new(item));
                 }
                 if let Some(ref act) = item.action {
+                    if let Some(action) = self.action_for_builtin_macro(act) {
+                        return action;
+                    }
                     if act == "themeedit" || act == "action_theme_editor" {
                         return MenuAction::LaunchThemeEditor;
                     }
@@ -1794,6 +1841,11 @@ impl MenuView {
                         || act == "action_refresh"
                     {
                         return MenuAction::Reload;
+                    }
+                }
+                if let Some(ref cmd) = item.command {
+                    if let Some(action) = self.action_for_builtin_macro(cmd) {
+                        return action;
                     }
                 }
                 MenuAction::Execute(Box::new(item))
@@ -1869,7 +1921,7 @@ impl MenuView {
         let border_style = ratatui::style::Style::default().fg(self.styles.border);
 
         // 1. Calculate gutter dimensions and layout
-        let status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
+        let mut status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
             Vec::new()
         } else {
             self.status_gutter
@@ -1878,6 +1930,9 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
+        if let Some(ref badge) = self.clock_badge {
+            status_tokens.push(badge.as_str());
+        }
         let (left_gutter_w, right_gutter_w, sep_x) = if split_bottom {
             calculate_gutter_dimensions(w, &status_tokens)
         } else {
@@ -3073,6 +3128,9 @@ impl MenuView {
                             &self.styles,
                             buf,
                         );
+                        if sec.contains_clock_object() {
+                            pending_hits.push((sec_rect, HitTarget::ClockWidget));
+                        }
                     }
                 }
             }
@@ -3985,6 +4043,11 @@ impl MenuView {
             None
         };
 
+        let submenu_w = submenu_span
+            .as_ref()
+            .map(|s| visible_text_len(&s.content))
+            .unwrap_or(0);
+
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut indicator_opt = indicator_span;
         let mut icon_opt = icon_span;
@@ -4103,7 +4166,22 @@ impl MenuView {
         } else {
             Align::Left
         });
-        let pad_start = Self::compute_align_pad_left(eff_align, ctx.dir, ctx.avail_w, used_w);
+        let pad_start = if matches!(
+            bashmenu_core::resolve_align(eff_align, ctx.dir),
+            bashmenu_core::ResolvedAlign::Center
+        ) && submenu_w > 0
+        {
+            let text_w = used_w.saturating_sub(submenu_w);
+            let raw_pad = Self::compute_align_pad_left(eff_align, ctx.dir, ctx.avail_w, text_w);
+            let max_pad = ctx.avail_w.saturating_sub(used_w);
+            if ctx.dir == TextDir::Rtl {
+                raw_pad.saturating_sub(submenu_w).min(max_pad)
+            } else {
+                raw_pad.min(max_pad)
+            }
+        } else {
+            Self::compute_align_pad_left(eff_align, ctx.dir, ctx.avail_w, used_w)
+        };
         if pad_start > 0 {
             spans.insert(0, Span::styled(" ".repeat(pad_start), item_style));
         }
@@ -4426,7 +4504,7 @@ impl MenuView {
         let win = self.solved_window_rect(area);
         let w = win.width as usize;
         let max_gutter_rows = self.gutter_max_rows();
-        let status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
+        let mut status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
             Vec::new()
         } else {
             self.status_gutter
@@ -4435,6 +4513,9 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
+        if let Some(ref badge) = self.clock_badge {
+            status_tokens.push(badge.as_str());
+        }
         let split_bottom = self.layout.has_status_gutter()
             && self.layout.gutter_mode() != GutterLayoutMode::TopStatusBottomHelp;
         let (left_gutter_w, _, _) = if split_bottom {
@@ -4462,7 +4543,7 @@ impl MenuView {
         let win = self.solved_window_rect(area);
         let w = win.width as usize;
         let max_gutter_rows = self.gutter_max_rows();
-        let status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
+        let mut status_tokens: Vec<&str> = if self.status_gutter.is_empty() {
             Vec::new()
         } else {
             self.status_gutter
@@ -4471,6 +4552,9 @@ impl MenuView {
                 .filter(|s| !s.is_empty())
                 .collect()
         };
+        if let Some(ref badge) = self.clock_badge {
+            status_tokens.push(badge.as_str());
+        }
         let (left_gutter_w, right_gutter_w, sep_x) = calculate_gutter_dimensions(w, &status_tokens);
         let help_tokens = self.get_help_tokens();
         let help_token_refs: Vec<&str> = help_tokens.iter().map(|s| s.as_str()).collect();

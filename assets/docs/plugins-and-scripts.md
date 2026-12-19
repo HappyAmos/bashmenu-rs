@@ -28,6 +28,7 @@
 | `cheat.sh` | Launcher wrapper for the native `cheat` binary. |
 | `games.sh` | Interactive runner menu for terminal games. |
 | `get_api_key.sh` | Retrieves and formats API keys or credentials. |
+| `get_term_em.sh` | Detects active terminal emulator, SSH hint, or bare Linux TTY. |
 | `glyphs.sh` | Searches Unicode emoji and Nerd Font icons. |
 | `hostname.sh` | Reports hostname, FQDN, kernel, architecture, and OS distribution. |
 | `install_basics.sh` | Cross-platform basic terminal tools installer wrapper. |
@@ -44,6 +45,21 @@
 | `terminal_radar.sh` | Terminal weather radar viewer. |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
+
+### Non-Destructive Script Updates (`--update-scripts`)
+
+`install.sh` never silently overwrites existing scripts in
+`~/.config/bashmenu/scripts/`. It records upstream file hashes in
+`~/.config/bashmenu/scripts/.upstream-hashes` and copies new scripts
+automatically. When an upstream script differs from your installed copy,
+`install.sh` stages the new version under `~/.config/bashmenu/scripts/.updates/`
+and lists the pending updates instead of replacing your file.
+
+Run `./install.sh --update-scripts` (or `bm --update --update-scripts`, or
+`get.sh --update-scripts`) to install staged upstream updates. Any script that
+was modified locally is backed up to `<script>.bak` before replacement. Passing
+`--overwrite` to `install.sh` or `get.sh` replaces all config files after
+saving a `.zip` backup first.
 
 ---
 
@@ -129,14 +145,19 @@ BashMenu detects your platform, color depth, and terminal session at startup:
   (32-bit) and 16-bit (RGB565) wallpaper backgrounds directly via Linux
   framebuffer `ioctl` and `mmap` calls—no `fbterm` or `kmscon` required.
 - **Linux virtual console (TTY) mouse support:** On true Linux consoles
-  (`/dev/tty1`–`/dev/tty6`), `bashmenu`, `bashedit`, `menuedit`,
-  `shortcutedit`, `themeedit`, and `bmpager` automatically attach to GPM
-  (`/dev/gpmctl`) or fall back to raw `/dev/input/mice` (ImPS/2 wheel / PS/2,
-  requiring `input` group membership). Framebuffer mode draws a 12×17 arrow
-  pointer; plain text TTYs invert the hovered cell under raw `/dev/input/mice`.
-  Set `BASHMENU_TTY_MOUSE_DISABLE=1` to disable TTY mouse support. Outside
-  Linux consoles (desktop terminals, SSH, macOS, Windows), it is a
-  zero-overhead no-op. See [bashmenu.md](bashmenu.md#framebuffer) for setup.
+  (`/dev/tty1`–`/dev/tty6`), all seven TUI tools (`bashmenu`, `bm-kitty`,
+  `bashedit`, `menuedit`, `shortcutedit`, `themeedit`, and `bmpager`) enable
+  native TTY mouse and touchpad support:
+  1. **Linux `evdev` (`/dev/input/event*`):** Primary backend (`input` group)
+     for pixel-smooth `/dev/fb0` pointer movement, calibrated sensitivity,
+     2-finger scroll, single-finger tap-to-click, and automatic GPM cursor
+     suppression when `gpm` is also running.
+  2. **GPM (`/dev/gpmctl`) & raw `/dev/input/mice`:** Automatic fallbacks when
+     `evdev` is unavailable or `tty_touchpad_enabled: false`.
+  Configure speed, touchpad, and natural scrolling via `{mouse_settings}` in
+  **Options & Settings**, or set `BASHMENU_TTY_MOUSE_DISABLE=1` to disable.
+  Outside Linux consoles, it is a zero-overhead no-op. See
+  [bashmenu.md](bashmenu.md#framebuffer) for setup.
 
 ---
 
