@@ -972,10 +972,11 @@ items:
           show_whitespace: false
           refresh: false
       - "Screensaver Execution Mode [{app.settings.inactivity_timeout.exec_mode}]":
-          type: config
+          type: radio
           icon: "{nf::#f093a}"
           action: app.settings.inactivity_timeout.exec_mode
           key: app.settings.inactivity_timeout.exec_mode
+          title: Screensaver Execution Mode [{app.settings.inactivity_timeout.exec_mode}]
           prompt: Choose how the screensaver is launched on framebuffer TTYs
           options:
           - label: Standard Console
