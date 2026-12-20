@@ -645,6 +645,7 @@ help:
     | {{command:<cmd>}} / {{cmd:<cmd>}} | Executes shell command (30s cache) and inserts output |
     | {{installed:<name>}} | Live, uncached native check for executable on PATH or path (`true` / `false`, safe in `--local` & `F6`) |
     | {{usergroup:user="<u>":group="<g>"}} | Live, uncached Unix group check (`user=` optional, returns `true` / `false`, safe in `--local` & `F6`) |
+    | {{<placeholder>:if-true-text="...":if-false-text="..."}} | Maps boolean results (`true`/`false`, `yes`/`no`, `1`/`0`) to custom text; use either or both (`""` = blank) |
     | {{toast:SECONDS:"MESSAGE"}} | Displays non-blocking popup toast message |
     | {{nf:<char>:<hex>:<emoji>}} | Adaptive Nerd Font / Unicode / Emoji glyph |
     | {{app.<key.path>}} | Configuration key in bashmenu.yml (e.g. {{app.theme}}) |

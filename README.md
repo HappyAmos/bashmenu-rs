@@ -101,9 +101,10 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 ```
 
 This installs the rolling `nightly` pre-release (Linux
-`x86_64-unknown-linux-musl`, built manually from `dev` via
-`.github/workflows/nightly-release.yml`). It is marked as a GitHub pre-release
-so default `get.sh` installs stay on the latest stable release.
+`x86_64-unknown-linux-musl`, built automatically on pushes to `dev` and
+dispatchable manually via `.github/workflows/nightly-release.yml`). It is marked
+as a GitHub pre-release so default `get.sh` installs stay on the latest stable
+release.
 
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the

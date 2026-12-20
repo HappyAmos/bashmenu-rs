@@ -28,6 +28,10 @@ pub struct InactivityTimeout {
     /// Execution mode (`"console"` default, or `"kitty_console"` / `"bm-kitty"`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exec_mode: Option<String>,
+    /// Forward-compatible storage for unrecognized sub-keys inside
+    /// `inactivity_timeout:` so they never shadow the section as a duplicate key.
+    #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
+    pub extra: HashMap<String, serde_json::Value>,
 }
 
 /// Tri-state boolean setting in `bashmenu.yml` that can either inherit the
@@ -576,8 +580,21 @@ impl BashMenuConfig {
             .collect();
         for (k, v) in stray_settings_keys {
             self.settings.extra.remove(&k);
-            insert_nested_yaml_value(&mut self.settings.extra, &k, v);
+            if let Some(sub) = k.strip_prefix("inactivity_timeout.") {
+                let timeout = self
+                    .settings
+                    .inactivity_timeout
+                    .get_or_insert_with(Default::default);
+                insert_nested_yaml_value(&mut timeout.extra, sub, v);
+            } else if !is_typed_settings_field(k.split('.').next().unwrap_or("")) {
+                insert_nested_yaml_value(&mut self.settings.extra, &k, v);
+            }
         }
+
+        // Never allow settings.extra to shadow typed Settings fields (prevents duplicate YAML keys)
+        self.settings
+            .extra
+            .retain(|k, _| !is_typed_settings_field(k));
 
         // Migrate any stray dotted flat keys in self.extra into nested mappings
         let stray_extra_keys: Vec<(String, serde_json::Value)> = self
@@ -588,8 +605,11 @@ impl BashMenuConfig {
             .collect();
         for (k, v) in stray_extra_keys {
             self.extra.remove(&k);
-            insert_nested_yaml_value(&mut self.extra, &k, v);
+            if !is_typed_root_field(k.split('.').next().unwrap_or("")) {
+                insert_nested_yaml_value(&mut self.extra, &k, v);
+            }
         }
+        self.extra.retain(|k, _| !is_typed_root_field(k));
     }
 
     /// Retrieve value from nested configuration using dot-notation string.
@@ -867,15 +887,132 @@ impl BashMenuConfig {
             }
             _ => {
                 if let Some(key) = norm.strip_prefix("settings.") {
-                    insert_nested_yaml_value(&mut self.settings.extra, key, value);
+                    if let Some(sub) = key.strip_prefix("inactivity_timeout.") {
+                        let timeout = self
+                            .settings
+                            .inactivity_timeout
+                            .get_or_insert_with(Default::default);
+                        insert_nested_yaml_value(&mut timeout.extra, sub, value);
+                    } else if let Some(sub) = key.strip_prefix("plugins.") {
+                        let root = self.settings.plugins.get_or_insert_with(|| {
+                            serde_json::Value::Object(serde_json::Map::new())
+                        });
+                        insert_nested_json_value(root, sub, value);
+                    } else if is_typed_settings_field(key.split('.').next().unwrap_or("")) {
+                        return false;
+                    } else {
+                        insert_nested_yaml_value(&mut self.settings.extra, key, value);
+                    }
                 } else if let Some(key) = norm.strip_prefix("user.") {
                     insert_nested_yaml_value(&mut self.user, key, value);
+                } else if is_typed_root_field(norm.split('.').next().unwrap_or("")) {
+                    return false;
                 } else {
                     insert_nested_yaml_value(&mut self.extra, norm, value);
                 }
             }
         }
         true
+    }
+}
+
+/// Returns `true` if `key` matches a typed field name on [`BashMenuConfig`]
+/// that must never be shadowed in `BashMenuConfig::extra`.
+fn is_typed_root_field(key: &str) -> bool {
+    matches!(key, "version" | "theme" | "user" | "settings")
+}
+
+/// Returns `true` if `key` matches a typed field name on [`Settings`]
+/// that must never be shadowed in `Settings::extra` (which would emit
+/// duplicate YAML keys via `#[serde(flatten)]`).
+fn is_typed_settings_field(key: &str) -> bool {
+    matches!(
+        key,
+        "cache_dir"
+            | "check_for_updates"
+            | "templates_dir"
+            | "scripts_dir"
+            | "ping_target"
+            | "toast_timeout"
+            | "help_gutter_delay"
+            | "tab_to_spaces"
+            | "tabstop"
+            | "display_indicators"
+            | "display_icons"
+            | "display_shortcuts"
+            | "display_dividers"
+            | "layout"
+            | "note_layout"
+            | "menuedit_layout"
+            | "shortcutedit_layout"
+            | "bashedit_layout"
+            | "themeedit_layout"
+            | "modal_layout"
+            | "gridpicker_layout"
+            | "colorpicker_layout"
+            | "filepicker_layout"
+            | "background_layout"
+            | "spellcheck_layout"
+            | "itemedit_layout"
+            | "leaders_layout"
+            | "shortcut_modal_layout"
+            | "mouse_layout"
+            | "calculator_layout"
+            | "clock_layout"
+            | "use_nerd_fonts"
+            | "nerd_font_width"
+            | "status_gutter"
+            | "inactivity_timeout"
+            | "refresh_interval"
+            | "pager_editor"
+            | "plugins"
+            | "background"
+            | "transition"
+            | "transition_speed"
+            | "modal_animation"
+            | "modal_animation_speed"
+            | "marquee_speed"
+            | "framebuffer"
+            | "framebuffer_font"
+            | "tty_mouse_enabled"
+            | "tty_touchpad_enabled"
+            | "tty_mouse_speed"
+            | "tty_mouse_natural_scroll"
+            | "locale"
+    )
+}
+
+/// Inserts a value into a nested [`serde_json::Value::Object`] using a
+/// dot-separated path.
+fn insert_nested_json_value(root: &mut serde_json::Value, path: &str, value: serde_json::Value) {
+    let parts: Vec<&str> = path.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return;
+    }
+    if !root.is_object() {
+        *root = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let mut curr = root;
+    for &part in &parts[..parts.len() - 1] {
+        if !curr.is_object() {
+            *curr = serde_json::Value::Object(serde_json::Map::new());
+        }
+        let Some(map) = curr.as_object_mut() else {
+            return;
+        };
+        if !map.get(part).is_some_and(|v| v.is_object()) {
+            map.insert(
+                part.to_string(),
+                serde_json::Value::Object(serde_json::Map::new()),
+            );
+        }
+        let Some(next) = map.get_mut(part) else {
+            return;
+        };
+        curr = next;
+    }
+    if let Some(map) = curr.as_object_mut() {
+        map.insert(parts[parts.len() - 1].to_string(), value);
     }
 }
 
@@ -1772,5 +1909,70 @@ settings:
 
         crate::set_no_save_mode(false);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_set_value_never_emits_duplicate_yaml_keys() {
+        let mut cfg = BashMenuConfig::default();
+        assert!(cfg.set_value(
+            "settings.inactivity_timeout.milliseconds",
+            serde_json::json!(300000)
+        ));
+        assert!(cfg.set_value(
+            "settings.inactivity_timeout.command",
+            serde_json::json!("kcchase --keyboard")
+        ));
+        assert!(cfg.set_value(
+            "settings.inactivity_timeout.exec_mode",
+            serde_json::json!("bm-kitty")
+        ));
+        // Forward-compatible unknown sub-key under inactivity_timeout goes inside
+        // inactivity_timeout.extra, NOT settings.extra (no duplicate block).
+        assert!(cfg.set_value(
+            "settings.inactivity_timeout.future_opt",
+            serde_json::json!("enabled")
+        ));
+        // Sub-key under plugins goes inside settings.plugins, NOT settings.extra.
+        assert!(cfg.set_value("settings.plugins.width", serde_json::json!(90)));
+        // Attempting to shadow another typed field with an unknown sub-key is rejected.
+        assert!(!cfg.set_value("settings.background.unknown_key", serde_json::json!("x")));
+        assert!(!cfg.set_value("version.sub", serde_json::json!("1.0")));
+
+        let tmp =
+            std::env::temp_dir().join(format!("bashmenu_no_dup_keys_{}.yml", std::process::id()));
+        let _ = fs::remove_file(&tmp);
+        save_config(&tmp, &cfg).expect("save_config must succeed");
+
+        let saved = fs::read_to_string(&tmp).expect("read saved config");
+        assert_eq!(
+            saved.matches("inactivity_timeout:").count(),
+            1,
+            "inactivity_timeout must appear exactly once in bashmenu.yml:\n{saved}"
+        );
+        assert_eq!(
+            saved.matches("plugins:").count(),
+            1,
+            "plugins must appear exactly once in bashmenu.yml:\n{saved}"
+        );
+
+        let reloaded = load_config(&tmp).expect("reloaded config must parse cleanly");
+        assert_eq!(
+            reloaded
+                .get_value("settings.inactivity_timeout.exec_mode")
+                .as_deref(),
+            Some("bm-kitty")
+        );
+        assert_eq!(
+            reloaded
+                .get_value("settings.inactivity_timeout.future_opt")
+                .as_deref(),
+            Some("enabled")
+        );
+        assert_eq!(
+            reloaded.get_value("settings.plugins.width").as_deref(),
+            Some("90")
+        );
+
+        let _ = fs::remove_file(&tmp);
     }
 }
