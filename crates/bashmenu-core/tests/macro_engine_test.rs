@@ -1356,3 +1356,180 @@ fn test_usergroup_macro_membership_and_syntax() {
         }
     }
 }
+
+#[test]
+fn test_conditional_boolean_text_modifiers() {
+    let mut config = BashMenuConfig::default();
+    config.settings.use_nerd_fonts = Some(true);
+    config.user.insert(
+        "flag_yes".to_string(),
+        serde_json::Value::String("YES".to_string()),
+    );
+    config.user.insert(
+        "flag_no".to_string(),
+        serde_json::Value::String("no".to_string()),
+    );
+    config.user.insert(
+        "flag_one".to_string(),
+        serde_json::Value::String("1".to_string()),
+    );
+    config.user.insert(
+        "flag_zero".to_string(),
+        serde_json::Value::String("0".to_string()),
+    );
+    config.user.insert(
+        "non_bool".to_string(),
+        serde_json::Value::String("hello".to_string()),
+    );
+
+    let mut ctx = MacroContext::new(&config)
+        .with_home_dir(std::path::PathBuf::from("/home/tester"))
+        .with_allow_command_macros(true);
+    ctx.extra_vars
+        .insert("custom_bool".to_string(), "true".to_string());
+
+    // 1. Both parameters together (either order) on config boolean
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{settings.use_nerd_fonts:if-true-text="Icons On":if-false-text="Plain"}"#,
+            &ctx
+        ),
+        "Icons On"
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{settings.use_nerd_fonts:if-false-text="Plain":if-true-text="Icons On"}"#,
+            &ctx
+        ),
+        "Icons On"
+    );
+
+    // 2. Option B: omitting the matching branch preserves original boolean value;
+    //    explicitly passing "" outputs blank text.
+    assert_eq!(
+        interpolate_placeholders(r#"{settings.use_nerd_fonts:if-false-text="Plain"}"#, &ctx),
+        "true"
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{settings.use_nerd_fonts:if-true-text="":if-false-text="Plain"}"#,
+            &ctx
+        ),
+        ""
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{installed:definitely_not_a_real_binary_xyz_987654:if-true-text="Found"}"#,
+            &ctx
+        ),
+        "false"
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{installed:definitely_not_a_real_binary_xyz_987654:if-false-text="Run: sudo apt install app"}"#,
+            &ctx
+        ),
+        "Run: sudo apt install app"
+    );
+
+    // 3. yes/no (case-insensitive) and 1/0 support
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_yes:if-true-text="Affirmative"}"#, &ctx),
+        "Affirmative"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_no:if-false-text="Negative"}"#, &ctx),
+        "Negative"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_one:if-true-text="Enabled"}"#, &ctx),
+        "Enabled"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_zero:if-false-text="Disabled"}"#, &ctx),
+        "Disabled"
+    );
+    // Non-boolean value passes through untouched
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{user.non_bool:if-true-text="T":if-false-text="F"}"#,
+            &ctx
+        ),
+        "hello"
+    );
+
+    // 4. Extra vars, single quotes, backticks, nested placeholders, and {concat:...}
+    assert_eq!(
+        interpolate_placeholders(
+            "{custom_bool:if-true-text='Home is {home}':if-false-text=`Nope`}",
+            &ctx
+        ),
+        "Home is /home/tester"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{concat:{user.flag_one:if-true-text="OK"}:"!"}"#, &ctx),
+        "OK!"
+    );
+
+    // 5. Double-brace escaping preserves literal syntax
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{{installed:sh:if-true-text="Yes":if-false-text="No"}}"#,
+            &ctx
+        ),
+        r#"{installed:sh:if-true-text="Yes":if-false-text="No"}"#
+    );
+
+    // 6. {env:...} with boolean value
+    std::env::set_var("BM_TEST_COND_FLAG", "1");
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{env:BM_TEST_COND_FLAG:if-true-text="Env ON":if-false-text="Env OFF"}"#,
+            &ctx
+        ),
+        "Env ON"
+    );
+
+    // 7. {command:...} returning true/false, yes/no, 1/0, non-bool, and blocked under --local
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{installed:sh:if-true-text="Shell Ready":if-false-text="Missing sh"}"#,
+                &ctx
+            ),
+            "Shell Ready"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo yes:if-true-text="Cmd Yes":if-false-text="Cmd No"}"#,
+                &ctx
+            ),
+            "Cmd Yes"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo 0:if-true-text="One":if-false-text="Zero!"}"#,
+                &ctx
+            ),
+            "Zero!"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo plain_text:if-true-text="T":if-false-text="F"}"#,
+                &ctx
+            ),
+            "plain_text"
+        );
+
+        // Blocked commands stay untouched and do NOT execute
+        let local_ctx = MacroContext::new(&config).with_local_mode(true);
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo true:if-true-text="ShouldNotRun"}"#,
+                &local_ctx
+            ),
+            r#"{command:echo true:if-true-text="ShouldNotRun"}"#
+        );
+    }
+}

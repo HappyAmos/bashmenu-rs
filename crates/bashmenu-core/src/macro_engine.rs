@@ -3186,6 +3186,215 @@ pub fn interpolate_placeholders(text: &str, ctx: &MacroContext) -> String {
     unmask_escaped_braces(&resolved)
 }
 
+/// Parsed trailing `:if-true-text="..."` and `:if-false-text="..."` modifiers
+/// attached to a boolean-returning placeholder expression.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ConditionalTextModifiers {
+    if_true_text: Option<String>,
+    if_false_text: Option<String>,
+}
+
+/// Checks whether `s` (immediately after a `:`) starts with `if-true-text=`
+/// or `if-false-text=` (allowing optional whitespace around `=`).
+fn match_conditional_text_key(s: &str) -> Option<(&'static str, &str)> {
+    let trimmed = s.trim_start();
+    for key in ["if-true-text", "if-false-text"] {
+        if let Some(after) = trimmed.strip_prefix(key) {
+            if let Some(after_eq) = after.trim_start().strip_prefix('=') {
+                return Some((key, after_eq));
+            }
+        }
+    }
+    None
+}
+
+/// Parses `tail` (starting at a `:`) as one or more colon-separated
+/// `if-true-text=<val>` / `if-false-text=<val>` directives consuming the
+/// entire slice. Returns `None` if any unrecognized trailing text remains.
+fn parse_conditional_text_suffix(mut tail: &str) -> Option<ConditionalTextModifiers> {
+    let mut mods = ConditionalTextModifiers::default();
+    let mut parsed_any = false;
+
+    while !tail.is_empty() {
+        tail = tail.trim_start();
+        if tail.is_empty() {
+            break;
+        }
+        let after_colon = tail.strip_prefix(':')?;
+        let (key, after_eq) = match_conditional_text_key(after_colon)?;
+        let val_start = after_eq.trim_start();
+
+        let (val, next_tail) = if let Some((qval, rem)) = parse_quoted_value(val_start) {
+            (qval, rem)
+        } else {
+            let mut brace_depth = 0usize;
+            let mut split_at = val_start.len();
+            for (idx, ch) in val_start.char_indices() {
+                match ch {
+                    '{' => brace_depth += 1,
+                    '}' => brace_depth = brace_depth.saturating_sub(1),
+                    ':' if brace_depth == 0
+                        && match_conditional_text_key(&val_start[idx + 1..]).is_some() =>
+                    {
+                        split_at = idx;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let raw_val = val_start[..split_at].trim().replace("\\n", "\n");
+            (raw_val, &val_start[split_at..])
+        };
+
+        match key {
+            "if-true-text" => mods.if_true_text = Some(val),
+            "if-false-text" => mods.if_false_text = Some(val),
+            _ => {}
+        }
+        parsed_any = true;
+        tail = next_tail;
+    }
+
+    if parsed_any {
+        Some(mods)
+    } else {
+        None
+    }
+}
+
+/// Splits a placeholder's inner expression into `(base_inner, modifiers)` when
+/// it ends with one or more `:if-true-text=...` / `:if-false-text=...`
+/// parameters outside quotes and nested braces.
+fn split_conditional_text_modifiers(inner: &str) -> Option<(&str, ConditionalTextModifiers)> {
+    let mut brace_depth = 0usize;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+
+    for (idx, ch) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' | '`' => in_quote = Some(ch),
+            '{' => brace_depth += 1,
+            '}' => brace_depth = brace_depth.saturating_sub(1),
+            ':' if brace_depth == 0 => {
+                if let Some(mods) = parse_conditional_text_suffix(&inner[idx..]) {
+                    let base = inner[..idx].trim_end();
+                    if !base.is_empty() {
+                        return Some((base, mods));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
+/// Interprets a placeholder's evaluated string as a boolean when it matches
+/// `true`/`false`, `yes`/`no` (case-insensitive), or `1`/`0`.
+fn parse_boolean_result(val: &str) -> Option<bool> {
+    let trimmed = val.trim();
+    if trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes") || trimmed == "1"
+    {
+        Some(true)
+    } else if trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+        || trimmed == "0"
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Evaluates placeholders that carry trailing `:if-true-text="..."` and/or
+/// `:if-false-text="..."` parameters.
+///
+/// The underlying placeholder is evaluated first; if its output is boolean
+/// (`true`/`false`, `yes`/`no`, `1`/`0`), the matching conditional text is
+/// substituted (expanding nested placeholders inside only the chosen branch).
+/// If the matching branch was omitted, the original boolean output is preserved.
+fn expand_conditional_text_macros(text: &str, ctx: &MacroContext, depth: usize) -> String {
+    if depth >= 4 || (!text.contains("if-true-text") && !text.contains("if-false-text")) {
+        return text.to_string();
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+
+    while let Some(rel) = text[cursor..].find('{') {
+        let start = cursor + rel;
+        let Some(end) = scan_balanced_macro_end(text, start) else {
+            out.push_str(&text[cursor..start + 1]);
+            cursor = start + 1;
+            continue;
+        };
+
+        let inner = &text[start + 1..end - 1];
+        let Some((base_inner, mods)) = split_conditional_text_modifiers(inner) else {
+            // This outer span does not carry top-level conditional modifiers,
+            // but an inner nested placeholder (e.g. inside `{concat:...}`) might.
+            out.push_str(&text[cursor..start + 1]);
+            cursor = start + 1;
+            continue;
+        };
+
+        out.push_str(&text[cursor..start]);
+
+        let base_macro = format!("{{{}}}", base_inner);
+        let evaluated = interpolate_internal(&base_macro, ctx, depth + 1);
+
+        if evaluated == base_macro {
+            // Base placeholder did not resolve (e.g. unknown or blocked `{command:...}`).
+            out.push_str(&text[start..end]);
+        } else {
+            let replacement = match parse_boolean_result(&evaluated) {
+                Some(true) => match mods.if_true_text {
+                    Some(t) => {
+                        if t.contains('{') && depth < 3 {
+                            interpolate_internal(&t, ctx, depth + 1)
+                        } else {
+                            t
+                        }
+                    }
+                    None => evaluated,
+                },
+                Some(false) => match mods.if_false_text {
+                    Some(f) => {
+                        if f.contains('{') && depth < 3 {
+                            interpolate_internal(&f, ctx, depth + 1)
+                        } else {
+                            f
+                        }
+                    }
+                    None => evaluated,
+                },
+                None => evaluated,
+            };
+            out.push_str(&replacement);
+        }
+
+        cursor = end;
+    }
+
+    out.push_str(&text[cursor..]);
+    out
+}
+
 /// Internal recursive helper for macro interpolation with recursion depth limit protection.
 fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String {
     // Short-circuit: if string is empty or contains no curly braces, nothing to interpolate
@@ -3199,6 +3408,11 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
     } else {
         text.to_string()
     };
+
+    // Step 0.5. Conditional boolean text modifiers: :if-true-text="..." / :if-false-text="..."
+    if res.contains("if-true-text") || res.contains("if-false-text") {
+        res = expand_conditional_text_macros(&res, ctx, depth);
+    }
 
     // Step 1. CP437 ASCII codes: {ascii:NNN}
     res = parse_ascii_val(&res);
