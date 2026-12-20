@@ -642,6 +642,8 @@ help:
     | :--- | :--- |
     | {{ascii:<code_num>}} | بايت حرف CP437 ASCII (مثل {{ascii:196}} -> ─) |
     | {{command:<cmd>}} / {{cmd:<cmd>}} | ينفّذ أمر صدفة (تخزين مؤقت 30 ثانية) ويدرج المخرجات |
+    | {{installed:<name>}} | فحص أصلي مباشر دون تخزين مؤقت لملف تنفيذي في PATH أو مسار (`true` / `false`، آمن في `--local` و`F6`) |
+    | {{usergroup:user="<u>":group="<g>"}} | فحص أصلي مباشر دون تخزين مؤقت لعضوية مجموعة Unix (`user=` اختياري، يعيد `true` / `false`، آمن في `--local` و`F6`) |
     | {{toast:SECONDS:"MESSAGE"}} | يعرض إشعاراً منبثقاً غير حاجز |
     | {{nf:<char>:<hex>:<emoji>}} | رمز تكيّفي من Nerd Font / Unicode / Emoji |
     | {{app.<key.path>}} | مفتاح إعدادات في bashmenu.yml (مثل {{app.theme}}) |
@@ -686,6 +688,7 @@ help:
     | width: <1..100>[%] | عرض النافذة كنسبة مئوية من عرض الطرفية (يقبل 80 أو "80" أو "80%") |
     | height: <1..100>[%] | ارتفاع النافذة كنسبة مئوية من ارتفاع الطرفية (يقبل 70 أو "70" أو "70%") |
     | interactive: true | يفعّل كتل bashmenu-bash المحجوزة و{{input}} و{{radio}} و{{checkbox}} و{{button}} و{{run}} و{{page}}/{{clear}} و{{id:...}} المباشر |
+    | :allow-commands / --allow-commands | توجيه تفعيل اختياري على {{info:<path>:allow-commands}} أو {{imh:<path>:allow-commands}} أو سطر الأوامر --imh --allow-commands (وShift+F6 في bashedit) للسماح بتنفيذ {{command:...}} |
 
     ### أنواع الأزرار (type="...")
     | النوع | التسمية الافتراضية | السلوك |
@@ -813,6 +816,7 @@ cli:
     locale: "تجاوز اللغة النشطة (مثل \"en_US\" أو \"es_ES\" أو \"ar_SA\" أو مسار ملف YAML للغة)"
     imarkdown: "تشغيل مستند Markdown/HTML تفاعلي ([IMH]) مباشرة كواجهة طرفية مستقلة"
     imh: "اسم بديل لـ --imarkdown (تشغيل مستند Markdown/HTML تفاعلي)"
+    allow_commands: "مع --imarkdown/--imh: السماح بتنفيذ العناصر النائبة {command:...} / {cmd:...}"
   bashedit:
     about: "محرر نصوص طرفي مع الاستعادة من التعطل والتبويبات وملفات التبادل المحلية"
     file: "الملف المراد تحريره (اتركه فارغاً لمخزن جديد غير محفوظ)"

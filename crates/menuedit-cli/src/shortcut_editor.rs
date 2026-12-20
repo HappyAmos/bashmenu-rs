@@ -2569,7 +2569,12 @@ pub fn run_shortcut_editor_with_layout(
                         }
                         // [a] / [Insert] Add new shortcut entry
                         KeyCode::Char('a') | KeyCode::Char('A') | KeyCode::Insert => {
-                            let new_entry = ShortcutEntry::default();
+                            // New entries start as `<leader> x` chords; keep them out of the
+                            // help gutter by default until the user explicitly opts in.
+                            let new_entry = ShortcutEntry {
+                                show_in_gutter: false,
+                                ..Default::default()
+                            };
                             state.add_shortcut(new_entry.clone());
                             active_modal = ActiveShortcutModal::Edit {
                                 modal: Box::new(ShortcutEditModal::from_entry(&new_entry)),

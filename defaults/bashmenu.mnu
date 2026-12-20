@@ -971,6 +971,18 @@ items:
           external: false
           show_whitespace: false
           refresh: false
+      - "Screensaver Execution Mode [{app.settings.inactivity_timeout.exec_mode}]":
+          type: config
+          icon: "{nf::#f093a}"
+          action: app.settings.inactivity_timeout.exec_mode
+          key: app.settings.inactivity_timeout.exec_mode
+          prompt: Choose how the screensaver is launched on framebuffer TTYs
+          options:
+          - label: Standard Console
+            value: console
+          - label: bm-kitty (Framebuffer Kitty Console)
+            value: kitty_console
+          external: false
       - "Screen Saver Test [{app.settings.inactivity_timeout.command}]":
           type: command
           icon: "{nf::#f093a}"

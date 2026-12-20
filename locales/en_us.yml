@@ -643,6 +643,8 @@ help:
     | :--- | :--- |
     | {{ascii:<code_num>}} | CP437 ASCII character byte (e.g. {{ascii:196}} -> ─) |
     | {{command:<cmd>}} / {{cmd:<cmd>}} | Executes shell command (30s cache) and inserts output |
+    | {{installed:<name>}} | Live, uncached native check for executable on PATH or path (`true` / `false`, safe in `--local` & `F6`) |
+    | {{usergroup:user="<u>":group="<g>"}} | Live, uncached Unix group check (`user=` optional, returns `true` / `false`, safe in `--local` & `F6`) |
     | {{toast:SECONDS:"MESSAGE"}} | Displays non-blocking popup toast message |
     | {{nf:<char>:<hex>:<emoji>}} | Adaptive Nerd Font / Unicode / Emoji glyph |
     | {{app.<key.path>}} | Configuration key in bashmenu.yml (e.g. {{app.theme}}) |
@@ -687,6 +689,7 @@ help:
     | width: <1..100>[%] | Popup width as % of terminal width (accepts 80, "80", or "80%") |
     | height: <1..100>[%] | Popup height as % of terminal height (accepts 70, "70", or "70%") |
     | interactive: true | Enables reserved bashmenu-bash blocks, {{input}}, {{radio}}, {{checkbox}}, {{button}}, {{run}}, {{page}}/{{clear}}, and live {{id:...}} |
+    | :allow-commands / --allow-commands | Opt-in directive on {{info:<path>:allow-commands}}, {{imh:<path>:allow-commands}}, or CLI --imh --allow-commands (Shift+F6 in bashedit) to allow {{command:...}} execution |
 
     ### Button Types (type="...")
     | Type | Default Label | Behavior |
@@ -814,6 +817,7 @@ cli:
     locale: "Override active locale (e.g. \"en_US\", \"es_ES\", or path to YAML locale file)"
     imarkdown: "Run an interactive Markdown/HTML ([IMH]) document directly as a standalone TUI"
     imh: "Alias for --imarkdown (run an interactive Markdown/HTML document)"
+    allow_commands: "With --imarkdown/--imh: allow {command:...} / {cmd:...} placeholder execution"
   bashedit:
     about: "Terminal text editor with crash recovery, tabs, and colocated swap files"
     file: "File to edit (leave blank for empty unsaved buffer)"

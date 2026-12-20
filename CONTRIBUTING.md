@@ -18,6 +18,13 @@ All contributors and community participants are expected to adhere to our [Code 
 
 To build and test BashMenu-RS, ensure you have:
 - **Rust 1.80+** (stable): Install via [rustup.rs](https://rustup.rs).
+- **C compiler & linker toolchain:** Required when building from source:
+  - **Debian / Ubuntu:** `sudo apt install build-essential`
+  - **Arch Linux:** `sudo pacman -S base-devel`
+  - **Fedora / RHEL:** `sudo dnf install gcc` (or
+    `sudo dnf groupinstall "Development Tools"` / `@development-tools`)
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+  - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
 - **Cargo tools:**
   ```bash
   rustup component add rustfmt clippy

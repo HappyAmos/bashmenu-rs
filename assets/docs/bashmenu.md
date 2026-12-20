@@ -13,6 +13,7 @@
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
+- [Building from Source](#building-from-source)
 - [Updating In-Place (`--update`)](#self-update)
 - [Kitty Graphics Protocol Wallpapers](#kitty-wallpapers)
 - [Linux Console: Framebuffer (`--image`) & TTY Mouse](#framebuffer)
@@ -58,6 +59,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
 | `--imh` | `<FILE>` | Alias for `--imarkdown`. |
+| `--allow-commands` | — | With `--imarkdown`/`--imh`: allow `{command:...}` / `{cmd:...}` execution (blocked under `--local`). |
 | `--calc`, `--calculator` | — | Launch the built-in popup calculator directly. |
 | `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
@@ -221,6 +223,8 @@ paths:
 - **Configuration:** `{theme}`, `{layout}`, `{layout_file}`,
   `{note_layout}`, `{note_layout_file}`, `{app.<key>}`, `{settings.<key>}`,
   `{user.<key>}`
+- **Live System Checks:** `{installed:<name>}`,
+  `{usergroup:user="<u>":group="<g>"}`
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
   `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
@@ -267,10 +271,46 @@ from the command line:
 
 ```bash
 bashmenu --imh ./wizard.md
+bashmenu --imh --allow-commands ./wizard.md
 ```
 
-For the complete tag, form widget, and UI-RPC specification, see
-[schema.md](schema.md#imh-schema).
+`{command:...}` / `{cmd:...}` placeholders inside `[IMH]` and `{info:...}`
+files are blocked by default. Pass `--allow-commands` (or append
+`:allow-commands` on `{info:...}`, `{imh:...}`, or `{imarkdown:...}`) to opt
+in; `--local` mode always blocks `{command:...}`. For the complete tag, form
+widget, and UI-RPC specification, see [schema.md](schema.md#imh-schema).
+
+---
+
+<a id="building-from-source"></a>
+## Building from Source
+
+To compile and install all workspace binaries locally from a Git clone, you
+need:
+
+- **Rust toolchain (1.80+ recommended):** Install via
+  [rustup.rs](https://rustup.rs).
+- **C compiler and linker toolchain:** Required by Cargo when building native
+  dependencies from source:
+  - **Debian / Ubuntu:** `sudo apt install build-essential`
+  - **Arch Linux:** `sudo pacman -S base-devel`
+  - **Fedora / RHEL:** `sudo dnf install gcc` (or
+    `sudo dnf groupinstall "Development Tools"` / `@development-tools`)
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+  - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
+
+Clone the repository and run the installer:
+
+```bash
+git clone https://github.com/HappyAmos/bashmenu-rs.git
+cd bashmenu-rs
+./install.sh
+```
+
+`./install.sh` builds all nine workspace binaries in release mode and
+installs them to `~/.local/bin` (or `/usr/local/bin` as root). Pass
+`--binaries-only` when updating from source to keep user configs untouched,
+or `--nothin` (`--no-lto`) to disable thin LTO for faster local builds.
 
 ---
 
@@ -334,8 +374,9 @@ quarter-block characters.
   stay transparent over the wallpaper, while modals, toasts, and highlight
   bars keep solid, opaque backgrounds on top.
 - **Caching and lifecycle:** Images are cached by terminal cell size, pixel
-  dimensions, theme background color, scaling mode, and opacity, and are
-  automatically cleared when suspending for child commands or exiting.
+  dimensions, theme background color, scaling mode, and opacity, re-synced
+  automatically after terminal resize or maximize, and cleared automatically
+  when suspending for child commands or exiting.
 - **Opt-out:** Export `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to disable Kitty
   Graphics rendering and fall back to Unicode half-block or quarter-block
   wallpapers.
@@ -347,7 +388,10 @@ quarter-block characters.
 
 On a Linux virtual console (TTY), pass `-i` / `--image` (or set
 `settings.framebuffer` in `bashmenu.yml`) to render full-resolution
-TrueColor wallpapers directly to `/dev/fb0`. Set `settings.framebuffer_font`
+TrueColor wallpapers directly to `/dev/fb0`. When switching away from and
+back to the Linux virtual console (for example, `tty1` → `tty7` → `tty1`),
+`bashmenu` automatically detects the VT return and repaints `/dev/fb0`
+without requiring `F5`. Set `settings.framebuffer_font`
 (or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
 `/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
 (without disabling TTY mouse support).

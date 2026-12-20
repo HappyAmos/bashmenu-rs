@@ -49,16 +49,24 @@ You can run the exact same `.md` or `.html` file in three ways:
    bashmenu --imh my_app.md
    # or the alias:
    bashmenu --imarkdown my_app.md
+   # opt in to {command:...} / {cmd:...} placeholder execution:
+   bashmenu --imh --allow-commands my_app.md
    ```
    Standalone mode renders the themed window over your terminal's native
    background, restores the terminal cleanly on exit, and returns exit code
-   `0` on `Submit`/`OK` or `1` on `Cancel`/`Esc`.
+   `0` on `Submit`/`OK` or `1` on `Cancel`/`Esc`. `{command:...}` placeholders
+   are blocked by default unless the caller passes `--allow-commands` (and are
+   always blocked under `--local`).
 2. **As a directly executable script:**
    Put `#!/usr/bin/env -S bashmenu --imh` (or `--imarkdown`) on line 1, run
    `chmod +x my_app.md`, and launch `./my_app.md`.
 3. **Inside a BashMenu menu (`bashmenu.mnu`):**
    Use `type: imh` / `type: imarkdown` / `type: ihtml` in `menuedit`, or call
-   `{imarkdown:/path/to/my_app.md}` / `{info:/path/to/my_app.md}`.
+   `{imarkdown:/path/to/my_app.md}` / `{info:/path/to/my_app.md}`. Append
+   `:allow-commands` (for example,
+   `{imarkdown:/path/to/my_app.md:allow-commands}` or
+   `{info:/path/to/my_app.md:allow-commands}`) if the document relies on
+   `{command:...}` placeholders (still blocked under `--local`).
 
 ---
 
