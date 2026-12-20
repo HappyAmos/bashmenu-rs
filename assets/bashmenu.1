@@ -17,6 +17,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-import\fR \fIfile\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
 [\fB\-\-imarkdown\fR|\fB\-\-imh\fR \fIfile\fR]
+[\fB\-\-allow\-commands\fR]
 [\fB\-\-calc\fR|\fB\-\-calculator\fR]
 [\fB\-\-clock\fR]
 .br
@@ -57,7 +58,10 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fB\-y\fR/\fB\-\-yes\fR.
 .TP
 .I install.sh
-Universal POSIX installation script. Supports \fB\-\-binaries\-only\fR (update
+Universal POSIX installation script. When pre\-built binaries are not present in
+\fIbin/\fR, builds all workspace binaries from source with Cargo (requires the
+Rust toolchain and a C compiler/linker toolchain such as \fBbuild\-essential\fR
+on Debian/Ubuntu). Supports \fB\-\-binaries\-only\fR (update
 binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR (installs
 updated upstream scripts into \fI~/.config/bashmenu/scripts/\fR using
@@ -124,6 +128,32 @@ The application provides a local man page for terminal-based help:
 .TP
 .I assets/bashmenu.1
 Terminal manual page for HA Bash Menu.
+.SH BUILDING FROM SOURCE
+Building BashMenu\-RS from source requires the \fBRust\fR toolchain (1.80+
+recommended, via \fIhttps://rustup.rs\fR) and a C compiler and linker
+toolchain for native dependencies:
+.TP
+.B Debian / Ubuntu
+\fBsudo apt install build\-essential\fR
+.TP
+.B Arch Linux
+\fBsudo pacman \-S base\-devel\fR
+.TP
+.B Fedora / RHEL
+\fBsudo dnf install gcc\fR (or \fBsudo dnf groupinstall "Development Tools"\fR / \fB@development\-tools\fR)
+.TP
+.B macOS
+Xcode Command Line Tools (\fBxcode\-select \-\-install\fR)
+.TP
+.B Windows
+MSVC C++ Build Tools (via Visual Studio Build Tools)
+.PP
+Clone the repository and run \fB./install.sh\fR to compile all nine workspace
+binaries in release mode and install them into \fI~/.local/bin/\fR (or
+\fI/usr/local/bin/\fR as root). Pass \fB\-\-binaries\-only\fR to refresh
+binaries, assets, locales, and the man page without modifying user configs, or
+\fB\-\-nothin\fR (\fB\-\-no\-lto\fR) to disable thin LTO for faster local
+builds.
 .SH IN-PLACE SELF-UPDATER (bm --update)
 .B bashmenu \-\-update
 (or \fBbm \-\-update\fR) updates binaries, assets, locales, and the manual page
@@ -394,13 +424,13 @@ Toggle whitespace visibility (spaces as dots, tabs as arrows).
 Open CP437 / ASCII character table modal viewer.
 .TP
 .B F4
-Open 256-color palette viewer modal.
+Open the full 4-tab Color Picker (\fB256 Palette\fR, \fBTrueColor\fR HSV, \fBHex Code\fR, and \fBTheme\fR, plus wallpaper-derived swatches) and insert the selected color code at the cursor as a single undoable edit.
 .TP
 .B F5
 Show modal with available placeholders and macros.
 .TP
 .B F6
-View Markdown preview via bmpager --markdown --no-file.
+View Markdown preview via bmpager --markdown --no-file in safe mode ({command:...} blocked). Press \fBShift+F6\fR (or legacy \fBF16\fR on bare Linux TTYs / \fBF18\fR on xterm) to preview with {command:...} execution allowed.
 .TP
 .B F7, Alt+N
 Toggle line numbers gutter display.
@@ -456,8 +486,11 @@ Where Is / Find (search text within active buffer).
 .B Alt+|, Alt+\e
 Toggle the 80-column margin ruler (\fBcolumn_ruler\fR theme token).
 .TP
+.B Ctrl+Space
+Toggle sticky mark mode (sets or clears a selection anchor so plain arrow and navigation keys extend selection; \fBEsc\fR clears the mark). Useful in terminals that intercept \fBShift+Up/Down\fR or \fBShift+End\fR.
+.TP
 .B Shift+Arrows, Shift+Home, Shift+End
-Select text range (standard desktop text selection).
+Select text range (standard desktop text selection; also works on bare Linux virtual consoles via kernel \fBTIOCLINUX\fR \fBGETSHIFTSTATE\fR modifier detection).
 .TP
 .B Ctrl+Left, Ctrl+Right
 Skip cursor by word left or right.
@@ -753,12 +786,13 @@ Optional TrueType/OpenType Nerd Font rendering in /dev/fb0 mode is configured vi
 is overridable via
 .BR BASHMENU_FB_FONT )
 or in Options & Settings ("Linux Framebuffer Nerd Font [{settings.framebuffer_font}]").
-This setting applies only while rendering in Linux /dev/fb0 framebuffer mode
-(desktop terminal emulators control their own font); when a Nerd Font .ttf/.otf
-is loaded,
+When a Nerd Font .ttf/.otf is loaded,
 .B bashmenu
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
-RGB color, including over full-resolution pixel wallpapers.
+RGB color, including over full-resolution pixel wallpapers. When switching away
+from and back to a Linux virtual console (for example, \fItty1\fR to \fItty7\fR
+and back), \fBbashmenu\fR automatically detects the VT return and repaints
+\fI/dev/fb0\fR without requiring \fBF5\fR.
 .PP
 .B Linux Virtual Console (True TTY) Mouse & Touchpad Support:
 On bare Linux virtual consoles (/dev/tty1\-/dev/tty6), \fBbashmenu\fR,
@@ -870,7 +904,7 @@ Stored in {config_dir}/shortcuts.yml (default: {defaults_dir}/shortcuts.yml) and
 Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true).
 .TP
 .B shortcuts[]
-Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, menu, message/popup, info/imarkdown/imh/ihtml, theme_selector, layout_picker, note_layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, kitty_console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true).
+Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, menu, message/popup, info/imarkdown/imh/ihtml, theme_selector, layout_picker, note_layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, kitty_console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true in YAML; newly added entries in \fBshortcutedit\fR default to false, and opt-in <leader> chords with show_in_gutter: true render in the help gutter as \fB[<L> <KEY>]\fR).
 .TP
 .B Built-in action macros (type: builtin)
 {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {mouse_settings}, {calculator} ({calc} alias in menus), {clock}, {text_editor}, {menu_editor}, {refresh}, {keys_toggle}, {user_gutter}, {theme_editor}, {shortcut_editor}, {env}, {back}, {select}, {toggle_gutter}, {export_config}, {import_config}.
@@ -902,7 +936,7 @@ Opens file in built-in text editor (bashedit).
 .TP
 .B notebook
 Opens dynamic notes collection menu from YAML file ({notebooks_dir}/notes.yml).
-Supports interactive task-list checkboxes (navigate lines with UP/DOWN/k/j, toggle checkboxes with SPACE or click), show/hide completed tasks ([H]), Markdown/BBCode modal viewers, in-modal NoteEditorModal ([E]: Ctrl+S save, ESC cancel, Ctrl+A/C/X/V, Shift+Arrows selection, Ctrl+Left/Right word jump, Ctrl+Home/End) with smart list auto-formatting, full-screen bashedit ([F]/F3), OSC 52 copy ([C]), help gutter note creation ([INS]/Alt+N), renaming ([ALT+M]), deletion ([DEL]/Alt+D), atomic swap file crash recovery (.<stem>.note.<slug>.swp), and interactive 3-way merge conflict resolution ([Merge], [Overwrite], [Reload], [Save As]).
+Supports interactive task-list checkboxes (navigate lines with UP/DOWN/k/j and toggle with SPACE, or click once to focus a row and click again on the focused TODO line to toggle only its leading checkbox and save, clamping focus cleanly when completed tasks are hidden), show/hide completed tasks ([H]), Markdown/BBCode modal viewers, in-modal NoteEditorModal ([E]: Ctrl+S save, ESC cancel, Ctrl+A/C/X/V, Ctrl+Space sticky mark mode, Shift+Arrows selection with bare Linux TTY TIOCLINUX support, Ctrl+Left/Right word jump, Ctrl+Home/End) with smart list auto-formatting, full-screen bashedit ([F]/F3), OSC 52 copy ([C]), help gutter note creation ([INS]/Alt+N), renaming ([ALT+M]), deletion ([DEL]/Alt+D), atomic swap file crash recovery (.<stem>.note.<slug>.swp), and interactive 3-way merge conflict resolution ([Merge], [Overwrite], [Reload], [Save As]).
 .TP
 .B builtin
 Executes a built-in BashMenu action macro specified in \fBaction\fR (e.g., {help}, {theme_picker}, {layout_picker}, {note_layout_picker}, {mouse_settings}, {calculator}, {clock}, {env}, {export_config}, {import_config}).
@@ -1190,8 +1224,14 @@ Configurable non-blocking toast notification directive. Displays a floating toas
 .B {env}, {environment}
 Environment inspection directive. Displays an environment overview table modal showing active file locations for bashmenu.yml, bashmenu.mnu, bashmenu.themes, shortcuts.yml, cheat.yml, and application version. Can also be interpolated inline as a Markdown table.
 .TP
+.B {installed:<name>}
+Live, uncached native check for an executable on \fB$PATH\fR (or direct path with leading \fB~\fR; checks \fBPATHEXT\fR on Windows), expanding to \fBtrue\fR or \fBfalse\fR. Safe in \fB\-\-local\fR mode and \fBF6\fR preview.
+.TP
+.B {usergroup:user="<user>":group="<group>"}
+Live, uncached Unix primary and supplementary group membership check (\fBuser=\fR is optional and defaults to the current user, e.g. \fB{usergroup:group="video"}\fR), expanding to \fBtrue\fR or \fBfalse\fR (\fBfalse\fR on non-Unix). Safe in \fB\-\-local\fR mode and \fBF6\fR preview.
+.TP
 .B {info:<path>}
-User-defined Markdown popup directive (e.g., {info:{config_dir}/info.md} or {info:~/.config/bashmenu/info.md}). Parses optional YAML frontmatter keys (`--- ... ---` block with title, width as a 1..100 percentage of window width, and height as a 1..100 percentage of window height), expands placeholders in the title and Markdown body, and renders the content in a popup modal. When content exceeds the visible window height, a vertical scrollbar is shown and text can be scrolled using keyboard keys (Up/Down/PgUp/PgDn/Home/End) or the mouse (scroll wheel and scrollbar clicks/drags).
+User-defined Markdown popup directive (e.g., {info:{config_dir}/info.md} or {info:~/.config/bashmenu/info.md}). Parses optional YAML frontmatter keys (`--- ... ---` block with title, width as a 1..100 percentage of window width, and height as a 1..100 percentage of window height), expands placeholders in the title and Markdown body, and renders the content in a popup modal. {command:...} / {cmd:...} macros inside the file are blocked by default unless the caller appends \fB:allow\-commands\fR (e.g. \fB{info:{config_dir}/info.md:allow\-commands}\fR); still blocked unconditionally under \fB\-\-local\fR. When content exceeds the visible window height, a vertical scrollbar is shown and text can be scrolled using keyboard keys (Up/Down/PgUp/PgDn/Home/End) or the mouse (scroll wheel and scrollbar clicks/drags).
 .TP
 .B {menu: <path>}
 Opens an external .mnu file located anywhere on the system as a live submenu. Supports nested placeholders (such as {home} and {config_dir}), leading ~, and relative paths resolved against the active .mnu directory first; works in bashmenu.mnu and shortcuts.yml while enforcing cycle detection and \fIsettings.max_menu_depth\fR.
@@ -1357,7 +1397,8 @@ wallpaper behind the TUI text layer at \fBz = -1073741825\fR (< INT32_MIN / 2).
 Menu cells with \fBColor::Reset\fR remain transparent over the image while
 modals, toasts, and highlight bars stay solid and opaque on top. Wallpapers
 are cached per terminal size, pixel dimensions, theme background, and
-wallpaper config, and are cleared automatically on suspend or exit. Set
+wallpaper config, re-synced automatically after terminal resize or maximize, and
+are cleared automatically on suspend or exit. Set
 \fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR to opt out and fall back to Unicode
 half-block or quarter-block rendering.
 .SH MODULARITY & PLUGINS
@@ -1453,12 +1494,18 @@ settings:
   inactivity_timeout:
     milliseconds: 300000
     # command: 'cmatrix'
+    # exec_mode: 'console'   # or 'kitty_console' / 'bm-kitty' for /dev/fb0 TTYs
 .fi
 .RE
 .IP \(bu 2
 .B Unconfigured Default:
 The timeout directive does not include a command argument by default. If this
 setting is not configured, the timeout function does nothing.
+.IP \(bu 2
+.B Execution Mode (exec_mode):
+Defaults to \fBconsole\fR; set \fBexec_mode: kitty_console\fR (or
+\fBbm-kitty\fR) in \fIbashmenu.yml\fR or Options & Settings to launch the
+idle screensaver through \fBbm-kitty\fR on \fI/dev/fb0\fR Linux TTYs.
 .IP \(bu 2
 .B Keystroke & Mouse Event Reset:
 Any keyboard keystroke, mouse movement, click, or scroll resets the countdown
@@ -1481,7 +1528,11 @@ execution. Launch them either inside BashMenu via \fB{imarkdown:<path>}\fR,
 \fB{imh:<path>}\fR, or \fB{info:<path>}\fR (or \fBtype: imarkdown\fR /
 \fBtype: imh\fR in \fBmenuedit\fR) or directly from the terminal with
 \fBbashmenu --imh <FILE>\fR / \fBbashmenu --imarkdown <FILE>\fR (or with a
-\fB#!/usr/bin/env -S bashmenu --imh\fR shebang line). Scripts receive
+\fB#!/usr/bin/env -S bashmenu --imh\fR shebang line). {command:...} / {cmd:...}
+macros are blocked by default; opt in from the CLI with \fB--allow-commands\fR
+or from a menu/macro caller with the \fB:allow-commands\fR suffix on
+\fB{info:...}\fR, \fB{imh:...}\fR, or \fB{imarkdown:...}\fR (always blocked
+under \fB--local\fR). Scripts receive
 \fBBASHMENU_FORM_JSON\fR and can drive live SPA updates via \fB--ui-rpc-goto\fR
 and \fB--ui-rpc-set-content\fR. Standalone mode
 preserves the terminal's native default background behind the themed popup,

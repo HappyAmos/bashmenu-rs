@@ -9,6 +9,8 @@ title: Current Bashmenu Environment
 | TTY Mode | {tty_mode} |
 | OS | {command:echo "$(grep -m1 '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d'"' -f2 || sw_vers -productName 2>/dev/null || uname -s)"} |
 | Terminal | {command: {scripts_dir}/get_term_em.sh} |
+| gpm Installed: | {installed: gpm} |
+| {user} in `input` | {usergroup:group="input"} |
 | Rust | {command: echo $(printf '%s' "$(rustc --version)")} |
 | Theme | {theme} |
 | Layout | {layout} |

@@ -64,6 +64,8 @@ pub struct NoteEditorModal {
     pub last_inner_rect: Rect,
     /// Selection anchor (row, col) when selecting text range
     pub selection_anchor: Option<(usize, usize)>,
+    /// Whether sticky mark-mode (`Ctrl+Space`) is active so plain navigation keys extend selection
+    pub mark_locked: bool,
     /// Initial base content when editor session began
     pub base_content: String,
     /// Compiled HTML note layout template driving window sizing and vertical regions
@@ -96,6 +98,7 @@ impl NoteEditorModal {
             last_inner_w: 76,
             last_inner_rect: Rect::default(),
             selection_anchor: None,
+            mark_locked: false,
             base_content: content.to_string(),
             layout: crate::layout::load_default_note_layout(),
         }
@@ -190,6 +193,7 @@ impl NoteEditorModal {
         self.cursor_row = sy;
         self.cursor_col = sx;
         self.selection_anchor = None;
+        self.mark_locked = false;
         self.is_modified = true;
         true
     }
@@ -237,6 +241,7 @@ impl NoteEditorModal {
             self.cursor_col = last_line.chars().count();
         }
         self.selection_anchor = None;
+        self.mark_locked = false;
         self.is_modified = true;
     }
 
@@ -386,6 +391,20 @@ impl NoteEditorModal {
         let is_shift = modifiers.contains(KeyModifiers::SHIFT);
         let is_ctrl = modifiers.contains(KeyModifiers::CONTROL);
 
+        // Universal sticky mark-mode toggle (Ctrl+Space or Null in legacy TTYs)
+        if code == KeyCode::Null || (is_ctrl && code == KeyCode::Char(' ')) {
+            if self.mark_locked {
+                self.mark_locked = false;
+                self.selection_anchor = None;
+            } else {
+                self.mark_locked = true;
+                self.selection_anchor = Some((self.cursor_row, self.cursor_col));
+            }
+            return NoteEditorAction::None;
+        }
+
+        let extend_sel = is_shift || self.mark_locked;
+
         // Ctrl shortcuts
         if is_ctrl {
             match code {
@@ -393,6 +412,7 @@ impl NoteEditorModal {
                     return NoteEditorAction::Save(self.lines.join("\n"));
                 }
                 KeyCode::Char('a') | KeyCode::Char('A') => {
+                    self.mark_locked = false;
                     self.selection_anchor = Some((0, 0));
                     self.cursor_row = self.lines.len().saturating_sub(1);
                     self.cursor_col = self.lines[self.cursor_row].chars().count();
@@ -404,6 +424,7 @@ impl NoteEditorModal {
                     } else if self.cursor_row < self.lines.len() {
                         crate::clipboard::set_clipboard_text(&self.lines[self.cursor_row]);
                     }
+                    self.mark_locked = false;
                     return NoteEditorAction::None;
                 }
                 KeyCode::Char('x') | KeyCode::Char('X') => {
@@ -433,7 +454,7 @@ impl NoteEditorModal {
                     return NoteEditorAction::None;
                 }
                 KeyCode::Left => {
-                    if is_shift {
+                    if extend_sel {
                         if self.selection_anchor.is_none() {
                             self.selection_anchor = Some((self.cursor_row, self.cursor_col));
                         }
@@ -444,7 +465,7 @@ impl NoteEditorModal {
                     return NoteEditorAction::None;
                 }
                 KeyCode::Right => {
-                    if is_shift {
+                    if extend_sel {
                         if self.selection_anchor.is_none() {
                             self.selection_anchor = Some((self.cursor_row, self.cursor_col));
                         }
@@ -455,7 +476,7 @@ impl NoteEditorModal {
                     return NoteEditorAction::None;
                 }
                 KeyCode::Home => {
-                    if is_shift {
+                    if extend_sel {
                         if self.selection_anchor.is_none() {
                             self.selection_anchor = Some((self.cursor_row, self.cursor_col));
                         }
@@ -467,7 +488,7 @@ impl NoteEditorModal {
                     return NoteEditorAction::None;
                 }
                 KeyCode::End => {
-                    if is_shift {
+                    if extend_sel {
                         if self.selection_anchor.is_none() {
                             self.selection_anchor = Some((self.cursor_row, self.cursor_col));
                         }
@@ -494,7 +515,7 @@ impl NoteEditorModal {
             | KeyCode::End
             | KeyCode::PageUp
             | KeyCode::PageDown => {
-                if is_shift {
+                if extend_sel {
                     if self.selection_anchor.is_none() {
                         self.selection_anchor = Some((self.cursor_row, self.cursor_col));
                     }
@@ -506,7 +527,15 @@ impl NoteEditorModal {
         }
 
         match code {
-            KeyCode::Esc => NoteEditorAction::Cancel,
+            KeyCode::Esc => {
+                if self.mark_locked {
+                    self.mark_locked = false;
+                    self.selection_anchor = None;
+                    NoteEditorAction::None
+                } else {
+                    NoteEditorAction::Cancel
+                }
+            }
             KeyCode::Enter => {
                 self.delete_selection();
                 self.handle_enter();

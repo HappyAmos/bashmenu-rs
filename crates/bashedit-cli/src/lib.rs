@@ -63,6 +63,8 @@ pub struct EditorBuffer {
     pub redo_stack: Vec<UndoSnapshot>,
     /// Whether visual mark / text selection mode is active
     pub mark_active: bool,
+    /// Whether sticky mark-mode (`Ctrl+Space`) is active so plain navigation keys extend selection
+    pub mark_locked: bool,
     /// Selection mark anchor row index
     pub mark_row: usize,
     /// Selection mark anchor column index
@@ -94,6 +96,7 @@ impl EditorBuffer {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             mark_active: false,
+            mark_locked: false,
             mark_row: 0,
             mark_col: 0,
             syntax_override: None,
@@ -217,6 +220,7 @@ impl EditorBuffer {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             mark_active: false,
+            mark_locked: false,
             mark_row: 0,
             mark_col: 0,
             syntax_override: None,
@@ -386,17 +390,18 @@ impl EditorBuffer {
         }
     }
 
-    /// Toggles text range selection mark
+    /// Toggles sticky text range selection mark (`Ctrl+Space`)
     pub fn toggle_mark(&mut self) -> bool {
-        self.mark_active = !self.mark_active;
-        if self.mark_active {
+        self.mark_locked = !self.mark_locked;
+        self.mark_active = self.mark_locked;
+        if self.mark_locked {
             self.mark_row = self.cursor_row;
             self.mark_col = self.cursor_col;
             self.status_message = "Mark set".to_string();
         } else {
             self.status_message = "Mark cleared".to_string();
         }
-        self.mark_active
+        self.mark_locked
     }
 
     /// Computes ordered `((start_y, start_x), (end_y, end_x))` bounds of active selection
@@ -437,6 +442,7 @@ impl EditorBuffer {
         self.cursor_row = sy;
         self.cursor_col = sx;
         self.mark_active = false;
+        self.mark_locked = false;
         self.clamp_cursor();
         self.record_edit();
         true

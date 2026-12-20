@@ -145,9 +145,11 @@ plugins, modals, and `[IMH]` documents.
 | :--- | :--- |
 | `{app.<key.path>}` / `{<key.path>}` | Reads any key from `bashmenu.yml` (e.g., `{app.theme}`, `{settings.tabstop}`, `{user.postal_code}`). |
 | `{command:cmd}` / `{cmd:cmd}` | Runs `cmd` in the system shell, trims trailing whitespace, and inserts stdout (30-second cache; cleared on `F5`). |
+| `{installed:<name>}` | Live, uncached native executable check (direct path with `~`, or `PATH` lookup; `PATHEXT` on Windows), returning `true` or `false`. Works in `--local` mode and safe `F6` preview. |
+| `{usergroup:user="<u>":group="<g>"}` | Live, uncached Unix primary and supplementary group membership check (`user=` optional, defaulting to current user), returning `true` or `false` (`false` on non-Unix). Works in `--local` mode and safe `F6` preview. |
 | `{toast:SECS:"Msg"}` / `{toast:"Msg"}` | Shows a non-blocking toast notification for `SECS` seconds and expands to an empty string. |
 | `{env}` / `{environment}` | Opens an environment overview table showing active config paths, version, theme, and layout. |
-| `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` | Opens a Markdown or `[IMH]` document in a scrollable popup modal (supports YAML frontmatter `title`, `width`, `height`, `interactive`). |
+| `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` | Opens a Markdown or `[IMH]` document in a scrollable popup modal (supports YAML frontmatter `title`, `width`, `height`, `interactive`). `{command:...}` inside the document is blocked by default unless `:allow-commands` is appended (e.g., `{info:<path>:allow-commands}`); always blocked under `--local`. |
 | `{menu: <path>}` | Opens an external `.mnu` file located anywhere on the system as a live submenu (supports nested placeholders like `{home}`, `{config_dir}`, `~`, and relative paths resolved against the active `.mnu` directory first; works in `bashmenu.mnu` and `shortcuts.yml`; enforces cycle detection and `settings.max_menu_depth`). |
 | `{concat: "a": "b"}` | Joins two or more colon-separated strings or nested macros. |
 | `{{placeholder}}` | Double-brace escape: renders literal `{placeholder}` without expanding it (e.g., `{{user}}` → `{user}`). |

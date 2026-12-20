@@ -33,7 +33,9 @@ pub use clock::{
     format_hms, format_stopwatch, is_ssh_session, osc_notification_sequence, trigger_timer_alert,
     ClockAction, ClockModal, ClockRuntimeState, ClockTab, StopwatchLap,
 };
-pub use color_picker::{ColorPickerModal, ColorPickerTab};
+pub use color_picker::{
+    collect_theme_colors, format_picker_color_code, ColorPickerModal, ColorPickerTab,
+};
 pub use confirm::{ConfirmChoice, ConfirmModal};
 pub use converter::{
     convert_unit, decode_text, encode_text_all, simplify_ratio, solve_ratio, ConvertCategory,

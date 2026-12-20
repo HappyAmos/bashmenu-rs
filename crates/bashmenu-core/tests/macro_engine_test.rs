@@ -976,6 +976,39 @@ fn test_allow_command_macros_guard_local_mode_and_info_file_issue_95() {
     );
     assert!(!body.contains("BODY_PWN\n"));
 
+    // 4. {info:<path>:allow-commands} explicitly allows {command:...},
+    //    unless --local mode disables command macros globally.
+    let opted_in_file = tmp.join("trusted_opt_in.md");
+    std::fs::write(
+        &opted_in_file,
+        "---\ntitle: Info {command:printf 'TITLE_OK'}\n---\nBody {command:printf 'BODY_OK'}\n",
+    )
+    .expect("write opted-in info.md");
+
+    let (fm_ok, body_ok) = trusted_ctx
+        .render_info_file("{config_dir}/trusted_opt_in.md:allow-commands")
+        .expect("render opted-in info");
+    assert_eq!(fm_ok.title.as_deref(), Some("Info TITLE_OK"));
+    assert!(
+        body_ok.contains("Body BODY_OK"),
+        "Expected executed command macro with :allow-commands suffix, got: {body_ok}"
+    );
+
+    let local_trusted_ctx = MacroContext::new(&config)
+        .with_config_dir(tmp.clone())
+        .with_local_mode(true);
+    let (fm_local, body_local) = local_trusted_ctx
+        .render_info_file("{config_dir}/trusted_opt_in.md:allow-commands")
+        .expect("render opted-in info under --local");
+    assert_eq!(
+        fm_local.title.as_deref(),
+        Some("Info {command:printf 'TITLE_OK'}")
+    );
+    assert!(
+        body_local.contains("{command:printf 'BODY_OK'}"),
+        "Expected --local mode to still block command macros even with :allow-commands, got: {body_local}"
+    );
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1183,4 +1216,143 @@ fn test_fonts_dir_placeholder_prefers_existing_user_fonts_dir() {
     }
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_installed_macro_live_detection_and_safety() {
+    let mut config = BashMenuConfig::default();
+    config.user.insert(
+        "my_bin".to_string(),
+        serde_json::Value::String("sh".to_string()),
+    );
+    let ctx = MacroContext::new(&config).with_local_mode(true);
+
+    // Nonexistent binary and shell-injection attempt must both return false
+    assert_eq!(
+        interpolate_placeholders("{installed:definitely_not_a_real_binary_xyz_987654}", &ctx),
+        "false"
+    );
+    assert_eq!(
+        interpolate_placeholders("{installed:sh;echo pwned}", &ctx),
+        "false"
+    );
+    // Double-brace escaping preserves literal syntax
+    assert_eq!(
+        interpolate_placeholders("{{installed:sh}}", &ctx),
+        "{installed:sh}"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Works in --local mode too (no shell execution)
+        assert_eq!(interpolate_placeholders("{installed:sh}", &ctx), "true");
+        assert_eq!(
+            interpolate_placeholders(r#"{installed:"sh"}"#, &ctx),
+            "true"
+        );
+        assert_eq!(
+            interpolate_placeholders("{installed:{user.my_bin}}", &ctx),
+            "true"
+        );
+        // Directories are not executable files
+        assert_eq!(interpolate_placeholders("{installed:/tmp}", &ctx), "false");
+
+        // Live, uncached behavior: create an executable file, check true, delete, check false
+        let tmp_bin =
+            std::env::temp_dir().join(format!("bashmenu_installed_live_{}", std::process::id()));
+        std::fs::write(&tmp_bin, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut perms = std::fs::metadata(&tmp_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&tmp_bin, perms).unwrap();
+
+        let macro_expr = format!("{{installed:{}}}", tmp_bin.display());
+        assert_eq!(interpolate_placeholders(&macro_expr, &ctx), "true");
+
+        let _ = std::fs::remove_file(&tmp_bin);
+        assert_eq!(interpolate_placeholders(&macro_expr, &ctx), "false");
+    }
+}
+
+#[test]
+fn test_usergroup_macro_membership_and_syntax() {
+    let config = BashMenuConfig::default();
+    let ctx = MacroContext::new(&config).with_local_mode(true);
+
+    // Missing group or nonexistent user/group returns false
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{usergroup:user="nonexistent_user_xyz_987654":group="nonexistent_group_xyz_987654"}"#,
+            &ctx
+        ),
+        "false"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{usergroup:user="root"}"#, &ctx),
+        "false"
+    );
+    // Double-brace escaping preserves literal syntax
+    assert_eq!(
+        interpolate_placeholders(r#"{{usergroup:user="a":group="b"}}"#, &ctx),
+        r#"{usergroup:user="a":group="b"}"#
+    );
+
+    #[cfg(unix)]
+    {
+        let cur_user = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let cur_group = std::process::Command::new("id")
+            .arg("-gn")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+
+        if !cur_user.is_empty() && !cur_group.is_empty() {
+            // Canonical syntax: user="...":group="..."
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!(r#"{{usergroup:user="{cur_user}":group="{cur_group}"}}"#),
+                    &ctx
+                ),
+                "true"
+            );
+            // Reversed order, unquoted, with spaces
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!("{{usergroup: group={cur_group} : user={cur_user} }}"),
+                    &ctx
+                ),
+                "true"
+            );
+            // Optional user= omitted (defaults to current user)
+            assert_eq!(
+                interpolate_placeholders(&format!(r#"{{usergroup:group="{cur_group}"}}"#), &ctx),
+                "true"
+            );
+            // Nested {user} placeholder
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!(r#"{{usergroup:user="{{user}}":group="{cur_group}"}}"#),
+                    &ctx
+                ),
+                "true"
+            );
+            // Real user, nonexistent group -> false
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!(
+                        r#"{{usergroup:user="{cur_user}":group="nonexistent_group_xyz_987654"}}"#
+                    ),
+                    &ctx
+                ),
+                "false"
+            );
+        }
+    }
 }

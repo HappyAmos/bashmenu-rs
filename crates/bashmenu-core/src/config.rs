@@ -25,6 +25,9 @@ pub struct InactivityTimeout {
     /// Shell command to execute when idle threshold is reached
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Execution mode (`"console"` default, or `"kitty_console"` / `"bm-kitty"`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exec_mode: Option<String>,
 }
 
 /// Tri-state boolean setting in `bashmenu.yml` that can either inherit the
@@ -536,11 +539,32 @@ impl BashMenuConfig {
                     .command = cmd;
             }
         }
+        if let Some(val) = self.settings.extra.remove("inactivity_timeout.exec_mode") {
+            let mode = match &val {
+                serde_json::Value::String(s) => {
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_string())
+                    }
+                }
+                _ => None,
+            };
+            if mode.is_some() {
+                self.settings
+                    .inactivity_timeout
+                    .get_or_insert_with(Default::default)
+                    .exec_mode = mode;
+            }
+        }
         self.extra
             .remove("settings.inactivity_timeout.milliseconds");
         self.extra.remove("settings.inactivity_timeout.command");
+        self.extra.remove("settings.inactivity_timeout.exec_mode");
         self.extra.remove("inactivity_timeout.milliseconds");
         self.extra.remove("inactivity_timeout.command");
+        self.extra.remove("inactivity_timeout.exec_mode");
 
         // Migrate any stray dotted flat keys in settings.extra into nested mappings
         let stray_settings_keys: Vec<(String, serde_json::Value)> = self
@@ -716,6 +740,27 @@ impl BashMenuConfig {
                 self.settings.extra.remove("inactivity_timeout.command");
                 self.extra.remove("settings.inactivity_timeout.command");
                 self.extra.remove("inactivity_timeout.command");
+            }
+            "settings.inactivity_timeout.exec_mode" | "inactivity_timeout.exec_mode" => {
+                let mode = match &value {
+                    serde_json::Value::String(s) => {
+                        let trimmed = s.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_string())
+                        }
+                    }
+                    _ => None,
+                };
+                let timeout = self
+                    .settings
+                    .inactivity_timeout
+                    .get_or_insert_with(Default::default);
+                timeout.exec_mode = mode;
+                self.settings.extra.remove("inactivity_timeout.exec_mode");
+                self.extra.remove("settings.inactivity_timeout.exec_mode");
+                self.extra.remove("inactivity_timeout.exec_mode");
             }
             "settings.inactivity_timeout" | "inactivity_timeout" => {
                 if let Ok(timeout) = serde_json::from_value::<InactivityTimeout>(value) {

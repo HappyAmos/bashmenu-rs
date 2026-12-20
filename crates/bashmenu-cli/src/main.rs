@@ -275,6 +275,10 @@ struct Cli {
     #[arg(long = "imh", value_name = "FILE", conflicts_with = "imarkdown")]
     imh: Option<PathBuf>,
 
+    /// With --imarkdown/--imh: allow `{command:...}` / `{cmd:...}` placeholder execution
+    #[arg(long = "allow-commands")]
+    allow_commands: bool,
+
     /// Update BashMenu-RS in-place (auto-detects binary vs git-clone vs dpkg install)
     #[arg(long = "update")]
     update: bool,
@@ -1030,6 +1034,9 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("locale", |a| a.help(t!("cli.bashmenu.locale")))
         .mut_arg("imarkdown", |a| a.help(t!("cli.bashmenu.imarkdown")))
         .mut_arg("imh", |a| a.help(t!("cli.bashmenu.imh")))
+        .mut_arg("allow_commands", |a| {
+            a.help(t!("cli.bashmenu.allow_commands"))
+        })
         .arg(
             clap::Arg::new("help")
                 .short('h')
@@ -1469,6 +1476,7 @@ fn main() -> Result<()> {
         ActiveModal::None
     };
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
+    let mut active_interactive_allow_commands = false;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
     let mut pending_action: Option<MenuAction> = None;
     let mut last_plugin_check = Instant::now();
@@ -1542,7 +1550,9 @@ fn main() -> Result<()> {
             .unwrap_or("Markdown")
             .to_string();
         let (fm, body) = bashmenu_core::parse_markdown_frontmatter_full(&raw_content);
-        let safe_ctx = init_ctx.clone().with_allow_command_macros(false);
+        let allow_cmds = cli.allow_commands;
+        active_interactive_allow_commands = allow_cmds;
+        let safe_ctx = init_ctx.clone().with_allow_command_macros(allow_cmds);
 
         if bashmenu_core::has_interactive_markdown_form(body) {
             let (form_modal, reserved_scripts) =
@@ -1843,7 +1853,8 @@ fn main() -> Result<()> {
                         &mut toast_rack,
                     );
                 } else {
-                    let mut ctx = make_macro_ctx!(&config).with_allow_command_macros(false);
+                    let mut ctx = make_macro_ctx!(&config);
+                    ctx.allow_command_macros = active_interactive_allow_commands;
                     ctx.window_width = size.width as usize;
                     ctx.window_height = size.height as usize;
                     ctx.screen_width = size.width as usize;
@@ -1862,7 +1873,8 @@ fn main() -> Result<()> {
                     }
                 }
             } else {
-                let mut ctx = make_macro_ctx!(&config).with_allow_command_macros(false);
+                let mut ctx = make_macro_ctx!(&config);
+                ctx.allow_command_macros = active_interactive_allow_commands;
                 ctx.window_width = size.width as usize;
                 ctx.window_height = size.height as usize;
                 ctx.screen_width = size.width as usize;
@@ -2021,6 +2033,12 @@ fn main() -> Result<()> {
             need_redraw = true;
         }
 
+        // Detect Linux VT switch return (e.g. tty1 -> tty7 -> tty1) on /dev/fb0
+        // and force a full repaint so the user does not have to press F5.
+        if guard.poll_vt_switch_returned() {
+            need_redraw = true;
+        }
+
         let defer_redraw_for_queued_input = need_redraw
             && pending_action.is_none()
             && !pending_transition
@@ -2118,10 +2136,35 @@ fn main() -> Result<()> {
                                 menu_view.render(f.area(), f.buffer_mut());
                             });
                         }
-                        let _ = guard.suspend_keep_alt(|| {
-                            let _ = Command::new("sh").arg("-c").arg(&cmd).status();
-                            Ok(())
-                        });
+                        let is_kitty_console = timeout
+                            .exec_mode
+                            .as_deref()
+                            .map(|s| s.trim().to_ascii_lowercase())
+                            .is_some_and(|m| {
+                                matches!(
+                                    m.as_str(),
+                                    "kitty_console" | "bm-kitty" | "bm_kitty" | "kitty"
+                                )
+                            });
+                        let use_fb_kitty = is_kitty_console
+                            && guard.has_framebuffer()
+                            && bashmenu_tui::should_use_fb_kitty_console(true);
+                        if use_fb_kitty {
+                            if let Some(fb) = guard.framebuffer_mut() {
+                                let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
+                                    &cmd,
+                                    None,
+                                    fb,
+                                    styles.background,
+                                );
+                                fb.invalidate_cache();
+                            }
+                        } else {
+                            let _ = guard.suspend_keep_alt(|| {
+                                let _ = Command::new("sh").arg("-c").arg(&cmd).status();
+                                Ok(())
+                            });
+                        }
                         last_interaction = Instant::now();
                         pending_transition = true;
                         need_redraw = true;
@@ -2183,6 +2226,9 @@ fn main() -> Result<()> {
             poll_timeout = poll_timeout.min(m.poll_interval());
         } else if menu_view.has_clock_widget() || clock_runtime.has_active_background_task() {
             poll_timeout = poll_timeout.min(Duration::from_millis(250));
+        }
+        if guard.has_framebuffer() {
+            poll_timeout = poll_timeout.min(Duration::from_millis(200));
         }
 
         if pending_action.is_some() || bashmenu_tui::poll_event(poll_timeout)? {
@@ -5249,7 +5295,9 @@ fn main() -> Result<()> {
                                         .with_dimensions(fm.width, fm.height),
                                 );
                             } else if let Some(info_path) = info_macro_path {
-                                let resolved_info = ctx.resolve_info_file_path(&info_path);
+                                let (clean_info_path, macro_allow_commands) =
+                                    bashmenu_core::split_info_macro_allow_commands(&info_path);
+                                let resolved_info = ctx.resolve_info_file_path(clean_info_path);
                                 let interactive_launch = if ctx.allow_command_macros {
                                     std::fs::read_to_string(&resolved_info)
                                         .ok()
@@ -5273,8 +5321,13 @@ fn main() -> Result<()> {
                                     None
                                 };
                                 if let Some((fm, fallback_title, body)) = interactive_launch {
+                                    let effective_allow_cmds =
+                                        ctx.allow_command_macros && macro_allow_commands;
+                                    active_interactive_allow_commands = effective_allow_cmds;
                                     if bashmenu_core::has_interactive_markdown_form(&body) {
-                                        let safe_ctx = ctx.clone().with_allow_command_macros(false);
+                                        let safe_ctx = ctx
+                                            .clone()
+                                            .with_allow_command_macros(effective_allow_cmds);
                                         let (form_modal, reserved_scripts) =
                                             build_interactive_form_modal(
                                                 &body,

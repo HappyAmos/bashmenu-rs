@@ -57,10 +57,14 @@ shortcutedit
 
 You can capture keystrokes interactively, configure `leader_key`,
 `leader_timeout_ms`, and `show_leader_hint`, and toggle whether each entry
-appears in the `bashmenu` help gutter (`show_in_gutter`). For `command` and
-`script` shortcuts, choose from four execution modes (`Console` `[CON]`,
-`bm-kitty` / `bm-kitty Console (Kitty Graphics / FB0)` `[KTY]` saved as
-`kitty_console`, `Streaming` `[STR]`, and `Interactive` `[INT]`).
+appears in the `bashmenu` help gutter (`show_in_gutter`). Newly created
+entries in `shortcutedit` default to `show_in_gutter: false`; toggling
+`[x] Show in Gutter` (or setting `show_in_gutter: true` in `shortcuts.yml`)
+opts `<leader>` chords into the help gutter, where they render as
+`[<L> <KEY>]`. For `command` and `script` shortcuts, choose from four
+execution modes (`Console` `[CON]`, `bm-kitty` /
+`bm-kitty Console (Kitty Graphics / FB0)` `[KTY]` saved as `kitty_console`,
+`Streaming` `[STR]`, and `Interactive` `[INT]`).
 
 Press `F1` or `?` (or click `[F1] Help` in the bottom gutter) to open
 `shortcutedit.md` in `bmpager` (falling back to the built-in help modal
