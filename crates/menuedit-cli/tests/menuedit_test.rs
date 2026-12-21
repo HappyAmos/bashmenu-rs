@@ -1734,20 +1734,47 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
     let mut buf = Buffer::empty(area);
     picker.render(area, &styles, &mut buf);
 
-    // Test clicking a specific item row
-    let inner_x = (area.width.saturating_sub(44)) / 2;
-    let dialog_h = (ITEM_TYPES.len() as u16 + 4).min(area.height.saturating_sub(2));
-    let inner_y = (area.height.saturating_sub(dialog_h)) / 2;
-    // Click on row 3 (which corresponds to script when scroll_offset is 0)
+    // Test clicking specific item rows against solved modal-body slot
     picker.scroll_offset = 0;
-    let click_row3 = MouseEvent {
+    let dialog_w = 64.min(area.width.saturating_sub(4));
+    let dialog_h = (ITEM_TYPES.len() as u16 + 4).min(area.height.saturating_sub(2));
+    let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+    let flags = bashmenu_tui::ModalEvalFlags::default().with_flag("has_footer", true);
+    let geom = bashmenu_tui::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+    let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+
+    // Row 0 must select ITEM_TYPES[0] ("back")
+    let click_row0 = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: inner_x + 5,
-        row: inner_y + 1 + 2,
+        column: body_rect.x + 2,
+        row: body_rect.y,
         modifiers: KeyModifiers::NONE,
     };
-    let act = picker.handle_mouse(click_row3, area);
-    assert_eq!(act, Some(Some(ITEM_TYPES[2].0.to_string())));
+    assert_eq!(
+        picker.handle_mouse(click_row0, area),
+        Some(Some(ITEM_TYPES[0].0.to_string()))
+    );
+
+    // Row 2 must select ITEM_TYPES[2] ("command")
+    let click_row2 = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: body_rect.x + 2,
+        row: body_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(
+        picker.handle_mouse(click_row2, area),
+        Some(Some(ITEM_TYPES[2].0.to_string()))
+    );
+
+    // Clicking outside horizontal modal bounds on a valid body row must be ignored
+    let click_outside = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 0,
+        row: body_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(picker.handle_mouse(click_outside, area), None);
 }
 
 #[test]

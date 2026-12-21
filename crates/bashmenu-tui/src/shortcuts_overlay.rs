@@ -1,6 +1,5 @@
 //! Leader-key chord state machine, Crossterm key-event normalizer, and compact *which-key* popup overlay.
 
-use crate::modals::{compute_modal_inner, is_close_button_clicked};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::{normalize_key_spec, MenuItemType, ShortcutEntry, ShortcutsConfig};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -279,11 +278,19 @@ impl ShortcutDispatcher {
         }
 
         let (box_w, box_h) = self.popup_dimensions(area);
-        let inner = compute_modal_inner(area, box_w, box_h);
-        if is_close_button_clicked(inner, mouse.row, mouse.column) {
+        let footer = "Press key to launch  |  Click item  |  [ESC] Cancel";
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default()
+            .with_flag("has_divider", true)
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", footer);
+        let geom = crate::modals::solve_modal_in_area(area, box_w, box_h, &layout, &flags);
+        if crate::modals::is_window_close_button_clicked(geom.window_rect, mouse.row, mouse.column)
+        {
             self.leader_pending_since = None;
             return ShortcutDispatchResult::LeaderCancelled;
         }
+        let inner = geom.inner_rect;
         if mouse.column >= inner.x
             && mouse.column < inner.x + inner.width
             && mouse.row >= inner.y
