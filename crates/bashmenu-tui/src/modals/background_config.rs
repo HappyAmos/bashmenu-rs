@@ -404,38 +404,56 @@ impl BackgroundConfigModal {
 
     /// Handles mouse clicks on dialog controls.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> BackgroundConfigAction {
-        let (inner_area, _, _) = self.compute_layout(area);
+        let (inner_area, dialog_w, dialog_h) = self.compute_layout(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Background);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let row = mouse.row;
             let col = mouse.column;
 
-            if super::frame::is_close_button_clicked(inner_area, row, col) {
+            if super::frame::is_window_close_button_clicked(geom.window_rect, row, col) {
                 return BackgroundConfigAction::Cancel;
             }
 
-            let y_start = inner_area.y + 1;
+            let img_rect = geom.slot("bg-image").unwrap_or_else(|| {
+                Rect::new(
+                    inner_area.x + 2,
+                    inner_area.y + 1,
+                    inner_area.width.saturating_sub(4),
+                    2,
+                )
+            });
+            let y_start = img_rect.y;
+            let left_x = img_rect.x;
+            let avail_w = img_rect.width as usize;
+            let right_x = left_x + img_rect.width;
 
             // Row 0: Wallpaper Image File label
             // Row 1: Image Input + Browse button
-            if row == y_start + 1 {
-                let browse_x = inner_area.x + inner_area.width.saturating_sub(15);
-                if col >= browse_x && col < browse_x + 13 {
+            if row == y_start + 1 && col >= left_x && col < right_x {
+                let browse_btn = t!("themeedit.bg_btn_browse");
+                let browse_w = browse_btn.len() as u16;
+                let browse_x = img_rect.x + img_rect.width.saturating_sub(browse_w);
+                if col >= browse_x && col < browse_x + browse_w {
                     self.focus = BackgroundFocus::Browse;
                     return BackgroundConfigAction::Browse;
-                } else if col >= inner_area.x + 2 && col < browse_x {
+                } else if col < browse_x {
                     self.focus = BackgroundFocus::Image;
                     return BackgroundConfigAction::None;
                 }
             }
 
+            let col_w = (avail_w.saturating_sub(2)) / 2;
+            let col2_x = left_x + col_w as u16 + 2;
+
             // Row 2: Opacity label + Scaling label
             // Row 3: Opacity Input + Scaling Selector
-            if row == y_start + 3 {
-                let half_w = inner_area.width / 2;
-                if col < inner_area.x + half_w {
+            if row == y_start + 3 && col >= left_x && col < right_x {
+                if col < left_x + col_w as u16 {
                     self.focus = BackgroundFocus::Opacity;
-                } else {
+                } else if col >= col2_x && col < col2_x + col_w as u16 {
                     self.focus = BackgroundFocus::Scaling;
                     self.next_scaling();
                 }
@@ -444,12 +462,11 @@ impl BackgroundConfigModal {
 
             // Row 4: Mode label + Clustering label
             // Row 5: Mode Selector + Clustering Input
-            if row == y_start + 5 {
-                let half_w = inner_area.width / 2;
-                if col < inner_area.x + half_w {
+            if row == y_start + 5 && col >= left_x && col < right_x {
+                if col < left_x + col_w as u16 {
                     self.focus = BackgroundFocus::Mode;
                     self.next_mode();
-                } else {
+                } else if col >= col2_x && col < col2_x + col_w as u16 {
                     self.focus = BackgroundFocus::Clustering;
                 }
                 return BackgroundConfigAction::None;
@@ -457,33 +474,36 @@ impl BackgroundConfigModal {
 
             // Row 6: Quantization label
             // Row 7: Quantization Input
-            if row == y_start + 7 {
+            if row == y_start + 7 && col >= left_x && col < left_x + col_w as u16 {
                 self.focus = BackgroundFocus::Quantization;
                 return BackgroundConfigAction::None;
             }
 
-            // Row 9: Buttons row: [ Apply ]  [ Remove Wallpaper ]  [ Cancel ]
-            let btn_y = inner_area.y + inner_area.height.saturating_sub(2);
-            if row == btn_y {
-                let cx = col;
-                // Roughly 3 buttons spread across width
-                let w = inner_area.width;
-                let b1_x = inner_area.x + 4;
-                let b1_end = b1_x + 11; // [ Apply ]
-                let b2_x = inner_area.x + (w.saturating_sub(24)) / 2;
-                let b2_end = b2_x + 22; // [ Remove Wallpaper ]
-                let b3_x = inner_area.x + w.saturating_sub(16);
-                let b3_end = b3_x + 12; // [ Cancel ]
+            // Action Buttons Row inside solved modal-buttons slot
+            if let Some(btn_rect) = geom.slot("modal-buttons") {
+                if row == btn_rect.y && col >= btn_rect.x && col < btn_rect.x + btn_rect.width {
+                    let w = btn_rect.width;
+                    let btn_apply = t!("themeedit.bg_btn_apply");
+                    let btn_remove = t!("themeedit.bg_btn_remove");
+                    let btn_cancel = t!("themeedit.bg_btn_cancel");
 
-                if cx >= b1_x && cx <= b1_end {
-                    self.focus = BackgroundFocus::Apply;
-                    return BackgroundConfigAction::Apply(self.build_config());
-                } else if cx >= b2_x && cx <= b2_end {
-                    self.focus = BackgroundFocus::Remove;
-                    return BackgroundConfigAction::Remove;
-                } else if cx >= b3_x && cx <= b3_end {
-                    self.focus = BackgroundFocus::Cancel;
-                    return BackgroundConfigAction::Cancel;
+                    let b1_x = btn_rect.x + 2;
+                    let b1_end = b1_x + btn_apply.len() as u16;
+                    let b2_x = btn_rect.x + (w.saturating_sub(btn_remove.len() as u16)) / 2;
+                    let b2_end = b2_x + btn_remove.len() as u16;
+                    let b3_x = btn_rect.x + w.saturating_sub(btn_cancel.len() as u16 + 2);
+                    let b3_end = b3_x + btn_cancel.len() as u16;
+
+                    if col >= b1_x && col < b1_end {
+                        self.focus = BackgroundFocus::Apply;
+                        return BackgroundConfigAction::Apply(self.build_config());
+                    } else if col >= b2_x && col < b2_end {
+                        self.focus = BackgroundFocus::Remove;
+                        return BackgroundConfigAction::Remove;
+                    } else if col >= b3_x && col < b3_end {
+                        self.focus = BackgroundFocus::Cancel;
+                        return BackgroundConfigAction::Cancel;
+                    }
                 }
             }
         }

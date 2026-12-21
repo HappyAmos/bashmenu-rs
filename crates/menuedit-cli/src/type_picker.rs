@@ -1,10 +1,7 @@
 //! Modal selector for changing menu item types.
 
 use bashmenu_core::t;
-use bashmenu_tui::{
-    compute_modal_inner, get_marquee_slice, is_close_button_clicked, MarqueeTracker,
-    ResolvedThemeStyles,
-};
+use bashmenu_tui::{get_marquee_slice, MarqueeTracker, ResolvedThemeStyles};
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -133,7 +130,26 @@ impl ItemTypePickerModal {
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Option<String>> {
         let dialog_w = 64.min(area.width.saturating_sub(4));
         let dialog_h = (ITEM_TYPES.len() as u16 + 4).min(area.height.saturating_sub(2));
-        let inner = compute_modal_inner(area, dialog_w, dialog_h);
+        let footer_text = format!(
+            " [Enter] {}  [Esc] {} ",
+            t!("common.gutters.select"),
+            t!("common.buttons.cancel")
+        );
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+        let flags = bashmenu_tui::ModalEvalFlags::default()
+            .with_flag("has_footer", true)
+            .with_wrapped_text("footer", &footer_text);
+        let geom = bashmenu_tui::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+        let inner = geom.inner_rect;
+        let body_rect = geom.slot("modal-body").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + 1,
+                inner.width,
+                inner.height.saturating_sub(3),
+            )
+        });
+        let content_h = body_rect.height as usize;
 
         match mouse.kind {
             MouseEventKind::ScrollDown => {
@@ -141,8 +157,7 @@ impl ItemTypePickerModal {
                     self.selected_idx += 1;
                     self.marquee.reset();
                 }
-                let visible_rows = inner.height.saturating_sub(2) as usize;
-                let max_scroll = ITEM_TYPES.len().saturating_sub(visible_rows.max(1));
+                let max_scroll = ITEM_TYPES.len().saturating_sub(content_h.max(1));
                 self.scroll_offset = self.scroll_offset.saturating_add(1).min(max_scroll);
                 None
             }
@@ -155,28 +170,45 @@ impl ItemTypePickerModal {
                 None
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                if is_close_button_clicked(inner, mouse.row, mouse.column) {
+                if bashmenu_tui::is_window_close_button_clicked(
+                    geom.window_rect,
+                    mouse.row,
+                    mouse.column,
+                ) {
                     return Some(None);
                 }
-                let content_h = inner.height.saturating_sub(2) as usize;
-                if mouse.row > inner.y && mouse.row < inner.y + 1 + content_h as u16 {
-                    let clicked_row = (mouse.row - (inner.y + 1)) as usize;
+                if mouse.row >= body_rect.y
+                    && mouse.row < body_rect.y + body_rect.height
+                    && mouse.column >= body_rect.x
+                    && mouse.column < body_rect.x + body_rect.width
+                {
+                    let clicked_row = (mouse.row - body_rect.y) as usize;
                     let target_idx = self.scroll_offset + clicked_row;
                     if target_idx < ITEM_TYPES.len() {
                         self.selected_idx = target_idx;
                         return Some(Some(ITEM_TYPES[target_idx].0.to_string()));
                     }
                 }
-                let footer_y = inner.y + inner.height.saturating_sub(1);
-                if mouse.row == footer_y {
-                    let footer_text = " [Enter] Select  [Esc] Cancel ";
-                    let avail_footer_w = inner.width.saturating_sub(2) as usize;
+                let footer_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                    Rect::new(
+                        inner.x,
+                        inner.y + inner.height.saturating_sub(1),
+                        inner.width,
+                        1,
+                    )
+                });
+                if mouse.row >= footer_rect.y
+                    && mouse.row < footer_rect.y + footer_rect.height
+                    && mouse.column >= footer_rect.x
+                    && mouse.column < footer_rect.x + footer_rect.width
+                {
+                    let avail_footer_w = footer_rect.width.saturating_sub(2) as usize;
                     let clipped_footer: String = footer_text.chars().take(avail_footer_w).collect();
-                    let footer_x = (inner.x + inner.width)
-                        .saturating_sub(clipped_footer.len() as u16 + 1)
-                        .max(inner.x + 1);
+                    let footer_x = (footer_rect.x + footer_rect.width)
+                        .saturating_sub(clipped_footer.chars().count() as u16 + 1)
+                        .max(footer_rect.x + 1);
                     if mouse.column >= footer_x
-                        && mouse.column < footer_x + clipped_footer.len() as u16
+                        && mouse.column < footer_x + clipped_footer.chars().count() as u16
                     {
                         let rel_x = (mouse.column - footer_x) as usize;
                         if let Some(pos) = clipped_footer.find("[Esc]") {

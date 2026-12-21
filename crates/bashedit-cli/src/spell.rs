@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bashmenu_core::t;
-use bashmenu_tui::{compute_modal_inner, is_close_button_clicked, ResolvedThemeStyles, TextInput};
+use bashmenu_tui::{ResolvedThemeStyles, TextInput};
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -842,51 +842,68 @@ impl SpellCheckModal {
             return None;
         }
         let (w, h) = self.dialog_dimensions(area);
-        let inner = compute_modal_inner(area, w, h);
-        if is_close_button_clicked(inner, mouse.row, mouse.column) {
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::SpellCheck);
+        let flags = bashmenu_tui::ModalEvalFlags::default();
+        let geom = bashmenu_tui::solve_modal_in_area(area, w, h, &layout, &flags);
+        if bashmenu_tui::is_window_close_button_clicked(geom.window_rect, mouse.row, mouse.column) {
             return Some(SpellModalAction::Close);
         }
-        let content_x = inner.x + 1;
-        let content_w = inner.width.saturating_sub(2);
-        let list_y = inner.y + 3;
-        let list_h = self.suggestions.len().clamp(1, 8) as u16;
+        let inner = geom.inner_rect;
+        let list_rect = geom.slot("spell-suggestions").unwrap_or_else(|| {
+            Rect::new(
+                inner.x,
+                inner.y + 3,
+                inner.width,
+                inner.height.saturating_sub(6),
+            )
+        });
+        let max_rows = (list_rect.height as usize).min(8);
+        let list_h = self.suggestions.len().min(max_rows) as u16;
         if !self.editing_custom
-            && mouse.row >= list_y
-            && mouse.row < list_y + list_h
-            && mouse.column >= content_x
-            && mouse.column < content_x + content_w
+            && mouse.row >= list_rect.y
+            && mouse.row < list_rect.y + list_h
+            && mouse.column >= list_rect.x
+            && mouse.column < list_rect.x + list_rect.width
         {
-            let idx = (mouse.row - list_y) as usize;
+            let idx = (mouse.row - list_rect.y) as usize;
             if let Some(s) = self.suggestions.get(idx).cloned() {
                 self.selected_idx = idx;
                 self.focused_btn = None;
                 return Some(SpellModalAction::Replace(s));
             }
         }
-        let btn_y = inner.y + inner.height.saturating_sub(3);
-        if mouse.row == btn_y && mouse.column >= content_x && mouse.column < content_x + content_w {
-            let rel_x = (mouse.column - content_x) as usize;
-            let labels = button_labels();
-            let mut cur_x = 0usize;
-            for (idx, lbl) in labels.iter().enumerate() {
-                let end_x = cur_x + lbl.chars().count();
-                if rel_x >= cur_x && rel_x < end_x {
-                    self.focused_btn = Some(idx);
-                    return match idx {
-                        0 => self.selected_suggestion().map(SpellModalAction::Replace),
-                        1 => self.selected_suggestion().map(SpellModalAction::ReplaceAll),
-                        2 => {
-                            self.custom_input = TextInput::new(&self.misspelling.word);
-                            self.editing_custom = true;
-                            None
-                        }
-                        3 => Some(SpellModalAction::IgnoreOnce),
-                        4 => Some(SpellModalAction::IgnoreAll),
-                        5 => Some(SpellModalAction::AddToDict),
-                        _ => Some(SpellModalAction::Close),
-                    };
+        if let Some(btn_rect) = geom.slot("modal-buttons") {
+            if mouse.row == btn_rect.y
+                && mouse.column >= btn_rect.x
+                && mouse.column < btn_rect.x + btn_rect.width
+            {
+                let rel_x = (mouse.column - btn_rect.x) as usize;
+                let labels = button_labels();
+                let mut cur_x = 0usize;
+                for (idx, lbl) in labels.iter().enumerate() {
+                    let lbl_w = lbl.chars().count();
+                    let end_x = cur_x + lbl_w;
+                    if end_x > btn_rect.width as usize {
+                        break;
+                    }
+                    if rel_x >= cur_x && rel_x < end_x {
+                        self.focused_btn = Some(idx);
+                        return match idx {
+                            0 => self.selected_suggestion().map(SpellModalAction::Replace),
+                            1 => self.selected_suggestion().map(SpellModalAction::ReplaceAll),
+                            2 => {
+                                self.custom_input = TextInput::new(&self.misspelling.word);
+                                self.editing_custom = true;
+                                None
+                            }
+                            3 => Some(SpellModalAction::IgnoreOnce),
+                            4 => Some(SpellModalAction::IgnoreAll),
+                            5 => Some(SpellModalAction::AddToDict),
+                            _ => Some(SpellModalAction::Close),
+                        };
+                    }
+                    cur_x = end_x + 1;
                 }
-                cur_x = end_x + 1;
             }
         }
         None
@@ -1377,5 +1394,60 @@ mod tests {
         assert!(at_end.starts_with("\"..."), "got: {at_end}");
         assert!(at_end.ends_with("meadow\""), "got: {at_end}");
         assert!(!at_end.ends_with("...\""), "got: {at_end}");
+    }
+
+    #[test]
+    fn test_spell_check_modal_mouse_clicks_match_html_layout_slots() {
+        let m = Misspelling {
+            row: 0,
+            start_col: 0,
+            end_col: 3,
+            word: "teh".to_string(),
+        };
+        let mut modal = SpellCheckModal::new(
+            m,
+            "teh quick brown fox".to_string(),
+            vec!["the".to_string(), "ten".to_string()],
+        );
+        let area = Rect::new(0, 0, 100, 30);
+        let (w, h) = modal.dialog_dimensions(area);
+        let layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::SpellCheck);
+        let flags = bashmenu_tui::ModalEvalFlags::default();
+        let geom = bashmenu_tui::solve_modal_in_area(area, w, h, &layout, &flags);
+
+        let click = |col: u16, row: u16| MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+
+        // Clicking suggestion row 1 selects "ten"
+        let list_rect = geom.slot("spell-suggestions").expect("spell-suggestions");
+        assert_eq!(
+            modal.handle_mouse(click(list_rect.x + 2, list_rect.y + 1), area),
+            Some(SpellModalAction::Replace("ten".to_string()))
+        );
+
+        // Clicking [R]eplace on solved modal-buttons slot replaces with selected suggestion
+        let btn_rect = geom.slot("modal-buttons").expect("modal-buttons");
+        assert_eq!(
+            modal.handle_mouse(click(btn_rect.x + 1, btn_rect.y), area),
+            Some(SpellModalAction::Replace("ten".to_string()))
+        );
+
+        // Clicking [I]gnore button on solved modal-buttons slot triggers IgnoreOnce
+        let labels = button_labels();
+        let ignore_offset: usize = labels[..3].iter().map(|l| l.chars().count() + 1).sum();
+        assert_eq!(
+            modal.handle_mouse(
+                click(btn_rect.x + ignore_offset as u16 + 1, btn_rect.y),
+                area
+            ),
+            Some(SpellModalAction::IgnoreOnce)
+        );
+
+        // Clicking outside horizontal bounds on button row is ignored
+        assert_eq!(modal.handle_mouse(click(0, btn_rect.y), area), None);
     }
 }

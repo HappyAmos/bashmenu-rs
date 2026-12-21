@@ -1,6 +1,6 @@
 //! Radio selection modal dialog presenting options with radio buttons.
 
-use super::frame::{compute_modal_inner, is_close_button_clicked, render_modal_scrollbar};
+use super::frame::render_modal_scrollbar;
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
@@ -219,20 +219,6 @@ impl RadioModal {
         }
     }
 
-    /// Computes dialog dimensions and inner rect
-    fn compute_layout(&self, area: Rect) -> (Rect, Vec<String>) {
-        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-        let inner = compute_modal_inner(area, dialog_w, dialog_h);
-        let max_w = 64_u16.min(area.width.saturating_sub(4));
-        let avail_w = max_w.saturating_sub(6) as usize;
-        let msg_lines = if avail_w > 0 && !self.message.trim().is_empty() {
-            super::input::wrap_prompt_text(&self.message, avail_w)
-        } else {
-            Vec::new()
-        };
-        (inner, msg_lines)
-    }
-
     /// Returns the target dialog dimensions for this modal.
     pub fn dialog_dimensions(&self, area: Rect) -> (u16, u16) {
         let max_w = 64_u16.min(area.width.saturating_sub(4));
@@ -295,14 +281,19 @@ impl RadioModal {
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
         let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
         let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
-        let (inner_area, msg_lines) = self.compute_layout(area);
 
-        if is_close_button_clicked(inner_area, row, col) {
+        if super::frame::is_window_close_button_clicked(geom.window_rect, row, col) {
             return Some(None);
         }
 
         // Check option clicks inside solved modal-body slot
         let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+        let inner_avail_w = body_rect.width.saturating_sub(2) as usize;
+        let msg_lines = if inner_avail_w > 0 && !self.message.trim().is_empty() {
+            super::input::wrap_prompt_text(&self.message, inner_avail_w)
+        } else {
+            Vec::new()
+        };
         let opt_start_y = body_rect.y + 1 + msg_lines.len() as u16 + 1;
         let visible_opts = (body_rect.y + body_rect.height).saturating_sub(opt_start_y) as usize;
         let max_scroll = self.options.len().saturating_sub(visible_opts);
@@ -328,9 +319,9 @@ impl RadioModal {
         // Check button clicks inside solved modal-buttons slot
         let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
             Rect::new(
-                inner_area.x,
-                inner_area.y + inner_area.height.saturating_sub(2),
-                inner_area.width,
+                geom.inner_rect.x,
+                geom.inner_rect.y + geom.inner_rect.height.saturating_sub(2),
+                geom.inner_rect.width,
                 1,
             )
         });

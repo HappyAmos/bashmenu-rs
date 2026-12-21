@@ -900,26 +900,36 @@ impl ColorPickerModal {
             return None;
         }
 
-        let inner_area = super::frame::compute_modal_inner(area, 72, 23);
-        if super::frame::is_close_button_clicked(inner_area, mouse.row, mouse.column) {
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::ColorPicker);
+        let flags = crate::ModalEvalFlags::default().with_flag(
+            "has_checkboxes",
+            self.show_apply_to_base || !self.bg_palette_256.is_empty(),
+        );
+        let geom = super::frame::solve_modal_in_area(area, 72, 23, &layout, &flags);
+        if super::frame::is_window_close_button_clicked(geom.window_rect, mouse.row, mouse.column) {
             return Some(None);
         }
 
-        let ox = inner_area.x;
-        let oy = inner_area.y;
+        let inner = geom.inner_rect;
+        let ox = inner.x;
+        let oy = inner.y;
         let col = mouse.column;
         let row = mouse.row;
 
-        // 1. Tab Bar interaction on row 0 of inner
-        if row == oy {
-            let t1_start = ox + 1;
-            let t1_end = t1_start + 18;
+        // 1. Tab Bar interaction inside solved color-tabs slot
+        let tabs_rect = geom
+            .slot("color-tabs")
+            .unwrap_or_else(|| Rect::new(ox, oy, inner.width, 1));
+        if row == tabs_rect.y && col >= tabs_rect.x && col < tabs_rect.x + tabs_rect.width {
+            let right_bound = tabs_rect.x + tabs_rect.width;
+            let t1_start = tabs_rect.x;
+            let t1_end = (t1_start + 18).min(right_bound);
             let t2_start = t1_end;
-            let t2_end = t2_start + 16;
+            let t2_end = (t2_start + 16).min(right_bound);
             let t3_start = t2_end;
-            let t3_end = t3_start + 15;
+            let t3_end = (t3_start + 15).min(right_bound);
             let t4_start = t3_end;
-            let t4_end = t4_start + 12;
+            let t4_end = (t4_start + 12).min(right_bound);
 
             if col >= t1_start && col < t1_end {
                 self.tab = ColorPickerTab::Palette256;
@@ -941,35 +951,35 @@ impl ColorPickerModal {
             }
         }
 
-        // 1b. Optional checkboxes on row inner.height - 2
-        let cb_row = oy + inner_area.height.saturating_sub(2);
+        // 1b. Optional checkboxes inside solved color-checkboxes slot
         let shows_derive = self.shows_derive_checkbox();
-        if row == cb_row && (self.show_apply_to_base || shows_derive) {
-            if self.show_apply_to_base && shows_derive {
-                // Both checkboxes share the row:
-                // "[ ] Apply to Base (1:Menu) [F2]" at ox + 1..ox + 32
-                // "[ ] Derive From Background Image [F3]" at ox + 33..ox + 70
-                if col > ox && col < ox + 32 {
-                    self.apply_to_base = !self.apply_to_base;
-                    return None;
-                }
-                if col >= ox + 33 && col < ox + 70 {
-                    self.toggle_derive_from_bg();
-                    return None;
-                }
-            } else if self.show_apply_to_base {
-                let cb_x = ox + 2;
-                let cb_w = 32_u16;
-                if col >= cb_x && col < cb_x + cb_w {
-                    self.apply_to_base = !self.apply_to_base;
-                    return None;
-                }
-            } else if shows_derive {
-                let cb_x = ox + 2;
-                let cb_w = 38_u16;
-                if col >= cb_x && col < cb_x + cb_w {
-                    self.toggle_derive_from_bg();
-                    return None;
+        if (self.show_apply_to_base || shows_derive) && inner.height >= 4 {
+            if let Some(cb_rect) = geom.slot("color-checkboxes") {
+                if row == cb_rect.y && col >= cb_rect.x && col < cb_rect.x + cb_rect.width {
+                    if self.show_apply_to_base && shows_derive {
+                        if col < cb_rect.x + 31 {
+                            self.apply_to_base = !self.apply_to_base;
+                            return None;
+                        }
+                        if col >= cb_rect.x + 32 {
+                            self.toggle_derive_from_bg();
+                            return None;
+                        }
+                    } else if self.show_apply_to_base {
+                        let cb_x = cb_rect.x + 1;
+                        let cb_end = (cb_x + 32).min(cb_rect.x + cb_rect.width);
+                        if col >= cb_x && col < cb_end {
+                            self.apply_to_base = !self.apply_to_base;
+                            return None;
+                        }
+                    } else if shows_derive {
+                        let cb_x = cb_rect.x + 1;
+                        let cb_end = (cb_x + 38).min(cb_rect.x + cb_rect.width);
+                        if col >= cb_x && col < cb_end {
+                            self.toggle_derive_from_bg();
+                            return None;
+                        }
+                    }
                 }
             }
         }
@@ -1058,7 +1068,7 @@ impl ColorPickerModal {
             }
             ColorPickerTab::HexInput => {
                 let start_y = oy + 3;
-                let center_x = ox + (inner_area.width.saturating_sub(44)) / 2;
+                let center_x = ox + (inner.width.saturating_sub(44)) / 2;
 
                 // 1. Text input area & action buttons on row start_y + 2
                 if row == start_y + 2 {
@@ -1118,8 +1128,8 @@ impl ColorPickerModal {
         }
 
         // 3. Status badge / footer interaction on bottom row
-        let badge_y = oy + inner_area.height.saturating_sub(1);
-        if row == badge_y && col >= ox && col < ox + inner_area.width {
+        let badge_y = oy + inner.height.saturating_sub(1);
+        if row == badge_y && col >= ox && col < ox + inner.width {
             let rel_x = (col - ox) as usize;
             match self.tab {
                 ColorPickerTab::Palette256 => {

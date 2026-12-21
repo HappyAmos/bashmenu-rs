@@ -2838,10 +2838,23 @@ fn handle_active_modal(
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| "buffer".to_string());
                     let is_running = is_pid_running(header.pid);
-                    let (dialog_w, dialog_h, _, _, _) =
+                    let (dialog_w, dialog_h, _, info_lines2, opt_lines) =
                         compute_swap_recovery_layout(area, &file_display, header.pid, is_running);
-                    let inner = bashmenu_tui::compute_modal_inner(area, dialog_w, dialog_h);
-                    if bashmenu_tui::is_close_button_clicked(inner, m.row, m.column) {
+                    let modal_layout =
+                        bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+                    let modal_flags = bashmenu_tui::ModalEvalFlags::default();
+                    let geom = bashmenu_tui::solve_modal_in_area(
+                        area,
+                        dialog_w,
+                        dialog_h,
+                        &modal_layout,
+                        &modal_flags,
+                    );
+                    if bashmenu_tui::is_window_close_button_clicked(
+                        geom.window_rect,
+                        m.row,
+                        m.column,
+                    ) {
                         tabs[*tab_idx].cleanup_swap();
                         if tabs.len() == 1 {
                             tabs.clear();
@@ -2856,10 +2869,17 @@ fn handle_active_modal(
                             return true;
                         }
                     }
-                    if m.row == inner.y + 4 {
-                        let rel_x = m.column.saturating_sub(inner.x + 2) as usize;
-                        let opts =
-                            "Press: [R]ecover edits  [D]elete swap  [O]pen read-only  [Q]uit";
+                    let inner = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+                    let opt_start_y = inner.y + 3 + info_lines2.len() as u16;
+                    let opt_end_y = opt_start_y + opt_lines.len() as u16;
+                    if m.row >= opt_start_y
+                        && m.row < opt_end_y
+                        && m.column > inner.x
+                        && m.column < inner.x + inner.width.saturating_sub(1)
+                    {
+                        let opt_row = (m.row - opt_start_y) as usize;
+                        let rel_x = (m.column - (inner.x + 1)) as usize;
+                        let opts = opt_lines.get(opt_row).map(|s| s.as_str()).unwrap_or("");
                         if let Some(pos) = opts.find("[R]") {
                             if rel_x >= pos && rel_x < pos + 16 {
                                 let tab = &mut tabs[*tab_idx];
@@ -2891,7 +2911,7 @@ fn handle_active_modal(
                             }
                         }
                         if let Some(pos) = opts.find("[Q]") {
-                            if rel_x >= pos {
+                            if rel_x >= pos && rel_x < pos + 6 {
                                 tabs[*tab_idx].cleanup_swap();
                                 if tabs.len() == 1 {
                                     tabs.clear();
