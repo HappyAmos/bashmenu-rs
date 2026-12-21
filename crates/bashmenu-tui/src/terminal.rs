@@ -2,7 +2,7 @@
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
@@ -17,7 +17,7 @@ use ratatui::{Frame, Terminal};
 use std::io::{self, BufWriter, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::framebuffer::FramebufferDevice;
 use crate::modals::render_animated_modal_frame;
@@ -518,10 +518,7 @@ impl TerminalGuard {
     /// This prevents pending keystrokes or mouse events accumulated during
     /// long operations from unexpectedly triggering actions upon resumption.
     fn drain_stale_events() {
-        while event::poll(Duration::ZERO).unwrap_or(false) {
-            let _ = event::read();
-        }
-        crate::tty_mouse::drain_queued_events();
+        crate::tty_mouse::drain_all_events();
     }
 
     /// Suspends terminal raw mode while remaining on alternate screen.

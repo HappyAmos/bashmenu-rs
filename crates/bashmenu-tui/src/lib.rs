@@ -11,6 +11,7 @@ pub mod gutter;
 pub mod kitty_fb_console;
 pub mod kitty_graphics;
 pub mod layout;
+pub mod linux_tty_input;
 pub mod markdown;
 pub mod marquee;
 pub mod menu_view;

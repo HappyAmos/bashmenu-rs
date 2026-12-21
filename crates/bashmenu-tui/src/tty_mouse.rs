@@ -269,19 +269,48 @@ pub fn drain_queued_events() {
     }
 }
 
+/// Clears all buffered terminal keyboard events (from either the bare Linux
+/// TTY raw reader or `crossterm`) as well as any queued TTY mouse events.
+pub fn drain_all_events() {
+    if crate::linux_tty_input::is_enabled() {
+        crate::linux_tty_input::drain();
+    } else {
+        while event::poll(Duration::ZERO).unwrap_or(false) {
+            let _ = event::read();
+        }
+    }
+    drain_queued_events();
+}
+
+fn poll_backend_event(timeout: Duration) -> io::Result<bool> {
+    if crate::linux_tty_input::is_enabled() {
+        crate::linux_tty_input::poll(timeout)
+    } else {
+        event::poll(timeout)
+    }
+}
+
+fn read_backend_event() -> io::Result<Event> {
+    if crate::linux_tty_input::is_enabled() {
+        crate::linux_tty_input::read()
+    } else {
+        event::read().map(augment_event_with_linux_tty_modifiers)
+    }
+}
+
 /// Polls for an available terminal or Linux TTY mouse event up to `timeout`.
 ///
 /// Outside a Linux virtual console (or when no TTY mouse backend is active),
 /// this delegates directly to [`crossterm::event::poll`] with zero overhead.
 pub fn poll_event(timeout: Duration) -> io::Result<bool> {
     if !is_active() {
-        return event::poll(timeout);
+        return poll_backend_event(timeout);
     }
     if has_pending_tty_event() {
         return Ok(true);
     }
     if timeout.is_zero() {
-        return event::poll(Duration::ZERO);
+        return poll_backend_event(Duration::ZERO);
     }
 
     let deadline = Instant::now() + timeout;
@@ -295,7 +324,7 @@ pub fn poll_event(timeout: Duration) -> io::Result<bool> {
             return Ok(false);
         }
         let step = (deadline - now).min(SLICE);
-        if event::poll(step)? {
+        if poll_backend_event(step)? {
             return Ok(true);
         }
     }
@@ -305,19 +334,20 @@ pub fn poll_event(timeout: Duration) -> io::Result<bool> {
 ///
 /// Outside a Linux virtual console (or when no TTY mouse backend is active),
 /// this delegates directly to [`crossterm::event::read`]. On a bare Linux
-/// virtual console, navigation and function key events are augmented with the
-/// live kernel shift-state bitmask (`TIOCLINUX` `GETSHIFTSTATE`) so `Shift+Arrow`,
-/// `Ctrl+Arrow`, and `Shift+Home/End` carry their modifiers.
+/// virtual console, keyboard events are decoded via [`crate::linux_tty_input`]
+/// with the live kernel shift-state bitmask (`TIOCLINUX` `GETSHIFTSTATE`) so
+/// `Shift+Arrow`, `Ctrl+Arrow`, `Shift+Home/End`, and `Shift+F1`..`Shift+F10`
+/// arrive accurately without `crossterm`'s CSI tilde collisions.
 pub fn read_event() -> io::Result<Event> {
     if !is_active() {
-        return event::read().map(augment_event_with_linux_tty_modifiers);
+        return read_backend_event();
     }
     loop {
         if let Some(ev) = pop_tty_event() {
             return Ok(ev);
         }
-        if event::poll(Duration::from_millis(15))? {
-            return event::read().map(augment_event_with_linux_tty_modifiers);
+        if poll_backend_event(Duration::from_millis(15))? {
+            return read_backend_event();
         }
     }
 }
@@ -359,6 +389,16 @@ pub fn augment_linux_tty_key_modifiers(event: Event, shift_state: u8) -> Event {
         }
         other => other,
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn is_true_linux_console() -> bool {
+    platform::is_true_linux_console()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn query_console_shift_state_raw() -> Option<u8> {
+    platform::query_console_shift_state()
 }
 
 #[cfg(target_os = "linux")]
@@ -1714,7 +1754,7 @@ mod platform {
         })
     }
 
-    fn is_true_linux_console() -> bool {
+    pub(crate) fn is_true_linux_console() -> bool {
         let term = std::env::var("TERM").ok();
         let xdg = std::env::var("XDG_SESSION_TYPE").ok();
         let display = std::env::var("DISPLAY").ok();
