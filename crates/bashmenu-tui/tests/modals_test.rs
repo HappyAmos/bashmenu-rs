@@ -3567,3 +3567,70 @@ fn test_input_modal_tab_and_arrow_focus_flow_and_toggle_width() {
         "Cancel button must not clip:\n{rendered}"
     );
 }
+
+#[test]
+fn test_color_picker_background_and_help_modal_mouse_hit_testing() {
+    use bashmenu_tui::{
+        active_modal_layout, solve_modal_in_area, BackgroundConfigAction, BackgroundConfigModal,
+        ColorPickerModal, HelpModal, ModalEvalFlags, ModalLayoutKind,
+    };
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::style::Color;
+
+    let area = Rect::new(0, 0, 100, 30);
+    let click = |col: u16, row: u16| MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: col,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    // 1. ColorPickerModal: swatch (0, 0) must align with geom.inner_rect.x + 2 (respecting padding)
+    let mut cp = ColorPickerModal::new("Pick Color", Color::Indexed(15));
+    let cp_layout = active_modal_layout(ModalLayoutKind::ColorPicker);
+    let cp_geom = solve_modal_in_area(area, 72, 23, &cp_layout, &ModalEvalFlags::default());
+    let cp_gx = cp_geom.inner_rect.x + 2;
+    let cp_gy = cp_geom.inner_rect.y + 2;
+    // Clicking 1 col left of geom.inner_rect.x + 2 (old unpadded coordinate) must NOT select swatch 0
+    assert_eq!(cp.handle_mouse(click(cp_gx - 1, cp_gy), area), None);
+    // Clicking exact swatch (0, 0) selects Color::Indexed(0)
+    assert_eq!(
+        cp.handle_mouse(click(cp_gx, cp_gy), area),
+        Some(Some(Color::Indexed(0)))
+    );
+
+    // 2. BackgroundConfigModal: buttons on solved modal-buttons slot & out-of-bounds clicks ignored
+    let mut bg = BackgroundConfigModal::new(None);
+    let bg_layout = active_modal_layout(ModalLayoutKind::Background);
+    let bg_geom = solve_modal_in_area(area, 68, 16, &bg_layout, &ModalEvalFlags::default());
+    let img_rect = bg_geom.slot("bg-image").expect("bg-image");
+    // Out-of-bounds click on scaling row (row y_start + 3, col 0) must not mutate scaling
+    assert_eq!(
+        bg.handle_mouse(click(0, img_rect.y + 3), area),
+        BackgroundConfigAction::None
+    );
+    // Clicking [ Cancel ] on solved modal-buttons slot returns Cancel
+    let btn_rect = bg_geom.slot("modal-buttons").expect("modal-buttons");
+    assert_eq!(
+        bg.handle_mouse(
+            click(btn_rect.x + btn_rect.width.saturating_sub(4), btn_rect.y),
+            area
+        ),
+        BackgroundConfigAction::Cancel
+    );
+
+    // 3. HelpModal: clicking outside horizontal bounds on footer row must NOT close modal
+    let mut help = HelpModal::new("Help", "Some help text");
+    let dialog_w = ((area.width as f32 * 0.90) as u16)
+        .min(area.width.saturating_sub(4))
+        .max(20);
+    let dialog_h = (area.height.saturating_sub(2)).max(10);
+    let help_layout = active_modal_layout(ModalLayoutKind::Universal);
+    let help_flags = ModalEvalFlags::default()
+        .with_flag("has_footer", true)
+        .with_height("footer", 2);
+    let help_geom = solve_modal_in_area(area, dialog_w, dialog_h, &help_layout, &help_flags);
+    let footer_rect = help_geom.slot("modal-footer").expect("modal-footer");
+    assert!(!help.handle_mouse(click(0, footer_rect.y), area));
+    assert!(help.handle_mouse(click(footer_rect.x + 2, footer_rect.y), area));
+}

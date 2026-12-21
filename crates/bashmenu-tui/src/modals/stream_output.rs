@@ -1,7 +1,6 @@
 //! Modal window displaying real-time streaming output or an embedded VT100
 //! interactive terminal for a running command.
 
-use super::frame::is_close_button_clicked;
 use crate::ansi::ansi_to_line;
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::t;
@@ -536,9 +535,6 @@ impl StreamOutputModal {
 
     /// Handles mouse events
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> StreamOutputAction {
-        let (dialog_w, dialog_h) = self.calculate_dialog_dimensions(area);
-        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
-
         match mouse.kind {
             MouseEventKind::ScrollUp => {
                 self.scroll_up(3);
@@ -549,11 +545,43 @@ impl StreamOutputModal {
                 StreamOutputAction::None
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                let footer_y = inner.y + inner.height.saturating_sub(1);
-                if is_close_button_clicked(inner, mouse.row, mouse.column)
-                    || (mouse.row == footer_y
-                        && mouse.column >= inner.x
-                        && mouse.column < inner.x + inner.width)
+                let (dialog_w, dialog_h) = self.calculate_dialog_dimensions(area);
+                let footer_text = if self.is_running {
+                    t!("bashmenu.stream_running")
+                } else if let Some(code) = self.exit_code {
+                    if code == 0 {
+                        t!("bashmenu.stream_completed")
+                    } else {
+                        t!("bashmenu.stream_failed", code => code)
+                    }
+                } else {
+                    t!("bashmenu.stream_scroll")
+                };
+                let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+                let flags = crate::ModalEvalFlags::default()
+                    .with_flag("has_header", self.show_command)
+                    .with_flag("has_footer", true)
+                    .with_height("header", 1)
+                    .with_wrapped_text("footer", footer_text.as_str());
+                let geom =
+                    super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+                let footer_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                    Rect::new(
+                        geom.inner_rect.x,
+                        geom.inner_rect.y + geom.inner_rect.height.saturating_sub(1),
+                        geom.inner_rect.width,
+                        1,
+                    )
+                });
+                let in_footer = mouse.row >= footer_rect.y
+                    && mouse.row < footer_rect.y + footer_rect.height
+                    && mouse.column >= footer_rect.x
+                    && mouse.column < footer_rect.x + footer_rect.width;
+                if super::frame::is_window_close_button_clicked(
+                    geom.window_rect,
+                    mouse.row,
+                    mouse.column,
+                ) || in_footer
                 {
                     self.terminate();
                     StreamOutputAction::Close

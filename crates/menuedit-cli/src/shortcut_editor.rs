@@ -367,14 +367,35 @@ impl KeyCaptureModal {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let box_w = area.width.saturating_sub(8).clamp(46, 68);
             let box_h = 13;
-            let inner = compute_modal_inner(area, box_w, box_h);
-            if is_close_button_clicked(inner, mouse.row, mouse.column) {
+            let footer = "[ENTER] Accept Binding    [ESC] Cancel";
+            let layout =
+                bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+            let flags = bashmenu_tui::ModalEvalFlags::default()
+                .with_flag("has_footer", true)
+                .with_wrapped_text("footer", footer);
+            let geom = bashmenu_tui::solve_modal_in_area(area, box_w, box_h, &layout, &flags);
+            if bashmenu_tui::is_window_close_button_clicked(
+                geom.window_rect,
+                mouse.row,
+                mouse.column,
+            ) {
                 return Some(None);
             }
-            let footer_y = inner.y + inner.height.saturating_sub(1);
-            if mouse.row == footer_y {
-                let avail_w = inner.width.saturating_sub(2) as usize;
-                let footer = "[ENTER] Accept Binding    [ESC] Cancel";
+            let inner = geom.inner_rect;
+            let foot_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(1),
+                    inner.width,
+                    1,
+                )
+            });
+            if mouse.row >= foot_rect.y
+                && mouse.row < foot_rect.y + foot_rect.height
+                && mouse.column >= foot_rect.x
+                && mouse.column < foot_rect.x + foot_rect.width
+            {
+                let avail_w = foot_rect.width.saturating_sub(2) as usize;
                 let fw = footer.len();
                 let footer_text: String = if fw <= avail_w {
                     footer.to_string()
@@ -382,11 +403,11 @@ impl KeyCaptureModal {
                     let short_footer = "[ENTER] Accept  [ESC] Cancel";
                     short_footer.chars().take(avail_w).collect()
                 };
-                let fx = inner.x + inner.width.saturating_sub(footer_text.len() as u16) / 2;
-                let mid = inner.x + inner.width / 2;
+                let fx = foot_rect.x + foot_rect.width.saturating_sub(footer_text.len() as u16) / 2;
+                let mid = foot_rect.x + foot_rect.width / 2;
                 if mouse.column >= mid {
                     return Some(None);
-                } else if mouse.column >= fx.min(inner.x + 2) {
+                } else if mouse.column >= fx.min(foot_rect.x + 2) {
                     match validate_key_spec(&self.captured_key, self.is_leader_def) {
                         Ok(valid) => return Some(Some(valid)),
                         Err(err) => {
@@ -617,7 +638,10 @@ impl LeaderSettingsModal {
             }
 
             // Show hint checkbox
-            if mouse.row == toggle_y {
+            if mouse.row == toggle_y
+                && mouse.column >= inner.x
+                && mouse.column < inner.x + inner.width
+            {
                 self.focus_idx = 3;
                 self.show_hint = !self.show_hint;
                 return LeaderSettingsAction::None;
@@ -648,7 +672,10 @@ impl LeaderSettingsModal {
             // Footer line 2
             if let Some(foot_rect) = geom.slot("modal-footer") {
                 let f2_y = foot_rect.y + foot_rect.height.saturating_sub(1);
-                if mouse.row == f2_y {
+                if mouse.row == f2_y
+                    && mouse.column >= foot_rect.x
+                    && mouse.column < foot_rect.x + foot_rect.width
+                {
                     let mid = foot_rect.x + foot_rect.width / 2;
                     if mouse.column >= mid {
                         return LeaderSettingsAction::Cancel;
@@ -1142,6 +1169,9 @@ impl ShortcutEditModal {
             let frame_inner = compute_modal_inner(area, box_w, box_h);
             if is_close_button_clicked(frame_inner, mouse.row, mouse.column) {
                 return ShortcutEditAction::Cancel;
+            }
+            if mouse.column < inner.x || mouse.column >= inner.x + inner.width {
+                return ShortcutEditAction::None;
             }
 
             let field_x = inner.x + 19;
