@@ -101,9 +101,10 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 ```
 
 This installs the rolling `nightly` pre-release (Linux
-`x86_64-unknown-linux-musl`, built manually from `dev` via
-`.github/workflows/nightly-release.yml`). It is marked as a GitHub pre-release
-so default `get.sh` installs stay on the latest stable release.
+`x86_64-unknown-linux-musl`, built automatically on pushes to `dev` and
+dispatchable manually via `.github/workflows/nightly-release.yml`). It is marked
+as a GitHub pre-release so default `get.sh` installs stay on the latest stable
+release.
 
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the
@@ -184,6 +185,14 @@ Prerequisites:
 - Linux, macOS, Windows, FreeBSD, or WSL.
 - Rust toolchain (1.80+ recommended): [https://rustup.rs](https://rustup.rs)
   (required when building from source).
+- C compiler and linker toolchain (required by Cargo when building native
+  dependencies from source):
+  - **Debian / Ubuntu:** `sudo apt install build-essential`
+  - **Arch Linux:** `sudo pacman -S base-devel`
+  - **Fedora / RHEL:** `sudo dnf install gcc` (or
+    `sudo dnf groupinstall "Development Tools"` / `@development-tools`)
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+  - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
 - Many of the provided scripts include their own requirements; most will let
   you know if something is missing.
 
@@ -310,8 +319,8 @@ the TUI text layer:
   so menu background cells (`Color::Reset`) stay transparent over the image
   while modals, toasts, and highlight bars remain solid and opaque on top.
 - **Caching & cleanup:** Cached per terminal size, pixel dimensions, theme
-  background, and wallpaper config, and cleared automatically on suspend or
-  exit.
+  background, and wallpaper config, automatically re-synced after terminal
+  resize or maximize, and cleared automatically on suspend or exit.
 - **Opt-out:** Set `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to fall back to
   Unicode half-block or quarter-block rendering.
 
@@ -341,9 +350,11 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
 - **Framebuffer graphics (`/dev/fb0`):** Pass `-i` / `--image` (or set
   `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
   wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
-  `BASHMENU_FB_FONT`). `bmpager` automatically uses `/dev/fb0` TrueColor
-  rendering with single-pass inline pixel PNGs on Linux consoles, and `bm-kitty`
-  (or `execution_mode: kitty_console`) runs Kitty Graphics Protocol apps on
+  `BASHMENU_FB_FONT`), with automatic full-screen repaint when switching back
+  to the virtual console (e.g., from `tty7` to `tty1`). `bmpager`
+  automatically uses `/dev/fb0` TrueColor rendering with single-pass inline
+  pixel PNGs on Linux consoles, and `bm-kitty` (or
+  `execution_mode: kitty_console`) runs Kitty Graphics Protocol apps on
   `/dev/fb0` with native passthrough in Kitty, Ghostty, and WezTerm.
 - **Virtual console mouse support:** Works automatically across all seven
   interactive TUI tools (`bashmenu`, `bm-kitty`, `bashedit`, `menuedit`,
@@ -458,18 +469,21 @@ and BBCode.
 This is a notebook. Notebooks are just YAML files. They can hold as many
 individual notes as you like, and you can have as many notebooks as you want.
 Notes use Markdown for formatting. When you first open a note, it's in View
-mode, where you can interact with checkboxes if you use it like a TODO list.
-You can press `<e>` to open the note editor.
+mode, where you can toggle checkboxes (`Space`, or click once to focus and
+click again to toggle) if you use it like a TODO list. You can press `<e>` to
+open the note editor (which also supports `Ctrl+Space` sticky mark mode).
 
 ![BashEdit](assets/images/bashedit-syntax.png)
 
 This is BashEdit, a built-in text editor. It's pretty simple, easy to theme,
-and comes with a couple of useful shortcuts, such as an ASCII reference, a list
-of built-in placeholders and macros, and a Markdown reference. Being an editor,
-it includes auto-indent, a whitespace visibility toggle, tab-to-spaces, word
-wrap, a multi-tab workspace, and a hotkey to launch the built-in pager
-(`bmpager`) to preview rendered Markdown. BashMenu supports common `Ctrl+C`,
-`Ctrl+V`, `Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard shortcuts.
+and comes with useful shortcuts: an ASCII reference (`F3`), a 4-tab Color
+Picker (`F4`), a list of built-in placeholders and macros (`F5`), and a
+Markdown reference (`F8`). Being an editor, it includes auto-indent, a
+whitespace visibility toggle, tab-to-spaces, word wrap, a multi-tab workspace,
+`Ctrl+Space` sticky mark mode, and hotkeys to launch the built-in pager
+(`bmpager`) to preview rendered Markdown (`F6` safe preview, or `Shift+F6` to
+allow `{command:...}` expansion). BashMenu supports common `Ctrl+C`, `Ctrl+V`,
+`Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard shortcuts.
 
 ![Interactive Markdown Form](assets/images/interactive-markdown-form.png)
 

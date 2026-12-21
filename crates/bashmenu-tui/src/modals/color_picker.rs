@@ -1959,3 +1959,124 @@ impl ColorPickerModal {
         );
     }
 }
+
+/// Formats a [`Color`] returned by [`ColorPickerModal`] into its canonical
+/// BashMenu color code string for insertion into text/YAML files:
+/// - `Color::Indexed(n)` → `"{n}"` (e.g. `"196"`)
+/// - `Color::Rgb(r, g, b)` → `"#{r:02x}{g:02x}{b:02x}"` (e.g. `"#ff5500"`)
+/// - `Color::Reset` → `"-1"`
+/// - Named ANSI colors → canonical 0..=15 index string
+pub fn format_picker_color_code(color: Color) -> String {
+    match color {
+        Color::Reset => "-1".to_string(),
+        Color::Indexed(code) => code.to_string(),
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Color::Black => "0".to_string(),
+        Color::Red => "1".to_string(),
+        Color::Green => "2".to_string(),
+        Color::Yellow => "3".to_string(),
+        Color::Blue => "4".to_string(),
+        Color::Magenta => "5".to_string(),
+        Color::Cyan => "6".to_string(),
+        Color::Gray => "7".to_string(),
+        Color::DarkGray => "8".to_string(),
+        Color::LightRed => "9".to_string(),
+        Color::LightGreen => "10".to_string(),
+        Color::LightYellow => "11".to_string(),
+        Color::LightBlue => "12".to_string(),
+        Color::LightMagenta => "13".to_string(),
+        Color::LightCyan => "14".to_string(),
+        Color::White => "15".to_string(),
+    }
+}
+
+/// Normalizes named ANSI `Color::Black..=Color::White` variants to canonical
+/// `Color::Indexed(0..=15)` so theme swatches match [`ColorPickerModal`] indices.
+fn normalize_swatch_color(color: Color) -> Option<Color> {
+    match color {
+        Color::Reset => None,
+        Color::Indexed(c) => Some(Color::Indexed(c)),
+        Color::Rgb(r, g, b) => Some(Color::Rgb(r, g, b)),
+        Color::Black => Some(Color::Indexed(0)),
+        Color::Red => Some(Color::Indexed(1)),
+        Color::Green => Some(Color::Indexed(2)),
+        Color::Yellow => Some(Color::Indexed(3)),
+        Color::Blue => Some(Color::Indexed(4)),
+        Color::Magenta => Some(Color::Indexed(5)),
+        Color::Cyan => Some(Color::Indexed(6)),
+        Color::Gray => Some(Color::Indexed(7)),
+        Color::DarkGray => Some(Color::Indexed(8)),
+        Color::LightRed => Some(Color::Indexed(9)),
+        Color::LightGreen => Some(Color::Indexed(10)),
+        Color::LightYellow => Some(Color::Indexed(11)),
+        Color::LightBlue => Some(Color::Indexed(12)),
+        Color::LightMagenta => Some(Color::Indexed(13)),
+        Color::LightCyan => Some(Color::Indexed(14)),
+        Color::White => Some(Color::Indexed(15)),
+    }
+}
+
+/// Recursively collects concrete (non-inherit) colors from a JSON theme value.
+fn collect_colors_from_json(
+    val: &serde_json::Value,
+    seen: &mut std::collections::HashSet<Color>,
+    out: &mut Vec<Color>,
+) {
+    match val {
+        serde_json::Value::Object(map) => {
+            for v in map.values() {
+                collect_colors_from_json(v, seen, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_colors_from_json(item, seen, out);
+            }
+        }
+        _ => {
+            if let Some(raw) =
+                crate::style::parse_color_value_with_tier(val, crate::style::ColorTier::TrueColor)
+            {
+                if let Some(norm) = normalize_swatch_color(raw) {
+                    if seen.insert(norm) {
+                        out.push(norm);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Collects all unique concrete colors defined in `theme` across its primary
+/// palette (`colors_256` / `colors_16` / `colors_8`) and all nested activity
+/// override maps, skipping `-1` / inherit values and sorting visually
+/// (grayscale dark-to-light, then chromatic by hue bucket and luminance).
+pub fn collect_theme_colors(theme: &bashmenu_core::Theme) -> Vec<Color> {
+    let mut seen = std::collections::HashSet::new();
+    let mut colors = Vec::new();
+
+    let palette_map = theme
+        .colors_256
+        .as_ref()
+        .or(theme.colors_16.as_ref())
+        .or(theme.colors_8.as_ref());
+    if let Some(map) = palette_map {
+        for v in map.values() {
+            collect_colors_from_json(v, &mut seen, &mut colors);
+        }
+    }
+
+    colors.sort_by_key(|&c| {
+        let (r, g, b) = color_to_rgb(c);
+        let (h, s, _v) = rgb_to_hsv(r, g, b);
+        let lum = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
+        let is_chromatic = u8::from(s >= 0.08);
+        let hue_bucket = if is_chromatic == 1 {
+            ((h / 15.0).floor() as u16) % 24
+        } else {
+            0
+        };
+        (is_chromatic, hue_bucket, lum, r, g, b)
+    });
+    colors
+}

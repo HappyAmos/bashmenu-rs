@@ -76,27 +76,32 @@ shortcuts:
   execution_mode: console
   quiet: false
   alt_buffer: true
+  show_in_gutter: false
 - key: <leader> c
   description: Calulator
   type: builtin
   action: "{calculator}"
+  show_in_gutter: false
 - key: <leader> e
   description: Browse & Edit File
   type: editor
   file: "{file_picker:path={config_dir}}"
   tabstop: 4
+  show_in_gutter: false
 - key: <leader> g
   description: Git Status Summary
   type: command
   action: git -C {dev_dir} status -sb
   execution_mode: streaming
   window_percent: 60
+  show_in_gutter: false
 - key: <leader> i
   description: System Status Toast
   type: toast
   action: "Host: {host} | IP: {localip} | Battery: {battery}"
   title: System Status
   timeout: 4.0
+  show_in_gutter: false
 - key: <leader> k
   description: KCChase Screensaver
   type: command
@@ -105,12 +110,14 @@ shortcuts:
   execution_mode: console
   quiet: true
   alt_buffer: true
+  show_in_gutter: false
 - key: <leader> p
   description: Ping Target Host
   type: command
   action: ping -c 4 {param:prompt=Enter Host or IP:}
   execution_mode: streaming
   window_percent: 70
+  show_in_gutter: false
 - key: <leader> t
   description: Interactive Shell
   type: command
@@ -118,3 +125,4 @@ shortcuts:
   execution_mode: console
   quiet: true
   alt_buffer: false
+  show_in_gutter: false

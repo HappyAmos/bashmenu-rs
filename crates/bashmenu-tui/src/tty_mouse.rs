@@ -269,19 +269,48 @@ pub fn drain_queued_events() {
     }
 }
 
+/// Clears all buffered terminal keyboard events (from either the bare Linux
+/// TTY raw reader or `crossterm`) as well as any queued TTY mouse events.
+pub fn drain_all_events() {
+    if crate::linux_tty_input::is_enabled() {
+        crate::linux_tty_input::drain();
+    } else {
+        while event::poll(Duration::ZERO).unwrap_or(false) {
+            let _ = event::read();
+        }
+    }
+    drain_queued_events();
+}
+
+fn poll_backend_event(timeout: Duration) -> io::Result<bool> {
+    if crate::linux_tty_input::is_enabled() {
+        crate::linux_tty_input::poll(timeout)
+    } else {
+        event::poll(timeout)
+    }
+}
+
+fn read_backend_event() -> io::Result<Event> {
+    if crate::linux_tty_input::is_enabled() {
+        crate::linux_tty_input::read()
+    } else {
+        event::read().map(augment_event_with_linux_tty_modifiers)
+    }
+}
+
 /// Polls for an available terminal or Linux TTY mouse event up to `timeout`.
 ///
 /// Outside a Linux virtual console (or when no TTY mouse backend is active),
 /// this delegates directly to [`crossterm::event::poll`] with zero overhead.
 pub fn poll_event(timeout: Duration) -> io::Result<bool> {
     if !is_active() {
-        return event::poll(timeout);
+        return poll_backend_event(timeout);
     }
     if has_pending_tty_event() {
         return Ok(true);
     }
     if timeout.is_zero() {
-        return event::poll(Duration::ZERO);
+        return poll_backend_event(Duration::ZERO);
     }
 
     let deadline = Instant::now() + timeout;
@@ -295,7 +324,7 @@ pub fn poll_event(timeout: Duration) -> io::Result<bool> {
             return Ok(false);
         }
         let step = (deadline - now).min(SLICE);
-        if event::poll(step)? {
+        if poll_backend_event(step)? {
             return Ok(true);
         }
     }
@@ -304,19 +333,108 @@ pub fn poll_event(timeout: Duration) -> io::Result<bool> {
 /// Reads the next terminal or Linux TTY mouse event, blocking until one arrives.
 ///
 /// Outside a Linux virtual console (or when no TTY mouse backend is active),
-/// this delegates directly to [`crossterm::event::read`].
+/// this delegates directly to [`crossterm::event::read`]. On a bare Linux
+/// virtual console, keyboard events are decoded via [`crate::linux_tty_input`]
+/// with the live kernel shift-state bitmask (`TIOCLINUX` `GETSHIFTSTATE`) so
+/// `Shift+Arrow`, `Ctrl+Arrow`, `Shift+Home/End`, and `Shift+F1`..`Shift+F10`
+/// arrive accurately without `crossterm`'s CSI tilde collisions.
 pub fn read_event() -> io::Result<Event> {
     if !is_active() {
-        return event::read();
+        return read_backend_event();
     }
     loop {
         if let Some(ev) = pop_tty_event() {
             return Ok(ev);
         }
-        if event::poll(Duration::from_millis(15))? {
-            return event::read();
+        if poll_backend_event(Duration::from_millis(15))? {
+            return read_backend_event();
         }
     }
+}
+
+/// Pure helper that applies Linux console `TIOCL_GETSHIFTSTATE` modifier bits
+/// (Shift = bit 0, Ctrl = bit 2, Alt = bit 3) onto navigation and function keys
+/// whose modifiers are stripped by the Linux virtual console driver.
+pub fn augment_linux_tty_key_modifiers(event: Event, shift_state: u8) -> Event {
+    match event {
+        Event::Key(mut k) => {
+            let is_nav_or_fn = matches!(
+                k.code,
+                crossterm::event::KeyCode::Left
+                    | crossterm::event::KeyCode::Right
+                    | crossterm::event::KeyCode::Up
+                    | crossterm::event::KeyCode::Down
+                    | crossterm::event::KeyCode::Home
+                    | crossterm::event::KeyCode::End
+                    | crossterm::event::KeyCode::PageUp
+                    | crossterm::event::KeyCode::PageDown
+                    | crossterm::event::KeyCode::Insert
+                    | crossterm::event::KeyCode::Delete
+                    | crossterm::event::KeyCode::Tab
+                    | crossterm::event::KeyCode::BackTab
+                    | crossterm::event::KeyCode::F(_)
+            );
+            if is_nav_or_fn {
+                if (shift_state & GPM_MOD_SHIFT) != 0 {
+                    k.modifiers |= KeyModifiers::SHIFT;
+                }
+                if (shift_state & GPM_MOD_CTRL) != 0 {
+                    k.modifiers |= KeyModifiers::CONTROL;
+                }
+                if (shift_state & GPM_MOD_ALT) != 0 {
+                    k.modifiers |= KeyModifiers::ALT;
+                }
+            }
+            Event::Key(k)
+        }
+        other => other,
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn is_true_linux_console() -> bool {
+    platform::is_true_linux_console()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn query_console_shift_state_raw() -> Option<u8> {
+    platform::query_console_shift_state()
+}
+
+#[cfg(target_os = "linux")]
+fn augment_event_with_linux_tty_modifiers(event: Event) -> Event {
+    let needs_query = matches!(
+        &event,
+        Event::Key(k)
+            if matches!(
+                k.code,
+                crossterm::event::KeyCode::Left
+                    | crossterm::event::KeyCode::Right
+                    | crossterm::event::KeyCode::Up
+                    | crossterm::event::KeyCode::Down
+                    | crossterm::event::KeyCode::Home
+                    | crossterm::event::KeyCode::End
+                    | crossterm::event::KeyCode::PageUp
+                    | crossterm::event::KeyCode::PageDown
+                    | crossterm::event::KeyCode::Insert
+                    | crossterm::event::KeyCode::Delete
+                    | crossterm::event::KeyCode::Tab
+                    | crossterm::event::KeyCode::BackTab
+                    | crossterm::event::KeyCode::F(_)
+            )
+    );
+    if !needs_query {
+        return event;
+    }
+    if let Some(shift_state) = platform::query_console_shift_state() {
+        return augment_linux_tty_key_modifiers(event, shift_state);
+    }
+    event
+}
+
+#[cfg(not(target_os = "linux"))]
+fn augment_event_with_linux_tty_modifiers(event: Event) -> Event {
+    event
 }
 
 // ============================================================================
@@ -1636,7 +1754,7 @@ mod platform {
         })
     }
 
-    fn is_true_linux_console() -> bool {
+    pub(crate) fn is_true_linux_console() -> bool {
         let term = std::env::var("TERM").ok();
         let xdg = std::env::var("XDG_SESSION_TYPE").ok();
         let display = std::env::var("DISPLAY").ok();
@@ -1651,6 +1769,28 @@ mod platform {
             false,
         );
         is_console
+    }
+
+    /// Queries the live Linux virtual console modifier bitmask via
+    /// `TIOCLINUX` subcode 6 (`TIOCL_GETSHIFTSTATE`).
+    pub(super) fn query_console_shift_state() -> Option<u8> {
+        if !is_true_linux_console() {
+            return None;
+        }
+        // TIOCL_GETSHIFTSTATE = 6
+        let mut subcode: u8 = 6;
+        let rc = unsafe {
+            libc::ioctl(
+                libc::STDIN_FILENO,
+                libc::TIOCLINUX as _,
+                &mut subcode as *mut u8,
+            )
+        };
+        if rc == 0 {
+            Some(subcode)
+        } else {
+            None
+        }
     }
 
     fn should_enable_tty_mouse() -> bool {
@@ -1965,5 +2105,42 @@ mod tests {
         assert_eq!(parse_tty_vc_number("/dev/tty0"), None);
         assert_eq!(parse_tty_vc_number("/dev/pts/0"), None);
         assert_eq!(parse_tty_vc_number("/dev/ttyS0"), None);
+    }
+
+    #[test]
+    fn test_augment_linux_tty_key_modifiers() {
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        let ev = Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        let augmented = augment_linux_tty_key_modifiers(ev, GPM_MOD_SHIFT);
+        match augmented {
+            Event::Key(k) => {
+                assert_eq!(k.code, KeyCode::Up);
+                assert!(k.modifiers.contains(KeyModifiers::SHIFT));
+                assert!(!k.modifiers.contains(KeyModifiers::CONTROL));
+            }
+            other => panic!("expected key event, got {other:?}"),
+        }
+
+        let ev_ctrl = Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        let augmented_ctrl = augment_linux_tty_key_modifiers(ev_ctrl, GPM_MOD_CTRL);
+        match augmented_ctrl {
+            Event::Key(k) => {
+                assert_eq!(k.code, KeyCode::Right);
+                assert!(k.modifiers.contains(KeyModifiers::CONTROL));
+            }
+            other => panic!("expected key event, got {other:?}"),
+        }
+
+        // Plain character keys must not be altered
+        let ev_char = Event::Key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
+        let untouched = augment_linux_tty_key_modifiers(ev_char, GPM_MOD_SHIFT);
+        match untouched {
+            Event::Key(k) => {
+                assert_eq!(k.code, KeyCode::Char('A'));
+                assert_eq!(k.modifiers, KeyModifiers::NONE);
+            }
+            other => panic!("expected key event, got {other:?}"),
+        }
     }
 }

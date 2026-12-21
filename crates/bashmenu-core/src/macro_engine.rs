@@ -682,11 +682,17 @@ impl<'a> MacroContext<'a> {
     /// Loads a user-specified Markdown file with optional YAML frontmatter
     /// (`title`, `width`, `height`), expands placeholders and `~` in `path_expr`,
     /// and interpolates placeholders in both the title and Markdown body.
+    ///
+    /// External `{command:...}` / `{cmd:...}` macros inside the document are
+    /// blocked by default unless the caller explicitly appends `:allow-commands`
+    /// to `path_expr` (e.g. `{info:/path/to/file.md:allow-commands}`) and
+    /// `--local` mode is not active.
     pub fn render_info_file(
         &self,
         path_expr: &str,
     ) -> Result<(MarkdownFrontmatter, String), String> {
-        let resolved = self.resolve_info_file_path(path_expr);
+        let (clean_path, macro_allow_commands) = split_info_macro_allow_commands(path_expr);
+        let resolved = self.resolve_info_file_path(clean_path);
 
         let raw = std::fs::read_to_string(&resolved).map_err(|e| {
             format!(
@@ -697,9 +703,11 @@ impl<'a> MacroContext<'a> {
         })?;
 
         let (mut fm, body) = parse_markdown_frontmatter_full(&raw);
-        let safe_ctx = self.clone().with_allow_command_macros(false);
+        let doc_ctx = self
+            .clone()
+            .with_allow_command_macros(self.allow_command_macros && macro_allow_commands);
         if let Some(ref t) = fm.title {
-            fm.title = Some(interpolate_placeholders(t, &safe_ctx));
+            fm.title = Some(interpolate_placeholders(t, &doc_ctx));
         } else {
             let fallback_title = resolved
                 .file_name()
@@ -708,7 +716,7 @@ impl<'a> MacroContext<'a> {
                 .to_string();
             fm.title = Some(fallback_title);
         }
-        let rendered_body = interpolate_placeholders(body, &safe_ctx);
+        let rendered_body = interpolate_placeholders(body, &doc_ctx);
         Ok((fm, rendered_body))
     }
 
@@ -716,6 +724,22 @@ impl<'a> MacroContext<'a> {
     pub fn format_env_info(&self) -> String {
         self.render_env_about().1
     }
+}
+
+/// Strips an optional trailing `:allow-commands` directive suffix from an
+/// `{info:<path>}` / `{imh:<path>}` / `{imarkdown:<path>}` macro argument.
+///
+/// Returns `(clean_path, allow_commands)`.
+pub fn split_info_macro_allow_commands(path_expr: &str) -> (&str, bool) {
+    let trimmed = path_expr.trim();
+    const SUFFIX: &str = ":allow-commands";
+    if trimmed.len() >= SUFFIX.len() {
+        let split_at = trimmed.len() - SUFFIX.len();
+        if trimmed.is_char_boundary(split_at) && trimmed[split_at..].eq_ignore_ascii_case(SUFFIX) {
+            return (trimmed[..split_at].trim_end(), true);
+        }
+    }
+    (trimmed, false)
 }
 
 /// Parsed YAML frontmatter metadata from a Markdown popup definition file.
@@ -1769,6 +1793,15 @@ static COMMAND_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
     Regex::new(r"\{(?:command|cmd):((?:[^{}]|\{[^{}]*\})+)\}").unwrap()
 });
 
+/// Regular expression matching executable presence checks `{installed:<name>}`.
+static INSTALLED_RE: std::sync::LazyLock<Regex> =
+    std::sync::LazyLock::new(|| Regex::new(r"\{installed:((?:[^{}]|\{[^{}]*\})+)\}").unwrap());
+
+/// Regular expression matching user/group membership checks
+/// `{usergroup:user="<user>":group="<group>"}` (with optional `user=`).
+static USERGROUP_RE: std::sync::LazyLock<Regex> =
+    std::sync::LazyLock::new(|| Regex::new(r"\{usergroup:((?:[^{}]|\{[^{}]*\})+)\}").unwrap());
+
 /// Regular expression matching file picker macro directives `{file_picker:...}`.
 static FILE_PICKER_MACRO_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
     Regex::new(r"\{(file_picker(?:_new)?)(?::((?:[^{}]|\{[^{}]*\})+))?\}").unwrap()
@@ -1836,6 +1869,291 @@ fn eval_command_substitution(cmd_str: &str) -> String {
         );
     }
     output
+}
+
+/// Checks whether `path` refers to a regular file with execute permissions
+/// (on Unix) or an existing regular file (on non-Unix).
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && (meta.permissions().mode() & 0o111) != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
+/// Live, uncached native check for `{installed:<name>}`.
+///
+/// Mirrors POSIX `command -v` for external executables without spawning a shell:
+/// - If `raw_target` contains a path separator, checks that exact path directly.
+/// - Otherwise checks `<dir>/<name>` across `PATH` (stopping at the first hit).
+fn is_program_installed(raw_target: &str, home_dir: &Path) -> bool {
+    let trimmed = raw_target.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let target = if let Some((qval, rem)) = parse_quoted_value(trimmed) {
+        if rem.trim().is_empty() {
+            qval
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        trimmed.to_string()
+    };
+    let target = target.trim();
+    if target.is_empty() {
+        return false;
+    }
+
+    #[cfg(windows)]
+    let has_path_sep = target.contains('/') || target.contains('\\') || target.contains(':');
+    #[cfg(not(windows))]
+    let has_path_sep = target.contains('/');
+
+    if has_path_sep {
+        let path = expand_tilde_path(target, home_dir);
+        return is_executable_file(&path);
+    }
+
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+
+    #[cfg(windows)]
+    let pathext: Vec<String> = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+        .split(';')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+
+    for dir in std::env::split_paths(&path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(target);
+        if is_executable_file(&candidate) {
+            return true;
+        }
+        #[cfg(windows)]
+        if candidate.extension().is_none() {
+            for ext in &pathext {
+                let with_ext = dir.join(format!("{target}{ext}"));
+                if is_executable_file(&with_ext) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Parses colon-separated `user=...` and `group=...` parameters inside
+/// `{usergroup:...}`.
+fn parse_usergroup_args(inner: &str) -> (Option<String>, Option<String>) {
+    let mut user: Option<String> = None;
+    let mut group: Option<String> = None;
+    let mut rest = inner.trim();
+
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if let Some(stripped) = rest.strip_prefix(':') {
+            rest = stripped.trim_start();
+            continue;
+        }
+        if rest.is_empty() {
+            break;
+        }
+
+        let matched_key = if let Some(after) = rest.strip_prefix("user") {
+            let after_ws = after.trim_start();
+            after_ws.strip_prefix('=').map(|tail| ("user", tail))
+        } else if let Some(after) = rest.strip_prefix("group") {
+            let after_ws = after.trim_start();
+            after_ws.strip_prefix('=').map(|tail| ("group", tail))
+        } else {
+            None
+        };
+
+        if let Some((key, after_eq)) = matched_key {
+            let val_start = after_eq.trim_start();
+            let (val, next_rest) = if let Some((qval, rem)) = parse_quoted_value(val_start) {
+                (qval, rem)
+            } else {
+                let split_at = val_start.find(':').unwrap_or(val_start.len());
+                (
+                    val_start[..split_at].trim().to_string(),
+                    &val_start[split_at..],
+                )
+            };
+            match key {
+                "user" => user = Some(val),
+                "group" => group = Some(val),
+                _ => {}
+            }
+            rest = next_rest.trim_start();
+            if let Some(stripped) = rest.strip_prefix(':') {
+                rest = stripped;
+            }
+        } else {
+            // Skip unrecognized segment up to next ':'
+            if let Some(colon) = rest.find(':') {
+                rest = &rest[colon + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+
+    (user, group)
+}
+
+#[cfg(unix)]
+fn current_unix_username() -> Option<String> {
+    if let Ok(u) = std::env::var("USER") {
+        let trimmed = u.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let uid = unsafe { libc::geteuid() };
+    let mut buf_len = 1024usize;
+    loop {
+        let mut buf = vec![0u8; buf_len];
+        let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let rc = unsafe {
+            libc::getpwuid_r(
+                uid,
+                pwd.as_mut_ptr(),
+                buf.as_mut_ptr().cast::<libc::c_char>(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if rc == libc::ERANGE && buf_len < 1024 * 1024 {
+            buf_len *= 2;
+            continue;
+        }
+        if rc != 0 || result.is_null() {
+            return None;
+        }
+        let pwd = unsafe { pwd.assume_init() };
+        if pwd.pw_name.is_null() {
+            return None;
+        }
+        let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) }
+            .to_string_lossy()
+            .into_owned();
+        return if name.is_empty() { None } else { Some(name) };
+    }
+}
+
+/// Live, uncached native check for `{usergroup:user="<user>":group="<group>"}`.
+///
+/// Checks both the user's primary group (`pw_gid == gr_gid`) and supplementary
+/// group membership (`gr_mem`) via thread-safe POSIX `getpwnam_r` / `getgrnam_r`.
+#[cfg(unix)]
+fn is_user_in_group(username: Option<&str>, groupname: &str) -> bool {
+    let group_trimmed = groupname.trim();
+    if group_trimmed.is_empty() {
+        return false;
+    }
+
+    let resolved_user = match username.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => u.to_string(),
+        None => match current_unix_username() {
+            Some(u) => u,
+            None => return false,
+        },
+    };
+
+    let Ok(c_user) = std::ffi::CString::new(resolved_user.as_str()) else {
+        return false;
+    };
+    let Ok(c_group) = std::ffi::CString::new(group_trimmed) else {
+        return false;
+    };
+
+    // 1. Look up user's primary GID via getpwnam_r
+    let pw_gid = {
+        let mut buf_len = 1024usize;
+        loop {
+            let mut buf = vec![0u8; buf_len];
+            let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+            let mut result: *mut libc::passwd = std::ptr::null_mut();
+            let rc = unsafe {
+                libc::getpwnam_r(
+                    c_user.as_ptr(),
+                    pwd.as_mut_ptr(),
+                    buf.as_mut_ptr().cast::<libc::c_char>(),
+                    buf.len(),
+                    &mut result,
+                )
+            };
+            if rc == libc::ERANGE && buf_len < 1024 * 1024 {
+                buf_len *= 2;
+                continue;
+            }
+            if rc != 0 || result.is_null() {
+                return false;
+            }
+            let pwd = unsafe { pwd.assume_init() };
+            break pwd.pw_gid;
+        }
+    };
+
+    // 2. Look up group via getgrnam_r and check primary GID + supplementary members
+    let mut buf_len = 1024usize;
+    loop {
+        let mut buf = vec![0u8; buf_len];
+        let mut grp = std::mem::MaybeUninit::<libc::group>::uninit();
+        let mut result: *mut libc::group = std::ptr::null_mut();
+        let rc = unsafe {
+            libc::getgrnam_r(
+                c_group.as_ptr(),
+                grp.as_mut_ptr(),
+                buf.as_mut_ptr().cast::<libc::c_char>(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if rc == libc::ERANGE && buf_len < 1024 * 1024 {
+            buf_len *= 2;
+            continue;
+        }
+        if rc != 0 || result.is_null() {
+            return false;
+        }
+        let grp = unsafe { grp.assume_init() };
+        if grp.gr_gid == pw_gid {
+            return true;
+        }
+        if !grp.gr_mem.is_null() {
+            let mut ptr = grp.gr_mem;
+            while unsafe { !(*ptr).is_null() } {
+                let member = unsafe { std::ffi::CStr::from_ptr(*ptr) };
+                if member.to_bytes() == resolved_user.as_bytes() {
+                    return true;
+                }
+                ptr = unsafe { ptr.add(1) };
+            }
+        }
+        return false;
+    }
+}
+
+#[cfg(not(unix))]
+fn is_user_in_group(_username: Option<&str>, _groupname: &str) -> bool {
+    false
 }
 
 /// Parsed specification for a `{file_picker...}` or `{dir_picker...}` interactive macro.
@@ -2868,6 +3186,215 @@ pub fn interpolate_placeholders(text: &str, ctx: &MacroContext) -> String {
     unmask_escaped_braces(&resolved)
 }
 
+/// Parsed trailing `:if-true-text="..."` and `:if-false-text="..."` modifiers
+/// attached to a boolean-returning placeholder expression.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ConditionalTextModifiers {
+    if_true_text: Option<String>,
+    if_false_text: Option<String>,
+}
+
+/// Checks whether `s` (immediately after a `:`) starts with `if-true-text=`
+/// or `if-false-text=` (allowing optional whitespace around `=`).
+fn match_conditional_text_key(s: &str) -> Option<(&'static str, &str)> {
+    let trimmed = s.trim_start();
+    for key in ["if-true-text", "if-false-text"] {
+        if let Some(after) = trimmed.strip_prefix(key) {
+            if let Some(after_eq) = after.trim_start().strip_prefix('=') {
+                return Some((key, after_eq));
+            }
+        }
+    }
+    None
+}
+
+/// Parses `tail` (starting at a `:`) as one or more colon-separated
+/// `if-true-text=<val>` / `if-false-text=<val>` directives consuming the
+/// entire slice. Returns `None` if any unrecognized trailing text remains.
+fn parse_conditional_text_suffix(mut tail: &str) -> Option<ConditionalTextModifiers> {
+    let mut mods = ConditionalTextModifiers::default();
+    let mut parsed_any = false;
+
+    while !tail.is_empty() {
+        tail = tail.trim_start();
+        if tail.is_empty() {
+            break;
+        }
+        let after_colon = tail.strip_prefix(':')?;
+        let (key, after_eq) = match_conditional_text_key(after_colon)?;
+        let val_start = after_eq.trim_start();
+
+        let (val, next_tail) = if let Some((qval, rem)) = parse_quoted_value(val_start) {
+            (qval, rem)
+        } else {
+            let mut brace_depth = 0usize;
+            let mut split_at = val_start.len();
+            for (idx, ch) in val_start.char_indices() {
+                match ch {
+                    '{' => brace_depth += 1,
+                    '}' => brace_depth = brace_depth.saturating_sub(1),
+                    ':' if brace_depth == 0
+                        && match_conditional_text_key(&val_start[idx + 1..]).is_some() =>
+                    {
+                        split_at = idx;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let raw_val = val_start[..split_at].trim().replace("\\n", "\n");
+            (raw_val, &val_start[split_at..])
+        };
+
+        match key {
+            "if-true-text" => mods.if_true_text = Some(val),
+            "if-false-text" => mods.if_false_text = Some(val),
+            _ => {}
+        }
+        parsed_any = true;
+        tail = next_tail;
+    }
+
+    if parsed_any {
+        Some(mods)
+    } else {
+        None
+    }
+}
+
+/// Splits a placeholder's inner expression into `(base_inner, modifiers)` when
+/// it ends with one or more `:if-true-text=...` / `:if-false-text=...`
+/// parameters outside quotes and nested braces.
+fn split_conditional_text_modifiers(inner: &str) -> Option<(&str, ConditionalTextModifiers)> {
+    let mut brace_depth = 0usize;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+
+    for (idx, ch) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' | '`' => in_quote = Some(ch),
+            '{' => brace_depth += 1,
+            '}' => brace_depth = brace_depth.saturating_sub(1),
+            ':' if brace_depth == 0 => {
+                if let Some(mods) = parse_conditional_text_suffix(&inner[idx..]) {
+                    let base = inner[..idx].trim_end();
+                    if !base.is_empty() {
+                        return Some((base, mods));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
+/// Interprets a placeholder's evaluated string as a boolean when it matches
+/// `true`/`false`, `yes`/`no` (case-insensitive), or `1`/`0`.
+fn parse_boolean_result(val: &str) -> Option<bool> {
+    let trimmed = val.trim();
+    if trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes") || trimmed == "1"
+    {
+        Some(true)
+    } else if trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+        || trimmed == "0"
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Evaluates placeholders that carry trailing `:if-true-text="..."` and/or
+/// `:if-false-text="..."` parameters.
+///
+/// The underlying placeholder is evaluated first; if its output is boolean
+/// (`true`/`false`, `yes`/`no`, `1`/`0`), the matching conditional text is
+/// substituted (expanding nested placeholders inside only the chosen branch).
+/// If the matching branch was omitted, the original boolean output is preserved.
+fn expand_conditional_text_macros(text: &str, ctx: &MacroContext, depth: usize) -> String {
+    if depth >= 4 || (!text.contains("if-true-text") && !text.contains("if-false-text")) {
+        return text.to_string();
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+
+    while let Some(rel) = text[cursor..].find('{') {
+        let start = cursor + rel;
+        let Some(end) = scan_balanced_macro_end(text, start) else {
+            out.push_str(&text[cursor..start + 1]);
+            cursor = start + 1;
+            continue;
+        };
+
+        let inner = &text[start + 1..end - 1];
+        let Some((base_inner, mods)) = split_conditional_text_modifiers(inner) else {
+            // This outer span does not carry top-level conditional modifiers,
+            // but an inner nested placeholder (e.g. inside `{concat:...}`) might.
+            out.push_str(&text[cursor..start + 1]);
+            cursor = start + 1;
+            continue;
+        };
+
+        out.push_str(&text[cursor..start]);
+
+        let base_macro = format!("{{{}}}", base_inner);
+        let evaluated = interpolate_internal(&base_macro, ctx, depth + 1);
+
+        if evaluated == base_macro {
+            // Base placeholder did not resolve (e.g. unknown or blocked `{command:...}`).
+            out.push_str(&text[start..end]);
+        } else {
+            let replacement = match parse_boolean_result(&evaluated) {
+                Some(true) => match mods.if_true_text {
+                    Some(t) => {
+                        if t.contains('{') && depth < 3 {
+                            interpolate_internal(&t, ctx, depth + 1)
+                        } else {
+                            t
+                        }
+                    }
+                    None => evaluated,
+                },
+                Some(false) => match mods.if_false_text {
+                    Some(f) => {
+                        if f.contains('{') && depth < 3 {
+                            interpolate_internal(&f, ctx, depth + 1)
+                        } else {
+                            f
+                        }
+                    }
+                    None => evaluated,
+                },
+                None => evaluated,
+            };
+            out.push_str(&replacement);
+        }
+
+        cursor = end;
+    }
+
+    out.push_str(&text[cursor..]);
+    out
+}
+
 /// Internal recursive helper for macro interpolation with recursion depth limit protection.
 fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String {
     // Short-circuit: if string is empty or contains no curly braces, nothing to interpolate
@@ -2881,6 +3408,11 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
     } else {
         text.to_string()
     };
+
+    // Step 0.5. Conditional boolean text modifiers: :if-true-text="..." / :if-false-text="..."
+    if res.contains("if-true-text") || res.contains("if-false-text") {
+        res = expand_conditional_text_macros(&res, ctx, depth);
+    }
 
     // Step 1. CP437 ASCII codes: {ascii:NNN}
     res = parse_ascii_val(&res);
@@ -3237,6 +3769,48 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
                     val
                 } else {
                     caps[0].to_string()
+                }
+            })
+            .to_string();
+    }
+
+    // 6.25. Live native system checks: {installed:<name>} and {usergroup:...}
+    if res.contains("{installed:") {
+        res = INSTALLED_RE
+            .replace_all(&res, |caps: &Captures| {
+                let raw_target = &caps[1];
+                let resolved_target = if raw_target.contains('{') && depth < 3 {
+                    interpolate_internal(raw_target, ctx, depth + 1)
+                } else {
+                    raw_target.to_string()
+                };
+                if is_program_installed(&resolved_target, &ctx.home_dir) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            })
+            .to_string();
+    }
+
+    if res.contains("{usergroup:") {
+        res = USERGROUP_RE
+            .replace_all(&res, |caps: &Captures| {
+                let raw_args = &caps[1];
+                let resolved_args = if raw_args.contains('{') && depth < 3 {
+                    interpolate_internal(raw_args, ctx, depth + 1)
+                } else {
+                    raw_args.to_string()
+                };
+                let (user_opt, group_opt) = parse_usergroup_args(&resolved_args);
+                let is_member = group_opt
+                    .as_deref()
+                    .map(|g| is_user_in_group(user_opt.as_deref(), g))
+                    .unwrap_or(false);
+                if is_member {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
                 }
             })
             .to_string();

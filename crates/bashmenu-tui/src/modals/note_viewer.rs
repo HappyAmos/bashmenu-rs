@@ -77,6 +77,37 @@ impl NoteViewerModal {
         self
     }
 
+    /// Toggles the Markdown checkbox on `self.selected_line` if selectable,
+    /// clamping focus to a remaining visible line when completed items are hidden.
+    fn toggle_selected_checkbox(&mut self) -> NoteViewerAction {
+        let selectable = self.get_selectable_lines();
+        let prev_pos = selectable.iter().position(|&x| x == self.selected_line);
+        if let Some(pos) = prev_pos {
+            let lines: Vec<&str> = self.content.lines().collect();
+            if self.selected_line < lines.len() {
+                let line = lines[self.selected_line];
+                if let Some(toggled) = toggle_checkbox_line(line) {
+                    let mut new_lines: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+                    new_lines[self.selected_line] = toggled;
+                    self.content = new_lines.join("\n");
+                    if !self.show_completed {
+                        let new_selectable = self.get_selectable_lines();
+                        if !new_selectable.contains(&self.selected_line) {
+                            if let Some(&next_line) =
+                                new_selectable.get(pos).or_else(|| new_selectable.last())
+                            {
+                                self.selected_line = next_line;
+                            }
+                        }
+                    }
+                    self.follow_selection = true;
+                    return NoteViewerAction::ContentModified(self.content.clone());
+                }
+            }
+        }
+        NoteViewerAction::None
+    }
+
     /// Retrieves raw line indices of lines eligible for selection and interaction in the viewer.
     fn get_selectable_lines(&self) -> Vec<usize> {
         let raw_lines: Vec<&str> = self.content.lines().collect();
@@ -115,25 +146,7 @@ impl NoteViewerModal {
                 print!("\x1b]52;c;{}\x07", b64);
                 NoteViewerAction::None
             }
-            KeyCode::Char(' ') => {
-                // Toggle checkbox on the active line if selectable
-                let selectable = self.get_selectable_lines();
-                if selectable.contains(&self.selected_line) {
-                    let lines: Vec<&str> = self.content.lines().collect();
-                    if self.selected_line < lines.len() {
-                        let line = lines[self.selected_line];
-                        if let Some(toggled) = toggle_checkbox_line(line) {
-                            let mut new_lines: Vec<String> =
-                                lines.iter().map(|s| s.to_string()).collect();
-                            new_lines[self.selected_line] = toggled;
-                            self.content = new_lines.join("\n");
-                            self.follow_selection = true;
-                            return NoteViewerAction::ContentModified(self.content.clone());
-                        }
-                    }
-                }
-                NoteViewerAction::None
-            }
+            KeyCode::Char(' ') => self.toggle_selected_checkbox(),
             KeyCode::Up | KeyCode::Char('k') => {
                 let selectable = self.get_selectable_lines();
                 if !selectable.is_empty() {
@@ -393,7 +406,8 @@ impl NoteViewerModal {
                     }
                 }
 
-                // Check content area row clicks to select active line
+                // Check content area row clicks: first click selects the row,
+                // second click on an already-focused TODO item toggles it.
                 if mouse.row >= content_start_y
                     && mouse.row < content_end_y
                     && mouse.column >= inner.x + 2
@@ -402,6 +416,9 @@ impl NoteViewerModal {
                     let vis_row = self.scroll_offset + (mouse.row - content_start_y) as usize;
                     if vis_row < self.last_visible_raw_indices.len() {
                         let clicked_raw = self.last_visible_raw_indices[vis_row];
+                        if clicked_raw == self.selected_line {
+                            return self.toggle_selected_checkbox();
+                        }
                         self.selected_line = clicked_raw;
                         self.follow_selection = true;
                     }
@@ -678,19 +695,101 @@ fn is_completed_checkbox(line: &str) -> bool {
 
 /// Toggles task list checkbox on a single line
 fn toggle_checkbox_line(line: &str) -> Option<String> {
-    if line.contains("- [ ]") {
-        Some(line.replacen("- [ ]", "- [x]", 1))
-    } else if line.contains("- [x]") {
-        Some(line.replacen("- [x]", "- [ ]", 1))
-    } else if line.contains("- [X]") {
-        Some(line.replacen("- [X]", "- [ ]", 1))
-    } else if line.contains("* [ ]") {
-        Some(line.replacen("* [ ]", "* [x]", 1))
-    } else if line.contains("* [x]") {
-        Some(line.replacen("* [x]", "* [ ]", 1))
-    } else if line.contains("* [X]") {
-        Some(line.replacen("* [X]", "* [ ]", 1))
-    } else {
-        None
+    let trimmed = line.trim_start();
+    let indent = &line[..line.len() - trimmed.len()];
+    for (from, to) in [
+        ("- [ ]", "- [x]"),
+        ("- [x]", "- [ ]"),
+        ("- [X]", "- [ ]"),
+        ("* [ ]", "* [x]"),
+        ("* [x]", "* [ ]"),
+        ("* [X]", "* [ ]"),
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(from) {
+            return Some(format!("{indent}{to}{rest}"));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyModifiers, MouseButton};
+
+    fn left_click(col: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn test_two_click_toggles_todo_checked_and_unchecked() {
+        let area = Rect::new(0, 0, 100, 36);
+        let styles = ResolvedThemeStyles::default();
+        let content = "# Tasks\n- [ ] First task\n- [ ] Second task";
+        let mut modal = NoteViewerModal::new("Checklist", "/tmp/checklist.md", content);
+        modal.show_completed = true;
+
+        let mut buf = Buffer::empty(area);
+        let inner = modal.render(area, &styles, &mut buf);
+
+        // Locate the rendered row of raw line 1 ("- [ ] First task")
+        let vis_idx = modal
+            .last_visible_raw_indices
+            .iter()
+            .position(|&r| r == 1)
+            .expect("raw line 1 should be visible");
+        let geom =
+            crate::layout::solve_note_layout(area, inner, &modal.layout, true, 1, true, 78, 28);
+        let click_row = geom.content_rect.y + vis_idx as u16;
+        let click_col = inner.x + 4;
+
+        // First click selects line 1 without toggling
+        assert_eq!(modal.selected_line, 0);
+        let act1 = modal.handle_mouse(left_click(click_col, click_row), area);
+        assert_eq!(act1, NoteViewerAction::None);
+        assert_eq!(modal.selected_line, 1);
+        assert!(modal.content.contains("- [ ] First task"));
+
+        // Second click on focused line 1 checks it off
+        let act2 = modal.handle_mouse(left_click(click_col, click_row), area);
+        assert!(matches!(act2, NoteViewerAction::ContentModified(_)));
+        assert!(modal.content.contains("- [x] First task"));
+
+        // Third click on still-focused checked line 1 unchecks it back
+        let act3 = modal.handle_mouse(left_click(click_col, click_row), area);
+        assert!(matches!(act3, NoteViewerAction::ContentModified(_)));
+        assert!(modal.content.contains("- [ ] First task"));
+    }
+
+    #[test]
+    fn test_toggle_checkbox_only_touches_leading_marker() {
+        let raw = "  - [ ] Toggle `- [ ]` <-> `- [x]` safely";
+        let checked = toggle_checkbox_line(raw).expect("should check leading box");
+        assert_eq!(checked, "  - [x] Toggle `- [ ]` <-> `- [x]` safely");
+
+        // Second toggle must uncheck the leading box rather than mutating body text
+        let unchecked = toggle_checkbox_line(&checked).expect("should uncheck leading box");
+        assert_eq!(unchecked, raw);
+
+        // Non-TODO line mentioning `- [ ]` in prose must not be treated as a checkbox
+        assert_eq!(toggle_checkbox_line("Note: use `- [ ]` for tasks"), None);
+    }
+
+    #[test]
+    fn test_checking_todo_while_hiding_completed_clamps_selection() {
+        let content = "- [ ] Only task\n- [ ] Second task";
+        let mut modal = NoteViewerModal::new("Checklist", "", content);
+        modal.show_completed = false;
+        modal.selected_line = 0;
+
+        let act = modal.handle_key(KeyCode::Char(' '));
+        assert!(matches!(act, NoteViewerAction::ContentModified(_)));
+        assert!(modal.content.starts_with("- [x] Only task"));
+        assert_eq!(modal.selected_line, 1);
     }
 }

@@ -957,6 +957,73 @@ pub fn is_linux_console() -> bool {
 const FBIOGET_VSCREENINFO: libc::Ioctl = 0x4600;
 #[cfg(target_os = "linux")]
 const FBIOGET_FSCREENINFO: libc::Ioctl = 0x4602;
+#[cfg(target_os = "linux")]
+const VT_GETSTATE: libc::Ioctl = 0x5603;
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct VtStat {
+    v_active: u16,
+    v_signal: u16,
+    v_state: u16,
+}
+
+#[cfg(target_os = "linux")]
+fn query_active_vt(fd: std::os::unix::io::RawFd) -> Option<u16> {
+    let mut stat = VtStat::default();
+    let rc = unsafe { libc::ioctl(fd, VT_GETSTATE, &mut stat) };
+    if rc >= 0 && stat.v_active > 0 {
+        Some(stat.v_active)
+    } else {
+        None
+    }
+}
+
+/// Pure state machine tracking Linux virtual terminal (VT) ownership for
+/// `/dev/fb0` rendering so switching away (e.g. `tty1` -> `tty7`) suppresses
+/// framebuffer writes and switching back triggers an automatic full repaint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VtSwitchTracker {
+    own_vt: Option<u16>,
+    was_away: bool,
+}
+
+impl VtSwitchTracker {
+    /// Creates a VT-switch tracker pinned to `own_vt`.
+    pub fn new(own_vt: Option<u16>) -> Self {
+        Self {
+            own_vt,
+            was_away: false,
+        }
+    }
+
+    /// Evaluates the currently active VT number (`active_vt`).
+    ///
+    /// Returns `(is_active_here, just_returned)`:
+    /// - `is_active_here` is `false` while another VT is active (caller should
+    ///   skip writing into `/dev/fb0` to avoid corrupting other VTs).
+    /// - `just_returned` is `true` on the transition from away back to `own_vt`.
+    pub fn poll(&mut self, active_vt: Option<u16>) -> (bool, bool) {
+        let (Some(own), Some(active)) = (self.own_vt, active_vt) else {
+            return (true, false);
+        };
+        if active != own {
+            self.was_away = true;
+            (false, false)
+        } else if self.was_away {
+            self.was_away = false;
+            (true, true)
+        } else {
+            (true, false)
+        }
+    }
+
+    /// Returns `true` if another VT is currently known to be active.
+    pub fn is_away(&self) -> bool {
+        self.was_away
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[repr(C)]
@@ -1216,9 +1283,14 @@ pub struct FramebufferDevice {
     #[cfg(target_os = "linux")]
     _file: std::fs::File,
     #[cfg(target_os = "linux")]
+    vt_file: Option<std::fs::File>,
+    #[cfg(target_os = "linux")]
     mmap_ptr: *mut u8,
     #[cfg(target_os = "linux")]
     smem_len: usize,
+    /// Tracks active Linux VT so switching away/back auto-repaints `/dev/fb0`
+    #[allow(dead_code)]
+    vt_tracker: VtSwitchTracker,
     /// Off-screen double buffer in system RAM for tear-free frame compositing
     backbuffer: Vec<u8>,
     /// Pre-scaled, opacity-blended full-resolution wallpaper in device format
@@ -1307,11 +1379,19 @@ impl FramebufferDevice {
             }
 
             let ttf_font = FbTtfFont::discover_system_nerd_font();
+            let vt_file = OpenOptions::new().read(true).open("/dev/tty").ok();
+            let own_vt = vt_file
+                .as_ref()
+                .and_then(|f| query_active_vt(f.as_raw_fd()))
+                .or_else(|| query_active_vt(libc::STDIN_FILENO))
+                .or_else(|| query_active_vt(libc::STDOUT_FILENO));
 
             Some(Self {
                 _file: file,
+                vt_file,
                 mmap_ptr: mmap_ptr as *mut u8,
                 smem_len,
+                vt_tracker: VtSwitchTracker::new(own_vt),
                 backbuffer: vec![0u8; smem_len],
                 wallpaper_fb: None,
                 wallpaper_key: None,
@@ -1354,6 +1434,48 @@ impl FramebufferDevice {
     pub fn invalidate_cache(&mut self) {
         self.prev_buffer = None;
         self.cursor_backup = None;
+    }
+
+    /// Polls Linux VT state (`VT_GETSTATE`) and returns `true` when the user
+    /// has switched back to this process's VT (e.g. `tty1` -> `tty7` -> `tty1`),
+    /// invalidating the framebuffer diff cache so the next render repaints the
+    /// full screen automatically.
+    pub fn poll_vt_switch_returned(&mut self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let (_, just_returned) = self.vt_tracker.poll(self.current_active_vt());
+            if just_returned {
+                self.invalidate_cache();
+                return true;
+            }
+            false
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn current_active_vt(&self) -> Option<u16> {
+        use std::os::unix::io::AsRawFd;
+        self.vt_file
+            .as_ref()
+            .and_then(|f| query_active_vt(f.as_raw_fd()))
+            .or_else(|| query_active_vt(libc::STDIN_FILENO))
+            .or_else(|| query_active_vt(libc::STDOUT_FILENO))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ensure_active_vt_for_write(&mut self) -> bool {
+        let (is_active_here, just_returned) = self.vt_tracker.poll(self.current_active_vt());
+        if !is_active_here {
+            return false;
+        }
+        if just_returned {
+            self.invalidate_cache();
+        }
+        true
     }
 
     /// Enables or disables full-resolution pixel wallpaper mode (`-i` / `--image`).
@@ -1578,7 +1700,7 @@ impl FramebufferDevice {
     ) {
         #[cfg(target_os = "linux")]
         {
-            if self.mmap_ptr.is_null() || self.smem_len == 0 {
+            if self.mmap_ptr.is_null() || self.smem_len == 0 || !self.ensure_active_vt_for_write() {
                 return;
             }
             if self.prev_default_bg != default_bg {
@@ -1862,7 +1984,7 @@ impl FramebufferDevice {
     ) {
         #[cfg(target_os = "linux")]
         {
-            if self.mmap_ptr.is_null() || self.smem_len == 0 {
+            if self.mmap_ptr.is_null() || self.smem_len == 0 || !self.ensure_active_vt_for_write() {
                 return;
             }
             // Full repaint guarantees deleted/moved Kitty placements leave no stale pixels.
@@ -2099,7 +2221,7 @@ impl FramebufferDevice {
     pub fn blit(&mut self, img: &RgbImage) {
         #[cfg(target_os = "linux")]
         {
-            if self.mmap_ptr.is_null() || self.smem_len == 0 {
+            if self.mmap_ptr.is_null() || self.smem_len == 0 || !self.ensure_active_vt_for_write() {
                 return;
             }
             self.prev_buffer = None;
@@ -2137,7 +2259,7 @@ impl FramebufferDevice {
     pub fn clear(&mut self, r: u8, g: u8, b: u8) {
         #[cfg(target_os = "linux")]
         {
-            if self.mmap_ptr.is_null() || self.smem_len == 0 {
+            if self.mmap_ptr.is_null() || self.smem_len == 0 || !self.ensure_active_vt_for_write() {
                 return;
             }
             self.prev_buffer = None;
@@ -2493,5 +2615,33 @@ mod tests {
             fb, original,
             "restoring software cursor must be byte-for-byte lossless"
         );
+    }
+
+    #[test]
+    fn test_vt_switch_tracker_away_and_return_lifecycle() {
+        let mut tracker = VtSwitchTracker::new(Some(1));
+        assert!(!tracker.is_away());
+
+        // Staying on tty1: active, no repaint needed
+        assert_eq!(tracker.poll(Some(1)), (true, false));
+        assert!(!tracker.is_away());
+
+        // Switch to tty7 (X11/Wayland): suppress writes and mark away
+        assert_eq!(tracker.poll(Some(7)), (false, false));
+        assert!(tracker.is_away());
+        assert_eq!(tracker.poll(Some(7)), (false, false));
+        assert!(tracker.is_away());
+
+        // Switch back to tty1: active + just_returned == true (once)
+        assert_eq!(tracker.poll(Some(1)), (true, true));
+        assert!(!tracker.is_away());
+
+        // Subsequent polls on tty1 do not re-trigger return
+        assert_eq!(tracker.poll(Some(1)), (true, false));
+
+        // Unknown VT (e.g. non-VT environment) always allows writes
+        let mut unknown = VtSwitchTracker::new(None);
+        assert_eq!(unknown.poll(Some(7)), (true, false));
+        assert_eq!(unknown.poll(None), (true, false));
     }
 }

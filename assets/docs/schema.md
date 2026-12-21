@@ -65,7 +65,7 @@ Top-level YAML keys:
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
 | `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`, `"1"`, `"2"`). |
 | `status_gutter` | string | — | Template string for bottom status gutter. |
-| `inactivity_timeout` | map | — | `{ milliseconds: <u64>, command: <str> }`. |
+| `inactivity_timeout` | map | — | `{ milliseconds: <u64>, command: <str>, exec_mode: <str> }` (`exec_mode`: `"console"` default, or `"kitty_console"` / `"bm-kitty"` for `/dev/fb0` TTYs). |
 | `refresh_interval` | number/str | — | Periodic refresh interval in seconds. |
 | `pager_editor` | string | — | Preferred editor (e.g., `vim`, `nano`). |
 | `plugins` | map | — | Plugin layout and plugin definitions. |
@@ -435,7 +435,7 @@ my_theme:
 | `tabstop` | uint | — | Tabstop when `type: editor`. |
 | `timeout` | float | — | Duration in seconds when `type: toast`. |
 | `enabled` | bool | `true` | Set `false` to disable without deleting. |
-| `show_in_gutter` | bool | `true` | Set `false` to hide from help gutter. |
+| `show_in_gutter` | bool | `true` (`false` in `shortcutedit`) | Set `false` to hide from help gutter; `<leader>` chords with `true` render as `[<L> <KEY>]`. |
 
 ### Built-In Action Macros (`type: builtin`)
 

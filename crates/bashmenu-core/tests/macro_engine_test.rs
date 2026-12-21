@@ -976,6 +976,39 @@ fn test_allow_command_macros_guard_local_mode_and_info_file_issue_95() {
     );
     assert!(!body.contains("BODY_PWN\n"));
 
+    // 4. {info:<path>:allow-commands} explicitly allows {command:...},
+    //    unless --local mode disables command macros globally.
+    let opted_in_file = tmp.join("trusted_opt_in.md");
+    std::fs::write(
+        &opted_in_file,
+        "---\ntitle: Info {command:printf 'TITLE_OK'}\n---\nBody {command:printf 'BODY_OK'}\n",
+    )
+    .expect("write opted-in info.md");
+
+    let (fm_ok, body_ok) = trusted_ctx
+        .render_info_file("{config_dir}/trusted_opt_in.md:allow-commands")
+        .expect("render opted-in info");
+    assert_eq!(fm_ok.title.as_deref(), Some("Info TITLE_OK"));
+    assert!(
+        body_ok.contains("Body BODY_OK"),
+        "Expected executed command macro with :allow-commands suffix, got: {body_ok}"
+    );
+
+    let local_trusted_ctx = MacroContext::new(&config)
+        .with_config_dir(tmp.clone())
+        .with_local_mode(true);
+    let (fm_local, body_local) = local_trusted_ctx
+        .render_info_file("{config_dir}/trusted_opt_in.md:allow-commands")
+        .expect("render opted-in info under --local");
+    assert_eq!(
+        fm_local.title.as_deref(),
+        Some("Info {command:printf 'TITLE_OK'}")
+    );
+    assert!(
+        body_local.contains("{command:printf 'BODY_OK'}"),
+        "Expected --local mode to still block command macros even with :allow-commands, got: {body_local}"
+    );
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1183,4 +1216,320 @@ fn test_fonts_dir_placeholder_prefers_existing_user_fonts_dir() {
     }
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_installed_macro_live_detection_and_safety() {
+    let mut config = BashMenuConfig::default();
+    config.user.insert(
+        "my_bin".to_string(),
+        serde_json::Value::String("sh".to_string()),
+    );
+    let ctx = MacroContext::new(&config).with_local_mode(true);
+
+    // Nonexistent binary and shell-injection attempt must both return false
+    assert_eq!(
+        interpolate_placeholders("{installed:definitely_not_a_real_binary_xyz_987654}", &ctx),
+        "false"
+    );
+    assert_eq!(
+        interpolate_placeholders("{installed:sh;echo pwned}", &ctx),
+        "false"
+    );
+    // Double-brace escaping preserves literal syntax
+    assert_eq!(
+        interpolate_placeholders("{{installed:sh}}", &ctx),
+        "{installed:sh}"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Works in --local mode too (no shell execution)
+        assert_eq!(interpolate_placeholders("{installed:sh}", &ctx), "true");
+        assert_eq!(
+            interpolate_placeholders(r#"{installed:"sh"}"#, &ctx),
+            "true"
+        );
+        assert_eq!(
+            interpolate_placeholders("{installed:{user.my_bin}}", &ctx),
+            "true"
+        );
+        // Directories are not executable files
+        assert_eq!(interpolate_placeholders("{installed:/tmp}", &ctx), "false");
+
+        // Live, uncached behavior: create an executable file, check true, delete, check false
+        let tmp_bin =
+            std::env::temp_dir().join(format!("bashmenu_installed_live_{}", std::process::id()));
+        std::fs::write(&tmp_bin, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut perms = std::fs::metadata(&tmp_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&tmp_bin, perms).unwrap();
+
+        let macro_expr = format!("{{installed:{}}}", tmp_bin.display());
+        assert_eq!(interpolate_placeholders(&macro_expr, &ctx), "true");
+
+        let _ = std::fs::remove_file(&tmp_bin);
+        assert_eq!(interpolate_placeholders(&macro_expr, &ctx), "false");
+    }
+}
+
+#[test]
+fn test_usergroup_macro_membership_and_syntax() {
+    let config = BashMenuConfig::default();
+    let ctx = MacroContext::new(&config).with_local_mode(true);
+
+    // Missing group or nonexistent user/group returns false
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{usergroup:user="nonexistent_user_xyz_987654":group="nonexistent_group_xyz_987654"}"#,
+            &ctx
+        ),
+        "false"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{usergroup:user="root"}"#, &ctx),
+        "false"
+    );
+    // Double-brace escaping preserves literal syntax
+    assert_eq!(
+        interpolate_placeholders(r#"{{usergroup:user="a":group="b"}}"#, &ctx),
+        r#"{usergroup:user="a":group="b"}"#
+    );
+
+    #[cfg(unix)]
+    {
+        let cur_user = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let cur_group = std::process::Command::new("id")
+            .arg("-gn")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+
+        if !cur_user.is_empty() && !cur_group.is_empty() {
+            // Canonical syntax: user="...":group="..."
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!(r#"{{usergroup:user="{cur_user}":group="{cur_group}"}}"#),
+                    &ctx
+                ),
+                "true"
+            );
+            // Reversed order, unquoted, with spaces
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!("{{usergroup: group={cur_group} : user={cur_user} }}"),
+                    &ctx
+                ),
+                "true"
+            );
+            // Optional user= omitted (defaults to current user)
+            assert_eq!(
+                interpolate_placeholders(&format!(r#"{{usergroup:group="{cur_group}"}}"#), &ctx),
+                "true"
+            );
+            // Nested {user} placeholder
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!(r#"{{usergroup:user="{{user}}":group="{cur_group}"}}"#),
+                    &ctx
+                ),
+                "true"
+            );
+            // Real user, nonexistent group -> false
+            assert_eq!(
+                interpolate_placeholders(
+                    &format!(
+                        r#"{{usergroup:user="{cur_user}":group="nonexistent_group_xyz_987654"}}"#
+                    ),
+                    &ctx
+                ),
+                "false"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_conditional_boolean_text_modifiers() {
+    let mut config = BashMenuConfig::default();
+    config.settings.use_nerd_fonts = Some(true);
+    config.user.insert(
+        "flag_yes".to_string(),
+        serde_json::Value::String("YES".to_string()),
+    );
+    config.user.insert(
+        "flag_no".to_string(),
+        serde_json::Value::String("no".to_string()),
+    );
+    config.user.insert(
+        "flag_one".to_string(),
+        serde_json::Value::String("1".to_string()),
+    );
+    config.user.insert(
+        "flag_zero".to_string(),
+        serde_json::Value::String("0".to_string()),
+    );
+    config.user.insert(
+        "non_bool".to_string(),
+        serde_json::Value::String("hello".to_string()),
+    );
+
+    let mut ctx = MacroContext::new(&config)
+        .with_home_dir(std::path::PathBuf::from("/home/tester"))
+        .with_allow_command_macros(true);
+    ctx.extra_vars
+        .insert("custom_bool".to_string(), "true".to_string());
+
+    // 1. Both parameters together (either order) on config boolean
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{settings.use_nerd_fonts:if-true-text="Icons On":if-false-text="Plain"}"#,
+            &ctx
+        ),
+        "Icons On"
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{settings.use_nerd_fonts:if-false-text="Plain":if-true-text="Icons On"}"#,
+            &ctx
+        ),
+        "Icons On"
+    );
+
+    // 2. Option B: omitting the matching branch preserves original boolean value;
+    //    explicitly passing "" outputs blank text.
+    assert_eq!(
+        interpolate_placeholders(r#"{settings.use_nerd_fonts:if-false-text="Plain"}"#, &ctx),
+        "true"
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{settings.use_nerd_fonts:if-true-text="":if-false-text="Plain"}"#,
+            &ctx
+        ),
+        ""
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{installed:definitely_not_a_real_binary_xyz_987654:if-true-text="Found"}"#,
+            &ctx
+        ),
+        "false"
+    );
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{installed:definitely_not_a_real_binary_xyz_987654:if-false-text="Run: sudo apt install app"}"#,
+            &ctx
+        ),
+        "Run: sudo apt install app"
+    );
+
+    // 3. yes/no (case-insensitive) and 1/0 support
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_yes:if-true-text="Affirmative"}"#, &ctx),
+        "Affirmative"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_no:if-false-text="Negative"}"#, &ctx),
+        "Negative"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_one:if-true-text="Enabled"}"#, &ctx),
+        "Enabled"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{user.flag_zero:if-false-text="Disabled"}"#, &ctx),
+        "Disabled"
+    );
+    // Non-boolean value passes through untouched
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{user.non_bool:if-true-text="T":if-false-text="F"}"#,
+            &ctx
+        ),
+        "hello"
+    );
+
+    // 4. Extra vars, single quotes, backticks, nested placeholders, and {concat:...}
+    assert_eq!(
+        interpolate_placeholders(
+            "{custom_bool:if-true-text='Home is {home}':if-false-text=`Nope`}",
+            &ctx
+        ),
+        "Home is /home/tester"
+    );
+    assert_eq!(
+        interpolate_placeholders(r#"{concat:{user.flag_one:if-true-text="OK"}:"!"}"#, &ctx),
+        "OK!"
+    );
+
+    // 5. Double-brace escaping preserves literal syntax
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{{installed:sh:if-true-text="Yes":if-false-text="No"}}"#,
+            &ctx
+        ),
+        r#"{installed:sh:if-true-text="Yes":if-false-text="No"}"#
+    );
+
+    // 6. {env:...} with boolean value
+    std::env::set_var("BM_TEST_COND_FLAG", "1");
+    assert_eq!(
+        interpolate_placeholders(
+            r#"{env:BM_TEST_COND_FLAG:if-true-text="Env ON":if-false-text="Env OFF"}"#,
+            &ctx
+        ),
+        "Env ON"
+    );
+
+    // 7. {command:...} returning true/false, yes/no, 1/0, non-bool, and blocked under --local
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{installed:sh:if-true-text="Shell Ready":if-false-text="Missing sh"}"#,
+                &ctx
+            ),
+            "Shell Ready"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo yes:if-true-text="Cmd Yes":if-false-text="Cmd No"}"#,
+                &ctx
+            ),
+            "Cmd Yes"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo 0:if-true-text="One":if-false-text="Zero!"}"#,
+                &ctx
+            ),
+            "Zero!"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo plain_text:if-true-text="T":if-false-text="F"}"#,
+                &ctx
+            ),
+            "plain_text"
+        );
+
+        // Blocked commands stay untouched and do NOT execute
+        let local_ctx = MacroContext::new(&config).with_local_mode(true);
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo true:if-true-text="ShouldNotRun"}"#,
+                &local_ctx
+            ),
+            r#"{command:echo true:if-true-text="ShouldNotRun"}"#
+        );
+    }
 }

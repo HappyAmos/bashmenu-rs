@@ -11,6 +11,7 @@ pub mod gutter;
 pub mod kitty_fb_console;
 pub mod kitty_graphics;
 pub mod layout;
+pub mod linux_tty_input;
 pub mod markdown;
 pub mod marquee;
 pub mod menu_view;
@@ -101,18 +102,19 @@ pub use layout::{
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
 pub use modals::{
-    compute_modal_inner, compute_modal_rect, draw_box_drop_shadow, is_close_button_clicked,
-    render_animated_modal_frame, render_modal_frame, render_modal_scrollbar,
-    render_modal_with_layout, solve_modal_in_area, trigger_timer_alert, wrap_prompt_text,
-    AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, CalcBase,
-    CalcMode, CalculatorAction, CalculatorModal, ClockAction, ClockModal, ClockRuntimeState,
-    ClockTab, ColorGridModal, ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal,
-    FilePickerFocus, FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus,
-    InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
-    MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
-    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
-    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS,
-    MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
+    collect_theme_colors, compute_modal_inner, compute_modal_rect, draw_box_drop_shadow,
+    format_picker_color_code, is_close_button_clicked, render_animated_modal_frame,
+    render_modal_frame, render_modal_scrollbar, render_modal_with_layout, solve_modal_in_area,
+    trigger_timer_alert, wrap_prompt_text, AsciiGridModal, BackgroundConfigAction,
+    BackgroundConfigModal, BackgroundFocus, CalcBase, CalcMode, CalculatorAction, CalculatorModal,
+    ClockAction, ClockModal, ClockRuntimeState, ClockTab, ColorGridModal, ColorPickerModal,
+    ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus, FilePickerModal, FormFocus,
+    HelpModal, InputFieldState, InputFocus, InputModal, InteractiveFormAction,
+    InteractiveMarkdownModal, MessageModal, MouseConfigAction, MouseConfigModal, MouseFocus,
+    NoteConflictChoice, NoteConflictModal, NoteEditorAction, NoteEditorModal, NoteViewerAction,
+    NoteViewerModal, RadioModal, StreamOutputAction, StreamOutputModal, StreamOutputMsg,
+    ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS, MOUSE_SPEED_PRESETS,
+    SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{

@@ -641,6 +641,9 @@ help:
     | :--- | :--- |
     | {{ascii:<code_num>}} | Carácter ASCII CP437 (ej. {{ascii:196}} -> ─) |
     | {{command:<cmd>}} / {{cmd:<cmd>}} | Ejecuta un comando shell (caché 30s) e inserta su salida |
+    | {{installed:<name>}} | Comprobación nativa en vivo sin caché de un ejecutable en PATH o ruta (`true` / `false`, seguro en `--local` y `F6`) |
+    | {{usergroup:user="<u>":group="<g>"}} | Comprobación nativa en vivo sin caché de grupo Unix (`user=` opcional, devuelve `true` / `false`, seguro en `--local` y `F6`) |
+    | {{<placeholder>:if-true-text="...":if-false-text="..."}} | Convierte valores booleanos (`true`/`false`, `yes`/`no`, `1`/`0`) en texto; usa uno o ambos (`""` = vacío) |
     | {{toast:SECONDS:"MESSAGE"}} | Muestra una notificación emergente no bloqueante |
     | {{nf:<char>:<hex>:<emoji>}} | Glifo adaptable Nerd Font / Unicode / Emoji |
     | {{app.<key.path>}} | Clave de configuración en bashmenu.yml (ej. {{app.theme}}) |
@@ -685,6 +688,7 @@ help:
     | width: <1..100>[%] | Ancho en % de la terminal (acepta 80, "80" o "80%") |
     | height: <1..100>[%] | Alto en % de la terminal (acepta 70, "70" o "70%") |
     | interactive: true | Habilita bloques bashmenu-bash, {{input}}, {{radio}}, {{checkbox}}, {{button}}, {{run}}, {{page}}/{{clear}} y {{id:...}} en vivo |
+    | :allow-commands / --allow-commands | Directiva de activación en {{info:<path>:allow-commands}}, {{imh:<path>:allow-commands}} o CLI --imh --allow-commands (Shift+F6 en bashedit) para permitir la ejecución de {{command:...}} |
 
     ### Tipos de botón (type="...")
     | Tipo | Etiqueta por defecto | Comportamiento |
@@ -812,6 +816,7 @@ cli:
     locale: "Sobrescribir el idioma activo (ej. \"en_US\", \"es_ES\", o ruta a archivo YAML)"
     imarkdown: "Ejecutar un documento Markdown/HTML interactivo ([IMH]) directamente como TUI independiente"
     imh: "Alias de --imarkdown (ejecutar un documento Markdown/HTML interactivo)"
+    allow_commands: "Con --imarkdown/--imh: permitir la ejecución de marcadores {command:...} / {cmd:...}"
   bashedit:
     about: "Editor de texto de terminal con recuperación de fallos, pestañas y archivos swap locales"
     file: "Archivo a editar (dejar vacío para un búfer nuevo sin guardar)"
