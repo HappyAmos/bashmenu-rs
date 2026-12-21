@@ -36,23 +36,47 @@ pub enum ParseOutcome {
     Skip(usize),
 }
 
+/// Default `Shift+F` offset on modern 12-F-key Linux console keymaps
+/// (`console-setup` / `kbd` on Debian, Ubuntu, Fedora, Arch: `Shift+F1 = F13`,
+/// `Shift+F6 = F18`). Legacy 10-F-key kernel `defkeymap` uses `10`
+/// (`Shift+F1 = F11`, `Shift+F6 = F16`), which is auto-detected via `KDGKBENT`.
+pub const DEFAULT_SHIFT_F_OFFSET: u8 = 12;
+
 /// Normalizes a parsed key event on a bare Linux virtual console using the live
-/// kernel `TIOCL_GETSHIFTSTATE` bitmask:
+/// kernel `TIOCL_GETSHIFTSTATE` bitmask and the active console keymap's
+/// `shift_f_offset` (`12` on modern 12-F-key distros, `10` on legacy 10-F-key
+/// kernel defaults):
 ///
-/// - `F(13)..=F(20)` (Linux default keymap for `Shift+F3`..`Shift+F10`) always
-///   normalize to `F(n - 10)` + `SHIFT`, even if Shift was released a
-///   millisecond before `TIOCL_GETSHIFTSTATE` ran.
-/// - `F(11)` / `F(12)` normalize to `F(1)` / `F(2)` + `SHIFT` when `SHIFT` is
-///   held, and remain plain `F(11)` / `F(12)` when unshifted.
-/// - Navigation and function keys inherit `SHIFT`, `CONTROL`, and `ALT` from
-///   `shift_state`.
-pub fn normalize_linux_console_key_event(mut k: KeyEvent, shift_state: u8) -> KeyEvent {
+/// - When `shift_f_offset == 12`: `F(13)..=F(24)` normalize to `F(n - 12)` +
+///   `SHIFT` (`Shift+F1`..`Shift+F12`), while `F(11)` / `F(12)` stay `F(11)` /
+///   `F(12)` (inheriting any `SHIFT`/`CTRL`/`ALT` from `shift_state`).
+/// - When `shift_f_offset == 10`: `F(13)..=F(20)` always normalize to
+///   `F(n - 10)` + `SHIFT`, and `F(11)` / `F(12)` normalize to `F(1)` / `F(2)`
+///   with `SHIFT` when `SHIFT` is held (remaining plain `F(11)` / `F(12)` when
+///   unshifted).
+/// - Navigation and other function keys inherit `SHIFT`, `CONTROL`, and `ALT`
+///   from `shift_state`.
+pub fn normalize_linux_console_key_event(
+    mut k: KeyEvent,
+    shift_state: u8,
+    shift_f_offset: u8,
+) -> KeyEvent {
     let has_shift = (shift_state & LINUX_MOD_SHIFT) != 0;
     let has_ctrl = (shift_state & LINUX_MOD_CTRL) != 0;
     let has_alt = (shift_state & LINUX_MOD_ALT) != 0;
 
     match k.code {
-        KeyCode::F(n @ 13..=20) => {
+        KeyCode::F(n @ 13..=24) if shift_f_offset == 12 => {
+            k.code = KeyCode::F(n - 12);
+            k.modifiers |= KeyModifiers::SHIFT;
+            if has_ctrl {
+                k.modifiers |= KeyModifiers::CONTROL;
+            }
+            if has_alt {
+                k.modifiers |= KeyModifiers::ALT;
+            }
+        }
+        KeyCode::F(n @ 13..=20) if shift_f_offset == 10 => {
             k.code = KeyCode::F(n - 10);
             k.modifiers |= KeyModifiers::SHIFT;
             if has_ctrl {
@@ -62,7 +86,7 @@ pub fn normalize_linux_console_key_event(mut k: KeyEvent, shift_state: u8) -> Ke
                 k.modifiers |= KeyModifiers::ALT;
             }
         }
-        KeyCode::F(n @ 11..=12) => {
+        KeyCode::F(n @ 11..=12) if shift_f_offset == 10 => {
             if has_shift {
                 k.code = KeyCode::F(n - 10);
                 k.modifiers |= KeyModifiers::SHIFT;
@@ -105,17 +129,28 @@ pub fn normalize_linux_console_key_event(mut k: KeyEvent, shift_state: u8) -> Ke
 
 /// Pure parser for raw bytes read from a bare Linux virtual console.
 ///
+/// `shift_f_offset` is the active console keymap's Shift+F offset (`12` on
+/// modern Debian/Ubuntu/Fedora/Arch keymaps, `10` on legacy kernel defaults).
 /// `input_available` indicates whether more bytes may still arrive shortly for
 /// an ambiguous prefix (such as a lone `0x1B` byte). When `false`, a lone
 /// `0x1B` is emitted immediately as [`KeyCode::Esc`].
-pub fn parse_linux_tty_bytes(buf: &[u8], shift_state: u8, input_available: bool) -> ParseOutcome {
+pub fn parse_linux_tty_bytes(
+    buf: &[u8],
+    shift_state: u8,
+    shift_f_offset: u8,
+    input_available: bool,
+) -> ParseOutcome {
     if buf.is_empty() {
         return ParseOutcome::Incomplete;
     }
 
     match parse_raw_key(buf, input_available) {
         RawParse::Complete(k, consumed) => ParseOutcome::Complete(
-            Event::Key(normalize_linux_console_key_event(k, shift_state)),
+            Event::Key(normalize_linux_console_key_event(
+                k,
+                shift_state,
+                shift_f_offset,
+            )),
             consumed,
         ),
         RawParse::Incomplete => ParseOutcome::Incomplete,
@@ -377,7 +412,49 @@ mod platform {
     }
 
     static ENABLED: OnceLock<bool> = OnceLock::new();
+    static SHIFT_F_OFFSET: OnceLock<u8> = OnceLock::new();
     static STATE: OnceLock<Mutex<ReaderState>> = OnceLock::new();
+
+    #[repr(C)]
+    struct KbEntry {
+        kb_table: u8,
+        kb_index: u8,
+        kb_value: u16,
+    }
+
+    /// Queries the live Linux console keymap via `KDGKBENT` for `Shift+F1`
+    /// (keycode 59, `K_SHIFTTAB = 1`) to determine whether the active keymap
+    /// uses `+12` (`F13`, modern 12-F-key distros) or `+10` (`F11`, legacy
+    /// 10-F-key kernel default).
+    fn detect_shift_f_offset() -> u8 {
+        *SHIFT_F_OFFSET.get_or_init(|| {
+            const KDGKBENT: libc::c_ulong = 0x4B46;
+            const K_SHIFTTAB: u8 = 0x01;
+            const KEYCODE_F1: u8 = 59;
+            const KT_FN: u16 = 1;
+
+            let mut entry = KbEntry {
+                kb_table: K_SHIFTTAB,
+                kb_index: KEYCODE_F1,
+                kb_value: 0,
+            };
+            let rc = unsafe {
+                libc::ioctl(
+                    libc::STDIN_FILENO,
+                    KDGKBENT as _,
+                    &mut entry as *mut KbEntry,
+                )
+            };
+            if rc == 0 && (entry.kb_value >> 8) == KT_FN {
+                // K_F1 = (KT_FN << 8) | 0, K_F11 = | 10, K_F13 = | 12
+                let offset = (entry.kb_value & 0xFF) as u8;
+                if offset == 10 || offset == 12 {
+                    return offset;
+                }
+            }
+            DEFAULT_SHIFT_F_OFFSET
+        })
+    }
 
     fn state() -> &'static Mutex<ReaderState> {
         STATE.get_or_init(|| Mutex::new(ReaderState::new()))
@@ -480,14 +557,15 @@ mod platform {
                 }
             }
 
-            // Capture live kernel shift state right as the key arrives.
+            // Capture live kernel shift state and keymap Shift+F offset.
             let shift_state = crate::tty_mouse::query_console_shift_state_raw().unwrap_or(0);
+            let shift_f_offset = detect_shift_f_offset();
 
             // If we have an ambiguous escape prefix (e.g., lone 0x1B or partial CSI),
             // wait briefly (up to 25ms) for the rest of the escape sequence.
             let mut input_available = true;
             if matches!(
-                parse_linux_tty_bytes(&guard.buf, shift_state, true),
+                parse_linux_tty_bytes(&guard.buf, shift_state, shift_f_offset, true),
                 ParseOutcome::Incomplete
             ) {
                 let deadline = Instant::now() + Duration::from_millis(25);
@@ -501,7 +579,7 @@ mod platform {
                     if poll_stdin(ms)? {
                         let _ = read_stdin_into(&mut guard.buf)?;
                         if !matches!(
-                            parse_linux_tty_bytes(&guard.buf, shift_state, true),
+                            parse_linux_tty_bytes(&guard.buf, shift_state, shift_f_offset, true),
                             ParseOutcome::Incomplete
                         ) {
                             break;
@@ -513,7 +591,7 @@ mod platform {
                 }
             }
 
-            match parse_linux_tty_bytes(&guard.buf, shift_state, input_available) {
+            match parse_linux_tty_bytes(&guard.buf, shift_state, shift_f_offset, input_available) {
                 ParseOutcome::Complete(ev, consumed) => {
                     guard.buf.drain(..consumed);
                     return Ok(ev);
@@ -578,8 +656,14 @@ pub(crate) fn drain() {}
 mod tests {
     use super::*;
 
-    fn expect_key(buf: &[u8], shift_state: u8, code: KeyCode, modifiers: KeyModifiers) {
-        match parse_linux_tty_bytes(buf, shift_state, false) {
+    fn expect_key(
+        buf: &[u8],
+        shift_state: u8,
+        shift_f_offset: u8,
+        code: KeyCode,
+        modifiers: KeyModifiers,
+    ) {
+        match parse_linux_tty_bytes(buf, shift_state, shift_f_offset, false) {
             ParseOutcome::Complete(Event::Key(k), consumed) => {
                 assert_eq!(consumed, buf.len(), "consumed mismatch for {:?}", buf);
                 assert_eq!(k.code, code, "keycode mismatch for {:?}", buf);
@@ -590,10 +674,40 @@ mod tests {
     }
 
     #[test]
-    fn test_linux_tty_shift_f1_through_f10_are_distinct_and_normalized() {
-        // Linux virtual console default keymap emits F11..F20 (\x1b[23~..\x1b[34~)
-        // for Shift+F1..Shift+F10. Every single one must normalize cleanly to
-        // F(1)..F(10) + SHIFT with zero collisions (unlike crossterm 0.29).
+    fn test_linux_tty_modern_offset_12_shift_f1_through_f8() {
+        // Modern Debian/Ubuntu/Fedora/Arch console-setup keymaps map
+        // Shift+F1..Shift+F8 -> F13..F20 (\x1b[25~..\x1b[34~).
+        let cases: &[(&[u8], u8)] = &[
+            (b"\x1b[25~", 1), // Shift+F1 (F13)
+            (b"\x1b[26~", 2), // Shift+F2 (F14)
+            (b"\x1b[28~", 3), // Shift+F3 (F15)
+            (b"\x1b[29~", 4), // Shift+F4 (F16)
+            (b"\x1b[31~", 5), // Shift+F5 (F17)
+            (b"\x1b[32~", 6), // Shift+F6 (F18)
+            (b"\x1b[33~", 7), // Shift+F7 (F19)
+            (b"\x1b[34~", 8), // Shift+F8 (F20)
+        ];
+        for &(seq, expected_f) in cases {
+            expect_key(
+                seq,
+                LINUX_MOD_SHIFT,
+                12,
+                KeyCode::F(expected_f),
+                KeyModifiers::SHIFT,
+            );
+            // Also works if Shift was released a millisecond early (shift_state == 0).
+            expect_key(seq, 0, 12, KeyCode::F(expected_f), KeyModifiers::SHIFT);
+        }
+        // F11 and F12 remain F11 / F12 under offset 12
+        expect_key(b"\x1b[23~", 0, 12, KeyCode::F(11), KeyModifiers::NONE);
+        expect_key(b"\x1b[24~", 0, 12, KeyCode::F(12), KeyModifiers::NONE);
+    }
+
+    #[test]
+    fn test_linux_tty_legacy_offset_10_shift_f1_through_f10() {
+        // Legacy 10-F-key kernel defkeymap maps Shift+F1..Shift+F10 -> F11..F20
+        // (\x1b[23~..\x1b[34~). Every single one must normalize cleanly to
+        // F(1)..F(10) + SHIFT with zero collisions.
         let cases: &[(&[u8], u8)] = &[
             (b"\x1b[23~", 1),  // Shift+F1 (F11)
             (b"\x1b[24~", 2),  // Shift+F2 (F12)
@@ -610,100 +724,105 @@ mod tests {
             expect_key(
                 seq,
                 LINUX_MOD_SHIFT,
+                10,
                 KeyCode::F(expected_f),
                 KeyModifiers::SHIFT,
             );
         }
-    }
-
-    #[test]
-    fn test_linux_tty_shift_f3_through_f10_work_even_if_shift_released_early() {
-        // Even if shift_state == 0 because the user released Shift before ioctl ran,
-        // F13..F20 (\x1b[25~..\x1b[34~) on a Linux console still normalize to Shift+F3..F10.
-        expect_key(b"\x1b[26~", 0, KeyCode::F(4), KeyModifiers::SHIFT);
-        expect_key(b"\x1b[28~", 0, KeyCode::F(5), KeyModifiers::SHIFT);
-        expect_key(b"\x1b[29~", 0, KeyCode::F(6), KeyModifiers::SHIFT);
-        expect_key(b"\x1b[31~", 0, KeyCode::F(7), KeyModifiers::SHIFT);
-        expect_key(b"\x1b[32~", 0, KeyCode::F(8), KeyModifiers::SHIFT);
+        // Even if shift_state == 0, F13..F20 still normalize to Shift+F3..F10
+        expect_key(b"\x1b[29~", 0, 10, KeyCode::F(6), KeyModifiers::SHIFT);
+        expect_key(b"\x1b[31~", 0, 10, KeyCode::F(7), KeyModifiers::SHIFT);
     }
 
     #[test]
     fn test_linux_tty_unshifted_f1_through_f12() {
         // Linux console F1..F5 use \x1b[[A..\x1b[[E
-        expect_key(b"\x1b[[A", 0, KeyCode::F(1), KeyModifiers::NONE);
-        expect_key(b"\x1b[[B", 0, KeyCode::F(2), KeyModifiers::NONE);
-        expect_key(b"\x1b[[C", 0, KeyCode::F(3), KeyModifiers::NONE);
-        expect_key(b"\x1b[[D", 0, KeyCode::F(4), KeyModifiers::NONE);
-        expect_key(b"\x1b[[E", 0, KeyCode::F(5), KeyModifiers::NONE);
+        expect_key(b"\x1b[[A", 0, 12, KeyCode::F(1), KeyModifiers::NONE);
+        expect_key(b"\x1b[[B", 0, 12, KeyCode::F(2), KeyModifiers::NONE);
+        expect_key(b"\x1b[[C", 0, 12, KeyCode::F(3), KeyModifiers::NONE);
+        expect_key(b"\x1b[[D", 0, 12, KeyCode::F(4), KeyModifiers::NONE);
+        expect_key(b"\x1b[[E", 0, 12, KeyCode::F(5), KeyModifiers::NONE);
         // F6..F12 use CSI tilde codes
-        expect_key(b"\x1b[17~", 0, KeyCode::F(6), KeyModifiers::NONE);
-        expect_key(b"\x1b[18~", 0, KeyCode::F(7), KeyModifiers::NONE);
-        expect_key(b"\x1b[19~", 0, KeyCode::F(8), KeyModifiers::NONE);
-        expect_key(b"\x1b[20~", 0, KeyCode::F(9), KeyModifiers::NONE);
-        expect_key(b"\x1b[21~", 0, KeyCode::F(10), KeyModifiers::NONE);
-        expect_key(b"\x1b[23~", 0, KeyCode::F(11), KeyModifiers::NONE);
-        expect_key(b"\x1b[24~", 0, KeyCode::F(12), KeyModifiers::NONE);
+        expect_key(b"\x1b[17~", 0, 12, KeyCode::F(6), KeyModifiers::NONE);
+        expect_key(b"\x1b[18~", 0, 12, KeyCode::F(7), KeyModifiers::NONE);
+        expect_key(b"\x1b[19~", 0, 12, KeyCode::F(8), KeyModifiers::NONE);
+        expect_key(b"\x1b[20~", 0, 12, KeyCode::F(9), KeyModifiers::NONE);
+        expect_key(b"\x1b[21~", 0, 12, KeyCode::F(10), KeyModifiers::NONE);
+        expect_key(b"\x1b[23~", 0, 12, KeyCode::F(11), KeyModifiers::NONE);
+        expect_key(b"\x1b[24~", 0, 12, KeyCode::F(12), KeyModifiers::NONE);
     }
 
     #[test]
     fn test_linux_tty_navigation_arrows_and_modifiers() {
-        expect_key(b"\x1b[D", 0, KeyCode::Left, KeyModifiers::NONE);
+        expect_key(b"\x1b[D", 0, 12, KeyCode::Left, KeyModifiers::NONE);
         expect_key(
             b"\x1b[C",
             LINUX_MOD_SHIFT,
+            12,
             KeyCode::Right,
             KeyModifiers::SHIFT,
         );
         expect_key(
             b"\x1b[A",
             LINUX_MOD_CTRL,
+            12,
             KeyCode::Up,
             KeyModifiers::CONTROL,
         );
         expect_key(
             b"\x1b[B",
             LINUX_MOD_SHIFT | LINUX_MOD_CTRL,
+            12,
             KeyCode::Down,
             KeyModifiers::SHIFT | KeyModifiers::CONTROL,
         );
         expect_key(
             b"\x1b[1~",
             LINUX_MOD_SHIFT,
+            12,
             KeyCode::Home,
             KeyModifiers::SHIFT,
         );
         expect_key(
             b"\x1b[4~",
             LINUX_MOD_SHIFT,
+            12,
             KeyCode::End,
             KeyModifiers::SHIFT,
         );
-        expect_key(b"\x1b[5~", 0, KeyCode::PageUp, KeyModifiers::NONE);
-        expect_key(b"\x1b[6~", 0, KeyCode::PageDown, KeyModifiers::NONE);
-        expect_key(b"\x1b[2~", 0, KeyCode::Insert, KeyModifiers::NONE);
-        expect_key(b"\x1b[3~", 0, KeyCode::Delete, KeyModifiers::NONE);
+        expect_key(b"\x1b[5~", 0, 12, KeyCode::PageUp, KeyModifiers::NONE);
+        expect_key(b"\x1b[6~", 0, 12, KeyCode::PageDown, KeyModifiers::NONE);
+        expect_key(b"\x1b[2~", 0, 12, KeyCode::Insert, KeyModifiers::NONE);
+        expect_key(b"\x1b[3~", 0, 12, KeyCode::Delete, KeyModifiers::NONE);
     }
 
     #[test]
     fn test_linux_tty_common_keys_ctrl_alt_utf8_and_esc() {
-        expect_key(b"\x1b", 0, KeyCode::Esc, KeyModifiers::NONE);
+        expect_key(b"\x1b", 0, 12, KeyCode::Esc, KeyModifiers::NONE);
         assert_eq!(
-            parse_linux_tty_bytes(b"\x1b", 0, true),
+            parse_linux_tty_bytes(b"\x1b", 0, 12, true),
             ParseOutcome::Incomplete
         );
-        expect_key(b"\x1bs", 0, KeyCode::Char('s'), KeyModifiers::ALT);
-        expect_key(b"\x00", 0, KeyCode::Char(' '), KeyModifiers::CONTROL);
-        expect_key(b"\x07", 0, KeyCode::Char('g'), KeyModifiers::CONTROL);
-        expect_key(b"\r", 0, KeyCode::Enter, KeyModifiers::NONE);
-        expect_key(b"\t", 0, KeyCode::Tab, KeyModifiers::NONE);
-        expect_key(b"\x7f", 0, KeyCode::Backspace, KeyModifiers::NONE);
-        expect_key(b"a", 0, KeyCode::Char('a'), KeyModifiers::NONE);
+        expect_key(b"\x1bs", 0, 12, KeyCode::Char('s'), KeyModifiers::ALT);
+        expect_key(b"\x00", 0, 12, KeyCode::Char(' '), KeyModifiers::CONTROL);
+        expect_key(b"\x07", 0, 12, KeyCode::Char('g'), KeyModifiers::CONTROL);
+        expect_key(b"\r", 0, 12, KeyCode::Enter, KeyModifiers::NONE);
+        expect_key(b"\t", 0, 12, KeyCode::Tab, KeyModifiers::NONE);
+        expect_key(b"\x7f", 0, 12, KeyCode::Backspace, KeyModifiers::NONE);
+        expect_key(b"a", 0, 12, KeyCode::Char('a'), KeyModifiers::NONE);
         expect_key(
             b"A",
             LINUX_MOD_SHIFT,
+            12,
             KeyCode::Char('A'),
             KeyModifiers::SHIFT,
         );
-        expect_key("é".as_bytes(), 0, KeyCode::Char('é'), KeyModifiers::NONE);
+        expect_key(
+            "é".as_bytes(),
+            0,
+            12,
+            KeyCode::Char('é'),
+            KeyModifiers::NONE,
+        );
     }
 }
