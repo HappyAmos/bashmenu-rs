@@ -495,6 +495,132 @@ fn test_file_picker_save_as_mode() {
 }
 
 #[test]
+fn test_file_picker_mouse_clicks_match_html_layout_slots() {
+    use bashmenu_tui::FilePickerModal;
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("bashmenu_fp_mouse_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let sub_dir = temp_dir.join("alpha_folder");
+    let nested_file = sub_dir.join("nested.txt");
+    let root_file = temp_dir.join("beta_file.txt");
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(&nested_file, "hi").unwrap();
+    std::fs::write(&root_file, "hello").unwrap();
+
+    let area = Rect::new(0, 0, 100, 30);
+    let styles = ResolvedThemeStyles::default();
+    let mut picker = FilePickerModal::new("Choose File", &temp_dir, false);
+    let mut buf = Buffer::empty(area);
+    let _ = picker.render(area, &styles, &mut buf);
+
+    // Solve the exact HTML layout slots used by FilePickerModal::render
+    let (fp_w, fp_h) = picker.dialog_dimensions(area);
+    let fp_layout = bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::FilePicker);
+    let fp_flags = bashmenu_tui::ModalEvalFlags::default()
+        .with_flag("is_save_as", false)
+        .with_flag("has_buttons", false)
+        .with_flag("has_footer", true);
+    let fp_geom = bashmenu_tui::solve_modal_in_area(area, fp_w, fp_h, &fp_layout, &fp_flags);
+    let list_rect = fp_geom.slot("file-list").expect("file-list slot");
+    let footer_rect = fp_geom.slot("modal-footer").expect("modal-footer slot");
+
+    // Items in temp_dir: [0] ".. (Parent Directory)", [1] "alpha_folder", [2] "beta_file.txt"
+    // 1. Clicking outside horizontal bounds on row 2 must NOT select/activate beta_file.txt
+    let outside_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: list_rect.x.saturating_sub(2),
+        row: list_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(picker.handle_mouse(outside_click, area), None);
+    assert_eq!(picker.current_dir, temp_dir.canonicalize().unwrap());
+
+    // 2. Clicking row 1 ("alpha_folder") enters alpha_folder
+    let folder_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: list_rect.x + 4,
+        row: list_rect.y + 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(picker.handle_mouse(folder_click, area), None);
+    assert_eq!(picker.current_dir, sub_dir.canonicalize().unwrap());
+
+    // 3. Clicking row 0 (".. (Parent Directory)") navigates back to temp_dir
+    let parent_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: list_rect.x + 4,
+        row: list_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(picker.handle_mouse(parent_click, area), None);
+    assert_eq!(picker.current_dir, temp_dir.canonicalize().unwrap());
+
+    // 4. Clicking row 2 ("beta_file.txt") picks that exact file
+    let file_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: list_rect.x + 4,
+        row: list_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(
+        picker.handle_mouse(file_click, area),
+        Some(Some(root_file.canonicalize().unwrap()))
+    );
+
+    // 5. Clicking "[h] Show Hidden" in the footer toggles show_hidden
+    let mut picker_footer = FilePickerModal::new("Choose File", &temp_dir, false);
+    assert!(!picker_footer.show_hidden);
+    let select_hint = format!("[Enter] {}", bashmenu_core::t!("common.gutters.select"));
+    let hidden_col = footer_rect.x + 2 + select_hint.len() as u16 + 3 + 1;
+    let hidden_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hidden_col,
+        row: footer_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(picker_footer.handle_mouse(hidden_click, area), None);
+    assert!(picker_footer.show_hidden);
+
+    // 6. Save As mode: out-of-bounds list click is ignored; folder click selects then enters
+    let mut save_picker = FilePickerModal::new("Save File As", &temp_dir, false)
+        .with_save_as(true)
+        .with_file_name("out.txt");
+    let save_flags = bashmenu_tui::ModalEvalFlags::default()
+        .with_flag("is_save_as", true)
+        .with_flag("has_buttons", true)
+        .with_flag("has_footer", false);
+    let (sw, sh) = save_picker.dialog_dimensions(area);
+    let save_geom = bashmenu_tui::solve_modal_in_area(area, sw, sh, &fp_layout, &save_flags);
+    let save_list = save_geom.slot("file-list").expect("save-as file-list slot");
+
+    let save_outside = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: save_list.x + save_list.width + 1,
+        row: save_list.y + 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(save_picker.handle_mouse(save_outside, area), None);
+    assert_eq!(save_picker.selected_idx, 0);
+
+    let save_folder_click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: save_list.x + 4,
+        row: save_list.y + 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    // First click highlights alpha_folder
+    assert_eq!(save_picker.handle_mouse(save_folder_click, area), None);
+    assert_eq!(save_picker.selected_idx, 1);
+    assert_eq!(save_picker.current_dir, temp_dir.canonicalize().unwrap());
+    // Second click enters alpha_folder
+    assert_eq!(save_picker.handle_mouse(save_folder_click, area), None);
+    assert_eq!(save_picker.current_dir, sub_dir.canonicalize().unwrap());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
 fn test_note_viewer_footer_wrapping() {
     use bashmenu_tui::{NoteViewerAction, NoteViewerModal};
 
