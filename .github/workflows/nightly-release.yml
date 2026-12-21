@@ -1,6 +1,9 @@
 name: Nightly Dev Release
 
 on:
+  push:
+    branches:
+      - dev
   workflow_dispatch:
     inputs:
       branch:
@@ -30,7 +33,7 @@ jobs:
       - name: Checkout branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.branch || github.ref_name }}
 
       - name: Install musl-tools
         shell: bash
@@ -99,7 +102,7 @@ jobs:
           prerelease: true
           make_latest: "false"
           body: |
-            Rolling development pre-release built from **`${{ inputs.branch }}`** at commit `${{ env.SHORT_SHA }}` (`${{ env.BUILD_TIME }}`).
+            Rolling development pre-release built from **`${{ inputs.branch || github.ref_name }}`** at commit `${{ env.SHORT_SHA }}` (`${{ env.BUILD_TIME }}`).
 
             > [!WARNING]
             > This is an automated rolling test build, not a stable release.

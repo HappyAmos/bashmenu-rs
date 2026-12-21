@@ -61,9 +61,19 @@ bashedit path/to/file.txt
 - **File & Tabs:** `Ctrl+S` (Save), `Ctrl+Shift+S` / `Alt+S` (Save As,
   with `Alt+S` as universal fallback), open file, create new tab, switch
   tabs, and close tab.
-- **Editing:** `Ctrl+A` (Select All), `Shift+Tab` (Unindent), `Alt+I`
-  (Toggle Auto-Indent), `Alt+H` (Toggle Syntax Highlighting), Search, and
-  Undo.
+- **Editing & Selection:** `Ctrl+A` (Select All), `Shift+Tab` (Unindent),
+  `Alt+I` (Toggle Auto-Indent), `Alt+H` (Toggle Syntax Highlighting),
+  `Ctrl+Space` sticky mark mode (sets or clears a selection anchor so plain
+  arrow and navigation keys extend the selection; `Esc` clears the mark),
+  Search (`Ctrl+F`), and Undo (`Ctrl+Z`). On bare Linux virtual consoles,
+  `TIOCLINUX` shift-state detection also preserves `Shift` and `Ctrl`
+  modifiers on arrow and navigation keys (`Shift+Arrows`, `Ctrl+Arrows`,
+  `Shift+Home`/`End`).
+- **Tools & Preview:** `F3` (ASCII Table), `F4` (4-tab Color Picker), `F5`
+  (Placeholders reference), `F6` (Safe Markdown preview in `bmpager` with
+  `{command:...}` blocked), `Shift+F6` (plus `F16` on Linux TTYs and `F18` on
+  xterm for unsafe Markdown preview with `{command:...}` allowed), and `F8`
+  (Markdown syntax reference).
 - **View & Layout:** `Ctrl+G` (Collapse or expand the 2-line help gutter
   legend and divider to reclaim 3 extra rows for the editor canvas).
 - **Spell Check:** `F10` (Toggle live spell check), `F12` (Open the Spell
@@ -84,11 +94,17 @@ bashedit path/to/file.txt
 
 - **Help Manual (`F1`):** Opens `bashedit.md` in `bmpager` (with a built-in
   help modal fallback if `bmpager` fails to launch).
-- **ASCII Table Picker:** 16x16 CP437 character grid.
-- **256-Color Viewer:** Interactive terminal color palette viewer.
-- **Placeholders Reference:** Live macro reference table.
-- **Markdown Reference & Preview:** Quick formatting reference and live
-  preview rendered in `bmpager`.
+- **ASCII Table Picker (`F3`):** 16x16 CP437 character grid.
+- **Color Picker (`F4`):** Full 4-tab `themeedit`-parity picker (`256 Palette`,
+  `TrueColor` HSV, `Hex Code`, and `Theme`, plus background-derived swatches
+  when the active theme has a wallpaper) that inserts the chosen color code
+  (`0`–`255` or `#rrggbb`) at the cursor as a single undoable edit.
+- **Placeholders Reference (`F5`):** Live macro reference table.
+- **Markdown Reference & Preview (`F8` / `F6` / `Shift+F6`):** Quick
+  formatting reference (`F8`) and live preview rendered in `bmpager`. `F6`
+  expands placeholders in safe mode (`{command:...}` blocked by default),
+  while `Shift+F6` (or `F16` / `F18` fallback) enables `{command:...}`
+  evaluation.
 - **Spell Check Modal (`F12`):** Interactive misspelling fixer with quoted
   context excerpts, ranked `1`–`8` suggestions, inline `[E]dit` custom word
   entry, and personal dictionary actions.

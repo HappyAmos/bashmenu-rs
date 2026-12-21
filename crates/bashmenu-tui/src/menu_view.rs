@@ -1314,9 +1314,14 @@ impl MenuView {
         }
     }
 
-    /// Formats a shortcut key string into a bracketed gutter badge (e.g. `[F1]`, `[CTRL+G]`).
+    /// Formats a shortcut key string into a bracketed gutter badge
+    /// (e.g. `[F1]`, `[CTRL+G]`, `[<L> C]`).
     fn format_gutter_key(key: &str) -> String {
         let trimmed = key.trim();
+        let norm = bashmenu_core::normalize_key_spec(trimmed);
+        if let Some(rest) = norm.strip_prefix("<leader> ") {
+            return format!("[<L> {}]", rest.trim().to_uppercase());
+        }
         if (trimmed.starts_with('<') && trimmed.ends_with('>'))
             || (trimmed.starts_with('[') && trimmed.ends_with(']'))
         {
@@ -1329,9 +1334,10 @@ impl MenuView {
     /// Returns the contextual help tokens displayed in the help gutter.
     ///
     /// - In notebook view: displays only notebook-related actions.
-    /// - In main menu view: renders enabled, non-leader-chord entries from
-    ///   `shortcuts.yml` with `show_in_gutter: true` in their exact configured
-    ///   order, followed by the configured `leader_key` hint last.
+    /// - In main menu view: renders enabled entries from `shortcuts.yml` with
+    ///   `show_in_gutter: true` (including opt-in leader chords formatted as
+    ///   `[<L> KEY]`) in their exact configured order, followed by the
+    ///   configured `leader_key` hint last.
     pub fn get_help_tokens(&self) -> Vec<String> {
         if self.is_current_notebook() {
             let new_note = t!("common.gutters.new_note");
@@ -1350,7 +1356,7 @@ impl MenuView {
 
         let mut tokens: Vec<String> = Vec::new();
         for sc in &self.shortcuts {
-            if !sc.enabled || !sc.show_in_gutter || sc.leader_chord_key().is_some() {
+            if !sc.enabled || !sc.show_in_gutter {
                 continue;
             }
             let key = sc.key.trim();
@@ -1402,14 +1408,14 @@ impl MenuView {
         // 1. Check configured shortcuts in order (non-notebook view)
         if !self.is_current_notebook() {
             let matched_sc = self.shortcuts.iter().find(|sc| {
-                if !sc.enabled || sc.leader_chord_key().is_some() {
+                if !sc.enabled {
                     return false;
                 }
                 let key_norm = sc.key.trim().to_uppercase();
                 if key_norm.is_empty() {
                     return false;
                 }
-                let key_bracket = Self::format_gutter_key(&key_norm);
+                let key_bracket = Self::format_gutter_key(&sc.key);
                 tok_upper.starts_with(&key_bracket)
                     || tok_upper.starts_with(&format!("<{}>", key_norm))
                     || tok_upper.starts_with(&key_norm)

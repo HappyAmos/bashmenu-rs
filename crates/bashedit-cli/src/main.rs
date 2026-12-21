@@ -13,12 +13,14 @@ use bashedit_cli::{
     EditorStatusSnapshot, KeyboardLockState, StatusBadge, StatusBadgeKind, SwapHeader, VisualLine,
 };
 use bashmenu_core::{
-    load_config, load_themes, load_tool_doc_markdown, markdown_reference_text,
-    render_placeholder_help_text, t, MacroContext, ToastNotification, ToastSeverity,
+    interpolate_placeholders, load_config, load_themes, load_tool_doc_markdown,
+    markdown_reference_text, render_placeholder_help_text, t, BashMenuConfig, MacroContext, Theme,
+    ToastNotification, ToastSeverity,
 };
 use bashmenu_tui::{
-    install_panic_hook, AsciiGridModal, ColorGridModal, ConfirmModal, FilePickerModal, HelpModal,
-    InputModal, ResolvedThemeStyles, TerminalGuard, ThemeActivity, ToastRack,
+    collect_theme_colors, format_picker_color_code, install_panic_hook, AsciiGridModal,
+    ColorPickerModal, ConfirmModal, FilePickerModal, HelpModal, InputModal, ResolvedThemeStyles,
+    TerminalGuard, ThemeActivity, ToastRack,
 };
 use clap::Parser;
 use crossterm::event::{
@@ -204,8 +206,8 @@ enum ActiveModal {
     MarkdownReference(HelpModal),
     /// ASCII table character picker modal.
     AsciiTable(AsciiGridModal),
-    /// 256-color palette preview and picker modal.
-    ViewColors(ColorGridModal),
+    /// Interactive TrueColor / 256-color / Hex / Theme picker modal.
+    ViewColors(ColorPickerModal),
     /// Interactive spell check fix/suggestions modal (F12).
     SpellCheck(SpellCheckModal),
 }
@@ -298,15 +300,60 @@ fn create_secure_preview_file(md_text: &str) -> std::io::Result<PathBuf> {
     ))
 }
 
+/// Expands BashMenu macro placeholders in `raw_md` for Markdown preview.
+///
+/// Expands BashMenu placeholders for `bashedit` Markdown Preview.
+///
+/// External `{command:...}` / `{cmd:...}` macros stay blocked in safe preview
+/// (`F6`) and are only executed when `allow_commands` is explicitly enabled
+/// (`Shift+F6` / `F18`).
+fn render_markdown_preview_text(
+    raw_md: &str,
+    config: &BashMenuConfig,
+    allow_commands: bool,
+) -> String {
+    let mut ctx = MacroContext::new(config);
+    ctx.allow_command_macros = allow_commands;
+    interpolate_placeholders(raw_md, &ctx)
+}
+
+/// Constructs the interactive [`ColorPickerModal`] configured identically to
+/// `themeedit` (256 Palette, TrueColor HSV, Hex Code, and active Theme tabs,
+/// plus background-derived swatches when the active theme has a wallpaper).
+fn build_color_picker_modal(active_theme: Option<&Theme>) -> ColorPickerModal {
+    let mut picker =
+        ColorPickerModal::new(t!("common.dialogs.color_grid_title"), Color::Indexed(7));
+    if let Some(theme) = active_theme {
+        picker = picker.with_theme_palette(collect_theme_colors(theme));
+        if let Some(resolved_wp) = theme
+            .wallpaper_config()
+            .and_then(|wp| wp.image)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+        {
+            if let Ok((swatches_256, swatches_rgb)) =
+                bashmenu_tui::extract_image_swatches(&resolved_wp)
+            {
+                picker = picker.with_background_palette(swatches_256, swatches_rgb);
+            }
+        }
+    }
+    picker
+}
+
 /// Spawns `bmpager` in markdown mode via `TerminalGuard::suspend_keep_alt`
 /// to preview document.
 fn launch_markdown_preview(
     guard: &mut TerminalGuard,
     tab: &EditorBuffer,
+    config: &BashMenuConfig,
     active_theme: Option<&str>,
+    allow_commands: bool,
 ) {
     let pager_bin = bashmenu_core::locate_companion_tool("bmpager");
-    let md_text = tab.lines.join("\n");
+    let raw_md = tab.lines.join("\n");
+    let md_text = render_markdown_preview_text(&raw_md, config, allow_commands);
     let base_dir = tab
         .file_path
         .as_ref()
@@ -1473,10 +1520,8 @@ fn main() -> Result<()> {
                             continue;
                         }
                         KeyCode::F(4) => {
-                            active_modal = ActiveModal::ViewColors(ColorGridModal::new(
-                                t!("common.dialogs.color_grid_title"),
-                                7,
-                            ));
+                            active_modal =
+                                ActiveModal::ViewColors(build_color_picker_modal(active_theme));
                             continue;
                         }
                         KeyCode::F(5) => {
@@ -1489,11 +1534,30 @@ fn main() -> Result<()> {
                             );
                             continue;
                         }
-                        KeyCode::F(6) => {
+                        KeyCode::F(6)
+                            if k.modifiers == KeyModifiers::NONE
+                                || k.modifiers == KeyModifiers::SHIFT =>
+                        {
+                            let allow_cmds = k.modifiers.contains(KeyModifiers::SHIFT);
                             launch_markdown_preview(
                                 &mut guard,
                                 &tabs[active_tab_idx],
+                                &config,
                                 Some(active_theme_name),
+                                allow_cmds,
+                            );
+                            continue;
+                        }
+                        KeyCode::F(16) | KeyCode::F(18) => {
+                            // Legacy terminal / TTY fallbacks for Shift+F6 (unsafe preview):
+                            // - Linux virtual console default keymap sends F16 (\x1b[29~, 6 + 10)
+                            // - xterm / VT220 keymap sends F18 (\x1b[32~, 6 + 12)
+                            launch_markdown_preview(
+                                &mut guard,
+                                &tabs[active_tab_idx],
+                                &config,
+                                Some(active_theme_name),
+                                true,
                             );
                             continue;
                         }
@@ -1575,6 +1639,15 @@ fn main() -> Result<()> {
                     if is_save_as_shortcut(k.code, k.modifiers) {
                         active_modal =
                             ActiveModal::SaveAs(make_save_as_modal(&tabs[active_tab_idx]));
+                        continue;
+                    }
+
+                    // Universal sticky mark-mode toggle (Ctrl+Space or Null in legacy TTYs)
+                    if k.code == KeyCode::Null
+                        || (k.modifiers.contains(KeyModifiers::CONTROL)
+                            && k.code == KeyCode::Char(' '))
+                    {
+                        tabs[active_tab_idx].toggle_mark();
                         continue;
                     }
 
@@ -1691,7 +1764,9 @@ fn main() -> Result<()> {
                                 continue;
                             }
                             KeyCode::Left => {
-                                if k.modifiers.contains(KeyModifiers::SHIFT) {
+                                if k.modifiers.contains(KeyModifiers::SHIFT)
+                                    || tabs[active_tab_idx].mark_locked
+                                {
                                     if !tabs[active_tab_idx].mark_active {
                                         tabs[active_tab_idx].mark_active = true;
                                         tabs[active_tab_idx].mark_row =
@@ -1706,7 +1781,9 @@ fn main() -> Result<()> {
                                 continue;
                             }
                             KeyCode::Right => {
-                                if k.modifiers.contains(KeyModifiers::SHIFT) {
+                                if k.modifiers.contains(KeyModifiers::SHIFT)
+                                    || tabs[active_tab_idx].mark_locked
+                                {
                                     if !tabs[active_tab_idx].mark_active {
                                         tabs[active_tab_idx].mark_active = true;
                                         tabs[active_tab_idx].mark_row =
@@ -1721,7 +1798,9 @@ fn main() -> Result<()> {
                                 continue;
                             }
                             KeyCode::Home => {
-                                if k.modifiers.contains(KeyModifiers::SHIFT) {
+                                if k.modifiers.contains(KeyModifiers::SHIFT)
+                                    || tabs[active_tab_idx].mark_locked
+                                {
                                     if !tabs[active_tab_idx].mark_active {
                                         tabs[active_tab_idx].mark_active = true;
                                         tabs[active_tab_idx].mark_row =
@@ -1737,7 +1816,9 @@ fn main() -> Result<()> {
                                 continue;
                             }
                             KeyCode::End => {
-                                if k.modifiers.contains(KeyModifiers::SHIFT) {
+                                if k.modifiers.contains(KeyModifiers::SHIFT)
+                                    || tabs[active_tab_idx].mark_locked
+                                {
                                     if !tabs[active_tab_idx].mark_active {
                                         tabs[active_tab_idx].mark_active = true;
                                         tabs[active_tab_idx].mark_row =
@@ -1867,7 +1948,7 @@ fn main() -> Result<()> {
                         | KeyCode::End
                         | KeyCode::PageUp
                         | KeyCode::PageDown => {
-                            if is_shift {
+                            if is_shift || active_tab.mark_locked {
                                 if !active_tab.mark_active {
                                     active_tab.mark_active = true;
                                     active_tab.mark_row = active_tab.cursor_row;
@@ -1882,6 +1963,12 @@ fn main() -> Result<()> {
 
                     match k.code {
                         KeyCode::Esc => {
+                            if active_tab.mark_locked {
+                                active_tab.mark_locked = false;
+                                active_tab.mark_active = false;
+                                active_tab.status_message = "Mark cleared".to_string();
+                                continue;
+                            }
                             let has_modified = tabs.iter().any(|t| t.is_modified);
                             if has_modified {
                                 active_modal = ActiveModal::ConfirmExit(
@@ -2137,11 +2224,9 @@ fn main() -> Result<()> {
                                             ));
                                     }
                                     FooterAction::ViewColors => {
-                                        active_modal =
-                                            ActiveModal::ViewColors(ColorGridModal::new(
-                                                t!("common.dialogs.color_grid_title"),
-                                                7,
-                                            ));
+                                        active_modal = ActiveModal::ViewColors(
+                                            build_color_picker_modal(active_theme),
+                                        );
                                     }
                                     FooterAction::PlaceholdersHelp => {
                                         let ph_ctx = MacroContext::new(&config)
@@ -2159,7 +2244,9 @@ fn main() -> Result<()> {
                                         launch_markdown_preview(
                                             &mut guard,
                                             &tabs[active_tab_idx],
+                                            &config,
                                             Some(active_theme_name),
+                                            false,
                                         );
                                     }
                                     FooterAction::ToggleLineno => {
@@ -3076,10 +3163,18 @@ fn handle_active_modal(
         ActiveModal::ViewColors(modal) => {
             let selected = match ev {
                 Event::Key(k) => modal.handle_key(k.code),
-                Event::Mouse(m) => modal.handle_mouse(*m, last_grid_origin),
+                Event::Mouse(m) => modal.handle_mouse(*m, area),
+                Event::Paste(text) => {
+                    modal.paste_hex(text);
+                    None
+                }
                 _ => None,
             };
-            if selected.is_some() {
+            if let Some(opt_color) = selected {
+                if let Some(color) = opt_color {
+                    let code = format_picker_color_code(color);
+                    tabs[*active_tab_idx].paste_text(&code);
+                }
                 *active_modal = ActiveModal::None;
             }
             true
@@ -3296,5 +3391,60 @@ mod tests {
         assert!(opt_lines_narrow
             .iter()
             .all(|l| l.chars().count() <= avail_w3));
+    }
+
+    #[test]
+    fn test_render_markdown_preview_expands_placeholders_and_gates_commands() {
+        let config = BashMenuConfig {
+            theme: "cyberpunk".to_string(),
+            ..Default::default()
+        };
+
+        let sample = "Theme: {theme}\nCmd: {command:printf 'ALLOWED'}\n";
+
+        // Safe preview (F6): standard placeholders expand; {command:...} stays blocked
+        let rendered_safe = render_markdown_preview_text(sample, &config, false);
+        assert!(
+            rendered_safe.contains("Theme: cyberpunk"),
+            "Expected {{theme}} placeholder to expand, got: {rendered_safe}"
+        );
+        assert!(
+            rendered_safe.contains("{command:printf 'ALLOWED'}"),
+            "Expected {{command:...}} to stay blocked in safe preview, got: {rendered_safe}"
+        );
+
+        // Unsafe preview (Shift+F6 / F18): {command:...} executes
+        let rendered_allowed = render_markdown_preview_text(sample, &config, true);
+        assert!(rendered_allowed.contains("Theme: cyberpunk"));
+        assert!(
+            rendered_allowed.contains("Cmd: ALLOWED"),
+            "Expected {{command:...}} to execute when allow_commands=true, got: {rendered_allowed}"
+        );
+    }
+
+    #[test]
+    fn test_color_picker_selection_formats_and_inserts_at_cursor() {
+        assert_eq!(format_picker_color_code(Color::Indexed(196)), "196");
+        assert_eq!(
+            format_picker_color_code(Color::Rgb(0xff, 0x55, 0x00)),
+            "#ff5500"
+        );
+        assert_eq!(format_picker_color_code(Color::Reset), "-1");
+
+        let mut tab = EditorBuffer::new_empty();
+        tab.lines = vec!["color:  # end".to_string()];
+        tab.cursor_row = 0;
+        tab.cursor_col = 7;
+
+        let mut modal = build_color_picker_modal(None);
+        modal.current_color = Color::Rgb(0x12, 0xab, 0xef);
+        let picked = modal.handle_key(KeyCode::Enter);
+        assert_eq!(picked, Some(Some(Color::Rgb(0x12, 0xab, 0xef))));
+        if let Some(Some(color)) = picked {
+            let code = format_picker_color_code(color);
+            tab.paste_text(&code);
+        }
+        assert_eq!(tab.lines[0], "color: #12abef # end");
+        assert_eq!(tab.cursor_col, 14);
     }
 }

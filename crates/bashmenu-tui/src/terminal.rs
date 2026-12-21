@@ -2,7 +2,7 @@
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
@@ -17,7 +17,7 @@ use ratatui::{Frame, Terminal};
 use std::io::{self, BufWriter, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::framebuffer::FramebufferDevice;
 use crate::modals::render_animated_modal_frame;
@@ -311,6 +311,20 @@ impl TerminalGuard {
         }
     }
 
+    /// Checks whether a `/dev/fb0` Linux VT switch has returned to this
+    /// terminal's VT (e.g. `tty1` -> `tty7` -> `tty1`). When `true`, clears
+    /// cached buffers so the caller's next `draw()` repaints the full screen.
+    pub fn poll_vt_switch_returned(&mut self) -> bool {
+        let returned = self
+            .fb_device
+            .as_mut()
+            .is_some_and(|fb| fb.poll_vt_switch_returned());
+        if returned {
+            self.request_clear();
+        }
+        returned
+    }
+
     /// Renders a frame wrapped in DEC Mode 2026 Synchronized Output
     /// (`\x1b[?2026h` ... `\x1b[?2026l`) to prevent tearing or flicker.
     /// When a Linux framebuffer device is attached, composites the Ratatui
@@ -334,24 +348,21 @@ impl TerminalGuard {
     {
         let has_fb = self.fb_device.is_some();
         if !has_fb {
-            if let Some(ref mut kw) = self.kitty_wallpaper {
-                if let Ok(sz) = self.terminal.size() {
-                    kw.sync_to_writer(self.terminal.backend_mut(), sz.width, sz.height);
-                }
-            }
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026h\x1b[0m");
         }
         let fb_opt = self.fb_device.as_mut();
         let default_bg = self.default_bg;
+        let mut drawn_size: Option<(u16, u16)> = None;
         let res = self
             .terminal
             .draw(|f| {
+                let area = f.area();
+                drawn_size = Some((area.width, area.height));
                 render_callback(f);
                 if let Some(fb) = fb_opt {
                     fb.render_buffer_with_overlays(f.buffer_mut(), default_bg, overlays);
                 } else if crate::tty_mouse::needs_software_cell_cursor() {
                     if let Some((cx, cy)) = crate::tty_mouse::cursor_cell() {
-                        let area = f.area();
                         if cx < area.width && cy < area.height {
                             let cell = &mut f.buffer_mut()[(cx, cy)];
                             cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
@@ -361,6 +372,14 @@ impl TerminalGuard {
             })
             .map(|_| ());
         if !has_fb {
+            // Sync Kitty/Ghostty wallpaper AFTER `terminal.draw()` so any
+            // `\x1b[2J` emitted by Ratatui's `autoresize()` on window resize
+            // or maximize happens before the `z=-1` wallpaper is placed.
+            if let Some(ref mut kw) = self.kitty_wallpaper {
+                if let Some((w, h)) = drawn_size {
+                    kw.sync_to_writer(self.terminal.backend_mut(), w, h);
+                }
+            }
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026l");
             let _ = self.terminal.backend_mut().flush();
         }
@@ -499,10 +518,7 @@ impl TerminalGuard {
     /// This prevents pending keystrokes or mouse events accumulated during
     /// long operations from unexpectedly triggering actions upon resumption.
     fn drain_stale_events() {
-        while event::poll(Duration::ZERO).unwrap_or(false) {
-            let _ = event::read();
-        }
-        crate::tty_mouse::drain_queued_events();
+        crate::tty_mouse::drain_all_events();
     }
 
     /// Suspends terminal raw mode while remaining on alternate screen.

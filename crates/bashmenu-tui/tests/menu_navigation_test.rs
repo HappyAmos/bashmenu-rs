@@ -1697,10 +1697,12 @@ fn test_menu_view_help_gutter_localization() {
         "Default tokens must contain English Back: {:?}",
         en_tokens
     );
-    // Individual <leader> chords must NOT appear in the help gutter
+    // Default <leader> chords have show_in_gutter: false so they stay hidden until opted in
     assert!(
-        !en_tokens.iter().any(|t| t.contains("<LEADER>")),
-        "Individual leader chords must be omitted from help gutter: {:?}",
+        !en_tokens
+            .iter()
+            .any(|t| t.contains("<LEADER>") || t.contains("[<L> ")),
+        "Default leader chords with show_in_gutter: false must be omitted from help gutter: {:?}",
         en_tokens
     );
     // [CTRL+G]: Expand must appear before [CTRL+SPACE]: Leader (which is last)
@@ -1907,4 +1909,76 @@ fn test_external_menu_link_navigation_and_cycle_tracking() {
     assert_eq!(view.stack_depth(), 1);
     assert_eq!(view.current_source_menu_file(), Some("/tmp/root.mnu"));
     assert!(!view.contains_source_file("/tmp/homelab.mnu"));
+}
+
+#[test]
+fn test_leader_chord_show_in_gutter_opt_in_and_click() {
+    let _ = bashmenu_core::set_locale("en_US");
+
+    let cfg = bashmenu_core::ShortcutsConfig {
+        leader_key: "ctrl+space".to_string(),
+        leader_timeout_ms: 1500,
+        show_leader_hint: true,
+        shortcuts: vec![
+            bashmenu_core::ShortcutEntry {
+                key: "<leader> c".to_string(),
+                description: "Calculator".to_string(),
+                r#type: MenuItemType::Builtin,
+                action: Some("{calculator}".to_string()),
+                enabled: true,
+                show_in_gutter: true,
+                ..Default::default()
+            },
+            bashmenu_core::ShortcutEntry {
+                key: "<leader> x".to_string(),
+                description: "Hidden Chord".to_string(),
+                r#type: MenuItemType::Builtin,
+                action: Some("{clock}".to_string()),
+                enabled: true,
+                show_in_gutter: false,
+                ..Default::default()
+            },
+        ],
+    };
+
+    let schema = MenuSchema::default();
+    let styles = ResolvedThemeStyles::default();
+    let mut view = MenuView::new(schema, styles, false, String::new());
+    view.set_shortcuts_config(&cfg);
+
+    let tokens = view.get_help_tokens();
+    assert!(
+        tokens.iter().any(|t| t == "[<L> C]: Calculator"),
+        "Opt-in leader chord with show_in_gutter: true must appear as [<L> C]: {:?}",
+        tokens
+    );
+    assert!(
+        !tokens.iter().any(|t| t.contains("Hidden Chord")),
+        "Leader chord with show_in_gutter: false must remain hidden: {:?}",
+        tokens
+    );
+
+    // Clicking the [<L> C]: Calculator badge in the help gutter must trigger MenuAction::Calculator
+    let area = ratatui::layout::Rect::new(0, 0, 100, 24);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    let mut found_pos = None;
+    for y in 0..area.height {
+        let row_text: String = (0..area.width)
+            .map(|x| buf.cell((x, y)).map(|c| c.symbol()).unwrap_or(" "))
+            .collect();
+        if let Some(col) = row_text.find("[<L> C]: Calculator") {
+            found_pos = Some((col as u16 + 2, y));
+            break;
+        }
+    }
+    let (click_x, click_y) = found_pos.expect("Rendered buffer must contain '[<L> C]: Calculator'");
+    let click = crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column: click_x,
+        row: click_y,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    };
+    assert_eq!(view.handle_mouse(click, area), MenuAction::Calculator);
 }

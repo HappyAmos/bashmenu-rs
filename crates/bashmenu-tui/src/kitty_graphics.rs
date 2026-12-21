@@ -483,4 +483,48 @@ mod tests {
             "\x1b[s\x1b[3;1H\x1b_Ga=p,i=100,p=1,x=0,y=40,w=400,h=120,c=40,r=6,C=1,q=2\x1b\\\x1b[u"
         );
     }
+
+    #[test]
+    fn test_kitty_wallpaper_sync_reuploads_on_maximize_resize() {
+        let img_path = std::env::temp_dir().join(format!(
+            "bashmenu_kitty_resize_test_{}.png",
+            std::process::id()
+        ));
+        let img = image::RgbImage::from_pixel(16, 16, Rgb([10, 40, 90]));
+        img.save(&img_path).expect("save test wallpaper");
+
+        let mut state = KittyWallpaperState::new();
+        state.set_config(
+            Some(WallpaperConfig {
+                enabled: true,
+                image: Some(img_path.to_string_lossy().to_string()),
+                opacity: 1.0,
+                scaling: "fill".to_string(),
+                mode: Some("image".to_string()),
+                ..Default::default()
+            }),
+            Color::Black,
+        );
+
+        let mut out1 = Vec::new();
+        state.sync_to_writer(&mut out1, 80, 24);
+        let s1 = String::from_utf8(out1).unwrap();
+        assert!(s1.contains("c=80,r=24,"), "initial upload must match 80x24");
+
+        // Same size -> cached no-op
+        let mut out_noop = Vec::new();
+        state.sync_to_writer(&mut out_noop, 80, 24);
+        assert!(out_noop.is_empty(), "unchanged size must not re-upload");
+
+        // Maximize to 220x60 -> must re-upload with new cell dimensions
+        let mut out2 = Vec::new();
+        state.sync_to_writer(&mut out2, 220, 60);
+        let s2 = String::from_utf8(out2).unwrap();
+        assert!(
+            s2.contains("c=220,r=60,"),
+            "maximized resize must re-upload wallpaper for 220x60"
+        );
+
+        let _ = std::fs::remove_file(&img_path);
+    }
 }

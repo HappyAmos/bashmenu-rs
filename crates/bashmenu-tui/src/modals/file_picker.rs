@@ -585,6 +585,7 @@ impl FilePickerModal {
             .with_flag("has_footer", !self.is_save_as);
         let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
         let inner_area = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let inner = geom.inner_rect;
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let row = mouse.row;
@@ -596,35 +597,35 @@ impl FilePickerModal {
             if self.is_save_as {
                 let list_rect = geom.slot("file-list").unwrap_or_else(|| {
                     Rect::new(
-                        inner_area.x + 1,
-                        inner_area.y + 2,
-                        inner_area.width.saturating_sub(2),
-                        inner_area.height.saturating_sub(6),
+                        inner.x,
+                        inner.y + 2,
+                        inner.width,
+                        inner.height.saturating_sub(6),
                     )
                 });
-                let list_start_y = list_rect.y;
-                let list_h = list_rect.height;
                 let input_rect = geom.slot("filename-input").unwrap_or_else(|| {
                     Rect::new(
-                        inner_area.x + 1,
-                        inner_area.y + inner_area.height.saturating_sub(2),
-                        inner_area.width.saturating_sub(2),
+                        inner.x,
+                        inner.y + inner.height.saturating_sub(2),
+                        inner.width,
                         1,
                     )
                 });
-                let input_y = input_rect.y;
                 let btn_rect = geom.slot("modal-buttons").unwrap_or_else(|| {
                     Rect::new(
-                        inner_area.x + 1,
-                        inner_area.y + inner_area.height.saturating_sub(1),
-                        inner_area.width.saturating_sub(2),
+                        inner.x,
+                        inner.y + inner.height.saturating_sub(1),
+                        inner.width,
                         1,
                     )
                 });
-                let btn_y = btn_rect.y;
 
-                if row >= list_start_y && row < list_start_y + list_h {
-                    let clicked_idx = self.scroll_offset + (row - list_start_y) as usize;
+                if row >= list_rect.y
+                    && row < list_rect.y + list_rect.height
+                    && col >= list_rect.x
+                    && col < list_rect.x + list_rect.width
+                {
+                    let clicked_idx = self.scroll_offset + (row - list_rect.y) as usize;
                     if clicked_idx < self.items.len() {
                         let is_already_selected = self.selected_idx == clicked_idx;
                         self.selected_idx = clicked_idx;
@@ -642,18 +643,20 @@ impl FilePickerModal {
                             }
                         }
                     }
-                } else if row == input_y {
+                } else if row == input_rect.y
+                    && col >= input_rect.x
+                    && col < input_rect.x + input_rect.width
+                {
                     self.focused_control = FilePickerFocus::FileNameInput;
                     let input_label = format!(" {} [ ", t!("common.dialogs.filename_label"));
                     let label_len = input_label.len() as u16;
-                    let input_start_x = inner_area.x + 2 + label_len;
+                    let input_start_x = input_rect.x + 1 + label_len;
                     if col >= input_start_x {
                         let click_offset = (col - input_start_x) as usize;
                         let char_count = self.file_name_input.chars().count();
                         self.input_cursor_pos = click_offset.min(char_count);
                     }
-                } else if row == btn_y {
-                    let rel_x = col.saturating_sub(inner_area.x + 2) as usize;
+                } else if row == btn_rect.y && col >= inner.x && col < inner.x + inner.width {
                     let save_btn_str = format!("[ {} ]", t!("common.buttons.save"));
                     let cancel_btn_str = format!("[ {} ]", t!("common.buttons.cancel"));
                     let hidden_tag = if self.show_hidden {
@@ -661,75 +664,96 @@ impl FilePickerModal {
                     } else {
                         format!("[h] {}", t!("common.dialogs.show_hidden"))
                     };
-                    let save_w = save_btn_str.len();
-                    let cancel_start = save_w + 2;
-                    let cancel_w = cancel_btn_str.len();
-                    let hidden_start =
-                        (inner_area.width as usize).saturating_sub(hidden_tag.len() + 2);
+                    let save_x = inner.x + 2;
+                    let save_end = save_x + save_btn_str.len() as u16;
+                    let cancel_x = save_end + 2;
+                    let cancel_end = cancel_x + cancel_btn_str.len() as u16;
+                    let hidden_x =
+                        (inner.x + inner.width).saturating_sub(hidden_tag.len() as u16 + 2);
+                    let hidden_end = hidden_x + hidden_tag.len() as u16;
 
-                    if rel_x < save_w {
+                    if col >= save_x && col < save_end {
                         self.focused_control = FilePickerFocus::SaveButton;
                         return self.confirm_save();
-                    } else if rel_x >= cancel_start && rel_x < cancel_start + cancel_w {
+                    } else if col >= cancel_x && col < cancel_end {
                         self.focused_control = FilePickerFocus::CancelButton;
                         return Some(None);
-                    } else if col >= inner_area.x + hidden_start as u16 {
+                    } else if hidden_x > inner.x + 25 && col >= hidden_x && col < hidden_end {
                         self.toggle_hidden();
                         return None;
                     }
                 }
             } else {
-                let list_start_y = inner_area.y + 2;
-                let list_h = inner_area.height.saturating_sub(4);
+                let list_rect = geom.slot("file-list").unwrap_or_else(|| {
+                    Rect::new(
+                        inner.x,
+                        inner.y + 2,
+                        inner.width,
+                        inner.height.saturating_sub(4),
+                    )
+                });
+                let footer_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                    Rect::new(
+                        inner.x,
+                        inner.y + inner.height.saturating_sub(1),
+                        inner.width,
+                        1,
+                    )
+                });
 
-                if row >= list_start_y && row < list_start_y + list_h {
-                    let clicked_idx = self.scroll_offset + (row - list_start_y) as usize;
+                if row >= list_rect.y
+                    && row < list_rect.y + list_rect.height
+                    && col >= list_rect.x
+                    && col < list_rect.x + list_rect.width
+                {
+                    let clicked_idx = self.scroll_offset + (row - list_rect.y) as usize;
                     if clicked_idx < self.items.len() {
                         self.selected_idx = clicked_idx;
                         return self.activate_selected();
                     }
-                } else if !self.creating_new {
-                    let btn_y = inner_area.y + inner_area.height.saturating_sub(1);
-                    if row == btn_y {
-                        let rel_x = col.saturating_sub(inner_area.x + 2) as usize;
-                        let hidden_tag = if self.show_hidden {
-                            format!("[h] {}", t!("common.dialogs.hide_hidden"))
-                        } else {
-                            format!("[h] {}", t!("common.dialogs.show_hidden"))
-                        };
-                        let select_hint = format!("[Enter] {}", t!("common.gutters.select"));
-                        let cancel_hint = format!("[Esc] {}", t!("common.gutters.back"));
-                        let new_hint = format!("[n] {}", t!("common.dialogs.new_file"));
-                        let bottom_str = if self.allow_new {
-                            format!(
-                                "{}   {}   {}   {}",
-                                select_hint, hidden_tag, new_hint, cancel_hint
-                            )
-                        } else {
-                            format!("{}   {}   {}", select_hint, hidden_tag, cancel_hint)
-                        };
-                        if let Some(pos) = bottom_str.find(&cancel_hint) {
-                            if rel_x >= pos {
-                                return Some(None);
-                            }
+                } else if !self.creating_new
+                    && row == footer_rect.y
+                    && col >= footer_rect.x + 2
+                    && col < footer_rect.x + footer_rect.width
+                {
+                    let rel_x = (col - (footer_rect.x + 2)) as usize;
+                    let hidden_tag = if self.show_hidden {
+                        format!("[h] {}", t!("common.dialogs.hide_hidden"))
+                    } else {
+                        format!("[h] {}", t!("common.dialogs.show_hidden"))
+                    };
+                    let select_hint = format!("[Enter] {}", t!("common.gutters.select"));
+                    let cancel_hint = format!("[Esc] {}", t!("common.gutters.back"));
+                    let new_hint = format!("[n] {}", t!("common.dialogs.new_file"));
+                    let bottom_str = if self.allow_new {
+                        format!(
+                            "{}   {}   {}   {}",
+                            select_hint, hidden_tag, new_hint, cancel_hint
+                        )
+                    } else {
+                        format!("{}   {}   {}", select_hint, hidden_tag, cancel_hint)
+                    };
+                    if let Some(pos) = bottom_str.find(&cancel_hint) {
+                        if rel_x >= pos {
+                            return Some(None);
                         }
-                        if let Some(pos) = bottom_str.find(&new_hint) {
-                            if rel_x >= pos && rel_x < pos + new_hint.len() && self.allow_new {
-                                self.creating_new = true;
-                                self.new_name_input.clear();
-                                return None;
-                            }
+                    }
+                    if let Some(pos) = bottom_str.find(&new_hint) {
+                        if rel_x >= pos && rel_x < pos + new_hint.len() && self.allow_new {
+                            self.creating_new = true;
+                            self.new_name_input.clear();
+                            return None;
                         }
-                        if let Some(pos) = bottom_str.find(&hidden_tag) {
-                            if rel_x >= pos && rel_x < pos + hidden_tag.len() {
-                                self.toggle_hidden();
-                                return None;
-                            }
+                    }
+                    if let Some(pos) = bottom_str.find(&hidden_tag) {
+                        if rel_x >= pos && rel_x < pos + hidden_tag.len() {
+                            self.toggle_hidden();
+                            return None;
                         }
-                        if let Some(pos) = bottom_str.find(&select_hint) {
-                            if rel_x >= pos && rel_x < pos + select_hint.len() {
-                                return self.activate_selected();
-                            }
+                    }
+                    if let Some(pos) = bottom_str.find(&select_hint) {
+                        if rel_x >= pos && rel_x < pos + select_hint.len() {
+                            return self.activate_selected();
                         }
                     }
                 }
@@ -990,8 +1014,16 @@ impl FilePickerModal {
                 buf.set_string(hidden_x, btn_y, &hidden_tag, styles.help_text);
             }
         } else {
-            let btn_y = inner.y + inner.height.saturating_sub(1);
-            let ctrl_w = inner.width.saturating_sub(4) as usize;
+            let footer_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height.saturating_sub(1),
+                    inner.width,
+                    1,
+                )
+            });
+            let btn_y = footer_rect.y;
+            let ctrl_w = footer_rect.width.saturating_sub(4) as usize;
             if self.creating_new {
                 let prompt = format!(
                     " {} ",
@@ -1001,7 +1033,7 @@ impl FilePickerModal {
                     )
                 );
                 let clipped_prompt: String = prompt.chars().take(ctrl_w).collect();
-                buf.set_string(inner.x + 2, btn_y, &clipped_prompt, styles.input_box);
+                buf.set_string(footer_rect.x + 2, btn_y, &clipped_prompt, styles.input_box);
             } else {
                 let hidden_tag = if self.show_hidden {
                     format!("[h] {}", t!("common.dialogs.hide_hidden"))
@@ -1020,7 +1052,7 @@ impl FilePickerModal {
                     format!("{}   {}   {}", select_hint, hidden_tag, cancel_hint)
                 };
                 let clipped_bottom: String = bottom_str.chars().take(ctrl_w).collect();
-                buf.set_string(inner.x + 2, btn_y, &clipped_bottom, styles.help_text);
+                buf.set_string(footer_rect.x + 2, btn_y, &clipped_bottom, styles.help_text);
             }
         }
 

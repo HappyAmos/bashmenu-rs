@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-21
+
+### Added
+- feat(core,ci,docs): conditional boolean placeholder modifiers, config duplicate-key guard, auto nightly on dev (#218)
+- feat(tui,core,bashedit,docs): live {installed}/{usergroup} macros, caller command gating, TTY modifiers/mark mode, Notes TODO click, screensaver exec_mode, and docs (#217)
+
+### Fixed
+- fix(tui): align FilePickerModal mouse hit-testing with HTML layout slots (#222)
+- fix(tui): auto-detect Linux console Shift+F keymap offset via KDGKBENT (+12 vs +10) (#221)
+- fix(tui): decode bare Linux TTY Shift+F1..F10 directly without crossterm CSI collisions (#220)
+- fix(defaults): use radio picker for Screensaver Execution Mode (#219)
+
 ## [0.1.17] - 2026-12-19
 
 ### Added
@@ -450,7 +462,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.17...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.18...HEAD
+[0.1.18]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.14...v0.1.15

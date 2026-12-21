@@ -39,6 +39,11 @@ specification, or feature guide.
 
 ## Local Terminal Manual Page
 
+For source build prerequisites (Rust 1.80+ and `build-essential` on
+Debian/Ubuntu or the equivalent C compiler/linker toolchain) and `./install.sh`
+options, see
+[bashmenu.md — Building from Source](bashmenu.md#building-from-source).
+
 After running `./install.sh`, you can also read the offline terminal manual
 page anytime:
 
