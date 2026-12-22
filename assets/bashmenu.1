@@ -772,9 +772,16 @@ validate across 19 layout families (7 app layouts and 12 modal layouts,
 including \fImodal-clock.html\fR) and support \fB<object type="clock" />\fR
 (\fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
 \fBdate\fR) and \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
-\fI{locale.<key>}\fR expansion, \fBfont\fR/\fBstyle\fR) powered by a 5-style
+\fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
+are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR) powered by a 5-style
 big-font engine (\fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
-\fBtall\fR) with automatic responsive fallback.
+\fBtall\fR) with automatic responsive fallback. In \fImenu*.html\fR layouts,
+\fB<head><title>...</title></head>\fR is HTML document metadata only (not
+rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
+static \fB<td>...</td>\fR cells inside \fB<tbody>\fR to render dynamic headers
+with \fI{menu.title}\fR, \fI{menu.item}\fR, \fI{menu.data}\fR, \fI{menu.path}\fR,
+\fI{menu.shortcut}\fR, \fI{menu.index}\fR, \fI{menu.count}\fR, \fI{menu.depth}\fR,
+\fI{locale.<key>}\fR, and safe BashMenu placeholders.
 Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 .I settings.framebuffer
 (auto, image, true, false) or at launch via the

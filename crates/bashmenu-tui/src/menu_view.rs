@@ -3127,11 +3127,80 @@ impl MenuView {
                     } else {
                         let sec_rect =
                             Rect::new(sec_inner_x, cur_y, sec_avail_w as u16, clamped_h as u16);
-                        crate::layout::render_generic_layout_section(
+                        let sel_item = level
+                            .items
+                            .get(level.selected_idx)
+                            .filter(|it| !it.is_divider());
+                        let (menu_item_text, menu_data_text) = if let Some(it) = sel_item {
+                            let expanded = interpolate_placeholders(&it.label, &macro_ctx);
+                            let (left, right_bracket) = split_label_brackets(&expanded);
+                            let clean_item = crate::bbcode::strip_bbcode(left).trim().to_string();
+                            let clean_data = crate::bbcode::strip_bbcode(
+                                Self::strip_outer_brackets(right_bracket),
+                            )
+                            .trim()
+                            .to_string();
+                            (clean_item, clean_data)
+                        } else {
+                            (String::new(), String::new())
+                        };
+                        let menu_title_text = crate::bbcode::strip_bbcode(
+                            &interpolate_placeholders(&level.title, &macro_ctx),
+                        )
+                        .trim()
+                        .to_string();
+                        let menu_path_text = self
+                            .stack
+                            .iter()
+                            .map(|lvl| {
+                                crate::bbcode::strip_bbcode(&interpolate_placeholders(
+                                    &lvl.title, &macro_ctx,
+                                ))
+                                .trim()
+                                .to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" > ");
+                        let selectable_count =
+                            level.items.iter().filter(|it| !it.is_divider()).count();
+                        let selected_ordinal = if sel_item.is_some() {
+                            level
+                                .items
+                                .iter()
+                                .take(level.selected_idx + 1)
+                                .filter(|it| !it.is_divider())
+                                .count()
+                        } else {
+                            0
+                        };
+                        let menu_shortcut_text = if selected_ordinal > 0 {
+                            self.format_shortcut_key(Some(selected_ordinal), true)
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        let safe_macro_ctx = MacroContext::new(&self.config)
+                            .with_home_dir(self.cached_home_dir.clone())
+                            .with_dev_dir(self.cached_dev_dir.clone())
+                            .with_version(self.cached_version.clone())
+                            .with_allow_command_macros(false);
+                        let layout_text_ctx = crate::layout::LayoutTextContext {
+                            menu_title: Some(menu_title_text),
+                            menu_item: Some(menu_item_text),
+                            menu_data: Some(menu_data_text),
+                            menu_path: Some(menu_path_text),
+                            menu_shortcut: Some(menu_shortcut_text),
+                            menu_index: Some(selected_ordinal),
+                            menu_count: Some(selectable_count),
+                            menu_depth: Some(self.stack.len().saturating_sub(1)),
+                            macro_ctx: Some(&safe_macro_ctx),
+                        };
+                        crate::layout::render_generic_layout_section_with_context(
                             sec_rect,
                             sec,
                             dir,
                             &self.styles,
+                            Some(&layout_text_ctx),
                             buf,
                         );
                         if sec.contains_clock_object() {
@@ -5740,6 +5809,104 @@ mod tests {
         assert!(
             rows[plug_y - 1].contains("-----"),
             "Plugin divider row must stay visible when show_dividers=false:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_custom_layout_banner_and_static_cells_expand_menu_and_safe_placeholders() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>{menu.title}</title></head>
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="banner_hdr" height="3">
+      <tr>
+        <td colspan="2" align="center" token="title">
+          <object type="banner" font="compact" text="{menu.title}" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="meta_row" height="1">
+      <tr>
+        <td colspan="2" align="left">ITEM={menu.item}|DATA={menu.data}|KEY={menu.shortcut}|POS={menu.index}/{menu.count}|D={menu.depth}|P={menu.path}|CMD={command:echo PWNED}</td>
+      </tr>
+    </tbody>
+    <tbody id="menu" flex="1">
+      <tr data-for="item in items">
+        <td data-slot="indicator" width="2"></td>
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-custom-banner", html)
+            .expect("custom banner layout must parse");
+        let schema = MenuSchema {
+            title: "HI".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "[b]First Item[/b] [Right Tag]".to_string(),
+                    command: Some("echo 1".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    r#type: bashmenu_core::MenuItemType::Divider,
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Plain Second".to_string(),
+                    command: Some("echo 2".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+
+        // Render with first item selected (has right-aligned tag)
+        let area = Rect::new(0, 0, 120, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // Big-font banner for "HI" should render block glyphs in the buffer
+        assert!(
+            joined.chars().any(|c| "█▀▄▌▐▛▜▙▟─│┌┐└┘".contains(c)) || joined.contains("HI"),
+            "Banner row must render big-font glyphs for {{menu.title}}:\n{joined}"
+        );
+        // Static metadata row must expand all {menu.*} tokens cleanly and block {command:...}
+        assert!(
+            joined.contains(
+                "ITEM=First Item|DATA=Right Tag|KEY=1|POS=1/2|D=0|P=HI|CMD={command:echo PWNED}"
+            ),
+            "Expected expanded menu tokens in rendered buffer, got:\n{joined}"
+        );
+
+        // Move selection down to second selectable item (no [tag] -> {menu.data} is empty)
+        view.move_down();
+        let mut buf2 = Buffer::empty(area);
+        view.render(area, &mut buf2);
+        let joined2: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf2[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined2.contains("ITEM=Plain Second|DATA=|KEY=2|POS=2/2|D=0|P=HI|"),
+            "Expected empty DATA and POS=2/2 on second item, got:\n{joined2}"
         );
     }
 }

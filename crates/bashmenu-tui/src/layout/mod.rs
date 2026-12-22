@@ -356,6 +356,7 @@ pub fn render_extra_layout_items_in_window(
                     window_rect,
                     body_border,
                     styles,
+                    None,
                     buf,
                 );
             }
@@ -374,6 +375,7 @@ pub fn render_extra_layout_items_in_window(
                     window_rect,
                     body_border,
                     styles,
+                    None,
                     buf,
                 );
             }
@@ -404,6 +406,7 @@ pub fn render_generic_leaf_cell(
         None,
         BorderSpec::None,
         styles,
+        None,
         buf,
     );
 }
@@ -418,6 +421,7 @@ fn render_generic_leaf_cell_in_window(
     window_rect: Option<ratatui::layout::Rect>,
     body_border: BorderSpec,
     styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
     use unicode_width::UnicodeWidthStr;
@@ -466,13 +470,14 @@ fn render_generic_leaf_cell_in_window(
         render_hr_divider(inner, hr, window_rect, body_border, tok, styles, buf);
     } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
         let tok = cell.token.as_deref().or(row_token).or(section_token);
-        render_big_object_cell(inner, cell, tok, dir, styles, buf);
+        render_big_object_cell(inner, cell, tok, dir, styles, text_ctx, buf);
     } else if let Some(ref txt) = cell.static_text {
         let st = resolve_layout_token(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
-        let clipped: String = txt.chars().take(inner.width as usize).collect();
+        let resolved = resolve_layout_text(txt, text_ctx);
+        let clipped: String = resolved.chars().take(inner.width as usize).collect();
         let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
         let x = match bashmenu_core::resolve_align(cell.align, dir) {
             bashmenu_core::ResolvedAlign::Left => inner.x,
@@ -487,6 +492,70 @@ fn render_generic_leaf_cell_in_window(
     }
 }
 
+/// Dynamic text-expansion context passed into generic HTML layout sections
+/// (`<object type="banner" text="..." />` and static `<td>...</td>` cells).
+#[derive(Debug, Default)]
+pub struct LayoutTextContext<'a> {
+    /// Active menu or submenu title (`{menu.title}`).
+    pub menu_title: Option<String>,
+    /// Currently selected item's clean label (`{menu.item}`).
+    pub menu_item: Option<String>,
+    /// Currently selected item's `[...]` right-aligned tag text without outer brackets (`{menu.data}`).
+    pub menu_data: Option<String>,
+    /// Breadcrumb trail across the navigation stack (`{menu.path}`).
+    pub menu_path: Option<String>,
+    /// Currently selected item's shortcut key (`{menu.shortcut}`).
+    pub menu_shortcut: Option<String>,
+    /// 1-based position of the selected item among selectable items (`{menu.index}`).
+    pub menu_index: Option<usize>,
+    /// Total selectable items in the current menu (`{menu.count}`).
+    pub menu_count: Option<usize>,
+    /// Submenu nesting depth, `0` at root (`{menu.depth}`).
+    pub menu_depth: Option<usize>,
+    /// Optional safe macro context for standard BashMenu placeholders (`{user}`, `{host}`, `{theme}`, etc.).
+    pub macro_ctx: Option<&'a bashmenu_core::MacroContext<'a>>,
+}
+
+/// Resolves `{locale.<key>}`, `{menu.*}`, and safe BashMenu placeholders in
+/// HTML layout text (`<object type="banner" text="..." />` and static `<td>` cells).
+pub fn resolve_layout_text(raw: &str, text_ctx: Option<&LayoutTextContext<'_>>) -> String {
+    let mut out = crate::big_font::resolve_banner_text(raw);
+    if let Some(ctx) = text_ctx {
+        if out.contains("{menu.") {
+            if let Some(ref title) = ctx.menu_title {
+                out = out.replace("{menu.title}", title);
+            }
+            if let Some(ref item) = ctx.menu_item {
+                out = out.replace("{menu.item}", item);
+            }
+            if let Some(ref data) = ctx.menu_data {
+                out = out.replace("{menu.data}", data);
+            }
+            if let Some(ref path) = ctx.menu_path {
+                out = out.replace("{menu.path}", path);
+            }
+            if let Some(ref shortcut) = ctx.menu_shortcut {
+                out = out.replace("{menu.shortcut}", shortcut);
+            }
+            if let Some(index) = ctx.menu_index {
+                out = out.replace("{menu.index}", &index.to_string());
+            }
+            if let Some(count) = ctx.menu_count {
+                out = out.replace("{menu.count}", &count.to_string());
+            }
+            if let Some(depth) = ctx.menu_depth {
+                out = out.replace("{menu.depth}", &depth.to_string());
+            }
+        }
+        if let Some(mctx) = ctx.macro_ctx {
+            if out.contains('{') {
+                out = bashmenu_core::interpolate_placeholders(&out, mctx);
+            }
+        }
+    }
+    out
+}
+
 /// Renders any generic/non-specialized layout `<tbody>` section (spacers,
 /// standalone `<hr />` dividers, bordered boxes, or static `<td>` text rows)
 /// inside its solved `rect`.
@@ -497,9 +566,41 @@ pub fn render_generic_layout_section(
     styles: &ResolvedThemeStyles,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    render_generic_layout_section_in_window(rect, sec, dir, None, BorderSpec::None, styles, buf);
+    render_generic_layout_section_in_window(
+        rect,
+        sec,
+        dir,
+        None,
+        BorderSpec::None,
+        styles,
+        None,
+        buf,
+    );
 }
 
+/// Renders any generic/non-specialized layout `<tbody>` section with dynamic
+/// `{menu.*}`, `{locale.*}`, and safe BashMenu placeholder expansion.
+pub fn render_generic_layout_section_with_context(
+    rect: ratatui::layout::Rect,
+    sec: &SectionDef,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    render_generic_layout_section_in_window(
+        rect,
+        sec,
+        dir,
+        None,
+        BorderSpec::None,
+        styles,
+        text_ctx,
+        buf,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_generic_layout_section_in_window(
     rect: ratatui::layout::Rect,
     sec: &SectionDef,
@@ -507,6 +608,7 @@ fn render_generic_layout_section_in_window(
     window_rect: Option<ratatui::layout::Rect>,
     body_border: BorderSpec,
     styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
     use unicode_width::UnicodeWidthStr;
@@ -606,7 +708,7 @@ fn render_generic_layout_section_in_window(
                     .as_deref()
                     .or(row.token.as_deref())
                     .or(sec.token.as_deref());
-                render_big_object_cell(c_rect, cell, tok, dir, styles, buf);
+                render_big_object_cell(c_rect, cell, tok, dir, styles, text_ctx, buf);
             } else if let Some(ref txt) = cell.static_text {
                 let st = resolve_layout_token(
                     styles,
@@ -615,7 +717,8 @@ fn render_generic_layout_section_in_window(
                         .or(row.token.as_deref())
                         .or(sec.token.as_deref()),
                 );
-                let clipped: String = txt.chars().take(c_rect.width as usize).collect();
+                let resolved = resolve_layout_text(txt, text_ctx);
+                let clipped: String = resolved.chars().take(c_rect.width as usize).collect();
                 let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
                 let x = match bashmenu_core::resolve_align(cell.align, dir) {
                     bashmenu_core::ResolvedAlign::Left => c_rect.x,
@@ -634,12 +737,14 @@ fn render_generic_layout_section_in_window(
 
 /// Renders an `<object type="clock" ... />` or `<object type="banner" ... />`
 /// widget inside `rect` using the built-in block-character font engine.
+#[allow(clippy::too_many_arguments)]
 fn render_big_object_cell(
     rect: ratatui::layout::Rect,
     cell: &CellDef,
     token: Option<&str>,
     dir: bashmenu_core::TextDir,
     styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
     use unicode_width::UnicodeWidthStr;
@@ -748,7 +853,7 @@ fn render_big_object_cell(
                 .or(cell.static_text.as_ref())
                 .map(String::as_str)
                 .unwrap_or("");
-            let resolved = crate::big_font::resolve_banner_text(raw);
+            let resolved = resolve_layout_text(raw, text_ctx);
             let lines =
                 crate::big_font::render_big_text_fit(&resolved, font, rect.width, rect.height);
             let start_y = rect
