@@ -71,17 +71,19 @@ bashedit path/to/file.txt
   `Shift+Home`/`End`).
 - **Tools & Preview:** `F3` (ASCII Table), `F4` (4-tab Color Picker), `F5`
   (Placeholders reference), `F6` (Safe Markdown preview in `bmpager` with
-  `{command:...}` blocked), `Shift+F6` (plus `F16` on Linux TTYs and `F18` on
-  xterm for unsafe Markdown preview with `{command:...}` allowed), and `F8`
-  (Markdown syntax reference).
+  `{command:...}` blocked), `Shift+F6` (plus `F16` on Linux TTYs, `F18` on
+  xterm, or clickable `⇧F6 MD!` for unsafe Markdown preview with
+  `{command:...}` allowed), `F8` (Markdown syntax reference), and `Shift+F8`
+  (plus `F20` on legacy terminals, or clickable `⇧F8 HTML` for the HTML &
+  Layout Reference).
 - **View & Layout:** `Ctrl+G` (Collapse or expand the 2-line help gutter
   legend and divider to reclaim 3 extra rows for the editor canvas).
-- **Spell Check:** `F10` (Toggle live spell check), `F12` (Open the Spell
-  Check / Fix Suggestions modal; also clickable as `F12 Fix` first on the
-  second row of the help gutter).
+- **Spell Check:** `F10` (Toggle live spell check; clickable as `F10 Spell`),
+  `F12` (Open the Spell Check / Fix Suggestions modal; clickable as `F12 Fix`
+  next to `F10 Spell` on row 2 of the help gutter).
 - **Mouse:** Click to place the cursor, scroll the viewport, switch tabs,
-  or click actions in the bottom footer bar (starting with `F12 Fix` on
-  row 2).
+  or click actions in the bottom help gutter (row 1 holds `F1`–`F9` plus
+  `⇧F6 MD!` and `⇧F8 HTML`; row 2 starts with `F10 Spell` and `F12 Fix`).
 
 ![Preview spell-check enabled](../images/bashedit-enable-spellcheck.png)
 
@@ -103,8 +105,13 @@ bashedit path/to/file.txt
 - **Markdown Reference & Preview (`F8` / `F6` / `Shift+F6`):** Quick
   formatting reference (`F8`) and live preview rendered in `bmpager`. `F6`
   expands placeholders in safe mode (`{command:...}` blocked by default),
-  while `Shift+F6` (or `F16` / `F18` fallback) enables `{command:...}`
-  evaluation.
+  while `Shift+F6` (`⇧F6 MD!` in the help gutter, or `F16` / `F18` fallback)
+  enables `{command:...}` evaluation.
+- **HTML & Layout Reference (`Shift+F8`):** Opens `assets/docs/layouts.md` in
+  `bmpager` (with an inline modal fallback if `bmpager` is unavailable), also
+  accessible via `F20` on legacy terminals or `⇧F8 HTML` on row 1 of the help
+  gutter (bare Linux TTYs normalize both modern offset-12 and legacy offset-10
+  keymaps to `Shift+F8`).
 - **Spell Check Modal (`F12`):** Interactive misspelling fixer with quoted
   context excerpts, ranked `1`–`8` suggestions, inline `[E]dit` custom word
   entry, and personal dictionary actions.
@@ -135,8 +142,8 @@ external dependencies:
   underlined misspellings. When active, the status bar shows `SPELL` (or `SPL`
   on terminals narrower than 96 columns).
 - **Interactive Fix Modal (`F12`):** Scans from the cursor (wrapping around)
-  and opens the Spell Check modal (also opened by clicking `F12 Fix`, the
-  first item on the second row of the help gutter). Shows a quoted context
+  and opens the Spell Check modal (also opened by clicking `F12 Fix` on row 2
+  of the help gutter, next to `F10 Spell`). Shows a quoted context
   excerpt with smart leading/trailing `...` ellipses, up to 8 ranked
   suggestions (`1`–`8` or `Enter` to replace), `[R]eplace`, Replace `[A]ll`,
   `[E]dit` (press `E` or click to type a custom replacement word inline),

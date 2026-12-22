@@ -48,6 +48,7 @@ pub fn load_tool_doc_markdown(filename: &str) -> String {
         "menuedit.md" => include_str!("../../../assets/docs/menuedit.md").to_string(),
         "themeedit.md" => include_str!("../../../assets/docs/themeedit.md").to_string(),
         "shortcutedit.md" => include_str!("../../../assets/docs/shortcutedit.md").to_string(),
+        "layouts.md" => include_str!("../../../assets/docs/layouts.md").to_string(),
         _ => format!("# Documentation\n\nManual `{filename}` not found."),
     }
 }

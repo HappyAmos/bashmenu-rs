@@ -201,6 +201,7 @@ bashedit:
   help_manual_title: "BashEdit Manual"
   placeholders_title: "Available Placeholders & Macros"
   markdown_ref_title: "Markdown Syntax Reference"
+  html_layout_ref_title: "HTML & Layout Reference"
 
 menuedit:
   inspector_title: "Item Inspector"

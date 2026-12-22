@@ -199,6 +199,7 @@ bashedit:
   help_manual_title: "Manual de BashEdit"
   placeholders_title: "Marcadores de posición y macros disponibles"
   markdown_ref_title: "Referencia de sintaxis Markdown"
+  html_layout_ref_title: "Referencia de HTML y diseños"
 
 menuedit:
   inspector_title: "Inspector de elementos"
