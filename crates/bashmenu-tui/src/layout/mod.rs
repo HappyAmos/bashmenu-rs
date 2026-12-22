@@ -492,6 +492,83 @@ fn render_generic_leaf_cell_in_window(
     }
 }
 
+/// Returns the vertical border overhead (top/bottom rows) for a [`SectionBorder`].
+const fn section_border_rows(border: SectionBorder) -> u16 {
+    match border {
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => 2,
+        SectionBorder::Top | SectionBorder::Bottom => 1,
+        SectionBorder::None => 0,
+    }
+}
+
+/// Computes the intrinsic vertical content height (in terminal rows, excluding
+/// the section's own outer border) of a generic HTML layout section.
+///
+/// Big-font `<object type="clock" ... />` and `<object type="banner" ... />`
+/// cells report their font's real row height (plus 1 row for `date="true"` on
+/// clocks) instead of collapsing to 1 row when `height="auto"` is used.
+pub fn natural_section_content_height(sec: &SectionDef) -> u16 {
+    fn cell_height(cell: &CellDef) -> u16 {
+        let border_h = section_border_rows(cell.border);
+        if !cell.children.is_empty() {
+            let children_h: u16 = cell
+                .children
+                .iter()
+                .fold(0u16, |acc, child| {
+                    let child_h = match child.height {
+                        SizeSpec::Fixed(n) => n.saturating_add(section_border_rows(child.border)),
+                        _ => natural_section_content_height(child)
+                            .saturating_add(section_border_rows(child.border)),
+                    };
+                    acc.saturating_add(child_h)
+                })
+                .max(1);
+            return children_h.saturating_add(border_h);
+        }
+
+        let font_attr = cell
+            .object_attrs
+            .get("font")
+            .or_else(|| cell.object_attrs.get("style"))
+            .map(String::as_str);
+
+        let inner_h = match cell.slot.as_deref() {
+            Some("clock") => {
+                let font = crate::big_font::BigFontStyle::parse_or_default(
+                    font_attr,
+                    crate::big_font::BigFontStyle::Led,
+                );
+                let show_date = cell
+                    .object_attrs
+                    .get("date")
+                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+                    .unwrap_or(false);
+                (font.row_height() as u16).saturating_add(u16::from(show_date))
+            }
+            Some("banner") => {
+                let font = crate::big_font::BigFontStyle::parse_or_default(
+                    font_attr,
+                    crate::big_font::BigFontStyle::Block,
+                );
+                font.row_height() as u16
+            }
+            _ => 1,
+        };
+        inner_h.saturating_add(border_h)
+    }
+
+    match &sec.kind {
+        SectionKind::TableBody(rows) if !rows.is_empty() => rows.iter().fold(0u16, |acc, row| {
+            let row_h = row.cells.iter().map(cell_height).max().unwrap_or(1).max(1);
+            acc.saturating_add(row_h)
+        }),
+        SectionKind::TableBody(_) | SectionKind::Widget { .. } => 1,
+    }
+}
+
 /// Dynamic text-expansion context passed into generic HTML layout sections
 /// (`<object type="banner" text="..." />` and static `<td>...</td>` cells).
 #[derive(Debug, Default)]

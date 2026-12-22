@@ -170,6 +170,16 @@ primary signature slot (listed first below):
 | `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content. |
 
+- **`#menu` height (`flex="1"` vs. `height="auto"` vs. fixed/capped):**
+  Built-in layouts use `flex="1"` on `#menu` so it stretches to fill all
+  remaining vertical space. Setting `height="auto"` (optionally paired with
+  `max-height="10"`) shrinks `#menu` to fit the visible menu items and scrolls
+  when more items exist than fit.
+- **`#plugins` height sharing:** `#plugins` uses any unused vertical space
+  left below `#menu`—whether `#menu` is capped with `height="10"`,
+  `height="40%"`, `max-height="10"`, or `height="auto"`, or has spare space in
+  a `flex="1"` layout—while preserving menu priority when space is tight.
+
 ### `<tr>` Attributes
 
 | Attribute | Values | Description |
@@ -255,6 +265,13 @@ render with a built-in zero-dependency 5-style big-font engine:
 | `compact` | `quad`, `quadrant` | 4 rows | Half-width 2x2 quadrant-block glyphs. |
 | `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |
 
+When a `<tbody>` (or nested child section) uses `height="auto"` around an
+`<object type="clock" />` or `<object type="banner" />`, the solver
+automatically reserves the font's natural row height (`4` rows for `led`,
+`led-bold`, `block`, and `compact`; `7` rows for `tall`; plus `+1` row when
+`<object type="clock" date="true" />` is enabled—for example, `5` rows for
+`led` with `date="true"`).
+
 ### Responsive Fallback
 
 When a widget's solved area is smaller than the requested font, the engine
@@ -339,6 +356,11 @@ any left/right border walls):
 - Empty or whitespace-only content resolves to **0** content rows.
 - 1 wrapped line resolves to **1** row, 3 wrapped lines resolve to **3** rows,
   and 5 wrapped lines resolve to **5** rows.
+- `<object type="clock" />` and `<object type="banner" />` widgets resolve to
+  their big-font row height (`4` rows for `led`/`led-bold`/`block`/`compact`,
+  `7` rows for `tall`, plus `+1` row for `clock` `date="true"`).
+- `#menu` with `height="auto"` resolves to its visible menu item count (clamped
+  by `max-height` if set) and scrolls when more items exist than fit.
 
 If that `<tbody>` also sets a `border="..."` attribute (and content height is
 greater than 0), the solver automatically adds only the vertical thickness of
