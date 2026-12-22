@@ -477,13 +477,14 @@ open the note editor (which also supports `Ctrl+Space` sticky mark mode).
 
 This is BashEdit, a built-in text editor. It's pretty simple, easy to theme,
 and comes with useful shortcuts: an ASCII reference (`F3`), a 4-tab Color
-Picker (`F4`), a list of built-in placeholders and macros (`F5`), and a
-Markdown reference (`F8`). Being an editor, it includes auto-indent, a
-whitespace visibility toggle, tab-to-spaces, word wrap, a multi-tab workspace,
-`Ctrl+Space` sticky mark mode, and hotkeys to launch the built-in pager
-(`bmpager`) to preview rendered Markdown (`F6` safe preview, or `Shift+F6` to
-allow `{command:...}` expansion). BashMenu supports common `Ctrl+C`, `Ctrl+V`,
-`Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard shortcuts.
+Picker (`F4`), a list of built-in placeholders and macros (`F5`), a Markdown
+reference (`F8`), and an HTML & Layout reference (`Shift+F8`). Being an
+editor, it includes auto-indent, a whitespace visibility toggle, tab-to-spaces,
+word wrap, a multi-tab workspace, `Ctrl+Space` sticky mark mode, and hotkeys
+to launch the built-in pager (`bmpager`) to preview rendered Markdown (`F6`
+safe preview, or `Shift+F6` to allow `{command:...}` expansion). BashMenu
+supports common `Ctrl+C`, `Ctrl+V`, `Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard
+shortcuts.
 
 ![Interactive Markdown Form](assets/images/interactive-markdown-form.png)
 

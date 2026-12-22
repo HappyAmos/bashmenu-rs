@@ -430,22 +430,22 @@ Open the full 4-tab Color Picker (\fB256 Palette\fR, \fBTrueColor\fR HSV, \fBHex
 Show modal with available placeholders and macros.
 .TP
 .B F6
-View Markdown preview via bmpager --markdown --no-file in safe mode ({command:...} blocked). Press \fBShift+F6\fR (or legacy \fBF16\fR on bare Linux TTYs / \fBF18\fR on xterm) to preview with {command:...} execution allowed.
+View Markdown preview via bmpager --markdown --no-file in safe mode ({command:...} blocked). Press \fBShift+F6\fR (clickable as \fB⇧F6 MD!\fR on row 1 of the help gutter, or legacy \fBF16\fR on bare Linux TTYs / \fBF18\fR on xterm) to preview with {command:...} execution allowed.
 .TP
 .B F7, Alt+N
 Toggle line numbers gutter display.
 .TP
 .B F8
-View Markdown syntax quick reference modal.
+View Markdown syntax quick reference modal. Press \fBShift+F8\fR (clickable as \fB⇧F8 HTML\fR on row 1 of the help gutter, or legacy \fBF20\fR on VT220/xterm; bare Linux TTYs normalize both modern offset-12 and legacy offset-10 keymaps to \fBShift+F8\fR) to open the HTML & Layout Reference (\fIlayouts.md\fR) in \fBbmpager\fR (with an inline modal fallback).
 .TP
 .B F9, Alt+W
 Toggle soft-wrap text display.
 .TP
 .B F10
-Toggle live inline red-underlined spell checking (defaults to off on startup; opt-in via \fB\-\-spell\fR; displays \fBSPELL\fR / \fBSPL\fR badge in the status bar when active).
+Toggle live inline red-underlined spell checking (defaults to off on startup; opt-in via \fB\-\-spell\fR; clickable as \fBF10 Spell\fR on row 2 of the help gutter; displays \fBSPELL\fR / \fBSPL\fR badge in the status bar when active).
 .TP
 .B F12
-Open interactive Spell Check / Fix Suggestions modal (also clickable as \fBF12 Fix\fR, the first item on the second row of the help gutter). Displays a quoted context excerpt with smart leading/trailing \fB...\fR ellipses, numbered \fB1\fR\-\fB8\fR suggestions, \fB[R]eplace\fR, Replace \fB[A]ll\fR, \fB[E]dit\fR (press \fBE\fR or click to type a custom replacement word inline), \fB[I]gnore\fR, \fBI[g]nore All\fR, and \fB[D]ict+\fR (Add to Personal Dictionary).
+Open interactive Spell Check / Fix Suggestions modal (also clickable as \fBF12 Fix\fR on row 2 of the help gutter next to \fBF10 Spell\fR). Displays a quoted context excerpt with smart leading/trailing \fB...\fR ellipses, numbered \fB1\fR\-\fB8\fR suggestions, \fB[R]eplace\fR, Replace \fB[A]ll\fR, \fB[E]dit\fR (press \fBE\fR or click to type a custom replacement word inline), \fB[I]gnore\fR, \fBI[g]nore All\fR, and \fB[D]ict+\fR (Add to Personal Dictionary).
 .TP
 .B Alt+I
 Toggle automatic indentation on Enter (enabled by default; bypassed on bracketed paste).
