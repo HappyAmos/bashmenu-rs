@@ -2263,14 +2263,7 @@ impl MenuView {
                     }
                 }
             }
-            let id_lower = eff
-                .id
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            if id_lower == "menu" && eff.height == crate::layout::SizeSpec::Auto {
-                eff.height = crate::layout::SizeSpec::Flex(1);
-            } else if let crate::layout::SizeSpec::Fixed(n) = eff.height {
+            if let crate::layout::SizeSpec::Fixed(n) = eff.height {
                 let extra = border_extra(eff.border) as u16;
                 if extra > 0 {
                     eff.height = crate::layout::SizeSpec::Fixed(n.saturating_add(extra));
@@ -2325,12 +2318,27 @@ impl MenuView {
             content_avail_h as u16,
         );
 
+        let visible_menu_items = if self.show_dividers {
+            level.items.len()
+        } else {
+            level.items.iter().filter(|it| !it.is_divider()).count()
+        };
+        let menu_intrinsic_rows: u16 = match scroll_mode {
+            ScrollMode::HorizontalCarousel => 1,
+            ScrollMode::VerticalCarousel => {
+                if let Some(sibs) = self.layout.menu_visible_siblings() {
+                    (sibs.saturating_mul(2).saturating_add(1))
+                        .min(visible_menu_items.max(1))
+                        .min(u16::MAX as usize) as u16
+                } else {
+                    visible_menu_items.max(1).min(u16::MAX as usize) as u16
+                }
+            }
+            _ => visible_menu_items.max(1).min(u16::MAX as usize) as u16,
+        };
+
         let generic_content_h = |sec: &crate::layout::SectionDef| -> u16 {
-            let rows_h = match &sec.kind {
-                crate::layout::SectionKind::TableBody(rows) => rows.len().max(1),
-                crate::layout::SectionKind::Widget { .. } => 1,
-            };
-            (rows_h + border_extra(sec.border)) as u16
+            crate::layout::natural_section_content_height(sec)
         };
 
         // Pass 1: recursively solve the full nested HTML layout tree with #plugins
@@ -2348,9 +2356,14 @@ impl MenuView {
                     content_height: 0,
                     expanded: false,
                 },
-                "menu" | "active_tag" => crate::layout::SectionEval {
+                "menu" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: 1 + border_extra(sec.border) as u16,
+                    content_height: menu_intrinsic_rows,
+                    expanded: false,
+                },
+                "active_tag" => crate::layout::SectionEval {
+                    visible: true,
+                    content_height: 1,
                     expanded: false,
                 },
                 _ => {
@@ -2409,11 +2422,6 @@ impl MenuView {
         let level = self.current_level();
 
         // Pass 2: reserve space for plugins if height permits (menu priority over plugins invariant)
-        let visible_menu_items = if self.show_dividers {
-            level.items.len()
-        } else {
-            level.items.iter().filter(|it| !it.is_divider()).count()
-        };
         let menu_needed_inner = match scroll_mode {
             ScrollMode::HorizontalCarousel => 1.min(scroll_view_h),
             ScrollMode::VerticalCarousel => {
@@ -2440,7 +2448,30 @@ impl MenuView {
             }
         };
         let menu_needed_total = (menu_needed_inner + menu_border_extra).min(menu_plus_plugins_h);
-        let remaining_h = menu_plus_plugins_h.saturating_sub(menu_needed_total);
+        let menu_is_flex = content_sections
+            .iter()
+            .find_map(|s| s.find_by_id("menu"))
+            .is_some_and(|m| matches!(m.height, crate::layout::SizeSpec::Flex(_)));
+        let used_pass1_h = solved_pass1
+            .iter()
+            .map(|node| {
+                let r = match node {
+                    crate::layout::SolvedTreeNode::Section { rect, .. }
+                    | crate::layout::SolvedTreeNode::LeafCell { rect, .. }
+                    | crate::layout::SolvedTreeNode::BorderBox { rect, .. } => rect,
+                };
+                r.y.saturating_add(r.height)
+            })
+            .max()
+            .unwrap_or(content_rect.y)
+            .saturating_sub(content_rect.y) as usize;
+        let unallocated_h = content_avail_h.saturating_sub(used_pass1_h);
+        let menu_spare_h = if menu_is_flex {
+            menu_plus_plugins_h.saturating_sub(menu_needed_total)
+        } else {
+            0
+        };
+        let remaining_h = unallocated_h.saturating_add(menu_spare_h);
         let active_plugin_rows =
             if has_plugins && remaining_h > plugins_border_extra && !self.plugin_rows.is_empty() {
                 (remaining_h - plugins_border_extra).min(self.plugin_rows.len())
@@ -2462,12 +2493,17 @@ impl MenuView {
             match id_lower.as_str() {
                 "plugins" => crate::layout::SectionEval {
                     visible: plugins_band_h > 0,
-                    content_height: plugins_band_h as u16,
+                    content_height: active_plugin_rows as u16,
                     expanded: false,
                 },
-                "menu" | "active_tag" => crate::layout::SectionEval {
+                "menu" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: 1 + border_extra(sec.border) as u16,
+                    content_height: menu_intrinsic_rows,
+                    expanded: false,
+                },
+                "active_tag" => crate::layout::SectionEval {
+                    visible: true,
+                    content_height: 1,
                     expanded: false,
                 },
                 _ => {
@@ -5907,6 +5943,205 @@ mod tests {
         assert!(
             joined2.contains("ITEM=Plain Second|DATA=|KEY=2|POS=2/2|D=0|P=HI|"),
             "Expected empty DATA and POS=2/2 on second item, got:\n{joined2}"
+        );
+    }
+
+    #[test]
+    fn test_auto_clock_and_fixed_menu_height_still_render_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>{menu.title}</title></head>
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="auto">
+      <tr>
+        <td colspan="2">
+          <object type="clock" format="12h" seconds="true" font="led" date="true" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="menu" height="6" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="indicator" width="2"></td>
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td colspan="2" data-slot="plugin_row"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="1">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1"></td>
+        <td id="gutter-status" data-slot="status" width="auto" align="end"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-split-test", html)
+            .expect("split layout must parse");
+        let items: Vec<MenuItem> = (1..=12)
+            .map(|i| MenuItem {
+                label: format!("Item {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            })
+            .collect();
+        let schema = MenuSchema {
+            title: "Split Test".to_string(),
+            items,
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![
+            PluginDisplayRow {
+                text: "PLUGIN_LINE_ONE".to_string(),
+                is_divider: false,
+            },
+            PluginDisplayRow {
+                text: "PLUGIN_LINE_TWO".to_string(),
+                is_divider: false,
+            },
+        ]);
+
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // 1. Clock with height="auto" + font="led" + date="true" gets 5 rows (4 LED + 1 date),
+        //    so Item 01 starts at row >= 5 (after the 5-row clock band) rather than row 1.
+        let item1_y = rows
+            .iter()
+            .position(|r| r.contains("Item 01"))
+            .unwrap_or_else(|| panic!("Item 01 missing from buffer:\n{joined}"));
+        assert!(
+            item1_y >= 5,
+            "Clock height='auto' (led+date) should reserve 5 rows before Item 01 (found at y={item1_y}):\n{joined}"
+        );
+
+        // 2. Fixed height="6" menu renders items 01..=06 and clips item 07.
+        assert!(
+            rows.iter().any(|r| r.contains("Item 06")),
+            "Expected Item 06 inside height=6 menu:\n{joined}"
+        );
+        assert!(
+            !rows.iter().any(|r| r.contains("Item 07")),
+            "Item 07 should be clipped by height=6 menu:\n{joined}"
+        );
+
+        // 3. Plugins MUST render directly underneath the fixed-height menu instead of disappearing.
+        let plug1_y = rows
+            .iter()
+            .position(|r| r.contains("PLUGIN_LINE_ONE"))
+            .unwrap_or_else(|| panic!("PLUGIN_LINE_ONE missing from buffer:\n{joined}"));
+        assert_eq!(
+            plug1_y,
+            item1_y + 6,
+            "Plugins should start immediately after the 6-row menu (item1_y={item1_y}, plug1_y={plug1_y}):\n{joined}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("PLUGIN_LINE_TWO")),
+            "PLUGIN_LINE_TWO missing from buffer:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_auto_menu_height_shrinks_to_items_and_places_plugins_directly_below() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>{menu.title}</title></head>
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="menu" height="auto" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="indicator" width="2"></td>
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td colspan="2" data-slot="plugin_row"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="1">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1"></td>
+        <td id="gutter-status" data-slot="status" width="auto" align="end"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-auto-shrink", html)
+            .expect("auto-shrink layout must parse");
+        let schema = MenuSchema {
+            title: "Short Menu".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "Alpha".to_string(),
+                    command: Some("echo a".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Beta".to_string(),
+                    command: Some("echo b".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Gamma".to_string(),
+                    command: Some("echo g".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "HUGGING_PLUGIN".to_string(),
+            is_divider: false,
+        }]);
+
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        let alpha_y = rows
+            .iter()
+            .position(|r| r.contains("Alpha"))
+            .unwrap_or_else(|| panic!("Alpha missing:\n{joined}"));
+        let plug_y = rows
+            .iter()
+            .position(|r| r.contains("HUGGING_PLUGIN"))
+            .unwrap_or_else(|| panic!("HUGGING_PLUGIN missing:\n{joined}"));
+
+        // Menu has 3 items with height="auto", so plugin must sit right after Gamma (alpha_y + 3),
+        // NOT pushed down to the bottom of the 20-row screen.
+        assert_eq!(
+            plug_y,
+            alpha_y + 3,
+            "With height='auto' on #menu (3 items), plugins should sit immediately below Gamma:\n{joined}"
         );
     }
 }

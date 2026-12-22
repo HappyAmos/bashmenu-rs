@@ -781,7 +781,14 @@ rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
 static \fB<td>...</td>\fR cells inside \fB<tbody>\fR to render dynamic headers
 with \fI{menu.title}\fR, \fI{menu.item}\fR, \fI{menu.data}\fR, \fI{menu.path}\fR,
 \fI{menu.shortcut}\fR, \fI{menu.index}\fR, \fI{menu.count}\fR, \fI{menu.depth}\fR,
-\fI{locale.<key>}\fR, and safe BashMenu placeholders.
+\fI{locale.<key>}\fR, and safe BashMenu placeholders. Using \fBheight="auto"\fR
+on \fB<object type="clock" />\fR or \fB<object type="banner" />\fR sections
+automatically uses the big font's natural height (\fB4\fR or \fB7\fR rows,
+plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR). In \fImenu*.html\fR,
+\fBflex="1"\fR stretches \fB#menu\fR to fill remaining height while
+\fBheight="auto"\fR (optionally with \fBmax-height\fR) shrinks \fB#menu\fR to
+visible items, and \fB#plugins\fR consumes unused space below \fB#menu\fR
+while preserving menu priority.
 Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 .I settings.framebuffer
 (auto, image, true, false) or at launch via the
