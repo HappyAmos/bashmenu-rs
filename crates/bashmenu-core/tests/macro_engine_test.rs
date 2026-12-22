@@ -1514,12 +1514,20 @@ fn test_conditional_boolean_text_modifiers() {
             ),
             "Zero!"
         );
+        // Non-boolean stdout from {command:...} falls back to process exit status (0=true, non-zero=false)
         assert_eq!(
             interpolate_placeholders(
                 r#"{command:echo plain_text:if-true-text="T":if-false-text="F"}"#,
                 &ctx
             ),
-            "plain_text"
+            "T"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo plain_text && exit 1:if-true-text="T":if-false-text="F"}"#,
+                &ctx
+            ),
+            "F"
         );
 
         // Blocked commands stay untouched and do NOT execute

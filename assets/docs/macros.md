@@ -159,22 +159,30 @@ plugins, modals, and `[IMH]` documents.
 Append `:if-true-text="..."` and/or `:if-false-text="..."` to any placeholder
 that resolves to a boolean (`true`/`false`, `yes`/`no` case-insensitive, or
 `1`/`0`), including `{installed:...}`, `{usergroup:...}`, `{settings.<bool>}`,
-`{user.<key>}`, `{env:...}`, and `{command:...}` (respecting `--local` and
-`--allow-commands` gating):
+`{user.<key>}`, `{env:...}`, and `{command:...}` / `{cmd:...}` (respecting
+`--local` and `--allow-commands` gating):
 
 - **Order & pairing:** Provide either modifier alone, or both together in
   either order, separated by `:`.
 - **Quoting & nesting:** Values accept `"..."`, `'...'`, or `` `...` ``
   quotes, preserve colons, spaces, `\n`, and `\t`, and expand nested
   placeholders only in the matching branch.
+- **Command exit-code fallback:** For `{command:...}` and `{cmd:...}`,
+  explicit boolean stdout (`true`/`false`, `yes`/`no`, `1`/`0`,
+  case-insensitive) still takes precedence. When stdout is not a recognized
+  boolean string (for example, a file path or empty output), BashMenu falls back
+  to the command's exit status: exit code `0` evaluates as true and non-zero
+  evaluates as false.
 - **Fallback behavior:** Omitting the matching modifier preserves the original
-  boolean string (`true`/`false`/`yes`/`no`/`1`/`0`); pass `:if-true-text=""`
-  or `:if-false-text=""` for blank output. Non-boolean values pass through
-  unchanged.
+  evaluated string (boolean text or trimmed command stdout); pass
+  `:if-true-text=""` or `:if-false-text=""` for blank output. For non-command
+  placeholders, non-boolean values pass through unchanged.
 
 ```text
 {installed:git:if-true-text="Installed":if-false-text="Run: sudo apt install git"}
 {installed:git:if-true-text="":if-false-text="Missing"}
+{command:which bm:if-true-text="Installed":if-false-text="Missing"}
+{command:echo false:if-true-text="Yes":if-false-text="No"}
 ```
 
 ### Built-In Action Macros

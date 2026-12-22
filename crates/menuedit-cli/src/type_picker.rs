@@ -202,22 +202,35 @@ impl ItemTypePickerModal {
                     && mouse.column >= footer_rect.x
                     && mouse.column < footer_rect.x + footer_rect.width
                 {
-                    let avail_footer_w = footer_rect.width.saturating_sub(2) as usize;
-                    let clipped_footer: String = footer_text.chars().take(avail_footer_w).collect();
-                    let footer_x = (footer_rect.x + footer_rect.width)
-                        .saturating_sub(clipped_footer.chars().count() as u16 + 1)
-                        .max(footer_rect.x + 1);
-                    if mouse.column >= footer_x
-                        && mouse.column < footer_x + clipped_footer.chars().count() as u16
-                    {
-                        let rel_x = (mouse.column - footer_x) as usize;
-                        if let Some(pos) = clipped_footer.find("[Esc]") {
-                            if rel_x >= pos {
+                    let (line_text, line_start_x) = if footer_rect.height <= 1 {
+                        let avail_footer_w = footer_rect.width as usize;
+                        let clipped_footer: String =
+                            footer_text.chars().take(avail_footer_w).collect();
+                        let footer_x = (footer_rect.x + footer_rect.width)
+                            .saturating_sub(UnicodeWidthStr::width(clipped_footer.as_str()) as u16)
+                            .max(footer_rect.x);
+                        (clipped_footer, footer_x)
+                    } else {
+                        let wrapped = bashmenu_tui::wrap_prompt_text(
+                            footer_text.trim(),
+                            footer_rect.width as usize,
+                        );
+                        let row_idx = (mouse.row - footer_rect.y) as usize;
+                        let line = wrapped.get(row_idx).cloned().unwrap_or_default();
+                        (line, footer_rect.x)
+                    };
+                    let line_w = UnicodeWidthStr::width(line_text.as_str()) as u16;
+                    if mouse.column >= line_start_x && mouse.column < line_start_x + line_w {
+                        let rel_x = (mouse.column - line_start_x) as usize;
+                        if let Some(pos) = line_text.find("[Esc]") {
+                            let esc_col = UnicodeWidthStr::width(&line_text[..pos]);
+                            if rel_x >= esc_col {
                                 return Some(None);
                             }
                         }
-                        if let Some(pos) = clipped_footer.find("[Enter]") {
-                            if rel_x >= pos && self.selected_idx < ITEM_TYPES.len() {
+                        if let Some(pos) = line_text.find("[Enter]") {
+                            let enter_col = UnicodeWidthStr::width(&line_text[..pos]);
+                            if rel_x >= enter_col && self.selected_idx < ITEM_TYPES.len() {
                                 return Some(Some(ITEM_TYPES[self.selected_idx].0.to_string()));
                             }
                         }

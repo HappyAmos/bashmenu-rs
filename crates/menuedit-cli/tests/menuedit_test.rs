@@ -1775,6 +1775,35 @@ fn test_item_type_picker_modal_scrolling_and_all_items() {
         modifiers: KeyModifiers::NONE,
     };
     assert_eq!(picker.handle_mouse(click_outside, area), None);
+
+    // Clicking rendered [Enter] Select and [Esc] Cancel in modal-footer must hit accurately
+    let footer_rect = geom.slot("modal-footer").expect("modal-footer slot");
+    let mut footer_line = String::new();
+    for x in footer_rect.x..(footer_rect.x + footer_rect.width) {
+        footer_line.push_str(buf[(x, footer_rect.y)].symbol());
+    }
+    let enter_offset = footer_line
+        .find("[Enter]")
+        .expect("[Enter] rendered in footer") as u16;
+    let esc_offset = footer_line.find("[Esc]").expect("[Esc] rendered in footer") as u16;
+    picker.selected_idx = 2;
+    let click_enter = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: footer_rect.x + enter_offset,
+        row: footer_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(
+        picker.handle_mouse(click_enter, area),
+        Some(Some(ITEM_TYPES[2].0.to_string()))
+    );
+    let click_esc = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: footer_rect.x + esc_offset,
+        row: footer_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(picker.handle_mouse(click_esc, area), Some(None));
 }
 
 #[test]

@@ -1254,78 +1254,69 @@ fn main() -> Result<()> {
             need_redraw = true;
 
             match &mut active_modal {
-                ActiveModal::TypePicker(modal, target_path_opt) => match ev {
-                    Event::Key(k) => {
-                        if let Some(res) = modal.handle_key(k.code) {
-                            if let Some(chosen_type) = res {
-                                if let Some(path) = target_path_opt.take() {
-                                    if let Some(item) = find_item_mut(&mut menu, &path) {
-                                        mutate_item_type(item, &chosen_type);
-                                        is_modified = true;
-                                        toast_rack.add(ToastNotification {
-                                            title: Some("Menu Editor".to_string()),
-                                            message: format!("Mutated type to {}", chosen_type),
-                                            severity: ToastSeverity::Information,
-                                            timeout_secs: 1.5,
-                                        });
-                                    }
-                                } else {
-                                    let new_item = if chosen_type == "{divider}" {
-                                        MenuItem::divider()
-                                    } else {
-                                        let mut it = MenuItem {
-                                            label: format!("New {}", chosen_type),
-                                            icon: Some(styles.default_icon.clone()),
-                                            ..Default::default()
-                                        };
-                                        mutate_item_type(&mut it, &chosen_type);
-                                        it
-                                    };
-
-                                    let (cur_path, insert_into_expanded_sub) = visible_nodes
-                                        .get(selected_node_idx)
-                                        .map(|n| {
-                                            let is_exp_sub =
-                                                n.has_children && expanded_paths.contains(&n.path);
-                                            (n.path.clone(), is_exp_sub)
-                                        })
-                                        .unwrap_or_default();
-                                    let new_path = if insert_into_expanded_sub {
-                                        insert_item_into_submenu(
-                                            &mut menu,
-                                            &cur_path,
-                                            new_item.clone(),
-                                        )
-                                    } else {
-                                        insert_item_after(&mut menu, &cur_path, new_item.clone())
-                                    };
+                ActiveModal::TypePicker(modal, target_path_opt) => {
+                    let picker_res = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = picker_res {
+                        if let Some(chosen_type) = res {
+                            if let Some(path) = target_path_opt.take() {
+                                if let Some(item) = find_item_mut(&mut menu, &path) {
+                                    mutate_item_type(item, &chosen_type);
                                     is_modified = true;
                                     toast_rack.add(ToastNotification {
                                         title: Some("Menu Editor".to_string()),
-                                        message: format!("Added new {}", chosen_type),
+                                        message: format!("Mutated type to {}", chosen_type),
                                         severity: ToastSeverity::Information,
                                         timeout_secs: 1.5,
                                     });
-                                    active_modal = ActiveModal::ItemEdit(
-                                        Box::new(ItemEditModal::new(&new_item)),
-                                        new_path,
-                                        None,
-                                    );
-                                    continue;
                                 }
+                            } else {
+                                let new_item = if chosen_type == "{divider}" {
+                                    MenuItem::divider()
+                                } else {
+                                    let mut it = MenuItem {
+                                        label: format!("New {}", chosen_type),
+                                        icon: Some(styles.default_icon.clone()),
+                                        ..Default::default()
+                                    };
+                                    mutate_item_type(&mut it, &chosen_type);
+                                    it
+                                };
+
+                                let (cur_path, insert_into_expanded_sub) = visible_nodes
+                                    .get(selected_node_idx)
+                                    .map(|n| {
+                                        let is_exp_sub =
+                                            n.has_children && expanded_paths.contains(&n.path);
+                                        (n.path.clone(), is_exp_sub)
+                                    })
+                                    .unwrap_or_default();
+                                let new_path = if insert_into_expanded_sub {
+                                    insert_item_into_submenu(&mut menu, &cur_path, new_item.clone())
+                                } else {
+                                    insert_item_after(&mut menu, &cur_path, new_item.clone())
+                                };
+                                is_modified = true;
+                                toast_rack.add(ToastNotification {
+                                    title: Some("Menu Editor".to_string()),
+                                    message: format!("Added new {}", chosen_type),
+                                    severity: ToastSeverity::Information,
+                                    timeout_secs: 1.5,
+                                });
+                                active_modal = ActiveModal::ItemEdit(
+                                    Box::new(ItemEditModal::new(&new_item)),
+                                    new_path,
+                                    None,
+                                );
+                                continue;
                             }
-                            active_modal = ActiveModal::None;
                         }
+                        active_modal = ActiveModal::None;
                     }
-                    Event::Mouse(m) => {
-                        if let Some(res) = modal.handle_mouse(m, area) {
-                            if res.is_none() {
-                                active_modal = ActiveModal::None;
-                            }
-                        }
-                    }
-                    _ => {}
-                },
+                }
                 ActiveModal::ItemEdit(modal, path, child_opt) => {
                     if let Some(child) = child_opt {
                         // Handle events for stacked child modal
