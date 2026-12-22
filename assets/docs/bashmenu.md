@@ -227,7 +227,8 @@ paths:
   `{usergroup:user="<u>":group="<g>"}`
 - **Conditional Boolean Text:** Append `:if-true-text="..."` and/or
   `:if-false-text="..."` to boolean placeholders (`true`/`false`, `yes`/`no`,
-  `1`/`0`) to map them to custom text (see
+  `1`/`0`) or `{command:...}` / `{cmd:...}` (which fall back to exit code
+  `0`/non-zero on non-boolean output) to map them to custom text (see
   [Macros Reference](macros.md#conditional-boolean-modifiers))
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,

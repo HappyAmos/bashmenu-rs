@@ -1829,10 +1829,13 @@ static PRECEDING_UNQUOTED_DIR_RE: std::sync::LazyLock<Regex> =
 /// Cache TTL duration in seconds for evaluated command substitutions (30s).
 const CMD_CACHE_TTL_SECS: u64 = 30;
 
-/// Global thread-safe cache mapping shell command strings to their evaluation timestamp and stdout output.
-static CMD_CACHE: std::sync::LazyLock<
-    std::sync::Mutex<HashMap<String, (std::time::Instant, String)>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+/// Cached command substitution entry: `(evaluated_at, trimmed_stdout, exit_success)`.
+type CmdCacheEntry = (std::time::Instant, String, bool);
+
+/// Global thread-safe cache mapping shell command strings to their evaluation
+/// timestamp, trimmed stdout output, and process exit success (`exit 0`).
+static CMD_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, CmdCacheEntry>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
 /// Clears the `{command:<cmd>}` substitution TTL cache so subsequent evaluations run fresh.
 pub fn clear_command_cache() {
@@ -1841,34 +1844,45 @@ pub fn clear_command_cache() {
     }
 }
 
-/// Executes a `{command:...}` macro string in bash with caching up to `CMD_CACHE_TTL_SECS`.
-fn eval_command_substitution(cmd_str: &str) -> String {
+/// Executes a `{command:...}` macro string in bash with caching up to `CMD_CACHE_TTL_SECS`,
+/// returning `(trimmed_stdout, exit_success)`.
+fn eval_command_substitution_with_status(cmd_str: &str) -> (String, bool) {
     let trimmed = cmd_str.trim();
     if trimmed.is_empty() {
-        return String::new();
+        return (String::new(), false);
     }
     if let Ok(cache) = CMD_CACHE.lock() {
-        if let Some((ts, cached_out)) = cache.get(trimmed) {
+        if let Some((ts, cached_out, cached_ok)) = cache.get(trimmed) {
             if ts.elapsed() < std::time::Duration::from_secs(CMD_CACHE_TTL_SECS) {
-                return cached_out.clone();
+                return (cached_out.clone(), *cached_ok);
             }
         }
     }
-    let output = std::process::Command::new("/bin/bash")
+    let (output, success) = std::process::Command::new("/bin/bash")
         .arg("-c")
         .arg(trimmed)
         .stdin(std::process::Stdio::null())
         .output()
         .ok()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .unwrap_or_default();
+        .map(|out| {
+            (
+                String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                out.status.success(),
+            )
+        })
+        .unwrap_or_else(|| (String::new(), false));
     if let Ok(mut cache) = CMD_CACHE.lock() {
         cache.insert(
             trimmed.to_string(),
-            (std::time::Instant::now(), output.clone()),
+            (std::time::Instant::now(), output.clone(), success),
         );
     }
-    output
+    (output, success)
+}
+
+/// Executes a `{command:...}` macro string in bash with caching up to `CMD_CACHE_TTL_SECS`.
+fn eval_command_substitution(cmd_str: &str) -> String {
+    eval_command_substitution_with_status(cmd_str).0
 }
 
 /// Checks whether `path` refers to a regular file with execute permissions
@@ -3355,38 +3369,62 @@ fn expand_conditional_text_macros(text: &str, ctx: &MacroContext, depth: usize) 
 
         out.push_str(&text[cursor..start]);
 
-        let base_macro = format!("{{{}}}", base_inner);
-        let evaluated = interpolate_internal(&base_macro, ctx, depth + 1);
-
-        if evaluated == base_macro {
-            // Base placeholder did not resolve (e.g. unknown or blocked `{command:...}`).
-            out.push_str(&text[start..end]);
-        } else {
-            let replacement = match parse_boolean_result(&evaluated) {
-                Some(true) => match mods.if_true_text {
-                    Some(t) => {
-                        if t.contains('{') && depth < 3 {
-                            interpolate_internal(&t, ctx, depth + 1)
-                        } else {
-                            t
-                        }
-                    }
-                    None => evaluated,
-                },
-                Some(false) => match mods.if_false_text {
-                    Some(f) => {
-                        if f.contains('{') && depth < 3 {
-                            interpolate_internal(&f, ctx, depth + 1)
-                        } else {
-                            f
-                        }
-                    }
-                    None => evaluated,
-                },
-                None => evaluated,
+        let (evaluated, bool_result) = if let Some(raw_cmd) = base_inner
+            .strip_prefix("command:")
+            .or_else(|| base_inner.strip_prefix("cmd:"))
+        {
+            if !ctx.allow_command_macros {
+                // Keep blocked `{command:...}` intact without executing it.
+                out.push_str(&text[start..end]);
+                cursor = end;
+                continue;
+            }
+            let resolved_cmd = if raw_cmd.contains('{') && depth < 3 {
+                interpolate_internal(raw_cmd, ctx, depth + 1)
+            } else {
+                raw_cmd.to_string()
             };
-            out.push_str(&replacement);
-        }
+            let unmasked_cmd = unmask_escaped_braces(&resolved_cmd);
+            let (stdout, exit_ok) = eval_command_substitution_with_status(&unmasked_cmd);
+            let parsed = parse_boolean_result(&stdout).or(Some(exit_ok));
+            (stdout, parsed)
+        } else {
+            let base_macro = format!("{{{}}}", base_inner);
+            let evaluated = interpolate_internal(&base_macro, ctx, depth + 1);
+            if evaluated == base_macro {
+                // Base placeholder did not resolve (e.g. unknown placeholder).
+                out.push_str(&text[start..end]);
+                cursor = end;
+                continue;
+            }
+            let parsed = parse_boolean_result(&evaluated);
+            (evaluated, parsed)
+        };
+
+        let replacement = match bool_result {
+            Some(true) => match mods.if_true_text {
+                Some(t) => {
+                    if t.contains('{') && depth < 3 {
+                        interpolate_internal(&t, ctx, depth + 1)
+                    } else {
+                        t
+                    }
+                }
+                None => evaluated,
+            },
+            Some(false) => match mods.if_false_text {
+                Some(f) => {
+                    if f.contains('{') && depth < 3 {
+                        interpolate_internal(&f, ctx, depth + 1)
+                    } else {
+                        f
+                    }
+                }
+                None => evaluated,
+            },
+            None => evaluated,
+        };
+        out.push_str(&replacement);
 
         cursor = end;
     }
@@ -4162,5 +4200,69 @@ Body text
             interpolate_placeholders(r#"{{concat: "wel": "come"}}"#, &ctx),
             r#"{concat: "wel": "come"}"#
         );
+    }
+
+    #[test]
+    fn test_conditional_text_command_exit_code_fallback() {
+        let config = BashMenuConfig::default();
+        let _mode_lock = RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        clear_command_cache();
+
+        let mut ctx = MacroContext::new(&config);
+        ctx.allow_command_macros = true;
+
+        // Non-boolean stdout with exit 0 -> true
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:printf '/usr/bin/bm':if-true-text="Yep":if-false-text="Nope"}"#,
+                &ctx
+            ),
+            "Yep"
+        );
+        // Non-boolean stdout with non-zero exit -> false
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:printf 'not found' && exit 1:if-true-text="Yep":if-false-text="Nope"}"#,
+                &ctx
+            ),
+            "Nope"
+        );
+        // Silent success (exit 0) -> true; silent failure (exit 1) -> false
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:test 1 -eq 1:if-true-text="OK":if-false-text="FAIL"}"#,
+                &ctx
+            ),
+            "OK"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:test 1 -eq 2:if-true-text="OK":if-false-text="FAIL"}"#,
+                &ctx
+            ),
+            "FAIL"
+        );
+        // Explicit boolean stdout still takes precedence over exit code 0
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo false:if-true-text="Yes":if-false-text="No"}"#,
+                &ctx
+            ),
+            "No"
+        );
+        // Omitting the matching modifier preserves original stdout
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:printf '/usr/bin/bm':if-false-text="Missing"}"#,
+                &ctx
+            ),
+            "/usr/bin/bm"
+        );
+        // Blocked when allow_command_macros is false
+        ctx.allow_command_macros = false;
+        let blocked = r#"{command:test 1 -eq 1:if-true-text="OK"}"#;
+        assert_eq!(interpolate_placeholders(blocked, &ctx), blocked);
     }
 }

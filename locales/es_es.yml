@@ -643,7 +643,7 @@ help:
     | {{command:<cmd>}} / {{cmd:<cmd>}} | Ejecuta un comando shell (caché 30s) e inserta su salida |
     | {{installed:<name>}} | Comprobación nativa en vivo sin caché de un ejecutable en PATH o ruta (`true` / `false`, seguro en `--local` y `F6`) |
     | {{usergroup:user="<u>":group="<g>"}} | Comprobación nativa en vivo sin caché de grupo Unix (`user=` opcional, devuelve `true` / `false`, seguro en `--local` y `F6`) |
-    | {{<placeholder>:if-true-text="...":if-false-text="..."}} | Convierte valores booleanos (`true`/`false`, `yes`/`no`, `1`/`0`) en texto; usa uno o ambos (`""` = vacío) |
+    | {{<placeholder>:if-true-text="...":if-false-text="..."}} | Convierte valores booleanos (`true`/`false`, `yes`/`no`, `1`/`0`) o el estado de salida de `{{command:...}}`/`{{cmd:...}}` (`0`/distinto de cero si stdout no es booleano) en texto; usa uno o ambos (`""` = vacío) |
     | {{toast:SECONDS:"MESSAGE"}} | Muestra una notificación emergente no bloqueante |
     | {{nf:<char>:<hex>:<emoji>}} | Glifo adaptable Nerd Font / Unicode / Emoji |
     | {{app.<key.path>}} | Clave de configuración en bashmenu.yml (ej. {{app.theme}}) |
