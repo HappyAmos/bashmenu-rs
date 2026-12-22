@@ -107,7 +107,8 @@ primary signature slot (listed first below):
 ## 3. Valid HTML Tags & Arbitrary Extra HTML
 
 - **Document & window root:** `<!DOCTYPE html>`, `<html>` (`lang`, `dir`),
-  `<head>`, `<title>`, and `<body>`.
+  `<head>`, `<title>` (HTML document metadata only—never rendered on screen),
+  and `<body>`.
 - **Table structure:** `<table>`, `<tbody>` (also `<thead>`, `<tfoot>`), `<tr>`
   (or standalone `<row>`), and `<td>` (also `<th>`, `<col>`).
 - **Widget & rule tags:** `<object />` (modal slot placeholders), `<hr />`
@@ -120,7 +121,9 @@ primary signature slot (listed first below):
   which default to `token="title"`), static text rows (`<p>`, `<div>`, or
   plain text inside `<td>...</td>`), spacer columns or rows, and bordered
   `<tbody>` wrapper boxes are all solved and drawn alongside your app or modal
-  slots.
+  slots. In `menu*.html` layouts, static `<td>...</td>` cells expand
+  `{menu.*}`, `{locale.<key>}`, and safe BashMenu placeholders (with
+  `{command:...}` / `{cmd:...}` blocked).
 
 ```html
 <tbody id="banner" height="auto" border="rounded">
@@ -281,14 +284,45 @@ built-in `{clock}` modal. Supported attributes:
 
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`). |
+| `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
 | `font` / `style` | `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Big-font style. |
+
+<a id="layout-placeholders"></a>
+### Dynamic `{menu.*}` & Safe Placeholders (`menu*.html`)
+
+In `menu*.html` layouts, `<head><title>{menu.title}</title></head>` is HTML
+document metadata only and is not rendered on screen. To display a dynamic
+title header or live menu metadata, place `<object type="banner" text="..." />`
+or a static `<td>...</td>` cell inside a `<tbody>` in `<body>`:
+
+| Placeholder | Value |
+| :--- | :--- |
+| `{menu.title}` | Current menu's title (BBCode stripped). |
+| `{menu.item}` | Currently selected item's label without its `[...]` right-aligned data tag. |
+| `{menu.data}` | Selected item's right-aligned `[...]` data text (outer brackets stripped; empty string if none). |
+| `{menu.path}` | Breadcrumb trail from the root menu to the current submenu joined by `" > "`. |
+| `{menu.shortcut}` | Dynamically assigned shortcut key for the selected item (`1`–`9`, `a`–`z`, `A`–`Z`, or empty string if none). |
+| `{menu.index}` | 1-based position of the selected item among selectable items (or `0` if empty). |
+| `{menu.count}` | Total count of selectable items in the current menu. |
+| `{menu.depth}` | Submenu nesting depth (`0` for root menu, `1` for first submenu, etc.). |
+
+Safe BashMenu placeholders (such as `{user}`, `{host}`, `{theme}`, and
+`{version}`) and `{locale.<key>}` also expand inside `<object type="banner"
+text="..." />` and static `<td>...</td>` cells. `{command:...}` / `{cmd:...}`
+shell macros are intentionally blocked in layout banners and cells for safety
+and render performance.
 
 ```html
 <tbody id="header" height="5">
   <tr>
-    <td><object type="banner" text="BASHMENU" font="block" align="left" /></td>
+    <td><object type="banner" text="{menu.title}" font="block" align="left" /></td>
     <td width="36"><object type="clock" font="led" format="12h" date="true" align="right" /></td>
+  </tr>
+</tbody>
+<tbody id="breadcrumb" height="auto">
+  <tr>
+    <td align="left" token="gutter">{menu.path}</td>
+    <td align="right" token="accent">{menu.index}/{menu.count}</td>
   </tr>
 </tbody>
 ```

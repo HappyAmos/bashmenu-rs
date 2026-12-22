@@ -131,6 +131,7 @@ plugins, modals, and `[IMH]` documents.
 | `{layout_file}` | Full path to the active HTML layout file. |
 | `{note_layout}` | Active HTML note layout name without `.html` (e.g., `note-layout`). |
 | `{note_layout_file}` | Full path to the active HTML note layout file. |
+| `{menu.title}`, `{menu.item}`, `{menu.data}`, `{menu.path}`, `{menu.shortcut}`, `{menu.index}`, `{menu.count}`, `{menu.depth}` | Dynamic menu state placeholders available inside `menu*.html` `<object type="banner" text="..." />` and static `<td>...</td>` cells (where `{locale.<key>}` and safe placeholders also expand, while `{command:...}` / `{cmd:...}` stay blocked). See [HTML Layouts Reference](layouts.md#layout-placeholders). |
 | `{version}` | Application version string. |
 | `{build}` | Compile-time build channel and short Git commit hash (e.g., `Weekly: 7fe8957`, `Nightly: 7fe8957`, or `Dev: 7fe8957`). |
 | `{color_mode}` | Detected terminal color depth (`3-bit (8 color)`, `16 color`, `256 color`, `truecolor`). |
