@@ -773,18 +773,18 @@ including \fImodal-clock.html\fR) and support \fB<object type="clock" />\fR
 (\fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
 \fBdate\fR) and \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
 \fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
-are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR) powered by a 5-style
-big-font engine (\fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
-\fBtall\fR) with automatic responsive fallback. In \fImenu*.html\fR layouts,
+are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR) powered by a 7-style
+big-font engine (\fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
+\fBtall\fR) with automatic responsive fallback (stepping fonts taller than 3 rows down to \fBmini\fR at height 3, and falling back to plain single-line text below 3 rows). In \fImenu*.html\fR layouts,
 \fB<head><title>...</title></head>\fR is HTML document metadata only (not
 rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
 static \fB<td>...</td>\fR cells inside \fB<tbody>\fR to render dynamic headers
 with \fI{menu.title}\fR, \fI{menu.item}\fR, \fI{menu.data}\fR, \fI{menu.path}\fR,
 \fI{menu.shortcut}\fR, \fI{menu.index}\fR, \fI{menu.count}\fR, \fI{menu.depth}\fR,
-\fI{locale.<key>}\fR, and safe BashMenu placeholders. Using \fBheight="auto"\fR uses two-tier vertical allocation: rigid sections
+\fI{locale.<key>}\fR, and safe BashMenu placeholders. Static layout cells (\fB<td>...</td>\fR, \fB<p>...</p>\fR) also render BBCode and inline HTML formatting (\fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR), stripping tags for horizontal alignment and \fBwidth="auto"\fR sizing. Using \fBheight="auto"\fR uses two-tier vertical allocation: rigid sections
 (fixed, percent, and non-scrollable \fBheight="auto"\fR sections such as
-\fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB4\fR or
-\fB7\fR rows plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR, \fB#plugins\fR,
+\fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB3\fR rows for \fBmini\fR/\fBthin\fR, \fB4\fR rows for \fBled\fR/\fBled-bold\fR/\fBblock\fR/\fBcompact\fR, or
+\fB7\fR rows for \fBtall\fR, plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR, \fB#plugins\fR,
 \fB<hr />\fR, and static rows) claim their natural height first, while
 scrollable \fBheight="auto"\fR sections such as \fB#menu\fR take remaining space
 capped at visible items (keeping a \fBmin-height\fR or up to 3-row floor on
@@ -877,7 +877,7 @@ Text encoding (\fBTXT\fR <-> \fBHEX\fR/\fBBIN\fR/\fBOCT\fR/\fBDEC\fR/\fBBase64\f
 .PP
 Customize its layout via \fIdefaults/layouts/modal-calculator.html\fR (\fIsettings.calculator_layout\fR / \fItheme.calculator_layout\fR, or "Calculator Layout" in \fBthemeedit\fR).
 .SS Built-in Popup Clock & Timer (--clock / {clock})
-Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle the 5 big-font styles (\fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
+Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle the 7 big-font styles (\fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
 .IP \(bu 2
 .B Clock mode:
 Live big-digit time with blinking colons and date subtitle; \fBt\fR/\fBT\fR toggles 12h/24h format and \fBs\fR/\fBS\fR toggles seconds.
@@ -1301,7 +1301,7 @@ provided. Translates and renders the Nerd Font glyph.
 Every menu option icon slot occupies a standardized 4-column display width (vis_w + pad_w = 4), ensuring that all menu labels and descriptions strictly align vertically at column 11 regardless of icon presence or type. Unicode variation selectors are normalized to ensure terminal font cell alignment.
 .SS Console Tag Rich Formatting
 The application incorporates a rich inline formatting parser allowing developers to
-use nested bracketed formatting tags inside labels, headers, status gutters, and dialogues.
+use nested bracketed formatting tags inside labels, headers, status gutters, dialogues, and static HTML layout cells (\fB<td>\fR, \fB<p>\fR; which also translate inline HTML \fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, and \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR tags to BBCode and strip tags when measuring visible width for alignment and \fBwidth="auto"\fR sizing).
 .TP
 .B [b]text[/b], [bold]text[/bold]
 Renders bold text.

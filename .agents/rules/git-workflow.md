@@ -1,6 +1,12 @@
 # BashMenu-RS Git, PR & CI Workflow
 
 ## 1. `exp` → `dev` → `main` Three-Branch Model (`GH013`)
+- **Agreed Workflow Terminology:**
+  - **`PR-Check` / `PR check`** = `rust-app.yml` (+ `shellcheck-app.yml`): runs
+    Linux CI (`fmt`, `check`, `test`, `clippy`, `doc`) on PRs/pushes to `dev`,
+    and adds macOS + Windows `check`/`clippy`/`doc` on PRs/pushes to `main`.
+  - **`Nightly`** = `nightly-release.yml`: builds and publishes the rolling
+    `x86_64-unknown-linux-musl` binary bundle (`bm --update --nightly --force-binary`).
 - **Branch Roles:**
   - `main` is the **stable release branch** (strictly tracks published `v*.*.*` releases; default branch for `git clone`).
   - `dev` is the **protected integration branch** where batches from `exp` (and Dependabot updates) merge via PR with full Linux/macOS/Windows CI before weekly release PRs to `main`.
@@ -9,6 +15,7 @@
   - **Day-to-day work targets `exp` directly** so iteration is fast without waiting on GitHub macOS/Windows runner queues.
   - **Promote `exp` → `dev` only when the user is satisfied with the base in `exp`**: open a PR `exp` → `dev`, wait for all required CI checks to pass, squash-merge (`gh pr merge <PR> --squash` — merge commits are disabled on this repo, and **never** pass `--delete-branch` for `exp`), then fast-forward local `dev` and sync back into `exp` (`git checkout dev && git pull --ff-only origin dev && git checkout exp && git merge dev --no-edit && git push origin exp`).
 - **No Direct Pushes to `main` or `dev`:** GitHub repository rules block direct pushes to both `main` and `dev`. Any merge into `dev` or `main` must go through a PR with green CI checks.
+  **Never run a local `git merge exp` into `dev`** — because `dev` uses squash merges on GitHub while `exp` retains merge history, local merges pull in historical divergence (e.g. `ahead 196`). Always push `exp`, open a PR `exp` → `dev`, and squash-merge on GitHub.
 - **Standard PR Lifecycle:**
   1. Create a descriptive branch (e.g., `feat/...`, `fix/...`, `docs/...`) from up-to-date `origin/dev`.
   2. Commit changes (`git commit -m "..."`) and push (`git push -u origin <branch>`).
@@ -23,7 +30,7 @@
 - **SHA-Pinned Actions:** Pin all third-party GitHub Actions in `.github/workflows/*.yml` to full 40-char commit SHAs with version comments (e.g., `actions/checkout@<sha> # v7`) and declare least-privilege `permissions: contents: read`.
 - **CI Concurrency:** Include `concurrency:` (`group: ${{ github.workflow }}-${{ github.ref }}`, `cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}`) on PR CI workflows so superseded runs auto-cancel without canceling `main` or `dev`.
 - **Dependabot Grouping:** Keep `.github/dependabot.yml` configured with `target-branch: "dev"` and `groups:` for weekly Cargo minor/patch updates and GitHub Actions updates, leaving major Rust upgrades isolated.
-- **Cross-Platform Matrix:** Keep `macos-latest` and `windows-latest` check/clippy jobs green alongside `ubuntu-latest` full test runs.
+- **Cross-Platform Matrix:** Run `macos-latest` and `windows-latest` check/clippy/doc jobs on PRs/pushes targeting `main` (skipped on `dev` to save runner time and macOS queue waits), alongside `ubuntu-latest` full test runs on both `dev` and `main`.
 - **Weekly Friday Release PRs (`.github/workflows/weekly-release.yml`):** Never move published `v*.*.*` tags. Every Friday at `23:00 UTC` (6 PM EST / 7 PM EDT), the workflow inspects `dev` and opens/updates a `chore(release): prepare vX.Y.Z` PR into `main` if user-facing `feat`/`fix`/`perf`/`refactor` commits touching non-documentation files landed since the last tag (docs-only changes never trigger a version bump unless `force: true` is manually set). Merging that PR into `main` automatically tags `vX.Y.Z` and calls `release.yml` via `workflow_call`; afterward, sync the release version bump back to `dev`. Because GitHub prevents `GITHUB_TOKEN`-created PRs from auto-triggering `pull_request` CI checks, run `gh pr close <PR> && gh pr reopen <PR>` with a user token to start required checks on automated Release PRs. If `dev`/`main` squash-merge divergence leaves the release PR `DIRTY` (blocking CI on reopen) or bloats `CHANGELOG.md` with older commits, rebuild `release/vX.Y.Z` as a single commit on `origin/main` using the release branch's tree, trim `CHANGELOG.md` to commits since the previous tag, and push with `--force-with-lease` to trigger CI cleanly.
 - **Rolling Nightly Pre-Releases (`.github/workflows/nightly-release.yml`):** Preferred build path for testing changes without slow local compiles. Automatically triggers on every push/merge to `dev` and builds **only** `x86_64-unknown-linux-musl` on `ubuntu-latest` (~5 min, no cross-platform matrix), publishing to the rolling `nightly` pre-release tag (installed on git-clone dev machines with `bm --update --nightly --force-binary`, and on binary installs with `bm --update --nightly` / `get.sh --nightly`). Can also be manually dispatched (`gh workflow run nightly-release.yml --ref main -f branch=dev` or `-f branch=exp`). **Concurrency guard:** Because `nightly-release.yml` sets `cancel-in-progress: true`, always run `gh run list --workflow=nightly-release.yml --limit 2` before dispatching manually so you do not cancel an already-running push-triggered Nightly build. Because `workflow_dispatch` reads the workflow file from **`main`**, fast-track any `.github/workflows/nightly-release.yml` packaging changes (such as adding a new binary) to `main` via a small PR before dispatching manually.
 - **Docs-Only Fast-Track & Sync (`.github/workflows/rust-app.yml`, `.github/workflows/docs-sync.yml`):**

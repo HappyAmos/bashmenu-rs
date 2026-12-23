@@ -254,7 +254,7 @@ indicators (`indicator:` in `bashmenu.themes`) use the same `{nf:...}` syntax.
 ## Console Tag BBCode Formatting
 
 You can style text inline inside menu labels, titles, headers, status gutters,
-and prompts using nested BBCode-style tags.
+prompts, and static HTML layout cells using nested BBCode-style tags.
 
 ### Style & Color Tags
 
@@ -288,6 +288,11 @@ and prompts using nested BBCode-style tags.
 - **Escaping:** Prefix a bracket with a backslash (`\[b]`, `\[red]`) to print
   literal bracketed text, or set `no_formatting: true` on a menu item to
   disable BBCode parsing for that item.
+- **Static HTML layout cells:** In `layouts/*.html`, static cells
+  (`<td>...</td>`, `<p>...</p>`, etc.) also support BBCode tags and inline
+  HTML tags (`<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`/`<strike>`),
+  stripping tags when measuring visible width (see
+  [HTML Layouts Reference](layouts.md#valid-tags)).
 
 ---
 
