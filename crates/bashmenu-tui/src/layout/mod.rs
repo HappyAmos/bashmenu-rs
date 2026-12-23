@@ -502,9 +502,9 @@ fn render_styled_static_text(
     let shown_vis = total_vis.min(area.width);
     let mut x = match bashmenu_core::resolve_align(align, dir) {
         bashmenu_core::ResolvedAlign::Left => area.x,
-        bashmenu_core::ResolvedAlign::Center => {
-            area.x.saturating_add(area.width.saturating_sub(shown_vis) / 2)
-        }
+        bashmenu_core::ResolvedAlign::Center => area
+            .x
+            .saturating_add(area.width.saturating_sub(shown_vis) / 2),
         bashmenu_core::ResolvedAlign::Right => {
             area.x.saturating_add(area.width.saturating_sub(shown_vis))
         }
