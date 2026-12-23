@@ -569,6 +569,161 @@ pub fn natural_section_content_height(sec: &SectionDef) -> u16 {
     }
 }
 
+/// Returns the horizontal border overhead (left/right columns) for a [`SectionBorder`].
+const fn section_border_cols(border: SectionBorder) -> u16 {
+    match border {
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => 2,
+        SectionBorder::Top | SectionBorder::Bottom | SectionBorder::None => 0,
+    }
+}
+
+/// Computes the intrinsic horizontal display width (in terminal columns,
+/// including the cell's own border overhead) for a rigid HTML layout cell.
+///
+/// Returns `Some(width)` for rigid content (big-font `<object type="clock" />`,
+/// `<object type="banner" />`, static text, or nested tables composed solely of
+/// rigid content) so `width="auto"` columns claim their real natural width
+/// first instead of blindly splitting 50/50 or eating 100% of the row.
+///
+/// Returns `None` for flexible/dynamic cells (columns containing `#menu`,
+/// `#plugins`, `#active_tag`, `<hr>`, scrollable sections, or empty spacers)
+/// so they expand to share the remaining horizontal width.
+pub fn natural_cell_content_width(
+    cell: &CellDef,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+) -> Option<u16> {
+    use unicode_width::UnicodeWidthStr;
+
+    let border_w = section_border_cols(cell.border);
+
+    if !cell.children.is_empty() {
+        let mut max_child_w: u16 = 0;
+        for child in &cell.children {
+            let is_dynamic_id = child.id.as_deref().is_some_and(|id| {
+                id.eq_ignore_ascii_case("menu")
+                    || id.eq_ignore_ascii_case("plugins")
+                    || id.eq_ignore_ascii_case("active_tag")
+            });
+            if is_dynamic_id
+                || !matches!(child.scroll, ScrollMode::None)
+                || child.standalone_hr().is_some()
+            {
+                return None;
+            }
+            let SectionKind::TableBody(rows) = &child.kind else {
+                return None;
+            };
+            let mut sec_w: u16 = 0;
+            for row in rows {
+                let mut row_w: u16 = 0;
+                for c in &row.cells {
+                    let cw = match c.width {
+                        SizeSpec::Fixed(w) => w,
+                        SizeSpec::Auto | SizeSpec::Flex(_) => {
+                            natural_cell_content_width(c, text_ctx)?
+                        }
+                        SizeSpec::Percent(_) => return None,
+                    };
+                    row_w = row_w.saturating_add(cw);
+                }
+                sec_w = sec_w.max(row_w);
+            }
+            let total_sec_w = sec_w.saturating_add(section_border_cols(child.border));
+            max_child_w = max_child_w.max(total_sec_w);
+        }
+        return if max_child_w > 0 {
+            Some(max_child_w.saturating_add(border_w))
+        } else {
+            None
+        };
+    }
+
+    if cell.hr.is_some() {
+        return None;
+    }
+
+    let font_attr = cell
+        .object_attrs
+        .get("font")
+        .or_else(|| cell.object_attrs.get("style"))
+        .map(String::as_str);
+
+    match cell.slot.as_deref() {
+        Some("clock") => {
+            let use_12h = cell
+                .object_attrs
+                .get("format")
+                .map(|v| v.trim().eq_ignore_ascii_case("12h"))
+                .unwrap_or(false);
+            let show_seconds = cell
+                .object_attrs
+                .get("seconds")
+                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+                .unwrap_or(true);
+            let show_date = cell
+                .object_attrs
+                .get("date")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+                .unwrap_or(false);
+            let font = crate::big_font::BigFontStyle::parse_or_default(
+                font_attr,
+                crate::big_font::BigFontStyle::Led,
+            );
+            // Use a fixed widest sample string so the column width never jitters as time ticks.
+            let sample = match (use_12h, show_seconds) {
+                (true, true) => "12:00:00 PM",
+                (true, false) => "12:00 PM",
+                (false, true) => "23:59:59",
+                (false, false) => "23:59",
+            };
+            let clock_w = crate::big_font::render_big_text(sample, font)
+                .iter()
+                .map(|line| UnicodeWidthStr::width(line.as_str()) as u16)
+                .max()
+                .unwrap_or(sample.len() as u16);
+            let date_w = if show_date {
+                let date_line = bashmenu_core::current_local_clock().format_date_line();
+                (UnicodeWidthStr::width(date_line.as_str()) as u16).max(24)
+            } else {
+                0
+            };
+            Some(clock_w.max(date_w).saturating_add(border_w))
+        }
+        Some("banner") => {
+            let font = crate::big_font::BigFontStyle::parse_or_default(
+                font_attr,
+                crate::big_font::BigFontStyle::Block,
+            );
+            let raw = cell
+                .object_attrs
+                .get("text")
+                .map(String::as_str)
+                .unwrap_or("BASHMENU");
+            let resolved = resolve_layout_text(raw, text_ctx);
+            let banner_w = crate::big_font::render_big_text(&resolved, font)
+                .iter()
+                .map(|line| UnicodeWidthStr::width(line.as_str()) as u16)
+                .max()
+                .unwrap_or(resolved.len() as u16);
+            Some(banner_w.max(1).saturating_add(border_w))
+        }
+        Some(_) => None,
+        None => cell
+            .static_text
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| {
+                let resolved = resolve_layout_text(t, text_ctx);
+                (UnicodeWidthStr::width(resolved.as_str()) as u16)
+                    .max(1)
+                    .saturating_add(border_w)
+            }),
+    }
+}
+
 /// Dynamic text-expansion context passed into generic HTML layout sections
 /// (`<object type="banner" text="..." />` and static `<td>...</td>` cells).
 #[derive(Debug, Default)]
@@ -757,11 +912,7 @@ fn render_generic_layout_section_in_window(
         let row_h = if single_row_big_obj { inner.height } else { 1 };
         let row_rect = ratatui::layout::Rect::new(inner.x, row_y, inner.width, row_h);
         let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
-            let cw = cell
-                .static_text
-                .as_deref()
-                .map(|t| UnicodeWidthStr::width(t) as u16)
-                .unwrap_or(row_rect.width);
+            let cw = natural_cell_content_width(cell, text_ctx).unwrap_or(row_rect.width);
             CellEval {
                 visible: true,
                 content_width: cw,

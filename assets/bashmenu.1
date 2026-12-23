@@ -781,14 +781,21 @@ rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
 static \fB<td>...</td>\fR cells inside \fB<tbody>\fR to render dynamic headers
 with \fI{menu.title}\fR, \fI{menu.item}\fR, \fI{menu.data}\fR, \fI{menu.path}\fR,
 \fI{menu.shortcut}\fR, \fI{menu.index}\fR, \fI{menu.count}\fR, \fI{menu.depth}\fR,
-\fI{locale.<key>}\fR, and safe BashMenu placeholders. Using \fBheight="auto"\fR
-on \fB<object type="clock" />\fR or \fB<object type="banner" />\fR sections
-automatically uses the big font's natural height (\fB4\fR or \fB7\fR rows,
-plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR). In \fImenu*.html\fR,
-\fBflex="1"\fR stretches \fB#menu\fR to fill remaining height while
-\fBheight="auto"\fR (optionally with \fBmax-height\fR) shrinks \fB#menu\fR to
-visible items, and \fB#plugins\fR consumes unused space below \fB#menu\fR
-while preserving menu priority.
+\fI{locale.<key>}\fR, and safe BashMenu placeholders. Using \fBheight="auto"\fR uses two-tier vertical allocation: rigid sections
+(fixed, percent, and non-scrollable \fBheight="auto"\fR sections such as
+\fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB4\fR or
+\fB7\fR rows plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR, \fB#plugins\fR,
+\fB<hr />\fR, and static rows) claim their natural height first, while
+scrollable \fBheight="auto"\fR sections such as \fB#menu\fR take remaining space
+capped at visible items (keeping a \fBmin-height\fR or up to 3-row floor on
+tiny terminals). \fBflex="1"\fR stretches \fB#menu\fR across all remaining
+vertical height, and \fB#plugins\fR consumes unused space below \fB#menu\fR
+while preserving menu priority. In multi-column rows, \fBwidth="auto"\fR uses
+two-tier horizontal allocation: rigid columns (\fBclock\fR, \fBbanner\fR,
+static text, or nested rigid tables) claim their natural width first
+(squeezing proportionally on narrow terminals), while flexible columns
+(\fB#menu\fR, \fB#plugins\fR, \fB#active_tag\fR, \fB<hr />\fR, spacers) share
+the remaining width.
 Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 .I settings.framebuffer
 (auto, image, true, false) or at launch via the

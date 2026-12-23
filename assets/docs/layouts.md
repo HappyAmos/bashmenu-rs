@@ -170,15 +170,23 @@ primary signature slot (listed first below):
 | `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content. |
 
-- **`#menu` height (`flex="1"` vs. `height="auto"` vs. fixed/capped):**
-  Built-in layouts use `flex="1"` on `#menu` so it stretches to fill all
-  remaining vertical space. Setting `height="auto"` (optionally paired with
-  `max-height="10"`) shrinks `#menu` to fit the visible menu items and scrolls
-  when more items exist than fit.
-- **`#plugins` height sharing:** `#plugins` uses any unused vertical space
-  left below `#menu`—whether `#menu` is capped with `height="10"`,
-  `height="40%"`, `max-height="10"`, or `height="auto"`, or has spare space in
-  a `flex="1"` layout—while preserving menu priority when space is tight.
+- **Two-tier vertical `height="auto"` allocation:**
+  1. **Rigid sections first:** Fixed, percentage, and non-scrollable
+     `height="auto"` sections (such as `<object type="clock" />`,
+     `<object type="banner" />`, `#plugins`, `<hr />`, and static rows) claim
+     their natural vertical height first so an earlier scrollable section
+     never starves them.
+  2. **Scrollable `height="auto"` sections second:** Scrollable
+     `height="auto"` sections (such as `<tbody id="menu" height="auto"
+     scroll="vertical">`) take the remaining vertical space capped at their
+     visible item count (shrinking when short and scrolling when tall), while
+     keeping a floor (`min-height` if set, or up to `3` rows) on tiny
+     terminals so `#menu` stays usable.
+- **`#menu` `flex="1"` vs. `#plugins`:** Built-in layouts use `flex="1"` on
+  `#menu` so it stretches to fill all remaining vertical space. `#plugins`
+  consumes any unused vertical space below `#menu` (whether `#menu` uses fixed
+  `height`, `N%`, `max-height`, `height="auto"`, or spare space in a
+  `flex="1"` layout) while preserving menu priority when space is tight.
 
 ### `<tr>` Attributes
 
@@ -211,6 +219,17 @@ primary signature slot (listed first below):
 | `title` | string | Optional pane title override (used by `menuedit` and `shortcutedit`). |
 | `src` | filename | Sub-layout `.html` file reference (required on `menuedit`'s `inspector` cell). |
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
+
+- **Two-tier horizontal `width="auto"` allocation (multi-column rows):**
+  1. **Rigid `width="auto"` columns first:** Columns containing rigid widgets
+     (big-font `<object type="clock" />`, `<object type="banner" />`, static
+     text, or nested `<table>`s of rigid widgets) measure and claim their
+     natural column width first instead of splitting 50/50 or taking 100% of
+     the row, squeezing proportionally if rigid columns would crowd sibling
+     flexible columns on narrow terminals.
+  2. **Flexible `width="auto"` columns second:** Columns containing `#menu`,
+     `#plugins`, `#active_tag`, `<hr />`, scrollable sections, or empty spacers
+     share the remaining horizontal width.
 
 ### `<object>` Attributes
 
@@ -359,8 +378,10 @@ any left/right border walls):
 - `<object type="clock" />` and `<object type="banner" />` widgets resolve to
   their big-font row height (`4` rows for `led`/`led-bold`/`block`/`compact`,
   `7` rows for `tall`, plus `+1` row for `clock` `date="true"`).
-- `#menu` with `height="auto"` resolves to its visible menu item count (clamped
-  by `max-height` if set) and scrolls when more items exist than fit.
+- `#menu` with `height="auto"` resolves into remaining vertical space up to its
+  visible item count (clamped by `max-height` if set, with a `min-height` or
+  up to `3`-row floor on tiny terminals) and scrolls when more items exist than
+  fit.
 
 If that `<tbody>` also sets a `border="..."` attribute (and content height is
 greater than 0), the solver automatically adds only the vertical thickness of
