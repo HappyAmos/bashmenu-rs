@@ -57,7 +57,8 @@ tool's active HTML layout; `8:Syntax` previews code highlighting):
 1. `1:Menu` (base theme tokens; uses the real `MenuView` engine for both
    rendering and click-to-token hit-testing across all HTML layouts,
    including standard, RTL, compact, centered, top-status, vertical and
-   horizontal carousels, custom `align`/`border`/slot order, and any
+   horizontal carousels, custom `align`/`border`/slot order, HTML `<tbody>`
+   `tint`/`tint-color` overlays with or without a wallpaper, and any
    `display_*` toggle combination)
 2. `2:Editor` (`bashedit` overrides via active `bashedit` HTML layout)
 3. `3:Modals` (`modals` overrides via active `modal` HTML layout)

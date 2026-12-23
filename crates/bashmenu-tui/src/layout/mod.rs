@@ -47,9 +47,9 @@ pub use parser::{
     BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use solver::{
-    section_border_horizontal_overhead, section_border_vertical_overhead, solve_inner_rect,
-    solve_row_cells, solve_section_tree, solve_vertical_sections, solve_window_rect, CellEval,
-    SectionEval, SolvedTreeNode,
+    inset_by_section_border, section_border_horizontal_overhead, section_border_vertical_overhead,
+    solve_inner_rect, solve_row_cells, solve_section_tree, solve_vertical_sections,
+    solve_window_rect, CellEval, SectionEval, SolvedTreeNode,
 };
 
 use crate::style::ResolvedThemeStyles;
@@ -176,6 +176,35 @@ pub fn canonical_layout_token_key(token: Option<&str>) -> Option<&'static str> {
         Some("text") => Some("text"),
         _ => None,
     }
+}
+
+/// Resolves an HTML section `tint-color="..."` value against the active theme.
+///
+/// Defaults to `styles.background` when omitted or set to `"background"`.
+/// Recognizes named theme tokens (e.g. `"shadow"`, `"accent"`, `"border"`) as
+/// well as literal `#rrggbb`, ANSI color names, and xterm-256 indices.
+pub fn resolve_tint_color(
+    styles: &ResolvedThemeStyles,
+    tint_color: Option<&str>,
+) -> ratatui::style::Color {
+    let Some(raw) = tint_color.map(str::trim).filter(|s| !s.is_empty()) else {
+        return styles.background;
+    };
+    let lower = raw.to_ascii_lowercase();
+    if lower == "background" || lower == "bg" {
+        return styles.background;
+    }
+    if canonical_layout_token_key(Some(&lower)).is_some() {
+        let st = resolve_layout_token(styles, Some(&lower));
+        if let Some(fg) = st.fg.filter(|c| *c != ratatui::style::Color::Reset) {
+            return fg;
+        }
+        if let Some(bg) = st.bg.filter(|c| *c != ratatui::style::Color::Reset) {
+            return bg;
+        }
+    }
+    let val = serde_json::Value::String(raw.to_string());
+    crate::style::parse_color_value_with_tier(&val, styles.tier).unwrap_or(styles.background)
 }
 
 /// A solved extra generic HTML element (section or leaf cell) emitted by
@@ -1602,8 +1631,8 @@ pub fn solve_note_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -1968,8 +1997,8 @@ pub fn solve_menuedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -2286,8 +2315,8 @@ pub fn solve_menuedit_inspector_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -2647,8 +2676,8 @@ pub fn solve_shortcutedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -3081,8 +3110,8 @@ pub fn solve_bashedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -3602,8 +3631,8 @@ pub fn solve_themeedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -4096,5 +4125,64 @@ mod note_layout_tests {
                 let _ = resolve_layout_token(&styles, Some(tok));
             }
         }
+    }
+
+    #[test]
+    fn test_section_tint_attrs_and_resolve_tint_color() {
+        let html = r#"
+<!DOCTYPE html>
+<html>
+<body>
+  <tbody id="menu" border="theme" tint="45%" tint-color="accent">
+    <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+  </tbody>
+  <tbody id="footer" tint-opacity="150">
+    <tr><td>ok</td></tr>
+  </tbody>
+</body>
+</html>
+"#;
+        let tpl = parse_layout_template("tint-test", html).expect("parse tint layout");
+        let menu = tpl
+            .body
+            .sections
+            .iter()
+            .find(|s| s.id.as_deref() == Some("menu"))
+            .expect("menu section");
+        assert_eq!(menu.tint, Some(45));
+        assert_eq!(menu.tint_color.as_deref(), Some("accent"));
+
+        let footer = tpl
+            .body
+            .sections
+            .iter()
+            .find(|s| s.id.as_deref() == Some("footer"))
+            .expect("footer section");
+        assert_eq!(footer.tint, Some(100)); // clamped
+        assert_eq!(footer.tint_color, None);
+
+        let styles = ResolvedThemeStyles {
+            tier: crate::style::ColorTier::TrueColor,
+            background: ratatui::style::Color::Rgb(12, 34, 56),
+            accent: ratatui::style::Style::default().fg(ratatui::style::Color::Rgb(200, 100, 50)),
+            ..ResolvedThemeStyles::default()
+        };
+
+        assert_eq!(
+            resolve_tint_color(&styles, None),
+            ratatui::style::Color::Rgb(12, 34, 56)
+        );
+        assert_eq!(
+            resolve_tint_color(&styles, Some("background")),
+            ratatui::style::Color::Rgb(12, 34, 56)
+        );
+        assert_eq!(
+            resolve_tint_color(&styles, Some("accent")),
+            ratatui::style::Color::Rgb(200, 100, 50)
+        );
+        assert_eq!(
+            resolve_tint_color(&styles, Some("#ff8800")),
+            ratatui::style::Color::Rgb(255, 136, 0)
+        );
     }
 }

@@ -176,6 +176,32 @@ primary signature slot (listed first below):
 | `item-width` | integer (`>= 6`) | Target column width per item in `horizontal-carousel` (default `24`). |
 | `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content. |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this section (alias: `tint-opacity`, clamped to `0..=100`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
+
+- **Section background tint (`tint` / `tint-opacity` and `tint-color`):**
+  - **With half-block wallpaper:** Blends each non-highlighted wallpaper cell
+    (`upper`, `lower`, and `avg_bg`) toward `tint-color` by `tint`% to improve
+    text contrast over busy images. Explicit highlight/selected row
+    backgrounds remain solid.
+  - **Without wallpaper:** Blends `theme.background` toward `tint-color` by
+    `tint`% on non-highlighted cells so solid-background themes can shade framed
+    panels. Omitting `tint-color` defaults to `background` (a no-op without a
+    wallpaper), so specify a contrasting color such as `shadow` or `#1a1b26`.
+  - **Bordered containers & `tint_borders`:** Works on both leaf `<tbody>`
+    sections and framed multi-table `<tbody>` containers with `border="..."`.
+    By default (`tint_borders: false` in `bashmenu.themes`), only the interior
+    is tinted; set `tint_borders: true` in your theme to cover border glyphs
+    too.
+  - **Framebuffer pixel mode:** Full-resolution framebuffer wallpapers (`-i` /
+    `--image`) do not yet apply per-section tints (half-block terminal mode
+    and no-wallpaper mode are supported).
+
+```html
+<tbody id="menu" border="theme" tint="45%" tint-color="shadow">
+  <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+</tbody>
+```
 
 - **Two-tier vertical `height="auto"` allocation:**
   1. **Rigid sections first:** Fixed, percentage, and non-scrollable

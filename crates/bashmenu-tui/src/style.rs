@@ -380,6 +380,8 @@ pub struct ResolvedThemeStyles {
     pub display_shortcuts: bool,
     /// Whether menu dividers are shown by default for this theme
     pub display_dividers: bool,
+    /// Whether HTML section `tint` overlays also cover section border glyphs
+    pub tint_borders: bool,
     /// Resolved box-drawing glyphs for window borders
     pub borders: ResolvedWindowBorders,
     /// Visual layout style for toast notification popups
@@ -466,6 +468,7 @@ impl Default for ResolvedThemeStyles {
             display_icons: true,
             display_shortcuts: true,
             display_dividers: true,
+            tint_borders: false,
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -535,6 +538,7 @@ impl ResolvedThemeStyles {
             display_icons: true,
             display_shortcuts: true,
             display_dividers: true,
+            tint_borders: false,
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -1171,6 +1175,7 @@ impl ResolvedThemeStyles {
         resolved.display_icons = theme.display_icons.unwrap_or(true);
         resolved.display_shortcuts = theme.display_shortcuts.unwrap_or(true);
         resolved.display_dividers = theme.display_dividers.unwrap_or(true);
+        resolved.tint_borders = theme.tint_borders.unwrap_or(false);
 
         // Divider configuration
         if let Some(div) = &theme.divider {

@@ -76,11 +76,11 @@ pub use layout::{
     load_themeedit_layout_with_fallback, measure_wrapped_text_rows, parse_layout_template,
     render_extra_layout_items, render_extra_layout_items_in_window, render_generic_layout_section,
     render_generic_layout_section_with_context, render_hr_divider, resolve_layout_text,
-    resolve_layout_token, section_border_horizontal_overhead, section_border_vertical_overhead,
-    set_active_modal_layout, solve_bashedit_layout, solve_inner_rect,
-    solve_menuedit_inspector_layout, solve_menuedit_layout, solve_modal_layout_slots,
-    solve_note_layout, solve_row_cells, solve_section_tree, solve_shortcutedit_layout,
-    solve_themeedit_layout, solve_vertical_sections, solve_window_rect,
+    resolve_layout_token, resolve_tint_color, section_border_horizontal_overhead,
+    section_border_vertical_overhead, set_active_modal_layout, solve_bashedit_layout,
+    solve_inner_rect, solve_menuedit_inspector_layout, solve_menuedit_layout,
+    solve_modal_layout_slots, solve_note_layout, solve_row_cells, solve_section_tree,
+    solve_shortcutedit_layout, solve_themeedit_layout, solve_vertical_sections, solve_window_rect,
     validate_bashedit_layout_html, validate_menu_layout_html,
     validate_menuedit_inspector_layout_html, validate_menuedit_layout_html,
     validate_modal_layout_kind, validate_note_layout_html, validate_shortcutedit_layout_html,
@@ -136,10 +136,11 @@ pub use transition::{
 };
 pub use tty_mouse::{poll_event, read_event, TtyMouseBackend, TtyMouseConfig, TtyMouseGuard};
 pub use wallpaper::{
-    color_to_rgb, composite_buffer, derive_palette_from_image, derive_palette_from_main_menu,
-    downsample_color_value_to_16, downsample_color_value_to_8, downsample_palette_to_16,
-    downsample_palette_to_8, extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name,
-    rgb_to_ansi8_name, rgb_to_xterm256, supports_quadrant_blocks, theme_has_main_menu_colors,
+    apply_buffer_tints, color_to_rgb, composite_buffer, composite_buffer_with_tints,
+    derive_palette_from_image, derive_palette_from_main_menu, downsample_color_value_to_16,
+    downsample_color_value_to_8, downsample_palette_to_16, downsample_palette_to_8,
+    extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name, rgb_to_ansi8_name,
+    rgb_to_xterm256, supports_quadrant_blocks, theme_has_main_menu_colors, TintRegion,
     WallpaperCell, WallpaperCompositor, WallpaperGrid, ANSI16_NAMES, ANSI8_NAMES,
 };
 
