@@ -424,8 +424,6 @@ fn render_generic_leaf_cell_in_window(
     text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    use unicode_width::UnicodeWidthStr;
-
     if rect.width == 0 || rect.height == 0 {
         return;
     }
@@ -476,19 +474,61 @@ fn render_generic_leaf_cell_in_window(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
-        let resolved = resolve_layout_text(txt, text_ctx);
-        let clipped: String = resolved.chars().take(inner.width as usize).collect();
-        let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-        let x = match bashmenu_core::resolve_align(cell.align, dir) {
-            bashmenu_core::ResolvedAlign::Left => inner.x,
-            bashmenu_core::ResolvedAlign::Center => {
-                inner.x.saturating_add(inner.width.saturating_sub(vis) / 2)
+        render_styled_static_text(inner, txt, cell.align, dir, st, text_ctx, buf);
+    }
+}
+
+/// Renders static layout text with BBCode (and translated inline HTML) styling,
+/// respecting horizontal alignment based on visible (tag-stripped) width.
+fn render_styled_static_text(
+    area: ratatui::layout::Rect,
+    txt: &str,
+    align: bashmenu_core::Align,
+    dir: bashmenu_core::TextDir,
+    base_style: ratatui::style::Style,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    use unicode_width::UnicodeWidthStr;
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let resolved = resolve_layout_text(txt, text_ctx);
+    let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
+    let total_vis: u16 = spans
+        .iter()
+        .map(|sp| UnicodeWidthStr::width(sp.content.as_ref()) as u16)
+        .sum();
+    let shown_vis = total_vis.min(area.width);
+    let mut x = match bashmenu_core::resolve_align(align, dir) {
+        bashmenu_core::ResolvedAlign::Left => area.x,
+        bashmenu_core::ResolvedAlign::Center => area
+            .x
+            .saturating_add(area.width.saturating_sub(shown_vis) / 2),
+        bashmenu_core::ResolvedAlign::Right => {
+            area.x.saturating_add(area.width.saturating_sub(shown_vis))
+        }
+    };
+    let max_x = area.x.saturating_add(area.width);
+    for sp in spans {
+        if x >= max_x {
+            break;
+        }
+        let avail = (max_x - x) as usize;
+        let mut clipped = String::new();
+        let mut used = 0usize;
+        for ch in sp.content.chars() {
+            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if used + cw > avail {
+                break;
             }
-            bashmenu_core::ResolvedAlign::Right => {
-                inner.x.saturating_add(inner.width.saturating_sub(vis))
-            }
-        };
-        buf.set_string(x, inner.y, &clipped, st);
+            clipped.push(ch);
+            used += cw;
+        }
+        if !clipped.is_empty() {
+            buf.set_string(x, area.y, &clipped, sp.style);
+            x = x.saturating_add(used as u16);
+        }
     }
 }
 
@@ -717,7 +757,8 @@ pub fn natural_cell_content_width(
             .filter(|t| !t.trim().is_empty())
             .map(|t| {
                 let resolved = resolve_layout_text(t, text_ctx);
-                (UnicodeWidthStr::width(resolved.as_str()) as u16)
+                let visible = crate::bbcode::strip_bbcode(&resolved);
+                (UnicodeWidthStr::width(visible.as_str()) as u16)
                     .max(1)
                     .saturating_add(border_w)
             }),
@@ -843,8 +884,6 @@ fn render_generic_layout_section_in_window(
     text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    use unicode_width::UnicodeWidthStr;
-
     if rect.width == 0 || rect.height == 0 {
         return;
     }
@@ -945,19 +984,7 @@ fn render_generic_layout_section_in_window(
                         .or(row.token.as_deref())
                         .or(sec.token.as_deref()),
                 );
-                let resolved = resolve_layout_text(txt, text_ctx);
-                let clipped: String = resolved.chars().take(c_rect.width as usize).collect();
-                let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                let x = match bashmenu_core::resolve_align(cell.align, dir) {
-                    bashmenu_core::ResolvedAlign::Left => c_rect.x,
-                    bashmenu_core::ResolvedAlign::Center => c_rect
-                        .x
-                        .saturating_add(c_rect.width.saturating_sub(vis) / 2),
-                    bashmenu_core::ResolvedAlign::Right => {
-                        c_rect.x.saturating_add(c_rect.width.saturating_sub(vis))
-                    }
-                };
-                buf.set_string(x, c_rect.y, &clipped, st);
+                render_styled_static_text(c_rect, txt, cell.align, dir, st, text_ctx, buf);
             }
         }
     }
@@ -975,12 +1002,11 @@ fn render_big_object_cell(
     text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    use unicode_width::UnicodeWidthStr;
-
     if rect.width == 0 || rect.height == 0 {
         return;
     }
 
+    use unicode_width::UnicodeWidthStr;
     let font_attr = cell
         .object_attrs
         .get("font")
@@ -3811,5 +3837,110 @@ mod note_layout_tests {
         assert!(no_sel.header_rect.is_none());
         assert!(no_sel.preview_rect.is_none());
         assert!(no_sel.empty_rect.is_some());
+    }
+
+    #[test]
+    fn test_inline_html_and_bbcode_static_layout_text() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none" padding="0">
+  <table>
+    <tbody id="menu" flex="1">
+      <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+    </tbody>
+    <tbody height="auto">
+      <tr>
+        <td>
+          <p><b>User:</b> andrew</p>
+          <p><i>Host:</i> box</p>
+          <p>[u]Line[/u] plain</p>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+        let layout = validate_menu_layout_html("inline-fmt", html).unwrap();
+        let info_sec = &layout.body.sections[1];
+        let SectionKind::TableBody(rows) = &info_sec.kind else {
+            panic!("expected TableBody");
+        };
+        let parent_cell = &rows[0].cells[0];
+        assert_eq!(parent_cell.children.len(), 3);
+
+        let line_text = |idx: usize| -> String {
+            let SectionKind::TableBody(r) = &parent_cell.children[idx].kind else {
+                panic!("expected TableBody child");
+            };
+            r[0].cells[0].static_text.clone().unwrap()
+        };
+        assert_eq!(line_text(0), "[b]User:[/b] andrew");
+        assert_eq!(line_text(1), "[i]Host:[/i] box");
+        assert_eq!(line_text(2), "[u]Line[/u] plain");
+
+        // Natural width ignores BBCode tags
+        let SectionKind::TableBody(r0) = &parent_cell.children[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(
+            natural_cell_content_width(&r0[0].cells[0], None),
+            Some("User: andrew".len() as u16)
+        );
+
+        // Render styled text and verify BOLD/ITALIC/UNDERLINED modifiers apply
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 20, 3));
+        let base = ratatui::style::Style::default();
+        render_styled_static_text(
+            Rect::new(0, 0, 20, 1),
+            &line_text(0),
+            bashmenu_core::Align::Start,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        let row0: String = (0..12)
+            .map(|x| buf[(x, 0)].symbol())
+            .collect::<Vec<_>>()
+            .join("");
+        assert_eq!(row0, "User: andrew");
+        assert!(buf[(0, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD));
+        assert!(!buf[(6, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD));
+
+        render_styled_static_text(
+            Rect::new(0, 1, 20, 1),
+            &line_text(1),
+            bashmenu_core::Align::Start,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert!(buf[(0, 1)]
+            .modifier
+            .contains(ratatui::style::Modifier::ITALIC));
+        assert!(!buf[(6, 1)]
+            .modifier
+            .contains(ratatui::style::Modifier::ITALIC));
+
+        render_styled_static_text(
+            Rect::new(0, 2, 20, 1),
+            &line_text(2),
+            bashmenu_core::Align::Start,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert!(buf[(0, 2)]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED));
+        assert!(!buf[(5, 2)]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED));
     }
 }

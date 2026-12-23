@@ -774,8 +774,21 @@ pub fn parse_layout_template(
                         }
                     }
                 }
+                "b" | "strong" | "i" | "em" | "u" | "s" | "del" | "strike" => {
+                    if !self_closing {
+                        if let Some(marker) = inline_html_to_bbcode(tag.as_str(), false) {
+                            if let Some(frame) = stack.last_mut() {
+                                if frame.current_cell.is_some() {
+                                    frame.cell_text_buf.push_str(marker);
+                                } else if frame.current_block_tag.is_some() {
+                                    frame.block_text_buf.push_str(marker);
+                                }
+                            }
+                        }
+                    }
+                }
                 "head" | "meta" | "link" | "style" | "script" | "colgroup" | "ul" | "ol"
-                | "span" | "b" | "strong" | "i" | "em" | "u" | "small" | "code" | "a" => {}
+                | "span" | "small" | "code" | "a" => {}
                 other_tag => {
                     if !saw_body {
                         continue;
@@ -892,6 +905,17 @@ pub fn parse_layout_template(
                         }
                     }
                 }
+                "b" | "strong" | "i" | "em" | "u" | "s" | "del" | "strike" => {
+                    if let Some(marker) = inline_html_to_bbcode(tag.as_str(), true) {
+                        if let Some(frame) = stack.last_mut() {
+                            if frame.current_cell.is_some() {
+                                frame.cell_text_buf.push_str(marker);
+                            } else if frame.current_block_tag.is_some() {
+                                frame.block_text_buf.push_str(marker);
+                            }
+                        }
+                    }
+                }
                 other_end => {
                     if stack
                         .last()
@@ -961,6 +985,23 @@ pub fn parse_layout_template(
         title,
         body,
     })
+}
+
+/// Maps supported inline HTML formatting tags to BBCode markers so both
+/// HTML tags (`<b>`, `<i>`, `<u>`, `<s>`, etc.) and BBCode (`[b]`, `[i]`,
+/// `[u]`, `[s]`) render consistently through `crate::bbcode::parse_bbcode_spans`.
+fn inline_html_to_bbcode(tag: &str, closing: bool) -> Option<&'static str> {
+    match (tag, closing) {
+        ("b" | "strong", false) => Some("[b]"),
+        ("b" | "strong", true) => Some("[/b]"),
+        ("i" | "em", false) => Some("[i]"),
+        ("i" | "em", true) => Some("[/i]"),
+        ("u", false) => Some("[u]"),
+        ("u", true) => Some("[/u]"),
+        ("s" | "del" | "strike", false) => Some("[s]"),
+        ("s" | "del" | "strike", true) => Some("[/s]"),
+        _ => None,
+    }
 }
 
 /// Performs a cursory structural lint verifying that `html` is a valid
