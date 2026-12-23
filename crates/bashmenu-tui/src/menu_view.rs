@@ -129,6 +129,7 @@ struct MenuRenderContext<'a> {
     show_shortcut_slot: bool,
     show_label: bool,
     show_tag: bool,
+    full_width_divider: bool,
     borders: &'a ResolvedWindowBorders,
     border_style: ratatui::style::Style,
     macro_ctx: &'a MacroContext<'a>,
@@ -2411,11 +2412,13 @@ impl MenuView {
         let mut offset = level.scroll_offset;
         let scroll_view_h = menu_plus_plugins_h.saturating_sub(menu_border_extra);
         if !scroll_mode.is_carousel() {
-            if selected < offset {
-                offset = selected;
-            } else if scroll_view_h > 0 && selected >= offset + scroll_view_h {
-                offset = selected.saturating_sub(scroll_view_h.saturating_sub(1));
-            }
+            offset = Self::clamp_vertical_scroll_offset(
+                &level.items,
+                selected,
+                offset,
+                scroll_view_h,
+                self.show_dividers,
+            );
             self.current_level_mut().scroll_offset = offset;
         }
 
@@ -2555,11 +2558,13 @@ impl MenuView {
                 _ => None,
             }) {
                 let final_scroll_view_h = final_menu_h.saturating_sub(menu_border_extra);
-                if selected < offset {
-                    offset = selected;
-                } else if final_scroll_view_h > 0 && selected >= offset + final_scroll_view_h {
-                    offset = selected.saturating_sub(final_scroll_view_h.saturating_sub(1));
-                }
+                offset = Self::clamp_vertical_scroll_offset(
+                    &level.items,
+                    selected,
+                    offset,
+                    final_scroll_view_h,
+                    self.show_dividers,
+                );
                 self.current_level_mut().scroll_offset = offset;
             }
         }
@@ -2637,6 +2642,9 @@ impl MenuView {
                         show_shortcut_slot,
                         show_label,
                         show_tag,
+                        full_width_divider: self.styles.divider_is_screen_width
+                            && sec_x == inner_x
+                            && sec_w == avail_w,
                         borders: &b,
                         border_style,
                         macro_ctx: &macro_ctx,
@@ -3009,6 +3017,7 @@ impl MenuView {
                             show_shortcut_slot,
                             show_label,
                             show_tag,
+                            full_width_divider: false,
                             borders: &b,
                             border_style,
                             macro_ctx: &macro_ctx,
@@ -3890,6 +3899,47 @@ impl MenuView {
         }
     }
 
+    /// Clamps `scroll_offset` so `selected` stays visible while also pulling
+    /// leading dividers above the first selectable item and trailing dividers
+    /// below the last selectable item into view.
+    fn clamp_vertical_scroll_offset(
+        items: &[MenuItem],
+        selected: usize,
+        mut offset: usize,
+        view_h: usize,
+        show_dividers: bool,
+    ) -> usize {
+        if items.is_empty() || view_h == 0 {
+            return 0;
+        }
+        let effective_top = if show_dividers
+            && selected > 0
+            && items[..selected].iter().all(MenuItem::is_divider)
+        {
+            0
+        } else {
+            selected
+        };
+        let effective_bottom = if show_dividers
+            && selected + 1 < items.len()
+            && items[selected + 1..].iter().all(MenuItem::is_divider)
+        {
+            items.len() - 1
+        } else {
+            selected
+        };
+        if effective_top < offset {
+            offset = effective_top;
+        }
+        if effective_bottom >= offset + view_h {
+            // Pull trailing dividers into view without ever pushing `selected` off the top.
+            offset = effective_bottom
+                .saturating_sub(view_h.saturating_sub(1))
+                .min(selected);
+        }
+        offset
+    }
+
     /// Precomputes 1-based selectable shortcut numbers for all items in a level
     /// (skipping divider items).
     fn compute_selectable_nums(items: &[MenuItem]) -> Vec<Option<usize>> {
@@ -3940,7 +3990,7 @@ impl MenuView {
     ) {
         if item.is_divider() {
             let div_char = &self.styles.divider_char;
-            if self.styles.divider_is_screen_width {
+            if ctx.full_width_divider {
                 let lt = ResolvedWindowBorders::resolve_left_tee(
                     &ctx.borders.border_vertical_left,
                     div_char,
@@ -6442,6 +6492,164 @@ mod tests {
         assert!(
             !joined.contains("TINY_PLUGIN"),
             "Plugins should gracefully hide when only the menu floor remains:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_leading_and_trailing_dividers_visible_when_scrolling_top_and_bottom() {
+        let mut items = vec![MenuItem {
+            label: "{divider}".to_string(),
+            ..Default::default()
+        }];
+        for i in 1..=12 {
+            items.push(MenuItem {
+                label: format!("Row {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            });
+        }
+        items.push(MenuItem {
+            label: "{divider}".to_string(),
+            ..Default::default()
+        });
+
+        let schema = MenuSchema {
+            title: "Dividers".to_string(),
+            items,
+            ..Default::default()
+        };
+        let styles = ResolvedThemeStyles {
+            divider_char: "═".to_string(),
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, styles, false, String::new());
+
+        let area = Rect::new(0, 0, 60, 10);
+        let render_rows = |v: &mut MenuView| -> Vec<String> {
+            let mut buf = Buffer::empty(area);
+            v.render(area, &mut buf);
+            (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol().to_string())
+                        .collect()
+                })
+                .collect()
+        };
+
+        // 1. Scroll all the way down to the last selectable item (index 12, right above trailing divider at 13).
+        for _ in 0..11 {
+            view.move_down();
+        }
+        let bottom_rows = render_rows(&mut view);
+        let bottom_joined = bottom_rows.join("\n");
+        let row12_y = bottom_rows
+            .iter()
+            .position(|r| r.contains("Row 12"))
+            .unwrap_or_else(|| panic!("Row 12 missing at bottom:\n{bottom_joined}"));
+        assert!(
+            bottom_rows
+                .get(row12_y + 1)
+                .is_some_and(|r| r.contains("════")),
+            "Trailing divider below last selectable item must be visible when scrolled to bottom:\n{bottom_joined}"
+        );
+
+        // 2. Scroll all the way back up to the first selectable item (index 1, right below leading divider at 0).
+        for _ in 0..11 {
+            view.move_up();
+        }
+        let top_rows = render_rows(&mut view);
+        let top_joined = top_rows.join("\n");
+        let row01_y = top_rows
+            .iter()
+            .position(|r| r.contains("Row 01"))
+            .unwrap_or_else(|| panic!("Row 01 missing at top:\n{top_joined}"));
+        assert!(
+            row01_y > 0 && top_rows[row01_y - 1].contains("════"),
+            "Leading divider above first selectable item must be visible when scrolled back to top:\n{top_joined}"
+        );
+    }
+
+    #[test]
+    fn test_screen_width_divider_clipped_inside_asymmetric_25_75_split() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="single" padding="0">
+  <table width="100%" height="100%">
+    <tbody flex="1">
+      <tr>
+        <td width="25%" border="single">
+          <p>LEFT_PANE_KEEP</p>
+        </td>
+        <td width="75%" border="single">
+          <table>
+            <tbody id="menu" height="auto" scroll="vertical">
+              <tr data-for="item" data-when="item" token="text" active-token="highlight">
+                <td data-slot="label" flex="1" overflow="marquee"></td>
+              </tr>
+              <tr data-for="item" data-when="divider" token="divider">
+                <td><hr char="═" length="screen" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-25-75", html)
+            .expect("25/75 split layout must parse");
+        let schema = MenuSchema {
+            title: "Split".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "{divider}".to_string(),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Right Item".to_string(),
+                    command: Some("echo r".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let styles = ResolvedThemeStyles {
+            divider_char: "═".to_string(),
+            divider_is_screen_width: true,
+            ..Default::default()
+        };
+
+        let mut view = MenuView::new(schema, styles, false, String::new()).with_layout(tpl);
+        let area = Rect::new(0, 0, 80, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // The left 25% pane text must remain intact, not overwritten by the right 75% menu's divider.
+        assert!(
+            joined.contains("LEFT_PANE_KEEP"),
+            "Left 25% pane must not be overwritten by screen-width divider in right 75% #menu:\n{joined}"
+        );
+        // Find the divider row and verify '═' only appears inside the right 75% column (x >= 20).
+        let div_row = rows
+            .iter()
+            .find(|r| r.contains('═'))
+            .unwrap_or_else(|| panic!("Menu divider missing in right 75% pane:\n{joined}"));
+        let left_slice: String = div_row.chars().take(20).collect();
+        assert!(
+            !left_slice.contains('═'),
+            "Divider must not bleed into left 25% pane (first 20 cols = '{left_slice}'):\n{joined}"
         );
     }
 }
