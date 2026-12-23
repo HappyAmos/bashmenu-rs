@@ -795,7 +795,7 @@ two-tier horizontal allocation: rigid columns (\fBclock\fR, \fBbanner\fR,
 static text, or nested rigid tables) claim their natural width first
 (squeezing proportionally on narrow terminals), while flexible columns
 (\fB#menu\fR, \fB#plugins\fR, \fB#active_tag\fR, \fB<hr />\fR, spacers) share
-the remaining width.
+the remaining width. Individual \fB<tbody>\fR sections (including framed multi-table containers with \fBborder="..."\fR) also support \fBtint="0..=100"\fR (alias \fBtint-opacity\fR, optional \fB%\fR suffix) and \fBtint-color="..."\fR (theme token, \fB#rrggbb\fR hex, ANSI name, or xterm-256 index; defaults to \fBbackground\fR) to blend half-block wallpaper cells or solid \fBtheme.background\fR cells toward \fBtint-color\fR while keeping explicit highlights solid (not yet applied in \fB\-i\fR/\fB\-\-image\fR framebuffer pixel mode).
 Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 .I settings.framebuffer
 (auto, image, true, false) or at launch via the
@@ -1382,6 +1382,7 @@ and \fBborder_vertical\fR as shorthands), \fBborder_top_left\fR,
 \fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR, \fBtitle_left_cap\fR,
 \fBtitle_right_cap\fR, and \fBshadow_char\fR.
 Omitted keys fall back to standard single-line box drawing characters.
+Themes also support \fBtint_borders: true|false\fR (default \fBfalse\fR) to control whether HTML \fB<tbody>\fR \fBtint\fR overlays cover section border glyphs or only the interior.
 Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}) and outer window borders never override dividers. Dividers only appear in a menu if declared as an option in bashmenu.mnu. Dividers of length \fB{window_width}\fR render within standard margins with vertical borders and no tees; dividers of length \fB{screen_width}\fR run border to border using left and right tees without margins.
 .PP
 .B Toast Notification Style (toast:):

@@ -381,6 +381,10 @@ pub enum SolvedTreeNode<'a> {
         border: SectionBorder,
         /// Outer screen-space rectangle of the container.
         rect: Rect,
+        /// Optional background tint strength percentage (`0..=100`).
+        tint: Option<u8>,
+        /// Optional background tint color token or literal.
+        tint_color: Option<&'a str>,
     },
 }
 
@@ -476,10 +480,12 @@ fn solve_section_tree_into<'a, F>(
             continue;
         }
 
-        if sec.border != SectionBorder::None {
+        if sec.border != SectionBorder::None || sec.tint.is_some_and(|t| t > 0) {
             out.push(SolvedTreeNode::BorderBox {
                 border: sec.border,
                 rect: sec_rect,
+                tint: sec.tint,
+                tint_color: sec.tint_color.as_deref(),
             });
         }
         let inner = inset_by_section_border(sec_rect, sec.border);

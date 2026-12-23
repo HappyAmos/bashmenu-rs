@@ -3,8 +3,9 @@
 use crate::PreviewMode;
 use bashmenu_core::{Align, TextDir};
 use bashmenu_tui::{
-    composite_buffer, draw_box_drop_shadow, load_default_menu_layout, rgb_to_xterm256,
-    GutterLayoutMode, LayoutTemplate, ResolvedThemeStyles, WallpaperCompositor,
+    apply_buffer_tints, composite_buffer, composite_buffer_with_tints, draw_box_drop_shadow,
+    load_default_menu_layout, rgb_to_xterm256, GutterLayoutMode, LayoutTemplate,
+    ResolvedThemeStyles, WallpaperCompositor,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -725,7 +726,9 @@ pub fn render_preview_pane_with_layouts(
                 .map(|x| buf[(x, right_area.y)].clone())
                 .collect();
 
-            let mut preview_menu = build_menu_preview_view(preview_styles, menu_layout);
+            let has_wp = wp_compositor.is_some();
+            let mut preview_menu =
+                build_menu_preview_view(preview_styles, menu_layout).with_defer_tints(has_wp);
             preview_menu.render(menu_canvas, buf);
 
             if !is_inset_card {
@@ -738,20 +741,35 @@ pub fn render_preview_pane_with_layouts(
                 }
             }
 
-            // Wallpaper overlay
+            // Wallpaper overlay (with live section tint regions)
+            let inner_bounds = Rect::new(
+                right_area.x + 1,
+                right_area.y + 1,
+                right_area.width.saturating_sub(2),
+                right_area.height.saturating_sub(2),
+            );
             if let Some(comp) = wp_compositor {
                 if let Some(grid) = comp.get_grid(
                     right_area.width as usize,
                     right_area.height as usize,
                     preview_styles.background,
                 ) {
-                    let inner_bounds = Rect::new(
-                        right_area.x + 1,
-                        right_area.y + 1,
-                        right_area.width.saturating_sub(2),
-                        right_area.height.saturating_sub(2),
+                    composite_buffer_with_tints(
+                        inner_bounds,
+                        buf,
+                        grid,
+                        preview_styles.background,
+                        preview_menu.tint_regions(),
+                        preview_styles.tier,
                     );
-                    composite_buffer(inner_bounds, buf, grid, preview_styles.background);
+                } else {
+                    apply_buffer_tints(
+                        inner_bounds,
+                        buf,
+                        preview_menu.tint_regions(),
+                        preview_styles.background,
+                        preview_styles.tier,
+                    );
                 }
             }
         }

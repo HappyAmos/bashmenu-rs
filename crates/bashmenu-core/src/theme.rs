@@ -593,6 +593,10 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_dividers: Option<bool>,
 
+    /// Whether section `tint` overlays also cover section border glyphs (defaults to `false`, interior only)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint_borders: Option<bool>,
+
     /// Window borders and frame glyphs
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowBorders>,

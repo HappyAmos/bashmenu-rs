@@ -16,7 +16,9 @@ use crate::layout::{
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::modals::draw_box_drop_shadow;
 use crate::style::ResolvedThemeStyles;
-use crate::wallpaper::{composite_buffer, WallpaperCompositor};
+use crate::wallpaper::{
+    apply_buffer_tints, composite_buffer_with_tints, TintRegion, WallpaperCompositor,
+};
 use bashmenu_core::{
     format_icon_slot, interpolate_placeholders, t, Align, BashMenuConfig, MacroContext, MenuItem,
     MenuItemType, MenuSchema, PluginDisplayRow, ShortcutEntry, TextDir, WallpaperConfig,
@@ -186,6 +188,13 @@ pub struct MenuView {
     record_token_regions: bool,
     /// Coarse-to-specific `(Rect, token_key)` regions recorded on the last `render()`.
     token_regions: Vec<(Rect, &'static str)>,
+    /// When true, skips applying tints inside `MenuView::render` so a caller
+    /// that overlays a wallpaper afterwards (e.g. ThemeEdit preview) can apply
+    /// `tint_regions()` directly onto the wallpaper grid.
+    defer_tints: bool,
+    /// Background tint regions recorded during the last `render()` (used both for
+    /// wallpaper tinting and no-wallpaper shaded panels).
+    tint_regions: Vec<TintRegion>,
     /// Cached MacroContext dev_dir/home_dir/version so `render()` avoids per-frame
     /// filesystem probing (`Cargo.toml`, `canonicalize`, `read_link`).
     cached_home_dir: std::path::PathBuf,
@@ -245,6 +254,8 @@ impl MenuView {
             hit_map: HitMap::new(),
             record_token_regions: false,
             token_regions: Vec::new(),
+            defer_tints: false,
+            tint_regions: Vec::new(),
             cached_home_dir,
             cached_dev_dir,
             cached_version,
@@ -270,6 +281,19 @@ impl MenuView {
     /// Ordered coarse-to-specific so reverse iteration yields the topmost clicked token.
     pub fn token_regions(&self) -> &[(Rect, &'static str)] {
         &self.token_regions
+    }
+
+    /// Returns the background [`TintRegion`]s recorded during the last `render()`.
+    pub fn tint_regions(&self) -> &[TintRegion] {
+        &self.tint_regions
+    }
+
+    /// Defers tint application inside `render()` while still recording
+    /// [`Self::tint_regions`] (used by ThemeEdit when compositing a wallpaper
+    /// over the rendered preview buffer).
+    pub fn with_defer_tints(mut self, defer: bool) -> Self {
+        self.defer_tints = defer;
+        self
     }
 
     /// Builder helper attaching a custom compiled HTML layout template.
@@ -2309,6 +2333,8 @@ impl MenuView {
                 align: None,
                 data_if: None,
                 token: None,
+                tint: None,
+                tint_color: None,
             });
         }
 
@@ -2573,6 +2599,7 @@ impl MenuView {
         let selectable_nums = Self::compute_selectable_nums(&level.items);
         let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
         let mut pending_hits: Vec<(Rect, HitTarget)> = Vec::new();
+        let mut tint_regions: Vec<TintRegion> = Vec::new();
 
         for node in solved_nodes {
             let (sec, node_rect) = match node {
@@ -2591,11 +2618,45 @@ impl MenuView {
                         &self.styles,
                         buf,
                     );
+                    if rect.width > 0 && rect.height > 0 {
+                        let raw_tok = cell.token.as_deref().or(row_token).or(section_token);
+                        let is_big_obj =
+                            matches!(cell.slot.as_deref(), Some("clock") | Some("banner"));
+                        let key = crate::layout::canonical_layout_token_key(raw_tok)
+                            .unwrap_or(if is_big_obj { "accent" } else { "text" });
+                        push_tok(&mut tok_regions, rect, key);
+                    }
                     continue;
                 }
-                crate::layout::SolvedTreeNode::BorderBox { border, rect } => {
-                    let _ =
-                        crate::layout::render_section_border_box(rect, border, &self.styles, buf);
+                crate::layout::SolvedTreeNode::BorderBox {
+                    border,
+                    rect,
+                    tint,
+                    tint_color,
+                } => {
+                    if border != SectionBorder::None {
+                        let _ = crate::layout::render_section_border_box(
+                            rect,
+                            border,
+                            &self.styles,
+                            buf,
+                        );
+                    }
+                    if let Some(opacity) = tint.filter(|&t| t > 0) {
+                        let tint_rect = if self.styles.tint_borders || border == SectionBorder::None
+                        {
+                            rect
+                        } else {
+                            crate::layout::inset_by_section_border(rect, border)
+                        };
+                        if tint_rect.width > 0 && tint_rect.height > 0 {
+                            tint_regions.push(TintRegion {
+                                rect: tint_rect,
+                                color: crate::layout::resolve_tint_color(&self.styles, tint_color),
+                                opacity,
+                            });
+                        }
+                    }
                     continue;
                 }
                 crate::layout::SolvedTreeNode::Section { section, rect } => (section, rect),
@@ -2608,6 +2669,24 @@ impl MenuView {
             let sec_avail_w = node_rect.width as usize;
             let clamped_h =
                 (node_rect.height as usize).min(gutter_border_y.saturating_sub(cur_y) as usize);
+            if let Some(opacity) = sec.tint.filter(|&t| t > 0) {
+                let sec_rect = Rect::new(sec_inner_x, cur_y, node_rect.width, clamped_h as u16);
+                let tint_rect = if self.styles.tint_borders || sec.border == SectionBorder::None {
+                    sec_rect
+                } else {
+                    crate::layout::inset_by_section_border(sec_rect, sec.border)
+                };
+                if tint_rect.width > 0 && tint_rect.height > 0 {
+                    tint_regions.push(TintRegion {
+                        rect: tint_rect,
+                        color: crate::layout::resolve_tint_color(
+                            &self.styles,
+                            sec.tint_color.as_deref(),
+                        ),
+                        opacity,
+                    });
+                }
+            }
             let id_lower = sec
                 .id
                 .as_deref()
@@ -3286,6 +3365,38 @@ impl MenuView {
                             Some(&layout_text_ctx),
                             buf,
                         );
+                        if sec_rect.width > 0 && sec_rect.height > 0 {
+                            let mut has_big_obj = false;
+                            let mut first_tok: Option<&str> = None;
+                            if let crate::layout::SectionKind::TableBody(rows) = &sec.kind {
+                                for row in rows {
+                                    for cell in &row.cells {
+                                        if matches!(
+                                            cell.slot.as_deref(),
+                                            Some("clock") | Some("banner")
+                                        ) {
+                                            has_big_obj = true;
+                                        }
+                                        if first_tok.is_none() {
+                                            first_tok = cell
+                                                .token
+                                                .as_deref()
+                                                .or(row.token.as_deref())
+                                                .or(sec.token.as_deref());
+                                        }
+                                    }
+                                }
+                            }
+                            let key = crate::layout::canonical_layout_token_key(
+                                first_tok.or(sec.token.as_deref()),
+                            )
+                            .unwrap_or(if has_big_obj {
+                                "accent"
+                            } else {
+                                "text"
+                            });
+                            push_tok(&mut tok_regions, sec_rect, key);
+                        }
                         if sec.contains_clock_object() {
                             pending_hits.push((sec_rect, HitTarget::ClockWidget));
                         }
@@ -3720,6 +3831,7 @@ impl MenuView {
         if let Some(regs) = tok_regions {
             self.token_regions = regs;
         }
+        self.tint_regions = tint_regions;
 
         // Draw optional drop shadow when layout window is inset inside terminal area
         if self.layout.body.shadow && (win.width < area.width || win.height < area.height) {
@@ -3750,8 +3862,31 @@ impl MenuView {
                 area.height as usize,
                 self.styles.background,
             ) {
-                composite_buffer(area, buf, grid, self.styles.background);
+                composite_buffer_with_tints(
+                    area,
+                    buf,
+                    grid,
+                    self.styles.background,
+                    &self.tint_regions,
+                    self.styles.tier,
+                );
+            } else if !self.defer_tints {
+                apply_buffer_tints(
+                    area,
+                    buf,
+                    &self.tint_regions,
+                    self.styles.background,
+                    self.styles.tier,
+                );
             }
+        } else if !self.defer_tints {
+            apply_buffer_tints(
+                area,
+                buf,
+                &self.tint_regions,
+                self.styles.background,
+                self.styles.tier,
+            );
         }
     }
 

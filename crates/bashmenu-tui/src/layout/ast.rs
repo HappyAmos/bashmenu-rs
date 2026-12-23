@@ -284,6 +284,10 @@ pub struct SectionDef {
     pub data_if: Option<String>,
     /// Optional section-level theme color token.
     pub token: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
 }
 
 impl SectionDef {

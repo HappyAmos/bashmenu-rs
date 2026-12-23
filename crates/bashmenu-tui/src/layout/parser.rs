@@ -139,6 +139,13 @@ fn parse_optional_bool_attr(attr: Option<&str>) -> Option<bool> {
     }
 }
 
+fn parse_tint_percent(attr: Option<&str>) -> Option<u8> {
+    let raw = attr?.trim();
+    let trimmed = raw.strip_suffix('%').unwrap_or(raw).trim();
+    let val = trimmed.parse::<u16>().ok()?;
+    Some(val.min(100) as u8)
+}
+
 fn parse_bool_attr(attr: Option<&str>, default: bool) -> bool {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("true") | Some("1") | Some("yes") | Some("theme") => true,
@@ -334,6 +341,10 @@ pub fn parse_layout_template(
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
                     };
                     if self_closing {
                         frame.sections.push(sec);
@@ -370,6 +381,10 @@ pub fn parse_layout_template(
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
                     };
                     if let Some(cell) = frame.current_cell.as_mut() {
                         cell.children.push(sec);
@@ -405,6 +420,11 @@ pub fn parse_layout_template(
                             align: extract_html_align(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
+                            tint: parse_tint_percent(
+                                html_attr(&attrs, "tint")
+                                    .or_else(|| html_attr(&attrs, "tint-opacity")),
+                            ),
+                            tint_color: non_empty_attr(&attrs, "tint-color"),
                         };
                         frame.current_tbody = Some(sec);
                         frame.current_row = Some(RowTemplate {
@@ -441,6 +461,8 @@ pub fn parse_layout_template(
                             align: None,
                             data_if: None,
                             token: None,
+                            tint: None,
+                            tint_color: None,
                         });
                     }
                     let row = RowTemplate {
@@ -623,6 +645,8 @@ pub fn parse_layout_template(
                                 align: obj_align,
                                 data_if: obj_data_if,
                                 token: obj_token,
+                                tint: None,
+                                tint_color: None,
                             });
                         }
                     } else if saw_body {
@@ -671,6 +695,8 @@ pub fn parse_layout_template(
                             align: obj_align,
                             data_if: obj_data_if,
                             token: obj_token,
+                            tint: None,
+                            tint_color: None,
                         });
                     }
                 }
@@ -712,6 +738,8 @@ pub fn parse_layout_template(
                                 align: None,
                                 data_if: non_empty_attr(&attrs, "data-if"),
                                 token: tok,
+                                tint: None,
+                                tint_color: None,
                             });
                         }
                     } else if saw_body {
@@ -742,6 +770,8 @@ pub fn parse_layout_template(
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: tok,
+                            tint: None,
+                            tint_color: None,
                         });
                     }
                 }
@@ -765,6 +795,8 @@ pub fn parse_layout_template(
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: None,
+                            tint: None,
+                            tint_color: None,
                         };
                         if let Some(cell) = frame.current_cell.as_mut() {
                             cell.children.push(br_sec);
@@ -824,6 +856,10 @@ pub fn parse_layout_template(
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token").or(default_tok),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
                     };
                     let in_cell = stack.last().is_some_and(|f| f.current_cell.is_some());
                     if in_cell {
