@@ -124,6 +124,13 @@ primary signature slot (listed first below):
   slots. In `menu*.html` layouts, static `<td>...</td>` cells expand
   `{menu.*}`, `{locale.<key>}`, and safe BashMenu placeholders (with
   `{command:...}` / `{cmd:...}` blocked).
+- **Inline HTML & BBCode in static cells:** Static text cells (`<td>...</td>`,
+  `<p>...</p>`, `<div>...</div>`, and headings `<h1>`–`<h6>`) support both
+  BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, etc.) and inline
+  HTML formatting tags: `<b>` / `<strong>` (bold), `<i>` / `<em>` (italic),
+  `<u>` (underline), and `<s>` / `<del>` / `<strike>` (strikethrough). Visible
+  width strips formatting tags before calculating `align` placement and
+  `width="auto"` column sizing.
 
 ```html
 <tbody id="banner" height="auto" border="rounded">
@@ -381,8 +388,9 @@ any left/right border walls):
 - 1 wrapped line resolves to **1** row, 3 wrapped lines resolve to **3** rows,
   and 5 wrapped lines resolve to **5** rows.
 - `<object type="clock" />` and `<object type="banner" />` widgets resolve to
-  their big-font row height (`4` rows for `led`/`led-bold`/`block`/`compact`,
-  `7` rows for `tall`, plus `+1` row for `clock` `date="true"`).
+  their big-font row height (`3` rows for `mini`/`thin`, `4` rows for
+  `led`/`led-bold`/`block`/`compact`, `7` rows for `tall`, plus `+1` row for
+  `clock` `date="true"`).
 - `#menu` with `height="auto"` resolves into remaining vertical space up to its
   visible item count (clamped by `max-height` if set, with a `min-height` or
   up to `3`-row floor on tiny terminals) and scrolls when more items exist than
