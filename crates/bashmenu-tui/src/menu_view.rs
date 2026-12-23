@@ -2448,10 +2448,13 @@ impl MenuView {
             }
         };
         let menu_needed_total = (menu_needed_inner + menu_border_extra).min(menu_plus_plugins_h);
-        let menu_is_flex = content_sections
-            .iter()
-            .find_map(|s| s.find_by_id("menu"))
-            .is_some_and(|m| matches!(m.height, crate::layout::SizeSpec::Flex(_)));
+        let menu_sec_opt = content_sections.iter().find_map(|s| s.find_by_id("menu"));
+        let menu_is_flex =
+            menu_sec_opt.is_some_and(|m| matches!(m.height, crate::layout::SizeSpec::Flex(_)));
+        let menu_is_scrollable_auto = menu_sec_opt.is_some_and(|m| {
+            matches!(m.height, crate::layout::SizeSpec::Auto)
+                && !matches!(m.scroll, crate::layout::ScrollMode::None)
+        });
         let used_pass1_h = solved_pass1
             .iter()
             .map(|node| {
@@ -2468,6 +2471,16 @@ impl MenuView {
         let unallocated_h = content_avail_h.saturating_sub(used_pass1_h);
         let menu_spare_h = if menu_is_flex {
             menu_plus_plugins_h.saturating_sub(menu_needed_total)
+        } else if menu_is_scrollable_auto {
+            // Scrollable height="auto" menus yield space to rigid #plugins first,
+            // while keeping a small floor (min-height or up to 3 rows) so #menu
+            // remains usable even on tiny terminals.
+            let floor_total = menu_sec_opt
+                .and_then(|m| m.min_height)
+                .map(|mh| mh as usize)
+                .unwrap_or_else(|| menu_needed_inner.min(3) + menu_border_extra)
+                .min(menu_plus_plugins_h);
+            menu_plus_plugins_h.saturating_sub(floor_total)
         } else {
             0
         };
@@ -2526,6 +2539,31 @@ impl MenuView {
         } else {
             solved_pass1
         };
+
+        // Re-clamp scroll offset against the final Pass 2 #menu height so scrolling
+        // stays accurate when #plugins shares space with a scrollable #menu.
+        if !scroll_mode.is_carousel() {
+            if let Some(final_menu_h) = solved_nodes.iter().find_map(|node| match node {
+                crate::layout::SolvedTreeNode::Section { section, rect }
+                    if section
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case("menu")) =>
+                {
+                    Some(rect.height as usize)
+                }
+                _ => None,
+            }) {
+                let final_scroll_view_h = final_menu_h.saturating_sub(menu_border_extra);
+                if selected < offset {
+                    offset = selected;
+                } else if final_scroll_view_h > 0 && selected >= offset + final_scroll_view_h {
+                    offset = selected.saturating_sub(final_scroll_view_h.saturating_sub(1));
+                }
+                self.current_level_mut().scroll_offset = offset;
+            }
+        }
+        let level = self.current_level();
 
         let selectable_nums = Self::compute_selectable_nums(&level.items);
         let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
@@ -6142,6 +6180,268 @@ mod tests {
             plug_y,
             alpha_y + 3,
             "With height='auto' on #menu (3 items), plugins should sit immediately below Gamma:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_all_auto_vertical_sections_display_clock_scrolling_menu_and_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="single" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="auto">
+      <tr>
+        <td colspan="4">
+          <object type="clock" format="12h" seconds="true" font="led" date="true" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="menu" height="auto" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="indicator" width="0"></td>
+        <td data-slot="icon" width="4"></td>
+        <td data-slot="shortcut" width="6"></td>
+        <td data-slot="label" flex="1" overflow="marquee"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td colspan="4" data-slot="plugin_row" overflow="marquee"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="2">
+      <tr>
+        <td data-slot="help" flex="1" max-width="50%"></td>
+        <td data-slot="status" width="auto" max-width="50%" align="end" priority="high"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-all-auto", html)
+            .expect("all-auto layout must parse");
+        let items: Vec<MenuItem> = (1..=20)
+            .map(|i| MenuItem {
+                label: format!("Menu Entry {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            })
+            .collect();
+        let schema = MenuSchema {
+            title: "All Auto".to_string(),
+            items,
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![
+            PluginDisplayRow {
+                text: "AUTO_PLUGIN_ONE".to_string(),
+                is_divider: false,
+            },
+            PluginDisplayRow {
+                text: "AUTO_PLUGIN_TWO".to_string(),
+                is_divider: false,
+            },
+        ]);
+
+        // 24-row terminal: clock (5 rows) + 20-item scrollable #menu + 2 plugin rows + gutter.
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // Clock date line must render (clock was not squashed).
+        let date_line = bashmenu_core::current_local_clock().format_date_line();
+        assert!(
+            joined.contains(&date_line),
+            "Clock date line '{date_line}' should render when all sections are height='auto':\n{joined}"
+        );
+        // Both plugin rows must render (not starved by the 20-item scrollable #menu).
+        assert!(
+            joined.contains("AUTO_PLUGIN_ONE") && joined.contains("AUTO_PLUGIN_TWO"),
+            "Plugins must render when all sections are height='auto' and #menu scrolls:\n{joined}"
+        );
+        // Menu must display its top items and scroll (not all 20 fit in 24 rows).
+        assert!(
+            joined.contains("Menu Entry 01"),
+            "Top menu items should render:\n{joined}"
+        );
+        assert!(
+            !joined.contains("Menu Entry 20"),
+            "20-item menu should scroll inside remaining space rather than overflowing:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_all_auto_horizontal_split_gives_rigid_clock_natural_width_and_menu_rest() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none" padding="0">
+  <table width="100%" height="100%">
+    <tbody height="auto">
+      <tr>
+        <td width="auto">
+          <table>
+            <tbody id="clock" height="auto">
+              <tr>
+                <td>
+                  <object type="clock" format="24h" seconds="false" font="led" date="false" align="left" token="title" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+        <td width="auto">
+          <table>
+            <tbody id="menu" height="auto" scroll="vertical">
+              <tr data-for="item" data-when="item" token="text" active-token="highlight">
+                <td data-slot="label" flex="1" overflow="marquee"></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-hsplit-auto", html)
+            .expect("horizontal auto split layout must parse");
+        let area = Rect::new(0, 0, 100, 10);
+        let solved = crate::layout::solve_section_tree(
+            area,
+            &tpl.body.sections,
+            bashmenu_core::TextDir::Ltr,
+            &|sec| crate::layout::SectionEval {
+                visible: true,
+                content_height: crate::layout::natural_section_content_height(sec),
+                expanded: false,
+            },
+        );
+
+        let clock_rect = solved
+            .iter()
+            .find_map(|n| match n {
+                crate::layout::SolvedTreeNode::Section { section, rect }
+                    if section.id.as_deref() == Some("clock") =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .expect("clock section must be solved");
+        let menu_rect = solved
+            .iter()
+            .find_map(|n| match n {
+                crate::layout::SolvedTreeNode::Section { section, rect }
+                    if section.id.as_deref() == Some("menu") =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .expect("menu section must be solved");
+
+        // 24h no-seconds LED clock ("23:59") is much narrower than 50 columns;
+        // rigid width="auto" must claim its natural width and hand the rest to #menu.
+        assert!(
+            clock_rect.width > 0 && clock_rect.width < 35,
+            "Clock column should shrink to its natural LED width, got {}",
+            clock_rect.width
+        );
+        assert_eq!(
+            clock_rect.width + menu_rect.width,
+            100,
+            "Clock ({}) + Menu ({}) must fill the 100-col row",
+            clock_rect.width,
+            menu_rect.width
+        );
+        assert!(
+            menu_rect.width > 65,
+            "Menu column should receive all remaining width (>65 cols), got {}",
+            menu_rect.width
+        );
+    }
+
+    #[test]
+    fn test_all_auto_tiny_terminal_keeps_menu_floor_and_hides_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="auto">
+      <tr>
+        <td>
+          <object type="clock" format="24h" seconds="false" font="led" date="true" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="menu" height="auto" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="label" flex="1" overflow="marquee"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td data-slot="plugin_row" overflow="marquee"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-tiny-auto", html)
+            .expect("tiny auto layout must parse");
+        let items: Vec<MenuItem> = (1..=10)
+            .map(|i| MenuItem {
+                label: format!("Tiny Item {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            })
+            .collect();
+        let schema = MenuSchema {
+            title: "Tiny".to_string(),
+            items,
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "TINY_PLUGIN".to_string(),
+            is_divider: false,
+        }]);
+
+        // 10-row terminal: title (1) + clock (5) + gutter (1) = 7 rows, leaving 3 rows ->
+        // menu floor keeps all 3 rows, plugin gracefully hides.
+        let area = Rect::new(0, 0, 80, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let joined: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(
+            joined.contains("Tiny Item 01") && joined.contains("Tiny Item 03"),
+            "Menu must retain its 3-row minimum floor on a tiny terminal:\n{joined}"
+        );
+        assert!(
+            !joined.contains("TINY_PLUGIN"),
+            "Plugins should gracefully hide when only the menu floor remains:\n{joined}"
         );
     }
 }
