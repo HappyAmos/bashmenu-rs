@@ -618,7 +618,23 @@ fn main() -> Result<()> {
         } else {
             geom.sidebar_rect
         };
-        let right_area = geom.preview_rect;
+        let (right_area, token_hint_rect) = if geom.preview_rect.height >= 8 {
+            let preview = Rect::new(
+                geom.preview_rect.x,
+                geom.preview_rect.y,
+                geom.preview_rect.width,
+                geom.preview_rect.height.saturating_sub(1),
+            );
+            let hint = Rect::new(
+                geom.preview_rect.x,
+                geom.preview_rect.y + preview.height,
+                geom.preview_rect.width,
+                1,
+            );
+            (preview, Some(hint))
+        } else {
+            (geom.preview_rect, None)
+        };
 
         // Derive preview styles from edited theme; isolate editor chrome to configured theme
         let base_styles = ResolvedThemeStyles::from_theme(&state.current_theme, true);
@@ -839,6 +855,31 @@ fn main() -> Result<()> {
                         if let Some(cell) = buf.cell((x, y)) {
                             preview_buffer[(x, y)] = cell.clone();
                         }
+                    }
+                }
+
+                // Single-line HTML layout token reference strip below the preview pane
+                if let Some(hint_rect) = token_hint_rect {
+                    let hint_style = themeedit_styles.help_text;
+                    let bg_style = Style::default().bg(themeedit_styles.background);
+                    for x in hint_rect.x..hint_rect.x + hint_rect.width {
+                        buf[(x, hint_rect.y)].set_symbol(" ").set_style(bg_style);
+                    }
+                    if let Some(TokenKind::Color(color_key)) =
+                        state.current_selected_token().map(|t| &t.kind)
+                    {
+                        let tokens = bashmenu_tui::layout_tokens_for_color_key(color_key);
+                        let line_text = if tokens.is_empty() {
+                            "HTML tokens: (none)".to_string()
+                        } else {
+                            format!("HTML tokens: {}", tokens.join(", "))
+                        };
+                        let (tx, max_w) = if hint_rect.width >= 3 {
+                            (hint_rect.x + 1, hint_rect.width.saturating_sub(2) as usize)
+                        } else {
+                            (hint_rect.x, hint_rect.width as usize)
+                        };
+                        buf.set_stringn(tx, hint_rect.y, &line_text, max_w, hint_style);
                     }
                 }
 

@@ -96,6 +96,47 @@ pub fn resolve_layout_token(styles: &ResolvedThemeStyles, token: Option<&str>) -
     }
 }
 
+/// Returns all HTML layout `token="..."` attribute names recognized by
+/// [`resolve_layout_token`] that map to the given theme color token key.
+///
+/// Returns an empty slice for color keys not directly exposed as HTML layout
+/// tokens (for example, syntax highlighting `syn_*` colors).
+pub fn layout_tokens_for_color_key(color_key: &str) -> &'static [&'static str] {
+    match color_key.trim().to_ascii_lowercase().as_str() {
+        "highlight" | "highlight_text" => &["highlight", "highlight_text", "selected"],
+        "title" => &["title"],
+        "border" => &["border"],
+        "inner_border" => &["inner_border"],
+        "divider" => &["divider"],
+        "accent" => &["accent"],
+        "selection" => &["selection"],
+        "selected_tab" | "selected_tab_text" => &["selected_tab", "selected_tab_text"],
+        "unselected_tab" => &["unselected_tab"],
+        "input_box" | "input_box_text" => &["input_box", "input_box_text"],
+        "input_box_unfocused" | "input_box_unfocused_text" => {
+            &["input_box_unfocused", "input_box_unfocused_text"]
+        }
+        "line_numbers" => &["line_numbers"],
+        "whitespace" => &["whitespace"],
+        "column_ruler" => &["column_ruler"],
+        "shortcut_key" => &["shortcut_key"],
+        "key_color" => &["key_color"],
+        "help_text" => &["help_text"],
+        "plugin" => &["plugin"],
+        "gutter" => &["gutter", "status_text"],
+        "footer" => &["footer"],
+        "window_close_button" => &["window_close_button"],
+        "scrollbar" => &["scrollbar"],
+        "shadow" => &["shadow"],
+        "modal_yes_button" => &["modal_yes_button"],
+        "modal_no_button" => &["modal_no_button"],
+        "modal_cancel_button" => &["modal_cancel_button"],
+        "background" => &["background"],
+        "text" => &["text"],
+        _ => &[],
+    }
+}
+
 /// A solved extra generic HTML element (section or leaf cell) emitted by
 /// [`solve_section_tree`] that does not map to an app-specific named slot.
 #[derive(Debug, Clone)]
@@ -3942,5 +3983,77 @@ mod note_layout_tests {
         assert!(!buf[(5, 2)]
             .modifier
             .contains(ratatui::style::Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn test_layout_tokens_for_color_key() {
+        assert_eq!(
+            layout_tokens_for_color_key("highlight"),
+            &["highlight", "highlight_text", "selected"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("highlight_text"),
+            &["highlight", "highlight_text", "selected"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("gutter"),
+            &["gutter", "status_text"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("selected_tab"),
+            &["selected_tab", "selected_tab_text"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("input_box_unfocused"),
+            &["input_box_unfocused", "input_box_unfocused_text"]
+        );
+        assert_eq!(layout_tokens_for_color_key("text"), &["text"]);
+        assert!(layout_tokens_for_color_key("syn_keyword").is_empty());
+
+        // Every alias returned must resolve cleanly without panicking.
+        let styles = ResolvedThemeStyles::default();
+        for key in [
+            "highlight",
+            "highlight_text",
+            "title",
+            "border",
+            "inner_border",
+            "divider",
+            "accent",
+            "selection",
+            "selected_tab",
+            "selected_tab_text",
+            "unselected_tab",
+            "input_box",
+            "input_box_text",
+            "input_box_unfocused",
+            "input_box_unfocused_text",
+            "line_numbers",
+            "whitespace",
+            "column_ruler",
+            "shortcut_key",
+            "key_color",
+            "help_text",
+            "plugin",
+            "gutter",
+            "footer",
+            "window_close_button",
+            "scrollbar",
+            "shadow",
+            "modal_yes_button",
+            "modal_no_button",
+            "modal_cancel_button",
+            "background",
+            "text",
+        ] {
+            let tokens = layout_tokens_for_color_key(key);
+            assert!(
+                !tokens.is_empty(),
+                "expected at least one layout token for '{key}'"
+            );
+            for tok in tokens {
+                let _ = resolve_layout_token(&styles, Some(tok));
+            }
+        }
     }
 }

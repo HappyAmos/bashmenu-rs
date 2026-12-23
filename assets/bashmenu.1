@@ -516,7 +516,7 @@ Undo or redo edit operations.
 .B Pure-Rust Spell Checker:
 bashedit includes a bundled ~73k-word English dictionary plus a personal wordlist at ~/.config/bashmenu/dictionary.txt (respecting \fB\-\-repo\fR and \fB\-\-local\fR isolation). Spell checking is Markdown- and code-aware, automatically skipping URLs, file paths, {macros}, BBCode tags, inline code, fenced code blocks, acronyms, and snake_case / camelCase identifiers.
 .SS Visual Theme Editor (themeedit)
-Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
+Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. When the preview pane is at least 8 rows tall, its bottom row displays an HTML tokens: reference line showing all HTML layout token="..." names mapped to the selected color token (or (none) for unmapped color keys, and blank for non-color tokens). Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
 .TP
 .B UP, DOWN, k, j
 Navigate collapsible category nodes and tokens (pressing UP or k at row 0 focuses the theme name for inline renaming).

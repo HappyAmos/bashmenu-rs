@@ -439,6 +439,10 @@ Templates resolve in this order (highest priority first):
 In `themeedit`, open the **`Layouts:`** heading in the left sidebar to browse
 and assign validated templates for all apps and modals. Selecting
 `"[ default ] (inherit)"` clears the override so the next tier takes over.
+When selecting any color token in `themeedit`, the `HTML tokens:` line at
+the bottom of the preview pane also lists all HTML `token="..."` attribute
+names (including aliases such as `selected` and `status_text`) that map to
+that color.
 
 ### Validating Templates with `ymlcheck -H`
 

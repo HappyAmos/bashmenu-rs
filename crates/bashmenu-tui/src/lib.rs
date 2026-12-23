@@ -63,7 +63,7 @@ pub use layout::{
     build_themeedit_layout_picker_modal, discover_valid_bashedit_layouts,
     discover_valid_menu_layouts, discover_valid_menuedit_layouts, discover_valid_modal_layouts,
     discover_valid_note_layouts, discover_valid_shortcutedit_layouts,
-    discover_valid_themeedit_layouts, init_active_modal_layouts,
+    discover_valid_themeedit_layouts, init_active_modal_layouts, layout_tokens_for_color_key,
     load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
     load_default_menuedit_inspector_layout, load_default_menuedit_layout,
     load_default_modal_layout_kind, load_default_note_layout, load_default_shortcutedit_layout,
