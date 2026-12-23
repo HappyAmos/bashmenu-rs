@@ -274,10 +274,12 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 You can embed enlarged ANSI/Unicode block-character widgets in menu or modal
 layouts using `<object type="clock" />` and `<object type="banner" />` inside a
 `<td>` (or directly in `<body>`). Both widgets default to `token="accent"` and
-render with a built-in zero-dependency 5-style big-font engine:
+render with a built-in zero-dependency 7-style big-font engine:
 
 | Style (`font` / `style`) | Aliases | Height | Appearance |
 | :--- | :--- | :--- | :--- |
+| `mini` | `small`, `3row`, `half-mini` | 3 rows | Compact 3-row half-block glyphs (bare-TTY safe). |
+| `thin` | `line`, `wire` | 3 rows | Cap-aligned 3-row box-drawing line-art glyphs. |
 | `led` | `7seg`, `digital` | 4 rows | Crisp 1-pixel 7-segment LED (bare-TTY safe). |
 | `led-bold` | `led_bold`, `ledbold` | 4 rows | Chunky 2-pixel 7-segment LED (bare-TTY safe). |
 | `block` | `half`, `half-block` | 4 rows | Bold retro half-block glyphs (bare-TTY safe). |
@@ -286,21 +288,24 @@ render with a built-in zero-dependency 5-style big-font engine:
 
 When a `<tbody>` (or nested child section) uses `height="auto"` around an
 `<object type="clock" />` or `<object type="banner" />`, the solver
-automatically reserves the font's natural row height (`4` rows for `led`,
-`led-bold`, `block`, and `compact`; `7` rows for `tall`; plus `+1` row when
-`<object type="clock" date="true" />` is enabled—for example, `5` rows for
-`led` with `date="true"`).
+automatically reserves the font's natural row height (`3` rows for `mini` and
+`thin`; `4` rows for `led`, `led-bold`, `block`, and `compact`; `7` rows for
+`tall`; plus `+1` row when `<object type="clock" date="true" />` is
+enabled—for example, `4` rows for `mini`/`thin` with `date="true"`, `5` rows
+for `led` with `date="true"`).
 
 ### Responsive Fallback
 
 When a widget's solved area is smaller than the requested font, the engine
 scales down automatically without awkward clipping:
 
-1. If `tall` is selected and height is under `7` rows, it steps down to
+1. If height is `3` rows and the requested font is taller than `3`, it steps
+   down to `mini`.
+2. If `tall` is selected and height is under `7` rows, it steps down to
    `block`.
-2. If the rendered text is wider than the available columns, it tries
-   `compact`.
-3. If it still does not fit or height is under `4` rows, it falls back to
+3. If the rendered text is wider than the available columns and height is at
+   least `4`, it tries `compact`.
+4. If it still does not fit or height is under `3` rows, it falls back to
    plain single-line text.
 
 ### `<object type="clock" />` Attributes
@@ -310,7 +315,7 @@ built-in `{clock}` modal. Supported attributes:
 
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `font` / `style` | `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Big-digit font style. |
+| `font` / `style` | `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Big-digit font style. |
 | `format` | `12h`, `24h` | `24h` | 12-hour or 24-hour clock display. |
 | `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
 | `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
@@ -321,7 +326,7 @@ built-in `{clock}` modal. Supported attributes:
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
-| `font` / `style` | `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Big-font style. |
+| `font` / `style` | `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Big-font style. |
 
 <a id="layout-placeholders"></a>
 ### Dynamic `{menu.*}` & Safe Placeholders (`menu*.html`)
