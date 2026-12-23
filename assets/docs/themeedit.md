@@ -70,6 +70,15 @@ tool's active HTML layout; `8:Syntax` previews code highlighting):
 Click any element in the preview pane to jump to its token, or right-click
 to sample a cell color with the eyedropper.
 
+When the preview pane is at least 8 rows tall, its bottom row displays an
+`HTML tokens:` reference line whenever a color token is selected via
+sidebar click, keyboard navigation, or preview-pane click. It lists every
+HTML layout `token="..."` attribute name mapped to that color (for example,
+`highlight, highlight_text, selected` for `Highlight Color`, or
+`gutter, status_text` for `Gutter Color`), displays `HTML tokens: (none)`
+for unmapped color keys such as syntax highlighting or toast colors, and
+stays blank for non-color tokens or category headings.
+
 ![Preview of syntax tab](../images/themeedit-syntax.png)
 
 ---
