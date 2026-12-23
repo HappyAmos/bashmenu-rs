@@ -511,6 +511,14 @@ fn solve_section_tree_into<'a, F>(
             }
             let row_rect = Rect::new(inner.x, cursor_y, inner.width, h);
             cursor_y = cursor_y.saturating_add(h);
+            if row.tint.is_some_and(|t| t > 0) {
+                out.push(SolvedTreeNode::BorderBox {
+                    border: SectionBorder::None,
+                    rect: row_rect,
+                    tint: row.tint,
+                    tint_color: row.tint_color.as_deref(),
+                });
+            }
 
             // Horizontal 2D auto sizing for multi-column container rows:
             // Rigid width="auto" columns (clocks, banners, static text, or nested
@@ -597,7 +605,9 @@ fn solve_section_tree_into<'a, F>(
                 }
                 let orig_cell = &row.cells[c_idx];
                 if !orig_cell.children.is_empty() {
-                    if orig_cell.border != SectionBorder::None {
+                    if orig_cell.border != SectionBorder::None
+                        || orig_cell.tint.is_some_and(|t| t > 0)
+                    {
                         out.push(SolvedTreeNode::LeafCell {
                             cell: orig_cell,
                             row_token: row.token.as_deref(),

@@ -2600,6 +2600,29 @@ impl MenuView {
         let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
         let mut pending_hits: Vec<(Rect, HitTarget)> = Vec::new();
         let mut tint_regions: Vec<TintRegion> = Vec::new();
+        if let Some(opacity) = self.layout.body.tint.filter(|&t| t > 0) {
+            let has_outer_border = self.layout.body.border != crate::layout::BorderSpec::None;
+            let body_rect = if self.styles.tint_borders || !has_outer_border {
+                win
+            } else {
+                Rect::new(
+                    win.x.saturating_add(1),
+                    win.y.saturating_add(1),
+                    win.width.saturating_sub(2),
+                    win.height.saturating_sub(2),
+                )
+            };
+            if body_rect.width > 0 && body_rect.height > 0 {
+                tint_regions.push(TintRegion {
+                    rect: body_rect,
+                    color: crate::layout::resolve_tint_color(
+                        &self.styles,
+                        self.layout.body.tint_color.as_deref(),
+                    ),
+                    opacity,
+                });
+            }
+        }
 
         for node in solved_nodes {
             let (sec, node_rect) = match node {
@@ -2618,6 +2641,24 @@ impl MenuView {
                         &self.styles,
                         buf,
                     );
+                    if let Some(opacity) = cell.tint.filter(|&t| t > 0) {
+                        let tint_rect =
+                            if self.styles.tint_borders || cell.border == SectionBorder::None {
+                                rect
+                            } else {
+                                crate::layout::inset_by_section_border(rect, cell.border)
+                            };
+                        if tint_rect.width > 0 && tint_rect.height > 0 {
+                            tint_regions.push(TintRegion {
+                                rect: tint_rect,
+                                color: crate::layout::resolve_tint_color(
+                                    &self.styles,
+                                    cell.tint_color.as_deref(),
+                                ),
+                                opacity,
+                            });
+                        }
+                    }
                     if rect.width > 0 && rect.height > 0 {
                         let raw_tok = cell.token.as_deref().or(row_token).or(section_token);
                         let is_big_obj =
@@ -3840,12 +3881,12 @@ impl MenuView {
 
         // 8. Composite background wallpaper if active
         if self.framebuffer_image_mode {
-            if self
+            let wp_active = self
                 .wallpaper
                 .as_ref()
                 .map(|w| w.config.enabled && w.config.image.is_some())
-                .unwrap_or(false)
-            {
+                .unwrap_or(false);
+            if wp_active {
                 for y in area.top()..area.bottom() {
                     for x in area.left()..area.right() {
                         let cell = &mut buf[(x, y)];
@@ -3854,6 +3895,16 @@ impl MenuView {
                         }
                     }
                 }
+                crate::wallpaper::publish_frame_tints(&self.tint_regions);
+            } else if !self.defer_tints {
+                apply_buffer_tints(
+                    area,
+                    buf,
+                    &self.tint_regions,
+                    self.styles.background,
+                    self.styles.tier,
+                );
+                crate::wallpaper::publish_frame_tints(&[]);
             }
         } else if let Some(compositor) = &mut self.wallpaper {
             compositor.color_tier = Some(self.styles.tier);

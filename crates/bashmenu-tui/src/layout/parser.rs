@@ -296,6 +296,10 @@ pub fn parse_layout_template(
                         body.align = a;
                     }
                     body.title = non_empty_attr(&attrs, "title");
+                    body.tint = parse_tint_percent(
+                        html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                    );
+                    body.tint_color = non_empty_attr(&attrs, "tint-color");
                 }
                 "table" => {
                     if let Some(frame) = stack.last() {
@@ -434,6 +438,11 @@ pub fn parse_layout_template(
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                             active_token: non_empty_attr(&attrs, "active-token"),
+                            tint: parse_tint_percent(
+                                html_attr(&attrs, "tint")
+                                    .or_else(|| html_attr(&attrs, "tint-opacity")),
+                            ),
+                            tint_color: non_empty_attr(&attrs, "tint-color"),
                             cells: Vec::new(),
                         });
                     }
@@ -472,6 +481,10 @@ pub fn parse_layout_template(
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                         active_token: non_empty_attr(&attrs, "active-token"),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
                         cells: Vec::new(),
                     };
                     if !self_closing {
@@ -509,6 +522,10 @@ pub fn parse_layout_template(
                         scrollbar: parse_optional_bool_attr(html_attr(&attrs, "scrollbar")),
                         hr: None,
                         static_text: None,
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
                         children: Vec::new(),
                     };
                     if self_closing {
@@ -541,6 +558,10 @@ pub fn parse_layout_template(
                     let obj_title = non_empty_attr(&attrs, "title");
                     let obj_id = non_empty_attr(&attrs, "id");
                     let obj_scrollbar = parse_optional_bool_attr(html_attr(&attrs, "scrollbar"));
+                    let obj_tint = parse_tint_percent(
+                        html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                    );
+                    let obj_tint_color = non_empty_attr(&attrs, "tint-color");
                     let mut obj_attrs = std::collections::BTreeMap::new();
                     for key in [
                         "font", "style", "text", "format", "seconds", "blink", "date",
@@ -599,6 +620,12 @@ pub fn parse_layout_template(
                             if let Some(sb) = obj_scrollbar {
                                 cell.scrollbar = Some(sb);
                             }
+                            if cell.tint.is_none() {
+                                cell.tint = obj_tint;
+                            }
+                            if cell.tint_color.is_none() {
+                                cell.tint_color = obj_tint_color;
+                            }
                         } else {
                             let child_cell = CellDef {
                                 id: obj_id.clone(),
@@ -620,6 +647,8 @@ pub fn parse_layout_template(
                                 active_token: obj_active_token,
                                 border: obj_border,
                                 title: obj_title,
+                                tint: obj_tint,
+                                tint_color: obj_tint_color.clone(),
                                 ..CellDef::default()
                             };
                             cell.children.push(SectionDef {
@@ -670,6 +699,8 @@ pub fn parse_layout_template(
                             active_token: obj_active_token,
                             border: obj_border,
                             title: obj_title,
+                            tint: obj_tint,
+                            tint_color: obj_tint_color,
                             ..CellDef::default()
                         };
                         frame.sections.push(SectionDef {

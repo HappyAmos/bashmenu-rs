@@ -216,6 +216,10 @@ pub struct CellDef {
     pub hr: Option<HrDef>,
     /// Literal static text inside `<td>...</td>` when no slot or `<hr>` is set.
     pub static_text: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
     /// Nested child sections (e.g. a `<table>` or block elements inside `<td>`).
     pub children: Vec<SectionDef>,
 }
@@ -235,6 +239,10 @@ pub struct RowTemplate {
     pub token: Option<String>,
     /// Active/selected theme color token when this row is highlighted.
     pub active_token: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
     /// Ordered cell definitions (in logical LTR order; mirrored in RTL).
     pub cells: Vec<CellDef>,
 }
@@ -386,6 +394,10 @@ pub struct BodyDef {
     pub align: Align,
     /// Optional title override (`title="{menu.title}"`).
     pub title: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
     /// Ordered vertical layout sections.
     pub sections: Vec<SectionDef>,
 }

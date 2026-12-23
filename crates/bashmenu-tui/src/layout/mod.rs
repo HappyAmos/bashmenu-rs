@@ -4185,4 +4185,32 @@ mod note_layout_tests {
             ratatui::style::Color::Rgb(255, 136, 0)
         );
     }
+
+    #[test]
+    fn test_body_tr_td_tint_attrs() {
+        let html = r##"
+<!DOCTYPE html>
+<html>
+<body tint="20%" tint-color="#000000">
+  <tbody id="split">
+    <tr tint="30%" tint-color="accent">
+      <td width="50%" tint="60%" tint-color="#112233">left</td>
+      <td width="50%">right</td>
+    </tr>
+  </tbody>
+</body>
+</html>
+"##;
+        let tpl = parse_layout_template("tint-elements", html).expect("parse tint elements");
+        assert_eq!(tpl.body.tint, Some(20));
+        assert_eq!(tpl.body.tint_color.as_deref(), Some("#000000"));
+        let SectionKind::TableBody(rows) = &tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(rows[0].tint, Some(30));
+        assert_eq!(rows[0].tint_color.as_deref(), Some("accent"));
+        assert_eq!(rows[0].cells[0].tint, Some(60));
+        assert_eq!(rows[0].cells[0].tint_color.as_deref(), Some("#112233"));
+        assert_eq!(rows[0].cells[1].tint, None);
+    }
 }

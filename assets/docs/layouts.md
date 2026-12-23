@@ -157,6 +157,8 @@ primary signature slot (listed first below):
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal placement when `max-width` is smaller than screen. |
 | `dir` | `ltr`, `rtl`, `{locale.dir}` | Reading direction override (mirrors columns when `rtl`). |
 | `title` | string or macro | Optional window title override. |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for the window (alias: `tint-opacity`, clamped to `0..=100`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
 ### `<tbody>` Attributes
 
@@ -179,23 +181,27 @@ primary signature slot (listed first below):
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this section (alias: `tint-opacity`, clamped to `0..=100`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
-- **Section background tint (`tint` / `tint-opacity` and `tint-color`):**
-  - **With half-block wallpaper:** Blends each non-highlighted wallpaper cell
-    (`upper`, `lower`, and `avg_bg`) toward `tint-color` by `tint`% to improve
-    text contrast over busy images. Explicit highlight/selected row
-    backgrounds remain solid.
+- **Background tint (`tint` / `tint-opacity` and `tint-color`):**
+  - **Supported elements:** Works on `<body>`, `<tbody>` / `<thead>` / `<tfoot>`,
+    `<tr>`, `<td>` / `<th>` / `<col>`, `<widget>`, standalone `<row>`,
+    `<object>`, and generic block tags inside `<body>` (such as `<div>`,
+    `<section>`, `<header>`, `<footer>`, and `<h1>`–`<h6>`). Inline text tags
+    (`<span>`, `<a>`, `<code>`, etc.) and `<table>` wrappers remain unaffected.
+  - **With wallpaper:** Half-block wallpapers blend each non-highlighted cell
+    (`upper`, `lower`, and `avg_bg`) toward `tint-color` by `tint`%.
+    Full-resolution wallpapers are also tinted in **Kitty Graphics Protocol**
+    terminals (`Kitty`, `Ghostty`, `WezTerm` — baked into the uploaded PNG with
+    automatic cache invalidation) and in **Linux `/dev/fb0` image mode**
+    (`-i` / `--image` — blended directly onto the framebuffer wallpaper slice).
   - **Without wallpaper:** Blends `theme.background` toward `tint-color` by
-    `tint`% on non-highlighted cells so solid-background themes can shade framed
-    panels. Omitting `tint-color` defaults to `background` (a no-op without a
-    wallpaper), so specify a contrasting color such as `shadow` or `#1a1b26`.
-  - **Bordered containers & `tint_borders`:** Works on both leaf `<tbody>`
-    sections and framed multi-table `<tbody>` containers with `border="..."`.
-    By default (`tint_borders: false` in `bashmenu.themes`), only the interior
-    is tinted; set `tint_borders: true` in your theme to cover border glyphs
-    too.
-  - **Framebuffer pixel mode:** Full-resolution framebuffer wallpapers (`-i` /
-    `--image`) do not yet apply per-section tints (half-block terminal mode
-    and no-wallpaper mode are supported).
+    `tint`% on non-highlighted cells (including when `/dev/fb0` image mode has
+    no wallpaper image) so solid-background themes can shade panels. Omitting
+    `tint-color` defaults to `background` (a no-op without a wallpaper), so
+    specify a contrasting color such as `shadow` or `#1a1b26`.
+  - **Bordered containers & `tint_borders`:** Works on bordered `<body>`,
+    `<tbody>`, and `<td>` frames. By default (`tint_borders: false` in
+    `bashmenu.themes`), only the interior is tinted; set `tint_borders: true`
+    in your theme to cover border glyphs too.
 
 ```html
 <tbody id="menu" border="theme" tint="45%" tint-color="shadow">
@@ -231,6 +237,8 @@ primary signature slot (listed first below):
 | `data-if` | predicate name | Conditional visibility predicate. |
 | `token` | theme token name | Default color token for cells in this row. |
 | `active-token` | theme token name | Color token applied when this row is selected. |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this row (alias: `tint-opacity`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
 ### `<td>` Attributes
 
@@ -252,6 +260,8 @@ primary signature slot (listed first below):
 | `title` | string | Optional pane title override (used by `menuedit` and `shortcutedit`). |
 | `src` | filename | Sub-layout `.html` file reference (required on `menuedit`'s `inspector` cell). |
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this cell (alias: `tint-opacity`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
 - **Two-tier horizontal `width="auto"` allocation (multi-column rows):**
   1. **Rigid `width="auto"` columns first:** Columns containing rigid widgets
@@ -273,7 +283,7 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | :--- | :--- | :--- |
 | `type` | slot name | Required modal slot name (also accepts `data-slot`). |
 | `data` | string | Optional payload hint associated with the slot. |
-| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `active-token`, `border`, `title`, `scrollbar` | Behave identically to the same attributes on `<td>` / `<tbody>`. |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `active-token`, `border`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to the same attributes on `<td>` / `<tbody>`. |
 
 - **`scrollbar="true|false"`:** Explicitly enables or disables the vertical
   scrollbar for a modal slot on `<td>`, `<th>`, `<col>`, or an `<object>`
