@@ -351,6 +351,7 @@ impl TerminalGuard {
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026h\x1b[0m");
         }
         let fb_opt = self.fb_device.as_mut();
+        let kw_opt = self.kitty_wallpaper.as_mut();
         let default_bg = self.default_bg;
         let mut drawn_size: Option<(u16, u16)> = None;
         let res = self
@@ -359,13 +360,24 @@ impl TerminalGuard {
                 let area = f.area();
                 drawn_size = Some((area.width, area.height));
                 render_callback(f);
+                let frame_tints = crate::wallpaper::take_frame_tints();
                 if let Some(fb) = fb_opt {
+                    if let Some(ref tints) = frame_tints {
+                        fb.set_wallpaper_tints(tints);
+                    }
                     fb.render_buffer_with_overlays(f.buffer_mut(), default_bg, overlays);
-                } else if crate::tty_mouse::needs_software_cell_cursor() {
-                    if let Some((cx, cy)) = crate::tty_mouse::cursor_cell() {
-                        if cx < area.width && cy < area.height {
-                            let cell = &mut f.buffer_mut()[(cx, cy)];
-                            cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
+                } else {
+                    if let Some(ref tints) = frame_tints {
+                        if let Some(kw) = kw_opt {
+                            kw.set_tints(tints);
+                        }
+                    }
+                    if crate::tty_mouse::needs_software_cell_cursor() {
+                        if let Some((cx, cy)) = crate::tty_mouse::cursor_cell() {
+                            if cx < area.width && cy < area.height {
+                                let cell = &mut f.buffer_mut()[(cx, cy)];
+                                cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
+                            }
                         }
                     }
                 }

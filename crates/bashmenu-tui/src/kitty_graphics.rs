@@ -8,9 +8,11 @@
 //! and highlight bars remain opaque on top.
 
 use crate::clipboard::base64_encode;
-use crate::wallpaper::{color_to_rgb, resolve_wallpaper_path, scale_image};
+use crate::wallpaper::{
+    blend_rgb_towards, color_to_rgb, resolve_wallpaper_path, scale_image, TintRegion,
+};
 use bashmenu_core::WallpaperConfig;
-use image::{ImageFormat, Rgb};
+use image::{ImageFormat, Rgb, RgbImage};
 use ratatui::style::Color;
 use std::io::{self, Cursor, Write};
 
@@ -218,6 +220,8 @@ fn query_terminal_pixel_size(cols: u16, rows: u16) -> (u32, u32) {
     (fallback_w, fallback_h)
 }
 
+type TintCacheKey = (u16, u16, u16, u16, (u8, u8, u8), u8);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct KittyWallpaperCacheKey {
     image_path: String,
@@ -228,6 +232,45 @@ struct KittyWallpaperCacheKey {
     theme_bg_rgb: (u8, u8, u8),
     opacity_milli: u32,
     scaling: String,
+    tints: Vec<TintCacheKey>,
+}
+
+/// Blends cell-coordinate [`TintRegion`]s directly onto a full-resolution RGB
+/// wallpaper image so translucent section/cell tints remain visible behind
+/// `Color::Reset` terminal text.
+pub fn apply_tints_to_rgb_image(img: &mut RgbImage, cols: u16, rows: u16, tints: &[TintRegion]) {
+    if tints.is_empty() || cols == 0 || rows == 0 {
+        return;
+    }
+    let w = img.width();
+    let h = img.height();
+    let cols_u32 = cols as u32;
+    let rows_u32 = rows as u32;
+
+    for region in tints {
+        if region.opacity == 0 || region.rect.width == 0 || region.rect.height == 0 {
+            continue;
+        }
+        let cx0 = (region.rect.x as u32).min(cols_u32);
+        let cx1 = (region.rect.x.saturating_add(region.rect.width) as u32).min(cols_u32);
+        let cy0 = (region.rect.y as u32).min(rows_u32);
+        let cy1 = (region.rect.y.saturating_add(region.rect.height) as u32).min(rows_u32);
+        if cx0 >= cx1 || cy0 >= cy1 {
+            continue;
+        }
+        let px0 = ((cx0 * w) / cols_u32).min(w);
+        let px1 = ((cx1 * w) / cols_u32).min(w);
+        let py0 = ((cy0 * h) / rows_u32).min(h);
+        let py1 = ((cy1 * h) / rows_u32).min(h);
+        let tint_rgb = color_to_rgb(region.color);
+        for y in py0..py1 {
+            for x in px0..px1 {
+                let p = img.get_pixel(x, y);
+                let (r, g, b) = blend_rgb_towards((p[0], p[1], p[2]), tint_rgb, region.opacity);
+                img.put_pixel(x, y, Rgb([r, g, b]));
+            }
+        }
+    }
 }
 
 /// Stateful Kitty Graphics Protocol wallpaper cache and emitter owned by
@@ -238,6 +281,8 @@ pub struct KittyWallpaperState {
     config: Option<WallpaperConfig>,
     /// Theme background color used for opacity pre-blending.
     theme_bg: Color,
+    /// Per-frame background tint regions blended into the uploaded PNG.
+    tints: Vec<TintRegion>,
     /// Cache key of the last successfully uploaded Kitty wallpaper.
     uploaded_key: Option<KittyWallpaperCacheKey>,
     /// Whether an image is currently placed on the terminal screen.
@@ -262,6 +307,13 @@ impl KittyWallpaperState {
     pub fn set_config(&mut self, config: Option<WallpaperConfig>, theme_bg: Color) {
         self.config = config;
         self.theme_bg = theme_bg;
+    }
+
+    /// Updates the active background [`TintRegion`]s baked into the uploaded
+    /// Kitty wallpaper PNG on the next [`Self::sync_to_writer`] call.
+    pub fn set_tints(&mut self, tints: &[TintRegion]) {
+        self.tints.clear();
+        self.tints.extend_from_slice(tints);
     }
 
     /// Marks the uploaded image as needing re-upload (e.g. after terminal
@@ -314,6 +366,22 @@ impl KittyWallpaperState {
         let op_milli = (op * 1000.0).round() as u32;
         let scaling = cfg.scaling.to_ascii_lowercase();
 
+        let tint_key: Vec<TintCacheKey> = self
+            .tints
+            .iter()
+            .filter(|t| t.opacity > 0 && t.rect.width > 0 && t.rect.height > 0)
+            .map(|t| {
+                (
+                    t.rect.x,
+                    t.rect.y,
+                    t.rect.width,
+                    t.rect.height,
+                    color_to_rgb(t.color),
+                    t.opacity,
+                )
+            })
+            .collect();
+
         let key = KittyWallpaperCacheKey {
             image_path: resolved_path.to_string_lossy().to_string(),
             cols,
@@ -323,6 +391,7 @@ impl KittyWallpaperState {
             theme_bg_rgb,
             opacity_milli: op_milli,
             scaling: scaling.clone(),
+            tints: tint_key,
         };
 
         if self.is_displayed && self.uploaded_key.as_ref() == Some(&key) {
@@ -359,6 +428,8 @@ impl KittyWallpaperState {
                 }
             }
         }
+
+        apply_tints_to_rgb_image(&mut scaled, cols, rows, &self.tints);
 
         let mut png_bytes = Vec::new();
         if image::DynamicImage::ImageRgb8(scaled)
@@ -526,5 +597,50 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&img_path);
+    }
+
+    #[test]
+    fn test_apply_tints_to_rgb_image_and_cache_key_invalidation() {
+        let mut img = RgbImage::from_pixel(20, 10, Rgb([200, 100, 50]));
+        let tints = [TintRegion {
+            rect: ratatui::layout::Rect::new(5, 0, 5, 10),
+            color: Color::Rgb(0, 0, 0),
+            opacity: 50,
+        }];
+        apply_tints_to_rgb_image(&mut img, 10, 10, &tints);
+        assert_eq!(*img.get_pixel(0, 5), Rgb([200, 100, 50])); // untouched
+        assert_eq!(*img.get_pixel(12, 5), Rgb([100, 50, 25])); // 50% darkened
+
+        // Ensure set_tints invalidates KittyWallpaperState cache on change
+        let tmp = std::env::temp_dir().join(format!(
+            "bashmenu-kitty-tint-test-{}.png",
+            std::process::id()
+        ));
+        img.save(&tmp).expect("save temp png");
+        let mut state = KittyWallpaperState::new();
+        state.set_config(
+            Some(WallpaperConfig {
+                enabled: true,
+                image: Some(tmp.to_string_lossy().to_string()),
+                scaling: "stretch".to_string(),
+                opacity: 1.0,
+                ..Default::default()
+            }),
+            Color::Black,
+        );
+        let mut out1 = Vec::new();
+        state.sync_to_writer(&mut out1, 10, 10);
+        assert!(!out1.is_empty());
+
+        let mut out_cached = Vec::new();
+        state.sync_to_writer(&mut out_cached, 10, 10);
+        assert!(out_cached.is_empty());
+
+        state.set_tints(&tints);
+        let mut out_tinted = Vec::new();
+        state.sync_to_writer(&mut out_tinted, 10, 10);
+        assert!(!out_tinted.is_empty(), "changed tints must re-upload PNG");
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

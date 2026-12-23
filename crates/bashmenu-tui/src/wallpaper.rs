@@ -721,6 +721,40 @@ fn blend_color_towards(base: Color, tint: Color, opacity: u8, tier: ColorTier) -
     downsample_color_to_tier(Color::Rgb(r, g, b), tier)
 }
 
+/// Linearly blends an `(r, g, b)` pixel toward `tint_rgb` by `opacity` (`0..=100`).
+pub(crate) fn blend_rgb_towards(
+    base: (u8, u8, u8),
+    tint: (u8, u8, u8),
+    opacity: u8,
+) -> (u8, u8, u8) {
+    let pct = opacity.min(100) as u32;
+    let inv = 100 - pct;
+    let r = ((base.0 as u32 * inv + tint.0 as u32 * pct + 50) / 100) as u8;
+    let g = ((base.1 as u32 * inv + tint.1 as u32 * pct + 50) / 100) as u8;
+    let b = ((base.2 as u32 * inv + tint.2 as u32 * pct + 50) / 100) as u8;
+    (r, g, b)
+}
+
+std::thread_local! {
+    static PENDING_FRAME_TINTS: std::cell::RefCell<Option<Vec<TintRegion>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Publishes the current frame's background tint regions for full-resolution
+/// wallpaper backends (Kitty Graphics Protocol and `/dev/fb0` image mode) to
+/// consume on the exact same `TerminalGuard::draw*` call.
+pub(crate) fn publish_frame_tints(tints: &[TintRegion]) {
+    PENDING_FRAME_TINTS.with(|slot| {
+        *slot.borrow_mut() = Some(tints.to_vec());
+    });
+}
+
+/// Takes any tint regions published by `MenuView::render` during the current
+/// frame, returning `None` if no full-resolution view rendered.
+pub(crate) fn take_frame_tints() -> Option<Vec<TintRegion>> {
+    PENDING_FRAME_TINTS.with(|slot| slot.borrow_mut().take())
+}
+
 /// Applies `tints` directly onto non-highlighted cells in `buf` when no
 /// wallpaper grid is active, blending `theme_bg` toward each matching region's
 /// tint color.
