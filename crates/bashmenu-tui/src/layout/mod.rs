@@ -137,6 +137,47 @@ pub fn layout_tokens_for_color_key(color_key: &str) -> &'static [&'static str] {
     }
 }
 
+/// Normalizes an HTML layout `token="..."` attribute name to the canonical
+/// theme color key used by `themeedit` (for example, `"selected"` maps to
+/// `"highlight"`, and `"status_text"` maps to `"gutter"`).
+pub fn canonical_layout_token_key(token: Option<&str>) -> Option<&'static str> {
+    match token.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("highlight") | Some("selected") => Some("highlight"),
+        Some("highlight_text") => Some("highlight_text"),
+        Some("title") => Some("title"),
+        Some("border") => Some("border"),
+        Some("inner_border") => Some("inner_border"),
+        Some("divider") => Some("divider"),
+        Some("accent") => Some("accent"),
+        Some("selection") => Some("selection"),
+        Some("selected_tab") => Some("selected_tab"),
+        Some("selected_tab_text") => Some("selected_tab_text"),
+        Some("unselected_tab") => Some("unselected_tab"),
+        Some("input_box") => Some("input_box"),
+        Some("input_box_text") => Some("input_box_text"),
+        Some("input_box_unfocused") => Some("input_box_unfocused"),
+        Some("input_box_unfocused_text") => Some("input_box_unfocused_text"),
+        Some("line_numbers") => Some("line_numbers"),
+        Some("whitespace") => Some("whitespace"),
+        Some("column_ruler") => Some("column_ruler"),
+        Some("shortcut_key") => Some("shortcut_key"),
+        Some("key_color") => Some("key_color"),
+        Some("help_text") => Some("help_text"),
+        Some("plugin") => Some("plugin"),
+        Some("gutter") | Some("status_text") => Some("gutter"),
+        Some("footer") => Some("footer"),
+        Some("window_close_button") => Some("window_close_button"),
+        Some("scrollbar") => Some("scrollbar"),
+        Some("shadow") => Some("shadow"),
+        Some("modal_yes_button") => Some("modal_yes_button"),
+        Some("modal_no_button") => Some("modal_no_button"),
+        Some("modal_cancel_button") => Some("modal_cancel_button"),
+        Some("background") => Some("background"),
+        Some("text") => Some("text"),
+        _ => None,
+    }
+}
+
 /// A solved extra generic HTML element (section or leaf cell) emitted by
 /// [`solve_section_tree`] that does not map to an app-specific named slot.
 #[derive(Debug, Clone)]

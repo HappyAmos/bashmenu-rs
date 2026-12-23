@@ -5098,4 +5098,64 @@ mod tests {
             Some("accent")
         );
     }
+
+    #[test]
+    fn test_big_font_widget_hit_test_returns_token_not_background() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>Test</title></head>
+<body border="theme" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="3">
+      <tr>
+        <td align="center"><object type="clock" format="24h" seconds="false" font="mini" date="false" token="title" /></td>
+      </tr>
+    </tbody>
+    <tbody id="banner" height="3">
+      <tr>
+        <td align="center"><object type="banner" font="mini" text="HI" /></td>
+      </tr>
+    </tbody>
+    <tbody id="menu" flex="1">
+      <tr data-for="item">
+        <td data-slot="icon" width="4"></td>
+        <td data-slot="label" flex="1"></td>
+        <td data-slot="shortcut" width="8"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="1">
+      <tr><td data-slot="help" flex="1"></td></tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+        let tpl = bashmenu_tui::parse_layout_template("menu-big-hit", html)
+            .expect("custom big-font layout must parse");
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 72, 20);
+
+        // Inside the clock section (row 2 is inside the top 3-row clock band)
+        let clock_hit = hit_test_preview_with_styles(
+            area.x + 20,
+            area.y + 2,
+            area,
+            PreviewMode::Menu,
+            &styles,
+            &tpl,
+        )
+        .map(|(k, ..)| k);
+        assert_eq!(clock_hit, Some("title"));
+
+        // Inside the banner section without explicit token defaults to "accent"
+        let banner_hit = hit_test_preview_with_styles(
+            area.x + 20,
+            area.y + 5,
+            area,
+            PreviewMode::Menu,
+            &styles,
+            &tpl,
+        )
+        .map(|(k, ..)| k);
+        assert_eq!(banner_hit, Some("accent"));
+    }
 }

@@ -2591,6 +2591,14 @@ impl MenuView {
                         &self.styles,
                         buf,
                     );
+                    if rect.width > 0 && rect.height > 0 {
+                        let raw_tok = cell.token.as_deref().or(row_token).or(section_token);
+                        let is_big_obj =
+                            matches!(cell.slot.as_deref(), Some("clock") | Some("banner"));
+                        let key = crate::layout::canonical_layout_token_key(raw_tok)
+                            .unwrap_or(if is_big_obj { "accent" } else { "text" });
+                        push_tok(&mut tok_regions, rect, key);
+                    }
                     continue;
                 }
                 crate::layout::SolvedTreeNode::BorderBox { border, rect } => {
@@ -3286,6 +3294,38 @@ impl MenuView {
                             Some(&layout_text_ctx),
                             buf,
                         );
+                        if sec_rect.width > 0 && sec_rect.height > 0 {
+                            let mut has_big_obj = false;
+                            let mut first_tok: Option<&str> = None;
+                            if let crate::layout::SectionKind::TableBody(rows) = &sec.kind {
+                                for row in rows {
+                                    for cell in &row.cells {
+                                        if matches!(
+                                            cell.slot.as_deref(),
+                                            Some("clock") | Some("banner")
+                                        ) {
+                                            has_big_obj = true;
+                                        }
+                                        if first_tok.is_none() {
+                                            first_tok = cell
+                                                .token
+                                                .as_deref()
+                                                .or(row.token.as_deref())
+                                                .or(sec.token.as_deref());
+                                        }
+                                    }
+                                }
+                            }
+                            let key = crate::layout::canonical_layout_token_key(
+                                first_tok.or(sec.token.as_deref()),
+                            )
+                            .unwrap_or(if has_big_obj {
+                                "accent"
+                            } else {
+                                "text"
+                            });
+                            push_tok(&mut tok_regions, sec_rect, key);
+                        }
                         if sec.contains_clock_object() {
                             pending_hits.push((sec_rect, HitTarget::ClockWidget));
                         }
