@@ -1,6 +1,11 @@
 # BashMenu-RS Git, PR & CI Workflow
 
 ## 1. `exp` → `dev` → `main` Three-Branch Model (`GH013`)
+- **Agreed Workflow Terminology:**
+  - **`PR-Check` / `PR check`** = `rust-app.yml` (+ `shellcheck-app.yml`): the
+    Linux/macOS/Windows CI verification checks on PRs/pushes to `main`/`dev`.
+  - **`Nightly`** = `nightly-release.yml`: builds and publishes the rolling
+    `x86_64-unknown-linux-musl` binary bundle (`bm --update --nightly --force-binary`).
 - **Branch Roles:**
   - `main` is the **stable release branch** (strictly tracks published `v*.*.*` releases; default branch for `git clone`).
   - `dev` is the **protected integration branch** where batches from `exp` (and Dependabot updates) merge via PR with full Linux/macOS/Windows CI before weekly release PRs to `main`.
@@ -9,6 +14,7 @@
   - **Day-to-day work targets `exp` directly** so iteration is fast without waiting on GitHub macOS/Windows runner queues.
   - **Promote `exp` → `dev` only when the user is satisfied with the base in `exp`**: open a PR `exp` → `dev`, wait for all required CI checks to pass, squash-merge (`gh pr merge <PR> --squash` — merge commits are disabled on this repo, and **never** pass `--delete-branch` for `exp`), then fast-forward local `dev` and sync back into `exp` (`git checkout dev && git pull --ff-only origin dev && git checkout exp && git merge dev --no-edit && git push origin exp`).
 - **No Direct Pushes to `main` or `dev`:** GitHub repository rules block direct pushes to both `main` and `dev`. Any merge into `dev` or `main` must go through a PR with green CI checks.
+  **Never run a local `git merge exp` into `dev`** — because `dev` uses squash merges on GitHub while `exp` retains merge history, local merges pull in historical divergence (e.g. `ahead 196`). Always push `exp`, open a PR `exp` → `dev`, and squash-merge on GitHub.
 - **Standard PR Lifecycle:**
   1. Create a descriptive branch (e.g., `feat/...`, `fix/...`, `docs/...`) from up-to-date `origin/dev`.
   2. Commit changes (`git commit -m "..."`) and push (`git push -u origin <branch>`).

@@ -135,6 +135,13 @@
   sub-layouts (never hardcoded in Rust), mutually disjoint validators +
   `ymlcheck -H`, `settings.<tool>_layout` / `theme.<tool>_layout` / `--layout`,
   and a matching `themeedit` Theme-category layout picker.
+  Static layout cells support inline HTML (`<b>`/`<strong>`, `<i>`/`<em>`,
+  `<u>`, `<s>`/`<del>`/`<strike>`) and raw BBCode via
+  `render_styled_static_text` using tag-stripped visible-width measurement;
+  each `<p>` inside a `<td>` creates a separate child `SectionDef`.
+  `big_font.rs` ships 7 styles (`mini`, `thin`, `led`, `led-bold`, `block`,
+  `compact`, `tall`); 3 rows (`mini`/`thin`) is the shortest legible floor
+  (2-row block fonts cannot distinguish `B`/`D` or `E`/`C`).
 - **Modals, Mouse & Components:** Handle `MouseEventKind::Down(MouseButton::Left)`
   directly; test `is_close_button_clicked` on `[X]`. Top-to-bottom,
   left-to-right tab order; wrap/clamp modal text (`wrap_prompt_text`); modal
