@@ -1471,6 +1471,9 @@ mod tests {
 
     #[test]
     fn test_load_and_save_config_roundtrip() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let fixture_path = Path::new("../../defaults/bashmenu.yml");
         if fixture_path.exists() {
             let config = load_config(fixture_path).expect("Failed to load bashmenu.yml");
@@ -1517,6 +1520,9 @@ mod tests {
 
     #[test]
     fn test_inactivity_timeout_set_value_and_sanitize() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut config = BashMenuConfig::default();
 
         // Initially inactivity_timeout is None
@@ -1619,6 +1625,9 @@ mod tests {
 
     #[test]
     fn test_arbitrary_nested_dot_paths_never_flatten() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut config = BashMenuConfig::default();
 
         // Set arbitrary nested dotted path under user
@@ -1676,6 +1685,9 @@ mod tests {
 
     #[test]
     fn test_save_config_preserves_unparseable_file_and_writes_backup() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let temp_dir = std::env::temp_dir();
         let tmp = temp_dir.join("test_preserve_unparseable_bashmenu.yml");
         let bak = tmp.with_extension("yml.bak");
@@ -1749,6 +1761,9 @@ mod tests {
 
     #[test]
     fn test_local_seeding_from_defaults_and_minimal() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let defaults_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../defaults");
         assert!(defaults_dir.is_dir());
 
@@ -1868,7 +1883,14 @@ settings:
         let sc_p = tmp.join("shortcuts.yml");
         let nb_p = tmp.join("notes.yml");
 
+        struct NoSaveGuard;
+        impl Drop for NoSaveGuard {
+            fn drop(&mut self) {
+                crate::set_no_save_mode(false);
+            }
+        }
         crate::set_no_save_mode(true);
+        let _no_save_guard = NoSaveGuard;
         assert!(crate::is_no_save_mode());
 
         assert!(matches!(
@@ -1913,6 +1935,9 @@ settings:
 
     #[test]
     fn test_set_value_never_emits_duplicate_yaml_keys() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut cfg = BashMenuConfig::default();
         assert!(cfg.set_value(
             "settings.inactivity_timeout.milliseconds",

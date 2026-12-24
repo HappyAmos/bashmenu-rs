@@ -448,7 +448,14 @@ mod tests {
         assert!(inspect_config_bundle(&random_zip).is_err());
 
         // Block export and import when --no-save is active
+        struct NoSaveGuard;
+        impl Drop for NoSaveGuard {
+            fn drop(&mut self) {
+                crate::set_no_save_mode(false);
+            }
+        }
         crate::set_no_save_mode(true);
+        let _no_save_guard = NoSaveGuard;
         assert!(matches!(
             export_config_bundle(&src_dir, &base.join("blocked.zip")),
             Err(BashMenuError::NoSaveMode)
@@ -457,7 +464,7 @@ mod tests {
             import_config_bundle(&zip_path, &dst_dir),
             Err(BashMenuError::NoSaveMode)
         ));
-        crate::set_no_save_mode(false);
+        drop(_no_save_guard);
 
         let _ = fs::remove_dir_all(&base);
     }
