@@ -252,6 +252,64 @@ fn fit_text_to_width(text: &str, max_cols: usize, use_ellipsis: bool) -> String 
 /// Builds a sidebar token row `Line` with a fixed-alignment value column, label-only
 /// marquee/truncation, and an optional right-pinned 2-cell color swatch (`██` or `░░`).
 #[allow(clippy::too_many_arguments)]
+/// Relative column spans `[start, end)` for `[-]` and `[+]` buttons on a stepper token row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StepperHitBounds {
+    minus_start: u16,
+    minus_end: u16,
+    plus_start: u16,
+    plus_end: u16,
+}
+
+/// Computes `(cursor_w, label_col_w, val_col_w)` for a sidebar token row within `max_width`.
+fn compute_sidebar_col_widths(
+    cursor: &str,
+    val_str: &str,
+    max_width: usize,
+    has_swatch: bool,
+) -> (usize, usize, usize) {
+    const BASE_VAL_COL_W: usize = 11;
+    const MIN_LABEL_W: usize = 6;
+
+    let cursor_w = unicode_width::UnicodeWidthStr::width(cursor);
+    let val_vis = unicode_width::UnicodeWidthStr::width(val_str);
+    let swatch_w = if has_swatch { 3 } else { 0 }; // " " + "██"
+
+    let max_val_w = max_width.saturating_sub(cursor_w + MIN_LABEL_W + 1 + swatch_w);
+    let val_col_w = val_vis.max(BASE_VAL_COL_W).min(max_val_w);
+    let label_col_w = max_width.saturating_sub(cursor_w + 1 + val_col_w + swatch_w);
+    (cursor_w, label_col_w, val_col_w)
+}
+
+/// Returns relative `[-]` / `[+]` column bounds for a stepper row, or `None` if `max_width`
+/// is too narrow to display both buttons without truncation.
+fn tint_stepper_hit_bounds(
+    cursor: &str,
+    val_str: &str,
+    max_width: usize,
+) -> Option<StepperHitBounds> {
+    let full_val = format!("[-] {val_str} [+]");
+    let (cursor_w, label_col_w, val_col_w) =
+        compute_sidebar_col_widths(cursor, &full_val, max_width, false);
+    let full_w = unicode_width::UnicodeWidthStr::width(full_val.as_str());
+    if val_col_w < full_w {
+        return None;
+    }
+    let val_start = cursor_w + label_col_w + 1;
+    let val_vis = unicode_width::UnicodeWidthStr::width(val_str);
+    let minus_start = val_start as u16;
+    let minus_end = minus_start + 3;
+    let plus_start = (val_start + 4 + val_vis + 1) as u16;
+    let plus_end = plus_start + 3;
+    Some(StepperHitBounds {
+        minus_start,
+        minus_end,
+        plus_start,
+        plus_end,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_sidebar_token_line(
     cursor: &str,
     label: &str,
@@ -263,17 +321,15 @@ fn build_sidebar_token_line(
     marquee_gap: usize,
     row_style: Style,
     swatch_color: Option<Color>,
+    stepper_style: Option<Style>,
 ) -> Line<'static> {
-    const BASE_VAL_COL_W: usize = 11;
-    const MIN_LABEL_W: usize = 6;
-
-    let cursor_w = unicode_width::UnicodeWidthStr::width(cursor);
-    let val_vis = unicode_width::UnicodeWidthStr::width(val_str);
-    let swatch_w = if swatch_color.is_some() { 3 } else { 0 }; // " " + "██"
-
-    let max_val_w = max_width.saturating_sub(cursor_w + MIN_LABEL_W + 1 + swatch_w);
-    let val_col_w = val_vis.max(BASE_VAL_COL_W).min(max_val_w);
-    let label_col_w = max_width.saturating_sub(cursor_w + 1 + val_col_w + swatch_w);
+    let display_val = if stepper_style.is_some() {
+        format!("[-] {val_str} [+]")
+    } else {
+        val_str.to_string()
+    };
+    let (_cursor_w, label_col_w, val_col_w) =
+        compute_sidebar_col_widths(cursor, &display_val, max_width, swatch_color.is_some());
 
     let label_vis = unicode_width::UnicodeWidthStr::width(label);
     let fitted_label = if is_sel && label_vis > label_col_w && label_col_w > 0 {
@@ -288,10 +344,23 @@ fn build_sidebar_token_line(
     } else {
         fit_text_to_width(label, label_col_w, true)
     };
-    let fitted_val = fit_text_to_width(val_str, val_col_w, true);
 
-    let prefix = format!("{}{} {}", cursor, fitted_label, fitted_val);
-    let mut spans = vec![Span::styled(prefix, row_style)];
+    let full_val_w = unicode_width::UnicodeWidthStr::width(display_val.as_str());
+    let mut spans = if let Some(btn_style) = stepper_style.filter(|_| full_val_w <= val_col_w) {
+        let pad = " ".repeat(val_col_w.saturating_sub(full_val_w));
+        vec![
+            Span::styled(format!("{}{} ", cursor, fitted_label), row_style),
+            Span::styled("[-]", btn_style),
+            Span::styled(format!(" {val_str} "), row_style),
+            Span::styled("[+]", btn_style),
+            Span::styled(pad, row_style),
+        ]
+    } else {
+        let fitted_val = fit_text_to_width(&display_val, val_col_w, true);
+        let prefix = format!("{}{} {}", cursor, fitted_label, fitted_val);
+        vec![Span::styled(prefix, row_style)]
+    };
+
     if let Some(col) = swatch_color {
         spans.push(Span::styled(" ", row_style));
         if col == Color::Reset {
@@ -322,6 +391,7 @@ fn format_sidebar_row_preserving_value(
         " ",
         4,
         Style::default(),
+        None,
         None,
     );
     line.spans
@@ -901,6 +971,11 @@ fn main() -> Result<()> {
                             } else {
                                 themeedit_styles.text
                             };
+                            let stepper_style = if token.is_tint_opacity_stepper() {
+                                Some(themeedit_styles.accent.add_modifier(Modifier::BOLD))
+                            } else {
+                                None
+                            };
                             let line = build_sidebar_token_line(
                                 cursor,
                                 &token.label,
@@ -912,6 +987,7 @@ fn main() -> Result<()> {
                                 themeedit_styles.marquee_gap,
                                 row_style,
                                 swatch_color,
+                                stepper_style,
                             );
                             buf.set_line(left_area.x, row_y, &line, left_area.width);
                         }
@@ -2218,8 +2294,47 @@ fn main() -> Result<()> {
                                                 );
                                                 need_redraw = true;
 
-                                                // If clicked again on the already selected item, or clicked on the value column, open picker
-                                                if was_selected || m.column >= left_area.x + 24 {
+                                                let rel_col = m.column.saturating_sub(left_area.x);
+                                                let stepper_hit = if token.is_tint_opacity_stepper()
+                                                {
+                                                    let val_str =
+                                                        state.get_token_value_display(&token);
+                                                    let cursor = if was_selected {
+                                                        "  ▶ "
+                                                    } else {
+                                                        "    "
+                                                    };
+                                                    tint_stepper_hit_bounds(
+                                                        cursor,
+                                                        &val_str,
+                                                        left_area.width as usize,
+                                                    )
+                                                } else {
+                                                    None
+                                                };
+
+                                                if let Some(bounds) = stepper_hit {
+                                                    if rel_col >= bounds.minus_start
+                                                        && rel_col < bounds.minus_end
+                                                    {
+                                                        adjust_tint_stepper_token(
+                                                            &mut state, &token, -5,
+                                                        );
+                                                    } else if rel_col >= bounds.plus_start
+                                                        && rel_col < bounds.plus_end
+                                                    {
+                                                        adjust_tint_stepper_token(
+                                                            &mut state, &token, 5,
+                                                        );
+                                                    } else if was_selected || rel_col >= 24 {
+                                                        open_selected_token_picker(
+                                                            &mut state,
+                                                            &mut active_modal,
+                                                        );
+                                                    }
+                                                } else if was_selected
+                                                    || m.column >= left_area.x + 24
+                                                {
                                                     open_selected_token_picker(
                                                         &mut state,
                                                         &mut active_modal,
@@ -3045,17 +3160,19 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::Char('+') | KeyCode::Char('=') => {
-                                    if let Some(tok) = state.current_selected_token().cloned() {
-                                        if let TokenKind::TintOpacity(ref id) = tok.kind {
-                                            state.adjust_tint_opacity(id, 5);
-                                        }
+                                    if let Some(TreeRow::Token(t_idx)) =
+                                        state.visible_rows().get(state.selected_row).copied()
+                                    {
+                                        let tok = state.tokens[t_idx].clone();
+                                        adjust_tint_stepper_token(&mut state, &tok, 5);
                                     }
                                 }
                                 KeyCode::Char('-') | KeyCode::Char('_') => {
-                                    if let Some(tok) = state.current_selected_token().cloned() {
-                                        if let TokenKind::TintOpacity(ref id) = tok.kind {
-                                            state.adjust_tint_opacity(id, -5);
-                                        }
+                                    if let Some(TreeRow::Token(t_idx)) =
+                                        state.visible_rows().get(state.selected_row).copied()
+                                    {
+                                        let tok = state.tokens[t_idx].clone();
+                                        adjust_tint_stepper_token(&mut state, &tok, -5);
                                     }
                                 }
                                 KeyCode::Enter | KeyCode::Char(' ') => {
@@ -3141,6 +3258,24 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn adjust_tint_stepper_token(
+    state: &mut ThemeEditorState,
+    token: &themeedit_cli::TokenItem,
+    delta: i16,
+) -> bool {
+    match &token.kind {
+        TokenKind::TintOpacity(id) => {
+            state.adjust_tint_opacity(id, delta);
+            true
+        }
+        TokenKind::WidgetPluginAttr { plugin_id, attr } if token.is_tint_opacity_stepper() => {
+            state.adjust_widget_plugin_tint(plugin_id, attr, delta);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Opens the appropriate interactive picker modal for the currently selected theme token
@@ -4557,6 +4692,85 @@ mod tests {
     use themeedit_cli::render_preview_pane_with_layout;
 
     #[test]
+    fn test_tint_stepper_hit_bounds_align_with_rendered_buttons() {
+        let width = 42usize;
+        let line = build_sidebar_token_line(
+            "  ▶ ",
+            "  tint",
+            "15%",
+            width,
+            true,
+            0,
+            " ",
+            4,
+            Style::default(),
+            None,
+            Some(Style::default()),
+        );
+        let rendered: String = line
+            .spans
+            .into_iter()
+            .map(|s| s.content.into_owned())
+            .collect();
+        let bounds = tint_stepper_hit_bounds("  ▶ ", "15%", width).expect("stepper bounds");
+        let slice_cols = |s: &str, start: u16, end: u16| -> String {
+            s.chars()
+                .skip(start as usize)
+                .take((end - start) as usize)
+                .collect()
+        };
+        assert_eq!(
+            slice_cols(&rendered, bounds.minus_start, bounds.minus_end),
+            "[-]"
+        );
+        assert_eq!(
+            slice_cols(&rendered, bounds.plus_start, bounds.plus_end),
+            "[+]"
+        );
+
+        // Unselected row with longer `(layout)` label still aligns `[-]` and `[+]`
+        let line_unsel = build_sidebar_token_line(
+            "    ",
+            "  tint",
+            "15% (layout)",
+            width,
+            false,
+            0,
+            " ",
+            4,
+            Style::default(),
+            None,
+            Some(Style::default()),
+        );
+        let rendered_unsel: String = line_unsel
+            .spans
+            .into_iter()
+            .map(|s| s.content.into_owned())
+            .collect();
+        let bounds_unsel =
+            tint_stepper_hit_bounds("    ", "15% (layout)", width).expect("unsel stepper bounds");
+        assert_eq!(
+            slice_cols(
+                &rendered_unsel,
+                bounds_unsel.minus_start,
+                bounds_unsel.minus_end
+            ),
+            "[-]"
+        );
+        assert_eq!(
+            slice_cols(
+                &rendered_unsel,
+                bounds_unsel.plus_start,
+                bounds_unsel.plus_end
+            ),
+            "[+]"
+        );
+
+        // Ultra-narrow sidebar falls back cleanly without stepper hit bounds
+        assert_eq!(tint_stepper_hit_bounds("    ", "15% (layout)", 18), None);
+    }
+
+    #[test]
     fn test_hit_test_preview_toast_shortcuts_and_theme_editor() {
         let right_area = Rect::new(40, 1, 80, 22);
         let p_inner_x = right_area.x + 2;
@@ -5263,6 +5477,7 @@ mod tests {
             4,
             Style::default(),
             Some(Color::Indexed(8)),
+            None,
         );
         let line_long_unsel = build_sidebar_token_line(
             "    ",
@@ -5275,6 +5490,7 @@ mod tests {
             4,
             Style::default(),
             Some(Color::Indexed(244)),
+            None,
         );
         let line_long_sel_t0 = build_sidebar_token_line(
             "  ▶ ",
@@ -5287,6 +5503,7 @@ mod tests {
             4,
             Style::default(),
             Some(Color::Indexed(244)),
+            None,
         );
         let line_long_sel_t5 = build_sidebar_token_line(
             "  ▶ ",
@@ -5299,6 +5516,7 @@ mod tests {
             4,
             Style::default(),
             Some(Color::Indexed(244)),
+            None,
         );
 
         let text_of = |l: &Line| -> String { l.spans.iter().map(|s| s.content.as_ref()).collect() };
@@ -5342,6 +5560,7 @@ mod tests {
             4,
             Style::default(),
             Some(Color::Reset),
+            None,
         );
         assert_eq!(line_trans.spans.last().unwrap().content.as_ref(), "░░");
     }
