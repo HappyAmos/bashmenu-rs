@@ -17,8 +17,8 @@ pub enum HitTarget {
     PluginRow(usize),
     /// Named native widget mount region (`<widget id="..." />`).
     Widget(String),
-    /// Clickable `<object type="clock" />` widget region.
-    ClockWidget,
+    /// Clickable `<object type="clock" />` widget region (holds lowercase clock ID).
+    ClockWidget(String),
     /// Clickable `<object type="plugin" />` widget region (holds lowercase plugin ID).
     PluginWidget(String),
     /// Outer window border frame.

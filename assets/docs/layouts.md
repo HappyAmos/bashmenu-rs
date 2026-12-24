@@ -324,13 +324,15 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 <a id="big-font-objects"></a>
 ## 5. Big-Font `<object>` Widgets (`clock` & `banner`)
 
-You can embed enlarged ANSI/Unicode block-character widgets in menu or modal
-layouts using `<object type="clock" />` and `<object type="banner" />` inside a
-`<td>` (or directly in `<body>`). Both widgets default to `token="accent"` and
-render with a built-in zero-dependency 7-style big-font engine:
+You can embed enlarged ANSI/Unicode block-character (or plain 1-row) widgets
+in menu or modal layouts using `<object type="clock" />` and
+`<object type="banner" />` inside a `<td>` (or directly in `<body>`). Both
+widgets default to `token="accent"` and render with a built-in zero-dependency
+8-style font engine:
 
 | Style (`font` / `style`) | Aliases | Height | Appearance |
 | :--- | :--- | :--- | :--- |
+| `system` | `plain`, `normal`, `tiny`, `1row` | 1 row | Plain 1-row terminal text with colon-blink support. |
 | `mini` | `small`, `3row`, `half-mini` | 3 rows | Compact 3-row half-block glyphs (bare-TTY safe). |
 | `thin` | `line`, `wire` | 3 rows | Cap-aligned 3-row box-drawing line-art glyphs. |
 | `led` | `7seg`, `digital` | 4 rows | Crisp 1-pixel 7-segment LED (bare-TTY safe). |
@@ -341,11 +343,12 @@ render with a built-in zero-dependency 7-style big-font engine:
 
 When a `<tbody>` (or nested child section) uses `height="auto"` around an
 `<object type="clock" />` or `<object type="banner" />`, the solver
-automatically reserves the font's natural row height (`3` rows for `mini` and
-`thin`; `4` rows for `led`, `led-bold`, `block`, and `compact`; `7` rows for
-`tall`; plus `+1` row when `<object type="clock" date="true" />` is
-enabled—for example, `4` rows for `mini`/`thin` with `date="true"`, `5` rows
-for `led` with `date="true"`).
+automatically reserves the font's natural row height (`1` row for `system`;
+`3` rows for `mini` and `thin`; `4` rows for `led`, `led-bold`, `block`, and
+`compact`; `7` rows for `tall`; plus `+1` row when `<object type="clock"
+date="true" />` is enabled—for example, `2` rows for `system` with
+`date="true"`, `4` rows for `mini`/`thin` with `date="true"`, `5` rows for
+`led` with `date="true"`).
 
 ### Responsive Fallback
 
@@ -368,25 +371,27 @@ built-in `{clock}` modal. Supported attributes:
 
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `font` / `style` | `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Big-digit font style. |
+| `id` | string | `clock` | Optional unique ID (`clock`, `clock_2`, … when omitted) for per-clock theme overrides. |
+| `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Clock font style (`system` renders 1-row plain text). |
 | `format` | `12h`, `24h` | `24h` | 12-hour or 24-hour clock display. |
 | `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
 | `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
-| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits when height >= `4` (fits `mini`/`thin` at `4` rows, `led`+ at `5`). |
+| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits (`>= 2` rows for `system`, `>= 4` for `mini`/`thin`, `5`+ for `led`+). |
+| `timezone` | `local`/`auto`, UTC offset, IANA zone | `local` | Fixed offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`) or IANA name (`America/New_York`) via `/usr/share/zoneinfo` / `$TZDIR`. |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for clock digits (`color-token` aliases `token`). |
 
-Per-theme `widget-clock:` settings in `bashmenu.themes` override matching HTML
-`<object type="clock" />` attributes (and resize `#clock` automatically in both
-1D and 2D layout solving), falling back to HTML attributes and then built-in
-defaults (`24h`, `seconds: true`, `blink: true`, `font: led`, `date: false`,
-`align: left`, `color-token: accent`).
+Per-theme `widget-clocks.<id>` settings in `bashmenu.themes` override matching
+HTML `<object type="clock" />` attributes (and resize `#clock` automatically in
+both 1D and 2D layout solving), falling back to HTML attributes and then
+built-in defaults (`24h`, `seconds: true`, `blink: true`, `font: led`,
+`date: false`, `align: left`, `color-token: accent`, `timezone: local`).
 
 ### `<object type="banner" />` Attributes
 
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
-| `font` / `style` | `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Big-font style. |
+| `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Banner font style. |
 
 ### `<object type="plugin" />` HTML Fragments
 
@@ -478,9 +483,9 @@ any left/right border walls):
 - 1 wrapped line resolves to **1** row, 3 wrapped lines resolve to **3** rows,
   and 5 wrapped lines resolve to **5** rows.
 - `<object type="clock" />` and `<object type="banner" />` widgets resolve to
-  their big-font row height (`3` rows for `mini`/`thin`, `4` rows for
-  `led`/`led-bold`/`block`/`compact`, `7` rows for `tall`, plus `+1` row for
-  `clock` `date="true"`).
+  their font row height (`1` row for `system`, `3` rows for `mini`/`thin`, `4`
+  rows for `led`/`led-bold`/`block`/`compact`, `7` rows for `tall`, plus `+1`
+  row for `clock` `date="true"`).
 - `#menu` with `height="auto"` resolves into remaining vertical space up to its
   visible item count (clamped by `max-height` if set, with a `min-height` or
   up to `3`-row floor on tiny terminals) and scrolls when more items exist than

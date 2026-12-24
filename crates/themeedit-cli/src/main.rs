@@ -160,6 +160,8 @@ enum ActiveModal {
     WidgetPluginTintColorPicker(String, String, ColorPickerModal),
     /// Text input dialog for a plugin widget `<div>` attribute (`Widgets -> <id> -> <attr>`).
     WidgetPluginInput(String, String, InputModal),
+    /// Text input dialog for a clock widget attribute (`Widgets -> <id> -> timezone`).
+    WidgetClockInput(String, String, InputModal),
     /// ASCII symbol picker grid dialog.
     AsciiPicker(String, AsciiGridModal),
     /// Interactive HTML layout template picker dialog.
@@ -768,7 +770,7 @@ fn main() -> Result<()> {
                 let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
                 state.sync_tinted_tokens(&preview_layouts.menu.tintable_regions());
                 state.sync_widget_tokens(
-                    preview_layouts.menu.clock_widget_meta().as_ref(),
+                    &preview_layouts.menu.clock_widgets(),
                     preview_layouts.menu.plugin_widgets(),
                 );
 
@@ -841,6 +843,24 @@ fn main() -> Result<()> {
                                 &Line::from(vec![Span::styled(label_text, row_style)]),
                                 left_area.width,
                             );
+                        }
+                        TreeRow::ClockGroup(c_idx) => {
+                            if let Some(cw) = state.clock_widgets.get(c_idx) {
+                                let expanded = state.expanded_clocks.contains(&cw.id);
+                                let icon = if expanded { "▾ " } else { "▸ " };
+                                let row_style = if is_sel {
+                                    themeedit_styles.highlight.add_modifier(Modifier::BOLD)
+                                } else {
+                                    themeedit_styles.accent.add_modifier(Modifier::BOLD)
+                                };
+                                let label_text = format!("   {}{} (8):", icon, cw.id);
+                                buf.set_line(
+                                    left_area.x,
+                                    row_y,
+                                    &Line::from(vec![Span::styled(label_text, row_style)]),
+                                    left_area.width,
+                                );
+                            }
                         }
                         TreeRow::PluginGroup(p_idx) => {
                             if let Some(pw) = state.plugin_widgets.get(p_idx) {
@@ -1031,7 +1051,8 @@ fn main() -> Result<()> {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::IndicatorInput(modal)
-                    | ActiveModal::WidgetPluginInput(_, _, modal) => {
+                    | ActiveModal::WidgetPluginInput(_, _, modal)
+                    | ActiveModal::WidgetClockInput(_, _, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::DefaultIconInput(modal) => {
@@ -1484,6 +1505,61 @@ fn main() -> Result<()> {
                                     attr,
                                     (!trimmed.is_empty()).then_some(trimmed),
                                 );
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
+                ActiveModal::WidgetClockInput(cid, attr, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
+                                } else {
+                                    state.status_message = format!("Invalid timezone '{trimmed}'");
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Theme Editor".to_string()),
+                                        message: format!(
+                                            "Invalid timezone '{trimmed}' (try 'local', 'UTC', 'UTC-5', or 'America/New_York')"
+                                        ),
+                                        severity: ToastSeverity::Warning,
+                                        timeout_secs: 3.0,
+                                    });
+                                }
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
+                                } else {
+                                    state.status_message = format!("Invalid timezone '{trimmed}'");
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Theme Editor".to_string()),
+                                        message: format!(
+                                            "Invalid timezone '{trimmed}' (try 'local', 'UTC', 'UTC-5', or 'America/New_York')"
+                                        ),
+                                        severity: ToastSeverity::Warning,
+                                        timeout_secs: 3.0,
+                                    });
+                                }
                             }
                             active_modal = ActiveModal::None;
                         }
@@ -2100,6 +2176,10 @@ fn main() -> Result<()> {
                                                 state.toggle_tinted_group();
                                                 need_redraw = true;
                                             }
+                                            TreeRow::ClockGroup(c_idx) => {
+                                                state.toggle_clock_group(c_idx);
+                                                need_redraw = true;
+                                            }
                                             TreeRow::PluginGroup(p_idx) => {
                                                 state.toggle_plugin_group(p_idx);
                                                 need_redraw = true;
@@ -2210,16 +2290,19 @@ fn main() -> Result<()> {
                                                     continue;
                                                 }
                                                 MenuPreviewHit::ClockWidget(
+                                                    cid,
                                                     _,
                                                     fy,
                                                     fx_start,
                                                     fx_end,
                                                 ) => {
-                                                    state.select_widget_clock();
+                                                    state.select_widget_clock(&cid);
                                                     toast_rack.add(ToastNotification {
                                                         title: Some("Theme Editor".to_string()),
-                                                        message: "Selected: Widgets -> Clock"
-                                                            .to_string(),
+                                                        message: format!(
+                                                            "Selected: Widgets -> {}",
+                                                            cid
+                                                        ),
                                                         severity: ToastSeverity::Information,
                                                         timeout_secs: 1.5,
                                                     });
@@ -2984,6 +3067,9 @@ fn main() -> Result<()> {
                                         Some(TreeRow::TintGroup) => {
                                             state.toggle_tinted_group();
                                         }
+                                        Some(TreeRow::ClockGroup(c_idx)) => {
+                                            state.toggle_clock_group(c_idx);
+                                        }
                                         Some(TreeRow::PluginGroup(p_idx)) => {
                                             state.toggle_plugin_group(p_idx);
                                         }
@@ -3314,26 +3400,24 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
         TokenKind::TintBordersFor(id) => {
             state.cycle_tint_borders_for(&id);
         }
-        TokenKind::WidgetClockFormat => {
-            state.cycle_widget_clock_format();
-        }
-        TokenKind::WidgetClockSeconds => {
-            state.cycle_widget_clock_seconds();
-        }
-        TokenKind::WidgetClockBlink => {
-            state.cycle_widget_clock_blink();
-        }
-        TokenKind::WidgetClockFont => {
-            state.cycle_widget_clock_font();
-        }
-        TokenKind::WidgetClockDate => {
-            state.cycle_widget_clock_date();
-        }
-        TokenKind::WidgetClockAlign => {
-            state.cycle_widget_clock_align();
-        }
-        TokenKind::WidgetClockColorToken => {
-            state.cycle_widget_clock_color_token();
+        TokenKind::WidgetClockAttr { clock_id, attr } => {
+            if attr.eq_ignore_ascii_case("timezone") {
+                let current_val = state
+                    .widget_clock_override(&clock_id, &attr)
+                    .or_else(|| state.widget_clock_layout_default(&clock_id, &attr))
+                    .unwrap_or_else(|| "local".to_string());
+                *active_modal = ActiveModal::WidgetClockInput(
+                    clock_id.clone(),
+                    attr,
+                    InputModal::new(
+                        format!("Clock '{clock_id}' Timezone"),
+                        "Timezone (local, UTC, UTC-5, America/New_York):",
+                        &current_val,
+                    ),
+                );
+            } else {
+                state.cycle_widget_clock_attr(&clock_id, &attr);
+            }
         }
         TokenKind::WidgetPluginAttr { plugin_id, attr } => {
             let norm = attr.trim().to_ascii_lowercase();
@@ -5571,9 +5655,9 @@ mod tests {
         assert!(
             matches!(
                 clock_ex_hit,
-                Some(themeedit_cli::MenuPreviewHit::ClockWidget("title", ..))
+                Some(themeedit_cli::MenuPreviewHit::ClockWidget(ref cid, "title", ..)) if cid == "clock"
             ),
-            "expected ClockWidget(\"title\", ..) hit even for title-colored clock, got {clock_ex_hit:?}"
+            "expected ClockWidget(\"clock\", \"title\", ..) hit even for title-colored clock, got {clock_ex_hit:?}"
         );
 
         // Inside the banner section without explicit token defaults to "accent"
@@ -5587,5 +5671,40 @@ mod tests {
         )
         .map(|(k, ..)| k);
         assert_eq!(banner_hit, Some("accent"));
+    }
+
+    #[test]
+    fn multi_clock_in_single_tbody_hits_distinct_ids() {
+        let html = r##"<!DOCTYPE html><html><body><table>
+            <tbody height="auto">
+                <tr>
+                    <td><object id="nyc" type="clock" font="system" token="title" timezone="America/New_York" /></td>
+                    <td><object id="tokyo" type="clock" font="system" token="highlight" timezone="Asia/Tokyo" /></td>
+                </tr>
+            </tbody>
+            <tbody id="menu" flex="1"></tbody>
+        </table></body></html>"##;
+        let tpl = bashmenu_tui::parse_layout_template("multi-clock-hit", html).expect("parse");
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 72, 20);
+
+        let left_hit =
+            themeedit_cli::hit_test_menu_preview_ex(area.x + 6, area.y + 1, area, &styles, &tpl);
+        let right_hit =
+            themeedit_cli::hit_test_menu_preview_ex(area.x + 50, area.y + 1, area, &styles, &tpl);
+        assert!(
+            matches!(
+                left_hit,
+                Some(themeedit_cli::MenuPreviewHit::ClockWidget(ref cid, "title", ..)) if cid == "nyc"
+            ),
+            "expected left clock hit 'nyc', got {left_hit:?}"
+        );
+        assert!(
+            matches!(
+                right_hit,
+                Some(themeedit_cli::MenuPreviewHit::ClockWidget(ref cid, "highlight", ..)) if cid == "tokyo"
+            ),
+            "expected right clock hit 'tokyo', got {right_hit:?}"
+        );
     }
 }

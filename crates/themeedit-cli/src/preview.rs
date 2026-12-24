@@ -555,8 +555,8 @@ pub enum MenuPreviewHit {
     Token(&'static str, u16, u16, u16),
     /// Empty-background hit inside a tintable HTML section `(tint_id, row, x_start, x_end)`.
     Tint(String, u16, u16, u16),
-    /// Click on a `<object type="clock" />` widget `(token_key, row, x_start, x_end)`.
-    ClockWidget(&'static str, u16, u16, u16),
+    /// Click on a `<object type="clock" />` widget `(clock_id, token_key, row, x_start, x_end)`.
+    ClockWidget(String, &'static str, u16, u16, u16),
     /// Click on a `<object type="plugin" />` widget `(plugin_id, row, x_start, x_end)`.
     PluginWidget(String, u16, u16, u16),
 }
@@ -574,7 +574,7 @@ pub fn hit_test_menu_preview(
     match hit_test_menu_preview_ex(col, row, right_area, preview_styles, menu_layout)? {
         MenuPreviewHit::Token(tok, y, x0, x1) => Some((tok, y, x0, x1)),
         MenuPreviewHit::Tint(_, y, x0, x1) => Some(("background", y, x0, x1)),
-        MenuPreviewHit::ClockWidget(tok, y, x0, x1) => Some((tok, y, x0, x1)),
+        MenuPreviewHit::ClockWidget(_, tok, y, x0, x1) => Some((tok, y, x0, x1)),
         MenuPreviewHit::PluginWidget(_, y, x0, x1) => Some(("text", y, x0, x1)),
     }
 }
@@ -709,8 +709,8 @@ pub fn hit_test_menu_preview_ex(
             );
             if !is_frame_chrome {
                 match preview_menu.hit_map().hit_test(col, row) {
-                    Some(bashmenu_tui::HitTarget::ClockWidget) => {
-                        return Some(MenuPreviewHit::ClockWidget(tok, row, x0, x1));
+                    Some(bashmenu_tui::HitTarget::ClockWidget(cid)) => {
+                        return Some(MenuPreviewHit::ClockWidget(cid.clone(), tok, row, x0, x1));
                     }
                     Some(bashmenu_tui::HitTarget::PluginWidget(pid)) => {
                         return Some(MenuPreviewHit::PluginWidget(pid.clone(), row, x0, x1));

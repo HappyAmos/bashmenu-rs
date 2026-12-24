@@ -71,6 +71,8 @@ pub enum TreeRow {
     Category(TokenCategory),
     /// Collapsible `Tinted` sub-group header under `Colors:`
     TintGroup,
+    /// Collapsible `<clock-id>` sub-group header under `Widgets:` (index into `clock_widgets`)
+    ClockGroup(usize),
     /// Collapsible `<plugin-id>` sub-group header under `Widgets:` (index into `plugin_widgets`)
     PluginGroup(usize),
     /// Non-selectable visual divider separating `Tinted` items from regular `Colors:`
@@ -120,20 +122,13 @@ pub enum TokenKind {
     TintColor(String),
     /// Per-ID `tint_borders` override (`Auto`/`On`/`Off`) under `Colors -> Tinted`
     TintBordersFor(String),
-    /// Per-theme `<object type="clock" />` time format (`12h`/`24h`)
-    WidgetClockFormat,
-    /// Per-theme `<object type="clock" />` seconds visibility (`true`/`false`)
-    WidgetClockSeconds,
-    /// Per-theme `<object type="clock" />` colon blink (`true`/`false`)
-    WidgetClockBlink,
-    /// Per-theme `<object type="clock" />` big-font style (`led`, `mini`, etc.)
-    WidgetClockFont,
-    /// Per-theme `<object type="clock" />` date line visibility (`true`/`false`)
-    WidgetClockDate,
-    /// Per-theme `<object type="clock" />` horizontal alignment (`left`/`center`/`right`)
-    WidgetClockAlign,
-    /// Per-theme `<object type="clock" />` color token name (`accent`, `title`, etc.)
-    WidgetClockColorToken,
+    /// Per-theme `<object type="clock" />` attribute override under `Widgets -> <clock-id>`
+    WidgetClockAttr {
+        /// Clock identifier (`<object id="...">` lowercased, or `"clock"`).
+        clock_id: String,
+        /// Attribute name (`format`, `seconds`, `blink`, `font`, `date`, `align`, `color-token`, `timezone`).
+        attr: String,
+    },
     /// Per-theme `<object type="plugin" />` attribute override under `Widgets -> <plugin-id>`
     WidgetPluginAttr {
         /// Plugin identifier (`<div id="...">` lowercase).
@@ -184,14 +179,9 @@ impl TokenItem {
             | TokenKind::TintOpacity(_)
             | TokenKind::TintColor(_)
             | TokenKind::TintBordersFor(_) => TokenCategory::Colors,
-            TokenKind::WidgetClockFormat
-            | TokenKind::WidgetClockSeconds
-            | TokenKind::WidgetClockBlink
-            | TokenKind::WidgetClockFont
-            | TokenKind::WidgetClockDate
-            | TokenKind::WidgetClockAlign
-            | TokenKind::WidgetClockColorToken
-            | TokenKind::WidgetPluginAttr { .. } => TokenCategory::Widgets,
+            TokenKind::WidgetClockAttr { .. } | TokenKind::WidgetPluginAttr { .. } => {
+                TokenCategory::Widgets
+            }
             TokenKind::Border(_) => TokenCategory::Borders,
             TokenKind::Layout
             | TokenKind::NoteLayout
@@ -375,8 +365,10 @@ pub struct ThemeEditorState {
     pub tinted_expanded: bool,
     /// Layout default `(opacity, tint_color)` per tintable HTML `id`
     pub tint_layout_defaults: HashMap<String, (u8, Option<String>)>,
-    /// Layout default `<object type="clock" />` metadata when a clock widget is present
-    pub clock_layout_default: Option<bashmenu_tui::ClockWidgetMeta>,
+    /// Discovered `<object type="clock" />` widgets from the active menu layout
+    pub clock_widgets: Vec<bashmenu_tui::ClockWidgetMeta>,
+    /// Set of expanded clock widget IDs under `Widgets:`
+    pub expanded_clocks: HashSet<String>,
     /// Discovered `<object type="plugin" />` fragments from the active menu layout
     pub plugin_widgets: Vec<bashmenu_tui::PluginWidgetMeta>,
     /// Set of expanded plugin widget IDs under `Widgets:`
@@ -959,7 +951,8 @@ impl ThemeEditorState {
             expanded_categories: HashSet::new(),
             tinted_expanded: false,
             tint_layout_defaults: HashMap::new(),
-            clock_layout_default: None,
+            clock_widgets: Vec::new(),
+            expanded_clocks: HashSet::new(),
             plugin_widgets: Vec::new(),
             expanded_plugins: HashSet::new(),
             scroll_offset: 0,
@@ -1161,123 +1154,16 @@ impl ThemeEditorState {
                     None => format!("auto ({})", self.current_theme.tint_borders.unwrap_or(true)),
                 }
             }
-            TokenKind::WidgetClockFormat => {
-                if let Some(v) = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.format.as_deref())
-                {
-                    v.to_string()
-                } else {
-                    let def = self
-                        .clock_layout_default
-                        .as_ref()
-                        .map(|m| m.default_format.as_str())
-                        .unwrap_or("24h");
+            TokenKind::WidgetClockAttr {
+                ref clock_id,
+                ref attr,
+            } => {
+                if let Some(v) = self.widget_clock_override(clock_id, attr) {
+                    v
+                } else if let Some(def) = self.widget_clock_layout_default(clock_id, attr) {
                     format!("{def} (auto)")
-                }
-            }
-            TokenKind::WidgetClockSeconds => {
-                if let Some(v) = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.seconds)
-                {
-                    v.to_string()
                 } else {
-                    let def = self
-                        .clock_layout_default
-                        .as_ref()
-                        .map(|m| m.default_seconds)
-                        .unwrap_or(true);
-                    format!("auto ({def})")
-                }
-            }
-            TokenKind::WidgetClockBlink => {
-                if let Some(v) = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.blink)
-                {
-                    v.to_string()
-                } else {
-                    let def = self
-                        .clock_layout_default
-                        .as_ref()
-                        .map(|m| m.default_blink)
-                        .unwrap_or(true);
-                    format!("auto ({def})")
-                }
-            }
-            TokenKind::WidgetClockFont => {
-                if let Some(v) = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.font.as_deref())
-                {
-                    v.to_string()
-                } else {
-                    let def = self
-                        .clock_layout_default
-                        .as_ref()
-                        .map(|m| m.default_font.as_str())
-                        .unwrap_or("led");
-                    format!("{def} (auto)")
-                }
-            }
-            TokenKind::WidgetClockDate => {
-                if let Some(v) = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.date)
-                {
-                    v.to_string()
-                } else {
-                    let def = self
-                        .clock_layout_default
-                        .as_ref()
-                        .map(|m| m.default_date)
-                        .unwrap_or(false);
-                    format!("auto ({def})")
-                }
-            }
-            TokenKind::WidgetClockAlign => {
-                if let Some(v) = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.align.as_deref())
-                {
-                    v.to_string()
-                } else {
-                    let def = self
-                        .clock_layout_default
-                        .as_ref()
-                        .map(|m| m.default_align.as_str())
-                        .unwrap_or("left");
-                    format!("{def} (auto)")
-                }
-            }
-            TokenKind::WidgetClockColorToken => {
-                if let Some(v) = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.color_token.as_deref())
-                {
-                    v.to_string()
-                } else {
-                    let def = self
-                        .clock_layout_default
-                        .as_ref()
-                        .map(|m| m.default_color_token.as_str())
-                        .unwrap_or("accent");
-                    format!("{def} (auto)")
+                    "auto".to_string()
                 }
             }
             TokenKind::WidgetPluginAttr {
@@ -1401,19 +1287,14 @@ impl ThemeEditorState {
         let color_key_owned;
         let key: &str = match &token.kind {
             TokenKind::Color(k) => k.as_str(),
-            TokenKind::WidgetClockColorToken => {
+            TokenKind::WidgetClockAttr {
+                ref clock_id,
+                ref attr,
+            } if attr.eq_ignore_ascii_case("color-token") => {
                 color_key_owned = self
-                    .current_theme
-                    .widget_clock
-                    .as_ref()
-                    .and_then(|c| c.color_token.as_deref())
-                    .or_else(|| {
-                        self.clock_layout_default
-                            .as_ref()
-                            .map(|m| m.default_color_token.as_str())
-                    })
-                    .unwrap_or("accent")
-                    .to_string();
+                    .widget_clock_override(clock_id, attr)
+                    .or_else(|| self.widget_clock_layout_default(clock_id, attr))
+                    .unwrap_or_else(|| "accent".to_string());
                 &color_key_owned
             }
             TokenKind::WidgetPluginAttr {
@@ -1706,75 +1587,14 @@ impl ThemeEditorState {
                 self.is_modified = true;
                 Some(format!("Tint '{id}' borders reset to theme default"))
             }
-            TokenKind::WidgetClockFormat => {
-                if let Some(wc) = self.current_theme.widget_clock.as_mut() {
-                    wc.format = None;
-                    if wc.is_empty() {
-                        self.current_theme.widget_clock = None;
-                    }
-                }
-                self.is_modified = true;
-                Some("Clock format reset to layout default".to_string())
-            }
-            TokenKind::WidgetClockSeconds => {
-                if let Some(wc) = self.current_theme.widget_clock.as_mut() {
-                    wc.seconds = None;
-                    if wc.is_empty() {
-                        self.current_theme.widget_clock = None;
-                    }
-                }
-                self.is_modified = true;
-                Some("Clock seconds reset to layout default".to_string())
-            }
-            TokenKind::WidgetClockBlink => {
-                if let Some(wc) = self.current_theme.widget_clock.as_mut() {
-                    wc.blink = None;
-                    if wc.is_empty() {
-                        self.current_theme.widget_clock = None;
-                    }
-                }
-                self.is_modified = true;
-                Some("Clock blink reset to layout default".to_string())
-            }
-            TokenKind::WidgetClockFont => {
-                if let Some(wc) = self.current_theme.widget_clock.as_mut() {
-                    wc.font = None;
-                    if wc.is_empty() {
-                        self.current_theme.widget_clock = None;
-                    }
-                }
-                self.is_modified = true;
-                Some("Clock font reset to layout default".to_string())
-            }
-            TokenKind::WidgetClockDate => {
-                if let Some(wc) = self.current_theme.widget_clock.as_mut() {
-                    wc.date = None;
-                    if wc.is_empty() {
-                        self.current_theme.widget_clock = None;
-                    }
-                }
-                self.is_modified = true;
-                Some("Clock date reset to layout default".to_string())
-            }
-            TokenKind::WidgetClockAlign => {
-                if let Some(wc) = self.current_theme.widget_clock.as_mut() {
-                    wc.align = None;
-                    if wc.is_empty() {
-                        self.current_theme.widget_clock = None;
-                    }
-                }
-                self.is_modified = true;
-                Some("Clock align reset to layout default".to_string())
-            }
-            TokenKind::WidgetClockColorToken => {
-                if let Some(wc) = self.current_theme.widget_clock.as_mut() {
-                    wc.color_token = None;
-                    if wc.is_empty() {
-                        self.current_theme.widget_clock = None;
-                    }
-                }
-                self.is_modified = true;
-                Some("Clock color-token reset to layout default".to_string())
+            TokenKind::WidgetClockAttr {
+                ref clock_id,
+                ref attr,
+            } => {
+                let cid = clock_id.clone();
+                let attr_name = attr.clone();
+                self.set_widget_clock_attr(&cid, &attr_name, None);
+                Some(format!("Clock '{cid}.{attr_name}' reset to layout default"))
             }
             TokenKind::WidgetPluginAttr {
                 ref plugin_id,
@@ -2661,13 +2481,63 @@ impl ThemeEditorState {
     }
 
     /// Synchronizes dynamic `Widgets:` tokens from the active menu layout
-    /// (`widget-clock:` and `widget-plugins.<id>`).
+    /// (`widget-clocks.<id>` and `widget-plugins.<id>`).
     pub fn sync_widget_tokens(
         &mut self,
-        clock_meta: Option<&bashmenu_tui::ClockWidgetMeta>,
+        clock_metas: &[bashmenu_tui::ClockWidgetMeta],
         plugin_metas: &[bashmenu_tui::PluginWidgetMeta],
     ) {
-        self.clock_layout_default = clock_meta.cloned();
+        // Normalize any mixed-case keys in `widget_clocks` and `widget_plugins`
+        // so all lookups/edits consistently operate on lowercase IDs.
+        if let Some(existing) = self.current_theme.widget_clocks.take() {
+            let mut normalized = std::collections::BTreeMap::new();
+            for (k, v) in existing {
+                let low = k.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    normalized.entry(low).or_insert(v);
+                }
+            }
+            if !normalized.is_empty() {
+                self.current_theme.widget_clocks = Some(normalized);
+            }
+        }
+        if let Some(existing) = self.current_theme.widget_plugins.take() {
+            let mut normalized = std::collections::BTreeMap::new();
+            for (k, v) in existing {
+                let low = k.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    normalized.entry(low).or_insert(v);
+                }
+            }
+            if !normalized.is_empty() {
+                self.current_theme.widget_plugins = Some(normalized);
+            }
+        }
+
+        let mut merged_clocks: Vec<bashmenu_tui::ClockWidgetMeta> = clock_metas.to_vec();
+        if let Some(wc_map) = &self.current_theme.widget_clocks {
+            for cid in wc_map.keys() {
+                let norm = cid.trim().to_ascii_lowercase();
+                if norm.is_empty() {
+                    continue;
+                }
+                if !merged_clocks.iter().any(|c| c.id == norm) {
+                    merged_clocks.push(bashmenu_tui::ClockWidgetMeta {
+                        id: norm,
+                        default_format: "24h".to_string(),
+                        default_seconds: true,
+                        default_blink: true,
+                        default_font: "led".to_string(),
+                        default_date: false,
+                        default_align: "left".to_string(),
+                        default_color_token: "accent".to_string(),
+                        default_timezone: None,
+                    });
+                }
+            }
+        }
+        self.clock_widgets = merged_clocks;
+
         let mut merged_plugins: Vec<bashmenu_tui::PluginWidgetMeta> = plugin_metas.to_vec();
         if let Some(wp_map) = &self.current_theme.widget_plugins {
             for (pid, cfg) in wp_map {
@@ -2702,6 +2572,10 @@ impl ThemeEditorState {
         self.plugin_widgets = merged_plugins;
 
         let prev_kind = self.current_selected_token().map(|t| t.kind.clone());
+        let prev_clock_group_id = match self.visible_rows().get(self.selected_row).copied() {
+            Some(TreeRow::ClockGroup(idx)) => self.clock_widgets.get(idx).map(|c| c.id.clone()),
+            _ => None,
+        };
         let prev_plugin_group_id = match self.visible_rows().get(self.selected_row).copied() {
             Some(TreeRow::PluginGroup(idx)) => self.plugin_widgets.get(idx).map(|p| p.id.clone()),
             _ => None,
@@ -2709,19 +2583,23 @@ impl ThemeEditorState {
         self.tokens
             .retain(|t| t.category() != TokenCategory::Widgets);
 
-        if clock_meta.is_some() || self.current_theme.widget_clock.is_some() {
-            for (label, kind) in [
-                ("Clock Format", TokenKind::WidgetClockFormat),
-                ("Clock Seconds", TokenKind::WidgetClockSeconds),
-                ("Clock Blink", TokenKind::WidgetClockBlink),
-                ("Clock Font", TokenKind::WidgetClockFont),
-                ("Clock Date", TokenKind::WidgetClockDate),
-                ("Clock Align", TokenKind::WidgetClockAlign),
-                ("Clock Color Token", TokenKind::WidgetClockColorToken),
+        for cw in &self.clock_widgets {
+            for (label, attr) in [
+                ("Format", "format"),
+                ("Seconds", "seconds"),
+                ("Blink", "blink"),
+                ("Font", "font"),
+                ("Date", "date"),
+                ("Align", "align"),
+                ("Color Token", "color-token"),
+                ("Timezone", "timezone"),
             ] {
                 self.tokens.push(TokenItem {
                     label: label.to_string(),
-                    kind,
+                    kind: TokenKind::WidgetClockAttr {
+                        clock_id: cw.id.clone(),
+                        attr: attr.to_string(),
+                    },
                 });
             }
         }
@@ -2738,7 +2616,14 @@ impl ThemeEditorState {
             }
         }
 
-        if let Some(pid) = prev_plugin_group_id {
+        if let Some(cid) = prev_clock_group_id {
+            if let Some(c_idx) = self.clock_widgets.iter().position(|c| c.id == cid) {
+                let rows = self.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::ClockGroup(c_idx)) {
+                    self.selected_row = r_idx;
+                }
+            }
+        } else if let Some(pid) = prev_plugin_group_id {
             if let Some(p_idx) = self.plugin_widgets.iter().position(|p| p.id == pid) {
                 let rows = self.visible_rows();
                 if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::PluginGroup(p_idx)) {
@@ -2764,13 +2649,25 @@ impl ThemeEditorState {
         self.sync_selected_idx_from_row(&rows);
     }
 
-    /// Returns `true` when at least one widget token or plugin group is populated under `Widgets:`.
+    /// Returns `true` when at least one widget token, clock group, or plugin group is populated under `Widgets:`.
     pub fn has_widget_tokens(&self) -> bool {
-        !self.plugin_widgets.is_empty()
+        !self.clock_widgets.is_empty()
+            || !self.plugin_widgets.is_empty()
             || self
                 .tokens
                 .iter()
                 .any(|t| t.category() == TokenCategory::Widgets)
+    }
+
+    /// Toggles the collapsible `<clock-id>` sub-group under `Widgets:`.
+    pub fn toggle_clock_group(&mut self, clock_idx: usize) {
+        if let Some(cw) = self.clock_widgets.get(clock_idx) {
+            let id = cw.id.clone();
+            if !self.expanded_clocks.remove(&id) {
+                self.expanded_clocks.insert(id);
+            }
+            self.scroll_follow_selection = true;
+        }
     }
 
     /// Toggles the collapsible `<plugin-id>` sub-group under `Widgets:`.
@@ -2974,274 +2871,207 @@ impl ThemeEditorState {
         }
     }
 
-    /// Expands `Widgets:` and selects `Clock Format` in the sidebar tree.
-    pub fn select_widget_clock(&mut self) -> bool {
-        let Some(idx) = self
-            .tokens
-            .iter()
-            .position(|t| matches!(t.kind, TokenKind::WidgetClockFormat))
-        else {
+    /// Expands `Widgets:` and the `<clock-id>` sub-group and selects its first attribute (or group header).
+    pub fn select_widget_clock(&mut self, clock_id: &str) -> bool {
+        let norm = clock_id.trim().to_ascii_lowercase();
+        let Some(c_idx) = self.clock_widgets.iter().position(|c| c.id == norm) else {
             return false;
         };
         self.expanded_categories.insert(TokenCategory::Widgets);
+        self.expanded_clocks.insert(norm.clone());
         let rows = self.visible_rows();
-        if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
+        if let Some(first_tok_idx) = self.tokens.iter().position(
+            |t| matches!(&t.kind, TokenKind::WidgetClockAttr { clock_id: cid, .. } if cid == &norm),
+        ) {
+            if let Some(r_idx) = rows
+                .iter()
+                .position(|r| *r == TreeRow::Token(first_tok_idx))
+            {
+                self.selected_row = r_idx;
+                self.selected_idx = first_tok_idx;
+                self.scroll_follow_selection = true;
+                return true;
+            }
+        }
+        if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::ClockGroup(c_idx)) {
             self.selected_row = r_idx;
-            self.selected_idx = idx;
             self.scroll_follow_selection = true;
             return true;
         }
         false
     }
 
-    fn ensure_widget_clock_mut(&mut self) -> &mut bashmenu_core::WidgetClockConfig {
-        self.current_theme
-            .widget_clock
-            .get_or_insert_with(Default::default)
-    }
-
-    fn prune_empty_widget_clock(&mut self) {
-        if self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .is_some_and(|c| c.is_empty())
-        {
-            self.current_theme.widget_clock = None;
+    /// Returns the theme override value for `widget-clocks.<clock_id>.<attr>`, if set.
+    pub fn widget_clock_override(&self, clock_id: &str, attr: &str) -> Option<String> {
+        let norm_id = clock_id.trim().to_ascii_lowercase();
+        let wc = self.current_theme.widget_clocks.as_ref()?.get(&norm_id)?;
+        match attr.trim().to_ascii_lowercase().as_str() {
+            "format" => wc.format.clone(),
+            "seconds" => wc.seconds.map(|b| b.to_string()),
+            "blink" => wc.blink.map(|b| b.to_string()),
+            "font" => wc.font.clone(),
+            "date" => wc.date.map(|b| b.to_string()),
+            "align" => wc.align.clone(),
+            "color-token" => wc.color_token.clone(),
+            "timezone" => wc.timezone.clone(),
+            _ => None,
         }
     }
 
-    /// Cycles `widget-clock.format` (`auto` -> `12h` -> `24h` -> `auto`).
-    pub fn cycle_widget_clock_format(&mut self) {
-        let cur = self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .and_then(|c| c.format.as_deref())
-            .map(str::to_ascii_lowercase);
-        let def = self
-            .clock_layout_default
-            .as_ref()
-            .map(|m| m.default_format.as_str())
-            .unwrap_or("24h");
-        let next = match cur.as_deref() {
-            None => Some(if def.eq_ignore_ascii_case("12h") {
-                "24h".to_string()
-            } else {
-                "12h".to_string()
-            }),
-            Some("12h") => Some("24h".to_string()),
-            Some("24h") => None,
-            Some(_) => Some("12h".to_string()),
-        };
-        self.ensure_widget_clock_mut().format = next.clone();
-        self.prune_empty_widget_clock();
-        self.is_modified = true;
-        self.status_message = match next {
-            Some(v) => format!("Clock format set to {v}"),
-            None => "Clock format set to auto (layout default)".to_string(),
-        };
+    /// Returns the HTML layout default for `<object type="clock" id="<clock_id>" ...>` attribute `<attr>`.
+    pub fn widget_clock_layout_default(&self, clock_id: &str, attr: &str) -> Option<String> {
+        let norm_id = clock_id.trim().to_ascii_lowercase();
+        let cw = self.clock_widgets.iter().find(|c| c.id == norm_id)?;
+        match attr.trim().to_ascii_lowercase().as_str() {
+            "format" => Some(cw.default_format.clone()),
+            "seconds" => Some(cw.default_seconds.to_string()),
+            "blink" => Some(cw.default_blink.to_string()),
+            "font" => Some(cw.default_font.clone()),
+            "date" => Some(cw.default_date.to_string()),
+            "align" => Some(cw.default_align.clone()),
+            "color-token" => Some(cw.default_color_token.clone()),
+            "timezone" => Some(
+                cw.default_timezone
+                    .as_deref()
+                    .unwrap_or("local")
+                    .to_string(),
+            ),
+            _ => None,
+        }
     }
 
-    /// Cycles `widget-clock.seconds` (`auto` -> `!default` -> `default` -> `auto`).
-    pub fn cycle_widget_clock_seconds(&mut self) {
-        let cur = self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .and_then(|c| c.seconds);
-        let def = self
-            .clock_layout_default
-            .as_ref()
-            .map(|m| m.default_seconds)
-            .unwrap_or(true);
-        let next = match cur {
-            None => Some(!def),
-            Some(v) if v != def => Some(def),
-            Some(_) => None,
+    /// Sets or clears (`None`) `widget-clocks.<clock_id>.<attr>`, pruning empty maps.
+    pub fn set_widget_clock_attr(&mut self, clock_id: &str, attr: &str, value: Option<String>) {
+        let norm_id = clock_id.trim().to_ascii_lowercase();
+        if norm_id.is_empty() {
+            return;
+        }
+        let norm_attr = attr.trim().to_ascii_lowercase();
+        let parse_bool_opt = |v: &str| match v.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" => Some(true),
+            "false" | "0" | "no" => Some(false),
+            _ => None,
         };
-        self.ensure_widget_clock_mut().seconds = next;
-        self.prune_empty_widget_clock();
-        self.is_modified = true;
-        self.status_message = match next {
-            Some(v) => format!("Clock seconds set to {v}"),
-            None => "Clock seconds set to auto (layout default)".to_string(),
-        };
-    }
-
-    /// Cycles `widget-clock.blink` (`auto` -> `!default` -> `default` -> `auto`).
-    pub fn cycle_widget_clock_blink(&mut self) {
-        let cur = self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .and_then(|c| c.blink);
-        let def = self
-            .clock_layout_default
-            .as_ref()
-            .map(|m| m.default_blink)
-            .unwrap_or(true);
-        let next = match cur {
-            None => Some(!def),
-            Some(v) if v != def => Some(def),
-            Some(_) => None,
-        };
-        self.ensure_widget_clock_mut().blink = next;
-        self.prune_empty_widget_clock();
-        self.is_modified = true;
-        self.status_message = match next {
-            Some(v) => format!("Clock blink set to {v}"),
-            None => "Clock blink set to auto (layout default)".to_string(),
-        };
-    }
-
-    /// Cycles `widget-clock.font` through the 7 built-in big-font styles and back to `auto`.
-    pub fn cycle_widget_clock_font(&mut self) {
-        const FONTS: [&str; 7] = [
-            "mini", "thin", "led", "led-bold", "block", "compact", "tall",
-        ];
-        let cur = self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .and_then(|c| c.font.as_deref())
-            .map(str::to_ascii_lowercase);
-        let next = match cur.as_deref() {
-            None => {
-                let def = self
-                    .clock_layout_default
-                    .as_ref()
-                    .map(|m| m.default_font.as_str())
-                    .unwrap_or("led");
-                let idx = FONTS
-                    .iter()
-                    .position(|f| f.eq_ignore_ascii_case(def))
-                    .unwrap_or(2);
-                Some(FONTS[(idx + 1) % FONTS.len()].to_string())
+        match value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(v) => {
+                let map = self
+                    .current_theme
+                    .widget_clocks
+                    .get_or_insert_with(Default::default);
+                let entry = map.entry(norm_id.clone()).or_default();
+                match norm_attr.as_str() {
+                    "format" => entry.format = Some(v.to_string()),
+                    "seconds" => entry.seconds = parse_bool_opt(v),
+                    "blink" => entry.blink = parse_bool_opt(v),
+                    "font" => entry.font = Some(v.to_string()),
+                    "date" => entry.date = parse_bool_opt(v),
+                    "align" => entry.align = Some(v.to_string()),
+                    "color-token" => entry.color_token = Some(v.to_string()),
+                    "timezone" => entry.timezone = Some(v.to_string()),
+                    _ => {}
+                }
+                if entry.is_empty() {
+                    map.remove(&norm_id);
+                }
+                if map.is_empty() {
+                    self.current_theme.widget_clocks = None;
+                }
+                self.status_message = format!("Clock '{norm_id}.{norm_attr}' set to '{v}'");
             }
-            Some(f) => match FONTS.iter().position(|x| *x == f) {
-                Some(i) if i + 1 < FONTS.len() => Some(FONTS[i + 1].to_string()),
-                Some(_) => None,
-                None => Some(FONTS[0].to_string()),
-            },
-        };
-        self.ensure_widget_clock_mut().font = next.clone();
-        self.prune_empty_widget_clock();
-        self.is_modified = true;
-        self.status_message = match next {
-            Some(v) => format!("Clock font set to {v}"),
-            None => "Clock font set to auto (layout default)".to_string(),
-        };
-    }
-
-    /// Cycles `widget-clock.date` (`auto` -> `!default` -> `default` -> `auto`).
-    pub fn cycle_widget_clock_date(&mut self) {
-        let cur = self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .and_then(|c| c.date);
-        let def = self
-            .clock_layout_default
-            .as_ref()
-            .map(|m| m.default_date)
-            .unwrap_or(false);
-        let next = match cur {
-            None => Some(!def),
-            Some(v) if v != def => Some(def),
-            Some(_) => None,
-        };
-        self.ensure_widget_clock_mut().date = next;
-        self.prune_empty_widget_clock();
-        self.is_modified = true;
-        self.status_message = match next {
-            Some(v) => format!("Clock date set to {v}"),
-            None => "Clock date set to auto (layout default)".to_string(),
-        };
-    }
-
-    /// Cycles `widget-clock.align` (`left` -> `center` -> `right` -> `auto`).
-    pub fn cycle_widget_clock_align(&mut self) {
-        const ALIGNS: [&str; 3] = ["left", "center", "right"];
-        let cur = self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .and_then(|c| c.align.as_deref())
-            .map(str::to_ascii_lowercase);
-        let next = match cur.as_deref() {
             None => {
-                let def = self
-                    .clock_layout_default
-                    .as_ref()
-                    .map(|m| m.default_align.as_str())
-                    .unwrap_or("left");
-                let idx = ALIGNS
-                    .iter()
-                    .position(|a| a.eq_ignore_ascii_case(def))
-                    .unwrap_or(0);
-                Some(ALIGNS[(idx + 1) % ALIGNS.len()].to_string())
+                if let Some(map) = self.current_theme.widget_clocks.as_mut() {
+                    if let Some(entry) = map.get_mut(&norm_id) {
+                        match norm_attr.as_str() {
+                            "format" => entry.format = None,
+                            "seconds" => entry.seconds = None,
+                            "blink" => entry.blink = None,
+                            "font" => entry.font = None,
+                            "date" => entry.date = None,
+                            "align" => entry.align = None,
+                            "color-token" => entry.color_token = None,
+                            "timezone" => entry.timezone = None,
+                            _ => {}
+                        }
+                        if entry.is_empty() {
+                            map.remove(&norm_id);
+                        }
+                    }
+                    if map.is_empty() {
+                        self.current_theme.widget_clocks = None;
+                    }
+                }
+                self.status_message =
+                    format!("Clock '{norm_id}.{norm_attr}' reset to auto (layout default)");
             }
-            Some(a) => match ALIGNS.iter().position(|x| *x == a) {
-                Some(i) if i + 1 < ALIGNS.len() => Some(ALIGNS[i + 1].to_string()),
-                Some(_) => None,
-                None => Some(ALIGNS[0].to_string()),
-            },
-        };
-        self.ensure_widget_clock_mut().align = next.clone();
-        self.prune_empty_widget_clock();
+        }
         self.is_modified = true;
-        self.status_message = match next {
-            Some(v) => format!("Clock align set to {v}"),
-            None => "Clock align set to auto (layout default)".to_string(),
-        };
     }
 
-    /// Cycles `widget-clock.color-token` through standard layout color tokens and back to `auto`.
-    pub fn cycle_widget_clock_color_token(&mut self) {
-        const TOKENS: [&str; 9] = [
-            "accent",
-            "title",
-            "text",
-            "highlight",
-            "shortcut_key",
-            "plugin",
-            "help_text",
-            "gutter",
-            "footer",
-        ];
-        let cur = self
-            .current_theme
-            .widget_clock
-            .as_ref()
-            .and_then(|c| c.color_token.as_deref())
-            .map(str::to_ascii_lowercase);
-        let next = match cur.as_deref() {
-            None => {
-                let def = self
-                    .clock_layout_default
-                    .as_ref()
-                    .map(|m| m.default_color_token.as_str())
-                    .unwrap_or("accent");
-                let idx = TOKENS
-                    .iter()
-                    .position(|t| t.eq_ignore_ascii_case(def))
-                    .unwrap_or(0);
-                Some(TOKENS[(idx + 1) % TOKENS.len()].to_string())
+    /// Cycles a `widget-clocks.<clock_id>.<attr>` override for discrete attributes.
+    pub fn cycle_widget_clock_attr(&mut self, clock_id: &str, attr: &str) {
+        let norm_attr = attr.trim().to_ascii_lowercase();
+        let cur = self.widget_clock_override(clock_id, &norm_attr);
+        let def = self.widget_clock_layout_default(clock_id, &norm_attr);
+        let cycle_list = |candidates: &[&str], fallback_def: &str| -> Option<String> {
+            match cur.as_deref() {
+                None => {
+                    let d = def.as_deref().unwrap_or(fallback_def);
+                    let idx = candidates
+                        .iter()
+                        .position(|c| c.eq_ignore_ascii_case(d))
+                        .unwrap_or(0);
+                    Some(candidates[(idx + 1) % candidates.len()].to_string())
+                }
+                Some(v) => match candidates.iter().position(|c| c.eq_ignore_ascii_case(v)) {
+                    Some(i) if i + 1 < candidates.len() => Some(candidates[i + 1].to_string()),
+                    Some(_) => None,
+                    None => Some(candidates[0].to_string()),
+                },
             }
-            Some(t) => match TOKENS.iter().position(|x| *x == t) {
-                Some(i) if i + 1 < TOKENS.len() => Some(TOKENS[i + 1].to_string()),
+        };
+        let cycle_bool = |fallback_def: bool| -> Option<String> {
+            let def_b = def
+                .as_deref()
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+                .unwrap_or(fallback_def);
+            let cur_b = cur
+                .as_deref()
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
+            match cur_b {
+                None => Some((!def_b).to_string()),
+                Some(v) if v != def_b => Some(def_b.to_string()),
                 Some(_) => None,
-                None => Some(TOKENS[0].to_string()),
-            },
+            }
         };
-        self.ensure_widget_clock_mut().color_token = next.clone();
-        self.prune_empty_widget_clock();
-        self.is_modified = true;
-        self.status_message = match next {
-            Some(v) => format!("Clock color-token set to {v}"),
-            None => "Clock color-token set to auto (layout default)".to_string(),
+        let next = match norm_attr.as_str() {
+            "format" => cycle_list(&["12h", "24h"], "24h"),
+            "seconds" => cycle_bool(true),
+            "blink" => cycle_bool(true),
+            "font" => cycle_list(
+                &[
+                    "system", "mini", "thin", "led", "led-bold", "block", "compact", "tall",
+                ],
+                "led",
+            ),
+            "date" => cycle_bool(false),
+            "align" => cycle_list(&["left", "center", "right"], "left"),
+            "color-token" => cycle_list(
+                &[
+                    "accent",
+                    "title",
+                    "text",
+                    "highlight",
+                    "shortcut_key",
+                    "plugin",
+                    "help_text",
+                    "gutter",
+                    "footer",
+                ],
+                "accent",
+            ),
+            _ => return,
         };
+        self.set_widget_clock_attr(clock_id, &norm_attr, next);
     }
 
     /// Computes the list of currently visible sidebar rows based on expanded categories.
@@ -3271,12 +3101,28 @@ impl ThemeEditorState {
                 for (idx, token) in self.tokens.iter().enumerate() {
                     if token.category() == cat
                         && !token.is_tinted_group()
-                        && !matches!(token.kind, TokenKind::WidgetPluginAttr { .. })
+                        && !matches!(
+                            token.kind,
+                            TokenKind::WidgetClockAttr { .. } | TokenKind::WidgetPluginAttr { .. }
+                        )
                     {
                         rows.push(TreeRow::Token(idx));
                     }
                 }
                 if cat == TokenCategory::Widgets {
+                    for (c_idx, cw) in self.clock_widgets.iter().enumerate() {
+                        rows.push(TreeRow::ClockGroup(c_idx));
+                        if self.expanded_clocks.contains(&cw.id) {
+                            for (idx, token) in self.tokens.iter().enumerate() {
+                                if matches!(
+                                    &token.kind,
+                                    TokenKind::WidgetClockAttr { clock_id, .. } if clock_id == &cw.id
+                                ) {
+                                    rows.push(TreeRow::Token(idx));
+                                }
+                            }
+                        }
+                    }
                     for (p_idx, pw) in self.plugin_widgets.iter().enumerate() {
                         rows.push(TreeRow::PluginGroup(p_idx));
                         if self.expanded_plugins.contains(&pw.id) {
@@ -3435,6 +3281,19 @@ impl ThemeEditorState {
                     return true;
                 }
             }
+            Some(TreeRow::ClockGroup(c_idx)) => {
+                if let Some(cw) = self.clock_widgets.get(c_idx) {
+                    let id = cw.id.clone();
+                    if !self.expanded_clocks.contains(&id) {
+                        self.expanded_clocks.insert(id);
+                        self.scroll_follow_selection = true;
+                        return true;
+                    } else if self.selected_row + 1 < self.visible_rows().len() {
+                        self.select_visible_row(self.selected_row + 1);
+                        return true;
+                    }
+                }
+            }
             Some(TreeRow::PluginGroup(p_idx)) => {
                 if let Some(pw) = self.plugin_widgets.get(p_idx) {
                     let id = pw.id.clone();
@@ -3481,6 +3340,25 @@ impl ThemeEditorState {
                     return true;
                 }
             }
+            Some(TreeRow::ClockGroup(c_idx)) => {
+                if let Some(cw) = self.clock_widgets.get(c_idx) {
+                    let id = cw.id.clone();
+                    if self.expanded_clocks.remove(&id) {
+                        self.scroll_follow_selection = true;
+                        return true;
+                    }
+                }
+                self.collapse_category(TokenCategory::Widgets);
+                let new_rows = self.visible_rows();
+                if let Some(pos) = new_rows
+                    .iter()
+                    .position(|r| *r == TreeRow::Category(TokenCategory::Widgets))
+                {
+                    self.selected_row = pos;
+                }
+                self.scroll_follow_selection = true;
+                return true;
+            }
             Some(TreeRow::PluginGroup(p_idx)) => {
                 if let Some(pw) = self.plugin_widgets.get(p_idx) {
                     let id = pw.id.clone();
@@ -3501,6 +3379,21 @@ impl ThemeEditorState {
                 return true;
             }
             Some(TreeRow::Token(idx)) => {
+                if let TokenKind::WidgetClockAttr { ref clock_id, .. } = self.tokens[idx].kind {
+                    let cid = clock_id.clone();
+                    self.expanded_clocks.remove(&cid);
+                    if let Some(c_idx) = self.clock_widgets.iter().position(|c| c.id == cid) {
+                        let new_rows = self.visible_rows();
+                        if let Some(pos) = new_rows
+                            .iter()
+                            .position(|r| *r == TreeRow::ClockGroup(c_idx))
+                        {
+                            self.selected_row = pos;
+                        }
+                    }
+                    self.scroll_follow_selection = true;
+                    return true;
+                }
                 if let TokenKind::WidgetPluginAttr { ref plugin_id, .. } = self.tokens[idx].kind {
                     let pid = plugin_id.clone();
                     self.expanded_plugins.remove(&pid);
@@ -3817,13 +3710,7 @@ impl ThemeEditorState {
                 TokenKind::TintOpacity(_)
                 | TokenKind::TintColor(_)
                 | TokenKind::TintBordersFor(_)
-                | TokenKind::WidgetClockFormat
-                | TokenKind::WidgetClockSeconds
-                | TokenKind::WidgetClockBlink
-                | TokenKind::WidgetClockFont
-                | TokenKind::WidgetClockDate
-                | TokenKind::WidgetClockAlign
-                | TokenKind::WidgetClockColorToken => false,
+                | TokenKind::WidgetClockAttr { .. } => false,
                 TokenKind::DividerChar => key == "divider_char",
                 TokenKind::DividerLength => key == "divider_length",
                 TokenKind::MarqueeChar => key == "marquee_char",
@@ -5195,13 +5082,7 @@ pub fn get_token_preview_spans(
         | TokenKind::TintOpacity(_)
         | TokenKind::TintColor(_)
         | TokenKind::TintBordersFor(_)
-        | TokenKind::WidgetClockFormat
-        | TokenKind::WidgetClockSeconds
-        | TokenKind::WidgetClockBlink
-        | TokenKind::WidgetClockFont
-        | TokenKind::WidgetClockDate
-        | TokenKind::WidgetClockAlign
-        | TokenKind::WidgetClockColorToken => {}
+        | TokenKind::WidgetClockAttr { .. } => {}
         TokenKind::Color(key) if key == "divider" => match mode {
             PreviewMode::TextEditor => {
                 spans.push((content_start_y + 1, p_inner_x, p_inner_x + p_avail_w));
@@ -5867,7 +5748,7 @@ mod tint_ui_tests {
         let mut state =
             ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
         // Without a clock widget in layout or `widget-clock` in theme, `Widgets:` is hidden
-        state.sync_widget_tokens(None, &[]);
+        state.sync_widget_tokens(&[], &[]);
         assert!(!state.has_widget_tokens());
         assert!(!state
             .visible_rows()
@@ -5876,18 +5757,20 @@ mod tint_ui_tests {
         let no_clock_html = r##"<!DOCTYPE html><html><body><table><tbody id="menu" flex="1"></tbody></table></body></html>"##;
         let no_clock_tpl =
             bashmenu_tui::parse_layout_template("no-clock", no_clock_html).expect("parse");
-        assert!(no_clock_tpl.clock_widget_meta().is_none());
+        assert!(no_clock_tpl.clock_widgets().is_empty());
 
         let clock_html = r##"<!DOCTYPE html><html><body><table>
-            <tbody id="clock" height="auto">
-                <tr><td><object type="clock" format="12h" seconds="true" blink="false" font="led" date="true" align="center" token="title" /></td></tr>
+            <tbody height="auto">
+                <tr><td><object id="utc-clock" type="clock" format="12h" seconds="true" blink="false" font="led" date="true" align="center" token="title" timezone="UTC" /></td></tr>
             </tbody>
             <tbody id="menu" flex="1"></tbody>
         </table></body></html>"##;
         let clock_tpl =
             bashmenu_tui::parse_layout_template("with-clock", clock_html).expect("parse");
-        let meta = clock_tpl.clock_widget_meta().expect("clock detected");
-        state.sync_widget_tokens(Some(&meta), &[]);
+        let clocks = clock_tpl.clock_widgets();
+        assert_eq!(clocks.len(), 1);
+        assert_eq!(clocks[0].id, "utc-clock");
+        state.sync_widget_tokens(&clocks, &[]);
         assert!(state.has_widget_tokens());
         assert!(state
             .visible_rows()
@@ -5896,40 +5779,63 @@ mod tint_ui_tests {
         // Layout defaults show as `(auto)` until overridden
         assert_eq!(
             state.get_token_value_display(&TokenItem {
-                label: "Clock Format".to_string(),
-                kind: TokenKind::WidgetClockFormat
+                label: "Format".to_string(),
+                kind: TokenKind::WidgetClockAttr {
+                    clock_id: "utc-clock".to_string(),
+                    attr: "format".to_string(),
+                }
             }),
             "12h (auto)"
         );
         assert_eq!(
             state.get_token_value_display(&TokenItem {
-                label: "Clock Blink".to_string(),
-                kind: TokenKind::WidgetClockBlink
+                label: "Blink".to_string(),
+                kind: TokenKind::WidgetClockAttr {
+                    clock_id: "utc-clock".to_string(),
+                    attr: "blink".to_string(),
+                }
             }),
-            "auto (false)"
+            "false (auto)"
+        );
+        assert_eq!(
+            state.get_token_value_display(&TokenItem {
+                label: "Timezone".to_string(),
+                kind: TokenKind::WidgetClockAttr {
+                    clock_id: "utc-clock".to_string(),
+                    attr: "timezone".to_string(),
+                }
+            }),
+            "UTC (auto)"
         );
 
-        // Select and cycle all 7 clock fields
-        assert!(state.select_widget_clock());
+        // Select and cycle clock fields
+        assert!(state.select_widget_clock("utc-clock"));
         assert!(state.expanded_categories.contains(&TokenCategory::Widgets));
+        assert!(state.expanded_clocks.contains("utc-clock"));
         assert!(matches!(
             state.current_selected_token().map(|t| &t.kind),
-            Some(TokenKind::WidgetClockFormat)
+            Some(TokenKind::WidgetClockAttr { clock_id, attr }) if clock_id == "utc-clock" && attr == "format"
         ));
 
-        state.cycle_widget_clock_format();
-        state.cycle_widget_clock_seconds();
-        state.cycle_widget_clock_blink();
-        state.cycle_widget_clock_font();
-        state.cycle_widget_clock_date();
-        state.cycle_widget_clock_align();
-        state.cycle_widget_clock_color_token();
+        for attr in [
+            "format",
+            "seconds",
+            "blink",
+            "font",
+            "date",
+            "align",
+            "color-token",
+        ] {
+            state.cycle_widget_clock_attr("utc-clock", attr);
+        }
+        state.set_widget_clock_attr("utc-clock", "timezone", Some("UTC-5".to_string()));
 
         let wc = state
             .current_theme
-            .widget_clock
+            .widget_clocks
             .as_ref()
-            .expect("widget-clock populated");
+            .and_then(|m| m.get("utc-clock"))
+            .expect("widget-clocks.utc-clock populated");
         assert_eq!(wc.format.as_deref(), Some("24h"));
         assert_eq!(wc.seconds, Some(false));
         assert_eq!(wc.blink, Some(true));
@@ -5937,19 +5843,25 @@ mod tint_ui_tests {
         assert_eq!(wc.date, Some(false));
         assert_eq!(wc.align.as_deref(), Some("right"));
         assert_eq!(wc.color_token.as_deref(), Some("text"));
+        assert_eq!(wc.timezone.as_deref(), Some("UTC-5"));
 
-        // Resetting all 7 fields prunes `widget_clock` back to `None`
-        for kind in [
-            TokenKind::WidgetClockFormat,
-            TokenKind::WidgetClockSeconds,
-            TokenKind::WidgetClockBlink,
-            TokenKind::WidgetClockFont,
-            TokenKind::WidgetClockDate,
-            TokenKind::WidgetClockAlign,
-            TokenKind::WidgetClockColorToken,
+        // Resetting all 8 fields prunes `widget_clocks` back to `None`
+        for attr in [
+            "format",
+            "seconds",
+            "blink",
+            "font",
+            "date",
+            "align",
+            "color-token",
+            "timezone",
         ] {
-            state.select_widget_clock();
-            if let Some(idx) = state.tokens.iter().position(|t| t.kind == kind) {
+            state.select_widget_clock("utc-clock");
+            let target_kind = TokenKind::WidgetClockAttr {
+                clock_id: "utc-clock".to_string(),
+                attr: attr.to_string(),
+            };
+            if let Some(idx) = state.tokens.iter().position(|t| t.kind == target_kind) {
                 let rows = state.visible_rows();
                 if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
                     state.select_visible_row(r_idx);
@@ -5957,7 +5869,7 @@ mod tint_ui_tests {
                 }
             }
         }
-        assert!(state.current_theme.widget_clock.is_none());
+        assert!(state.current_theme.widget_clocks.is_none());
     }
 
     #[test]
@@ -5975,7 +5887,7 @@ mod tint_ui_tests {
             ],
             scripts: vec!["{scripts}/otd.sh".to_string()],
         };
-        state.sync_widget_tokens(None, &[plugin_meta]);
+        state.sync_widget_tokens(&[], &[plugin_meta]);
         assert!(state.has_widget_tokens());
         assert!(state.select_widget_plugin("otd"));
         assert!(state.expanded_categories.contains(&TokenCategory::Widgets));

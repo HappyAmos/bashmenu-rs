@@ -1677,7 +1677,7 @@ impl MenuView {
 
                     // 3. Prefer HitMap recorded during render() for layout-independent hit-testing
                     match self.hit_map.hit_test(col, row) {
-                        Some(HitTarget::ClockWidget) => {
+                        Some(HitTarget::ClockWidget(_)) => {
                             return MenuAction::Clock;
                         }
                         Some(HitTarget::MenuItem(item_idx)) => {
@@ -2780,11 +2780,15 @@ impl MenuView {
                     if rect.width > 0 && rect.height > 0 {
                         let is_clock = cell.slot.as_deref() == Some("clock");
                         let is_big_obj = is_clock || cell.slot.as_deref() == Some("banner");
+                        let clock_id = cell
+                            .clock_id
+                            .as_deref()
+                            .or(cell.id.as_deref())
+                            .unwrap_or("clock");
                         let raw_tok = if is_clock {
                             self.styles
-                                .widget_clock
-                                .color_token
-                                .as_deref()
+                                .widget_clock_for(Some(clock_id))
+                                .and_then(|c| c.color_token.as_deref())
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty())
                         } else {
@@ -2795,7 +2799,7 @@ impl MenuView {
                             .unwrap_or(if is_big_obj { "accent" } else { "text" });
                         push_tok(&mut tok_regions, rect, key);
                         if is_clock {
-                            pending_hits.push((rect, HitTarget::ClockWidget));
+                            pending_hits.push((rect, HitTarget::ClockWidget(clock_id.to_string())));
                         }
                     }
                     continue;
@@ -3550,12 +3554,14 @@ impl MenuView {
                             macro_ctx: Some(&safe_macro_ctx),
                             plugin_outputs: Some(&self.plugin_outputs),
                         };
-                        crate::layout::render_generic_layout_section_with_context(
+                        let mut cell_hits = Vec::new();
+                        crate::layout::render_generic_layout_section_with_hits(
                             sec_rect,
                             sec,
                             dir,
                             &self.styles,
                             Some(&layout_text_ctx),
+                            &mut cell_hits,
                             buf,
                         );
                         if sec_rect.width > 0 && sec_rect.height > 0 {
@@ -3581,11 +3587,12 @@ impl MenuView {
                                         }
                                         if first_tok.is_none() {
                                             if cell.slot.as_deref() == Some("clock") {
+                                                let cid =
+                                                    cell.clock_id.as_deref().or(cell.id.as_deref());
                                                 first_tok = self
                                                     .styles
-                                                    .widget_clock
-                                                    .color_token
-                                                    .as_deref()
+                                                    .widget_clock_for(cid)
+                                                    .and_then(|c| c.color_token.as_deref())
                                                     .map(str::trim)
                                                     .filter(|s| !s.is_empty());
                                             }
@@ -3609,11 +3616,18 @@ impl MenuView {
                                 "text"
                             });
                             push_tok(&mut tok_regions, sec_rect, key);
-                        }
-                        if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                            if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                                pending_hits
+                                    .push((sec_rect, HitTarget::PluginWidget(pid.to_string())));
+                            }
+                            for (c_rect, cid_opt, tok_key) in cell_hits {
+                                push_tok(&mut tok_regions, c_rect, tok_key);
+                                if let Some(cid) = cid_opt {
+                                    pending_hits.push((c_rect, HitTarget::ClockWidget(cid)));
+                                }
+                            }
+                        } else if let Some(pid) = sec.plugin_widget_id.as_deref() {
                             pending_hits.push((sec_rect, HitTarget::PluginWidget(pid.to_string())));
-                        } else if sec.contains_clock_object() {
-                            pending_hits.push((sec_rect, HitTarget::ClockWidget));
                         }
                     }
                 }

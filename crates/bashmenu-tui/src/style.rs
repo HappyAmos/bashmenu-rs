@@ -384,8 +384,8 @@ pub struct ResolvedThemeStyles {
     pub tint_borders: bool,
     /// Per-ID HTML section tint overrides resolved from `Theme::tints` (lowercase keys)
     pub tints: HashMap<String, bashmenu_core::TintConfig>,
-    /// Per-theme `<object type="clock" />` widget overrides resolved from `Theme::widget_clock`
-    pub widget_clock: bashmenu_core::WidgetClockConfig,
+    /// Per-theme `<object type="clock" />` widget overrides resolved from `Theme::widget_clocks` (lowercase keys)
+    pub widget_clocks: std::collections::BTreeMap<String, bashmenu_core::WidgetClockConfig>,
     /// Per-theme `<object type="plugin" />` widget overrides resolved from `Theme::widget_plugins` (lowercase keys)
     pub widget_plugins: std::collections::BTreeMap<String, bashmenu_core::WidgetPluginConfig>,
     /// Resolved box-drawing glyphs for window borders
@@ -476,7 +476,7 @@ impl Default for ResolvedThemeStyles {
             display_dividers: true,
             tint_borders: true,
             tints: HashMap::new(),
-            widget_clock: bashmenu_core::WidgetClockConfig::default(),
+            widget_clocks: std::collections::BTreeMap::new(),
             widget_plugins: std::collections::BTreeMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
@@ -549,7 +549,7 @@ impl ResolvedThemeStyles {
             display_dividers: true,
             tint_borders: true,
             tints: HashMap::new(),
-            widget_clock: bashmenu_core::WidgetClockConfig::default(),
+            widget_clocks: std::collections::BTreeMap::new(),
             widget_plugins: std::collections::BTreeMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
@@ -607,6 +607,19 @@ impl ResolvedThemeStyles {
         let color = crate::layout::resolve_tint_color(self, color_str);
         let tint_borders = ov.and_then(|c| c.tint_borders).unwrap_or(self.tint_borders);
         (opacity, color, tint_borders)
+    }
+
+    /// Looks up per-theme overrides for a clock widget (`widget-clocks.<id>`).
+    pub fn widget_clock_for(
+        &self,
+        clock_id: Option<&str>,
+    ) -> Option<&bashmenu_core::WidgetClockConfig> {
+        let key = clock_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("clock")
+            .to_ascii_lowercase();
+        self.widget_clocks.get(&key)
     }
 
     /// Looks up a per-theme attribute override for a plugin widget (`widget-plugins.<id>.<attr>`).
@@ -1264,8 +1277,13 @@ impl ResolvedThemeStyles {
                 }
             }
         }
-        if let Some(wc) = &theme.widget_clock {
-            resolved.widget_clock = wc.clone();
+        if let Some(wc_map) = &theme.widget_clocks {
+            for (clock_id, wc) in wc_map {
+                let norm = clock_id.trim().to_ascii_lowercase();
+                if !norm.is_empty() && !wc.is_empty() {
+                    resolved.widget_clocks.insert(norm, wc.clone());
+                }
+            }
         }
         if let Some(wp_map) = &theme.widget_plugins {
             for (plugin_id, wp) in wp_map {

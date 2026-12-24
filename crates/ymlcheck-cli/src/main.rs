@@ -565,46 +565,64 @@ fn validate_theme_file(path: &Path) -> bool {
             }
         }
 
-        // Validate widget-clock overrides if configured
-        if let Some(wc) = &theme.widget_clock {
-            if let Some(fmt) = &wc.format {
-                let norm = fmt.trim().to_ascii_lowercase();
-                if !matches!(norm.as_str(), "12h" | "24h") {
-                    errors.push(format!(
-                        "'{}.widget-clock.format': Unknown format '{}' (expected '12h' or '24h')",
-                        name, fmt
-                    ));
+        // Validate widget-clocks overrides if configured
+        if let Some(wc_map) = &theme.widget_clocks {
+            for (clock_id, wc) in wc_map {
+                if let Some(fmt) = &wc.format {
+                    let norm = fmt.trim().to_ascii_lowercase();
+                    if !matches!(norm.as_str(), "12h" | "24h") {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.format': Unknown format '{}' (expected '12h' or '24h')",
+                            name, clock_id, fmt
+                        ));
+                    }
                 }
-            }
-            if let Some(font) = &wc.font {
-                if bashmenu_tui::big_font::BigFontStyle::parse(font).is_none() {
-                    errors.push(format!(
-                        "'{}.widget-clock.font': Unknown font '{}' (expected mini, thin, led, led-bold, block, compact, or tall)",
-                        name, font
-                    ));
+                if let Some(font) = &wc.font {
+                    if bashmenu_tui::big_font::BigFontStyle::parse(font).is_none() {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.font': Unknown font '{}' (expected system, mini, thin, led, led-bold, block, compact, or tall)",
+                            name, clock_id, font
+                        ));
+                    }
                 }
-            }
-            if let Some(align) = &wc.align {
-                let norm = align.trim().to_ascii_lowercase();
-                if !matches!(
-                    norm.as_str(),
-                    "left" | "center" | "centre" | "middle" | "right" | "start" | "end" | "auto"
-                ) {
-                    errors.push(format!(
-                        "'{}.widget-clock.align': Unknown align '{}' (expected left, center, right, start, end, or auto)",
-                        name, align
-                    ));
+                if let Some(align) = &wc.align {
+                    let norm = align.trim().to_ascii_lowercase();
+                    if !matches!(
+                        norm.as_str(),
+                        "left"
+                            | "center"
+                            | "centre"
+                            | "middle"
+                            | "right"
+                            | "start"
+                            | "end"
+                            | "auto"
+                    ) {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.align': Unknown align '{}' (expected left, center, right, start, end, or auto)",
+                            name, clock_id, align
+                        ));
+                    }
                 }
-            }
-            if let Some(tok) = &wc.color_token {
-                let norm = tok.trim().to_ascii_lowercase();
-                if bashmenu_tui::layout::canonical_layout_token_key(Some(norm.as_str())).is_none()
-                    && !valid_base.contains(norm.as_str())
-                {
-                    errors.push(format!(
-                        "'{}.widget-clock.color-token': Unknown color token '{}'",
-                        name, tok
-                    ));
+                if let Some(tok) = &wc.color_token {
+                    let norm = tok.trim().to_ascii_lowercase();
+                    if bashmenu_tui::layout::canonical_layout_token_key(Some(norm.as_str()))
+                        .is_none()
+                        && !valid_base.contains(norm.as_str())
+                    {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.color-token': Unknown color token '{}'",
+                            name, clock_id, tok
+                        ));
+                    }
+                }
+                if let Some(tz) = &wc.timezone {
+                    if !bashmenu_core::is_valid_timezone(tz) {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.timezone': Unknown or invalid timezone '{}' (expected 'local', 'UTC', 'UTC±H[:MM]', or an IANA zone name)",
+                            name, clock_id, tz
+                        ));
+                    }
                 }
             }
         }

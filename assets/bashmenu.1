@@ -516,7 +516,7 @@ Undo or redo edit operations.
 .B Pure-Rust Spell Checker:
 bashedit includes a bundled ~73k-word English dictionary plus a personal wordlist at ~/.config/bashmenu/dictionary.txt (respecting \fB\-\-repo\fR and \fB\-\-local\fR isolation). Spell checking is Markdown- and code-aware, automatically skipping URLs, file paths, {macros}, BBCode tags, inline code, fenced code blocks, acronyms, and snake_case / camelCase identifiers.
 .SS Visual Theme Editor (themeedit)
-Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:, plus auto-populated Widgets: when <object type="clock" /> or <object type="plugin" /> is present in the layout or widget-clock: / widget-plugins: is set on the theme) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. When the preview pane is at least 8 rows tall, its bottom row displays an HTML tokens: reference line showing all HTML layout token="..." names mapped to the selected color token (or (none) for unmapped color keys, and blank for non-color tokens). Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
+Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:, plus auto-populated Widgets: when <object type="clock" /> or <object type="plugin" /> is present in the layout or widget-clocks: / widget-plugins: is set on the theme) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. When the preview pane is at least 8 rows tall, its bottom row displays an HTML tokens: reference line showing all HTML layout token="..." names mapped to the selected color token (or (none) for unmapped color keys, and blank for non-color tokens). Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
 .TP
 .B UP, DOWN, k, j
 Navigate collapsible category nodes and tokens (pressing UP or k at row 0 focuses the theme name for inline renaming).
@@ -528,7 +528,7 @@ Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Widg
 Jump to first/last visible row or scroll by 5 rows.
 .TP
 .B ENTER, SPACE
-Toggle selected category node (or \fBTinted (N):\fR / \fB<plugin-id>\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBClock Format\fR, \fBClock Seconds\fR, \fBClock Blink\fR, \fBClock Font\fR, \fBClock Date\fR, \fBClock Align\fR, \fBClock Color Token\fR) or edit \fBWidgets:\fR plugin attributes (Color Picker for \fBtint-color\fR, preset cycling for \fBtint\fR/\fBtint-borders\fR/\fBtoken\fR/\fBalign\fR/\fBborder\fR, input modal for other attributes such as \fBheight\fR or \fBrefresh\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
+Toggle selected category node (or \fBTinted (N):\fR / \fB<clock-id>\fR / \fB<plugin-id>\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBFormat\fR, \fBSeconds\fR, \fBBlink\fR, \fBFont\fR, \fBDate\fR, \fBAlign\fR, \fBColor Token\fR) or open the inline input modal for \fBTimezone\fR, edit \fBWidgets:\fR plugin attributes (Color Picker for \fBtint-color\fR, preset cycling for \fBtint\fR/\fBtint-borders\fR/\fBtoken\fR/\fBalign\fR/\fBborder\fR, input modal for other attributes such as \fBheight\fR or \fBrefresh\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
 .TP
 .B +, =, -, _
 Step the selected \fB<id> Opacity\fR tint entry up (\fB+\fR/\fB=\fR) or down (\fB-\fR/\fB_\fR) by 5 percentage points.
@@ -555,7 +555,7 @@ Create a new theme using the monochrome base palette.
 Rename current theme inline.
 .TP
 .B F8, Delete
-Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) or \fBWidgets:\fR clock/plugin entry is focused, Delete resets it to its layout or theme default (removing empty \fBwidget-clock:\fR / \fBwidget-plugins:\fR entries automatically).
+Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) or \fBWidgets:\fR clock/plugin entry is focused, Delete resets it to its layout or theme default (removing empty \fBwidget-clocks:\fR / \fBwidget-plugins:\fR entries automatically).
 .TP
 .B Ctrl+S
 Save theme directly to bashmenu.themes (prompts Save As only if untitled).
@@ -567,7 +567,7 @@ Save As under a new theme name.
 Launch the Nerd Font and Emoji glyph search tool (glyphs.sh).
 .TP
 .B Left Click (Preview Pane)
-Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans. In the \fB1:Menu\fR preview, clicking empty background inside any tintable HTML region (even at \fB0%\fR opacity) expands \fBColors:\fR -> \fBTinted (N):\fR and selects \fB<id> Opacity\fR, clicking the live \fB<object type="clock" />\fR widget expands \fBWidgets:\fR and selects \fBClock Format\fR, clicking an \fB<object type="plugin" />\fR region expands \fBWidgets:\fR -> \fB<plugin-id>\fR and selects its first attribute, and clicking text, items, borders, titles, dividers, or gutters selects those tokens.
+Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans. In the \fB1:Menu\fR preview, clicking empty background inside any tintable HTML region (even at \fB0%\fR opacity) expands \fBColors:\fR -> \fBTinted (N):\fR and selects \fB<id> Opacity\fR, clicking any live \fB<object type="clock" />\fR widget expands \fBWidgets:\fR -> \fB<clock-id>\fR and selects its first attribute, clicking an \fB<object type="plugin" />\fR region expands \fBWidgets:\fR -> \fB<plugin-id>\fR and selects its first attribute, and clicking text, items, borders, titles, dividers, or gutters selects those tokens.
 .TP
 .B Right Click (Preview Pane)
 Color Dropper tool: samples the visible pixel color from the clicked location in the live preview pane, copies the color code to the system clipboard, and assigns it directly to whichever Theme Token or \fB<id> Color\fR tint entry is currently selected.
@@ -773,11 +773,11 @@ so
 is inherited, falling back to menu.html when neither is set. HTML layouts
 validate across 19 layout families (7 app layouts and 12 modal layouts,
 including \fImodal-clock.html\fR) and support \fB<object type="clock" />\fR
-(\fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
-\fBdate\fR) and \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
+(\fBid\fR defaulting to \fIclock\fR / \fIclock_2\fR..., \fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
+\fBdate\fR, \fBtimezone\fR) and \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
 \fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
-are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR) powered by a 7-style
-big-font engine (\fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
+are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR) powered by an 8-style
+font engine (\fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
 \fBtall\fR) with automatic responsive fallback (stepping fonts taller than 3 rows down to \fBmini\fR at height 3, and falling back to plain single-line text below 3 rows). In \fImenu*.html\fR layouts,
 \fB<head><title>...</title></head>\fR is HTML document metadata only (not
 rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
@@ -786,7 +786,7 @@ with \fI{menu.title}\fR, \fI{menu.item}\fR, \fI{menu.data}\fR, \fI{menu.path}\fR
 \fI{menu.shortcut}\fR, \fI{menu.index}\fR, \fI{menu.count}\fR, \fI{menu.depth}\fR,
 \fI{locale.<key>}\fR, and safe BashMenu placeholders. Static layout cells (\fB<td>...</td>\fR, \fB<p>...</p>\fR) also render BBCode and inline HTML formatting (\fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR), stripping tags for horizontal alignment and \fBwidth="auto"\fR sizing. Using \fBheight="auto"\fR uses two-tier vertical allocation: rigid sections
 (fixed, percent, and non-scrollable \fBheight="auto"\fR sections such as
-\fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB3\fR rows for \fBmini\fR/\fBthin\fR, \fB4\fR rows for \fBled\fR/\fBled-bold\fR/\fBblock\fR/\fBcompact\fR, or
+\fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB1\fR row for \fBsystem\fR, \fB3\fR rows for \fBmini\fR/\fBthin\fR, \fB4\fR rows for \fBled\fR/\fBled-bold\fR/\fBblock\fR/\fBcompact\fR, or
 \fB7\fR rows for \fBtall\fR, plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR, \fB#plugins\fR,
 \fB<hr />\fR, and static rows) claim their natural height first, while
 scrollable \fBheight="auto"\fR sections such as \fB#menu\fR take remaining space
@@ -880,7 +880,7 @@ Text encoding (\fBTXT\fR <-> \fBHEX\fR/\fBBIN\fR/\fBOCT\fR/\fBDEC\fR/\fBBase64\f
 .PP
 Customize its layout via \fIdefaults/layouts/modal-calculator.html\fR (\fIsettings.calculator_layout\fR / \fItheme.calculator_layout\fR, or "Calculator Layout" in \fBthemeedit\fR).
 .SS Built-in Popup Clock & Timer (--clock / {clock})
-Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle the 7 big-font styles (\fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
+Launch directly via \fBbashmenu --clock\fR, bind \fB{clock}\fR in menus or shortcuts, or click a live \fB<object type="clock" />\fR widget in a menu layout. Press \fBTab\fR / \fBShift+Tab\fR (or click a tab) to switch between three modes, \fBb\fR/\fBB\fR to cycle the 8 clock font styles (\fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR, \fBtall\fR), \fBCtrl+C\fR/\fBc\fR to copy the readout, and \fBEsc\fR/\fBq\fR (or \fB[X]\fR) to close while keeping active stopwatches and timers running in the background (displayed as \fBSW MM:SS\fR or \fBTMR MM:SS\fR in the status gutter).
 .IP \(bu 2
 .B Clock mode:
 Live big-digit time with blinking colons and date subtitle; \fBt\fR/\fBT\fR toggles 12h/24h format and \fBs\fR/\fBS\fR toggles seconds.
@@ -1385,7 +1385,7 @@ and \fBborder_vertical\fR as shorthands), \fBborder_top_left\fR,
 \fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR, \fBtitle_left_cap\fR,
 \fBtitle_right_cap\fR, and \fBshadow_char\fR.
 Omitted keys fall back to standard single-line box drawing characters.
-Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes, \fBwidget-clock:\fR overrides (\fBformat\fR, \fBseconds\fR, \fBblink\fR, \fBfont\fR, \fBdate\fR, \fBalign\fR, \fBcolor-token\fR) that win over HTML \fB<object type="clock" />\fR attributes (including \fBtoken\fR / \fBcolor-token\fR), and \fBwidget-plugins.<id>\fR overrides winning over HTML plugin fragment \fB<div>\fR attributes.
+Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes, \fBwidget-clocks.<id>\fR overrides (\fBformat\fR, \fBseconds\fR, \fBblink\fR, \fBfont\fR, \fBdate\fR, \fBalign\fR, \fBcolor-token\fR, \fBtimezone\fR) that win over HTML \fB<object type="clock" />\fR attributes (including \fBtoken\fR / \fBcolor-token\fR), and \fBwidget-plugins.<id>\fR overrides winning over HTML plugin fragment \fB<div>\fR attributes.
 Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}) and outer window borders never override dividers. Dividers only appear in a menu if declared as an option in bashmenu.mnu. Dividers of length \fB{window_width}\fR render within standard margins with vertical borders and no tees; dividers of length \fB{screen_width}\fR run border to border using left and right tees without margins.
 .PP
 .B Toast Notification Style (toast:):

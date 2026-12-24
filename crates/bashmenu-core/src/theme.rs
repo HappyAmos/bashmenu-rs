@@ -456,8 +456,7 @@ impl Default for WallpaperConfig {
     }
 }
 
-/// Per-section background tint override configured under `Theme::tints`.
-/// Per-theme configuration for `<object type="clock" ... />` widgets (`widget-clock:`).
+/// Per-theme configuration for an `<object type="clock" ... />` widget (`widget-clocks.<id>`).
 ///
 /// Any field left `None` inherits the attribute declared in the active HTML layout
 /// (or the built-in clock default when omitted in the layout as well).
@@ -475,7 +474,7 @@ pub struct WidgetClockConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blink: Option<bool>,
 
-    /// Big-font style name (`"mini"`, `"thin"`, `"led"`, `"led-bold"`, `"block"`, `"compact"`, `"tall"`).
+    /// Font style name (`"system"`, `"mini"`, `"thin"`, `"led"`, `"led-bold"`, `"block"`, `"compact"`, `"tall"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
 
@@ -490,6 +489,10 @@ pub struct WidgetClockConfig {
     /// Theme color token name for the clock digits (e.g., `"accent"`, `"title"`, `"text"`).
     #[serde(rename = "color-token", skip_serializing_if = "Option::is_none")]
     pub color_token: Option<String>,
+
+    /// Timezone override (`"local"`, `"UTC"`, `"UTC-5"`, `"America/New_York"`, etc.).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 impl WidgetClockConfig {
@@ -502,6 +505,7 @@ impl WidgetClockConfig {
             && self.date.is_none()
             && self.align.is_none()
             && self.color_token.is_none()
+            && self.timezone.is_none()
     }
 }
 
@@ -712,9 +716,13 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tints: Option<HashMap<String, TintConfig>>,
 
-    /// Per-theme `<object type="clock" />` widget overrides (`widget-clock:`)
-    #[serde(rename = "widget-clock", skip_serializing_if = "Option::is_none")]
-    pub widget_clock: Option<WidgetClockConfig>,
+    /// Per-theme `<object type="clock" />` widget overrides (`widget-clocks.<id>`)
+    #[serde(
+        rename = "widget-clocks",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub widget_clocks: Option<std::collections::BTreeMap<String, WidgetClockConfig>>,
 
     /// Per-theme `<object type="plugin" />` widget overrides (`widget-plugins.<id>`)
     #[serde(

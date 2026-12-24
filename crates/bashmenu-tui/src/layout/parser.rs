@@ -548,6 +548,7 @@ pub fn parse_layout_template_with_dirs(
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
+                        clock_id: None,
                         children: Vec::new(),
                     };
                     if self_closing {
@@ -613,7 +614,7 @@ pub fn parse_layout_template_with_dirs(
                     let obj_tint_color = non_empty_attr(&attrs, "tint-color");
                     let mut obj_attrs = std::collections::BTreeMap::new();
                     for key in [
-                        "font", "style", "text", "format", "seconds", "blink", "date",
+                        "font", "style", "text", "format", "seconds", "blink", "date", "timezone",
                     ] {
                         if let Some(val) = html_attr(&attrs, key) {
                             obj_attrs.insert(key.to_string(), val.to_string());
@@ -1111,6 +1112,7 @@ pub fn parse_layout_template_with_dirs(
     }
 
     assign_fallback_tint_ids(&mut body);
+    assign_clock_ids(&mut body);
 
     Ok(LayoutTemplate {
         name,
@@ -1454,6 +1456,67 @@ fn assign_fallback_tint_ids(body: &mut BodyDef) {
         }
     }
     walk(&mut body.sections, &mut next_idx);
+}
+
+/// Assigns deterministic, unique `clock_id` values (explicit lowercase `id`,
+/// or `"clock"`, `"clock_2"`, ...) to every `<object type="clock" ... />` cell.
+fn assign_clock_ids(body: &mut BodyDef) {
+    let mut used = std::collections::HashSet::<String>::new();
+    let mut next_unnamed = 1usize;
+
+    fn walk(
+        sections: &mut [SectionDef],
+        used: &mut std::collections::HashSet<String>,
+        next_unnamed: &mut usize,
+    ) {
+        for sec in sections {
+            if let SectionKind::TableBody(rows) = &mut sec.kind {
+                for row in rows {
+                    for cell in &mut row.cells {
+                        if cell.slot.as_deref() == Some("clock") {
+                            let base = cell
+                                .id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_ascii_lowercase);
+                            let resolved = match base {
+                                Some(b) => {
+                                    if used.insert(b.clone()) {
+                                        b
+                                    } else {
+                                        let mut suffix = 2usize;
+                                        loop {
+                                            let cand = format!("{b}_{suffix}");
+                                            if used.insert(cand.clone()) {
+                                                break cand;
+                                            }
+                                            suffix += 1;
+                                        }
+                                    }
+                                }
+                                None => loop {
+                                    let cand = if *next_unnamed == 1 {
+                                        "clock".to_string()
+                                    } else {
+                                        format!("clock_{}", *next_unnamed)
+                                    };
+                                    *next_unnamed += 1;
+                                    if used.insert(cand.clone()) {
+                                        break cand;
+                                    }
+                                },
+                            };
+                            cell.clock_id = Some(resolved);
+                        }
+                        walk(&mut cell.children, used, next_unnamed);
+                    }
+                }
+            }
+        }
+    }
+
+    walk(&mut body.sections, &mut used, &mut next_unnamed);
 }
 
 /// Maps supported inline HTML formatting tags to BBCode markers so both
