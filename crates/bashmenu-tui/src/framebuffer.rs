@@ -1393,6 +1393,7 @@ pub struct FramebufferDevice {
     /// Active layout tint regions used to build `wallpaper_tinted_fb`
     wallpaper_tints: Vec<TintRegion>,
     /// Cell grid dimensions `(cols, rows)` used when building `wallpaper_tinted_fb`
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     wallpaper_tint_grid: (u16, u16),
     /// Cache key for `wallpaper_fb`
     wallpaper_key: Option<FbWallpaperCacheKey>,
