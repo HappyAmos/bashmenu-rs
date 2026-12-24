@@ -1554,7 +1554,7 @@ fn parse_tzif_offset_at(data: &[u8], unix_secs: i64) -> Option<i32> {
         Some(u32::from_be_bytes(bytes) as usize)
     };
     let version = data[4];
-    let (hdr_off, is_64) = if matches!(version, b'2' | b'3' | b'4') {
+    let (hdr_off, is_64) = if matches!(version, b'2'..=b'4') {
         let ttisutcnt = read_u32(20)?;
         let ttisstdcnt = read_u32(24)?;
         let leapcnt = read_u32(28)?;
