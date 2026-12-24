@@ -1082,8 +1082,9 @@ fn test_menu_plugin_rows_and_title_marquee_when_exceeding_width() {
     let title_line_0: String = (0..area.width)
         .map(|x| buf0[(x, 0)].symbol().to_string())
         .collect();
+    // #plugins has border="theme" (top y=8, content y=9, bottom y=10)
     let plugin_line_0: String = (0..area.width)
-        .map(|x| buf0[(x, 10)].symbol().to_string())
+        .map(|x| buf0[(x, 9)].symbol().to_string())
         .collect();
 
     // Advance marquee past pause ticks
@@ -1099,7 +1100,7 @@ fn test_menu_plugin_rows_and_title_marquee_when_exceeding_width() {
         .map(|x| buf1[(x, 0)].symbol().to_string())
         .collect();
     let plugin_line_1: String = (0..area.width)
-        .map(|x| buf1[(x, 10)].symbol().to_string())
+        .map(|x| buf1[(x, 9)].symbol().to_string())
         .collect();
 
     // The overflowing title and plugin lines must have marqueed

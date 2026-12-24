@@ -5562,8 +5562,11 @@ mod tests {
         );
 
         // 5. Horizontal carousel layout: active item, decoupled Active Tag, and │ divider
-        let (carousel_h, warn) =
-            load_named_menu_layout(Some("menu-carousel-h"), Some(defaults_dir.as_path()), None);
+        let (carousel_h, warn) = load_named_menu_layout(
+            Some("menu-carousel-h-centered"),
+            Some(defaults_dir.as_path()),
+            None,
+        );
         assert!(warn.is_none());
         let mut ch_buf = Buffer::empty(area);
         render_preview_pane_with_layout(

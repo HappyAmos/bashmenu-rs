@@ -58,7 +58,7 @@ bmpager --imh assets/docs/bashmenu.md
 | `-l`, `--locale <CODE>` | Auto | Override active display locale. |
 | `-N`, `--no-save` | `false` | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print usage information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 

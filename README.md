@@ -106,14 +106,29 @@ dispatchable manually via `.github/workflows/nightly-release.yml`). It is marked
 as a GitHub pre-release so default `get.sh` installs stay on the latest stable
 release.
 
+**Testing (gated rolling pre-release):**
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/exp/get.sh \
+  | sh -s -- --testing
+```
+
+This installs the manually dispatched `testing` pre-release (Linux
+`x86_64-unknown-linux-musl`, built from `exp` or `dev` via
+`.github/workflows/testing.yml`). It is also marked as a GitHub pre-release
+without altering the latest stable release.
+
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the
 release tarball and `SHA256SUMS.txt` (with automatic retries for transient
 network or CDN errors), verifies the SHA-256 checksum, and runs
 `./install.sh`. Pass options such as `--weekly` / `--stable` (default),
-`--nightly` (rolling pre-release), `--version vX.Y.Z`, `--binaries-only`
+`--nightly` (rolling `dev` pre-release), `--testing` (gated `exp`/`dev`
+testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
-`--overwrite`, or `-y` via `sh -s -- ...`:
+`--update-layouts`, `--update-templates`, `--overwrite`, or `-y` via
+`sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -149,8 +164,11 @@ bm --update
 bm --update --weekly
 bm --update --stable
 
-# Update to the rolling nightly pre-release
+# Update to the rolling nightly pre-release (dev)
 bm --update --nightly
+
+# Update to the manually dispatched testing pre-release (exp)
+bm --update --testing --force-binary
 
 # Install a specific release tag
 bm --update --update-version v0.1.16
@@ -159,8 +177,11 @@ bm --update --update-version v0.1.16
 bm --update --merge
 bm --update --update-menu
 
-# Apply staged upstream script updates (.bak saved for locally modified copies)
+# Apply staged upstream script, layout, or template updates (.bak saved for
+# modified or untracked local copies)
 bm --update --update-scripts
+bm --update --update-layouts
+bm --update --update-templates
 
 # Force pre-built binaries even when a local git-clone install is detected
 bm --update --force-binary
@@ -175,8 +196,14 @@ How `bm --update` detects your install source:
   `~/.config/bashmenu/.install-meta` (`mode=binary`, `mode=git` + `repo_dir`,
   or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in
   `repo_dir` and rebuilds with `./install.sh --binaries-only` (or `--merge` /
-  `--update-menu` if passed). Pass `--force-binary` to switch to pre-built
-  release binaries instead.
+  `--update-menu` if passed, alongside any `--update-scripts`,
+  `--update-layouts`, or `--update-templates` flags). Pass `--force-binary` to
+  switch to pre-built release binaries instead (for example,
+  `bm --update --testing --force-binary` fetches `get.sh` from `exp`, while
+  `--nightly` fetches from `dev` and `--weekly`/`--stable` fetches from
+  `main`). Note that `scripts/`, `layouts/`, and `templates/` always sync
+  non-destructively via `.upstream-hashes` and `.updates/` staging even during
+  `--binaries-only`.
 
 ### Build from Source
 

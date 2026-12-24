@@ -1,0 +1,119 @@
+name: Testing Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to compile for the rolling testing binary bundle"
+        required: true
+        default: exp
+        type: choice
+        options:
+          - exp
+          - dev
+
+concurrency:
+  group: testing-build
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-testing:
+    name: Build & Publish Testing (x86_64-unknown-linux-musl)
+    runs-on: ubuntu-latest
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      TAG: testing
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.branch || github.ref_name }}
+
+      - name: Install musl-tools
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ env.TARGET }}
+
+      - name: Build Testing Binaries
+        shell: bash
+        env:
+          BASHMENU_BUILD_CHANNEL: Testing
+        run: cargo build --release --workspace --target "${TARGET}"
+
+      - name: Package Testing Bundle
+        shell: bash
+        run: |
+          PKG_NAME="bashmenu-rs-${TAG}-${TARGET}"
+          mkdir -p "${PKG_NAME}/bin"
+
+          # Copy all 9 workspace binaries
+          for bin in bashmenu bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
+            cp "target/${TARGET}/release/${bin}" "${PKG_NAME}/bin/"
+          done
+          (cd "${PKG_NAME}/bin" && ln -sf bashmenu bm)
+
+          # Copy configurations, scripts, templates, assets, and documentation
+          cp -r locales "${PKG_NAME}/"
+          cp -r assets "${PKG_NAME}/"
+          cp -r defaults "${PKG_NAME}/"
+          cp install.sh "${PKG_NAME}/"
+          cp uninstall.sh "${PKG_NAME}/"
+          cp README.md "${PKG_NAME}/"
+          cp LICENSE "${PKG_NAME}/"
+          cp TRANSLATIONS.md "${PKG_NAME}/"
+
+          tar -czf "${PKG_NAME}.tar.gz" "${PKG_NAME}"
+          sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
+          sha256sum "${PKG_NAME}.tar.gz" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Update rolling testing tag
+        shell: bash
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "SHORT_SHA=${SHORT_SHA}" >> "${GITHUB_ENV}"
+          echo "BUILD_TIME=${BUILD_TIME}" >> "${GITHUB_ENV}"
+          git tag -f "${TAG}" HEAD
+          git push --force origin "refs/tags/${TAG}"
+
+      - name: Publish Testing Bundle
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        with:
+          tag_name: ${{ env.TAG }}
+          name: "Testing Build (${{ env.TAG }})"
+          prerelease: true
+          make_latest: "false"
+          body: |
+            Gated rolling testing build compiled from **`${{ inputs.branch || github.ref_name }}`** at commit `${{ env.SHORT_SHA }}` (`${{ env.BUILD_TIME }}`).
+
+            > [!WARNING]
+            > This is a manually dispatched testing build, not a stable release.
+
+            ### Update / Install (Linux x86_64)
+            ```sh
+            bm --update --testing --force-binary
+            ```
+            or:
+            ```sh
+            curl --proto '=https' --tlsv1.2 -fsSL \
+              https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/exp/get.sh | sh -s -- --testing
+            ```
+          files: |
+            bashmenu-rs-*.tar.gz
+            bashmenu-rs-*.tar.gz.sha256
+            SHA256SUMS.txt

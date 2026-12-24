@@ -14,7 +14,7 @@
     </tbody>
 
     <!-- Primary scrollable menu items sandwiched in between -->
-    <tbody id="menu" flex="1" scroll="vertical">
+    <tbody id="menu" height="auto" scroll="vertical" border="theme" tint="0%">
       <tr data-for="item" data-when="item" token="text" active-token="highlight">
         <td data-slot="indicator" width="0"></td>
         <td data-slot="icon" width="4"></td>
@@ -28,10 +28,8 @@
     </tbody>
 
     <!-- User/plugin area below the menu -->
-    <tbody id="plugins" height="auto" data-if="has_plugins">
-      <tr data-for="plugin" token="plugin">
-        <td colspan="5" data-slot="plugin_row" overflow="marquee"></td>
-      </tr>
+    <tbody id="plugins" height="auto" tint="0%" border="theme">
+        <object type="plugin" name="otd.html" />
     </tbody>
 
     <!-- Full-width Help gutter on bottom (expandable) -->

@@ -10,6 +10,8 @@ set -e
 
 UPDATE_MENU=false
 UPDATE_SCRIPTS=false
+UPDATE_LAYOUTS=false
+UPDATE_TEMPLATES=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
 BINARIES_ONLY=false
@@ -37,6 +39,12 @@ for arg in "$@"; do
         --update-scripts)
             UPDATE_SCRIPTS=true
             ;;
+        --update-layouts)
+            UPDATE_LAYOUTS=true
+            ;;
+        --update-templates)
+            UPDATE_TEMPLATES=true
+            ;;
         --overwrite)
             OVERWRITE_CONFIG=true
             ;;
@@ -56,6 +64,8 @@ for arg in "$@"; do
             echo "  --merge, --merge-menu   Interactively merge new vanilla menu features with existing user menu"
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
             echo "  --update-scripts        Install updated upstream scripts into ~/.config/bashmenu/scripts (creates .bak for modified copies)"
+            echo "  --update-layouts        Install updated upstream layouts into ~/.config/bashmenu/layouts (creates .bak for modified copies)"
+            echo "  --update-templates      Install updated upstream templates into ~/.config/bashmenu/templates (creates .bak for modified copies)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
             echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
             echo "  --notify                Send a desktop notification via notify-send when installation completes"
@@ -373,123 +383,120 @@ hash_file() {
     fi
 }
 
-# Copy scripts into user config directory without silently overwriting existing user scripts.
+SYNC_TMP_FILES=""
+cleanup_sync_tmps() {
+    for f in $SYNC_TMP_FILES; do
+        rm -f "$f"
+    done
+}
+trap cleanup_sync_tmps EXIT INT TERM
+
+# Sync a defaults subdirectory into $CONFIG_DIR without silently overwriting user files.
 # Tracks upstream file hashes in .upstream-hashes and stages pending updates in .updates/.
-SCRIPTS_SRC="$SCRIPT_DIR/defaults/scripts"
-if [ -d "$SCRIPTS_SRC" ]; then
-    SCRIPTS_DST="$CONFIG_DIR/scripts"
-    HASH_MANIFEST="$SCRIPTS_DST/.upstream-hashes"
-    UPDATES_DIR="$SCRIPTS_DST/.updates"
+sync_tracked_dir() {
+    sync_label="$1"
+    sync_label_lower="$2"
+    sync_flag="$3"
+    sync_src="$4"
+    sync_dst="$5"
+    sync_apply="$6"
+
+    [ -d "$sync_src" ] || return 0
+
+    sync_manifest="$sync_dst/.upstream-hashes"
+    sync_updates_dir="$sync_dst/.updates"
 
     if [ "$OVERWRITE_CONFIG" = "true" ]; then
-        rm -rf "$SCRIPTS_DST"
-    elif [ -L "$SCRIPTS_DST" ]; then
-        rm -f "$SCRIPTS_DST"
+        rm -rf "$sync_dst"
+    elif [ -L "$sync_dst" ]; then
+        rm -f "$sync_dst"
     fi
-    mkdir -p "$SCRIPTS_DST"
+    mkdir -p "$sync_dst"
+    rm -rf "$sync_updates_dir"
 
-    TMP_HASHES="$(mktemp "${TMPDIR:-/tmp}/bm-script-hashes.XXXXXX")"
-    TMP_LIST="$(mktemp "${TMPDIR:-/tmp}/bm-script-list.XXXXXX")"
-    TMP_PENDING="$(mktemp "${TMPDIR:-/tmp}/bm-script-pending.XXXXXX")"
-    (cd "$SCRIPTS_SRC" && find . -type f | sed 's|^\./||' | sort) > "$TMP_LIST"
+    sync_tmp_hashes="$(mktemp "${TMPDIR:-/tmp}/bm-${sync_label_lower}-hashes.XXXXXX")"
+    sync_tmp_list="$(mktemp "${TMPDIR:-/tmp}/bm-${sync_label_lower}-list.XXXXXX")"
+    sync_tmp_pending="$(mktemp "${TMPDIR:-/tmp}/bm-${sync_label_lower}-pending.XXXXXX")"
+    SYNC_TMP_FILES="$sync_tmp_hashes $sync_tmp_list $sync_tmp_pending"
+    (cd "$sync_src" && find . -type f | sed 's|^\./||' | sort) > "$sync_tmp_list"
 
-    NEW_SCRIPTS=0
-    APPLIED_SCRIPTS=0
-    PENDING_SCRIPTS=0
+    sync_new=0
+    sync_applied=0
+    sync_pending=0
 
-    while IFS= read -r rel; do
-        [ -z "$rel" ] && continue
-        src_file="$SCRIPTS_SRC/$rel"
-        dst_file="$SCRIPTS_DST/$rel"
-        upd_file="$UPDATES_DIR/$rel"
-        src_hash="$(hash_file "$src_file")"
-        prev_hash=""
-        if [ -f "$HASH_MANIFEST" ]; then
-            prev_hash="$(awk -v k="$rel" '$2 == k {print $1; exit}' "$HASH_MANIFEST" 2>/dev/null || true)"
+    while IFS= read -r sync_rel; do
+        [ -z "$sync_rel" ] && continue
+        sync_src_file="$sync_src/$sync_rel"
+        sync_dst_file="$sync_dst/$sync_rel"
+        sync_upd_file="$sync_updates_dir/$sync_rel"
+        sync_src_hash="$(hash_file "$sync_src_file")"
+        sync_prev_hash=""
+        if [ -f "$sync_manifest" ]; then
+            sync_prev_hash="$(SYNC_REL="$sync_rel" awk '{ sp = index($0, " "); if (sp > 0 && substr($0, sp + 1) == ENVIRON["SYNC_REL"]) { print substr($0, 1, sp - 1); exit } }' "$sync_manifest" 2>/dev/null || true)"
         fi
 
-        if [ ! -f "$dst_file" ]; then
-            mkdir -p "$(dirname "$dst_file")"
-            cp -f "$src_file" "$dst_file"
-            rm -f "$upd_file"
-            printf '%s %s\n' "$src_hash" "$rel" >> "$TMP_HASHES"
-            NEW_SCRIPTS=$((NEW_SCRIPTS + 1))
+        if [ ! -f "$sync_dst_file" ]; then
+            mkdir -p "$(dirname "$sync_dst_file")"
+            cp -f "$sync_src_file" "$sync_dst_file"
+            printf '%s %s\n' "$sync_src_hash" "$sync_rel" >> "$sync_tmp_hashes"
+            sync_new=$((sync_new + 1))
         else
-            dst_hash="$(hash_file "$dst_file")"
-            if [ "$src_hash" = "$dst_hash" ]; then
-                rm -f "$upd_file"
-                printf '%s %s\n' "$src_hash" "$rel" >> "$TMP_HASHES"
-            elif [ "$UPDATE_SCRIPTS" = "true" ]; then
-                if [ -n "$prev_hash" ] && [ "$dst_hash" != "$prev_hash" ]; then
-                    cp -f "$dst_file" "${dst_file}.bak"
-                    echo "  [*] Backed up modified script: $rel -> ${rel}.bak"
+            sync_dst_hash="$(hash_file "$sync_dst_file")"
+            if [ "$sync_src_hash" = "$sync_dst_hash" ]; then
+                printf '%s %s\n' "$sync_src_hash" "$sync_rel" >> "$sync_tmp_hashes"
+            elif [ "$sync_apply" = "true" ]; then
+                if [ -z "$sync_prev_hash" ] || [ "$sync_dst_hash" != "$sync_prev_hash" ]; then
+                    cp -f "$sync_dst_file" "${sync_dst_file}.bak"
+                    echo "  [*] Backed up modified $sync_label_lower file: $sync_rel -> ${sync_rel}.bak"
                 fi
-                mkdir -p "$(dirname "$dst_file")"
-                cp -f "$src_file" "$dst_file"
-                rm -f "$upd_file"
-                printf '%s %s\n' "$src_hash" "$rel" >> "$TMP_HASHES"
-                APPLIED_SCRIPTS=$((APPLIED_SCRIPTS + 1))
-                echo "  [+] Updated script -> $dst_file"
+                mkdir -p "$(dirname "$sync_dst_file")"
+                cp -f "$sync_src_file" "$sync_dst_file"
+                printf '%s %s\n' "$sync_src_hash" "$sync_rel" >> "$sync_tmp_hashes"
+                sync_applied=$((sync_applied + 1))
+                echo "  [+] Updated $sync_label_lower file -> $sync_dst_file"
+            elif [ -n "$sync_prev_hash" ] && [ "$sync_src_hash" = "$sync_prev_hash" ]; then
+                # Upstream has not changed since last sync; preserve user's local edits silently.
+                printf '%s %s\n' "$sync_prev_hash" "$sync_rel" >> "$sync_tmp_hashes"
             else
-                mkdir -p "$(dirname "$upd_file")"
-                cp -f "$src_file" "$upd_file"
-                if [ -n "$prev_hash" ]; then
-                    printf '%s %s\n' "$prev_hash" "$rel" >> "$TMP_HASHES"
+                mkdir -p "$(dirname "$sync_upd_file")"
+                cp -f "$sync_src_file" "$sync_upd_file"
+                if [ -n "$sync_prev_hash" ]; then
+                    printf '%s %s\n' "$sync_prev_hash" "$sync_rel" >> "$sync_tmp_hashes"
                 fi
-                if [ -n "$prev_hash" ] && [ "$dst_hash" != "$prev_hash" ]; then
-                    printf '      - %s (locally modified + upstream updated)\n' "$rel" >> "$TMP_PENDING"
+                if [ -z "$sync_prev_hash" ]; then
+                    printf '      - %s (existing local copy + upstream available)\n' "$sync_rel" >> "$sync_tmp_pending"
+                elif [ "$sync_dst_hash" != "$sync_prev_hash" ]; then
+                    printf '      - %s (locally modified + upstream updated)\n' "$sync_rel" >> "$sync_tmp_pending"
                 else
-                    printf '      - %s (upstream updated)\n' "$rel" >> "$TMP_PENDING"
+                    printf '      - %s (upstream updated)\n' "$sync_rel" >> "$sync_tmp_pending"
                 fi
-                PENDING_SCRIPTS=$((PENDING_SCRIPTS + 1))
+                sync_pending=$((sync_pending + 1))
             fi
         fi
-    done < "$TMP_LIST"
+    done < "$sync_tmp_list"
 
-    mv -f "$TMP_HASHES" "$HASH_MANIFEST"
-    rm -f "$TMP_LIST"
-    if [ "$PENDING_SCRIPTS" -eq 0 ] && [ -d "$UPDATES_DIR" ]; then
-        rm -rf "$UPDATES_DIR"
+    mv -f "$sync_tmp_hashes" "$sync_manifest"
+    rm -f "$sync_tmp_list"
+
+    if [ "$sync_new" -gt 0 ] || [ "$sync_applied" -gt 0 ]; then
+        echo "  [+] $sync_label synced in $sync_dst ($sync_new new, $sync_applied updated)"
+    elif [ "$sync_pending" -eq 0 ]; then
+        echo "  [+] $sync_label up to date in $sync_dst"
     fi
 
-    if [ "$NEW_SCRIPTS" -gt 0 ] || [ "$APPLIED_SCRIPTS" -gt 0 ]; then
-        echo "  [+] Scripts synced in $SCRIPTS_DST ($NEW_SCRIPTS new, $APPLIED_SCRIPTS updated)"
-    elif [ "$PENDING_SCRIPTS" -eq 0 ]; then
-        echo "  [+] Scripts up to date in $SCRIPTS_DST"
+    if [ "$sync_pending" -gt 0 ]; then
+        echo "  [!] Upstream updates available for $sync_pending $sync_label_lower file(s) (existing copies were NOT overwritten):"
+        cat "$sync_tmp_pending"
+        echo "      Staged in: $sync_updates_dir"
+        echo "      To apply:  ./install.sh $sync_flag  (or: bm --update $sync_flag)"
     fi
+    rm -f "$sync_tmp_pending"
+    SYNC_TMP_FILES=""
+}
 
-    if [ "$PENDING_SCRIPTS" -gt 0 ]; then
-        echo "  [!] Upstream updates available for $PENDING_SCRIPTS script(s) (existing copies were NOT overwritten):"
-        cat "$TMP_PENDING"
-        echo "      Staged in: $UPDATES_DIR"
-        echo "      To apply:  ./install.sh --update-scripts  (or: bm --update --update-scripts)"
-    fi
-    rm -f "$TMP_PENDING"
-fi
-
-TEMPLATES_SRC="$SCRIPT_DIR/defaults/templates"
-if [ -d "$TEMPLATES_SRC" ]; then
-    if [ "$OVERWRITE_CONFIG" = "true" ]; then
-        rm -rf "$CONFIG_DIR/templates"
-    elif [ -L "$CONFIG_DIR/templates" ]; then
-        rm -f "$CONFIG_DIR/templates"
-    fi
-    mkdir -p "$CONFIG_DIR/templates"
-    cp -Rf "$TEMPLATES_SRC"/. "$CONFIG_DIR/templates/"
-    echo "  [+] Installed templates -> $CONFIG_DIR/templates"
-fi
-
-LAYOUTS_SRC="$SCRIPT_DIR/defaults/layouts"
-if [ -d "$LAYOUTS_SRC" ]; then
-    if [ "$OVERWRITE_CONFIG" = "true" ]; then
-        rm -rf "$CONFIG_DIR/layouts"
-    elif [ -L "$CONFIG_DIR/layouts" ]; then
-        rm -f "$CONFIG_DIR/layouts"
-    fi
-    mkdir -p "$CONFIG_DIR/layouts"
-    cp -Rf "$LAYOUTS_SRC"/. "$CONFIG_DIR/layouts/"
-    echo "  [+] Installed layouts -> $CONFIG_DIR/layouts"
-fi
+sync_tracked_dir "Scripts" "script" "--update-scripts" "$SCRIPT_DIR/defaults/scripts" "$CONFIG_DIR/scripts" "$UPDATE_SCRIPTS"
+sync_tracked_dir "Templates" "template" "--update-templates" "$SCRIPT_DIR/defaults/templates" "$CONFIG_DIR/templates" "$UPDATE_TEMPLATES"
+sync_tracked_dir "Layouts" "layout" "--update-layouts" "$SCRIPT_DIR/defaults/layouts" "$CONFIG_DIR/layouts" "$UPDATE_LAYOUTS"
 
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then

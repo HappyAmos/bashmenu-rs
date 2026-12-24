@@ -51,7 +51,7 @@ bashedit path/to/file.txt
 | `--spell` | `false` | Enable live inline spell checking (`F10` toggles). |
 | `-N`, `--no-save` | `false` | Load config normally, but block all file, swap, dictionary, and config saves. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 

@@ -320,7 +320,7 @@ fn test_parse_production_shortcuts_yml_and_inline_param() {
 
     let cfg = load_shortcuts(&fixture).expect("Failed to parse shortcuts.yml fixture");
     assert_eq!(cfg.leader_key, "ctrl+space");
-    assert_eq!(cfg.leader_timeout_ms, 1500);
+    assert_eq!(cfg.leader_timeout_ms, 5000);
     assert!(cfg.show_leader_hint);
     assert!(!cfg.shortcuts.is_empty());
 
