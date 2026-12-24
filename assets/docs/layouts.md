@@ -395,11 +395,13 @@ built-in defaults (`24h`, `seconds: true`, `blink: true`, `font: led`,
 
 ### `<object type="plugin" />` HTML Fragments
 
-Menu layouts can embed external HTML plugin fragments inside a `<td>` or directly
-in `<body>`:
+Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
+(without `<tr><td>`), inside `<tr><td>`, or directly in `<body>`:
 
 ```html
-<object type="plugin" name="otd.html" />
+<tbody id="plugins" border="theme">
+  <object type="plugin" name="otd.html" />
+</tbody>
 ```
 
 - **Fragment resolution:** Accepts `name`, `src`, or `data` and automatically
@@ -418,17 +420,30 @@ in `<body>`:
 ```
 
 - **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
-  `flex`, `border`, `align`, `data-if`, `token` / `color-token`, `tint` /
-  `tint-opacity`, `tint-color`, `tint-borders`, and `refresh` (cache lifetime in
-  seconds, default `300`; `0` refreshes on every tick).
+  `expanded-max-height`, `flex`, `border`, `align`, `data-if`, `token` /
+  `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`, and
+  `refresh` (cache lifetime in seconds, default `300`; `0` refreshes on every
+  tick).
 - **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
   `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
   `color-token` and `align`), plain text, and `{plugin:<script>}` placeholders.
-- **Theme overrides (`widget-plugins.<id>`):** Any attribute declared on the
-  plugin's `<div>` wrapper can be overridden per theme under
-  `widget-plugins.<id>` in `bashmenu.themes` (editable in `themeedit` under
-  `Widgets:` -> `<plugin-id>`). Theme values take precedence over the HTML
-  fragment's `<div>` defaults at render and execution time.
+- **Overrides & `<tbody>` collapsing:** `<object type="plugin" ... />` (and an
+  enclosing single-plugin `<tbody>`) accepts `border`, `height` / `flex`,
+  `min-height`, `max-height`, `expanded-max-height`, `align`, `data-if`,
+  `token` / `color-token`, `tint` / `tint-opacity`, and `tint-color` overrides.
+  When a `<tbody>` wraps a single direct `<object type="plugin" />`, it
+  collapses into that plugin section; if it wraps multiple `<object
+  type="plugin" />` tags or `<tr>` rows, `<tbody>`'s `border` and `tint` stay
+  on the outer wrapper instead.
+- **Attribute precedence (highest to lowest):**
+  1. Theme `widget-plugins.<id>` (`bashmenu.themes`)
+  2. Explicit attributes on `<object type="plugin" ... />`
+  3. Explicit attributes on an enclosing single-plugin `<tbody>`
+  4. Plugin fragment `<div>` defaults (for example, `otd.html`)
+- **`themeedit` integration:** Merged layout/style attributes from the `<div>`,
+  a collapsed `<tbody>`, and `<object type="plugin" />` (excluding `id`,
+  `type`, `name`, `src`, `data`, and `width`) appear in `themeedit` under
+  `Widgets:` -> `<plugin-id>`.
 
 <a id="layout-placeholders"></a>
 ### Dynamic `{menu.*}` & Safe Placeholders (`menu*.html`)

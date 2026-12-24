@@ -157,11 +157,13 @@ stays blank for non-color tokens or category headings.
     `widget-clocks` entries automatically).
   - **Plugin widget controls (`<plugin-id>` sub-groups):** Each detected
     `<object type="plugin" />` (or saved `widget-plugins.<id>` entry) gets a
-    collapsible `<plugin-id>` dropdown under `Widgets:` listing every non-`id`
-    attribute from its `<div>` wrapper (kept separate from `Colors:` ->
-    `Tinted (N):`). Inherited attributes show `<default> (layout)`. Press
-    `Enter`, `Space`, or click to open the Color Picker for `tint-color`, cycle
-    presets for `tint`, `tint-opacity`, `tint-borders`, `token`,
+    collapsible `<plugin-id>` dropdown under `Widgets:` listing merged
+    layout/style attributes from its `<div>` wrapper, any collapsed enclosing
+    single-plugin `<tbody>`, and the `<object type="plugin" />` tag (excluding
+    `id`, `type`, `name`, `src`, `data`, and `width`, and kept separate from
+    `Colors:` -> `Tinted (N):`). Inherited attributes show `<default> (layout)`.
+    Press `Enter`, `Space`, or click to open the Color Picker for `tint-color`,
+    cycle presets for `tint`, `tint-opacity`, `tint-borders`, `token`,
     `color-token`, `active-token`, `align`, and `border`, or open an input
     dialog for other attributes (such as `height` or `refresh`). Press
     `Delete` to reset any attribute to its layout default (pruning empty

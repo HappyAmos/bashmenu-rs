@@ -1449,16 +1449,16 @@ Executes the command in the background and streams output in real time into an i
 .B Interactive Mode (interactive: true / execution_mode: interactive):
 Runs an interactive subprocess session inside a floating pseudo-terminal (PTY) with VT100 terminal emulation in the streaming modal frame.
 .SS Background HTML Plugin Fragments & Plugin Creation
-HA Bash Menu runs background plugin scripts asynchronously via HTML plugin fragments embedded in menu layouts with \fB<object type="plugin" name="<file>.html" />\fR (also accepts \fBsrc\fR or \fBdata\fR, and appends \fI.html\fR automatically). Fragments are resolved from \fI{config_dir}/plugins/\fR or \fIdefaults/plugins/\fR (single filenames only; paths containing \fB/\fR, \fB\\\fR, or \fB..\fR are rejected).
+HA Bash Menu runs background plugin scripts asynchronously via HTML plugin fragments embedded directly inside \fB<tbody>\fR, inside \fB<tr><td>\fR, or directly in \fB<body>\fR with \fB<object type="plugin" name="<file>.html" />\fR (also accepts \fBsrc\fR or \fBdata\fR, and appends \fI.html\fR automatically). Fragments are resolved from \fI{config_dir}/plugins/\fR or \fIdefaults/plugins/\fR (single filenames only; paths containing \fB/\fR, \fB\\\fR, or \fB..\fR are rejected).
 .IP \(bu 2
 .B Asynchronous Execution & Caching:
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
-.B Wrapper Attributes & Inner Elements:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to filename stem), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBflex\fR, \fBborder\fR, \fBalign\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR. Inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR placeholders.
+.B Wrapper Attributes, Inner Elements & Precedence:
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to filename stem), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBalign\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR. When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults.
 .IP \(bu 2
 .B Per-Theme Overrides (widget-plugins):
-Any attribute declared on the plugin's \fB<div>\fR wrapper can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR (and edited interactively in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR). Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).
+Merged layout/style attributes (from \fB<div>\fR, a collapsed \fB<tbody>\fR, and \fB<object>\fR, excluding \fBid\fR, \fBtype\fR, \fBname\fR, \fBsrc\fR, \fBdata\fR, and \fBwidth\fR) appear in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR and can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR. Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).
 .PP
 .B Creating & Embedding a Custom Plugin Fragment:
 Write an executable script in \fIscripts_dir\fR (e.g. \fIscripts/otd.sh\fR) outputting BBCode-formatted text to stdout, create \fIplugins/otd.html\fR, and embed \fB<object type="plugin" name="otd.html" />\fR in your layout:
