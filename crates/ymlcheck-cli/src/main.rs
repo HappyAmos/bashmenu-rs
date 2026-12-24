@@ -564,6 +564,50 @@ fn validate_theme_file(path: &Path) -> bool {
                 }
             }
         }
+
+        // Validate widget-clock overrides if configured
+        if let Some(wc) = &theme.widget_clock {
+            if let Some(fmt) = &wc.format {
+                let norm = fmt.trim().to_ascii_lowercase();
+                if !matches!(norm.as_str(), "12h" | "24h") {
+                    errors.push(format!(
+                        "'{}.widget-clock.format': Unknown format '{}' (expected '12h' or '24h')",
+                        name, fmt
+                    ));
+                }
+            }
+            if let Some(font) = &wc.font {
+                if bashmenu_tui::big_font::BigFontStyle::parse(font).is_none() {
+                    errors.push(format!(
+                        "'{}.widget-clock.font': Unknown font '{}' (expected mini, thin, led, led-bold, block, compact, or tall)",
+                        name, font
+                    ));
+                }
+            }
+            if let Some(align) = &wc.align {
+                let norm = align.trim().to_ascii_lowercase();
+                if !matches!(
+                    norm.as_str(),
+                    "left" | "center" | "centre" | "middle" | "right" | "start" | "end" | "auto"
+                ) {
+                    errors.push(format!(
+                        "'{}.widget-clock.align': Unknown align '{}' (expected left, center, right, start, end, or auto)",
+                        name, align
+                    ));
+                }
+            }
+            if let Some(tok) = &wc.color_token {
+                let norm = tok.trim().to_ascii_lowercase();
+                if bashmenu_tui::layout::canonical_layout_token_key(Some(norm.as_str())).is_none()
+                    && !valid_base.contains(norm.as_str())
+                {
+                    errors.push(format!(
+                        "'{}.widget-clock.color-token': Unknown color token '{}'",
+                        name, tok
+                    ));
+                }
+            }
+        }
     }
 
     if !errors.is_empty() {

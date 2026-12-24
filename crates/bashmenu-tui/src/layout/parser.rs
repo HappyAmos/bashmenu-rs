@@ -558,7 +558,8 @@ pub fn parse_layout_template(
                     let obj_align = extract_html_align(&attrs);
                     let obj_overflow = parse_overflow(html_attr(&attrs, "overflow"));
                     let obj_data_if = non_empty_attr(&attrs, "data-if");
-                    let obj_token = non_empty_attr(&attrs, "token");
+                    let obj_token = non_empty_attr(&attrs, "token")
+                        .or_else(|| non_empty_attr(&attrs, "color-token"));
                     let obj_active_token = non_empty_attr(&attrs, "active-token");
                     let obj_border = parse_section_border(html_attr(&attrs, "border"));
                     let obj_title = non_empty_attr(&attrs, "title");

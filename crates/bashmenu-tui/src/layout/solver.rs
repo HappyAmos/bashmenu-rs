@@ -450,8 +450,23 @@ pub fn solve_section_tree<'a, F>(
 where
     F: Fn(&SectionDef) -> SectionEval,
 {
+    solve_section_tree_with_styles(area, sections, dir, None, eval_sec)
+}
+
+/// Like [`solve_section_tree`], but also applies per-theme `widget-clock:`
+/// overrides from `styles` when sizing `width="auto"` clock cells.
+pub fn solve_section_tree_with_styles<'a, F>(
+    area: Rect,
+    sections: &'a [SectionDef],
+    dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
+    eval_sec: &F,
+) -> Vec<SolvedTreeNode<'a>>
+where
+    F: Fn(&SectionDef) -> SectionEval,
+{
     let mut out = Vec::new();
-    solve_section_tree_into(area, sections, dir, eval_sec, &mut out);
+    solve_section_tree_into(area, sections, dir, styles, eval_sec, &mut out);
     out
 }
 
@@ -459,6 +474,7 @@ fn solve_section_tree_into<'a, F>(
     area: Rect,
     sections: &'a [SectionDef],
     dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
     eval_sec: &F,
     out: &mut Vec<SolvedTreeNode<'a>>,
 ) where
@@ -529,7 +545,7 @@ fn solve_section_tree_into<'a, F>(
                                 .any(|c| c.tint.is_some() || c.tint_color.is_some())
                             {
                                 for (c_idx, cell_rect) in
-                                    solve_row_cells_2d(row_rect, &row.cells, dir)
+                                    solve_row_cells_2d(row_rect, &row.cells, dir, styles)
                                 {
                                     if cell_rect.width == 0 || cell_rect.height == 0 {
                                         continue;
@@ -597,7 +613,7 @@ fn solve_section_tree_into<'a, F>(
                 });
             }
 
-            let solved_cells = solve_row_cells_2d(row_rect, &row.cells, dir);
+            let solved_cells = solve_row_cells_2d(row_rect, &row.cells, dir, styles);
 
             for (c_idx, cell_rect) in solved_cells {
                 if cell_rect.width == 0 || cell_rect.height == 0 {
@@ -619,7 +635,14 @@ fn solve_section_tree_into<'a, F>(
                         });
                     }
                     let child_area = inset_by_section_border(cell_rect, orig_cell.border);
-                    solve_section_tree_into(child_area, &orig_cell.children, dir, eval_sec, out);
+                    solve_section_tree_into(
+                        child_area,
+                        &orig_cell.children,
+                        dir,
+                        styles,
+                        eval_sec,
+                        out,
+                    );
                 } else {
                     out.push(SolvedTreeNode::LeafCell {
                         cell: orig_cell,
@@ -635,7 +658,12 @@ fn solve_section_tree_into<'a, F>(
 
 /// Solves horizontal cell widths for a 2D table row, reserving natural width for
 /// rigid `width="auto"` columns before distributing remaining space to flex cells.
-fn solve_row_cells_2d(row_rect: Rect, cells: &[CellDef], dir: TextDir) -> Vec<(usize, Rect)> {
+fn solve_row_cells_2d(
+    row_rect: Rect,
+    cells: &[CellDef],
+    dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
+) -> Vec<(usize, Rect)> {
     let mut natural_widths: Vec<Option<u16>> = Vec::with_capacity(cells.len());
     let mut eff_cells: Vec<CellDef> = Vec::with_capacity(cells.len());
     let mut flex_count: u16 = 0;
@@ -645,7 +673,7 @@ fn solve_row_cells_2d(row_rect: Rect, cells: &[CellDef], dir: TextDir) -> Vec<(u
     for c in cells {
         let mut cloned = c.clone();
         let nat_w = if cloned.width == SizeSpec::Auto {
-            super::natural_cell_content_width(c, None)
+            super::natural_cell_content_width_with_styles(c, None, styles)
         } else {
             None
         };

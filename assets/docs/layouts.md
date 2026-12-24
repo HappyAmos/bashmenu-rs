@@ -293,7 +293,7 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | :--- | :--- | :--- |
 | `type` | slot name | Required modal slot name (also accepts `data-slot`). |
 | `data` | string | Optional payload hint associated with the slot. |
-| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `active-token`, `border`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to the same attributes on `<td>` / `<tbody>`. |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `color-token`, `active-token`, `border`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<td>` / `<tbody>` (`color-token` aliases `token`). |
 
 - **`scrollbar="true|false"`:** Explicitly enables or disables the vertical
   scrollbar for a modal slot on `<td>`, `<th>`, `<col>`, or an `<object>`
@@ -372,7 +372,14 @@ built-in `{clock}` modal. Supported attributes:
 | `format` | `12h`, `24h` | `24h` | 12-hour or 24-hour clock display. |
 | `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
 | `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
-| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits when height >= `5`. |
+| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits when height >= `4` (fits `mini`/`thin` at `4` rows, `led`+ at `5`). |
+| `token` / `color-token` | theme token name | `accent` | Theme color token used for clock digits (`color-token` aliases `token`). |
+
+Per-theme `widget-clock:` settings in `bashmenu.themes` override matching HTML
+`<object type="clock" />` attributes (and resize `#clock` automatically in both
+1D and 2D layout solving), falling back to HTML attributes and then built-in
+defaults (`24h`, `seconds: true`, `blink: true`, `font: led`, `date: false`,
+`align: left`, `color-token: accent`).
 
 ### `<object type="banner" />` Attributes
 
