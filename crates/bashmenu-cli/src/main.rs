@@ -2395,6 +2395,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -2538,6 +2542,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -4957,6 +4965,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
