@@ -5,32 +5,33 @@
   <title>{menu.title}</title>
 </head>
 <body border="theme" shadow="theme" padding="1 2 0 2">
+  <tbody id="header" height="5">
+    <tr>
+      <td colspan="5" align="center" token="text">
+        <object type="banner" font="led" text="{menu.title}" align="left" token="tag" />
+      </td>
+    </tr>
+  </tbody>
   <table width="100%" height="100%">
-    <!-- Vertical menu carousel: selected item stays centered; add visible-siblings="2" to cap visible neighbors -->
-    <tbody id="menu" flex="1" scroll="vertical-carousel" wrap="true">
+    <!-- Primary scrollable menu items -->
+    <tbody id="menu" height="auto" scroll="vertical">
       <tr data-for="item" data-when="item" token="text" active-token="highlight">
         <td data-slot="indicator" width="0"></td>
         <td data-slot="icon" width="4"></td>
         <td data-slot="shortcut" width="6"></td>
         <td data-slot="label" flex="1" overflow="marquee"></td>
+        <td data-slot="tag" flex="1" align="end" overflow="marquee" data-if="has_tag"></td>
       </tr>
       <tr data-for="item" data-when="divider" token="divider">
-        <td colspan="4"><hr char="{theme.divider.char}" length="{theme.divider.length}" /></td>
+        <td colspan="5"><hr char="{theme.divider.char}" length="{theme.divider.length}" /></td>
       </tr>
     </tbody>
 
-    <!-- Decoupled active-item [...] tag readout (outer brackets stripped); move above #menu if preferred -->
-    <tbody id="active_tag" height="1">
-      <tr>
-        <td colspan="4" data-slot="active_tag" align="center" token="accent" overflow="marquee"></td>
-      </tr>
-    </tbody>
+    <tbody id="spacer" flex="1" />
 
-    <!-- Optional user/plugin rows -->
-    <tbody id="plugins" height="auto" data-if="has_plugins">
-      <tr data-for="plugin" token="plugin">
-        <td colspan="4" data-slot="plugin_row" overflow="marquee"></td>
-      </tr>
+    <!-- Optional user/plugin rows (e.g. OTD, system stats) -->
+    <tbody id="plugins" height="auto" data-if="has_plugins" tint="0%" border="theme">
+        <object type="plugin" name="otd.html" />
     </tbody>
 
     <!-- Flexible, vertically expandable Help & Status gutter -->

@@ -456,6 +456,121 @@ impl Default for WallpaperConfig {
     }
 }
 
+/// Per-theme configuration for an `<object type="clock" ... />` widget (`widget-clocks.<id>`).
+///
+/// Any field left `None` inherits the attribute declared in the active HTML layout
+/// (or the built-in clock default when omitted in the layout as well).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct WidgetClockConfig {
+    /// Time format (`"12h"` or `"24h"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+
+    /// Whether to display seconds (`true`/`false`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<bool>,
+
+    /// Whether colons blink on odd seconds (`true`/`false`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blink: Option<bool>,
+
+    /// Font style name (`"system"`, `"mini"`, `"thin"`, `"led"`, `"led-bold"`, `"block"`, `"compact"`, `"tall"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+
+    /// Whether to display the date line underneath the clock (`true`/`false`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<bool>,
+
+    /// Horizontal alignment (`"left"`, `"center"`, `"right"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+
+    /// Theme color token name for the clock digits (e.g., `"accent"`, `"title"`, `"text"`).
+    #[serde(rename = "color-token", skip_serializing_if = "Option::is_none")]
+    pub color_token: Option<String>,
+
+    /// Timezone override (`"local"`, `"UTC"`, `"UTC-5"`, `"America/New_York"`, etc.).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+}
+
+impl WidgetClockConfig {
+    /// Returns `true` when no clock overrides are configured.
+    pub fn is_empty(&self) -> bool {
+        self.format.is_none()
+            && self.seconds.is_none()
+            && self.blink.is_none()
+            && self.font.is_none()
+            && self.date.is_none()
+            && self.align.is_none()
+            && self.color_token.is_none()
+            && self.timezone.is_none()
+    }
+}
+
+/// Deserializes a YAML/JSON map whose values may be strings, numbers, or booleans into
+/// `BTreeMap<String, String>`.
+fn deserialize_string_scalar_map<'de, D>(
+    deserializer: D,
+) -> std::result::Result<std::collections::BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?;
+    let mut out = std::collections::BTreeMap::new();
+    for (k, v) in raw {
+        let s = match v {
+            serde_json::Value::String(s) => s,
+            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Null => continue,
+            other => {
+                return Err(serde::de::Error::custom(format!(
+                    "expected scalar string/number/bool for plugin attribute '{k}', got {other}"
+                )));
+            }
+        };
+        out.insert(k, s);
+    }
+    Ok(out)
+}
+
+/// Per-theme overrides for a `<object type="plugin" ... />` fragment (`widget-plugins.<id>`).
+///
+/// Keys match attributes declared on the plugin fragment's root `<div>` wrapper
+/// (e.g. `height`, `tint`, `tint-color`, `tint-borders`, `token`, `refresh`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(transparent)]
+pub struct WidgetPluginConfig {
+    /// Attribute overrides keyed by attribute name (accepts YAML strings, numbers, or bools).
+    #[serde(deserialize_with = "deserialize_string_scalar_map")]
+    pub attrs: std::collections::BTreeMap<String, String>,
+}
+
+impl WidgetPluginConfig {
+    /// Returns `true` when no plugin attribute overrides are configured.
+    pub fn is_empty(&self) -> bool {
+        self.attrs.is_empty()
+    }
+}
+
+/// Per-ID HTML section tint overrides (`tints.<id>`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct TintConfig {
+    /// Tint opacity percentage (`0..=100`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<u8>,
+
+    /// Tint color token name or literal color string (e.g. `"shadow"`, `"#000000"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+
+    /// Per-section override for whether the tint also covers section border glyphs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint_borders: Option<bool>,
+}
+
 /// Wallpaper configuration setting representation in YAML (string path or full config map)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
@@ -592,6 +707,30 @@ pub struct Theme {
     /// Whether menu dividers are displayed by default for this theme (defaults to `true`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_dividers: Option<bool>,
+
+    /// Whether section `tint` overlays also cover section border glyphs (defaults to `true`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint_borders: Option<bool>,
+
+    /// Per-ID HTML section tint overrides (`tints.<id>.opacity`, `color`, `tint_borders`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tints: Option<HashMap<String, TintConfig>>,
+
+    /// Per-theme `<object type="clock" />` widget overrides (`widget-clocks.<id>`)
+    #[serde(
+        rename = "widget-clocks",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub widget_clocks: Option<std::collections::BTreeMap<String, WidgetClockConfig>>,
+
+    /// Per-theme `<object type="plugin" />` widget overrides (`widget-plugins.<id>`)
+    #[serde(
+        rename = "widget-plugins",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub widget_plugins: Option<std::collections::BTreeMap<String, WidgetPluginConfig>>,
 
     /// Window borders and frame glyphs
     #[serde(skip_serializing_if = "Option::is_none")]

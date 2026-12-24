@@ -17,9 +17,12 @@
 ## Overview
 
 `themeedit` is a split-screen visual editor for `bashmenu.themes`. The left
-sidebar organizes settings under four collapsible headings (`Theme:`,
-`Layouts:`, `Colors:`, and `Borders:`, all collapsed on startup); the right
-pane shows live previews of how those values render across BashMenu tools.
+sidebar organizes settings under four core collapsible headings (`Theme:`,
+`Layouts:`, `Colors:`, and `Borders:`, all collapsed on startup), plus a
+`Widgets:` heading that appears when the active menu layout uses
+`<object type="clock" />` or `<object type="plugin" />` (or `widget-clocks:` /
+`widget-plugins:` is set on the theme). The right pane shows live previews of
+how those values render across BashMenu tools.
 
 ![Preview of ThemeEdit](../images/themeedit.png)
 
@@ -43,7 +46,7 @@ themeedit --theme dracula
 | `-L`, `--locale` | `<CODE>` | Override active display locale. |
 | `-N`, `--no-save` | — | Load config normally, but block all saves (`BASHMENU_NO_SAVE=1`). |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -57,7 +60,8 @@ tool's active HTML layout; `8:Syntax` previews code highlighting):
 1. `1:Menu` (base theme tokens; uses the real `MenuView` engine for both
    rendering and click-to-token hit-testing across all HTML layouts,
    including standard, RTL, compact, centered, top-status, vertical and
-   horizontal carousels, custom `align`/`border`/slot order, and any
+   horizontal carousels, custom `align`/`border`/slot order, HTML `<tbody>`
+   `tint`/`tint-color` overlays with or without a wallpaper, and any
    `display_*` toggle combination)
 2. `2:Editor` (`bashedit` overrides via active `bashedit` HTML layout)
 3. `3:Modals` (`modals` overrides via active `modal` HTML layout)
@@ -68,7 +72,24 @@ tool's active HTML layout; `8:Syntax` previews code highlighting):
 8. `8:Syntax` (`syntax` highlighting overrides)
 
 Click any element in the preview pane to jump to its token, or right-click
-to sample a cell color with the eyedropper.
+to sample a cell color with the eyedropper (assigns to any selected color
+token or `<id> Color` entry). In the `1:Menu` preview, clicking empty
+background inside any tintable HTML region—even at `0%` opacity—expands
+`Colors:` -> `Tinted (N):` and selects `<id> Opacity`, clicking any live
+`<object type="clock" />` widget expands `Widgets:` -> `<clock-id>` and selects
+its first attribute (`Format`), clicking an `<object type="plugin" />` region
+expands `Widgets:` -> `<plugin-id>` and selects its first attribute, and
+clicking text, items, borders, titles, dividers, or gutters selects those
+tokens.
+
+When the preview pane is at least 8 rows tall, its bottom row displays an
+`HTML tokens:` reference line whenever a color token is selected via
+sidebar click, keyboard navigation, or preview-pane click. It lists every
+HTML layout `token="..."` attribute name mapped to that color (for example,
+`highlight, highlight_text, selected` for `Highlight Color`, or
+`gutter, status_text` for `Gutter Color`), displays `HTML tokens: (none)`
+for unmapped color keys such as syntax highlighting or toast colors, and
+stays blank for non-color tokens or category headings.
 
 ![Preview of syntax tab](../images/themeedit-syntax.png)
 
@@ -94,13 +115,59 @@ to sample a cell color with the eyedropper.
   `Mouse Settings`, `Calculator Layout`, and `Clock Layout`). Matching
   `settings.*_layout` keys in `bashmenu.yml` override theme choices unless set
   to `"[ default ] (inherit)"`. See [layouts.md](layouts.md).
-- **Display Toggles (`Theme` category):** Toggle `Display Indicator`,
-  `Display Icon`, `Display Shortcut`, and `Display Divider` between `true`
-  and `false` to set the theme's menu display defaults live in the
-  `1:Menu` preview, or press `Delete` to reset any toggle to its default
-  (`true`). `Display Divider` (`display_dividers`) affects only user menu
-  divider items in `#menu`; standalone layout `<hr />` dividers and plugin
-  divider rows in `#plugins` remain visible when it is `false`.
+- **Display & Border Toggles (`Theme:` category):** Toggle
+  `Display Indicator`, `Display Icon`, `Display Shortcut`,
+  `Display Divider`, and `Tint Borders` (`tint_borders`) between `true` and
+  `false` to update the `1:Menu` preview live, or press `Delete` to reset
+  any toggle to its default (`true`). `Display Divider` (`display_dividers`)
+  affects only user menu divider items in `#menu`; standalone layout `<hr />`
+  dividers and plugin divider rows in `#plugins` remain visible when it is
+  `false`. `Tint Borders` controls globally whether HTML `tint` overlays
+  also cover section border glyphs.
+- **Per-ID Tint Controls (`Colors:` -> `Tinted (N):`):** When the active
+  menu layout has tintable regions (or the theme stores `tints` entries), a
+  collapsible `Tinted (N):` sub-group lists each region ID with three
+  controls:
+  - `<id> Opacity`: Press `+` / `=` or `-` / `_` to step opacity by `5%`,
+    `Enter` / `Space` to cycle presets (`0%`, `15%`, `25%`, `35%`, `50%`,
+    `65%`, `80%`, `100%`), or `Delete` to reset to the layout default.
+  - `<id> Color`: Press `Enter` / `Space` to open the Color Picker,
+    right-click in the preview pane to apply the Color Dropper color, or
+    press `Delete` to reset to the layout default.
+  - `<id> Borders`: Press `Enter` / `Space` to cycle `auto` (global
+    `tint_borders`), `false`, and `true`, or `Delete` to reset to `auto`.
+- **Widget Controls (`Widgets:` category):** Automatically appears when the
+  active menu layout includes `<object type="clock" />` or
+  `<object type="plugin" />` (or the theme already defines `widget-clocks:` or
+  `widget-plugins:`).
+  - **Clock controls (`<clock-id>` sub-groups):** Each detected
+    `<object type="clock" />` (or saved `widget-clocks.<id>` entry) gets a
+    collapsible `<clock-id>` sub-group under `Widgets:` (using `<object id="...">`
+    lowercased, or `clock`, `clock_2`, … when omitted). Each clock lists
+    `Format` (`12h` / `24h`), `Seconds` (`true` / `false`), `Blink` (`true` /
+    `false`), `Font` (`system`, `mini`, `thin`, `led`, `led-bold`, `block`,
+    `compact`, `tall`), `Date` (`true` / `false`), `Align` (`left`, `center`,
+    `right`), `Color Token` (`accent`, `title`, `text`, `highlight`,
+    `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), and `Timezone`
+    (`local` / `auto`, fixed UTC offsets like `UTC` or `UTC-5`, or IANA zone
+    names like `America/New_York`). Inherited fields show `<default> (auto)`
+    (or `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
+    cycle values (or edit `Timezone` inline, leaving blank to reset), or
+    `Delete` to reset a field to the layout default (pruning empty
+    `widget-clocks` entries automatically).
+  - **Plugin widget controls (`<plugin-id>` sub-groups):** Each detected
+    `<object type="plugin" />` (or saved `widget-plugins.<id>` entry) gets a
+    collapsible `<plugin-id>` dropdown under `Widgets:` listing merged
+    layout/style attributes from its `<div>` wrapper, any collapsed enclosing
+    single-plugin `<tbody>`, and the `<object type="plugin" />` tag (excluding
+    `id`, `type`, `name`, `src`, `data`, and `width`, and kept separate from
+    `Colors:` -> `Tinted (N):`). Inherited attributes show `<default> (layout)`.
+    Press `Enter`, `Space`, or click to open the Color Picker for `tint-color`,
+    cycle presets for `tint`, `tint-opacity`, `tint-borders`, `token`,
+    `color-token`, `active-token`, `align`, and `border`, or open an input
+    dialog for other attributes (such as `height` or `refresh`). Press
+    `Delete` to reset any attribute to its layout default (pruning empty
+    `widget-plugins` entries automatically).
 
 ![Preview of color-picker](../images/themeedit-color-picker.png)
 

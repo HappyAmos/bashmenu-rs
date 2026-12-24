@@ -24,6 +24,7 @@ Releases, then delegates installation to the bundle's ./install.sh.
 
 Options:
   -v, --version TAG       Install a specific release tag (e.g. v0.1.15; default: latest)
+      --testing           Install the rolling testing build (same as --version testing)
       --nightly           Install the rolling nightly pre-release (same as --version nightly)
       --weekly, --stable  Install the latest stable/weekly release (default)
       --target TRIPLE     Override detected Rust target triple
@@ -31,6 +32,8 @@ Options:
       --merge             Pass --merge to install.sh (merge new menu items)
       --update-menu       Pass --update-menu to install.sh
       --update-scripts    Pass --update-scripts to install.sh (apply pending script updates)
+      --update-layouts    Pass --update-layouts to install.sh (apply pending layout updates)
+      --update-templates  Pass --update-templates to install.sh (apply pending template updates)
       --overwrite         Pass --overwrite to install.sh (backs up ~/.config/bashmenu first)
   -y, --yes               Pass --yes to install.sh (non-interactive)
       --notify            Pass --notify to install.sh
@@ -50,6 +53,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --version=*)
             VERSION="${1#*=}"
+            shift
+            ;;
+        --testing)
+            VERSION="testing"
             shift
             ;;
         --nightly)
@@ -72,7 +79,7 @@ while [ "$#" -gt 0 ]; do
             TARGET_OVERRIDE="${1#*=}"
             shift
             ;;
-        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--update-scripts|--overwrite|-y|--yes|--notify)
+        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--update-scripts|--update-layouts|--update-templates|--overwrite|-y|--yes|--notify)
             INSTALL_ARGS="$INSTALL_ARGS $1"
             shift
             ;;

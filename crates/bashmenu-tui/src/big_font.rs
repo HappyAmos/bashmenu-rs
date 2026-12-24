@@ -3,7 +3,9 @@
 //! Powers `<object type="clock" />`, `<object type="banner" />`, and the
 //! built-in `{clock}` modal (`Clock` / `Stopwatch` / `Timer`).
 //!
-//! Five named styles are supported:
+//! Seven named styles are supported:
+//! - **`mini`** (alias `small`, `3row`) — 3 rows tall, compact half-block (`█▀▄ `, bare-TTY safe)
+//! - **`thin`** (alias `line`, `wire`) — 3 rows tall, cap-aligned box-drawing line-art
 //! - **`led`** — 4 rows tall, crisp 1-pixel 7-segment digital LED (`█▀▄ `, bare-TTY safe)
 //! - **`led-bold`** — 4 rows tall, chunky 2-pixel 7-segment digital LED (`█▀▄ `, bare-TTY safe)
 //! - **`block`** (alias `half`) — 4 rows tall, bold retro half-block (`█▀▄ `, bare-TTY safe)
@@ -13,6 +15,12 @@
 /// Named big-font rendering styles for HTML `<object>` widgets and `{clock}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BigFontStyle {
+    /// Plain single-row terminal text (1 row tall).
+    System,
+    /// Compact 3-row half-block font (bare-TTY safe).
+    Mini,
+    /// Cap-aligned 3-row box-drawing line-art font.
+    Thin,
     /// Crisp 1-pixel 7-segment digital LED (4 rows tall, bare-TTY safe).
     #[default]
     Led,
@@ -30,6 +38,9 @@ impl BigFontStyle {
     /// Parses a named font style (case-insensitive, with friendly aliases).
     pub fn parse(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "system" | "plain" | "normal" | "tiny" | "1row" => Some(Self::System),
+            "mini" | "small" | "3row" | "half-mini" => Some(Self::Mini),
+            "thin" | "line" | "wire" => Some(Self::Thin),
             "led" | "7seg" | "digital" => Some(Self::Led),
             "led-bold" | "led_bold" | "ledbold" => Some(Self::LedBold),
             "block" | "half" | "half-block" => Some(Self::Block),
@@ -47,6 +58,9 @@ impl BigFontStyle {
     /// Canonical lowercase name of this font style.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::System => "system",
+            Self::Mini => "mini",
+            Self::Thin => "thin",
             Self::Led => "led",
             Self::LedBold => "led-bold",
             Self::Block => "block",
@@ -55,20 +69,25 @@ impl BigFontStyle {
         }
     }
 
-    /// Cycles to the next font style (`Led -> LedBold -> Block -> Compact -> Tall -> Led`).
+    /// Cycles to the next font style (`System -> Mini -> Thin -> Led -> LedBold -> Block -> Compact -> Tall -> System`).
     pub const fn next(self) -> Self {
         match self {
+            Self::System => Self::Mini,
+            Self::Mini => Self::Thin,
+            Self::Thin => Self::Led,
             Self::Led => Self::LedBold,
             Self::LedBold => Self::Block,
             Self::Block => Self::Compact,
             Self::Compact => Self::Tall,
-            Self::Tall => Self::Led,
+            Self::Tall => Self::System,
         }
     }
 
     /// Terminal row height required by this font style.
     pub const fn row_height(self) -> usize {
         match self {
+            Self::System => 1,
+            Self::Mini | Self::Thin => 3,
             Self::Tall => 7,
             Self::Led | Self::LedBold | Self::Block | Self::Compact => 4,
         }
@@ -120,6 +139,16 @@ pub fn render_big_text_with_options(
         return vec![String::new(); style.row_height()];
     }
     match style {
+        BigFontStyle::System => {
+            let plain = if hide_colons {
+                text.replace(':', " ")
+            } else {
+                text.to_string()
+            };
+            vec![plain]
+        }
+        BigFontStyle::Mini => render_3row_from_fn(text, mini_glyph, hide_colons),
+        BigFontStyle::Thin => render_3row_from_fn(text, thin_glyph, hide_colons),
         BigFontStyle::Led => render_half_from_fn(text, led_thin_bitmap, hide_colons),
         BigFontStyle::LedBold => render_half_from_fn(text, led_bold_bitmap, hide_colons),
         BigFontStyle::Block => render_half_from_fn(text, block_bitmap, hide_colons),
@@ -130,9 +159,10 @@ pub fn render_big_text_with_options(
 
 /// Renders `text` with responsive fallback so it never clips awkwardly inside
 /// `(max_width, max_height)`:
-/// 1. Tries `preferred` (downgrading `Tall` -> `Block` if `max_height < 7`).
-/// 2. If too wide for `max_width`, tries [`BigFontStyle::Compact`] (half width).
-/// 3. If still too wide or `max_height < 4`, falls back to plain single-line text.
+/// 1. Tries `preferred` (downgrading `Tall` -> `Block` if `max_height < 7`, and
+///    4/7-row fonts -> `Mini` when `max_height == 3`).
+/// 2. If too wide for `max_width` and `max_height >= 4`, tries [`BigFontStyle::Compact`].
+/// 3. If still too wide or `max_height < 3`, falls back to plain single-line text.
 pub fn render_big_text_fit(
     text: &str,
     preferred: BigFontStyle,
@@ -152,7 +182,7 @@ pub fn render_big_text_fit_with_blink(
 ) -> Vec<String> {
     let max_w = max_width as usize;
     let max_h = max_height as usize;
-    if max_h < 4 || max_w == 0 {
+    if preferred == BigFontStyle::System || max_h < 3 || max_w == 0 {
         let plain = if hide_colons {
             text.replace(':', " ")
         } else {
@@ -161,7 +191,9 @@ pub fn render_big_text_fit_with_blink(
         return vec![plain];
     }
 
-    let candidate = if preferred == BigFontStyle::Tall && max_h < 7 {
+    let candidate = if max_h == 3 && preferred.row_height() > 3 {
+        BigFontStyle::Mini
+    } else if preferred == BigFontStyle::Tall && max_h < 7 {
         BigFontStyle::Block
     } else {
         preferred
@@ -173,7 +205,7 @@ pub fn render_big_text_fit_with_blink(
         return lines;
     }
 
-    if candidate != BigFontStyle::Compact {
+    if max_h >= 4 && candidate != BigFontStyle::Compact {
         let compact = render_big_text_with_options(text, BigFontStyle::Compact, hide_colons);
         let compact_w = compact.iter().map(|l| l.chars().count()).max().unwrap_or(0);
         if compact_w <= max_w {
@@ -187,6 +219,155 @@ pub fn render_big_text_fit_with_blink(
         text.to_string()
     };
     vec![plain]
+}
+
+fn render_3row_from_fn(
+    text: &str,
+    lookup: fn(char) -> &'static [&'static str; 3],
+    hide_colons: bool,
+) -> Vec<String> {
+    let mut rows = vec![String::new(); 3];
+    let chars: Vec<char> = text.chars().collect();
+    for (idx, ch) in chars.iter().enumerate() {
+        let g = if hide_colons && *ch == ':' {
+            &["  ", "  ", "  "]
+        } else {
+            lookup(*ch)
+        };
+        for r in 0..3 {
+            rows[r].push_str(g[r]);
+            if idx + 1 < chars.len() {
+                rows[r].push(' ');
+            }
+        }
+    }
+    rows
+}
+
+fn mini_glyph(ch: char) -> &'static [&'static str; 3] {
+    match ch.to_ascii_uppercase() {
+        'A' => &["█▀█", "█▀█", "▀ ▀"],
+        'B' => &["█▀▄", "█▀▄", "▀▀ "],
+        'C' => &["█▀▀", "█  ", "▀▀▀"],
+        'D' => &["█▀▄", "█ █", "▀▀ "],
+        'E' => &["█▀▀", "█▀▀", "▀▀▀"],
+        'F' => &["█▀▀", "█▀▀", "▀  "],
+        'G' => &["█▀▀", "█ ▄", "▀▀▀"],
+        'H' => &["█ █", "█▀█", "▀ ▀"],
+        'I' => &["▀█▀", " █ ", "▀▀▀"],
+        'J' => &["  █", "▄ █", "▀▀▀"],
+        'K' => &["█ █", "█▀▄", "▀ ▀"],
+        'L' => &["█  ", "█  ", "▀▀▀"],
+        'M' => &["█▄ ▄█", "█ ▀ █", "▀   ▀"],
+        'N' => &["█▄ █", "█ ▀█", "▀  ▀"],
+        'O' => &["█▀█", "█ █", "▀▀▀"],
+        'P' => &["█▀█", "█▀▀", "▀  "],
+        'Q' => &["█▀█", "█▄█", "▀▀▄"],
+        'R' => &["█▀█", "█▀▄", "▀ ▀"],
+        'S' => &["█▀▀", "▀▀█", "▀▀▀"],
+        'T' => &["▀█▀", " █ ", " ▀ "],
+        'U' => &["█ █", "█ █", "▀▀▀"],
+        'V' => &["█ █", "█ █", " ▀ "],
+        'W' => &["█   █", "█ ▄ █", "▀▀ ▀▀"],
+        'X' => &["█ █", "▄▀▄", "▀ ▀"],
+        'Y' => &["█ █", "▀█▀", " ▀ "],
+        'Z' => &["▀▀█", "▄▀ ", "▀▀▀"],
+        '0' => &["█▀█", "█ █", "▀▀▀"],
+        '1' => &["▄█ ", " █ ", "▀▀▀"],
+        '2' => &["▀▀█", "█▀▀", "▀▀▀"],
+        '3' => &["▀▀█", " ▀█", "▀▀▀"],
+        '4' => &["█ █", "▀▀█", "  ▀"],
+        '5' => &["█▀▀", "▀▀█", "▀▀▀"],
+        '6' => &["█▀▀", "█▀█", "▀▀▀"],
+        '7' => &["▀▀█", "  █", "  ▀"],
+        '8' => &["█▀█", "█▀█", "▀▀▀"],
+        '9' => &["█▀█", "▀▀█", "▀▀▀"],
+        ':' => &["  ", "▄ ", "▀ "],
+        '.' => &[" ", " ", "▀"],
+        ',' => &[" ", " ", "▄"],
+        '-' => &["   ", "▀▀▀", "   "],
+        '_' => &["   ", "   ", "▀▀▀"],
+        '+' => &["   ", "▄█▄", " ▀ "],
+        '=' => &["   ", "▄▄▄", "▀▀▀"],
+        '/' => &["  ▄", " ▀ ", "▀  "],
+        '\\' => &["▄  ", " ▀ ", "  ▀"],
+        '(' => &["▄█", "█ ", "▀▄"],
+        ')' => &["█▄", " █", "▄▀"],
+        '!' => &["█", "█", "▀"],
+        '?' => &["▀▀█", " ▄▀", " ▀ "],
+        '$' => &["▄█▀", "▀█▄", " ▄▀"],
+        '&' => &["█▄ ", "█▄▀", "▀▄▀"],
+        '*' => &["▄ ▄", "▀█▀", "▀ ▀"],
+        '#' => &["▄█▄█▄", "▀█▀█▀", " ▀ ▀ "],
+        '%' => &["█ ▄", " ▀ ", "▀ █"],
+        '\'' => &["█", " ", " "],
+        '"' => &["█ █", "   ", "   "],
+        ' ' => &["  ", "  ", "  "],
+        _ => &["   ", "   ", "   "],
+    }
+}
+
+fn thin_glyph(ch: char) -> &'static [&'static str; 3] {
+    match ch.to_ascii_uppercase() {
+        'A' => &["┌─┐", "├─┤", "╵ ╵"],
+        'B' => &["┌─┐", "├─┤", "└─┘"],
+        'C' => &["┌──", "│  ", "└──"],
+        'D' => &["┌─╮", "│ │", "└─╯"],
+        'E' => &["┌──", "├─ ", "└──"],
+        'F' => &["┌──", "├─ ", "╵  "],
+        'G' => &["┌──", "│ ┐", "└─┘"],
+        'H' => &["╷ ╷", "├─┤", "╵ ╵"],
+        'I' => &["─┬─", " │ ", "─┴─"],
+        'J' => &["──┐", "  │", "└─┘"],
+        'K' => &["╷  ", "│╱ ", "╵╲ "],
+        'L' => &["╷  ", "│  ", "└──"],
+        'M' => &["┌┬┐", "│││", "┴ ┴"],
+        'N' => &["╷ ╷", "│╲│", "╵ ╵"],
+        'O' => &["┌─┐", "│ │", "└─┘"],
+        'P' => &["┌─┐", "├─┘", "╵  "],
+        'Q' => &["┌─┐", "│ │", "└─╲"],
+        'R' => &["┌─┐", "├─┘", "╵ ╲"],
+        'S' => &["┌──", "└─┐", "──┘"],
+        'T' => &["─┬─", " │ ", " ╵ "],
+        'U' => &["╷ ╷", "│ │", "└─┘"],
+        'V' => &["    ", "\\  /", " \\/ "],
+        'W' => &["╷ ╷", "│││", "└┴┘"],
+        'X' => &["╷ ╷", " ╳ ", "╵ ╵"],
+        'Y' => &["╷ ╷", "└┬┘", " ╵ "],
+        'Z' => &["──┐", " ╱ ", "└──"],
+        '0' => &["┌─┐", "│╱│", "└─┘"],
+        '1' => &[" ┐ ", " │ ", "─┴─"],
+        '2' => &["┌─┐", "┌─┘", "└──"],
+        '3' => &["┌─┐", " ─┤", "└─┘"],
+        '4' => &["╷ ╷", "└─┤", "  ╵"],
+        '5' => &["┌──", "└─┐", "──┘"],
+        '6' => &["┌──", "├─┐", "└─┘"],
+        '7' => &["──┐", "  │", "  ╵"],
+        '8' => &["┌─┐", "├─┤", "└─┘"],
+        '9' => &["┌─┐", "└─┤", "──┘"],
+        ':' => &["  ", "· ", "· "],
+        '.' => &[" ", " ", "·"],
+        ',' => &[" ", " ", "┐"],
+        '-' => &["   ", "───", "   "],
+        '_' => &["   ", "   ", "───"],
+        '+' => &[" ╷ ", "─┼─", " ╵ "],
+        '=' => &["   ", "═══", "   "],
+        '/' => &["  ╱", " ╱ ", "╱  "],
+        '\\' => &["╲  ", " ╲ ", "  ╲"],
+        '(' => &["┌ ", "│ ", "└ "],
+        ')' => &[" ┐", " │", " ┘"],
+        '!' => &["╷", "│", "·"],
+        '?' => &["┌─┐", " ┌┘", " · "],
+        '$' => &["┌─┐", "└─┐", "└─┘"],
+        '&' => &["┌─┐", "├─┤", "└─┘"],
+        '*' => &["╷ ╷", "╲┼╱", "╱ ╲"],
+        '#' => &["─┼─┼─", "─┼─┼─", " ╵ ╵ "],
+        '%' => &["· ╱", " ╱ ", "╱ ·"],
+        '\'' => &["╷", " ", " "],
+        '"' => &["╷ ╷", "   ", "   "],
+        ' ' => &["  ", "  ", "  "],
+        _ => &["   ", "   ", "   "],
+    }
 }
 
 fn half_char(top: bool, bot: bool) -> char {
@@ -582,6 +763,10 @@ mod tests {
     #[test]
     fn test_big_font_styles_and_heights() {
         for (name, expected, h) in [
+            ("mini", BigFontStyle::Mini, 3),
+            ("small", BigFontStyle::Mini, 3),
+            ("thin", BigFontStyle::Thin, 3),
+            ("line", BigFontStyle::Thin, 3),
             ("led", BigFontStyle::Led, 4),
             ("led-bold", BigFontStyle::LedBold, 4),
             ("block", BigFontStyle::Block, 4),
@@ -611,6 +796,10 @@ mod tests {
         assert_eq!(mid.len(), 4);
         assert!(mid[0].chars().count() <= 35);
 
+        // 3 rows tall: steps down to 3-row Mini
+        let three_row = render_big_text_fit("21:05:43", BigFontStyle::Led, 80, 3);
+        assert_eq!(three_row.len(), 3);
+
         // Ultra-narrow (12 cols) or short (2 rows): plain 1-line fallback
         let tiny = render_big_text_fit("21:05:43", BigFontStyle::Led, 12, 4);
         assert_eq!(tiny, vec!["21:05:43".to_string()]);
@@ -632,6 +821,8 @@ mod tests {
     #[test]
     fn test_blink_colon_preserves_exact_width_across_all_fonts() {
         for style in [
+            BigFontStyle::Mini,
+            BigFontStyle::Thin,
             BigFontStyle::Led,
             BigFontStyle::LedBold,
             BigFontStyle::Block,

@@ -23,10 +23,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use themeedit_cli::{
     default_wallpaper_dir, extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    get_token_preview_spans, hit_test_menu_preview, preview_tab_bar_layout,
-    relativize_wallpaper_path, render_preview_pane_with_layouts, render_root_frame,
-    theme_editor_preview_layout_with_template, toast_preview_boxes, EditorChromeTheme,
-    PreviewLayouts, PreviewMode, ThemeEditorState, TokenKind, TreeRow,
+    get_token_preview_spans, hit_test_menu_preview, hit_test_menu_preview_ex,
+    preview_tab_bar_layout, relativize_wallpaper_path, render_preview_pane_with_layouts,
+    render_root_frame, theme_editor_preview_layout_with_template, toast_preview_boxes,
+    EditorChromeTheme, MenuPreviewHit, PreviewLayouts, PreviewMode, ThemeEditorState, TokenKind,
+    TreeRow,
 };
 
 /// Command-line argument configuration for the Theme Editor (`themeedit`).
@@ -153,6 +154,14 @@ enum ActiveModal {
     None,
     /// Color picker dialog (ANSI 256 + TrueColor HSV + Hex).
     ColorPicker(String, ColorPickerModal),
+    /// Color picker dialog for a per-ID HTML tint (`Colors -> Tinted -> <id> Color`).
+    TintColorPicker(String, ColorPickerModal),
+    /// Color picker dialog for a plugin widget `tint-color` (`Widgets -> <id> -> tint-color`).
+    WidgetPluginTintColorPicker(String, String, ColorPickerModal),
+    /// Text input dialog for a plugin widget `<div>` attribute (`Widgets -> <id> -> <attr>`).
+    WidgetPluginInput(String, String, InputModal),
+    /// Text input dialog for a clock widget attribute (`Widgets -> <id> -> timezone`).
+    WidgetClockInput(String, String, InputModal),
     /// ASCII symbol picker grid dialog.
     AsciiPicker(String, AsciiGridModal),
     /// Interactive HTML layout template picker dialog.
@@ -618,7 +627,23 @@ fn main() -> Result<()> {
         } else {
             geom.sidebar_rect
         };
-        let right_area = geom.preview_rect;
+        let (right_area, token_hint_rect) = if geom.preview_rect.height >= 8 {
+            let preview = Rect::new(
+                geom.preview_rect.x,
+                geom.preview_rect.y,
+                geom.preview_rect.width,
+                geom.preview_rect.height.saturating_sub(1),
+            );
+            let hint = Rect::new(
+                geom.preview_rect.x,
+                geom.preview_rect.y + preview.height,
+                geom.preview_rect.width,
+                1,
+            );
+            (preview, Some(hint))
+        } else {
+            (geom.preview_rect, None)
+        };
 
         // Derive preview styles from edited theme; isolate editor chrome to configured theme
         let base_styles = ResolvedThemeStyles::from_theme(&state.current_theme, true);
@@ -741,6 +766,14 @@ fn main() -> Result<()> {
                 let div_w = left_area.width as usize;
                 buf.set_string(left_area.x, left_area.y + 1, "─".repeat(div_w), sep_style);
 
+                // Sync dynamic `Colors -> Tinted` and `Widgets` tokens from active menu layout
+                let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
+                state.sync_tinted_tokens(&preview_layouts.menu.tintable_regions());
+                state.sync_widget_tokens(
+                    &preview_layouts.menu.clock_widgets(),
+                    preview_layouts.menu.plugin_widgets(),
+                );
+
                 // Tokens header
                 let visible_rows = (left_area.height.saturating_sub(3)) as usize;
                 state.adjust_scroll(visible_rows);
@@ -791,6 +824,73 @@ fn main() -> Result<()> {
                                 left_area.width,
                             );
                         }
+                        TreeRow::TintGroup => {
+                            let icon = if state.tinted_expanded {
+                                "▾ "
+                            } else {
+                                "▸ "
+                            };
+                            let row_style = if is_sel {
+                                themeedit_styles.highlight.add_modifier(Modifier::BOLD)
+                            } else {
+                                themeedit_styles.accent.add_modifier(Modifier::BOLD)
+                            };
+                            let label_text =
+                                format!("   {}Tinted ({}):", icon, state.tinted_id_count());
+                            buf.set_line(
+                                left_area.x,
+                                row_y,
+                                &Line::from(vec![Span::styled(label_text, row_style)]),
+                                left_area.width,
+                            );
+                        }
+                        TreeRow::ClockGroup(c_idx) => {
+                            if let Some(cw) = state.clock_widgets.get(c_idx) {
+                                let expanded = state.expanded_clocks.contains(&cw.id);
+                                let icon = if expanded { "▾ " } else { "▸ " };
+                                let row_style = if is_sel {
+                                    themeedit_styles.highlight.add_modifier(Modifier::BOLD)
+                                } else {
+                                    themeedit_styles.accent.add_modifier(Modifier::BOLD)
+                                };
+                                let label_text = format!("   {}{} (8):", icon, cw.id);
+                                buf.set_line(
+                                    left_area.x,
+                                    row_y,
+                                    &Line::from(vec![Span::styled(label_text, row_style)]),
+                                    left_area.width,
+                                );
+                            }
+                        }
+                        TreeRow::PluginGroup(p_idx) => {
+                            if let Some(pw) = state.plugin_widgets.get(p_idx) {
+                                let expanded = state.expanded_plugins.contains(&pw.id);
+                                let icon = if expanded { "▾ " } else { "▸ " };
+                                let row_style = if is_sel {
+                                    themeedit_styles.highlight.add_modifier(Modifier::BOLD)
+                                } else {
+                                    themeedit_styles.accent.add_modifier(Modifier::BOLD)
+                                };
+                                let label_text =
+                                    format!("   {}{} ({}):", icon, pw.id, pw.attrs.len());
+                                buf.set_line(
+                                    left_area.x,
+                                    row_y,
+                                    &Line::from(vec![Span::styled(label_text, row_style)]),
+                                    left_area.width,
+                                );
+                            }
+                        }
+                        TreeRow::Divider => {
+                            let rule = "─".repeat(left_area.width.saturating_sub(4) as usize);
+                            let line = format!("   {rule}");
+                            buf.set_line(
+                                left_area.x,
+                                row_y,
+                                &Line::from(vec![Span::styled(line, themeedit_styles.divider)]),
+                                left_area.width,
+                            );
+                        }
                         TreeRow::Token(t_idx) => {
                             let token = &state.tokens[t_idx];
                             let val_str = state.get_token_value_display(token);
@@ -821,7 +921,6 @@ fn main() -> Result<()> {
                 // 2. Render Right Panel: Live Multi-View Preview Block
                 //    (navigable tab bar styled with live configured theme,
                 //     each tab driven by that program's active HTML layout)
-                let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
                 render_preview_pane_with_layouts(
                     right_area,
                     buf,
@@ -839,6 +938,31 @@ fn main() -> Result<()> {
                         if let Some(cell) = buf.cell((x, y)) {
                             preview_buffer[(x, y)] = cell.clone();
                         }
+                    }
+                }
+
+                // Single-line HTML layout token reference strip below the preview pane
+                if let Some(hint_rect) = token_hint_rect {
+                    let hint_style = themeedit_styles.help_text;
+                    let bg_style = Style::default().bg(themeedit_styles.background);
+                    for x in hint_rect.x..hint_rect.x + hint_rect.width {
+                        buf[(x, hint_rect.y)].set_symbol(" ").set_style(bg_style);
+                    }
+                    if let Some(TokenKind::Color(color_key)) =
+                        state.current_selected_token().map(|t| &t.kind)
+                    {
+                        let tokens = bashmenu_tui::layout_tokens_for_color_key(color_key);
+                        let line_text = if tokens.is_empty() {
+                            "HTML tokens: (none)".to_string()
+                        } else {
+                            format!("HTML tokens: {}", tokens.join(", "))
+                        };
+                        let (tx, max_w) = if hint_rect.width >= 3 {
+                            (hint_rect.x + 1, hint_rect.width.saturating_sub(2) as usize)
+                        } else {
+                            (hint_rect.x, hint_rect.width as usize)
+                        };
+                        buf.set_stringn(tx, hint_rect.y, &line_text, max_w, hint_style);
                     }
                 }
 
@@ -907,7 +1031,9 @@ fn main() -> Result<()> {
 
                 // 4. Render Active Modal if present (using configured theme's Modals activity)
                 match &mut active_modal {
-                    ActiveModal::ColorPicker(_, modal) => {
+                    ActiveModal::ColorPicker(_, modal)
+                    | ActiveModal::TintColorPicker(_, modal)
+                    | ActiveModal::WidgetPluginTintColorPicker(_, _, modal) => {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
                     }
@@ -924,7 +1050,9 @@ fn main() -> Result<()> {
                     | ActiveModal::ModalLayoutPicker(_, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
-                    ActiveModal::IndicatorInput(modal) => {
+                    ActiveModal::IndicatorInput(modal)
+                    | ActiveModal::WidgetPluginInput(_, _, modal)
+                    | ActiveModal::WidgetClockInput(_, _, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::DefaultIconInput(modal) => {
@@ -1026,6 +1154,60 @@ fn main() -> Result<()> {
 
             // Modal interaction handles events first
             match &mut active_modal {
+                ActiveModal::TintColorPicker(id, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(color) = res {
+                                state.set_tint_color(id, color);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(color) = res {
+                                state.set_tint_color(id, color);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
+                ActiveModal::WidgetPluginTintColorPicker(pid, attr, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(color) = res {
+                                let formatted = match color {
+                                    ratatui::style::Color::Reset => None,
+                                    ratatui::style::Color::Rgb(r, g, b) => {
+                                        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+                                    }
+                                    ratatui::style::Color::Indexed(idx) => Some(idx.to_string()),
+                                    other => Some(other.to_string().to_ascii_lowercase()),
+                                };
+                                state.set_widget_plugin_attr(pid, attr, formatted);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(color) = res {
+                                let formatted = match color {
+                                    ratatui::style::Color::Reset => None,
+                                    ratatui::style::Color::Rgb(r, g, b) => {
+                                        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+                                    }
+                                    ratatui::style::Color::Indexed(idx) => Some(idx.to_string()),
+                                    other => Some(other.to_string().to_ascii_lowercase()),
+                                };
+                                state.set_widget_plugin_attr(pid, attr, formatted);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
                 ActiveModal::ColorPicker(key, modal) => match ev {
                     Event::Key(k) => {
                         if let Some(res) = modal.handle_key(k.code) {
@@ -1300,6 +1482,90 @@ fn main() -> Result<()> {
                         active_modal = ActiveModal::None;
                     }
                 }
+                ActiveModal::WidgetPluginInput(pid, attr, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                state.set_widget_plugin_attr(
+                                    pid,
+                                    attr,
+                                    (!trimmed.is_empty()).then_some(trimmed),
+                                );
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                state.set_widget_plugin_attr(
+                                    pid,
+                                    attr,
+                                    (!trimmed.is_empty()).then_some(trimmed),
+                                );
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
+                ActiveModal::WidgetClockInput(cid, attr, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
+                                } else {
+                                    state.status_message = format!("Invalid timezone '{trimmed}'");
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Theme Editor".to_string()),
+                                        message: format!(
+                                            "Invalid timezone '{trimmed}' (try 'local', 'UTC', 'UTC-5', or 'America/New_York')"
+                                        ),
+                                        severity: ToastSeverity::Warning,
+                                        timeout_secs: 3.0,
+                                    });
+                                }
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
+                                } else {
+                                    state.status_message = format!("Invalid timezone '{trimmed}'");
+                                    toast_rack.add(ToastNotification {
+                                        title: Some("Theme Editor".to_string()),
+                                        message: format!(
+                                            "Invalid timezone '{trimmed}' (try 'local', 'UTC', 'UTC-5', or 'America/New_York')"
+                                        ),
+                                        severity: ToastSeverity::Warning,
+                                        timeout_secs: 3.0,
+                                    });
+                                }
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
                 ActiveModal::IndicatorInput(modal) => match ev {
                     Event::Key(k) => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
@@ -1810,19 +2076,20 @@ fn main() -> Result<()> {
                             if m.kind == MouseEventKind::ScrollUp {
                                 if m.column >= left_area.x
                                     && m.column < left_area.x + left_area.width
-                                    && state.selected_row > 0
                                 {
-                                    state.select_visible_row(state.selected_row - 1);
+                                    state.scroll_sidebar_up(3);
+                                    need_redraw = true;
                                 }
                                 continue;
                             }
                             if m.kind == MouseEventKind::ScrollDown {
-                                let total_rows = state.visible_rows().len();
                                 if m.column >= left_area.x
                                     && m.column < left_area.x + left_area.width
-                                    && state.selected_row + 1 < total_rows
                                 {
-                                    state.select_visible_row(state.selected_row + 1);
+                                    let visible_rows =
+                                        (left_area.height.saturating_sub(3)) as usize;
+                                    state.scroll_sidebar_down(3, visible_rows);
+                                    need_redraw = true;
                                 }
                                 continue;
                             }
@@ -1894,6 +2161,9 @@ fn main() -> Result<()> {
                                         state.scroll_offset + (m.row - (left_area.y + 3)) as usize;
                                     let rows = state.visible_rows();
                                     if let Some(&clicked_row) = rows.get(clicked_row_idx) {
+                                        if matches!(clicked_row, TreeRow::Divider) {
+                                            continue;
+                                        }
                                         let was_selected = clicked_row_idx == state.selected_row;
                                         state.select_visible_row(clicked_row_idx);
 
@@ -1902,6 +2172,19 @@ fn main() -> Result<()> {
                                                 state.toggle_category(cat);
                                                 need_redraw = true;
                                             }
+                                            TreeRow::TintGroup => {
+                                                state.toggle_tinted_group();
+                                                need_redraw = true;
+                                            }
+                                            TreeRow::ClockGroup(c_idx) => {
+                                                state.toggle_clock_group(c_idx);
+                                                need_redraw = true;
+                                            }
+                                            TreeRow::PluginGroup(p_idx) => {
+                                                state.toggle_plugin_group(p_idx);
+                                                need_redraw = true;
+                                            }
+                                            TreeRow::Divider => {}
                                             TreeRow::Token(t_idx) => {
                                                 let token = state.tokens[t_idx].clone();
                                                 toast_rack.add(ToastNotification {
@@ -1968,7 +2251,129 @@ fn main() -> Result<()> {
                                 {
                                     let click_layouts =
                                         resolve_preview_layouts(&state, cfg.as_ref());
-                                    if let Some((key, fy, fx_start, fx_end)) =
+                                    if state.preview_mode == PreviewMode::Menu {
+                                        if let Some(hit) = hit_test_menu_preview_ex(
+                                            m.column,
+                                            m.row,
+                                            right_area,
+                                            &preview_styles,
+                                            &click_layouts.menu,
+                                        ) {
+                                            match hit {
+                                                MenuPreviewHit::Tint(
+                                                    tint_id,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    let color_str = extract_preview_color_at(
+                                                        &preview_buffer,
+                                                        m.column,
+                                                        m.row,
+                                                        &preview_styles,
+                                                    );
+                                                    state.select_tint_id(&tint_id);
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Selected: Tinted -> {}\nColor Clicked: {}",
+                                                            tint_id, color_str
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
+                                                MenuPreviewHit::ClockWidget(
+                                                    cid,
+                                                    _,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    state.select_widget_clock(&cid);
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Selected: Widgets -> {}",
+                                                            cid
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
+                                                MenuPreviewHit::PluginWidget(
+                                                    pid,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    state.select_widget_plugin(&pid);
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Selected: Widgets -> {}",
+                                                            pid
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
+                                                MenuPreviewHit::Token(
+                                                    key,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    let color_str = extract_preview_color_at(
+                                                        &preview_buffer,
+                                                        m.column,
+                                                        m.row,
+                                                        &preview_styles,
+                                                    );
+                                                    let label = if state.select_token_by_key(key) {
+                                                        state.tokens[state.selected_idx]
+                                                            .label
+                                                            .clone()
+                                                    } else {
+                                                        key.to_string()
+                                                    };
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Selected: {}\nColor Clicked: {}",
+                                                            label, color_str
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                    } else if let Some((key, fy, fx_start, fx_end)) =
                                         hit_test_preview_with_layouts(
                                             m.column,
                                             m.row,
@@ -2105,6 +2510,17 @@ fn main() -> Result<()> {
                                     if let Some(tok) = token {
                                         if let TokenKind::Color(ref key) = tok.kind {
                                             state.set_color_token_value(key, sampled_color);
+                                            toast_rack.add(ToastNotification {
+                                                title: Some("Color Dropper".to_string()),
+                                                message: format!(
+                                                    "Sampled: {}\nAssigned to: {}",
+                                                    color_str, tok.label
+                                                ),
+                                                severity: ToastSeverity::Information,
+                                                timeout_secs: 1.5,
+                                            });
+                                        } else if let TokenKind::TintColor(ref id) = tok.kind {
+                                            state.set_tint_color(id, sampled_color);
                                             toast_rack.add(ToastNotification {
                                                 title: Some("Color Dropper".to_string()),
                                                 message: format!(
@@ -2494,7 +2910,7 @@ fn main() -> Result<()> {
                                         is_editing_name = true;
                                         state.name_input.select_all();
                                     } else {
-                                        state.select_visible_row(state.selected_row - 1);
+                                        state.move_selected_row(-1);
                                         if let Some(TreeRow::Token(t_idx)) =
                                             state.visible_rows().get(state.selected_row).copied()
                                         {
@@ -2510,7 +2926,7 @@ fn main() -> Result<()> {
                                 KeyCode::Down | KeyCode::Char('j') => {
                                     let total_rows = state.visible_rows().len();
                                     if state.selected_row + 1 < total_rows {
-                                        state.select_visible_row(state.selected_row + 1);
+                                        state.move_selected_row(1);
                                         if let Some(TreeRow::Token(t_idx)) =
                                             state.visible_rows().get(state.selected_row).copied()
                                         {
@@ -2524,7 +2940,7 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::PageUp => {
-                                    state.select_visible_row(state.selected_row.saturating_sub(5));
+                                    state.move_selected_row(-5);
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
@@ -2537,8 +2953,7 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::PageDown => {
-                                    let max_row = state.visible_rows().len().saturating_sub(1);
-                                    state.select_visible_row((state.selected_row + 5).min(max_row));
+                                    state.move_selected_row(5);
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
@@ -2629,11 +3044,34 @@ fn main() -> Result<()> {
                                         });
                                     }
                                 }
+                                KeyCode::Char('+') | KeyCode::Char('=') => {
+                                    if let Some(tok) = state.current_selected_token().cloned() {
+                                        if let TokenKind::TintOpacity(ref id) = tok.kind {
+                                            state.adjust_tint_opacity(id, 5);
+                                        }
+                                    }
+                                }
+                                KeyCode::Char('-') | KeyCode::Char('_') => {
+                                    if let Some(tok) = state.current_selected_token().cloned() {
+                                        if let TokenKind::TintOpacity(ref id) = tok.kind {
+                                            state.adjust_tint_opacity(id, -5);
+                                        }
+                                    }
+                                }
                                 KeyCode::Enter | KeyCode::Char(' ') => {
                                     let rows = state.visible_rows();
                                     match rows.get(state.selected_row).copied() {
                                         Some(TreeRow::Category(cat)) => {
                                             state.toggle_category(cat);
+                                        }
+                                        Some(TreeRow::TintGroup) => {
+                                            state.toggle_tinted_group();
+                                        }
+                                        Some(TreeRow::ClockGroup(c_idx)) => {
+                                            state.toggle_clock_group(c_idx);
+                                        }
+                                        Some(TreeRow::PluginGroup(p_idx)) => {
+                                            state.toggle_plugin_group(p_idx);
                                         }
                                         Some(TreeRow::Token(_)) => {
                                             open_selected_token_picker(
@@ -2641,7 +3079,7 @@ fn main() -> Result<()> {
                                                 &mut active_modal,
                                             );
                                         }
-                                        None => {}
+                                        Some(TreeRow::Divider) | None => {}
                                     }
                                 }
                                 KeyCode::Esc | KeyCode::Char('q') => {
@@ -2931,6 +3369,114 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
         }
         TokenKind::DisplayDividers => {
             state.toggle_display_dividers();
+        }
+        TokenKind::TintBorders => {
+            state.toggle_tint_borders();
+        }
+        TokenKind::TintOpacity(id) => {
+            state.cycle_tint_opacity(&id);
+        }
+        TokenKind::TintColor(id) => {
+            let initial_color = state.get_tint_color_for(&id);
+            let mut picker =
+                ColorPickerModal::new(format!("Pick Tint Color ({id})"), initial_color)
+                    .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            if let Some(resolved_wp) = state
+                .current_theme
+                .wallpaper_config()
+                .and_then(|wp| wp.image)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+            {
+                if let Ok((swatches_256, swatches_rgb)) =
+                    bashmenu_tui::extract_image_swatches(&resolved_wp)
+                {
+                    picker = picker.with_background_palette(swatches_256, swatches_rgb);
+                }
+            }
+            *active_modal = ActiveModal::TintColorPicker(id, picker);
+        }
+        TokenKind::TintBordersFor(id) => {
+            state.cycle_tint_borders_for(&id);
+        }
+        TokenKind::WidgetClockAttr { clock_id, attr } => {
+            if attr.eq_ignore_ascii_case("timezone") {
+                let current_val = state
+                    .widget_clock_override(&clock_id, &attr)
+                    .or_else(|| state.widget_clock_layout_default(&clock_id, &attr))
+                    .unwrap_or_else(|| "local".to_string());
+                *active_modal = ActiveModal::WidgetClockInput(
+                    clock_id.clone(),
+                    attr,
+                    InputModal::new(
+                        format!("Clock '{clock_id}' Timezone"),
+                        "Timezone (local, UTC, UTC-5, America/New_York):",
+                        &current_val,
+                    ),
+                );
+            } else {
+                state.cycle_widget_clock_attr(&clock_id, &attr);
+            }
+        }
+        TokenKind::WidgetPluginAttr { plugin_id, attr } => {
+            let norm = attr.trim().to_ascii_lowercase();
+            if norm == "tint-color" {
+                let current_val = state
+                    .widget_plugin_override(&plugin_id, &attr)
+                    .or_else(|| state.widget_plugin_layout_default(&plugin_id, &attr))
+                    .unwrap_or("background");
+                let resolved =
+                    bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, false);
+                let initial_color =
+                    bashmenu_tui::layout::resolve_tint_color(&resolved, Some(current_val));
+                let mut picker = ColorPickerModal::new(
+                    format!("Plugin '{}' Tint Color", plugin_id),
+                    initial_color,
+                )
+                .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+                if let Some(resolved_wp) = state
+                    .current_theme
+                    .wallpaper_config()
+                    .and_then(|wp| wp.image)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+                {
+                    if let Ok((swatches_256, swatches_rgb)) =
+                        bashmenu_tui::extract_image_swatches(&resolved_wp)
+                    {
+                        picker = picker.with_background_palette(swatches_256, swatches_rgb);
+                    }
+                }
+                *active_modal = ActiveModal::WidgetPluginTintColorPicker(plugin_id, attr, picker);
+            } else if matches!(
+                norm.as_str(),
+                "tint"
+                    | "tint-opacity"
+                    | "tint-borders"
+                    | "token"
+                    | "color-token"
+                    | "active-token"
+                    | "align"
+                    | "border"
+            ) {
+                state.cycle_widget_plugin_attr(&plugin_id, &attr);
+            } else {
+                let current_val = state
+                    .widget_plugin_override(&plugin_id, &attr)
+                    .or_else(|| state.widget_plugin_layout_default(&plugin_id, &attr))
+                    .unwrap_or("");
+                *active_modal = ActiveModal::WidgetPluginInput(
+                    plugin_id.clone(),
+                    attr.clone(),
+                    InputModal::new(
+                        format!("Plugin '{}' — {}", plugin_id, attr),
+                        format!("Value for '{attr}' (leave blank to reset to layout default):"),
+                        current_val,
+                    ),
+                );
+            }
         }
         TokenKind::DividerChar => {
             *active_modal = ActiveModal::AsciiPicker(
@@ -5016,8 +5562,11 @@ mod tests {
         );
 
         // 5. Horizontal carousel layout: active item, decoupled Active Tag, and │ divider
-        let (carousel_h, warn) =
-            load_named_menu_layout(Some("menu-carousel-h"), Some(defaults_dir.as_path()), None);
+        let (carousel_h, warn) = load_named_menu_layout(
+            Some("menu-carousel-h-centered"),
+            Some(defaults_dir.as_path()),
+            None,
+        );
         assert!(warn.is_none());
         let mut ch_buf = Buffer::empty(area);
         render_preview_pane_with_layout(
@@ -5055,6 +5604,110 @@ mod tests {
             )
             .map(|(k, ..)| k),
             Some("accent")
+        );
+    }
+
+    #[test]
+    fn test_big_font_widget_hit_test_returns_token_not_background() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>Test</title></head>
+<body border="theme" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="3">
+      <tr>
+        <td align="center"><object type="clock" format="24h" seconds="false" font="mini" date="false" token="title" /></td>
+      </tr>
+    </tbody>
+    <tbody id="banner" height="3">
+      <tr>
+        <td align="center"><object type="banner" font="mini" text="HI" /></td>
+      </tr>
+    </tbody>
+    <tbody id="menu" flex="1">
+      <tr data-for="item">
+        <td data-slot="icon" width="4"></td>
+        <td data-slot="label" flex="1"></td>
+        <td data-slot="shortcut" width="8"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="1">
+      <tr><td data-slot="help" flex="1"></td></tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+        let tpl = bashmenu_tui::parse_layout_template("menu-big-hit", html)
+            .expect("custom big-font layout must parse");
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 72, 20);
+
+        // Inside the clock section (row 2 is inside the top 3-row clock band)
+        let clock_hit = hit_test_preview_with_styles(
+            area.x + 20,
+            area.y + 2,
+            area,
+            PreviewMode::Menu,
+            &styles,
+            &tpl,
+        )
+        .map(|(k, ..)| k);
+        assert_eq!(clock_hit, Some("title"));
+        let clock_ex_hit =
+            themeedit_cli::hit_test_menu_preview_ex(area.x + 20, area.y + 2, area, &styles, &tpl);
+        assert!(
+            matches!(
+                clock_ex_hit,
+                Some(themeedit_cli::MenuPreviewHit::ClockWidget(ref cid, "title", ..)) if cid == "clock"
+            ),
+            "expected ClockWidget(\"clock\", \"title\", ..) hit even for title-colored clock, got {clock_ex_hit:?}"
+        );
+
+        // Inside the banner section without explicit token defaults to "accent"
+        let banner_hit = hit_test_preview_with_styles(
+            area.x + 20,
+            area.y + 5,
+            area,
+            PreviewMode::Menu,
+            &styles,
+            &tpl,
+        )
+        .map(|(k, ..)| k);
+        assert_eq!(banner_hit, Some("accent"));
+    }
+
+    #[test]
+    fn multi_clock_in_single_tbody_hits_distinct_ids() {
+        let html = r##"<!DOCTYPE html><html><body><table>
+            <tbody height="auto">
+                <tr>
+                    <td><object id="nyc" type="clock" font="system" token="title" timezone="America/New_York" /></td>
+                    <td><object id="tokyo" type="clock" font="system" token="highlight" timezone="Asia/Tokyo" /></td>
+                </tr>
+            </tbody>
+            <tbody id="menu" flex="1"></tbody>
+        </table></body></html>"##;
+        let tpl = bashmenu_tui::parse_layout_template("multi-clock-hit", html).expect("parse");
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 72, 20);
+
+        let left_hit =
+            themeedit_cli::hit_test_menu_preview_ex(area.x + 6, area.y + 1, area, &styles, &tpl);
+        let right_hit =
+            themeedit_cli::hit_test_menu_preview_ex(area.x + 50, area.y + 1, area, &styles, &tpl);
+        assert!(
+            matches!(
+                left_hit,
+                Some(themeedit_cli::MenuPreviewHit::ClockWidget(ref cid, "title", ..)) if cid == "nyc"
+            ),
+            "expected left clock hit 'nyc', got {left_hit:?}"
+        );
+        assert!(
+            matches!(
+                right_hit,
+                Some(themeedit_cli::MenuPreviewHit::ClockWidget(ref cid, "highlight", ..)) if cid == "tokyo"
+            ),
+            "expected right clock hit 'tokyo', got {right_hit:?}"
         );
     }
 }

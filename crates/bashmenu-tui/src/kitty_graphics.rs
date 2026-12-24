@@ -8,9 +8,12 @@
 //! and highlight bars remain opaque on top.
 
 use crate::clipboard::base64_encode;
-use crate::wallpaper::{color_to_rgb, resolve_wallpaper_path, scale_image};
+use crate::wallpaper::{
+    blend_rgb_towards, cell_rect_to_pixel_bounds, color_to_rgb, resolve_wallpaper_path,
+    scale_image, TintRegion,
+};
 use bashmenu_core::WallpaperConfig;
-use image::{ImageFormat, Rgb};
+use image::{ImageFormat, Rgb, RgbImage};
 use ratatui::style::Color;
 use std::io::{self, Cursor, Write};
 
@@ -218,6 +221,9 @@ fn query_terminal_pixel_size(cols: u16, rows: u16) -> (u32, u32) {
     (fallback_w, fallback_h)
 }
 
+/// Cache-key representation of a [`TintRegion`]: `(x, y, width, height, rgb, opacity)`.
+type TintCacheKey = (u16, u16, u16, u16, (u8, u8, u8), u8);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct KittyWallpaperCacheKey {
     image_path: String,
@@ -228,6 +234,36 @@ struct KittyWallpaperCacheKey {
     theme_bg_rgb: (u8, u8, u8),
     opacity_milli: u32,
     scaling: String,
+    tints: Vec<TintCacheKey>,
+}
+
+/// Blends cell-coordinate [`TintRegion`]s directly onto a full-resolution RGB
+/// wallpaper image so translucent section/cell tints remain visible behind
+/// `Color::Reset` terminal text.
+pub fn apply_tints_to_rgb_image(img: &mut RgbImage, cols: u16, rows: u16, tints: &[TintRegion]) {
+    if tints.is_empty() || cols == 0 || rows == 0 {
+        return;
+    }
+    let w = img.width();
+    let h = img.height();
+
+    for region in tints {
+        if region.opacity == 0 {
+            continue;
+        }
+        let Some((px0, py0, px1, py1)) = cell_rect_to_pixel_bounds(region.rect, cols, rows, w, h)
+        else {
+            continue;
+        };
+        let tint_rgb = color_to_rgb(region.color);
+        for y in py0..py1 {
+            for x in px0..px1 {
+                let p = img.get_pixel(x, y);
+                let (r, g, b) = blend_rgb_towards((p[0], p[1], p[2]), tint_rgb, region.opacity);
+                img.put_pixel(x, y, Rgb([r, g, b]));
+            }
+        }
+    }
 }
 
 /// Stateful Kitty Graphics Protocol wallpaper cache and emitter owned by
@@ -238,8 +274,13 @@ pub struct KittyWallpaperState {
     config: Option<WallpaperConfig>,
     /// Theme background color used for opacity pre-blending.
     theme_bg: Color,
+    /// Per-frame background tint regions blended into the uploaded PNG.
+    tints: Vec<TintRegion>,
     /// Cache key of the last successfully uploaded Kitty wallpaper.
     uploaded_key: Option<KittyWallpaperCacheKey>,
+    /// Pre-encoded Kitty Graphics APC sequence for `cached_seq.0`, preserved
+    /// across `clear()` so suspend/resume re-uploads without re-encoding PNG.
+    cached_seq: Option<(KittyWallpaperCacheKey, Vec<u8>)>,
     /// Whether an image is currently placed on the terminal screen.
     is_displayed: bool,
 }
@@ -264,10 +305,18 @@ impl KittyWallpaperState {
         self.theme_bg = theme_bg;
     }
 
+    /// Updates the active background [`TintRegion`]s baked into the uploaded
+    /// Kitty wallpaper PNG on the next [`Self::sync_to_writer`] call.
+    pub fn set_tints(&mut self, tints: &[TintRegion]) {
+        self.tints.clear();
+        self.tints.extend_from_slice(tints);
+    }
+
     /// Marks the uploaded image as needing re-upload (e.g. after terminal
     /// suspend/resume).
     pub fn invalidate(&mut self) {
         self.uploaded_key = None;
+        self.cached_seq = None;
         self.is_displayed = false;
     }
 
@@ -314,6 +363,22 @@ impl KittyWallpaperState {
         let op_milli = (op * 1000.0).round() as u32;
         let scaling = cfg.scaling.to_ascii_lowercase();
 
+        let tint_key: Vec<TintCacheKey> = self
+            .tints
+            .iter()
+            .filter(|t| t.opacity > 0 && t.rect.width > 0 && t.rect.height > 0)
+            .map(|t| {
+                (
+                    t.rect.x,
+                    t.rect.y,
+                    t.rect.width,
+                    t.rect.height,
+                    color_to_rgb(t.color),
+                    t.opacity,
+                )
+            })
+            .collect();
+
         let key = KittyWallpaperCacheKey {
             image_path: resolved_path.to_string_lossy().to_string(),
             cols,
@@ -323,10 +388,21 @@ impl KittyWallpaperState {
             theme_bg_rgb,
             opacity_milli: op_milli,
             scaling: scaling.clone(),
+            tints: tint_key,
         };
 
         if self.is_displayed && self.uploaded_key.as_ref() == Some(&key) {
             return;
+        }
+
+        if let Some((ref cached_key, ref seq)) = self.cached_seq {
+            if cached_key == &key {
+                let _ = writer.write_all(seq);
+                let _ = writer.flush();
+                self.uploaded_key = Some(key);
+                self.is_displayed = true;
+                return;
+            }
         }
 
         let Ok(dyn_img) = image::open(&resolved_path) else {
@@ -360,6 +436,8 @@ impl KittyWallpaperState {
             }
         }
 
+        apply_tints_to_rgb_image(&mut scaled, cols, rows, &self.tints);
+
         let mut png_bytes = Vec::new();
         if image::DynamicImage::ImageRgb8(scaled)
             .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
@@ -371,6 +449,7 @@ impl KittyWallpaperState {
         let seq = encode_kitty_wallpaper_sequence(&png_bytes, cols, rows);
         let _ = writer.write_all(&seq);
         let _ = writer.flush();
+        self.cached_seq = Some((key.clone(), seq));
         self.uploaded_key = Some(key);
         self.is_displayed = true;
     }
@@ -526,5 +605,68 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&img_path);
+    }
+
+    #[test]
+    fn test_apply_tints_to_rgb_image_and_cache_key_invalidation() {
+        let mut img = RgbImage::from_pixel(20, 10, Rgb([200, 100, 50]));
+        let tints = [TintRegion {
+            rect: ratatui::layout::Rect::new(5, 0, 5, 10),
+            color: Color::Rgb(0, 0, 0),
+            opacity: 50,
+        }];
+        apply_tints_to_rgb_image(&mut img, 10, 10, &tints);
+        assert_eq!(*img.get_pixel(0, 5), Rgb([200, 100, 50])); // untouched
+        assert_eq!(*img.get_pixel(12, 5), Rgb([100, 50, 25])); // 50% darkened
+
+        // Ensure set_tints invalidates KittyWallpaperState cache on change
+        let tmp = std::env::temp_dir().join(format!(
+            "bashmenu-kitty-tint-test-{}.png",
+            std::process::id()
+        ));
+        img.save(&tmp).expect("save temp png");
+        let mut state = KittyWallpaperState::new();
+        state.set_config(
+            Some(WallpaperConfig {
+                enabled: true,
+                image: Some(tmp.to_string_lossy().to_string()),
+                scaling: "stretch".to_string(),
+                opacity: 1.0,
+                ..Default::default()
+            }),
+            Color::Black,
+        );
+        let mut out1 = Vec::new();
+        state.sync_to_writer(&mut out1, 10, 10);
+        assert!(!out1.is_empty());
+
+        let mut out_cached = Vec::new();
+        state.sync_to_writer(&mut out_cached, 10, 10);
+        assert!(out_cached.is_empty());
+
+        state.set_tints(&tints);
+        let mut out_tinted = Vec::new();
+        state.sync_to_writer(&mut out_tinted, 10, 10);
+        assert!(!out_tinted.is_empty(), "changed tints must re-upload PNG");
+
+        // Overwriting the file with invalid bytes then calling clear() +
+        // sync_to_writer() must reuse the cached encoded Kitty sequence
+        // without re-opening/decoding the image from disk.
+        std::fs::write(&tmp, b"not-a-png").expect("corrupt temp png");
+        let mut del_buf = Vec::new();
+        state.clear(&mut del_buf);
+        assert!(
+            !del_buf.is_empty(),
+            "clear() must emit Kitty delete sequence"
+        );
+
+        let mut out_reused = Vec::new();
+        state.sync_to_writer(&mut out_reused, 10, 10);
+        assert_eq!(
+            out_reused, out_tinted,
+            "sync_to_writer() after clear() must re-emit cached Kitty sequence"
+        );
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

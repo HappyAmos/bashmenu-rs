@@ -131,8 +131,9 @@ plugins, modals, and `[IMH]` documents.
 | `{layout_file}` | Full path to the active HTML layout file. |
 | `{note_layout}` | Active HTML note layout name without `.html` (e.g., `note-layout`). |
 | `{note_layout_file}` | Full path to the active HTML note layout file. |
+| `{menu.title}`, `{menu.item}`, `{menu.data}`, `{menu.path}`, `{menu.shortcut}`, `{menu.index}`, `{menu.count}`, `{menu.depth}` | Dynamic menu state placeholders available inside `menu*.html` `<object type="banner" text="..." />` and static `<td>...</td>` cells (where `{locale.<key>}` and safe placeholders also expand, while `{command:...}` / `{cmd:...}` stay blocked). See [HTML Layouts Reference](layouts.md#layout-placeholders). |
 | `{version}` | Application version string. |
-| `{build}` | Compile-time build channel and short Git commit hash (e.g., `Weekly: 7fe8957`, `Nightly: 7fe8957`, or `Dev: 7fe8957`). |
+| `{build}` | Compile-time build channel and short Git commit hash (e.g., `Weekly: 7fe8957`, `Nightly: 7fe8957`, `Testing: 7fe8957`, or `Dev: 7fe8957`). |
 | `{color_mode}` | Detected terminal color depth (`3-bit (8 color)`, `16 color`, `256 color`, `truecolor`). |
 | `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, `serial console (tty)`, `system console`, or `non-tty`). |
 | `{window_width}`, `{window_height}`, `{screen_width}` | Current viewport width/height and full screen width in columns/rows. |
@@ -159,22 +160,30 @@ plugins, modals, and `[IMH]` documents.
 Append `:if-true-text="..."` and/or `:if-false-text="..."` to any placeholder
 that resolves to a boolean (`true`/`false`, `yes`/`no` case-insensitive, or
 `1`/`0`), including `{installed:...}`, `{usergroup:...}`, `{settings.<bool>}`,
-`{user.<key>}`, `{env:...}`, and `{command:...}` (respecting `--local` and
-`--allow-commands` gating):
+`{user.<key>}`, `{env:...}`, and `{command:...}` / `{cmd:...}` (respecting
+`--local` and `--allow-commands` gating):
 
 - **Order & pairing:** Provide either modifier alone, or both together in
   either order, separated by `:`.
 - **Quoting & nesting:** Values accept `"..."`, `'...'`, or `` `...` ``
   quotes, preserve colons, spaces, `\n`, and `\t`, and expand nested
   placeholders only in the matching branch.
+- **Command exit-code fallback:** For `{command:...}` and `{cmd:...}`,
+  explicit boolean stdout (`true`/`false`, `yes`/`no`, `1`/`0`,
+  case-insensitive) still takes precedence. When stdout is not a recognized
+  boolean string (for example, a file path or empty output), BashMenu falls back
+  to the command's exit status: exit code `0` evaluates as true and non-zero
+  evaluates as false.
 - **Fallback behavior:** Omitting the matching modifier preserves the original
-  boolean string (`true`/`false`/`yes`/`no`/`1`/`0`); pass `:if-true-text=""`
-  or `:if-false-text=""` for blank output. Non-boolean values pass through
-  unchanged.
+  evaluated string (boolean text or trimmed command stdout); pass
+  `:if-true-text=""` or `:if-false-text=""` for blank output. For non-command
+  placeholders, non-boolean values pass through unchanged.
 
 ```text
 {installed:git:if-true-text="Installed":if-false-text="Run: sudo apt install git"}
 {installed:git:if-true-text="":if-false-text="Missing"}
+{command:which bm:if-true-text="Installed":if-false-text="Missing"}
+{command:echo false:if-true-text="Yes":if-false-text="No"}
 ```
 
 ### Built-In Action Macros
@@ -245,7 +254,7 @@ indicators (`indicator:` in `bashmenu.themes`) use the same `{nf:...}` syntax.
 ## Console Tag BBCode Formatting
 
 You can style text inline inside menu labels, titles, headers, status gutters,
-and prompts using nested BBCode-style tags.
+prompts, and static HTML layout cells using nested BBCode-style tags.
 
 ### Style & Color Tags
 
@@ -279,6 +288,11 @@ and prompts using nested BBCode-style tags.
 - **Escaping:** Prefix a bracket with a backslash (`\[b]`, `\[red]`) to print
   literal bracketed text, or set `no_formatting: true` on a menu item to
   disable BBCode parsing for that item.
+- **Static HTML layout cells:** In `layouts/*.html`, static cells
+  (`<td>...</td>`, `<p>...</p>`, etc.) also support BBCode tags and inline
+  HTML tags (`<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`/`<strike>`),
+  stripping tags when measuring visible width (see
+  [HTML Layouts Reference](layouts.md#valid-tags)).
 
 ---
 

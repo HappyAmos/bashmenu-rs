@@ -16,7 +16,9 @@ use crate::layout::{
 use crate::marquee::{get_marquee_slice, MarqueeTracker};
 use crate::modals::draw_box_drop_shadow;
 use crate::style::ResolvedThemeStyles;
-use crate::wallpaper::{composite_buffer, WallpaperCompositor};
+use crate::wallpaper::{
+    apply_buffer_tints, composite_buffer_with_tints, TintRegion, WallpaperCompositor,
+};
 use bashmenu_core::{
     format_icon_slot, interpolate_placeholders, t, Align, BashMenuConfig, MacroContext, MenuItem,
     MenuItemType, MenuSchema, PluginDisplayRow, ShortcutEntry, TextDir, WallpaperConfig,
@@ -129,6 +131,7 @@ struct MenuRenderContext<'a> {
     show_shortcut_slot: bool,
     show_label: bool,
     show_tag: bool,
+    full_width_divider: bool,
     borders: &'a ResolvedWindowBorders,
     border_style: ratatui::style::Style,
     macro_ctx: &'a MacroContext<'a>,
@@ -156,6 +159,8 @@ pub struct MenuView {
     show_dividers: bool,
     /// Formatted plugin output rows displayed above the help gutter
     plugin_rows: Vec<PluginDisplayRow>,
+    /// Cached `{plugin:<script>}` output lines for `<object type="plugin" />` fragments
+    plugin_outputs: std::collections::HashMap<String, Vec<String>>,
     /// Active runtime configuration parameters
     pub config: BashMenuConfig,
     /// Background wallpaper compositor for full-window backdrop rendering
@@ -185,6 +190,16 @@ pub struct MenuView {
     record_token_regions: bool,
     /// Coarse-to-specific `(Rect, token_key)` regions recorded on the last `render()`.
     token_regions: Vec<(Rect, &'static str)>,
+    /// Coarse-to-specific `(Rect, tint_id)` regions recorded on the last `render()`
+    /// for ThemeEdit click-to-focus on tintable HTML sections (even when opacity is 0%).
+    tint_hit_regions: Vec<(Rect, String)>,
+    /// When true, skips applying tints inside `MenuView::render` so a caller
+    /// that overlays a wallpaper afterwards (e.g. ThemeEdit preview) can apply
+    /// `tint_regions()` directly onto the wallpaper grid.
+    defer_tints: bool,
+    /// Background tint regions recorded during the last `render()` (used both for
+    /// wallpaper tinting and no-wallpaper shaded panels).
+    tint_regions: Vec<TintRegion>,
     /// Cached MacroContext dev_dir/home_dir/version so `render()` avoids per-frame
     /// filesystem probing (`Cargo.toml`, `canonicalize`, `read_link`).
     cached_home_dir: std::path::PathBuf,
@@ -231,6 +246,7 @@ impl MenuView {
             show_shortcuts: true,
             show_dividers: true,
             plugin_rows: Vec::new(),
+            plugin_outputs: std::collections::HashMap::new(),
             config,
             wallpaper: None,
             framebuffer_image_mode: false,
@@ -244,6 +260,9 @@ impl MenuView {
             hit_map: HitMap::new(),
             record_token_regions: false,
             token_regions: Vec::new(),
+            tint_hit_regions: Vec::new(),
+            defer_tints: false,
+            tint_regions: Vec::new(),
             cached_home_dir,
             cached_dev_dir,
             cached_version,
@@ -269,6 +288,25 @@ impl MenuView {
     /// Ordered coarse-to-specific so reverse iteration yields the topmost clicked token.
     pub fn token_regions(&self) -> &[(Rect, &'static str)] {
         &self.token_regions
+    }
+
+    /// Returns the tintable `(Rect, tint_id)` regions recorded during the last `render()`.
+    /// Ordered coarse-to-specific so reverse iteration yields the innermost tintable ID.
+    pub fn tint_hit_regions(&self) -> &[(Rect, String)] {
+        &self.tint_hit_regions
+    }
+
+    /// Returns the background [`TintRegion`]s recorded during the last `render()`.
+    pub fn tint_regions(&self) -> &[TintRegion] {
+        &self.tint_regions
+    }
+
+    /// Defers tint application inside `render()` while still recording
+    /// [`Self::tint_regions`] (used by ThemeEdit when compositing a wallpaper
+    /// over the rendered preview buffer).
+    pub fn with_defer_tints(mut self, defer: bool) -> Self {
+        self.defer_tints = defer;
+        self
     }
 
     /// Builder helper attaching a custom compiled HTML layout template.
@@ -790,6 +828,11 @@ impl MenuView {
     /// Update plugin rows rendered below menu items
     pub fn set_plugin_rows(&mut self, rows: Vec<PluginDisplayRow>) {
         self.plugin_rows = rows;
+    }
+
+    /// Update cached `{plugin:<script>}` outputs for HTML plugin fragments
+    pub fn set_plugin_outputs(&mut self, outputs: std::collections::HashMap<String, Vec<String>>) {
+        self.plugin_outputs = outputs;
     }
 
     /// Current active menu items
@@ -1634,7 +1677,7 @@ impl MenuView {
 
                     // 3. Prefer HitMap recorded during render() for layout-independent hit-testing
                     match self.hit_map.hit_test(col, row) {
-                        Some(HitTarget::ClockWidget) => {
+                        Some(HitTarget::ClockWidget(_)) => {
                             return MenuAction::Clock;
                         }
                         Some(HitTarget::MenuItem(item_idx)) => {
@@ -2245,11 +2288,67 @@ impl MenuView {
         // Recursively normalize section heights so nested <td><table><tbody id="menu">...
         // containers automatically inherit flex="1" when their own height is Auto, and
         // #active_tag accounts for its border rows.
+        fn parse_plugin_size_override(raw: &str) -> Option<crate::layout::SizeSpec> {
+            let s = raw.trim().to_ascii_lowercase();
+            if s.is_empty() {
+                return None;
+            }
+            if s == "auto" {
+                Some(crate::layout::SizeSpec::Auto)
+            } else if let Some(rest) = s.strip_prefix("flex:") {
+                rest.trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|&v| v > 0)
+                    .map(crate::layout::SizeSpec::Flex)
+            } else if let Some(pct) = s.strip_suffix('%') {
+                pct.trim()
+                    .parse::<u16>()
+                    .ok()
+                    .map(|p| crate::layout::SizeSpec::Percent(p.min(100) as u8))
+            } else {
+                s.parse::<u16>().ok().map(crate::layout::SizeSpec::Fixed)
+            }
+        }
+
         fn normalize_section(
             sec: &crate::layout::SectionDef,
             border_extra: &impl Fn(SectionBorder) -> usize,
+            styles: &ResolvedThemeStyles,
         ) -> crate::layout::SectionDef {
             let mut eff = sec.clone();
+            if let Some(pid) = eff.plugin_widget_id.as_deref() {
+                if let Some(h_raw) = styles.plugin_widget_attr(pid, "height") {
+                    if let Some(sz) = parse_plugin_size_override(h_raw) {
+                        eff.height = sz;
+                    }
+                }
+                if let Some(mh_raw) = styles.plugin_widget_attr(pid, "min-height") {
+                    if let Ok(mh) = mh_raw.trim().parse::<u16>() {
+                        eff.min_height = Some(mh);
+                    }
+                }
+                if let Some(mx_raw) = styles.plugin_widget_attr(pid, "max-height") {
+                    if let Some(sz) = parse_plugin_size_override(mx_raw) {
+                        eff.max_height = Some(sz);
+                    }
+                }
+                if let Some(b_raw) = styles.plugin_widget_attr(pid, "border") {
+                    eff.border = match b_raw.trim().to_ascii_lowercase().as_str() {
+                        "theme" | "true" => SectionBorder::Theme,
+                        "single" => SectionBorder::Single,
+                        "double" => SectionBorder::Double,
+                        "rounded" => SectionBorder::Rounded,
+                        "top" => SectionBorder::Top,
+                        "bottom" => SectionBorder::Bottom,
+                        _ => SectionBorder::None,
+                    };
+                }
+                if let Some(di_raw) = styles.plugin_widget_attr(pid, "data-if") {
+                    let trimmed = di_raw.trim();
+                    eff.data_if = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                }
+            }
             if let crate::layout::SectionKind::TableBody(ref mut rows) = eff.kind {
                 for row in rows.iter_mut() {
                     for cell in row.cells.iter_mut() {
@@ -2257,20 +2356,13 @@ impl MenuView {
                             cell.children = cell
                                 .children
                                 .iter()
-                                .map(|c| normalize_section(c, border_extra))
+                                .map(|c| normalize_section(c, border_extra, styles))
                                 .collect();
                         }
                     }
                 }
             }
-            let id_lower = eff
-                .id
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            if id_lower == "menu" && eff.height == crate::layout::SizeSpec::Auto {
-                eff.height = crate::layout::SizeSpec::Flex(1);
-            } else if let crate::layout::SizeSpec::Fixed(n) = eff.height {
+            if let crate::layout::SizeSpec::Fixed(n) = eff.height {
                 let extra = border_extra(eff.border) as u16;
                 if extra > 0 {
                     eff.height = crate::layout::SizeSpec::Fixed(n.saturating_add(extra));
@@ -2294,7 +2386,7 @@ impl MenuView {
             if matches!(id_lower.as_str(), "gutter" | "help" | "status") {
                 continue;
             }
-            content_sections.push(normalize_section(sec, &border_extra));
+            content_sections.push(normalize_section(sec, &border_extra, &self.styles));
         }
         if !content_sections
             .iter()
@@ -2315,6 +2407,10 @@ impl MenuView {
                 align: None,
                 data_if: None,
                 token: None,
+                tint: None,
+                tint_color: None,
+                tint_id: None,
+                plugin_widget_id: None,
             });
         }
 
@@ -2325,12 +2421,41 @@ impl MenuView {
             content_avail_h as u16,
         );
 
+        let visible_menu_items = if self.show_dividers {
+            level.items.len()
+        } else {
+            level.items.iter().filter(|it| !it.is_divider()).count()
+        };
+        let menu_intrinsic_rows: u16 = match scroll_mode {
+            ScrollMode::HorizontalCarousel => 1,
+            ScrollMode::VerticalCarousel => {
+                if let Some(sibs) = self.layout.menu_visible_siblings() {
+                    (sibs.saturating_mul(2).saturating_add(1))
+                        .min(visible_menu_items.max(1))
+                        .min(u16::MAX as usize) as u16
+                } else {
+                    visible_menu_items.max(1).min(u16::MAX as usize) as u16
+                }
+            }
+            _ => visible_menu_items.max(1).min(u16::MAX as usize) as u16,
+        };
+
+        let styles_for_measure = self.styles.clone();
+        let plugin_outputs_for_measure = self.plugin_outputs.clone();
         let generic_content_h = |sec: &crate::layout::SectionDef| -> u16 {
-            let rows_h = match &sec.kind {
-                crate::layout::SectionKind::TableBody(rows) => rows.len().max(1),
-                crate::layout::SectionKind::Widget { .. } => 1,
-            };
-            (rows_h + border_extra(sec.border)) as u16
+            if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                if let Some(h_raw) = styles_for_measure.plugin_widget_attr(pid, "height") {
+                    let norm = h_raw.trim().to_ascii_lowercase();
+                    if let Ok(fixed) = norm.parse::<u16>() {
+                        return fixed;
+                    }
+                }
+            }
+            crate::layout::natural_section_content_height_with_context(
+                sec,
+                Some(&styles_for_measure),
+                Some(&plugin_outputs_for_measure),
+            )
         };
 
         // Pass 1: recursively solve the full nested HTML layout tree with #plugins
@@ -2343,14 +2468,21 @@ impl MenuView {
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
             match id_lower.as_str() {
-                "plugins" => crate::layout::SectionEval {
-                    visible: false,
-                    content_height: 0,
+                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
+                    crate::layout::SectionEval {
+                        visible: false,
+                        content_height: 0,
+                        expanded: false,
+                    }
+                }
+                "menu" => crate::layout::SectionEval {
+                    visible: true,
+                    content_height: menu_intrinsic_rows,
                     expanded: false,
                 },
-                "menu" | "active_tag" => crate::layout::SectionEval {
+                "active_tag" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: 1 + border_extra(sec.border) as u16,
+                    content_height: 1,
                     expanded: false,
                 },
                 _ => {
@@ -2367,8 +2499,13 @@ impl MenuView {
                 }
             }
         };
-        let solved_pass1 =
-            crate::layout::solve_section_tree(content_rect, &content_sections, dir, &eval_pass1);
+        let solved_pass1 = crate::layout::solve_section_tree_with_styles(
+            content_rect,
+            &content_sections,
+            dir,
+            Some(&styles_for_measure),
+            &eval_pass1,
+        );
 
         let menu_plus_plugins_h = solved_pass1
             .iter()
@@ -2398,22 +2535,19 @@ impl MenuView {
         let mut offset = level.scroll_offset;
         let scroll_view_h = menu_plus_plugins_h.saturating_sub(menu_border_extra);
         if !scroll_mode.is_carousel() {
-            if selected < offset {
-                offset = selected;
-            } else if scroll_view_h > 0 && selected >= offset + scroll_view_h {
-                offset = selected.saturating_sub(scroll_view_h.saturating_sub(1));
-            }
+            offset = Self::clamp_vertical_scroll_offset(
+                &level.items,
+                selected,
+                offset,
+                scroll_view_h,
+                self.show_dividers,
+            );
             self.current_level_mut().scroll_offset = offset;
         }
 
         let level = self.current_level();
 
         // Pass 2: reserve space for plugins if height permits (menu priority over plugins invariant)
-        let visible_menu_items = if self.show_dividers {
-            level.items.len()
-        } else {
-            level.items.iter().filter(|it| !it.is_divider()).count()
-        };
         let menu_needed_inner = match scroll_mode {
             ScrollMode::HorizontalCarousel => 1.min(scroll_view_h),
             ScrollMode::VerticalCarousel => {
@@ -2440,7 +2574,48 @@ impl MenuView {
             }
         };
         let menu_needed_total = (menu_needed_inner + menu_border_extra).min(menu_plus_plugins_h);
-        let remaining_h = menu_plus_plugins_h.saturating_sub(menu_needed_total);
+        let menu_sec_opt = content_sections.iter().find_map(|s| s.find_by_id("menu"));
+        let menu_is_flex =
+            menu_sec_opt.is_some_and(|m| matches!(m.height, crate::layout::SizeSpec::Flex(_)));
+        let menu_is_scrollable_auto = menu_sec_opt.is_some_and(|m| {
+            matches!(m.height, crate::layout::SizeSpec::Auto)
+                && !matches!(m.scroll, crate::layout::ScrollMode::None)
+        });
+        let used_pass1_h: usize =
+            crate::layout::solve_vertical_sections(content_rect, &content_sections, eval_pass1)
+                .into_iter()
+                .filter_map(|(idx, rect)| {
+                    let sec = &content_sections[idx];
+                    if matches!(sec.height, crate::layout::SizeSpec::Flex(_))
+                        && !sec
+                            .id
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case("menu"))
+                        && sec.find_by_id("menu").is_none()
+                    {
+                        None
+                    } else {
+                        Some(rect.height as usize)
+                    }
+                })
+                .sum();
+        let unallocated_h = content_avail_h.saturating_sub(used_pass1_h);
+        let menu_spare_h = if menu_is_flex {
+            menu_plus_plugins_h.saturating_sub(menu_needed_total)
+        } else if menu_is_scrollable_auto {
+            // Scrollable height="auto" menus yield space to rigid #plugins first,
+            // while keeping a small floor (min-height or up to 3 rows) so #menu
+            // remains usable even on tiny terminals.
+            let floor_total = menu_sec_opt
+                .and_then(|m| m.min_height)
+                .map(|mh| mh as usize)
+                .unwrap_or_else(|| menu_needed_inner.min(3) + menu_border_extra)
+                .min(menu_plus_plugins_h);
+            menu_plus_plugins_h.saturating_sub(floor_total)
+        } else {
+            0
+        };
+        let remaining_h = unallocated_h.saturating_add(menu_spare_h);
         let active_plugin_rows =
             if has_plugins && remaining_h > plugins_border_extra && !self.plugin_rows.is_empty() {
                 (remaining_h - plugins_border_extra).min(self.plugin_rows.len())
@@ -2460,14 +2635,21 @@ impl MenuView {
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
             match id_lower.as_str() {
-                "plugins" => crate::layout::SectionEval {
-                    visible: plugins_band_h > 0,
-                    content_height: plugins_band_h as u16,
+                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
+                    crate::layout::SectionEval {
+                        visible: plugins_band_h > 0,
+                        content_height: active_plugin_rows as u16,
+                        expanded: false,
+                    }
+                }
+                "menu" => crate::layout::SectionEval {
+                    visible: true,
+                    content_height: menu_intrinsic_rows,
                     expanded: false,
                 },
-                "menu" | "active_tag" => crate::layout::SectionEval {
+                "active_tag" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: 1 + border_extra(sec.border) as u16,
+                    content_height: 1,
                     expanded: false,
                 },
                 _ => {
@@ -2486,14 +2668,92 @@ impl MenuView {
         };
 
         let solved_nodes = if plugins_band_h > 0 {
-            crate::layout::solve_section_tree(content_rect, &content_sections, dir, &eval_pass2)
+            crate::layout::solve_section_tree_with_styles(
+                content_rect,
+                &content_sections,
+                dir,
+                Some(&self.styles),
+                &eval_pass2,
+            )
         } else {
             solved_pass1
         };
 
+        // Re-clamp scroll offset against the final Pass 2 #menu height so scrolling
+        // stays accurate when #plugins shares space with a scrollable #menu.
+        if !scroll_mode.is_carousel() {
+            if let Some(final_menu_h) = solved_nodes.iter().find_map(|node| match node {
+                crate::layout::SolvedTreeNode::Section { section, rect }
+                    if section
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case("menu")) =>
+                {
+                    Some(rect.height as usize)
+                }
+                _ => None,
+            }) {
+                let final_scroll_view_h = final_menu_h.saturating_sub(menu_border_extra);
+                offset = Self::clamp_vertical_scroll_offset(
+                    &level.items,
+                    selected,
+                    offset,
+                    final_scroll_view_h,
+                    self.show_dividers,
+                );
+                self.current_level_mut().scroll_offset = offset;
+            }
+        }
+        let level = self.current_level();
+
         let selectable_nums = Self::compute_selectable_nums(&level.items);
         let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
         let mut pending_hits: Vec<(Rect, HitTarget)> = Vec::new();
+        let mut tint_regions: Vec<TintRegion> = Vec::new();
+        let mut tint_hit_regions: Option<Vec<(Rect, String)>> =
+            self.record_token_regions.then(Vec::new);
+        let push_tint_region = |regions: &mut Vec<TintRegion>,
+                                hit_regions: &mut Option<Vec<(Rect, String)>>,
+                                rect: Rect,
+                                border: SectionBorder,
+                                tint_id: Option<&str>,
+                                tint: Option<u8>,
+                                tint_color: Option<&str>| {
+            let (opacity, color, tint_borders) =
+                self.styles.resolve_tint_for_id(tint_id, tint, tint_color);
+            let tint_rect = if tint_borders || border == SectionBorder::None {
+                rect
+            } else {
+                crate::layout::inset_by_section_border(rect, border)
+            };
+            if tint_rect.width == 0 || tint_rect.height == 0 {
+                return;
+            }
+            if let (Some(hits), Some(id)) = (hit_regions.as_mut(), tint_id) {
+                hits.push((tint_rect, id.to_string()));
+            }
+            if opacity > 0 {
+                regions.push(TintRegion {
+                    rect: tint_rect,
+                    color,
+                    opacity,
+                });
+            }
+        };
+        let body_border = if self.layout.body.border != crate::layout::BorderSpec::None {
+            SectionBorder::Single
+        } else {
+            SectionBorder::None
+        };
+        push_tint_region(
+            &mut tint_regions,
+            &mut tint_hit_regions,
+            win,
+            body_border,
+            self.layout.body.tint_id.as_deref(),
+            self.layout.body.tint,
+            self.layout.body.tint_color.as_deref(),
+        );
 
         for node in solved_nodes {
             let (sec, node_rect) = match node {
@@ -2512,11 +2772,66 @@ impl MenuView {
                         &self.styles,
                         buf,
                     );
+                    push_tint_region(
+                        &mut tint_regions,
+                        &mut tint_hit_regions,
+                        rect,
+                        cell.border,
+                        cell.tint_id.as_deref(),
+                        cell.tint,
+                        cell.tint_color.as_deref(),
+                    );
+                    if rect.width > 0 && rect.height > 0 {
+                        let is_clock = cell.slot.as_deref() == Some("clock");
+                        let is_big_obj = is_clock || cell.slot.as_deref() == Some("banner");
+                        let clock_id = cell
+                            .clock_id
+                            .as_deref()
+                            .or(cell.id.as_deref())
+                            .unwrap_or("clock");
+                        let raw_tok = if is_clock {
+                            self.styles
+                                .widget_clock_for(Some(clock_id))
+                                .and_then(|c| c.color_token.as_deref())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        } else {
+                            None
+                        }
+                        .or_else(|| cell.token.as_deref().or(row_token).or(section_token));
+                        let key = crate::layout::canonical_layout_token_key(raw_tok)
+                            .unwrap_or(if is_big_obj { "accent" } else { "text" });
+                        push_tok(&mut tok_regions, rect, key);
+                        if is_clock {
+                            pending_hits.push((rect, HitTarget::ClockWidget(clock_id.to_string())));
+                        }
+                    }
                     continue;
                 }
-                crate::layout::SolvedTreeNode::BorderBox { border, rect } => {
-                    let _ =
-                        crate::layout::render_section_border_box(rect, border, &self.styles, buf);
+                crate::layout::SolvedTreeNode::BorderBox {
+                    border,
+                    rect,
+                    tint,
+                    tint_color,
+                    tint_id,
+                } => {
+                    if border != SectionBorder::None {
+                        let _ = crate::layout::render_section_border_box(
+                            rect,
+                            border,
+                            &self.styles,
+                            buf,
+                        );
+                    }
+                    push_tint_region(
+                        &mut tint_regions,
+                        &mut tint_hit_regions,
+                        rect,
+                        border,
+                        tint_id,
+                        tint,
+                        tint_color,
+                    );
                     continue;
                 }
                 crate::layout::SolvedTreeNode::Section { section, rect } => (section, rect),
@@ -2529,6 +2844,49 @@ impl MenuView {
             let sec_avail_w = node_rect.width as usize;
             let clamped_h =
                 (node_rect.height as usize).min(gutter_border_y.saturating_sub(cur_y) as usize);
+            let sec_rect = Rect::new(sec_inner_x, cur_y, node_rect.width, clamped_h as u16);
+            if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                let (opacity, color, tint_borders) = self.styles.resolve_plugin_tint_for_id(
+                    pid,
+                    sec.tint,
+                    sec.tint_color.as_deref(),
+                );
+                let effective_border = self
+                    .styles
+                    .plugin_widget_attr(pid, "border")
+                    .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                        "theme" | "true" => SectionBorder::Theme,
+                        "single" => SectionBorder::Single,
+                        "double" => SectionBorder::Double,
+                        "rounded" => SectionBorder::Rounded,
+                        "top" => SectionBorder::Top,
+                        "bottom" => SectionBorder::Bottom,
+                        _ => SectionBorder::None,
+                    })
+                    .unwrap_or(sec.border);
+                let tint_rect = if tint_borders || effective_border == SectionBorder::None {
+                    sec_rect
+                } else {
+                    crate::layout::inset_by_section_border(sec_rect, effective_border)
+                };
+                if opacity > 0 && tint_rect.width > 0 && tint_rect.height > 0 {
+                    tint_regions.push(TintRegion {
+                        rect: tint_rect,
+                        color,
+                        opacity,
+                    });
+                }
+            } else {
+                push_tint_region(
+                    &mut tint_regions,
+                    &mut tint_hit_regions,
+                    sec_rect,
+                    sec.border,
+                    sec.tint_id.as_deref(),
+                    sec.tint,
+                    sec.tint_color.as_deref(),
+                );
+            }
             let id_lower = sec
                 .id
                 .as_deref()
@@ -2563,6 +2921,9 @@ impl MenuView {
                         show_shortcut_slot,
                         show_label,
                         show_tag,
+                        full_width_divider: self.styles.divider_is_screen_width
+                            && sec_x == inner_x
+                            && sec_w == avail_w,
                         borders: &b,
                         border_style,
                         macro_ctx: &macro_ctx,
@@ -2935,6 +3296,7 @@ impl MenuView {
                             show_shortcut_slot,
                             show_label,
                             show_tag,
+                            full_width_divider: false,
                             borders: &b,
                             border_style,
                             macro_ctx: &macro_ctx,
@@ -2954,7 +3316,7 @@ impl MenuView {
                         );
                     }
                 }
-                "plugins" => {
+                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
                     let border = &sec.border;
                     let align = &sec.align;
                     let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(
@@ -3127,15 +3489,149 @@ impl MenuView {
                     } else {
                         let sec_rect =
                             Rect::new(sec_inner_x, cur_y, sec_avail_w as u16, clamped_h as u16);
-                        crate::layout::render_generic_layout_section(
+                        let sel_item = level
+                            .items
+                            .get(level.selected_idx)
+                            .filter(|it| !it.is_divider());
+                        let (menu_item_text, menu_data_text) = if let Some(it) = sel_item {
+                            let expanded = interpolate_placeholders(&it.label, &macro_ctx);
+                            let (left, right_bracket) = split_label_brackets(&expanded);
+                            let clean_item = crate::bbcode::strip_bbcode(left).trim().to_string();
+                            let clean_data = crate::bbcode::strip_bbcode(
+                                Self::strip_outer_brackets(right_bracket),
+                            )
+                            .trim()
+                            .to_string();
+                            (clean_item, clean_data)
+                        } else {
+                            (String::new(), String::new())
+                        };
+                        let menu_title_text = crate::bbcode::strip_bbcode(
+                            &interpolate_placeholders(&level.title, &macro_ctx),
+                        )
+                        .trim()
+                        .to_string();
+                        let menu_path_text = self
+                            .stack
+                            .iter()
+                            .map(|lvl| {
+                                crate::bbcode::strip_bbcode(&interpolate_placeholders(
+                                    &lvl.title, &macro_ctx,
+                                ))
+                                .trim()
+                                .to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" > ");
+                        let selectable_count =
+                            level.items.iter().filter(|it| !it.is_divider()).count();
+                        let selected_ordinal = if sel_item.is_some() {
+                            level
+                                .items
+                                .iter()
+                                .take(level.selected_idx + 1)
+                                .filter(|it| !it.is_divider())
+                                .count()
+                        } else {
+                            0
+                        };
+                        let menu_shortcut_text = if selected_ordinal > 0 {
+                            self.format_shortcut_key(Some(selected_ordinal), true)
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        let safe_macro_ctx = MacroContext::new(&self.config)
+                            .with_home_dir(self.cached_home_dir.clone())
+                            .with_dev_dir(self.cached_dev_dir.clone())
+                            .with_version(self.cached_version.clone())
+                            .with_allow_command_macros(false);
+                        let layout_text_ctx = crate::layout::LayoutTextContext {
+                            menu_title: Some(menu_title_text),
+                            menu_item: Some(menu_item_text),
+                            menu_data: Some(menu_data_text),
+                            menu_path: Some(menu_path_text),
+                            menu_shortcut: Some(menu_shortcut_text),
+                            menu_index: Some(selected_ordinal),
+                            menu_count: Some(selectable_count),
+                            menu_depth: Some(self.stack.len().saturating_sub(1)),
+                            macro_ctx: Some(&safe_macro_ctx),
+                            plugin_outputs: Some(&self.plugin_outputs),
+                        };
+                        let mut cell_hits = Vec::new();
+                        crate::layout::render_generic_layout_section_with_hits(
                             sec_rect,
                             sec,
                             dir,
                             &self.styles,
+                            Some(&layout_text_ctx),
+                            &mut cell_hits,
                             buf,
                         );
-                        if sec.contains_clock_object() {
-                            pending_hits.push((sec_rect, HitTarget::ClockWidget));
+                        if sec_rect.width > 0 && sec_rect.height > 0 {
+                            let mut has_big_obj = false;
+                            let mut first_tok: Option<&str> =
+                                sec.plugin_widget_id.as_deref().and_then(|pid| {
+                                    self.styles
+                                        .plugin_widget_attr(pid, "token")
+                                        .or_else(|| {
+                                            self.styles.plugin_widget_attr(pid, "color-token")
+                                        })
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                });
+                            if let crate::layout::SectionKind::TableBody(rows) = &sec.kind {
+                                for row in rows {
+                                    for cell in &row.cells {
+                                        if matches!(
+                                            cell.slot.as_deref(),
+                                            Some("clock") | Some("banner")
+                                        ) {
+                                            has_big_obj = true;
+                                        }
+                                        if first_tok.is_none() {
+                                            if cell.slot.as_deref() == Some("clock") {
+                                                let cid =
+                                                    cell.clock_id.as_deref().or(cell.id.as_deref());
+                                                first_tok = self
+                                                    .styles
+                                                    .widget_clock_for(cid)
+                                                    .and_then(|c| c.color_token.as_deref())
+                                                    .map(str::trim)
+                                                    .filter(|s| !s.is_empty());
+                                            }
+                                            if first_tok.is_none() {
+                                                first_tok = cell
+                                                    .token
+                                                    .as_deref()
+                                                    .or(row.token.as_deref())
+                                                    .or(sec.token.as_deref());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let key = crate::layout::canonical_layout_token_key(
+                                first_tok.or(sec.token.as_deref()),
+                            )
+                            .unwrap_or(if has_big_obj {
+                                "accent"
+                            } else {
+                                "text"
+                            });
+                            push_tok(&mut tok_regions, sec_rect, key);
+                            if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                                pending_hits
+                                    .push((sec_rect, HitTarget::PluginWidget(pid.to_string())));
+                            }
+                            for (c_rect, cid_opt, tok_key) in cell_hits {
+                                push_tok(&mut tok_regions, c_rect, tok_key);
+                                if let Some(cid) = cid_opt {
+                                    pending_hits.push((c_rect, HitTarget::ClockWidget(cid)));
+                                }
+                            }
+                        } else if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                            pending_hits.push((sec_rect, HitTarget::PluginWidget(pid.to_string())));
                         }
                     }
                 }
@@ -3565,9 +4061,219 @@ impl MenuView {
                 );
             }
         }
+
+        // Record background tint regions for `#gutter`, `#help`, and `#status`
+        // (which are rendered outside `content_sections`).
+        {
+            let gutter_sec = self.layout.body.sections.iter().find(|s| {
+                s.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case("gutter"))
+            });
+            let help_sec = self.layout.body.sections.iter().find(|s| {
+                s.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case("help"))
+            });
+            let status_sec = self.layout.body.sections.iter().find(|s| {
+                s.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case("status"))
+            });
+
+            let gutter_row = gutter_sec.and_then(|s| match &s.kind {
+                crate::layout::SectionKind::TableBody(rows) => rows.first(),
+                _ => None,
+            });
+            let help_cell = gutter_row.and_then(|r| {
+                r.cells.iter().find(|c| {
+                    c.slot
+                        .as_deref()
+                        .is_some_and(|sl| sl.eq_ignore_ascii_case("help"))
+                        || c.id
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case("gutter-help"))
+                })
+            });
+            let status_cell = gutter_row.and_then(|r| {
+                r.cells.iter().find(|c| {
+                    c.slot
+                        .as_deref()
+                        .is_some_and(|sl| sl.eq_ignore_ascii_case("status"))
+                        || c.id
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case("gutter-status"))
+                })
+            });
+
+            if has_bottom_gutter {
+                let gt_y = if !split_bottom && has_help {
+                    help_border_y
+                } else {
+                    normal_gutter_border_y
+                };
+                let full_gutter_rect = Rect::new(
+                    win.x + 1,
+                    gt_y + 1,
+                    win.width.saturating_sub(2),
+                    if !split_bottom && has_help {
+                        help_rows as u16
+                    } else {
+                        normal_rows as u16
+                    },
+                );
+                if let Some(gs) = gutter_sec {
+                    if gs.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            full_gutter_rect,
+                            crate::layout::SectionBorder::None,
+                            gs.tint_id.as_deref(),
+                            gs.tint,
+                            gs.tint_color.as_deref(),
+                        );
+                    }
+                }
+                if let Some(gr) = gutter_row {
+                    if gr.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            full_gutter_rect,
+                            crate::layout::SectionBorder::None,
+                            gr.tint_id.as_deref(),
+                            gr.tint,
+                            gr.tint_color.as_deref(),
+                        );
+                    }
+                }
+
+                let help_rect = if split_bottom {
+                    Some(Rect::new(
+                        win.x + 1,
+                        help_border_y + 1,
+                        sep_x.saturating_sub(1) as u16,
+                        help_rows as u16,
+                    ))
+                } else if has_help {
+                    Some(Rect::new(
+                        win.x + 1,
+                        help_border_y + 1,
+                        win.width.saturating_sub(2),
+                        help_rows as u16,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(hr) = help_rect {
+                    if let Some(hc) = help_cell {
+                        if hc.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                hr,
+                                crate::layout::SectionBorder::None,
+                                hc.tint_id.as_deref(),
+                                hc.tint,
+                                hc.tint_color.as_deref(),
+                            );
+                        }
+                    } else if let Some(hs) = help_sec {
+                        if hs.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                hr,
+                                crate::layout::SectionBorder::None,
+                                hs.tint_id.as_deref(),
+                                hs.tint,
+                                hs.tint_color.as_deref(),
+                            );
+                        }
+                    }
+                }
+
+                let bottom_status_rect = if split_bottom {
+                    Some(Rect::new(
+                        win.x + sep_x as u16 + 1,
+                        gt_y + 1,
+                        right_seg_len as u16,
+                        normal_rows as u16,
+                    ))
+                } else if has_bottom_status {
+                    Some(Rect::new(
+                        win.x + 1,
+                        gt_y + 1,
+                        win.width.saturating_sub(2),
+                        normal_rows as u16,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(sr) = bottom_status_rect {
+                    if let Some(sc) = status_cell {
+                        if sc.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                sr,
+                                crate::layout::SectionBorder::None,
+                                sc.tint_id.as_deref(),
+                                sc.tint,
+                                sc.tint_color.as_deref(),
+                            );
+                        }
+                    } else if let Some(ss) = status_sec {
+                        if ss.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                sr,
+                                crate::layout::SectionBorder::None,
+                                ss.tint_id.as_deref(),
+                                ss.tint,
+                                ss.tint_color.as_deref(),
+                            );
+                        }
+                    }
+                }
+            }
+
+            if status_on_top {
+                let top_status_rect =
+                    Rect::new(win.x + 1, win.y + 1, win.width.saturating_sub(2), 1);
+                if let Some(sc) = status_cell {
+                    if sc.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            top_status_rect,
+                            crate::layout::SectionBorder::None,
+                            sc.tint_id.as_deref(),
+                            sc.tint,
+                            sc.tint_color.as_deref(),
+                        );
+                    }
+                } else if let Some(ss) = status_sec {
+                    if ss.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            top_status_rect,
+                            crate::layout::SectionBorder::None,
+                            ss.tint_id.as_deref(),
+                            ss.tint,
+                            ss.tint_color.as_deref(),
+                        );
+                    }
+                }
+            }
+        }
         if let Some(regs) = tok_regions {
             self.token_regions = regs;
         }
+        if let Some(hits) = tint_hit_regions {
+            self.tint_hit_regions = hits;
+        }
+        self.tint_regions = tint_regions;
 
         // Draw optional drop shadow when layout window is inset inside terminal area
         if self.layout.body.shadow && (win.width < area.width || win.height < area.height) {
@@ -3576,12 +4282,12 @@ impl MenuView {
 
         // 8. Composite background wallpaper if active
         if self.framebuffer_image_mode {
-            if self
+            let wp_active = self
                 .wallpaper
                 .as_ref()
                 .map(|w| w.config.enabled && w.config.image.is_some())
-                .unwrap_or(false)
-            {
+                .unwrap_or(false);
+            if wp_active {
                 for y in area.top()..area.bottom() {
                     for x in area.left()..area.right() {
                         let cell = &mut buf[(x, y)];
@@ -3590,6 +4296,16 @@ impl MenuView {
                         }
                     }
                 }
+                crate::wallpaper::publish_frame_tints(&self.tint_regions);
+            } else if !self.defer_tints {
+                apply_buffer_tints(
+                    area,
+                    buf,
+                    &self.tint_regions,
+                    self.styles.background,
+                    self.styles.tier,
+                );
+                crate::wallpaper::publish_frame_tints(&[]);
             }
         } else if let Some(compositor) = &mut self.wallpaper {
             compositor.color_tier = Some(self.styles.tier);
@@ -3598,8 +4314,31 @@ impl MenuView {
                 area.height as usize,
                 self.styles.background,
             ) {
-                composite_buffer(area, buf, grid, self.styles.background);
+                composite_buffer_with_tints(
+                    area,
+                    buf,
+                    grid,
+                    self.styles.background,
+                    &self.tint_regions,
+                    self.styles.tier,
+                );
+            } else if !self.defer_tints {
+                apply_buffer_tints(
+                    area,
+                    buf,
+                    &self.tint_regions,
+                    self.styles.background,
+                    self.styles.tier,
+                );
             }
+        } else if !self.defer_tints {
+            apply_buffer_tints(
+                area,
+                buf,
+                &self.tint_regions,
+                self.styles.background,
+                self.styles.tier,
+            );
         }
     }
 
@@ -3747,6 +4486,47 @@ impl MenuView {
         }
     }
 
+    /// Clamps `scroll_offset` so `selected` stays visible while also pulling
+    /// leading dividers above the first selectable item and trailing dividers
+    /// below the last selectable item into view.
+    fn clamp_vertical_scroll_offset(
+        items: &[MenuItem],
+        selected: usize,
+        mut offset: usize,
+        view_h: usize,
+        show_dividers: bool,
+    ) -> usize {
+        if items.is_empty() || view_h == 0 {
+            return 0;
+        }
+        let effective_top = if show_dividers
+            && selected > 0
+            && items[..selected].iter().all(MenuItem::is_divider)
+        {
+            0
+        } else {
+            selected
+        };
+        let effective_bottom = if show_dividers
+            && selected + 1 < items.len()
+            && items[selected + 1..].iter().all(MenuItem::is_divider)
+        {
+            items.len() - 1
+        } else {
+            selected
+        };
+        if effective_top < offset {
+            offset = effective_top;
+        }
+        if effective_bottom >= offset + view_h {
+            // Pull trailing dividers into view without ever pushing `selected` off the top.
+            offset = effective_bottom
+                .saturating_sub(view_h.saturating_sub(1))
+                .min(selected);
+        }
+        offset
+    }
+
     /// Precomputes 1-based selectable shortcut numbers for all items in a level
     /// (skipping divider items).
     fn compute_selectable_nums(items: &[MenuItem]) -> Vec<Option<usize>> {
@@ -3797,7 +4577,7 @@ impl MenuView {
     ) {
         if item.is_divider() {
             let div_char = &self.styles.divider_char;
-            if self.styles.divider_is_screen_width {
+            if ctx.full_width_divider {
                 let lt = ResolvedWindowBorders::resolve_left_tee(
                     &ctx.borders.border_vertical_left,
                     div_char,
@@ -5038,18 +5818,18 @@ mod tests {
 
     #[test]
     fn test_carousel_presets_parse_and_validate() {
-        let v_html = include_str!("../../../defaults/layouts/menu-carousel-v.html");
-        let v_tpl = crate::layout::validate_menu_layout_html("menu-carousel-v", v_html)
-            .expect("menu-carousel-v.html must validate");
+        let v_html = include_str!("../../../defaults/layouts/menu-carousel-v-centered.html");
+        let v_tpl = crate::layout::validate_menu_layout_html("menu-carousel-v-centered", v_html)
+            .expect("menu-carousel-v-centered.html must validate");
         assert_eq!(v_tpl.menu_scroll_mode(), ScrollMode::VerticalCarousel);
         assert!(v_tpl.menu_wrap());
-        assert_eq!(v_tpl.menu_visible_siblings(), None);
+        assert_eq!(v_tpl.menu_visible_siblings(), Some(4));
         assert_eq!(v_tpl.active_tag_position(), ActiveTagPosition::BelowMenu);
         assert!(!v_tpl.has_menu_slot("tag"));
 
-        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
-        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h", h_html)
-            .expect("menu-carousel-h.html must validate");
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html)
+            .expect("menu-carousel-h-centered.html must validate");
         assert_eq!(h_tpl.menu_scroll_mode(), ScrollMode::HorizontalCarousel);
         assert!(h_tpl.menu_wrap());
         assert!(h_tpl.menu_item_width() >= 6);
@@ -5090,8 +5870,9 @@ mod tests {
             ..Default::default()
         };
 
-        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
-        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h", h_html).unwrap();
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_tpl =
+            crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html).unwrap();
 
         let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
             .with_layout(h_tpl);
@@ -5247,15 +6028,16 @@ mod tests {
             ..Default::default()
         };
 
-        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
-        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h", h_html).unwrap();
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_tpl =
+            crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html).unwrap();
 
         let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
             .with_layout(h_tpl);
         // Select Beta (index 2); Alpha is to the left across a divider, Gamma is to the right
         view.move_down();
 
-        let area = Rect::new(0, 0, 120, 12);
+        let area = Rect::new(0, 0, 120, 24);
         let mut buf = Buffer::empty(area);
         view.render(area, &mut buf);
 
@@ -5740,6 +6522,875 @@ mod tests {
         assert!(
             rows[plug_y - 1].contains("-----"),
             "Plugin divider row must stay visible when show_dividers=false:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_custom_layout_banner_and_static_cells_expand_menu_and_safe_placeholders() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>{menu.title}</title></head>
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="banner_hdr" height="3">
+      <tr>
+        <td colspan="2" align="center" token="title">
+          <object type="banner" font="compact" text="{menu.title}" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="meta_row" height="1">
+      <tr>
+        <td colspan="2" align="left">ITEM={menu.item}|DATA={menu.data}|KEY={menu.shortcut}|POS={menu.index}/{menu.count}|D={menu.depth}|P={menu.path}|CMD={command:echo PWNED}</td>
+      </tr>
+    </tbody>
+    <tbody id="menu" flex="1">
+      <tr data-for="item in items">
+        <td data-slot="indicator" width="2"></td>
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-custom-banner", html)
+            .expect("custom banner layout must parse");
+        let schema = MenuSchema {
+            title: "HI".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "[b]First Item[/b] [Right Tag]".to_string(),
+                    command: Some("echo 1".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    r#type: bashmenu_core::MenuItemType::Divider,
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Plain Second".to_string(),
+                    command: Some("echo 2".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+
+        // Render with first item selected (has right-aligned tag)
+        let area = Rect::new(0, 0, 120, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // Big-font banner for "HI" should render block glyphs in the buffer
+        assert!(
+            joined.chars().any(|c| "█▀▄▌▐▛▜▙▟─│┌┐└┘".contains(c)) || joined.contains("HI"),
+            "Banner row must render big-font glyphs for {{menu.title}}:\n{joined}"
+        );
+        // Static metadata row must expand all {menu.*} tokens cleanly and block {command:...}
+        assert!(
+            joined.contains(
+                "ITEM=First Item|DATA=Right Tag|KEY=1|POS=1/2|D=0|P=HI|CMD={command:echo PWNED}"
+            ),
+            "Expected expanded menu tokens in rendered buffer, got:\n{joined}"
+        );
+
+        // Move selection down to second selectable item (no [tag] -> {menu.data} is empty)
+        view.move_down();
+        let mut buf2 = Buffer::empty(area);
+        view.render(area, &mut buf2);
+        let joined2: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf2[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined2.contains("ITEM=Plain Second|DATA=|KEY=2|POS=2/2|D=0|P=HI|"),
+            "Expected empty DATA and POS=2/2 on second item, got:\n{joined2}"
+        );
+    }
+
+    #[test]
+    fn test_auto_clock_and_fixed_menu_height_still_render_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>{menu.title}</title></head>
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="auto">
+      <tr>
+        <td colspan="2">
+          <object type="clock" format="12h" seconds="true" font="led" date="true" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="menu" height="6" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="indicator" width="2"></td>
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td colspan="2" data-slot="plugin_row"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="1">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1"></td>
+        <td id="gutter-status" data-slot="status" width="auto" align="end"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-split-test", html)
+            .expect("split layout must parse");
+        let items: Vec<MenuItem> = (1..=12)
+            .map(|i| MenuItem {
+                label: format!("Item {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            })
+            .collect();
+        let schema = MenuSchema {
+            title: "Split Test".to_string(),
+            items,
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![
+            PluginDisplayRow {
+                text: "PLUGIN_LINE_ONE".to_string(),
+                is_divider: false,
+            },
+            PluginDisplayRow {
+                text: "PLUGIN_LINE_TWO".to_string(),
+                is_divider: false,
+            },
+        ]);
+
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // 1. Clock with height="auto" + font="led" + date="true" gets 5 rows (4 LED + 1 date),
+        //    so Item 01 starts at row >= 5 (after the 5-row clock band) rather than row 1.
+        let item1_y = rows
+            .iter()
+            .position(|r| r.contains("Item 01"))
+            .unwrap_or_else(|| panic!("Item 01 missing from buffer:\n{joined}"));
+        assert!(
+            item1_y >= 5,
+            "Clock height='auto' (led+date) should reserve 5 rows before Item 01 (found at y={item1_y}):\n{joined}"
+        );
+
+        // 2. Fixed height="6" menu renders items 01..=06 and clips item 07.
+        assert!(
+            rows.iter().any(|r| r.contains("Item 06")),
+            "Expected Item 06 inside height=6 menu:\n{joined}"
+        );
+        assert!(
+            !rows.iter().any(|r| r.contains("Item 07")),
+            "Item 07 should be clipped by height=6 menu:\n{joined}"
+        );
+
+        // 3. Plugins MUST render directly underneath the fixed-height menu instead of disappearing.
+        let plug1_y = rows
+            .iter()
+            .position(|r| r.contains("PLUGIN_LINE_ONE"))
+            .unwrap_or_else(|| panic!("PLUGIN_LINE_ONE missing from buffer:\n{joined}"));
+        assert_eq!(
+            plug1_y,
+            item1_y + 6,
+            "Plugins should start immediately after the 6-row menu (item1_y={item1_y}, plug1_y={plug1_y}):\n{joined}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("PLUGIN_LINE_TWO")),
+            "PLUGIN_LINE_TWO missing from buffer:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_auto_menu_height_shrinks_to_items_and_places_plugins_directly_below() {
+        let html = r#"<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8" /><title>{menu.title}</title></head>
+<body border="none" shadow="false" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="menu" height="auto" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="indicator" width="2"></td>
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td colspan="2" data-slot="plugin_row"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="1">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1"></td>
+        <td id="gutter-status" data-slot="status" width="auto" align="end"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-auto-shrink", html)
+            .expect("auto-shrink layout must parse");
+        let schema = MenuSchema {
+            title: "Short Menu".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "Alpha".to_string(),
+                    command: Some("echo a".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Beta".to_string(),
+                    command: Some("echo b".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Gamma".to_string(),
+                    command: Some("echo g".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "HUGGING_PLUGIN".to_string(),
+            is_divider: false,
+        }]);
+
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        let alpha_y = rows
+            .iter()
+            .position(|r| r.contains("Alpha"))
+            .unwrap_or_else(|| panic!("Alpha missing:\n{joined}"));
+        let plug_y = rows
+            .iter()
+            .position(|r| r.contains("HUGGING_PLUGIN"))
+            .unwrap_or_else(|| panic!("HUGGING_PLUGIN missing:\n{joined}"));
+
+        // Menu has 3 items with height="auto", so plugin must sit right after Gamma (alpha_y + 3),
+        // NOT pushed down to the bottom of the 20-row screen.
+        assert_eq!(
+            plug_y,
+            alpha_y + 3,
+            "With height='auto' on #menu (3 items), plugins should sit immediately below Gamma:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_all_auto_vertical_sections_display_clock_scrolling_menu_and_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="single" padding="1 2 0 2">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="auto">
+      <tr>
+        <td colspan="4">
+          <object type="clock" format="12h" seconds="true" font="led" date="true" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="menu" height="auto" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="indicator" width="0"></td>
+        <td data-slot="icon" width="4"></td>
+        <td data-slot="shortcut" width="6"></td>
+        <td data-slot="label" flex="1" overflow="marquee"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td colspan="4" data-slot="plugin_row" overflow="marquee"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="2">
+      <tr>
+        <td data-slot="help" flex="1" max-width="50%"></td>
+        <td data-slot="status" width="auto" max-width="50%" align="end" priority="high"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-all-auto", html)
+            .expect("all-auto layout must parse");
+        let items: Vec<MenuItem> = (1..=20)
+            .map(|i| MenuItem {
+                label: format!("Menu Entry {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            })
+            .collect();
+        let schema = MenuSchema {
+            title: "All Auto".to_string(),
+            items,
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![
+            PluginDisplayRow {
+                text: "AUTO_PLUGIN_ONE".to_string(),
+                is_divider: false,
+            },
+            PluginDisplayRow {
+                text: "AUTO_PLUGIN_TWO".to_string(),
+                is_divider: false,
+            },
+        ]);
+
+        // 24-row terminal: clock (5 rows) + 20-item scrollable #menu + 2 plugin rows + gutter.
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // Clock date line must render (clock was not squashed).
+        let date_line = bashmenu_core::current_local_clock().format_date_line();
+        assert!(
+            joined.contains(&date_line),
+            "Clock date line '{date_line}' should render when all sections are height='auto':\n{joined}"
+        );
+        // Both plugin rows must render (not starved by the 20-item scrollable #menu).
+        assert!(
+            joined.contains("AUTO_PLUGIN_ONE") && joined.contains("AUTO_PLUGIN_TWO"),
+            "Plugins must render when all sections are height='auto' and #menu scrolls:\n{joined}"
+        );
+        // Menu must display its top items and scroll (not all 20 fit in 24 rows).
+        assert!(
+            joined.contains("Menu Entry 01"),
+            "Top menu items should render:\n{joined}"
+        );
+        assert!(
+            !joined.contains("Menu Entry 20"),
+            "20-item menu should scroll inside remaining space rather than overflowing:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_all_auto_horizontal_split_gives_rigid_clock_natural_width_and_menu_rest() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none" padding="0">
+  <table width="100%" height="100%">
+    <tbody height="auto">
+      <tr>
+        <td width="auto">
+          <table>
+            <tbody id="clock" height="auto">
+              <tr>
+                <td>
+                  <object type="clock" format="24h" seconds="false" font="led" date="false" align="left" token="title" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+        <td width="auto">
+          <table>
+            <tbody id="menu" height="auto" scroll="vertical">
+              <tr data-for="item" data-when="item" token="text" active-token="highlight">
+                <td data-slot="label" flex="1" overflow="marquee"></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-hsplit-auto", html)
+            .expect("horizontal auto split layout must parse");
+        let area = Rect::new(0, 0, 100, 10);
+        let solved = crate::layout::solve_section_tree(
+            area,
+            &tpl.body.sections,
+            bashmenu_core::TextDir::Ltr,
+            &|sec| crate::layout::SectionEval {
+                visible: true,
+                content_height: crate::layout::natural_section_content_height(sec),
+                expanded: false,
+            },
+        );
+
+        let clock_rect = solved
+            .iter()
+            .find_map(|n| match n {
+                crate::layout::SolvedTreeNode::Section { section, rect }
+                    if section.id.as_deref() == Some("clock") =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .expect("clock section must be solved");
+        let menu_rect = solved
+            .iter()
+            .find_map(|n| match n {
+                crate::layout::SolvedTreeNode::Section { section, rect }
+                    if section.id.as_deref() == Some("menu") =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .expect("menu section must be solved");
+
+        // 24h no-seconds LED clock ("23:59") is much narrower than 50 columns;
+        // rigid width="auto" must claim its natural width and hand the rest to #menu.
+        assert!(
+            clock_rect.width > 0 && clock_rect.width < 35,
+            "Clock column should shrink to its natural LED width, got {}",
+            clock_rect.width
+        );
+        assert_eq!(
+            clock_rect.width + menu_rect.width,
+            100,
+            "Clock ({}) + Menu ({}) must fill the 100-col row",
+            clock_rect.width,
+            menu_rect.width
+        );
+        assert!(
+            menu_rect.width > 65,
+            "Menu column should receive all remaining width (>65 cols), got {}",
+            menu_rect.width
+        );
+    }
+
+    #[test]
+    fn test_all_auto_tiny_terminal_keeps_menu_floor_and_hides_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none" padding="0">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="auto">
+      <tr>
+        <td>
+          <object type="clock" format="24h" seconds="false" font="led" date="true" align="center" token="title" />
+        </td>
+      </tr>
+    </tbody>
+    <tbody id="menu" height="auto" scroll="vertical">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="label" flex="1" overflow="marquee"></td>
+      </tr>
+    </tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td data-slot="plugin_row" overflow="marquee"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-tiny-auto", html)
+            .expect("tiny auto layout must parse");
+        let items: Vec<MenuItem> = (1..=10)
+            .map(|i| MenuItem {
+                label: format!("Tiny Item {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            })
+            .collect();
+        let schema = MenuSchema {
+            title: "Tiny".to_string(),
+            items,
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
+            .with_layout(tpl);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "TINY_PLUGIN".to_string(),
+            is_divider: false,
+        }]);
+
+        // 10-row terminal: title (1) + clock (5) + gutter (1) = 7 rows, leaving 3 rows ->
+        // menu floor keeps all 3 rows, plugin gracefully hides.
+        let area = Rect::new(0, 0, 80, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let joined: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(
+            joined.contains("Tiny Item 01") && joined.contains("Tiny Item 03"),
+            "Menu must retain its 3-row minimum floor on a tiny terminal:\n{joined}"
+        );
+        assert!(
+            !joined.contains("TINY_PLUGIN"),
+            "Plugins should gracefully hide when only the menu floor remains:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_leading_and_trailing_dividers_visible_when_scrolling_top_and_bottom() {
+        let mut items = vec![MenuItem {
+            label: "{divider}".to_string(),
+            ..Default::default()
+        }];
+        for i in 1..=12 {
+            items.push(MenuItem {
+                label: format!("Row {i:02}"),
+                command: Some(format!("echo {i}")),
+                ..Default::default()
+            });
+        }
+        items.push(MenuItem {
+            label: "{divider}".to_string(),
+            ..Default::default()
+        });
+
+        let schema = MenuSchema {
+            title: "Dividers".to_string(),
+            items,
+            ..Default::default()
+        };
+        let styles = ResolvedThemeStyles {
+            divider_char: "═".to_string(),
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, styles, false, String::new());
+
+        let area = Rect::new(0, 0, 60, 10);
+        let render_rows = |v: &mut MenuView| -> Vec<String> {
+            let mut buf = Buffer::empty(area);
+            v.render(area, &mut buf);
+            (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol().to_string())
+                        .collect()
+                })
+                .collect()
+        };
+
+        // 1. Scroll all the way down to the last selectable item (index 12, right above trailing divider at 13).
+        for _ in 0..11 {
+            view.move_down();
+        }
+        let bottom_rows = render_rows(&mut view);
+        let bottom_joined = bottom_rows.join("\n");
+        let row12_y = bottom_rows
+            .iter()
+            .position(|r| r.contains("Row 12"))
+            .unwrap_or_else(|| panic!("Row 12 missing at bottom:\n{bottom_joined}"));
+        assert!(
+            bottom_rows
+                .get(row12_y + 1)
+                .is_some_and(|r| r.contains("════")),
+            "Trailing divider below last selectable item must be visible when scrolled to bottom:\n{bottom_joined}"
+        );
+
+        // 2. Scroll all the way back up to the first selectable item (index 1, right below leading divider at 0).
+        for _ in 0..11 {
+            view.move_up();
+        }
+        let top_rows = render_rows(&mut view);
+        let top_joined = top_rows.join("\n");
+        let row01_y = top_rows
+            .iter()
+            .position(|r| r.contains("Row 01"))
+            .unwrap_or_else(|| panic!("Row 01 missing at top:\n{top_joined}"));
+        assert!(
+            row01_y > 0 && top_rows[row01_y - 1].contains("════"),
+            "Leading divider above first selectable item must be visible when scrolled back to top:\n{top_joined}"
+        );
+    }
+
+    #[test]
+    fn test_screen_width_divider_clipped_inside_asymmetric_25_75_split() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="single" padding="0">
+  <table width="100%" height="100%">
+    <tbody flex="1">
+      <tr>
+        <td width="25%" border="single">
+          <p>LEFT_PANE_KEEP</p>
+        </td>
+        <td width="75%" border="single">
+          <table>
+            <tbody id="menu" height="auto" scroll="vertical">
+              <tr data-for="item" data-when="item" token="text" active-token="highlight">
+                <td data-slot="label" flex="1" overflow="marquee"></td>
+              </tr>
+              <tr data-for="item" data-when="divider" token="divider">
+                <td><hr char="═" length="screen" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+        let tpl = crate::layout::parse_layout_template("menu-25-75", html)
+            .expect("25/75 split layout must parse");
+        let schema = MenuSchema {
+            title: "Split".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "{divider}".to_string(),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Right Item".to_string(),
+                    command: Some("echo r".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let styles = ResolvedThemeStyles {
+            divider_char: "═".to_string(),
+            divider_is_screen_width: true,
+            ..Default::default()
+        };
+
+        let mut view = MenuView::new(schema, styles, false, String::new()).with_layout(tpl);
+        let area = Rect::new(0, 0, 80, 10);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let rows: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let joined = rows.join("\n");
+
+        // The left 25% pane text must remain intact, not overwritten by the right 75% menu's divider.
+        assert!(
+            joined.contains("LEFT_PANE_KEEP"),
+            "Left 25% pane must not be overwritten by screen-width divider in right 75% #menu:\n{joined}"
+        );
+        // Find the divider row and verify '═' only appears inside the right 75% column (x >= 20).
+        let div_row = rows
+            .iter()
+            .find(|r| r.contains('═'))
+            .unwrap_or_else(|| panic!("Menu divider missing in right 75% pane:\n{joined}"));
+        let left_slice: String = div_row.chars().take(20).collect();
+        assert!(
+            !left_slice.contains('═'),
+            "Divider must not bleed into left 25% pane (first 20 cols = '{left_slice}'):\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_gutter_help_and_status_tint_regions_and_hits() {
+        let html = r#"<!DOCTYPE html>
+<html><body>
+  <table>
+    <tbody id="menu" flex="1" scroll="vertical">
+      <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="2">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1" max-width="50%" tint="0%"></td>
+        <td id="gutter-status" data-slot="status" width="auto" max-width="50%" align="end" tint="0%"></td>
+      </tr>
+    </tbody>
+  </table>
+</body></html>"#;
+        let layout = crate::layout::parse_layout_template("menu-gutter-tint", html)
+            .expect("parse gutter tint layout");
+        let mut theme = bashmenu_core::Theme::default();
+        let mut tints = std::collections::HashMap::new();
+        tints.insert(
+            "gutter-help".to_string(),
+            bashmenu_core::TintConfig {
+                opacity: Some(25),
+                color: None,
+                tint_borders: None,
+            },
+        );
+        tints.insert(
+            "gutter-status".to_string(),
+            bashmenu_core::TintConfig {
+                opacity: Some(40),
+                color: None,
+                tint_borders: None,
+            },
+        );
+        theme.tints = Some(tints);
+        let styles = ResolvedThemeStyles::from_theme_with_tier(
+            &theme,
+            true,
+            crate::style::ColorTier::TrueColor,
+        );
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![MenuItem {
+                label: "Item".to_string(),
+                command: Some("echo 1".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut view =
+            MenuView::new(schema, styles, false, "| Status |".to_string()).with_layout(layout);
+        view.record_token_regions = true;
+
+        let area = Rect::new(0, 0, 80, 12);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        assert!(
+            view.tint_regions().iter().any(|r| r.opacity == 25),
+            "Expected gutter-help TintRegion (opacity 25), got: {:?}",
+            view.tint_regions()
+        );
+        assert!(
+            view.tint_regions().iter().any(|r| r.opacity == 40),
+            "Expected gutter-status TintRegion (opacity 40), got: {:?}",
+            view.tint_regions()
+        );
+        assert!(
+            view.tint_hit_regions()
+                .iter()
+                .any(|(_, id)| id == "gutter-help"),
+            "Expected gutter-help in tint_hit_regions"
+        );
+        assert!(
+            view.tint_hit_regions()
+                .iter()
+                .any(|(_, id)| id == "gutter-status"),
+            "Expected gutter-status in tint_hit_regions"
+        );
+    }
+
+    #[test]
+    fn test_flex_spacer_does_not_starve_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="3">
+      <tr><td>Header</td></tr>
+    </tbody>
+    <tbody id="menu" height="auto" scroll="horizontal-carousel" item-width="20" visible-siblings="1">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="spacer" flex="1"></tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td data-slot="plugin_row"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="1">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1" token="help_text"></td>
+        <td id="gutter-status" data-slot="status" width="auto" token="gutter"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+        let layout =
+            crate::layout::parse_layout_template("menu-flex-spacer", html).expect("valid layout");
+        let styles = ResolvedThemeStyles::builtin_default();
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![MenuItem {
+                label: "Alpha".to_string(),
+                command: Some("echo 1".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut view =
+            MenuView::new(schema, styles, false, "Status".to_string()).with_layout(layout);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "PLUGIN_BOTTOM_ROW".to_string(),
+            is_divider: false,
+        }]);
+
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let mut plugin_y = None;
+        for y in 0..area.height {
+            let line: String = (0..area.width)
+                .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+                .collect();
+            if line.contains("PLUGIN_BOTTOM_ROW") {
+                plugin_y = Some(y);
+                break;
+            }
+        }
+        assert!(
+            plugin_y.is_some_and(|y| y >= 15),
+            "Expected #plugins to render near the bottom below #spacer, got y={:?}",
+            plugin_y
         );
     }
 }

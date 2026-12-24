@@ -46,28 +46,32 @@
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
 
-### Non-Destructive Script Updates (`--update-scripts`)
+### Non-Destructive Updates (Scripts, Templates, and Layouts)
 
-`install.sh` never silently overwrites existing scripts in
-`~/.config/bashmenu/scripts/`. It records upstream file hashes in
-`~/.config/bashmenu/scripts/.upstream-hashes` and copies new scripts
-automatically. When an upstream script differs from your installed copy,
-`install.sh` stages the new version under `~/.config/bashmenu/scripts/.updates/`
-and lists the pending updates instead of replacing your file.
+`install.sh` never silently overwrites existing files in
+`~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`, or
+`~/.config/bashmenu/layouts/` (including during `--binaries-only`,
+`bm --update --nightly --force-binary`, or
+`bm --update --testing --force-binary`). It records upstream file hashes in
+`.upstream-hashes` inside each directory and copies new files automatically.
+When an upstream file differs from your installed copy, `install.sh` stages the
+new version under `.updates/` inside that directory and lists the pending
+updates instead of replacing your file.
 
-Run `./install.sh --update-scripts` (or `bm --update --update-scripts`, or
-`get.sh --update-scripts`) to install staged upstream updates. Any script that
-was modified locally is backed up to `<script>.bak` before replacement. Passing
-`--overwrite` to `install.sh` or `get.sh` replaces all config files after
-saving a `.zip` backup first.
+Run `./install.sh` (or `bm --update`, or `get.sh`) with `--update-scripts`,
+`--update-templates`, or `--update-layouts` to install staged upstream updates
+for that directory. Any locally modified or untracked copy is backed up to
+`<file>.bak` before replacement. Passing `--overwrite` to `install.sh` or
+`get.sh` replaces all config files after saving a `.zip` backup first.
 
 ---
 
 <a id="templates"></a>
 ## Provided Templates (`defaults/templates/`)
 
-`install.sh` copies templates into `~/.config/bashmenu/templates/` (the
-`{templates_dir}` placeholder) for code generation and `inject_block` actions:
+`install.sh` syncs templates into `~/.config/bashmenu/templates/` (the
+`{templates_dir}` placeholder) using `.upstream-hashes` and `.updates/`
+tracking (`--update-templates`) for code generation and `inject_block` actions:
 
 | Template | Description |
 | :--- | :--- |
@@ -162,25 +166,26 @@ BashMenu detects your platform, color depth, and terminal session at startup:
 ---
 
 <a id="plugins"></a>
-## Background Footer Plugins
+## Background HTML Plugin Fragments
 
-BashMenu can run background scripts and display their cached output above the
-help footer without blocking keyboard navigation.
+BashMenu runs background scripts via HTML plugin fragments embedded in menu
+layouts and displays their cached output without blocking keyboard navigation.
 
 ### How Plugins Work
 
-1. **Detached worker threads:** Plugin scripts execute asynchronously in
-   background threads so slow commands or network calls never freeze the TUI.
-2. **In-memory cache (`sleep`):** Output stays cached for `sleep` seconds
-   (default `300`; set `sleep: 0` to refresh on every tick). Press `F5` to
+1. **Detached worker threads:** `{plugin:<script>}` placeholders inside a
+   fragment run asynchronously in background threads so slow commands or network
+   calls never freeze the TUI.
+2. **In-memory cache (`refresh`):** Output stays cached for `refresh` seconds
+   (default `300`; set `refresh="0"` to update on every tick). Press `F5` to
    force an immediate refresh.
-3. **Menu priority:** Menu items always take top vertical priority. On small
-   terminals, plugin rows wrap, shrink, or hide automatically so navigation
-   stays usable.
-4. **Pretext and posttext:** Optional `pretext` and `posttext` strings support
-   placeholders and `{divider}` lines.
+3. **Menu priority:** Menu items always keep vertical priority; plugin sections
+   size cleanly via `height="auto"`, `min-height`, and `max-height`.
+4. **Per-theme overrides (`widget-plugins`):** Every attribute declared on the
+   plugin's `<div>` wrapper can be overridden per theme under `widget-plugins:`
+   in `bashmenu.themes` or in `themeedit` under `Widgets:` -> `<plugin-id>`.
 
-### Creating a Custom Plugin
+### Creating a Custom Plugin Fragment
 
 1. Save an executable script in `{scripts_dir}` (for example,
    `~/.config/bashmenu/scripts/my_plugin.sh`):
@@ -191,31 +196,42 @@ help footer without blocking keyboard navigation.
    echo "[b]System Uptime:[/b] [color=cyan]${UPTIME}[/color]"
    ```
 
-2. Register it under `settings.plugins` in `bashmenu.yml`:
+2. Create an HTML fragment in `{config_dir}/plugins/my_plugin.html` wrapped in
+   a root `<div>`:
 
-   ```yaml
-   settings:
-     plugins:
-       uptime_feed:
-         script: "my_plugin.sh"
-         sleep: 60
-         pretext: "{divider}"
-         posttext: "{divider}"
+   ```html
+   <div id="my_plugin" height="auto" tint="0%" token="text" refresh="60">
+     <br />
+     <p>{plugin:{scripts}/my_plugin.sh}</p>
+     <br />
+   </div>
    ```
 
-### Plugin Entry Properties
+   Supported inner elements include `<br />`, `<hr />`, `<p>...</p>` (with
+   optional `token` / `color-token` and `align`), plain text, and
+   `{plugin:<script>}` placeholders. Supported `<div>` attributes include `id`,
+   `height`, `min-height`, `max-height`, `flex`, `border`, `align`, `data-if`,
+   `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
+   `tint-borders`, and `refresh`.
 
-You can define a plugin as a simple string (`my_plugin: "my_plugin.sh"`, using
-the 300-second default cache) or as a map:
+3. Embed the fragment in your menu layout (`layouts/*.html`) directly inside
+   `<tbody>`, inside `<tr><td>`, or directly in `<body>` using
+   `<object type="plugin" />` (accepts `name`, `src`, or `data`; `.html` is
+   appended automatically; single filenames only). You can also override layout
+   attributes (`border`, `height`/`flex`, `min-height`, `max-height`,
+   `expanded-max-height`, `align`, `data-if`, `token`/`color-token`,
+   `tint`/`tint-opacity`, `tint-color`) on `<object>` or an enclosing
+   single-plugin `<tbody>`:
 
-| Property | Description |
-| :--- | :--- |
-| `script` (`command`, `cmd`, `path`, `file`) | Script filename in `{scripts_dir}`, absolute path, or shell command. |
-| `sleep` | Cache lifetime in seconds (`0` for live refresh). |
-| `pretext` | Header text or `{divider}` rendered above plugin output. |
-| `posttext` | Footer text or `{divider}` rendered below plugin output. |
-| `standalone` | Set `true` to render outside a table grid. |
-| `span` | Column span (`"full"` or integer) when using table plugin layouts. |
+   ```html
+   <object type="plugin" name="my_plugin.html" />
+   ```
+
+> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd.html" />`,
+> which stays hidden until `{config_dir}/plugins/otd.html` (or
+> `defaults/plugins/otd.html`) exists. Legacy `settings.plugins` entries in
+> `bashmenu.yml` are ignored by the runtime engine (tolerated on load so older
+> configs do not fail).
 
 ---
 
@@ -223,6 +239,7 @@ the 300-second default cache) or as a map:
 ## Related Documentation
 
 - [index.md — Documentation Index](index.md)
-- [schema.md — `bashmenu.yml` & `bashmenu.mnu` Schemas](schema.md)
+- [layouts.md — HTML Plugin Fragments](layouts.md)
+- [schema.md — `bashmenu.themes` (`widget-plugins`)](schema.md#bashmenu-themes)
+- [themeedit.md — `Widgets:` Controls](themeedit.md)
 - [macros.md — Macros, Placeholders & Formatting](macros.md)
-- [bashmenu.md — Main Menu Engine](bashmenu.md)

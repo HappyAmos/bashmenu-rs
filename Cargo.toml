@@ -13,7 +13,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.18"
+version = "0.1.19"
 edition = "2021"
 license = "MIT"
 authors = ["Andrew <happyamos-rs@anglernook.com>"]
@@ -30,7 +30,7 @@ vt100 = "0.18"
 
 # Serialization & Data
 serde = { version = "1.0", features = ["derive"] }
-serde-saphyr = "2.2"
+serde-saphyr = "3.1"
 serde_json = { version = "1.0", features = ["preserve_order"] }
 
 # Markdown & Syntax Highlighting
@@ -47,7 +47,7 @@ libc = "0.2"
 sha2 = "0.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 fontdue = "0.9"
-resvg = { version = "0.50", default-features = false, features = ["svgz", "text", "system-fonts"] }
+resvg = { version = "0.51", default-features = false, features = ["svgz", "text", "system-fonts"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

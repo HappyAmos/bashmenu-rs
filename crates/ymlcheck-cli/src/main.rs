@@ -564,6 +564,138 @@ fn validate_theme_file(path: &Path) -> bool {
                 }
             }
         }
+
+        // Validate widget-clocks overrides if configured
+        if let Some(wc_map) = &theme.widget_clocks {
+            for (clock_id, wc) in wc_map {
+                if let Some(fmt) = &wc.format {
+                    let norm = fmt.trim().to_ascii_lowercase();
+                    if !matches!(norm.as_str(), "12h" | "24h") {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.format': Unknown format '{}' (expected '12h' or '24h')",
+                            name, clock_id, fmt
+                        ));
+                    }
+                }
+                if let Some(font) = &wc.font {
+                    if bashmenu_tui::big_font::BigFontStyle::parse(font).is_none() {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.font': Unknown font '{}' (expected system, mini, thin, led, led-bold, block, compact, or tall)",
+                            name, clock_id, font
+                        ));
+                    }
+                }
+                if let Some(align) = &wc.align {
+                    let norm = align.trim().to_ascii_lowercase();
+                    if !matches!(
+                        norm.as_str(),
+                        "left"
+                            | "center"
+                            | "centre"
+                            | "middle"
+                            | "right"
+                            | "start"
+                            | "end"
+                            | "auto"
+                    ) {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.align': Unknown align '{}' (expected left, center, right, start, end, or auto)",
+                            name, clock_id, align
+                        ));
+                    }
+                }
+                if let Some(tok) = &wc.color_token {
+                    let norm = tok.trim().to_ascii_lowercase();
+                    if bashmenu_tui::layout::canonical_layout_token_key(Some(norm.as_str()))
+                        .is_none()
+                        && !valid_base.contains(norm.as_str())
+                    {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.color-token': Unknown color token '{}'",
+                            name, clock_id, tok
+                        ));
+                    }
+                }
+                if let Some(tz) = &wc.timezone {
+                    if !bashmenu_core::is_valid_timezone(tz) {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.timezone': Unknown or invalid timezone '{}' (expected 'local', 'UTC', 'UTC±H[:MM]', or an IANA zone name)",
+                            name, clock_id, tz
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Validate widget-plugins overrides if configured
+        if let Some(wp_map) = &theme.widget_plugins {
+            for (plugin_id, wp) in wp_map {
+                for (attr, val) in &wp.attrs {
+                    let key_norm = attr.trim().to_ascii_lowercase();
+                    let val_norm = val.trim().to_ascii_lowercase();
+                    match key_norm.as_str() {
+                        "token" | "color-token" | "active-token" => {
+                            if bashmenu_tui::layout::canonical_layout_token_key(Some(
+                                val_norm.as_str(),
+                            ))
+                            .is_none()
+                                && !valid_base.contains(val_norm.as_str())
+                            {
+                                errors.push(format!(
+                                    "'{}.widget-plugins.{}.{}': Unknown color token '{}'",
+                                    name, plugin_id, attr, val
+                                ));
+                            }
+                        }
+                        "tint" | "tint-opacity" => {
+                            let stripped = val_norm.strip_suffix('%').unwrap_or(&val_norm).trim();
+                            match stripped.parse::<u16>() {
+                                Ok(pct) if pct <= 100 => {}
+                                _ => errors.push(format!(
+                                    "'{}.widget-plugins.{}.{}': Invalid tint percentage '{}' (expected 0%-100%)",
+                                    name, plugin_id, attr, val
+                                )),
+                            }
+                        }
+                        "tint-borders" => {
+                            if !matches!(val_norm.as_str(), "true" | "false") {
+                                errors.push(format!(
+                                    "'{}.widget-plugins.{}.{}': Invalid boolean '{}' (expected true or false)",
+                                    name, plugin_id, attr, val
+                                ));
+                            }
+                        }
+                        "refresh" => {
+                            if val_norm.parse::<u64>().is_err() {
+                                errors.push(format!(
+                                    "'{}.widget-plugins.{}.refresh': Invalid interval '{}' (expected non-negative integer seconds)",
+                                    name, plugin_id, val
+                                ));
+                            }
+                        }
+                        "align"
+                            if !matches!(
+                                val_norm.as_str(),
+                                "left"
+                                    | "center"
+                                    | "centre"
+                                    | "middle"
+                                    | "right"
+                                    | "start"
+                                    | "end"
+                                    | "auto"
+                            ) =>
+                        {
+                            errors.push(format!(
+                                "'{}.widget-plugins.{}.align': Unknown align '{}'",
+                                name, plugin_id, val
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 
     if !errors.is_empty() {

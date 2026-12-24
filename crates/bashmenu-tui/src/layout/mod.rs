@@ -27,18 +27,19 @@ pub use modal_layouts::{
 };
 
 pub use ast::{
-    ActiveTagPosition, BodyDef, BorderSpec, CellDef, GutterLayoutMode, HrDef, LayoutTemplate,
-    MenuSlotKind, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder, SectionDef,
-    SectionKind, SizeSpec,
+    ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta, GutterLayoutMode, HrDef,
+    LayoutTemplate, MenuSlotKind, OverflowMode, Padding, PluginWidgetMeta, RowTemplate, ScrollMode,
+    SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
     load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
     load_default_menuedit_inspector_layout, load_default_menuedit_layout, load_default_note_layout,
     load_default_shortcutedit_layout, load_default_themeedit_layout, load_layout_with_fallback,
-    load_menuedit_inspector_layout_with_fallback, load_menuedit_layout_with_fallback,
-    load_note_layout_with_fallback, load_shortcutedit_layout_with_fallback,
-    load_themeedit_layout_with_fallback, parse_layout_template, validate_bashedit_layout_html,
+    load_layout_with_fallback_dirs, load_menuedit_inspector_layout_with_fallback,
+    load_menuedit_layout_with_fallback, load_note_layout_with_fallback,
+    load_shortcutedit_layout_with_fallback, load_themeedit_layout_with_fallback,
+    parse_layout_template, parse_layout_template_with_dirs, validate_bashedit_layout_html,
     validate_menu_layout_html, validate_menuedit_inspector_layout_html,
     validate_menuedit_layout_html, validate_note_layout_html, validate_shortcutedit_layout_html,
     validate_themeedit_layout_html, LayoutParseError, BUILTIN_DEFAULT_BASHEDIT_LAYOUT,
@@ -47,9 +48,9 @@ pub use parser::{
     BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use solver::{
-    section_border_horizontal_overhead, section_border_vertical_overhead, solve_inner_rect,
-    solve_row_cells, solve_section_tree, solve_vertical_sections, solve_window_rect, CellEval,
-    SectionEval, SolvedTreeNode,
+    inset_by_section_border, section_border_horizontal_overhead, section_border_vertical_overhead,
+    solve_inner_rect, solve_row_cells, solve_section_tree, solve_section_tree_with_styles,
+    solve_vertical_sections, solve_window_rect, CellEval, SectionEval, SolvedTreeNode,
 };
 
 use crate::style::ResolvedThemeStyles;
@@ -94,6 +95,117 @@ pub fn resolve_layout_token(styles: &ResolvedThemeStyles, token: Option<&str>) -
         Some("background") => Style::default().bg(styles.background),
         _ => styles.text,
     }
+}
+
+/// Returns all HTML layout `token="..."` attribute names recognized by
+/// [`resolve_layout_token`] that map to the given theme color token key.
+///
+/// Returns an empty slice for color keys not directly exposed as HTML layout
+/// tokens (for example, syntax highlighting `syn_*` colors).
+pub fn layout_tokens_for_color_key(color_key: &str) -> &'static [&'static str] {
+    match color_key.trim().to_ascii_lowercase().as_str() {
+        "highlight" | "highlight_text" => &["highlight", "highlight_text", "selected"],
+        "title" => &["title"],
+        "border" => &["border"],
+        "inner_border" => &["inner_border"],
+        "divider" => &["divider"],
+        "accent" => &["accent"],
+        "selection" => &["selection"],
+        "selected_tab" | "selected_tab_text" => &["selected_tab", "selected_tab_text"],
+        "unselected_tab" => &["unselected_tab"],
+        "input_box" | "input_box_text" => &["input_box", "input_box_text"],
+        "input_box_unfocused" | "input_box_unfocused_text" => {
+            &["input_box_unfocused", "input_box_unfocused_text"]
+        }
+        "line_numbers" => &["line_numbers"],
+        "whitespace" => &["whitespace"],
+        "column_ruler" => &["column_ruler"],
+        "shortcut_key" => &["shortcut_key"],
+        "key_color" => &["key_color"],
+        "help_text" => &["help_text"],
+        "plugin" => &["plugin"],
+        "gutter" => &["gutter", "status_text"],
+        "footer" => &["footer"],
+        "window_close_button" => &["window_close_button"],
+        "scrollbar" => &["scrollbar"],
+        "shadow" => &["shadow"],
+        "modal_yes_button" => &["modal_yes_button"],
+        "modal_no_button" => &["modal_no_button"],
+        "modal_cancel_button" => &["modal_cancel_button"],
+        "background" => &["background"],
+        "text" => &["text"],
+        _ => &[],
+    }
+}
+
+/// Normalizes an HTML layout `token="..."` attribute name to the canonical
+/// theme color key used by `themeedit` (for example, `"selected"` maps to
+/// `"highlight"`, and `"status_text"` maps to `"gutter"`).
+pub fn canonical_layout_token_key(token: Option<&str>) -> Option<&'static str> {
+    match token.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("highlight") | Some("selected") => Some("highlight"),
+        Some("highlight_text") => Some("highlight_text"),
+        Some("title") => Some("title"),
+        Some("border") => Some("border"),
+        Some("inner_border") => Some("inner_border"),
+        Some("divider") => Some("divider"),
+        Some("accent") => Some("accent"),
+        Some("selection") => Some("selection"),
+        Some("selected_tab") => Some("selected_tab"),
+        Some("selected_tab_text") => Some("selected_tab_text"),
+        Some("unselected_tab") => Some("unselected_tab"),
+        Some("input_box") => Some("input_box"),
+        Some("input_box_text") => Some("input_box_text"),
+        Some("input_box_unfocused") => Some("input_box_unfocused"),
+        Some("input_box_unfocused_text") => Some("input_box_unfocused_text"),
+        Some("line_numbers") => Some("line_numbers"),
+        Some("whitespace") => Some("whitespace"),
+        Some("column_ruler") => Some("column_ruler"),
+        Some("shortcut_key") => Some("shortcut_key"),
+        Some("key_color") => Some("key_color"),
+        Some("help_text") => Some("help_text"),
+        Some("plugin") => Some("plugin"),
+        Some("gutter") | Some("status_text") => Some("gutter"),
+        Some("footer") => Some("footer"),
+        Some("window_close_button") => Some("window_close_button"),
+        Some("scrollbar") => Some("scrollbar"),
+        Some("shadow") => Some("shadow"),
+        Some("modal_yes_button") => Some("modal_yes_button"),
+        Some("modal_no_button") => Some("modal_no_button"),
+        Some("modal_cancel_button") => Some("modal_cancel_button"),
+        Some("background") => Some("background"),
+        Some("text") => Some("text"),
+        _ => None,
+    }
+}
+
+/// Resolves an HTML section `tint-color="..."` value against the active theme.
+///
+/// Defaults to `styles.background` when omitted or set to `"background"`.
+/// Recognizes named theme tokens (e.g. `"shadow"`, `"accent"`, `"border"`) as
+/// well as literal `#rrggbb`, ANSI color names, and xterm-256 indices.
+pub fn resolve_tint_color(
+    styles: &ResolvedThemeStyles,
+    tint_color: Option<&str>,
+) -> ratatui::style::Color {
+    let Some(raw) = tint_color.map(str::trim).filter(|s| !s.is_empty()) else {
+        return styles.background;
+    };
+    let lower = raw.to_ascii_lowercase();
+    if lower == "background" || lower == "bg" {
+        return styles.background;
+    }
+    if canonical_layout_token_key(Some(&lower)).is_some() {
+        let st = resolve_layout_token(styles, Some(&lower));
+        if let Some(fg) = st.fg.filter(|c| *c != ratatui::style::Color::Reset) {
+            return fg;
+        }
+        if let Some(bg) = st.bg.filter(|c| *c != ratatui::style::Color::Reset) {
+            return bg;
+        }
+    }
+    let val = serde_json::Value::String(raw.to_string());
+    crate::style::parse_color_value_with_tier(&val, styles.tier).unwrap_or(styles.background)
 }
 
 /// A solved extra generic HTML element (section or leaf cell) emitted by
@@ -356,6 +468,8 @@ pub fn render_extra_layout_items_in_window(
                     window_rect,
                     body_border,
                     styles,
+                    None,
+                    None,
                     buf,
                 );
             }
@@ -374,6 +488,7 @@ pub fn render_extra_layout_items_in_window(
                     window_rect,
                     body_border,
                     styles,
+                    None,
                     buf,
                 );
             }
@@ -404,6 +519,7 @@ pub fn render_generic_leaf_cell(
         None,
         BorderSpec::None,
         styles,
+        None,
         buf,
     );
 }
@@ -418,10 +534,9 @@ fn render_generic_leaf_cell_in_window(
     window_rect: Option<ratatui::layout::Rect>,
     body_border: BorderSpec,
     styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    use unicode_width::UnicodeWidthStr;
-
     if rect.width == 0 || rect.height == 0 {
         return;
     }
@@ -466,25 +581,549 @@ fn render_generic_leaf_cell_in_window(
         render_hr_divider(inner, hr, window_rect, body_border, tok, styles, buf);
     } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
         let tok = cell.token.as_deref().or(row_token).or(section_token);
-        render_big_object_cell(inner, cell, tok, dir, styles, buf);
+        render_big_object_cell(inner, cell, tok, dir, styles, text_ctx, buf);
     } else if let Some(ref txt) = cell.static_text {
         let st = resolve_layout_token(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
-        let clipped: String = txt.chars().take(inner.width as usize).collect();
-        let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-        let x = match bashmenu_core::resolve_align(cell.align, dir) {
-            bashmenu_core::ResolvedAlign::Left => inner.x,
-            bashmenu_core::ResolvedAlign::Center => {
-                inner.x.saturating_add(inner.width.saturating_sub(vis) / 2)
+        render_styled_static_text(inner, txt, cell.align, dir, st, text_ctx, buf);
+    }
+}
+
+/// Renders static layout text with BBCode (and translated inline HTML) styling,
+/// respecting horizontal alignment based on visible (tag-stripped) width.
+fn render_styled_static_text(
+    area: ratatui::layout::Rect,
+    txt: &str,
+    align: bashmenu_core::Align,
+    dir: bashmenu_core::TextDir,
+    base_style: ratatui::style::Style,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    use unicode_width::UnicodeWidthStr;
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let resolved = resolve_layout_text(txt, text_ctx);
+    let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
+    let total_vis: u16 = spans
+        .iter()
+        .map(|sp| UnicodeWidthStr::width(sp.content.as_ref()) as u16)
+        .sum();
+    let shown_vis = total_vis.min(area.width);
+    let mut x = match bashmenu_core::resolve_align(align, dir) {
+        bashmenu_core::ResolvedAlign::Left => area.x,
+        bashmenu_core::ResolvedAlign::Center => area
+            .x
+            .saturating_add(area.width.saturating_sub(shown_vis) / 2),
+        bashmenu_core::ResolvedAlign::Right => {
+            area.x.saturating_add(area.width.saturating_sub(shown_vis))
+        }
+    };
+    let max_x = area.x.saturating_add(area.width);
+    for sp in spans {
+        if x >= max_x {
+            break;
+        }
+        let avail = (max_x - x) as usize;
+        let mut clipped = String::new();
+        let mut used = 0usize;
+        for ch in sp.content.chars() {
+            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if used + cw > avail {
+                break;
             }
-            bashmenu_core::ResolvedAlign::Right => {
-                inner.x.saturating_add(inner.width.saturating_sub(vis))
+            clipped.push(ch);
+            used += cw;
+        }
+        if !clipped.is_empty() {
+            buf.set_string(x, area.y, &clipped, sp.style);
+            x = x.saturating_add(used as u16);
+        }
+    }
+}
+
+/// Returns the vertical border overhead (top/bottom rows) for a [`SectionBorder`].
+const fn section_border_rows(border: SectionBorder) -> u16 {
+    match border {
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => 2,
+        SectionBorder::Top | SectionBorder::Bottom => 1,
+        SectionBorder::None => 0,
+    }
+}
+
+/// Computes the intrinsic vertical content height (in terminal rows, excluding
+/// the section's own outer border) of a generic HTML layout section.
+///
+/// Effective `<object type="clock" ... />` settings after applying theme
+/// `widget-clock:` overrides over HTML layout attributes and built-in defaults.
+#[derive(Debug, Clone)]
+struct ResolvedClockSettings<'a> {
+    use_12h: bool,
+    show_seconds: bool,
+    blink: bool,
+    font: crate::big_font::BigFontStyle,
+    show_date: bool,
+    align: bashmenu_core::Align,
+    color_token: Option<&'a str>,
+    timezone: Option<&'a str>,
+}
+
+fn parse_clock_align_str(s: &str) -> Option<bashmenu_core::Align> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "left" | "start" => Some(bashmenu_core::Align::Left),
+        "center" | "centre" | "middle" => Some(bashmenu_core::Align::Center),
+        "right" | "end" => Some(bashmenu_core::Align::Right),
+        _ => None,
+    }
+}
+
+fn resolve_clock_settings<'a>(
+    styles: Option<&'a ResolvedThemeStyles>,
+    cell: &'a CellDef,
+    inherited_token: Option<&'a str>,
+) -> ResolvedClockSettings<'a> {
+    let clock_id = cell.clock_id.as_deref().or(cell.id.as_deref());
+    let wc = styles.and_then(|s| s.widget_clock_for(clock_id));
+    let use_12h = wc
+        .and_then(|c| c.format.as_deref())
+        .or_else(|| cell.object_attrs.get("format").map(String::as_str))
+        .map(|v| v.trim().eq_ignore_ascii_case("12h"))
+        .unwrap_or(false);
+    let show_seconds = wc.and_then(|c| c.seconds).unwrap_or_else(|| {
+        cell.object_attrs
+            .get("seconds")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+            .unwrap_or(true)
+    });
+    let blink = wc.and_then(|c| c.blink).unwrap_or_else(|| {
+        cell.object_attrs
+            .get("blink")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+            .unwrap_or(true)
+    });
+    let font_attr = wc.and_then(|c| c.font.as_deref()).or_else(|| {
+        cell.object_attrs
+            .get("font")
+            .or_else(|| cell.object_attrs.get("style"))
+            .map(String::as_str)
+    });
+    let font = crate::big_font::BigFontStyle::parse_or_default(
+        font_attr,
+        crate::big_font::BigFontStyle::Led,
+    );
+    let show_date = wc.and_then(|c| c.date).unwrap_or_else(|| {
+        cell.object_attrs
+            .get("date")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+            .unwrap_or(false)
+    });
+    let align = wc
+        .and_then(|c| c.align.as_deref())
+        .and_then(parse_clock_align_str)
+        .unwrap_or(cell.align);
+    let color_token = wc
+        .and_then(|c| c.color_token.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(inherited_token);
+    let timezone = wc
+        .and_then(|c| c.timezone.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            cell.object_attrs
+                .get("timezone")
+                .map(String::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+
+    ResolvedClockSettings {
+        use_12h,
+        show_seconds,
+        blink,
+        font,
+        show_date,
+        align,
+        color_token,
+        timezone,
+    }
+}
+
+/// Big-font `<object type="clock" ... />` and `<object type="banner" ... />`
+/// cells report their font's real row height (plus 1 row for `date="true"` on
+/// clocks) instead of collapsing to 1 row when `height="auto"` is used.
+pub fn natural_section_content_height(sec: &SectionDef) -> u16 {
+    natural_section_content_height_with_styles(sec, None)
+}
+
+/// Like [`natural_section_content_height`], but also applies per-theme
+/// `widget-clock:` overrides from `styles` when measuring `<object type="clock" />`.
+pub fn natural_section_content_height_with_styles(
+    sec: &SectionDef,
+    styles: Option<&ResolvedThemeStyles>,
+) -> u16 {
+    natural_section_content_height_with_context(sec, styles, None)
+}
+
+/// Like [`natural_section_content_height_with_styles`], but also expands `{plugin:...}`
+/// placeholders using `plugin_outputs` when measuring `height="auto"` plugin sections.
+pub fn natural_section_content_height_with_context(
+    sec: &SectionDef,
+    styles: Option<&ResolvedThemeStyles>,
+    plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+) -> u16 {
+    fn cell_height(
+        cell: &CellDef,
+        styles: Option<&ResolvedThemeStyles>,
+        plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+    ) -> u16 {
+        let border_h = section_border_rows(cell.border);
+        if !cell.children.is_empty() {
+            let children_h: u16 = cell
+                .children
+                .iter()
+                .fold(0u16, |acc, child| {
+                    let child_h = match child.height {
+                        SizeSpec::Fixed(n) => n.saturating_add(section_border_rows(child.border)),
+                        _ => natural_section_content_height_with_context(
+                            child,
+                            styles,
+                            plugin_outputs,
+                        )
+                        .saturating_add(section_border_rows(child.border)),
+                    };
+                    acc.saturating_add(child_h)
+                })
+                .max(1);
+            return children_h.saturating_add(border_h);
+        }
+
+        let font_attr = cell
+            .object_attrs
+            .get("font")
+            .or_else(|| cell.object_attrs.get("style"))
+            .map(String::as_str);
+
+        let inner_h = match cell.slot.as_deref() {
+            Some("clock") => {
+                let clock = resolve_clock_settings(styles, cell, None);
+                (clock.font.row_height() as u16).saturating_add(u16::from(clock.show_date))
+            }
+            Some("banner") => {
+                let font = crate::big_font::BigFontStyle::parse_or_default(
+                    font_attr,
+                    crate::big_font::BigFontStyle::Block,
+                );
+                font.row_height() as u16
+            }
+            _ => {
+                if let Some(txt) = cell.static_text.as_deref() {
+                    if let Some(lines) = expand_plugin_lines(txt, plugin_outputs) {
+                        return (lines.len() as u16).saturating_add(border_h);
+                    }
+                }
+                1
             }
         };
-        buf.set_string(x, inner.y, &clipped, st);
+        inner_h.saturating_add(border_h)
     }
+
+    match &sec.kind {
+        SectionKind::TableBody(rows) if !rows.is_empty() => rows.iter().fold(0u16, |acc, row| {
+            let row_h = row
+                .cells
+                .iter()
+                .map(|c| cell_height(c, styles, plugin_outputs))
+                .max()
+                .unwrap_or(0);
+            acc.saturating_add(row_h)
+        }),
+        SectionKind::TableBody(_) | SectionKind::Widget { .. } => 1,
+    }
+}
+
+/// Returns the horizontal border overhead (left/right columns) for a [`SectionBorder`].
+const fn section_border_cols(border: SectionBorder) -> u16 {
+    match border {
+        SectionBorder::Theme
+        | SectionBorder::Single
+        | SectionBorder::Double
+        | SectionBorder::Rounded => 2,
+        SectionBorder::Top | SectionBorder::Bottom | SectionBorder::None => 0,
+    }
+}
+
+/// Computes the intrinsic horizontal display width (in terminal columns,
+/// including the cell's own border overhead) for a rigid HTML layout cell.
+///
+/// Returns `Some(width)` for rigid content (big-font `<object type="clock" />`,
+/// `<object type="banner" />`, static text, or nested tables composed solely of
+/// rigid content) so `width="auto"` columns claim their real natural width
+/// first instead of blindly splitting 50/50 or eating 100% of the row.
+///
+/// Returns `None` for flexible/dynamic cells (columns containing `#menu`,
+/// `#plugins`, `#active_tag`, `<hr>`, scrollable sections, or empty spacers)
+/// so they expand to share the remaining horizontal width.
+pub fn natural_cell_content_width(
+    cell: &CellDef,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+) -> Option<u16> {
+    natural_cell_content_width_with_styles(cell, text_ctx, None)
+}
+
+/// Like [`natural_cell_content_width`], but applies per-theme `widget-clock:`
+/// overrides from `styles` when measuring `<object type="clock" />`.
+pub fn natural_cell_content_width_with_styles(
+    cell: &CellDef,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    styles: Option<&ResolvedThemeStyles>,
+) -> Option<u16> {
+    use unicode_width::UnicodeWidthStr;
+
+    let border_w = section_border_cols(cell.border);
+
+    if !cell.children.is_empty() {
+        let mut max_child_w: u16 = 0;
+        for child in &cell.children {
+            let is_dynamic_id = child.id.as_deref().is_some_and(|id| {
+                id.eq_ignore_ascii_case("menu")
+                    || id.eq_ignore_ascii_case("plugins")
+                    || id.eq_ignore_ascii_case("active_tag")
+            });
+            if is_dynamic_id
+                || !matches!(child.scroll, ScrollMode::None)
+                || child.standalone_hr().is_some()
+            {
+                return None;
+            }
+            let SectionKind::TableBody(rows) = &child.kind else {
+                return None;
+            };
+            let mut sec_w: u16 = 0;
+            for row in rows {
+                let mut row_w: u16 = 0;
+                for c in &row.cells {
+                    let cw = match c.width {
+                        SizeSpec::Fixed(w) => w,
+                        SizeSpec::Auto | SizeSpec::Flex(_) => {
+                            natural_cell_content_width_with_styles(c, text_ctx, styles)?
+                        }
+                        SizeSpec::Percent(_) => return None,
+                    };
+                    row_w = row_w.saturating_add(cw);
+                }
+                sec_w = sec_w.max(row_w);
+            }
+            let total_sec_w = sec_w.saturating_add(section_border_cols(child.border));
+            max_child_w = max_child_w.max(total_sec_w);
+        }
+        return if max_child_w > 0 {
+            Some(max_child_w.saturating_add(border_w))
+        } else {
+            None
+        };
+    }
+
+    if cell.hr.is_some() {
+        return None;
+    }
+
+    let font_attr = cell
+        .object_attrs
+        .get("font")
+        .or_else(|| cell.object_attrs.get("style"))
+        .map(String::as_str);
+
+    match cell.slot.as_deref() {
+        Some("clock") => {
+            let clock = resolve_clock_settings(styles, cell, None);
+            // Use a fixed widest sample string so the column width never jitters as time ticks.
+            let sample = match (clock.use_12h, clock.show_seconds) {
+                (true, true) => "12:00:00 PM",
+                (true, false) => "12:00 PM",
+                (false, true) => "23:59:59",
+                (false, false) => "23:59",
+            };
+            let clock_w = crate::big_font::render_big_text(sample, clock.font)
+                .iter()
+                .map(|line| UnicodeWidthStr::width(line.as_str()) as u16)
+                .max()
+                .unwrap_or(sample.len() as u16);
+            let date_w = if clock.show_date {
+                let date_line =
+                    bashmenu_core::current_clock_in_timezone(clock.timezone).format_date_line();
+                (UnicodeWidthStr::width(date_line.as_str()) as u16).max(24)
+            } else {
+                0
+            };
+            Some(clock_w.max(date_w).saturating_add(border_w))
+        }
+        Some("banner") => {
+            let font = crate::big_font::BigFontStyle::parse_or_default(
+                font_attr,
+                crate::big_font::BigFontStyle::Block,
+            );
+            let raw = cell
+                .object_attrs
+                .get("text")
+                .map(String::as_str)
+                .unwrap_or("BASHMENU");
+            let resolved = resolve_layout_text(raw, text_ctx);
+            let banner_w = crate::big_font::render_big_text(&resolved, font)
+                .iter()
+                .map(|line| UnicodeWidthStr::width(line.as_str()) as u16)
+                .max()
+                .unwrap_or(resolved.len() as u16);
+            Some(banner_w.max(1).saturating_add(border_w))
+        }
+        Some(_) => None,
+        None => cell
+            .static_text
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| {
+                let resolved = resolve_layout_text(t, text_ctx);
+                let visible = crate::bbcode::strip_bbcode(&resolved);
+                (UnicodeWidthStr::width(visible.as_str()) as u16)
+                    .max(1)
+                    .saturating_add(border_w)
+            }),
+    }
+}
+
+/// Dynamic text-expansion context passed into generic HTML layout sections
+/// (`<object type="banner" text="..." />` and static `<td>...</td>` cells).
+#[derive(Debug, Default)]
+pub struct LayoutTextContext<'a> {
+    /// Active menu or submenu title (`{menu.title}`).
+    pub menu_title: Option<String>,
+    /// Currently selected item's clean label (`{menu.item}`).
+    pub menu_item: Option<String>,
+    /// Currently selected item's `[...]` right-aligned tag text without outer brackets (`{menu.data}`).
+    pub menu_data: Option<String>,
+    /// Breadcrumb trail across the navigation stack (`{menu.path}`).
+    pub menu_path: Option<String>,
+    /// Currently selected item's shortcut key (`{menu.shortcut}`).
+    pub menu_shortcut: Option<String>,
+    /// 1-based position of the selected item among selectable items (`{menu.index}`).
+    pub menu_index: Option<usize>,
+    /// Total selectable items in the current menu (`{menu.count}`).
+    pub menu_count: Option<usize>,
+    /// Submenu nesting depth, `0` at root (`{menu.depth}`).
+    pub menu_depth: Option<usize>,
+    /// Optional safe macro context for standard BashMenu placeholders (`{user}`, `{host}`, `{theme}`, etc.).
+    pub macro_ctx: Option<&'a bashmenu_core::MacroContext<'a>>,
+    /// Cached output lines for `{plugin:<script>}` placeholders.
+    pub plugin_outputs: Option<&'a std::collections::HashMap<String, Vec<String>>>,
+}
+
+/// Expands `{plugin:<script>}` placeholders in `raw` using cached plugin output lines.
+///
+/// Returns `None` when `raw` does not contain any `{plugin:...}` placeholder.
+pub fn expand_plugin_lines(
+    raw: &str,
+    plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+) -> Option<Vec<String>> {
+    fn find_next_plugin(s: &str) -> Option<(usize, usize, &str)> {
+        let start = s.find("{plugin:")?;
+        let after = &s[start + "{plugin:".len()..];
+        let mut depth = 1usize;
+        let mut end_rel = None;
+        for (idx, ch) in after.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_rel = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end_rel?;
+        let key = after[..end].trim();
+        let full_end = start + "{plugin:".len() + end + 1;
+        Some((start, full_end, key))
+    }
+
+    let (first_start, first_end, first_key) = find_next_plugin(raw)?;
+    let prefix = &raw[..first_start];
+    let rest = &raw[first_end..];
+    if prefix.is_empty() && rest.is_empty() {
+        let lines = plugin_outputs
+            .and_then(|map| map.get(first_key))
+            .cloned()
+            .unwrap_or_default();
+        return Some(lines);
+    }
+
+    let mut current = raw.to_string();
+    let mut any_non_empty = false;
+    while let Some((start, end, key)) = find_next_plugin(&current) {
+        let replacement = plugin_outputs
+            .and_then(|map| map.get(key))
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                any_non_empty = true;
+                v.join("\n")
+            })
+            .unwrap_or_default();
+        current.replace_range(start..end, &replacement);
+    }
+    if !any_non_empty && current.trim().is_empty() {
+        Some(Vec::new())
+    } else {
+        Some(current.lines().map(str::to_string).collect())
+    }
+}
+
+/// Resolves `{locale.<key>}`, `{menu.*}`, and safe BashMenu placeholders in
+/// HTML layout text (`<object type="banner" text="..." />` and static `<td>` cells).
+pub fn resolve_layout_text(raw: &str, text_ctx: Option<&LayoutTextContext<'_>>) -> String {
+    let mut out = crate::big_font::resolve_banner_text(raw);
+    if let Some(ctx) = text_ctx {
+        if out.contains("{menu.") {
+            if let Some(ref title) = ctx.menu_title {
+                out = out.replace("{menu.title}", title);
+            }
+            if let Some(ref item) = ctx.menu_item {
+                out = out.replace("{menu.item}", item);
+            }
+            if let Some(ref data) = ctx.menu_data {
+                out = out.replace("{menu.data}", data);
+            }
+            if let Some(ref path) = ctx.menu_path {
+                out = out.replace("{menu.path}", path);
+            }
+            if let Some(ref shortcut) = ctx.menu_shortcut {
+                out = out.replace("{menu.shortcut}", shortcut);
+            }
+            if let Some(index) = ctx.menu_index {
+                out = out.replace("{menu.index}", &index.to_string());
+            }
+            if let Some(count) = ctx.menu_count {
+                out = out.replace("{menu.count}", &count.to_string());
+            }
+            if let Some(depth) = ctx.menu_depth {
+                out = out.replace("{menu.depth}", &depth.to_string());
+            }
+        }
+        if let Some(mctx) = ctx.macro_ctx {
+            if out.contains('{') {
+                out = bashmenu_core::interpolate_placeholders(&out, mctx);
+            }
+        }
+    }
+    out
 }
 
 /// Renders any generic/non-specialized layout `<tbody>` section (spacers,
@@ -497,9 +1136,69 @@ pub fn render_generic_layout_section(
     styles: &ResolvedThemeStyles,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    render_generic_layout_section_in_window(rect, sec, dir, None, BorderSpec::None, styles, buf);
+    render_generic_layout_section_in_window(
+        rect,
+        sec,
+        dir,
+        None,
+        BorderSpec::None,
+        styles,
+        None,
+        None,
+        buf,
+    );
 }
 
+/// Renders any generic/non-specialized layout `<tbody>` section with dynamic
+/// `{menu.*}`, `{locale.*}`, and safe BashMenu placeholder expansion.
+pub fn render_generic_layout_section_with_context(
+    rect: ratatui::layout::Rect,
+    sec: &SectionDef,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    render_generic_layout_section_in_window(
+        rect,
+        sec,
+        dir,
+        None,
+        BorderSpec::None,
+        styles,
+        text_ctx,
+        None,
+        buf,
+    );
+}
+
+/// Like [`render_generic_layout_section_with_context`], and also records per-cell
+/// `(rect, Option<clock_id>, canonical_token_key)` entries for hit-testing and
+/// `themeedit` token overlays.
+#[allow(clippy::too_many_arguments)]
+pub fn render_generic_layout_section_with_hits(
+    rect: ratatui::layout::Rect,
+    sec: &SectionDef,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    out_cell_hits: &mut Vec<(ratatui::layout::Rect, Option<String>, &'static str)>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    render_generic_layout_section_in_window(
+        rect,
+        sec,
+        dir,
+        None,
+        BorderSpec::None,
+        styles,
+        text_ctx,
+        Some(out_cell_hits),
+        buf,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_generic_layout_section_in_window(
     rect: ratatui::layout::Rect,
     sec: &SectionDef,
@@ -507,13 +1206,42 @@ fn render_generic_layout_section_in_window(
     window_rect: Option<ratatui::layout::Rect>,
     body_border: BorderSpec,
     styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    mut out_cell_hits: Option<&mut Vec<(ratatui::layout::Rect, Option<String>, &'static str)>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    use unicode_width::UnicodeWidthStr;
-
     if rect.width == 0 || rect.height == 0 {
         return;
     }
+
+    let plugin_id = sec.plugin_widget_id.as_deref();
+    let effective_sec_token = plugin_id
+        .and_then(|pid| {
+            styles
+                .plugin_widget_attr(pid, "token")
+                .or_else(|| styles.plugin_widget_attr(pid, "color-token"))
+        })
+        .or(sec.token.as_deref());
+    let effective_sec_align = plugin_id
+        .and_then(|pid| styles.plugin_widget_attr(pid, "align"))
+        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "left" | "start" => Some(bashmenu_core::Align::Left),
+            "center" | "centre" | "middle" => Some(bashmenu_core::Align::Center),
+            "right" | "end" => Some(bashmenu_core::Align::Right),
+            _ => None,
+        });
+    let effective_border = plugin_id
+        .and_then(|pid| styles.plugin_widget_attr(pid, "border"))
+        .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "theme" | "true" => SectionBorder::Theme,
+            "single" => SectionBorder::Single,
+            "double" => SectionBorder::Double,
+            "rounded" => SectionBorder::Rounded,
+            "top" => SectionBorder::Top,
+            "bottom" => SectionBorder::Bottom,
+            _ => SectionBorder::None,
+        })
+        .unwrap_or(sec.border);
 
     if let Some(hr) = sec.standalone_hr() {
         render_hr_divider(
@@ -521,14 +1249,14 @@ fn render_generic_layout_section_in_window(
             hr,
             window_rect,
             body_border,
-            sec.token.as_deref(),
+            effective_sec_token,
             styles,
             buf,
         );
         return;
     }
 
-    let inner = match sec.border {
+    let inner = match effective_border {
         SectionBorder::None => rect,
         SectionBorder::Top => {
             buf.set_string(
@@ -556,7 +1284,7 @@ fn render_generic_layout_section_in_window(
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
-        | SectionBorder::Rounded => render_section_border_box(rect, sec.border, styles, buf),
+        | SectionBorder::Rounded => render_section_border_box(rect, effective_border, styles, buf),
     };
 
     if inner.width == 0 || inner.height == 0 {
@@ -573,122 +1301,140 @@ fn render_generic_layout_section_in_window(
             .iter()
             .any(|c| matches!(c.slot.as_deref(), Some("clock") | Some("banner")));
 
-    for (r_idx, row) in rows.iter().take(inner.height as usize).enumerate() {
-        let row_y = inner.y + r_idx as u16;
-        let row_h = if single_row_big_obj { inner.height } else { 1 };
-        let row_rect = ratatui::layout::Rect::new(inner.x, row_y, inner.width, row_h);
+    let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
+    let mut cursor_y = inner.y;
+    let max_y = inner.y.saturating_add(inner.height);
+
+    for row in rows {
+        if cursor_y >= max_y {
+            break;
+        }
+        let avail_h = max_y - cursor_y;
+        let row_h = if single_row_big_obj { avail_h } else { 1 };
+        let row_rect = ratatui::layout::Rect::new(inner.x, cursor_y, inner.width, row_h);
         let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
-            let cw = cell
-                .static_text
-                .as_deref()
-                .map(|t| UnicodeWidthStr::width(t) as u16)
+            let cw = natural_cell_content_width_with_styles(cell, text_ctx, Some(styles))
                 .unwrap_or(row_rect.width);
             CellEval {
                 visible: true,
                 content_width: cw,
             }
         });
+        let mut consumed_rows: u16 = 1;
         for (c_idx, c_rect) in solved_cells {
             if c_rect.width == 0 {
                 continue;
             }
             let cell = &row.cells[c_idx];
+            if let Some(hits) = out_cell_hits.as_deref_mut() {
+                if cell.slot.as_deref() == Some("clock") {
+                    let cid = cell
+                        .clock_id
+                        .as_deref()
+                        .or(cell.id.as_deref())
+                        .unwrap_or("clock")
+                        .to_string();
+                    let raw_tok = styles
+                        .widget_clock_for(Some(&cid))
+                        .and_then(|c| c.color_token.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            cell.token
+                                .as_deref()
+                                .or(row.token.as_deref())
+                                .or(effective_sec_token)
+                        });
+                    let key = canonical_layout_token_key(raw_tok).unwrap_or("accent");
+                    hits.push((c_rect, Some(cid), key));
+                }
+            }
             if let Some(ref hr) = cell.hr {
                 let tok = cell
                     .token
                     .as_deref()
                     .or(row.token.as_deref())
-                    .or(sec.token.as_deref());
+                    .or(effective_sec_token);
                 render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
             } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
                 let tok = cell
                     .token
                     .as_deref()
                     .or(row.token.as_deref())
-                    .or(sec.token.as_deref());
-                render_big_object_cell(c_rect, cell, tok, dir, styles, buf);
+                    .or(effective_sec_token);
+                render_big_object_cell(c_rect, cell, tok, dir, styles, text_ctx, buf);
             } else if let Some(ref txt) = cell.static_text {
                 let st = resolve_layout_token(
                     styles,
                     cell.token
                         .as_deref()
                         .or(row.token.as_deref())
-                        .or(sec.token.as_deref()),
+                        .or(effective_sec_token),
                 );
-                let clipped: String = txt.chars().take(c_rect.width as usize).collect();
-                let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                let x = match bashmenu_core::resolve_align(cell.align, dir) {
-                    bashmenu_core::ResolvedAlign::Left => c_rect.x,
-                    bashmenu_core::ResolvedAlign::Center => c_rect
-                        .x
-                        .saturating_add(c_rect.width.saturating_sub(vis) / 2),
-                    bashmenu_core::ResolvedAlign::Right => {
-                        c_rect.x.saturating_add(c_rect.width.saturating_sub(vis))
+                let align = effective_sec_align.unwrap_or(cell.align);
+                if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+                    let count = expanded.len().min(avail_h as usize);
+                    for (idx, line) in expanded.into_iter().take(count).enumerate() {
+                        let line_rect = ratatui::layout::Rect::new(
+                            c_rect.x,
+                            cursor_y + idx as u16,
+                            c_rect.width,
+                            1,
+                        );
+                        render_styled_static_text(line_rect, &line, align, dir, st, text_ctx, buf);
                     }
-                };
-                buf.set_string(x, c_rect.y, &clipped, st);
+                    consumed_rows = consumed_rows.max(count as u16);
+                    if count == 0 {
+                        consumed_rows = 0;
+                    }
+                } else {
+                    render_styled_static_text(c_rect, txt, align, dir, st, text_ctx, buf);
+                }
             }
         }
+        cursor_y = cursor_y.saturating_add(consumed_rows);
     }
 }
 
 /// Renders an `<object type="clock" ... />` or `<object type="banner" ... />`
 /// widget inside `rect` using the built-in block-character font engine.
+#[allow(clippy::too_many_arguments)]
 fn render_big_object_cell(
     rect: ratatui::layout::Rect,
     cell: &CellDef,
     token: Option<&str>,
     dir: bashmenu_core::TextDir,
     styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
-    use unicode_width::UnicodeWidthStr;
-
     if rect.width == 0 || rect.height == 0 {
         return;
     }
 
+    use unicode_width::UnicodeWidthStr;
     let font_attr = cell
         .object_attrs
         .get("font")
         .or_else(|| cell.object_attrs.get("style"))
         .map(String::as_str);
-    let st = resolve_layout_token(styles, token.or(Some("accent")));
-
     match cell.slot.as_deref() {
         Some("clock") => {
-            let use_12h = cell
-                .object_attrs
-                .get("format")
-                .map(|v| v.trim().eq_ignore_ascii_case("12h"))
-                .unwrap_or(false);
-            let show_seconds = cell
-                .object_attrs
-                .get("seconds")
-                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
-                .unwrap_or(true);
-            let blink = cell
-                .object_attrs
-                .get("blink")
-                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
-                .unwrap_or(true);
-            let show_date = cell
-                .object_attrs
-                .get("date")
-                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
-                .unwrap_or(false);
-            let font = crate::big_font::BigFontStyle::parse_or_default(
-                font_attr,
-                crate::big_font::BigFontStyle::Led,
-            );
-            let now = bashmenu_core::current_local_clock();
-            let time_str = now.format_time(use_12h, show_seconds, false);
-            let hide_colons = blink && now.second % 2 == 1;
-            let date_rows: u16 = if show_date && rect.height >= 5 { 1 } else { 0 };
+            let clock = resolve_clock_settings(Some(styles), cell, token);
+            let st = resolve_layout_token(styles, clock.color_token.or(Some("accent")));
+            let now = bashmenu_core::current_clock_in_timezone(clock.timezone);
+            let time_str = now.format_time(clock.use_12h, clock.show_seconds, false);
+            let hide_colons = clock.blink && now.second % 2 == 1;
+            let min_date_container_h = (clock.font.row_height().min(3) as u16).saturating_add(1);
+            let date_rows: u16 = if clock.show_date && rect.height >= min_date_container_h {
+                1
+            } else {
+                0
+            };
             let clock_h = rect.height.saturating_sub(date_rows);
             let lines = crate::big_font::render_big_text_fit_with_blink(
                 &time_str,
-                font,
+                clock.font,
                 rect.width,
                 clock_h,
                 hide_colons,
@@ -705,7 +1451,7 @@ fn render_big_object_cell(
                 }
                 let clipped: String = line.chars().take(rect.width as usize).collect();
                 let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                let x = match bashmenu_core::resolve_align(clock.align, dir) {
                     bashmenu_core::ResolvedAlign::Left => rect.x,
                     bashmenu_core::ResolvedAlign::Center => {
                         rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
@@ -723,7 +1469,7 @@ fn render_big_object_cell(
                     let date_line = now.format_date_line();
                     let clipped: String = date_line.chars().take(rect.width as usize).collect();
                     let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                    let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                    let x = match bashmenu_core::resolve_align(clock.align, dir) {
                         bashmenu_core::ResolvedAlign::Left => rect.x,
                         bashmenu_core::ResolvedAlign::Center => {
                             rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
@@ -737,6 +1483,7 @@ fn render_big_object_cell(
             }
         }
         Some("banner") => {
+            let st = resolve_layout_token(styles, token.or(Some("accent")));
             let font = crate::big_font::BigFontStyle::parse_or_default(
                 font_attr,
                 crate::big_font::BigFontStyle::Block,
@@ -748,7 +1495,7 @@ fn render_big_object_cell(
                 .or(cell.static_text.as_ref())
                 .map(String::as_str)
                 .unwrap_or("");
-            let resolved = crate::big_font::resolve_banner_text(raw);
+            let resolved = resolve_layout_text(raw, text_ctx);
             let lines =
                 crate::big_font::render_big_text_fit(&resolved, font, rect.width, rect.height);
             let start_y = rect
@@ -813,7 +1560,14 @@ pub fn load_named_menu_layout(
     for path in candidates {
         if path.is_file() {
             match std::fs::read_to_string(&path) {
-                Ok(src) => return load_layout_with_fallback(raw_name, Some(&src)),
+                Ok(src) => {
+                    return load_layout_with_fallback_dirs(
+                        raw_name,
+                        Some(&src),
+                        user_config_dir,
+                        defaults_dir,
+                    );
+                }
                 Err(err) => {
                     return (
                         load_default_menu_layout(),
@@ -1161,8 +1915,8 @@ pub fn solve_note_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -1527,8 +2281,8 @@ pub fn solve_menuedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -1845,8 +2599,8 @@ pub fn solve_menuedit_inspector_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -2206,8 +2960,8 @@ pub fn solve_shortcutedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -2640,8 +3394,8 @@ pub fn solve_bashedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -3161,8 +3915,8 @@ pub fn solve_themeedit_layout(
 
     for node in solved_nodes {
         match node {
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }
@@ -3478,5 +4232,481 @@ mod note_layout_tests {
         assert!(no_sel.header_rect.is_none());
         assert!(no_sel.preview_rect.is_none());
         assert!(no_sel.empty_rect.is_some());
+    }
+
+    #[test]
+    fn test_inline_html_and_bbcode_static_layout_text() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none" padding="0">
+  <table>
+    <tbody id="menu" flex="1">
+      <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+    </tbody>
+    <tbody height="auto">
+      <tr>
+        <td>
+          <p><b>User:</b> andrew</p>
+          <p><i>Host:</i> box</p>
+          <p>[u]Line[/u] plain</p>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+        let layout = validate_menu_layout_html("inline-fmt", html).unwrap();
+        let info_sec = &layout.body.sections[1];
+        let SectionKind::TableBody(rows) = &info_sec.kind else {
+            panic!("expected TableBody");
+        };
+        let parent_cell = &rows[0].cells[0];
+        assert_eq!(parent_cell.children.len(), 3);
+
+        let line_text = |idx: usize| -> String {
+            let SectionKind::TableBody(r) = &parent_cell.children[idx].kind else {
+                panic!("expected TableBody child");
+            };
+            r[0].cells[0].static_text.clone().unwrap()
+        };
+        assert_eq!(line_text(0), "[b]User:[/b] andrew");
+        assert_eq!(line_text(1), "[i]Host:[/i] box");
+        assert_eq!(line_text(2), "[u]Line[/u] plain");
+
+        // Natural width ignores BBCode tags
+        let SectionKind::TableBody(r0) = &parent_cell.children[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(
+            natural_cell_content_width(&r0[0].cells[0], None),
+            Some("User: andrew".len() as u16)
+        );
+
+        // Render styled text and verify BOLD/ITALIC/UNDERLINED modifiers apply
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 20, 3));
+        let base = ratatui::style::Style::default();
+        render_styled_static_text(
+            Rect::new(0, 0, 20, 1),
+            &line_text(0),
+            bashmenu_core::Align::Start,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        let row0: String = (0..12)
+            .map(|x| buf[(x, 0)].symbol())
+            .collect::<Vec<_>>()
+            .join("");
+        assert_eq!(row0, "User: andrew");
+        assert!(buf[(0, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD));
+        assert!(!buf[(6, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD));
+
+        render_styled_static_text(
+            Rect::new(0, 1, 20, 1),
+            &line_text(1),
+            bashmenu_core::Align::Start,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert!(buf[(0, 1)]
+            .modifier
+            .contains(ratatui::style::Modifier::ITALIC));
+        assert!(!buf[(6, 1)]
+            .modifier
+            .contains(ratatui::style::Modifier::ITALIC));
+
+        render_styled_static_text(
+            Rect::new(0, 2, 20, 1),
+            &line_text(2),
+            bashmenu_core::Align::Start,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert!(buf[(0, 2)]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED));
+        assert!(!buf[(5, 2)]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn test_layout_tokens_for_color_key() {
+        assert_eq!(
+            layout_tokens_for_color_key("highlight"),
+            &["highlight", "highlight_text", "selected"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("highlight_text"),
+            &["highlight", "highlight_text", "selected"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("gutter"),
+            &["gutter", "status_text"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("selected_tab"),
+            &["selected_tab", "selected_tab_text"]
+        );
+        assert_eq!(
+            layout_tokens_for_color_key("input_box_unfocused"),
+            &["input_box_unfocused", "input_box_unfocused_text"]
+        );
+        assert_eq!(layout_tokens_for_color_key("text"), &["text"]);
+        assert!(layout_tokens_for_color_key("syn_keyword").is_empty());
+
+        // Every alias returned must resolve cleanly without panicking.
+        let styles = ResolvedThemeStyles::default();
+        for key in [
+            "highlight",
+            "highlight_text",
+            "title",
+            "border",
+            "inner_border",
+            "divider",
+            "accent",
+            "selection",
+            "selected_tab",
+            "selected_tab_text",
+            "unselected_tab",
+            "input_box",
+            "input_box_text",
+            "input_box_unfocused",
+            "input_box_unfocused_text",
+            "line_numbers",
+            "whitespace",
+            "column_ruler",
+            "shortcut_key",
+            "key_color",
+            "help_text",
+            "plugin",
+            "gutter",
+            "footer",
+            "window_close_button",
+            "scrollbar",
+            "shadow",
+            "modal_yes_button",
+            "modal_no_button",
+            "modal_cancel_button",
+            "background",
+            "text",
+        ] {
+            let tokens = layout_tokens_for_color_key(key);
+            assert!(
+                !tokens.is_empty(),
+                "expected at least one layout token for '{key}'"
+            );
+            for tok in tokens {
+                let _ = resolve_layout_token(&styles, Some(tok));
+            }
+        }
+    }
+
+    #[test]
+    fn test_section_tint_attrs_and_resolve_tint_color() {
+        let html = r#"
+<!DOCTYPE html>
+<html>
+<body>
+  <tbody id="menu" border="theme" tint="45%" tint-color="accent">
+    <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+  </tbody>
+  <tbody id="footer" tint-opacity="150">
+    <tr><td>ok</td></tr>
+  </tbody>
+</body>
+</html>
+"#;
+        let tpl = parse_layout_template("tint-test", html).expect("parse tint layout");
+        let menu = tpl
+            .body
+            .sections
+            .iter()
+            .find(|s| s.id.as_deref() == Some("menu"))
+            .expect("menu section");
+        assert_eq!(menu.tint, Some(45));
+        assert_eq!(menu.tint_color.as_deref(), Some("accent"));
+
+        let footer = tpl
+            .body
+            .sections
+            .iter()
+            .find(|s| s.id.as_deref() == Some("footer"))
+            .expect("footer section");
+        assert_eq!(footer.tint, Some(100)); // clamped
+        assert_eq!(footer.tint_color, None);
+
+        let styles = ResolvedThemeStyles {
+            tier: crate::style::ColorTier::TrueColor,
+            background: ratatui::style::Color::Rgb(12, 34, 56),
+            accent: ratatui::style::Style::default().fg(ratatui::style::Color::Rgb(200, 100, 50)),
+            ..ResolvedThemeStyles::default()
+        };
+
+        assert_eq!(
+            resolve_tint_color(&styles, None),
+            ratatui::style::Color::Rgb(12, 34, 56)
+        );
+        assert_eq!(
+            resolve_tint_color(&styles, Some("background")),
+            ratatui::style::Color::Rgb(12, 34, 56)
+        );
+        assert_eq!(
+            resolve_tint_color(&styles, Some("accent")),
+            ratatui::style::Color::Rgb(200, 100, 50)
+        );
+        assert_eq!(
+            resolve_tint_color(&styles, Some("#ff8800")),
+            ratatui::style::Color::Rgb(255, 136, 0)
+        );
+    }
+
+    #[test]
+    fn test_body_tr_td_tint_attrs() {
+        let html = r##"
+<!DOCTYPE html>
+<html>
+<body tint="20%" tint-color="#000000">
+  <tbody id="split">
+    <tr tint="30%" tint-color="accent">
+      <td width="50%" tint="60%" tint-color="#112233">left</td>
+      <td width="50%">right</td>
+    </tr>
+  </tbody>
+</body>
+</html>
+"##;
+        let tpl = parse_layout_template("tint-elements", html).expect("parse tint elements");
+        assert_eq!(tpl.body.tint, Some(20));
+        assert_eq!(tpl.body.tint_color.as_deref(), Some("#000000"));
+        let SectionKind::TableBody(rows) = &tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(rows[0].tint, Some(30));
+        assert_eq!(rows[0].tint_color.as_deref(), Some("accent"));
+        assert_eq!(rows[0].cells[0].tint, Some(60));
+        assert_eq!(rows[0].cells[0].tint_color.as_deref(), Some("#112233"));
+        assert_eq!(rows[0].cells[1].tint, None);
+    }
+
+    #[test]
+    fn test_fallback_tint_ids_and_theme_override_precedence() {
+        let html = r##"
+<!DOCTYPE html>
+<html>
+<body tint="0%">
+  <tbody id="clock" tint="0%"><tr><td><object type="clock" /></td></tr></tbody>
+  <tbody flex="1" tint="25%">
+    <tr>
+      <td width="50%" tint-color="accent">left</td>
+      <td width="50%" data-slot="menu"></td>
+    </tr>
+  </tbody>
+</body>
+</html>
+"##;
+        let tpl = parse_layout_template("tint-ids", html).expect("parse tint ids");
+        let regions = tpl.tintable_regions();
+        let ids: Vec<&str> = regions.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["body", "clock", "tint_1", "tint_2"]);
+
+        let mut theme = bashmenu_core::Theme::default();
+        let mut tints = std::collections::HashMap::new();
+        tints.insert(
+            "clock".to_string(),
+            bashmenu_core::TintConfig {
+                opacity: Some(55),
+                color: Some("#112233".to_string()),
+                tint_borders: Some(false),
+            },
+        );
+        theme.tints = Some(tints);
+        let styles = crate::ResolvedThemeStyles::from_theme(&theme, true);
+        assert!(
+            styles.tint_borders,
+            "global tint_borders should default to true"
+        );
+
+        let (op, col, borders) = styles.resolve_tint_for_id(Some("clock"), Some(0), None);
+        assert_eq!(op, 55);
+        assert_eq!(col, ratatui::style::Color::Rgb(0x11, 0x22, 0x33));
+        assert!(!borders);
+    }
+
+    #[test]
+    fn clock_widget_meta_and_theme_override_sizing() {
+        let html = r##"
+<!DOCTYPE html>
+<html><body><table>
+  <tbody id="clock" height="auto">
+    <tr><td><object type="clock" format="12h" seconds="false" blink="false" font="mini" date="false" align="center" token="title" /></td></tr>
+  </tbody>
+  <tbody id="menu" flex="1"></tbody>
+</table></body></html>
+"##;
+        let tpl = parse_layout_template("clock-test", html).expect("parse clock layout");
+        let clocks = tpl.clock_widgets();
+        assert_eq!(clocks.len(), 1);
+        let meta = &clocks[0];
+        assert_eq!(meta.id, "clock");
+        assert_eq!(meta.default_format, "12h");
+        assert!(!meta.default_seconds);
+        assert!(!meta.default_blink);
+        assert_eq!(meta.default_font, "mini");
+        assert!(!meta.default_date);
+        assert_eq!(meta.default_align, "center");
+        assert_eq!(meta.default_color_token, "title");
+        assert_eq!(meta.default_timezone, None);
+
+        let clock_sec = tpl.section_by_id("clock").expect("clock section");
+        // HTML mini (3 rows) + no date (0) = 3 rows
+        assert_eq!(natural_section_content_height(clock_sec), 3);
+
+        // Theme `widget-clocks.clock` overrides font to `tall` (7 rows) and `date: true` (+1 row) = 8 rows
+        let mut wc_map = std::collections::BTreeMap::new();
+        wc_map.insert(
+            "clock".to_string(),
+            bashmenu_core::WidgetClockConfig {
+                format: Some("24h".to_string()),
+                seconds: Some(true),
+                blink: Some(true),
+                font: Some("tall".to_string()),
+                date: Some(true),
+                align: Some("right".to_string()),
+                color_token: Some("highlight".to_string()),
+                timezone: Some("UTC".to_string()),
+            },
+        );
+        let theme = bashmenu_core::Theme {
+            widget_clocks: Some(wc_map),
+            ..Default::default()
+        };
+        let styles = crate::ResolvedThemeStyles::from_theme(&theme, true);
+        assert_eq!(
+            natural_section_content_height_with_styles(clock_sec, Some(&styles)),
+            8
+        );
+    }
+
+    #[test]
+    fn multi_clock_ids_and_system_font_sizing() {
+        let html = r##"
+<!DOCTYPE html>
+<html><body><table>
+  <tbody id="c1" height="auto">
+    <tr><td><object type="clock" font="system" date="true" timezone="UTC" /></td></tr>
+  </tbody>
+  <tbody id="c2" height="auto">
+    <tr><td><object id="tokyo" type="clock" font="system" date="false" timezone="Asia/Tokyo" /></td></tr>
+  </tbody>
+  <tbody id="c3" height="auto">
+    <tr><td><object type="clock" font="mini" /></td></tr>
+  </tbody>
+  <tbody id="menu" flex="1"></tbody>
+</table></body></html>
+"##;
+        let tpl = parse_layout_template("multi-clock", html).expect("parse");
+        let clocks = tpl.clock_widgets();
+        assert_eq!(clocks.len(), 3);
+        assert_eq!(clocks[0].id, "clock");
+        assert_eq!(clocks[0].default_font, "system");
+        assert_eq!(clocks[0].default_timezone.as_deref(), Some("UTC"));
+        assert_eq!(clocks[1].id, "tokyo");
+        assert_eq!(clocks[1].default_timezone.as_deref(), Some("Asia/Tokyo"));
+        assert_eq!(clocks[2].id, "clock_2");
+
+        // System font: 1 row + date (1 row) = 2 rows; without date = 1 row
+        assert_eq!(
+            natural_section_content_height(tpl.section_by_id("c1").unwrap()),
+            2
+        );
+        assert_eq!(
+            natural_section_content_height(tpl.section_by_id("c2").unwrap()),
+            1
+        );
+    }
+
+    #[test]
+    fn plugin_object_fragment_injection_and_overrides() {
+        let tmp = std::env::temp_dir().join("bashmenu_plugin_fragment_test");
+        let plugins_dir = tmp.join("plugins");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&plugins_dir).expect("create plugins dir");
+        std::fs::write(
+            plugins_dir.join("otd.html"),
+            r#"<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
+  <br/>
+  <p>{plugin:{scripts}/otd.sh}</p>
+  <br/>
+</div>"#,
+        )
+        .expect("write otd.html");
+
+        let layout_html = r##"<!DOCTYPE html>
+<html><body><table>
+  <tbody id="menu" flex="1"></tbody>
+  <object type="plugin" name="otd.html"/>
+</table></body></html>"##;
+        let tpl = parse_layout_template_with_dirs("plugin-test", layout_html, Some(&tmp), None)
+            .expect("parse layout with plugin");
+
+        // Plugin widget metadata collected with all <div> attributes (excluding id)
+        assert_eq!(tpl.plugin_widgets().len(), 1);
+        let pw = &tpl.plugin_widgets()[0];
+        assert_eq!(pw.id, "otd");
+        assert_eq!(pw.name, "otd.html");
+        assert_eq!(
+            pw.attrs,
+            vec![
+                ("height".to_string(), "auto".to_string()),
+                ("tint".to_string(), "0%".to_string()),
+                ("token".to_string(), "text".to_string()),
+                ("refresh".to_string(), "3600".to_string()),
+            ]
+        );
+        assert_eq!(pw.scripts, vec!["{scripts}/otd.sh".to_string()]);
+
+        // Plugin sections are excluded from Colors -> Tinted (kept separated under Widgets:)
+        assert!(tpl.tintable_regions().is_empty());
+
+        // Dynamic height expands {plugin:...} lines + surrounding <br/> rows
+        let otd_sec = tpl.section_by_id("otd").expect("otd section");
+        let mut outputs = std::collections::HashMap::new();
+        outputs.insert(
+            "{scripts}/otd.sh".to_string(),
+            vec![
+                "Line 1".to_string(),
+                "Line 2".to_string(),
+                "Line 3".to_string(),
+            ],
+        );
+        assert_eq!(
+            natural_section_content_height_with_context(otd_sec, None, Some(&outputs)),
+            5
+        );
+
+        // Theme widget-plugins.otd.refresh overrides fragment's 3600
+        let mut wp_attrs = std::collections::BTreeMap::new();
+        wp_attrs.insert("refresh".to_string(), "900".to_string());
+        let mut wp_map = std::collections::BTreeMap::new();
+        wp_map.insert(
+            "otd".to_string(),
+            bashmenu_core::WidgetPluginConfig { attrs: wp_attrs },
+        );
+        let cmds = tpl.plugin_commands(Some(&wp_map));
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].script, "{scripts}/otd.sh");
+        assert_eq!(cmds[0].refresh_secs, 900);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

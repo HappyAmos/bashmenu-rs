@@ -1,6 +1,8 @@
 //! Pure 2D geometry constraint solver for compiled HTML layout templates.
 
-use super::ast::{BodyDef, BorderSpec, CellDef, SectionBorder, SectionDef, SectionKind, SizeSpec};
+use super::ast::{
+    BodyDef, BorderSpec, CellDef, ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec,
+};
 use bashmenu_core::{resolve_align, ResolvedAlign, TextDir};
 use ratatui::layout::Rect;
 
@@ -106,10 +108,13 @@ where
 
     let mut heights = vec![0u16; sections.len()];
     let mut visible_indices = Vec::with_capacity(sections.len());
+    let mut scrollable_auto_entries: Vec<(usize, u16, u16)> = Vec::new();
     let mut flex_entries: Vec<(usize, u16)> = Vec::new();
     let mut remaining = inner.height;
 
-    // Pass 1: allocate fixed, percent, and auto sections.
+    // Pass 1a: allocate rigid sections (fixed, percent, and non-scrollable auto)
+    // first so clocks, banners, plugins, and static rows are never starved by a
+    // scrollable height="auto" section (like #menu) that happens to appear earlier.
     for (idx, sec) in sections.iter().enumerate() {
         let ev = eval(sec);
         if !ev.visible {
@@ -128,9 +133,9 @@ where
         } else {
             ev.content_height
         };
-        let mut h = resolve_non_flex(sec.height, inner.height, effective_content);
+        let mut desired = resolve_non_flex(sec.height, inner.height, effective_content);
         if let Some(min_h) = sec.min_height {
-            h = h.max(min_h);
+            desired = desired.max(min_h);
         }
         let active_max = if ev.expanded {
             sec.expanded_max_height.or(sec.max_height)
@@ -139,11 +144,49 @@ where
         };
         if let Some(max_spec) = active_max {
             let cap = resolve_non_flex(max_spec, inner.height, inner.height);
-            h = h.min(cap);
+            desired = desired.min(cap);
         }
-        h = h.min(remaining);
+
+        if matches!(sec.height, SizeSpec::Auto) && !matches!(sec.scroll, ScrollMode::None) {
+            scrollable_auto_entries.push((idx, desired, sec.min_height.unwrap_or(0)));
+            continue;
+        }
+
+        let h = desired.min(remaining);
         heights[idx] = h;
         remaining = remaining.saturating_sub(h);
+    }
+
+    // Pass 1b: allocate scrollable height="auto" sections into remaining space,
+    // capped at their natural content height (shrinking when short, scrolling when tall).
+    if !scrollable_auto_entries.is_empty() && remaining > 0 {
+        let total_desired: u32 = scrollable_auto_entries
+            .iter()
+            .map(|&(_, d, _)| u32::from(d))
+            .sum();
+        if total_desired <= u32::from(remaining) {
+            for &(idx, desired, _) in &scrollable_auto_entries {
+                let h = desired.min(remaining);
+                heights[idx] = h;
+                remaining = remaining.saturating_sub(h);
+            }
+        } else {
+            let mut leftover = remaining;
+            let last_pos = scrollable_auto_entries.len().saturating_sub(1);
+            for (pos, &(idx, desired, min_h)) in scrollable_auto_entries.iter().enumerate() {
+                let share = if pos == last_pos {
+                    leftover.min(desired)
+                } else {
+                    (((u32::from(remaining) * u32::from(desired)) / total_desired.max(1)) as u16)
+                        .max(min_h)
+                        .min(desired)
+                        .min(leftover)
+                };
+                heights[idx] = share;
+                leftover = leftover.saturating_sub(share);
+            }
+            remaining = leftover;
+        }
     }
 
     // Pass 2: distribute remaining height across flex sections.
@@ -338,6 +381,12 @@ pub enum SolvedTreeNode<'a> {
         border: SectionBorder,
         /// Outer screen-space rectangle of the container.
         rect: Rect,
+        /// Optional background tint strength percentage (`0..=100`).
+        tint: Option<u8>,
+        /// Optional background tint color token or literal.
+        tint_color: Option<&'a str>,
+        /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`).
+        tint_id: Option<&'a str>,
     },
 }
 
@@ -401,8 +450,23 @@ pub fn solve_section_tree<'a, F>(
 where
     F: Fn(&SectionDef) -> SectionEval,
 {
+    solve_section_tree_with_styles(area, sections, dir, None, eval_sec)
+}
+
+/// Like [`solve_section_tree`], but also applies per-theme `widget-clock:`
+/// overrides from `styles` when sizing `width="auto"` clock cells.
+pub fn solve_section_tree_with_styles<'a, F>(
+    area: Rect,
+    sections: &'a [SectionDef],
+    dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
+    eval_sec: &F,
+) -> Vec<SolvedTreeNode<'a>>
+where
+    F: Fn(&SectionDef) -> SectionEval,
+{
     let mut out = Vec::new();
-    solve_section_tree_into(area, sections, dir, eval_sec, &mut out);
+    solve_section_tree_into(area, sections, dir, styles, eval_sec, &mut out);
     out
 }
 
@@ -410,6 +474,7 @@ fn solve_section_tree_into<'a, F>(
     area: Rect,
     sections: &'a [SectionDef],
     dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
     eval_sec: &F,
     out: &mut Vec<SolvedTreeNode<'a>>,
 ) where
@@ -430,13 +495,87 @@ fn solve_section_tree_into<'a, F>(
                 section: sec,
                 rect: sec_rect,
             });
+            // Emit row/cell tint overlays for non-nested TableBody sections so
+            // <tr tint="..."> and <td tint="..."> work in ordinary bands too.
+            if let SectionKind::TableBody(rows) = &sec.kind {
+                let has_inner_tints = rows.iter().any(|r| {
+                    r.tint.is_some()
+                        || r.tint_color.is_some()
+                        || r.cells
+                            .iter()
+                            .any(|c| c.tint.is_some() || c.tint_color.is_some())
+                });
+                if has_inner_tints {
+                    let inner = inset_by_section_border(sec_rect, sec.border);
+                    if inner.width > 0 && inner.height > 0 && !rows.is_empty() {
+                        let has_data_for = rows.iter().any(|r| r.data_for.is_some());
+                        let row_count = rows.len() as u16;
+                        let base_h = inner.height / row_count;
+                        let rem_h = inner.height % row_count;
+                        let mut cursor_y = inner.y;
+                        for (r_idx, row) in rows.iter().enumerate() {
+                            let row_rect = if has_data_for {
+                                if row.data_when.as_deref() == Some("divider") {
+                                    continue;
+                                }
+                                // `data-for` template rows describe repeated items over the
+                                // full section body rather than fixed vertical fractions.
+                                inner
+                            } else {
+                                let h = base_h + if (r_idx as u16) < rem_h { 1 } else { 0 };
+                                if h == 0 {
+                                    continue;
+                                }
+                                let r = Rect::new(inner.x, cursor_y, inner.width, h);
+                                cursor_y = cursor_y.saturating_add(h);
+                                r
+                            };
+                            if row.tint.is_some() || row.tint_color.is_some() {
+                                out.push(SolvedTreeNode::BorderBox {
+                                    border: SectionBorder::None,
+                                    rect: row_rect,
+                                    tint: row.tint,
+                                    tint_color: row.tint_color.as_deref(),
+                                    tint_id: row.tint_id.as_deref(),
+                                });
+                            }
+                            if row
+                                .cells
+                                .iter()
+                                .any(|c| c.tint.is_some() || c.tint_color.is_some())
+                            {
+                                for (c_idx, cell_rect) in
+                                    solve_row_cells_2d(row_rect, &row.cells, dir, styles)
+                                {
+                                    if cell_rect.width == 0 || cell_rect.height == 0 {
+                                        continue;
+                                    }
+                                    let cell = &row.cells[c_idx];
+                                    if cell.tint.is_some() || cell.tint_color.is_some() {
+                                        out.push(SolvedTreeNode::BorderBox {
+                                            border: SectionBorder::None,
+                                            rect: cell_rect,
+                                            tint: cell.tint,
+                                            tint_color: cell.tint_color.as_deref(),
+                                            tint_id: cell.tint_id.as_deref(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             continue;
         }
 
-        if sec.border != SectionBorder::None {
+        if sec.border != SectionBorder::None || sec.tint.is_some() || sec.tint_color.is_some() {
             out.push(SolvedTreeNode::BorderBox {
                 border: sec.border,
                 rect: sec_rect,
+                tint: sec.tint,
+                tint_color: sec.tint_color.as_deref(),
+                tint_id: sec.tint_id.as_deref(),
             });
         }
         let inner = inset_by_section_border(sec_rect, sec.border);
@@ -462,24 +601,19 @@ fn solve_section_tree_into<'a, F>(
             }
             let row_rect = Rect::new(inner.x, cursor_y, inner.width, h);
             cursor_y = cursor_y.saturating_add(h);
+            // Emit a borderless overlay node so row tints compose over section
+            // tints without re-drawing any border.
+            if row.tint.is_some() || row.tint_color.is_some() {
+                out.push(SolvedTreeNode::BorderBox {
+                    border: SectionBorder::None,
+                    rect: row_rect,
+                    tint: row.tint,
+                    tint_color: row.tint_color.as_deref(),
+                    tint_id: row.tint_id.as_deref(),
+                });
+            }
 
-            // In HTML tables, bare <td> columns without explicit width share remaining width.
-            let eff_cells: Vec<CellDef> = row
-                .cells
-                .iter()
-                .map(|c| {
-                    let mut cloned = c.clone();
-                    if cloned.width == SizeSpec::Auto {
-                        cloned.width = SizeSpec::Flex(cloned.colspan.max(1));
-                    }
-                    cloned
-                })
-                .collect();
-
-            let solved_cells = solve_row_cells(row_rect, &eff_cells, dir, |_| CellEval {
-                visible: true,
-                content_width: row_rect.width,
-            });
+            let solved_cells = solve_row_cells_2d(row_rect, &row.cells, dir, styles);
 
             for (c_idx, cell_rect) in solved_cells {
                 if cell_rect.width == 0 || cell_rect.height == 0 {
@@ -487,7 +621,12 @@ fn solve_section_tree_into<'a, F>(
                 }
                 let orig_cell = &row.cells[c_idx];
                 if !orig_cell.children.is_empty() {
-                    if orig_cell.border != SectionBorder::None {
+                    // Emit the parent cell before recursing so its border and
+                    // optional tint render underneath child sections.
+                    if orig_cell.border != SectionBorder::None
+                        || orig_cell.tint.is_some()
+                        || orig_cell.tint_color.is_some()
+                    {
                         out.push(SolvedTreeNode::LeafCell {
                             cell: orig_cell,
                             row_token: row.token.as_deref(),
@@ -496,7 +635,14 @@ fn solve_section_tree_into<'a, F>(
                         });
                     }
                     let child_area = inset_by_section_border(cell_rect, orig_cell.border);
-                    solve_section_tree_into(child_area, &orig_cell.children, dir, eval_sec, out);
+                    solve_section_tree_into(
+                        child_area,
+                        &orig_cell.children,
+                        dir,
+                        styles,
+                        eval_sec,
+                        out,
+                    );
                 } else {
                     out.push(SolvedTreeNode::LeafCell {
                         cell: orig_cell,
@@ -508,4 +654,84 @@ fn solve_section_tree_into<'a, F>(
             }
         }
     }
+}
+
+/// Solves horizontal cell widths for a 2D table row, reserving natural width for
+/// rigid `width="auto"` columns before distributing remaining space to flex cells.
+fn solve_row_cells_2d(
+    row_rect: Rect,
+    cells: &[CellDef],
+    dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
+) -> Vec<(usize, Rect)> {
+    let mut natural_widths: Vec<Option<u16>> = Vec::with_capacity(cells.len());
+    let mut eff_cells: Vec<CellDef> = Vec::with_capacity(cells.len());
+    let mut flex_count: u16 = 0;
+    let mut rigid_auto_sum: u32 = 0;
+    let mut fixed_or_pct_sum: u32 = 0;
+
+    for c in cells {
+        let mut cloned = c.clone();
+        let nat_w = if cloned.width == SizeSpec::Auto {
+            super::natural_cell_content_width_with_styles(c, None, styles)
+        } else {
+            None
+        };
+        match cloned.width {
+            SizeSpec::Auto => {
+                if let Some(w) = nat_w {
+                    let capped = cloned.max_width.map_or(w, |mw| {
+                        w.min(resolve_non_flex(mw, row_rect.width, row_rect.width))
+                    });
+                    rigid_auto_sum += u32::from(capped);
+                    natural_widths.push(Some(capped));
+                } else {
+                    cloned.width = SizeSpec::Flex(cloned.colspan.max(1));
+                    flex_count = flex_count.saturating_add(1);
+                    natural_widths.push(None);
+                }
+            }
+            SizeSpec::Flex(_) => {
+                flex_count = flex_count.saturating_add(1);
+                natural_widths.push(None);
+            }
+            SizeSpec::Fixed(w) => {
+                fixed_or_pct_sum += u32::from(w.min(row_rect.width));
+                natural_widths.push(None);
+            }
+            SizeSpec::Percent(p) => {
+                fixed_or_pct_sum +=
+                    u32::from(resolve_non_flex(SizeSpec::Percent(p), row_rect.width, 0));
+                natural_widths.push(None);
+            }
+        }
+        eff_cells.push(cloned);
+    }
+
+    let avail_after_fixed = u32::from(row_rect.width).saturating_sub(fixed_or_pct_sum);
+    let flex_floor = if flex_count > 0 {
+        (u32::from(flex_count) * 12).min(avail_after_fixed / 2)
+    } else {
+        0
+    };
+    let rigid_budget = avail_after_fixed.saturating_sub(flex_floor);
+    if rigid_auto_sum > rigid_budget && rigid_auto_sum > 0 {
+        for w in natural_widths.iter_mut().flatten() {
+            *w = ((u32::from(*w) * rigid_budget) / rigid_auto_sum).max(1) as u16;
+        }
+    }
+
+    solve_row_cells(row_rect, &eff_cells, dir, |cell| {
+        let idx = eff_cells
+            .iter()
+            .position(|ec| std::ptr::eq(ec, cell))
+            .unwrap_or(0);
+        CellEval {
+            visible: true,
+            content_width: natural_widths
+                .get(idx)
+                .and_then(|w| *w)
+                .unwrap_or(row_rect.width),
+        }
+    })
 }

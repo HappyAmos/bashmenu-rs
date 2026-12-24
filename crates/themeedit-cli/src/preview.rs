@@ -3,8 +3,9 @@
 use crate::PreviewMode;
 use bashmenu_core::{Align, TextDir};
 use bashmenu_tui::{
-    composite_buffer, draw_box_drop_shadow, load_default_menu_layout, rgb_to_xterm256,
-    GutterLayoutMode, LayoutTemplate, ResolvedThemeStyles, WallpaperCompositor,
+    apply_buffer_tints, composite_buffer, composite_buffer_with_tints, draw_box_drop_shadow,
+    load_default_menu_layout, rgb_to_xterm256, GutterLayoutMode, LayoutTemplate,
+    ResolvedThemeStyles, WallpaperCompositor,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -531,7 +532,33 @@ pub fn build_menu_preview_view(
         },
     ]);
 
+    if !menu_layout.plugin_widgets().is_empty() {
+        let mut sample_outputs = std::collections::HashMap::new();
+        for pw in menu_layout.plugin_widgets() {
+            for script in &pw.scripts {
+                sample_outputs
+                    .entry(script.trim().to_string())
+                    .or_insert_with(|| vec![format!("[plugin: {}]", pw.id)]);
+            }
+        }
+        preview_menu.set_plugin_outputs(sample_outputs);
+    }
+
     preview_menu
+}
+
+/// Result of hit-testing the `1:Menu` preview pane, distinguishing a regular
+/// palette token from an empty-background click inside a tintable HTML region.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuPreviewHit {
+    /// Regular palette or border token hit `(token_key, row, x_start, x_end)`.
+    Token(&'static str, u16, u16, u16),
+    /// Empty-background hit inside a tintable HTML section `(tint_id, row, x_start, x_end)`.
+    Tint(String, u16, u16, u16),
+    /// Click on a `<object type="clock" />` widget `(clock_id, token_key, row, x_start, x_end)`.
+    ClockWidget(String, &'static str, u16, u16, u16),
+    /// Click on a `<object type="plugin" />` widget `(plugin_id, row, x_start, x_end)`.
+    PluginWidget(String, u16, u16, u16),
 }
 
 /// Resolves the exact clicked theme token `(token_key, row, x_start, x_end)`
@@ -544,6 +571,23 @@ pub fn hit_test_menu_preview(
     preview_styles: &ResolvedThemeStyles,
     menu_layout: &LayoutTemplate,
 ) -> Option<(&'static str, u16, u16, u16)> {
+    match hit_test_menu_preview_ex(col, row, right_area, preview_styles, menu_layout)? {
+        MenuPreviewHit::Token(tok, y, x0, x1) => Some((tok, y, x0, x1)),
+        MenuPreviewHit::Tint(_, y, x0, x1) => Some(("background", y, x0, x1)),
+        MenuPreviewHit::ClockWidget(_, tok, y, x0, x1) => Some((tok, y, x0, x1)),
+        MenuPreviewHit::PluginWidget(_, y, x0, x1) => Some(("text", y, x0, x1)),
+    }
+}
+
+/// Extended hit-test for the `1:Menu` preview that also resolves empty-background
+/// clicks inside tintable HTML sections (`Colors -> Tinted -> <id>`).
+pub fn hit_test_menu_preview_ex(
+    col: u16,
+    row: u16,
+    right_area: Rect,
+    preview_styles: &ResolvedThemeStyles,
+    menu_layout: &LayoutTemplate,
+) -> Option<MenuPreviewHit> {
     let (menu_canvas, is_inset_card) = menu_preview_canvas(right_area, menu_layout);
 
     // Handle outer preview frame top row (corners / close button / horizontal border)
@@ -551,15 +595,20 @@ pub fn hit_test_menu_preview(
     if !is_inset_card && row == right_area.y {
         let close_x = right_area.x + right_area.width.saturating_sub(4);
         if col >= close_x && col < close_x + 3 {
-            return Some(("window_close_button", row, close_x, close_x + 3));
+            return Some(MenuPreviewHit::Token(
+                "window_close_button",
+                row,
+                close_x,
+                close_x + 3,
+            ));
         }
         if col == right_area.x {
-            return Some(("border_top_left", row, col, col + 1));
+            return Some(MenuPreviewHit::Token("border_top_left", row, col, col + 1));
         }
         if col == right_area.x + right_area.width.saturating_sub(1) {
-            return Some(("border_top_right", row, col, col + 1));
+            return Some(MenuPreviewHit::Token("border_top_right", row, col, col + 1));
         }
-        return Some((
+        return Some(MenuPreviewHit::Token(
             "border_horizontal",
             row,
             right_area.x + 1,
@@ -573,7 +622,7 @@ pub fn hit_test_menu_preview(
             || row < menu_canvas.y
             || row >= menu_canvas.y + menu_canvas.height)
     {
-        return Some((
+        return Some(MenuPreviewHit::Token(
             "background",
             row,
             right_area.x + 1,
@@ -586,12 +635,93 @@ pub fn hit_test_menu_preview(
     let mut scratch = Buffer::empty(menu_canvas);
     preview_menu.render(menu_canvas, &mut scratch);
 
-    preview_menu
+    let tok_hit = preview_menu
         .token_regions()
         .iter()
         .rev()
         .find(|(r, _)| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height)
-        .map(|(r, tok)| (*tok, row, r.x, r.x + r.width))
+        .map(|(r, tok)| (*tok, r.x, r.x + r.width));
+
+    let cell_is_empty_bg = col >= menu_canvas.x
+        && col < menu_canvas.x + menu_canvas.width
+        && row >= menu_canvas.y
+        && row < menu_canvas.y + menu_canvas.height
+        && scratch[(col, row)].symbol().trim().is_empty();
+
+    match tok_hit {
+        Some((tok, x0, x1)) => {
+            let is_non_bg_overlay = matches!(
+                tok,
+                "highlight"
+                    | "highlight_text"
+                    | "border_horizontal"
+                    | "border_vertical"
+                    | "border_top_left"
+                    | "border_top_right"
+                    | "border_bottom_left"
+                    | "border_bottom_right"
+                    | "left_tee"
+                    | "right_tee"
+                    | "window_close_button"
+                    | "scrollbar"
+                    | "divider"
+                    | "title"
+                    | "gutter"
+                    | "help_text"
+            );
+            // Only treat whitespace inside `text` spans as empty background if it lies
+            // outside the rendered non-space glyph bounds on that row, so spaces between
+            // words in a menu label still select `text`.
+            let inside_glyph_bounds = if cell_is_empty_bg && tok == "text" {
+                let c_start = x0.max(menu_canvas.x);
+                let c_end = x1.min(menu_canvas.x + menu_canvas.width);
+                let has_left =
+                    (c_start..col).any(|c| !scratch[(c, row)].symbol().trim().is_empty());
+                let has_right = (col.saturating_add(1)..c_end)
+                    .any(|c| !scratch[(c, row)].symbol().trim().is_empty());
+                has_left && has_right
+            } else {
+                false
+            };
+            if tok == "background"
+                || (cell_is_empty_bg && !is_non_bg_overlay && !inside_glyph_bounds)
+            {
+                if let Some((r, id)) =
+                    preview_menu.tint_hit_regions().iter().rev().find(|(r, _)| {
+                        col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height
+                    })
+                {
+                    return Some(MenuPreviewHit::Tint(id.clone(), row, r.x, r.x + r.width));
+                }
+            }
+            let is_frame_chrome = matches!(
+                tok,
+                "border_horizontal"
+                    | "border_vertical"
+                    | "border_top_left"
+                    | "border_top_right"
+                    | "border_bottom_left"
+                    | "border_bottom_right"
+                    | "left_tee"
+                    | "right_tee"
+                    | "window_close_button"
+                    | "scrollbar"
+            );
+            if !is_frame_chrome {
+                match preview_menu.hit_map().hit_test(col, row) {
+                    Some(bashmenu_tui::HitTarget::ClockWidget(cid)) => {
+                        return Some(MenuPreviewHit::ClockWidget(cid.clone(), tok, row, x0, x1));
+                    }
+                    Some(bashmenu_tui::HitTarget::PluginWidget(pid)) => {
+                        return Some(MenuPreviewHit::PluginWidget(pid.clone(), row, x0, x1));
+                    }
+                    _ => {}
+                }
+            }
+            Some(MenuPreviewHit::Token(tok, row, x0, x1))
+        }
+        None => None,
+    }
 }
 
 /// Bundle of active HTML [`LayoutTemplate`]s used by `themeedit`'s live preview
@@ -725,7 +855,9 @@ pub fn render_preview_pane_with_layouts(
                 .map(|x| buf[(x, right_area.y)].clone())
                 .collect();
 
-            let mut preview_menu = build_menu_preview_view(preview_styles, menu_layout);
+            let has_wp = wp_compositor.is_some();
+            let mut preview_menu =
+                build_menu_preview_view(preview_styles, menu_layout).with_defer_tints(has_wp);
             preview_menu.render(menu_canvas, buf);
 
             if !is_inset_card {
@@ -738,20 +870,35 @@ pub fn render_preview_pane_with_layouts(
                 }
             }
 
-            // Wallpaper overlay
+            // Wallpaper overlay (with live section tint regions)
+            let inner_bounds = Rect::new(
+                right_area.x + 1,
+                right_area.y + 1,
+                right_area.width.saturating_sub(2),
+                right_area.height.saturating_sub(2),
+            );
             if let Some(comp) = wp_compositor {
                 if let Some(grid) = comp.get_grid(
                     right_area.width as usize,
                     right_area.height as usize,
                     preview_styles.background,
                 ) {
-                    let inner_bounds = Rect::new(
-                        right_area.x + 1,
-                        right_area.y + 1,
-                        right_area.width.saturating_sub(2),
-                        right_area.height.saturating_sub(2),
+                    composite_buffer_with_tints(
+                        inner_bounds,
+                        buf,
+                        grid,
+                        preview_styles.background,
+                        preview_menu.tint_regions(),
+                        preview_styles.tier,
                     );
-                    composite_buffer(inner_bounds, buf, grid, preview_styles.background);
+                } else {
+                    apply_buffer_tints(
+                        inner_bounds,
+                        buf,
+                        preview_menu.tint_regions(),
+                        preview_styles.background,
+                        preview_styles.tier,
+                    );
                 }
             }
         }

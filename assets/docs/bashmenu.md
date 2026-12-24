@@ -64,14 +64,17 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
-| `--nightly` | — | With `--update`: pull rolling `nightly` pre-release. |
+| `--nightly` | — | With `--update`: pull rolling `nightly` pre-release (`dev`). |
+| `--testing` | — | With `--update`: pull rolling `testing` pre-release (`exp`). |
 | `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.16`). |
 | `--merge`, `--merge-menu` | — | With `--update`: interactively merge `bashmenu.mnu`. |
 | `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
 | `--update-scripts` | — | With `--update`: install updated scripts (`.bak` if modified). |
+| `--update-layouts` | — | With `--update`: install updated layouts (`.bak` if modified). |
+| `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -187,12 +190,12 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
   custom `HHMMSS` entry (e.g., `500` for `05:00`, `Backspace` to edit), or
   adjust with `Up`/`Down`/`+`/`-` (±1m) and `Left`/`Right` (±10s). Press
   `Space` or `Enter` to start or pause, and `r` or `Delete` to reset.
-- **Global controls & background persistence:** Press `b` to cycle the 5
-  big-font styles (`led`, `led-bold`, `block`, `compact`, `tall`), `Ctrl+C` or
-  `c` to copy the active readout to the clipboard, and `Esc` or `q` (or `[X]`)
-  to close the modal. Active stopwatches and timers keep running in the
-  background and display a live status gutter badge (`SW MM:SS` or
-  `TMR MM:SS`).
+- **Global controls & background persistence:** Press `b` to cycle the 8
+  clock font styles (`system`, `mini`, `thin`, `led`, `led-bold`, `block`,
+  `compact`, `tall`), `Ctrl+C` or `c` to copy the active readout to the
+  clipboard, and `Esc` or `q` (or `[X]`) to close the modal. Active
+  stopwatches and timers keep running in the background and display a live
+  status gutter badge (`SW MM:SS` or `TMR MM:SS`).
 - **Timer completion alerts:** When a countdown hits zero, BashMenu shows a
   toast notification, alternates the status gutter badge between `TMR DONE!`
   and `TMR 00:00`, and switches the modal button to `[ Dismiss ]` (dismiss with
@@ -227,7 +230,8 @@ paths:
   `{usergroup:user="<u>":group="<g>"}`
 - **Conditional Boolean Text:** Append `:if-true-text="..."` and/or
   `:if-false-text="..."` to boolean placeholders (`true`/`false`, `yes`/`no`,
-  `1`/`0`) to map them to custom text (see
+  `1`/`0`) or `{command:...}` / `{cmd:...}` (which fall back to exit code
+  `0`/non-zero on non-boolean output) to map them to custom text (see
   [Macros Reference](macros.md#conditional-boolean-modifiers))
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
   `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
@@ -330,15 +334,24 @@ locales, and the manual page without touching your personal configuration files
   `bm --update --weekly` (alias `--stable`) installs the latest stable
   release.
 - **Nightly channel:** `bm --update --nightly` installs the rolling `nightly`
-  pre-release.
+  pre-release (fetches `get.sh` from `dev`).
+- **Testing channel:** `bm --update --testing` installs the manually dispatched
+  rolling `testing` pre-release (`x86_64-unknown-linux-musl`, built from `exp`
+  or `dev` via `.github/workflows/testing.yml`; fetches `get.sh` from `exp`).
+  Pass `--force-binary` (`bm --update --testing --force-binary`) when
+  switching from a git-clone install.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu & script updates:** Pass `--merge` (or `--merge-menu`) to
-  interactively merge new default menu entries into `bashmenu.mnu`, or
-  `--update-menu` to replace `bashmenu.mnu` with the latest template (saving a
-  `.bak` backup first). Pass `--update-scripts` to install updated upstream
-  scripts into `~/.config/bashmenu/scripts/` (saving a `.bak` backup if a local
-  copy was modified). Add `-y` / `--yes` to skip confirmation prompts.
+- **Menu, script, layout & template updates:** Pass `--merge` (or
+  `--merge-menu`) to interactively merge new default menu entries into
+  `bashmenu.mnu`, or `--update-menu` to replace `bashmenu.mnu` with the latest
+  template (saving a `.bak` backup first). Pass `--update-scripts`,
+  `--update-layouts`, or `--update-templates` to install staged upstream
+  updates into `~/.config/bashmenu/{scripts,layouts,templates}/` (saving a
+  `.bak` backup if a local copy was modified or untracked; otherwise pending
+  changes are staged under `.updates/` via `.upstream-hashes` without
+  overwriting your files, including during `--binaries-only`). Add `-y` /
+  `--yes` to skip confirmation prompts.
 
 `bashmenu` automatically detects how it was installed so it does not clobber
 local checkouts or fight system package managers:
@@ -355,10 +368,12 @@ local checkouts or fight system package managers:
    release binaries via `get.sh`.
 
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
-`install.sh --update-scripts`, and `get.sh --weekly` / `--stable`, `--nightly`,
-`--binaries-only`, and `--update-scripts` expose the same update behavior.
-`get.sh` automatically retries transient network or CDN failures
-(`curl --retry 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
+`install.sh --update-scripts`, `install.sh --update-layouts`,
+`install.sh --update-templates`, and `get.sh --weekly` / `--stable`,
+`--nightly`, `--testing`, `--binaries-only`, `--update-scripts`,
+`--update-layouts`, and `--update-templates` expose the same update behavior.
+`get.sh` automatically retries transient network or CDN failures (`curl --retry
+3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 
 ---
 

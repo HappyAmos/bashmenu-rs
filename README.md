@@ -106,14 +106,29 @@ dispatchable manually via `.github/workflows/nightly-release.yml`). It is marked
 as a GitHub pre-release so default `get.sh` installs stay on the latest stable
 release.
 
+**Testing (gated rolling pre-release):**
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/exp/get.sh \
+  | sh -s -- --testing
+```
+
+This installs the manually dispatched `testing` pre-release (Linux
+`x86_64-unknown-linux-musl`, built from `exp` or `dev` via
+`.github/workflows/testing.yml`). It is also marked as a GitHub pre-release
+without altering the latest stable release.
+
 The bootstrap script auto-detects your OS and architecture (preferring static
 `musl` binaries on Linux for broad distro compatibility), downloads the
 release tarball and `SHA256SUMS.txt` (with automatic retries for transient
 network or CDN errors), verifies the SHA-256 checksum, and runs
 `./install.sh`. Pass options such as `--weekly` / `--stable` (default),
-`--nightly` (rolling pre-release), `--version vX.Y.Z`, `--binaries-only`
+`--nightly` (rolling `dev` pre-release), `--testing` (gated `exp`/`dev`
+testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
-`--overwrite`, or `-y` via `sh -s -- ...`:
+`--update-layouts`, `--update-templates`, `--overwrite`, or `-y` via
+`sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -149,8 +164,11 @@ bm --update
 bm --update --weekly
 bm --update --stable
 
-# Update to the rolling nightly pre-release
+# Update to the rolling nightly pre-release (dev)
 bm --update --nightly
+
+# Update to the manually dispatched testing pre-release (exp)
+bm --update --testing --force-binary
 
 # Install a specific release tag
 bm --update --update-version v0.1.16
@@ -159,8 +177,11 @@ bm --update --update-version v0.1.16
 bm --update --merge
 bm --update --update-menu
 
-# Apply staged upstream script updates (.bak saved for locally modified copies)
+# Apply staged upstream script, layout, or template updates (.bak saved for
+# modified or untracked local copies)
 bm --update --update-scripts
+bm --update --update-layouts
+bm --update --update-templates
 
 # Force pre-built binaries even when a local git-clone install is detected
 bm --update --force-binary
@@ -175,8 +196,14 @@ How `bm --update` detects your install source:
   `~/.config/bashmenu/.install-meta` (`mode=binary`, `mode=git` + `repo_dir`,
   or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in
   `repo_dir` and rebuilds with `./install.sh --binaries-only` (or `--merge` /
-  `--update-menu` if passed). Pass `--force-binary` to switch to pre-built
-  release binaries instead.
+  `--update-menu` if passed, alongside any `--update-scripts`,
+  `--update-layouts`, or `--update-templates` flags). Pass `--force-binary` to
+  switch to pre-built release binaries instead (for example,
+  `bm --update --testing --force-binary` fetches `get.sh` from `exp`, while
+  `--nightly` fetches from `dev` and `--weekly`/`--stable` fetches from
+  `main`). Note that `scripts/`, `layouts/`, and `templates/` always sync
+  non-destructively via `.upstream-hashes` and `.updates/` staging even during
+  `--binaries-only`.
 
 ### Build from Source
 
@@ -254,11 +281,11 @@ integer math with live `HEX`/`DEC`/`OCT`/`BIN` readouts), and **Convert** (Text
 encoding, 6 unit categories, and `A : B = C : D` ratio solver) modes.
 
 The built-in clock (`bm --clock` / `{clock}`) includes **Clock**, **Stopwatch**
-(with lap splits), and **Timer** modes using the 5-style big-font engine
-(`led`, `led-bold`, `block`, `compact`, `tall`), continues ticking in the
-background with a live status gutter badge (`SW` / `TMR`), and fires toast,
-flashing badge, ASCII BEL, SSH-aware OSC desktop notifications, and local
-speaker chimes when a countdown finishes (mute with `m`).
+(with lap splits), and **Timer** modes using the 7-style big-font engine
+(`mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`), continues
+ticking in the background with a live status gutter badge (`SW` / `TMR`), and
+fires toast, flashing badge, ASCII BEL, SSH-aware OSC desktop notifications,
+and local speaker chimes when a countdown finishes (mute with `m`).
 
 Launch companion tools directly:
 ```bash
@@ -477,13 +504,14 @@ open the note editor (which also supports `Ctrl+Space` sticky mark mode).
 
 This is BashEdit, a built-in text editor. It's pretty simple, easy to theme,
 and comes with useful shortcuts: an ASCII reference (`F3`), a 4-tab Color
-Picker (`F4`), a list of built-in placeholders and macros (`F5`), and a
-Markdown reference (`F8`). Being an editor, it includes auto-indent, a
-whitespace visibility toggle, tab-to-spaces, word wrap, a multi-tab workspace,
-`Ctrl+Space` sticky mark mode, and hotkeys to launch the built-in pager
-(`bmpager`) to preview rendered Markdown (`F6` safe preview, or `Shift+F6` to
-allow `{command:...}` expansion). BashMenu supports common `Ctrl+C`, `Ctrl+V`,
-`Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard shortcuts.
+Picker (`F4`), a list of built-in placeholders and macros (`F5`), a Markdown
+reference (`F8`), and an HTML & Layout reference (`Shift+F8`). Being an
+editor, it includes auto-indent, a whitespace visibility toggle, tab-to-spaces,
+word wrap, a multi-tab workspace, `Ctrl+Space` sticky mark mode, and hotkeys
+to launch the built-in pager (`bmpager`) to preview rendered Markdown (`F6`
+safe preview, or `Shift+F6` to allow `{command:...}` expansion). BashMenu
+supports common `Ctrl+C`, `Ctrl+V`, `Ctrl+X`, `Ctrl+Z`, and `Ctrl+Y` keyboard
+shortcuts.
 
 ![Interactive Markdown Form](assets/images/interactive-markdown-form.png)
 

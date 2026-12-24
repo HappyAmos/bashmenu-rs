@@ -3,13 +3,13 @@
 pub mod preview;
 pub use preview::{
     build_menu_preview_view, extract_preview_cell_color, extract_preview_color_at,
-    format_color_code, hit_test_menu_preview, hit_test_syntax_preview, menu_preview_canvas,
-    preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
-    render_preview_pane_with_chrome, render_preview_pane_with_layout,
-    render_preview_pane_with_layouts, syntax_preview_token_spans, theme_editor_preview_layout,
-    theme_editor_preview_layout_with_template, toast_preview_boxes, FauxTabSpan,
-    MenuPreviewGeometry, PreviewLayouts, PreviewTabSpan, ThemeEditorPreviewLayout,
-    SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
+    format_color_code, hit_test_menu_preview, hit_test_menu_preview_ex, hit_test_syntax_preview,
+    menu_preview_canvas, preview_tab_bar_layout, render_preview_pane,
+    render_preview_pane_with_base, render_preview_pane_with_chrome,
+    render_preview_pane_with_layout, render_preview_pane_with_layouts, syntax_preview_token_spans,
+    theme_editor_preview_layout, theme_editor_preview_layout_with_template, toast_preview_boxes,
+    FauxTabSpan, MenuPreviewGeometry, MenuPreviewHit, PreviewLayouts, PreviewTabSpan,
+    ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
 use anyhow::Result;
@@ -34,6 +34,8 @@ pub enum TokenCategory {
     Theme,
     /// Declarative HTML layout templates for programs and modals
     Layouts,
+    /// Auto-detected HTML widget settings (e.g. `<object type="clock" />`)
+    Widgets,
     /// Color token palette mappings
     Colors,
     /// Box drawing and window frame border glyphs
@@ -41,10 +43,11 @@ pub enum TokenCategory {
 }
 
 impl TokenCategory {
-    /// Array containing all four category variants.
-    pub const ALL: [TokenCategory; 4] = [
+    /// Array containing all five category variants.
+    pub const ALL: [TokenCategory; 5] = [
         TokenCategory::Theme,
         TokenCategory::Layouts,
+        TokenCategory::Widgets,
         TokenCategory::Colors,
         TokenCategory::Borders,
     ];
@@ -54,6 +57,7 @@ impl TokenCategory {
         match self {
             TokenCategory::Theme => "Theme:",
             TokenCategory::Layouts => "Layouts:",
+            TokenCategory::Widgets => "Widgets:",
             TokenCategory::Colors => "Colors:",
             TokenCategory::Borders => "Borders:",
         }
@@ -65,6 +69,14 @@ impl TokenCategory {
 pub enum TreeRow {
     /// Category header row (expandable/collapsible)
     Category(TokenCategory),
+    /// Collapsible `Tinted` sub-group header under `Colors:`
+    TintGroup,
+    /// Collapsible `<clock-id>` sub-group header under `Widgets:` (index into `clock_widgets`)
+    ClockGroup(usize),
+    /// Collapsible `<plugin-id>` sub-group header under `Widgets:` (index into `plugin_widgets`)
+    PluginGroup(usize),
+    /// Non-selectable visual divider separating `Tinted` items from regular `Colors:`
+    Divider,
     /// Individual token item row referencing an index in `tokens`
     Token(usize),
 }
@@ -102,6 +114,28 @@ pub enum TokenKind {
     DisplayShortcuts,
     /// Whether menu dividers are displayed by default for this theme
     DisplayDividers,
+    /// Whether HTML section `tint` overlays also cover section border glyphs (defaults to `true`)
+    TintBorders,
+    /// Per-ID tint opacity percentage (`0..=100`) under `Colors -> Tinted`
+    TintOpacity(String),
+    /// Per-ID tint color under `Colors -> Tinted`
+    TintColor(String),
+    /// Per-ID `tint_borders` override (`Auto`/`On`/`Off`) under `Colors -> Tinted`
+    TintBordersFor(String),
+    /// Per-theme `<object type="clock" />` attribute override under `Widgets -> <clock-id>`
+    WidgetClockAttr {
+        /// Clock identifier (`<object id="...">` lowercased, or `"clock"`).
+        clock_id: String,
+        /// Attribute name (`format`, `seconds`, `blink`, `font`, `date`, `align`, `color-token`, `timezone`).
+        attr: String,
+    },
+    /// Per-theme `<object type="plugin" />` attribute override under `Widgets -> <plugin-id>`
+    WidgetPluginAttr {
+        /// Plugin identifier (`<div id="...">` lowercase).
+        plugin_id: String,
+        /// Attribute name declared on the plugin `<div>` wrapper (e.g. `height`, `tint`, `token`, `refresh`).
+        attr: String,
+    },
     /// Section divider rule character
     DividerChar,
     /// Section divider rule length expression
@@ -141,7 +175,13 @@ impl TokenItem {
     /// Returns the category under which this token is grouped.
     pub fn category(&self) -> TokenCategory {
         match &self.kind {
-            TokenKind::Color(_) => TokenCategory::Colors,
+            TokenKind::Color(_)
+            | TokenKind::TintOpacity(_)
+            | TokenKind::TintColor(_)
+            | TokenKind::TintBordersFor(_) => TokenCategory::Colors,
+            TokenKind::WidgetClockAttr { .. } | TokenKind::WidgetPluginAttr { .. } => {
+                TokenCategory::Widgets
+            }
             TokenKind::Border(_) => TokenCategory::Borders,
             TokenKind::Layout
             | TokenKind::NoteLayout
@@ -162,6 +202,7 @@ impl TokenItem {
             | TokenKind::DisplayIcons
             | TokenKind::DisplayShortcuts
             | TokenKind::DisplayDividers
+            | TokenKind::TintBorders
             | TokenKind::DividerChar
             | TokenKind::DividerLength
             | TokenKind::MarqueeChar
@@ -169,6 +210,14 @@ impl TokenItem {
             | TokenKind::ToastStyle
             | TokenKind::ToastChar => TokenCategory::Theme,
         }
+    }
+
+    /// Returns `true` if this token belongs to the collapsible `Colors -> Tinted` sub-group.
+    pub fn is_tinted_group(&self) -> bool {
+        matches!(
+            self.kind,
+            TokenKind::TintOpacity(_) | TokenKind::TintColor(_) | TokenKind::TintBordersFor(_)
+        )
     }
 }
 
@@ -312,8 +361,22 @@ pub struct ThemeEditorState {
     pub selected_row: usize,
     /// Set of expanded sidebar categories
     pub expanded_categories: HashSet<TokenCategory>,
+    /// Whether the `Colors -> Tinted` sub-group is expanded
+    pub tinted_expanded: bool,
+    /// Layout default `(opacity, tint_color)` per tintable HTML `id`
+    pub tint_layout_defaults: HashMap<String, (u8, Option<String>)>,
+    /// Discovered `<object type="clock" />` widgets from the active menu layout
+    pub clock_widgets: Vec<bashmenu_tui::ClockWidgetMeta>,
+    /// Set of expanded clock widget IDs under `Widgets:`
+    pub expanded_clocks: HashSet<String>,
+    /// Discovered `<object type="plugin" />` fragments from the active menu layout
+    pub plugin_widgets: Vec<bashmenu_tui::PluginWidgetMeta>,
+    /// Set of expanded plugin widget IDs under `Widgets:`
+    pub expanded_plugins: HashSet<String>,
     /// Vertical scroll offset in lines for sidebar tree
     pub scroll_offset: usize,
+    /// When true, `adjust_scroll` keeps `selected_row` inside the viewport
+    pub scroll_follow_selection: bool,
     /// Transient status notification message
     pub status_message: String,
     /// Active preview pane mode
@@ -537,6 +600,10 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Display Divider".to_string(),
                 kind: TokenKind::DisplayDividers,
+            },
+            TokenItem {
+                label: "Tint Borders".to_string(),
+                kind: TokenKind::TintBorders,
             },
             TokenItem {
                 label: "Wallpaper Image".to_string(),
@@ -882,7 +949,14 @@ impl ThemeEditorState {
             selected_idx: 0,
             selected_row: 0,
             expanded_categories: HashSet::new(),
+            tinted_expanded: false,
+            tint_layout_defaults: HashMap::new(),
+            clock_widgets: Vec::new(),
+            expanded_clocks: HashSet::new(),
+            plugin_widgets: Vec::new(),
+            expanded_plugins: HashSet::new(),
             scroll_offset: 0,
+            scroll_follow_selection: true,
             status_message: "Ready".to_string(),
             preview_mode: PreviewMode::default(),
             name_input,
@@ -1030,6 +1104,80 @@ impl ThemeEditorState {
                     "false".to_string()
                 }
             }
+            TokenKind::TintBorders => {
+                if self.current_theme.tint_borders.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::TintOpacity(id) => {
+                let theme_op = self
+                    .current_theme
+                    .tints
+                    .as_ref()
+                    .and_then(|m| m.get(id))
+                    .and_then(|c| c.opacity);
+                if let Some(op) = theme_op {
+                    format!("{}%", op.min(100))
+                } else if let Some((def_op, _)) = self.tint_layout_defaults.get(id) {
+                    format!("{}% (auto)", (*def_op).min(100))
+                } else {
+                    "0% (auto)".to_string()
+                }
+            }
+            TokenKind::TintColor(id) => {
+                if let Some(c) = self
+                    .current_theme
+                    .tints
+                    .as_ref()
+                    .and_then(|m| m.get(id))
+                    .and_then(|c| c.color.as_deref())
+                {
+                    c.to_string()
+                } else if let Some((_, Some(def_c))) = self.tint_layout_defaults.get(id) {
+                    format!("{def_c} (auto)")
+                } else {
+                    "background (auto)".to_string()
+                }
+            }
+            TokenKind::TintBordersFor(id) => {
+                match self
+                    .current_theme
+                    .tints
+                    .as_ref()
+                    .and_then(|m| m.get(id))
+                    .and_then(|c| c.tint_borders)
+                {
+                    Some(true) => "true".to_string(),
+                    Some(false) => "false".to_string(),
+                    None => format!("auto ({})", self.current_theme.tint_borders.unwrap_or(true)),
+                }
+            }
+            TokenKind::WidgetClockAttr {
+                ref clock_id,
+                ref attr,
+            } => {
+                if let Some(v) = self.widget_clock_override(clock_id, attr) {
+                    v
+                } else if let Some(def) = self.widget_clock_layout_default(clock_id, attr) {
+                    format!("{def} (auto)")
+                } else {
+                    "auto".to_string()
+                }
+            }
+            TokenKind::WidgetPluginAttr {
+                ref plugin_id,
+                ref attr,
+            } => {
+                if let Some(v) = self.widget_plugin_override(plugin_id, attr) {
+                    v.to_string()
+                } else if let Some(def) = self.widget_plugin_layout_default(plugin_id, attr) {
+                    format!("{def} (layout)")
+                } else {
+                    "unset".to_string()
+                }
+            }
             TokenKind::DividerChar => {
                 let raw = self
                     .current_theme
@@ -1133,8 +1281,52 @@ impl ThemeEditorState {
     /// Returns the resolved color for a color token's sidebar swatch (`Some(Color::Reset)`
     /// for transparent/default tokens, `None` for non-color tokens).
     pub fn get_token_swatch_color(&self, token: &TokenItem) -> Option<Color> {
-        let TokenKind::Color(key) = &token.kind else {
-            return None;
+        if let TokenKind::TintColor(id) = &token.kind {
+            return Some(self.get_tint_color_for(id));
+        }
+        let color_key_owned;
+        let key: &str = match &token.kind {
+            TokenKind::Color(k) => k.as_str(),
+            TokenKind::WidgetClockAttr {
+                ref clock_id,
+                ref attr,
+            } if attr.eq_ignore_ascii_case("color-token") => {
+                color_key_owned = self
+                    .widget_clock_override(clock_id, attr)
+                    .or_else(|| self.widget_clock_layout_default(clock_id, attr))
+                    .unwrap_or_else(|| "accent".to_string());
+                &color_key_owned
+            }
+            TokenKind::WidgetPluginAttr {
+                ref plugin_id,
+                ref attr,
+            } => {
+                let norm = attr.trim().to_ascii_lowercase();
+                if norm == "tint-color" {
+                    let raw = self
+                        .widget_plugin_override(plugin_id, attr)
+                        .or_else(|| self.widget_plugin_layout_default(plugin_id, attr))
+                        .unwrap_or("background")
+                        .to_string();
+                    let resolved =
+                        bashmenu_tui::ResolvedThemeStyles::from_theme(&self.current_theme, false);
+                    return Some(bashmenu_tui::layout::resolve_tint_color(
+                        &resolved,
+                        Some(&raw),
+                    ));
+                }
+                if matches!(norm.as_str(), "token" | "color-token" | "active-token") {
+                    color_key_owned = self
+                        .widget_plugin_override(plugin_id, attr)
+                        .or_else(|| self.widget_plugin_layout_default(plugin_id, attr))
+                        .unwrap_or("text")
+                        .to_string();
+                    &color_key_owned
+                } else {
+                    return None;
+                }
+            }
+            _ => return None,
         };
         let raw_disp = if self.is_color_token_inherited(key) {
             resolve_activity_display(&self.current_theme, ThemeActivity::MainMenu, key)
@@ -1341,6 +1533,79 @@ impl ThemeEditorState {
                 self.current_theme.display_dividers = None;
                 self.is_modified = true;
                 Some("Display Divider reset to default (true)".to_string())
+            }
+            TokenKind::TintBorders => {
+                self.current_theme.tint_borders = None;
+                self.is_modified = true;
+                Some("Tint Borders reset to default (true)".to_string())
+            }
+            TokenKind::TintOpacity(ref id) => {
+                let id = id.clone();
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&id) {
+                        c.opacity = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&id);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                Some(format!("Tint '{id}' opacity reset to layout default"))
+            }
+            TokenKind::TintColor(ref id) => {
+                let id = id.clone();
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&id) {
+                        c.color = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&id);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                Some(format!("Tint '{id}' color reset to layout default"))
+            }
+            TokenKind::TintBordersFor(ref id) => {
+                let id = id.clone();
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&id) {
+                        c.tint_borders = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&id);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                Some(format!("Tint '{id}' borders reset to theme default"))
+            }
+            TokenKind::WidgetClockAttr {
+                ref clock_id,
+                ref attr,
+            } => {
+                let cid = clock_id.clone();
+                let attr_name = attr.clone();
+                self.set_widget_clock_attr(&cid, &attr_name, None);
+                Some(format!("Clock '{cid}.{attr_name}' reset to layout default"))
+            }
+            TokenKind::WidgetPluginAttr {
+                ref plugin_id,
+                ref attr,
+            } => {
+                let pid = plugin_id.clone();
+                let attr_name = attr.clone();
+                self.set_widget_plugin_attr(&pid, &attr_name, None);
+                Some(format!(
+                    "Plugin '{pid}.{attr_name}' reset to layout default"
+                ))
             }
             TokenKind::Border(ref key) => {
                 let mono = Self::create_default_theme();
@@ -1975,15 +2240,901 @@ impl ThemeEditorState {
         }
     }
 
+    /// Toggles global `tint_borders` default on the active theme.
+    pub fn toggle_tint_borders(&mut self) -> bool {
+        let next = !self.current_theme.tint_borders.unwrap_or(true);
+        self.current_theme.tint_borders = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Tint Borders set to {next}");
+        next
+    }
+
+    /// Synchronizes dynamic `Colors -> Tinted` tokens from the active menu layout
+    /// and any extra IDs already stored in `self.current_theme.tints`.
+    pub fn sync_tinted_tokens(&mut self, regions: &[bashmenu_tui::TintableRegionMeta]) {
+        // Normalize any mixed-case keys in `current_theme.tints` so all
+        // theme lookups/edits consistently operate on lowercase IDs.
+        if let Some(existing) = self.current_theme.tints.take() {
+            let mut normalized = HashMap::new();
+            for (k, v) in existing {
+                let low = k.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    normalized.entry(low).or_insert(v);
+                }
+            }
+            if !normalized.is_empty() {
+                self.current_theme.tints = Some(normalized);
+            }
+        }
+        let prev_kind = self.current_selected_token().map(|t| t.kind.clone());
+        self.tokens.retain(|t| !t.is_tinted_group());
+        self.tint_layout_defaults.clear();
+
+        let mut ordered_ids: Vec<String> = Vec::new();
+        for r in regions {
+            let id = r.id.to_ascii_lowercase();
+            self.tint_layout_defaults
+                .insert(id.clone(), (r.default_opacity, r.default_color.clone()));
+            if !ordered_ids.contains(&id) {
+                ordered_ids.push(id);
+            }
+        }
+        if let Some(theme_tints) = &self.current_theme.tints {
+            let mut extra: Vec<String> = theme_tints
+                .keys()
+                .map(|k| k.to_ascii_lowercase())
+                .filter(|k| !ordered_ids.contains(k))
+                .collect();
+            extra.sort();
+            extra.dedup();
+            ordered_ids.extend(extra);
+        }
+
+        for id in ordered_ids {
+            self.tokens.push(TokenItem {
+                label: format!("{id} Opacity"),
+                kind: TokenKind::TintOpacity(id.clone()),
+            });
+            self.tokens.push(TokenItem {
+                label: format!("{id} Color"),
+                kind: TokenKind::TintColor(id.clone()),
+            });
+            self.tokens.push(TokenItem {
+                label: format!("{id} Borders"),
+                kind: TokenKind::TintBordersFor(id),
+            });
+        }
+
+        if let Some(k) = prev_kind {
+            if let Some(idx) = self.tokens.iter().position(|t| t.kind == k) {
+                self.selected_idx = idx;
+                let rows = self.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
+                    self.selected_row = r_idx;
+                }
+            }
+        }
+        let rows = self.visible_rows();
+        if self.selected_row >= rows.len() {
+            self.selected_row = rows.len().saturating_sub(1);
+        }
+        if self.selected_idx >= self.tokens.len() {
+            self.selected_idx = 0;
+        }
+        self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Returns the number of distinct tintable IDs in the `Tinted` group.
+    pub fn tinted_id_count(&self) -> usize {
+        self.tokens
+            .iter()
+            .filter(|t| matches!(t.kind, TokenKind::TintOpacity(_)))
+            .count()
+    }
+
+    /// Toggles the collapsible `Colors -> Tinted` sub-group.
+    pub fn toggle_tinted_group(&mut self) {
+        self.tinted_expanded = !self.tinted_expanded;
+        let rows = self.visible_rows();
+        if self.selected_row >= rows.len() {
+            self.selected_row = rows.len().saturating_sub(1);
+        }
+        self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Adjusts per-ID tint opacity by `delta` percentage points (clamped `0..=100`).
+    pub fn adjust_tint_opacity(&mut self, id: &str, delta: i16) -> u8 {
+        let key = id.to_ascii_lowercase();
+        let cur = self
+            .current_theme
+            .tints
+            .as_ref()
+            .and_then(|m| m.get(&key))
+            .and_then(|c| c.opacity)
+            .or_else(|| self.tint_layout_defaults.get(&key).map(|(op, _)| *op))
+            .unwrap_or(0) as i16;
+        let next = (cur + delta).clamp(0, 100) as u8;
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        let entry = map.entry(key.clone()).or_default();
+        entry.opacity = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Tint '{key}' opacity set to {next}%");
+        next
+    }
+
+    /// Cycles per-ID tint opacity through common presets (`0 -> 15 -> 25 -> 35 -> 50 -> 65 -> 80 -> 100 -> 0`).
+    pub fn cycle_tint_opacity(&mut self, id: &str) -> u8 {
+        const PRESETS: [u8; 8] = [0, 15, 25, 35, 50, 65, 80, 100];
+        let key = id.to_ascii_lowercase();
+        let cur = self
+            .current_theme
+            .tints
+            .as_ref()
+            .and_then(|m| m.get(&key))
+            .and_then(|c| c.opacity)
+            .or_else(|| self.tint_layout_defaults.get(&key).map(|(op, _)| *op))
+            .unwrap_or(0);
+        let next = PRESETS.iter().copied().find(|&p| p > cur).unwrap_or(0);
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        map.entry(key.clone()).or_default().opacity = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Tint '{key}' opacity set to {next}%");
+        next
+    }
+
+    /// Sets per-ID tint color from a picked Ratatui `Color`.
+    pub fn set_tint_color(&mut self, id: &str, color: Color) {
+        let key = id.to_ascii_lowercase();
+        let color_str = match color {
+            Color::Reset => {
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&key) {
+                        c.color = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&key);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                self.status_message = format!("Tint '{key}' color reset to auto");
+                return;
+            }
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            other => format!("{}", color_to_u8(other)),
+        };
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        map.entry(key.clone()).or_default().color = Some(color_str.clone());
+        self.is_modified = true;
+        self.status_message = format!("Tint '{key}' color set to {color_str}");
+    }
+
+    /// Cycles per-ID `tint_borders` override (`auto -> false -> true -> auto`).
+    pub fn cycle_tint_borders_for(&mut self, id: &str) {
+        let key = id.to_ascii_lowercase();
+        let cur = self
+            .current_theme
+            .tints
+            .as_ref()
+            .and_then(|m| m.get(&key))
+            .and_then(|c| c.tint_borders);
+        let next = match cur {
+            None => Some(false),
+            Some(false) => Some(true),
+            Some(true) => None,
+        };
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        let entry = map.entry(key.clone()).or_default();
+        entry.tint_borders = next;
+        if entry.opacity.is_none() && entry.color.is_none() && entry.tint_borders.is_none() {
+            map.remove(&key);
+            if map.is_empty() {
+                self.current_theme.tints = None;
+            }
+        }
+        self.is_modified = true;
+        self.status_message = format!(
+            "Tint '{key}' borders set to {}",
+            next.map_or("auto".to_string(), |b| b.to_string())
+        );
+    }
+
+    /// Resolves the preview swatch `Color` for a per-ID tint color token.
+    pub fn get_tint_color_for(&self, id: &str) -> Color {
+        let styles = bashmenu_tui::ResolvedThemeStyles::from_theme_with_tier(
+            &self.current_theme,
+            true,
+            bashmenu_tui::ColorTier::TrueColor,
+        );
+        let key = id.to_ascii_lowercase();
+        let (html_op, html_col) = self
+            .tint_layout_defaults
+            .get(&key)
+            .map(|(op, c)| (Some(*op), c.as_deref()))
+            .unwrap_or((None, None));
+        let (_, col, _) = styles.resolve_tint_for_id(Some(&key), html_op, html_col);
+        col
+    }
+
+    /// Expands `Colors -> Tinted` and selects `<id> Opacity` in the sidebar tree.
+    pub fn select_tint_id(&mut self, id: &str) -> bool {
+        let key = id.to_ascii_lowercase();
+        let Some(idx) = self
+            .tokens
+            .iter()
+            .position(|t| matches!(&t.kind, TokenKind::TintOpacity(tid) if tid == &key))
+        else {
+            return false;
+        };
+        self.expanded_categories.insert(TokenCategory::Colors);
+        self.tinted_expanded = true;
+        let rows = self.visible_rows();
+        if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
+            self.selected_row = r_idx;
+            self.selected_idx = idx;
+            self.scroll_follow_selection = true;
+            return true;
+        }
+        false
+    }
+
+    /// Synchronizes dynamic `Widgets:` tokens from the active menu layout
+    /// (`widget-clocks.<id>` and `widget-plugins.<id>`).
+    pub fn sync_widget_tokens(
+        &mut self,
+        clock_metas: &[bashmenu_tui::ClockWidgetMeta],
+        plugin_metas: &[bashmenu_tui::PluginWidgetMeta],
+    ) {
+        // Normalize any mixed-case keys in `widget_clocks` and `widget_plugins`
+        // so all lookups/edits consistently operate on lowercase IDs.
+        if let Some(existing) = self.current_theme.widget_clocks.take() {
+            let mut normalized = std::collections::BTreeMap::new();
+            for (k, v) in existing {
+                let low = k.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    normalized.entry(low).or_insert(v);
+                }
+            }
+            if !normalized.is_empty() {
+                self.current_theme.widget_clocks = Some(normalized);
+            }
+        }
+        if let Some(existing) = self.current_theme.widget_plugins.take() {
+            let mut normalized = std::collections::BTreeMap::new();
+            for (k, v) in existing {
+                let low = k.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    normalized.entry(low).or_insert(v);
+                }
+            }
+            if !normalized.is_empty() {
+                self.current_theme.widget_plugins = Some(normalized);
+            }
+        }
+
+        let mut merged_clocks: Vec<bashmenu_tui::ClockWidgetMeta> = clock_metas.to_vec();
+        if let Some(wc_map) = &self.current_theme.widget_clocks {
+            for cid in wc_map.keys() {
+                let norm = cid.trim().to_ascii_lowercase();
+                if norm.is_empty() {
+                    continue;
+                }
+                if !merged_clocks.iter().any(|c| c.id == norm) {
+                    merged_clocks.push(bashmenu_tui::ClockWidgetMeta {
+                        id: norm,
+                        default_format: "24h".to_string(),
+                        default_seconds: true,
+                        default_blink: true,
+                        default_font: "led".to_string(),
+                        default_date: false,
+                        default_align: "left".to_string(),
+                        default_color_token: "accent".to_string(),
+                        default_timezone: None,
+                    });
+                }
+            }
+        }
+        self.clock_widgets = merged_clocks;
+
+        let mut merged_plugins: Vec<bashmenu_tui::PluginWidgetMeta> = plugin_metas.to_vec();
+        if let Some(wp_map) = &self.current_theme.widget_plugins {
+            for (pid, cfg) in wp_map {
+                let norm = pid.trim().to_ascii_lowercase();
+                if norm.is_empty() {
+                    continue;
+                }
+                if let Some(existing) = merged_plugins.iter_mut().find(|p| p.id == norm) {
+                    for (k, v) in &cfg.attrs {
+                        if !existing
+                            .attrs
+                            .iter()
+                            .any(|(ek, _)| ek.eq_ignore_ascii_case(k))
+                        {
+                            existing.attrs.push((k.clone(), v.clone()));
+                        }
+                    }
+                } else {
+                    merged_plugins.push(bashmenu_tui::PluginWidgetMeta {
+                        id: norm.clone(),
+                        name: format!("{norm}.html"),
+                        attrs: cfg
+                            .attrs
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect(),
+                        scripts: Vec::new(),
+                    });
+                }
+            }
+        }
+        self.plugin_widgets = merged_plugins;
+
+        let prev_kind = self.current_selected_token().map(|t| t.kind.clone());
+        let prev_clock_group_id = match self.visible_rows().get(self.selected_row).copied() {
+            Some(TreeRow::ClockGroup(idx)) => self.clock_widgets.get(idx).map(|c| c.id.clone()),
+            _ => None,
+        };
+        let prev_plugin_group_id = match self.visible_rows().get(self.selected_row).copied() {
+            Some(TreeRow::PluginGroup(idx)) => self.plugin_widgets.get(idx).map(|p| p.id.clone()),
+            _ => None,
+        };
+        self.tokens
+            .retain(|t| t.category() != TokenCategory::Widgets);
+
+        for cw in &self.clock_widgets {
+            for (label, attr) in [
+                ("Format", "format"),
+                ("Seconds", "seconds"),
+                ("Blink", "blink"),
+                ("Font", "font"),
+                ("Date", "date"),
+                ("Align", "align"),
+                ("Color Token", "color-token"),
+                ("Timezone", "timezone"),
+            ] {
+                self.tokens.push(TokenItem {
+                    label: label.to_string(),
+                    kind: TokenKind::WidgetClockAttr {
+                        clock_id: cw.id.clone(),
+                        attr: attr.to_string(),
+                    },
+                });
+            }
+        }
+
+        for pw in &self.plugin_widgets {
+            for (attr_name, _) in &pw.attrs {
+                self.tokens.push(TokenItem {
+                    label: attr_name.clone(),
+                    kind: TokenKind::WidgetPluginAttr {
+                        plugin_id: pw.id.clone(),
+                        attr: attr_name.clone(),
+                    },
+                });
+            }
+        }
+
+        if let Some(cid) = prev_clock_group_id {
+            if let Some(c_idx) = self.clock_widgets.iter().position(|c| c.id == cid) {
+                let rows = self.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::ClockGroup(c_idx)) {
+                    self.selected_row = r_idx;
+                }
+            }
+        } else if let Some(pid) = prev_plugin_group_id {
+            if let Some(p_idx) = self.plugin_widgets.iter().position(|p| p.id == pid) {
+                let rows = self.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::PluginGroup(p_idx)) {
+                    self.selected_row = r_idx;
+                }
+            }
+        } else if let Some(k) = prev_kind {
+            if let Some(idx) = self.tokens.iter().position(|t| t.kind == k) {
+                self.selected_idx = idx;
+                let rows = self.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
+                    self.selected_row = r_idx;
+                }
+            }
+        }
+        let rows = self.visible_rows();
+        if self.selected_row >= rows.len() {
+            self.selected_row = rows.len().saturating_sub(1);
+        }
+        if self.selected_idx >= self.tokens.len() {
+            self.selected_idx = 0;
+        }
+        self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Returns `true` when at least one widget token, clock group, or plugin group is populated under `Widgets:`.
+    pub fn has_widget_tokens(&self) -> bool {
+        !self.clock_widgets.is_empty()
+            || !self.plugin_widgets.is_empty()
+            || self
+                .tokens
+                .iter()
+                .any(|t| t.category() == TokenCategory::Widgets)
+    }
+
+    /// Toggles the collapsible `<clock-id>` sub-group under `Widgets:`.
+    pub fn toggle_clock_group(&mut self, clock_idx: usize) {
+        if let Some(cw) = self.clock_widgets.get(clock_idx) {
+            let id = cw.id.clone();
+            if !self.expanded_clocks.remove(&id) {
+                self.expanded_clocks.insert(id);
+            }
+            self.scroll_follow_selection = true;
+        }
+    }
+
+    /// Toggles the collapsible `<plugin-id>` sub-group under `Widgets:`.
+    pub fn toggle_plugin_group(&mut self, plugin_idx: usize) {
+        if let Some(pw) = self.plugin_widgets.get(plugin_idx) {
+            let id = pw.id.clone();
+            if !self.expanded_plugins.remove(&id) {
+                self.expanded_plugins.insert(id);
+            }
+            self.scroll_follow_selection = true;
+        }
+    }
+
+    /// Expands `Widgets:` and the `<plugin-id>` sub-group and selects its first attribute (or group header).
+    pub fn select_widget_plugin(&mut self, plugin_id: &str) -> bool {
+        let norm = plugin_id.trim().to_ascii_lowercase();
+        let Some(p_idx) = self.plugin_widgets.iter().position(|p| p.id == norm) else {
+            return false;
+        };
+        self.expanded_categories.insert(TokenCategory::Widgets);
+        self.expanded_plugins.insert(norm.clone());
+        let rows = self.visible_rows();
+        if let Some(first_tok_idx) = self.tokens.iter().position(|t| {
+            matches!(&t.kind, TokenKind::WidgetPluginAttr { plugin_id: pid, .. } if pid == &norm)
+        }) {
+            if let Some(r_idx) = rows
+                .iter()
+                .position(|r| *r == TreeRow::Token(first_tok_idx))
+            {
+                self.selected_row = r_idx;
+                self.selected_idx = first_tok_idx;
+                self.scroll_follow_selection = true;
+                return true;
+            }
+        }
+        if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::PluginGroup(p_idx)) {
+            self.selected_row = r_idx;
+            self.scroll_follow_selection = true;
+            return true;
+        }
+        false
+    }
+
+    /// Returns the theme override value for `widget-plugins.<plugin_id>.<attr>`, if set.
+    pub fn widget_plugin_override(&self, plugin_id: &str, attr: &str) -> Option<&str> {
+        let norm_id = plugin_id.trim().to_ascii_lowercase();
+        let wp = self.current_theme.widget_plugins.as_ref()?.get(&norm_id)?;
+        wp.attrs
+            .get(attr)
+            .or_else(|| {
+                wp.attrs
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(attr))
+                    .map(|(_, v)| v)
+            })
+            .map(String::as_str)
+    }
+
+    /// Returns the layout `<div>` default value for `<plugin_id>.<attr>`, if declared.
+    pub fn widget_plugin_layout_default(&self, plugin_id: &str, attr: &str) -> Option<&str> {
+        let norm_id = plugin_id.trim().to_ascii_lowercase();
+        let pw = self.plugin_widgets.iter().find(|p| p.id == norm_id)?;
+        pw.attrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(attr))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Sets or clears (`None`) `widget-plugins.<plugin_id>.<attr>`, pruning empty maps.
+    pub fn set_widget_plugin_attr(&mut self, plugin_id: &str, attr: &str, value: Option<String>) {
+        let norm_id = plugin_id.trim().to_ascii_lowercase();
+        if norm_id.is_empty() {
+            return;
+        }
+        match value {
+            Some(v) => {
+                let map = self
+                    .current_theme
+                    .widget_plugins
+                    .get_or_insert_with(Default::default);
+                let cfg = map.entry(norm_id).or_default();
+                cfg.attrs.insert(attr.to_string(), v);
+            }
+            None => {
+                if let Some(map) = self.current_theme.widget_plugins.as_mut() {
+                    if let Some(cfg) = map.get_mut(&norm_id) {
+                        let exact_keys: Vec<String> = cfg
+                            .attrs
+                            .keys()
+                            .filter(|k| k.eq_ignore_ascii_case(attr))
+                            .cloned()
+                            .collect();
+                        for k in exact_keys {
+                            cfg.attrs.remove(&k);
+                        }
+                        if cfg.is_empty() {
+                            map.remove(&norm_id);
+                        }
+                    }
+                    if map.is_empty() {
+                        self.current_theme.widget_plugins = None;
+                    }
+                }
+            }
+        }
+        self.is_modified = true;
+    }
+
+    /// Cycles cyclable plugin `<div>` attributes (`tint`, `tint-borders`, `token`, `align`, `border`).
+    pub fn cycle_widget_plugin_attr(&mut self, plugin_id: &str, attr: &str) {
+        let norm = attr.trim().to_ascii_lowercase();
+        let cur = self
+            .widget_plugin_override(plugin_id, attr)
+            .map(str::to_string);
+        match norm.as_str() {
+            "tint" | "tint-opacity" => {
+                let cur_pct = cur.as_deref().and_then(|s| {
+                    s.trim()
+                        .strip_suffix('%')
+                        .unwrap_or(s)
+                        .trim()
+                        .parse::<u8>()
+                        .ok()
+                });
+                let next = match cur_pct {
+                    None => Some("0%".to_string()),
+                    Some(v) if v < 100 => Some(format!("{}%", (v + 10).min(100))),
+                    _ => None,
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "tint-borders" => {
+                let next = match cur.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                    None => Some("true".to_string()),
+                    Some("true") => Some("false".to_string()),
+                    _ => None,
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "token" | "color-token" | "active-token" => {
+                let candidates = [
+                    "text",
+                    "accent",
+                    "title",
+                    "highlight",
+                    "footer",
+                    "gutter",
+                    "help_text",
+                    "plugin",
+                    "divider",
+                ];
+                let next = match cur.as_deref() {
+                    None => Some(candidates[0].to_string()),
+                    Some(c) => {
+                        let pos = candidates.iter().position(|x| x.eq_ignore_ascii_case(c));
+                        match pos {
+                            Some(i) if i + 1 < candidates.len() => {
+                                Some(candidates[i + 1].to_string())
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "align" => {
+                let candidates = ["left", "center", "right"];
+                let next = match cur.as_deref() {
+                    None => Some(candidates[0].to_string()),
+                    Some(c) => {
+                        let pos = candidates.iter().position(|x| x.eq_ignore_ascii_case(c));
+                        match pos {
+                            Some(i) if i + 1 < candidates.len() => {
+                                Some(candidates[i + 1].to_string())
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "border" => {
+                let candidates = [
+                    "none", "theme", "single", "double", "rounded", "top", "bottom",
+                ];
+                let next = match cur.as_deref() {
+                    None => Some(candidates[0].to_string()),
+                    Some(c) => {
+                        let pos = candidates.iter().position(|x| x.eq_ignore_ascii_case(c));
+                        match pos {
+                            Some(i) if i + 1 < candidates.len() => {
+                                Some(candidates[i + 1].to_string())
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            _ => {}
+        }
+    }
+
+    /// Expands `Widgets:` and the `<clock-id>` sub-group and selects its first attribute (or group header).
+    pub fn select_widget_clock(&mut self, clock_id: &str) -> bool {
+        let norm = clock_id.trim().to_ascii_lowercase();
+        let Some(c_idx) = self.clock_widgets.iter().position(|c| c.id == norm) else {
+            return false;
+        };
+        self.expanded_categories.insert(TokenCategory::Widgets);
+        self.expanded_clocks.insert(norm.clone());
+        let rows = self.visible_rows();
+        if let Some(first_tok_idx) = self.tokens.iter().position(
+            |t| matches!(&t.kind, TokenKind::WidgetClockAttr { clock_id: cid, .. } if cid == &norm),
+        ) {
+            if let Some(r_idx) = rows
+                .iter()
+                .position(|r| *r == TreeRow::Token(first_tok_idx))
+            {
+                self.selected_row = r_idx;
+                self.selected_idx = first_tok_idx;
+                self.scroll_follow_selection = true;
+                return true;
+            }
+        }
+        if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::ClockGroup(c_idx)) {
+            self.selected_row = r_idx;
+            self.scroll_follow_selection = true;
+            return true;
+        }
+        false
+    }
+
+    /// Returns the theme override value for `widget-clocks.<clock_id>.<attr>`, if set.
+    pub fn widget_clock_override(&self, clock_id: &str, attr: &str) -> Option<String> {
+        let norm_id = clock_id.trim().to_ascii_lowercase();
+        let wc = self.current_theme.widget_clocks.as_ref()?.get(&norm_id)?;
+        match attr.trim().to_ascii_lowercase().as_str() {
+            "format" => wc.format.clone(),
+            "seconds" => wc.seconds.map(|b| b.to_string()),
+            "blink" => wc.blink.map(|b| b.to_string()),
+            "font" => wc.font.clone(),
+            "date" => wc.date.map(|b| b.to_string()),
+            "align" => wc.align.clone(),
+            "color-token" => wc.color_token.clone(),
+            "timezone" => wc.timezone.clone(),
+            _ => None,
+        }
+    }
+
+    /// Returns the HTML layout default for `<object type="clock" id="<clock_id>" ...>` attribute `<attr>`.
+    pub fn widget_clock_layout_default(&self, clock_id: &str, attr: &str) -> Option<String> {
+        let norm_id = clock_id.trim().to_ascii_lowercase();
+        let cw = self.clock_widgets.iter().find(|c| c.id == norm_id)?;
+        match attr.trim().to_ascii_lowercase().as_str() {
+            "format" => Some(cw.default_format.clone()),
+            "seconds" => Some(cw.default_seconds.to_string()),
+            "blink" => Some(cw.default_blink.to_string()),
+            "font" => Some(cw.default_font.clone()),
+            "date" => Some(cw.default_date.to_string()),
+            "align" => Some(cw.default_align.clone()),
+            "color-token" => Some(cw.default_color_token.clone()),
+            "timezone" => Some(
+                cw.default_timezone
+                    .as_deref()
+                    .unwrap_or("local")
+                    .to_string(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Sets or clears (`None`) `widget-clocks.<clock_id>.<attr>`, pruning empty maps.
+    pub fn set_widget_clock_attr(&mut self, clock_id: &str, attr: &str, value: Option<String>) {
+        let norm_id = clock_id.trim().to_ascii_lowercase();
+        if norm_id.is_empty() {
+            return;
+        }
+        let norm_attr = attr.trim().to_ascii_lowercase();
+        let parse_bool_opt = |v: &str| match v.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" => Some(true),
+            "false" | "0" | "no" => Some(false),
+            _ => None,
+        };
+        match value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(v) => {
+                let map = self
+                    .current_theme
+                    .widget_clocks
+                    .get_or_insert_with(Default::default);
+                let entry = map.entry(norm_id.clone()).or_default();
+                match norm_attr.as_str() {
+                    "format" => entry.format = Some(v.to_string()),
+                    "seconds" => entry.seconds = parse_bool_opt(v),
+                    "blink" => entry.blink = parse_bool_opt(v),
+                    "font" => entry.font = Some(v.to_string()),
+                    "date" => entry.date = parse_bool_opt(v),
+                    "align" => entry.align = Some(v.to_string()),
+                    "color-token" => entry.color_token = Some(v.to_string()),
+                    "timezone" => entry.timezone = Some(v.to_string()),
+                    _ => {}
+                }
+                if entry.is_empty() {
+                    map.remove(&norm_id);
+                }
+                if map.is_empty() {
+                    self.current_theme.widget_clocks = None;
+                }
+                self.status_message = format!("Clock '{norm_id}.{norm_attr}' set to '{v}'");
+            }
+            None => {
+                if let Some(map) = self.current_theme.widget_clocks.as_mut() {
+                    if let Some(entry) = map.get_mut(&norm_id) {
+                        match norm_attr.as_str() {
+                            "format" => entry.format = None,
+                            "seconds" => entry.seconds = None,
+                            "blink" => entry.blink = None,
+                            "font" => entry.font = None,
+                            "date" => entry.date = None,
+                            "align" => entry.align = None,
+                            "color-token" => entry.color_token = None,
+                            "timezone" => entry.timezone = None,
+                            _ => {}
+                        }
+                        if entry.is_empty() {
+                            map.remove(&norm_id);
+                        }
+                    }
+                    if map.is_empty() {
+                        self.current_theme.widget_clocks = None;
+                    }
+                }
+                self.status_message =
+                    format!("Clock '{norm_id}.{norm_attr}' reset to auto (layout default)");
+            }
+        }
+        self.is_modified = true;
+    }
+
+    /// Cycles a `widget-clocks.<clock_id>.<attr>` override for discrete attributes.
+    pub fn cycle_widget_clock_attr(&mut self, clock_id: &str, attr: &str) {
+        let norm_attr = attr.trim().to_ascii_lowercase();
+        let cur = self.widget_clock_override(clock_id, &norm_attr);
+        let def = self.widget_clock_layout_default(clock_id, &norm_attr);
+        let cycle_list = |candidates: &[&str], fallback_def: &str| -> Option<String> {
+            match cur.as_deref() {
+                None => {
+                    let d = def.as_deref().unwrap_or(fallback_def);
+                    let idx = candidates
+                        .iter()
+                        .position(|c| c.eq_ignore_ascii_case(d))
+                        .unwrap_or(0);
+                    Some(candidates[(idx + 1) % candidates.len()].to_string())
+                }
+                Some(v) => match candidates.iter().position(|c| c.eq_ignore_ascii_case(v)) {
+                    Some(i) if i + 1 < candidates.len() => Some(candidates[i + 1].to_string()),
+                    Some(_) => None,
+                    None => Some(candidates[0].to_string()),
+                },
+            }
+        };
+        let cycle_bool = |fallback_def: bool| -> Option<String> {
+            let def_b = def
+                .as_deref()
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+                .unwrap_or(fallback_def);
+            let cur_b = cur
+                .as_deref()
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
+            match cur_b {
+                None => Some((!def_b).to_string()),
+                Some(v) if v != def_b => Some(def_b.to_string()),
+                Some(_) => None,
+            }
+        };
+        let next = match norm_attr.as_str() {
+            "format" => cycle_list(&["12h", "24h"], "24h"),
+            "seconds" => cycle_bool(true),
+            "blink" => cycle_bool(true),
+            "font" => cycle_list(
+                &[
+                    "system", "mini", "thin", "led", "led-bold", "block", "compact", "tall",
+                ],
+                "led",
+            ),
+            "date" => cycle_bool(false),
+            "align" => cycle_list(&["left", "center", "right"], "left"),
+            "color-token" => cycle_list(
+                &[
+                    "accent",
+                    "title",
+                    "text",
+                    "highlight",
+                    "shortcut_key",
+                    "plugin",
+                    "help_text",
+                    "gutter",
+                    "footer",
+                ],
+                "accent",
+            ),
+            _ => return,
+        };
+        self.set_widget_clock_attr(clock_id, &norm_attr, next);
+    }
+
     /// Computes the list of currently visible sidebar rows based on expanded categories.
     pub fn visible_rows(&self) -> Vec<TreeRow> {
         let mut rows = Vec::new();
         for cat in TokenCategory::ALL {
+            if cat == TokenCategory::Widgets && !self.has_widget_tokens() {
+                continue;
+            }
             rows.push(TreeRow::Category(cat));
             if self.expanded_categories.contains(&cat) {
+                if cat == TokenCategory::Colors && self.tinted_id_count() > 0 {
+                    rows.push(TreeRow::TintGroup);
+                    if self.tinted_expanded {
+                        let mut pushed_tinted = false;
+                        for (idx, token) in self.tokens.iter().enumerate() {
+                            if token.is_tinted_group() {
+                                rows.push(TreeRow::Token(idx));
+                                pushed_tinted = true;
+                            }
+                        }
+                        if pushed_tinted {
+                            rows.push(TreeRow::Divider);
+                        }
+                    }
+                }
                 for (idx, token) in self.tokens.iter().enumerate() {
-                    if token.category() == cat {
+                    if token.category() == cat
+                        && !token.is_tinted_group()
+                        && !matches!(
+                            token.kind,
+                            TokenKind::WidgetClockAttr { .. } | TokenKind::WidgetPluginAttr { .. }
+                        )
+                    {
                         rows.push(TreeRow::Token(idx));
+                    }
+                }
+                if cat == TokenCategory::Widgets {
+                    for (c_idx, cw) in self.clock_widgets.iter().enumerate() {
+                        rows.push(TreeRow::ClockGroup(c_idx));
+                        if self.expanded_clocks.contains(&cw.id) {
+                            for (idx, token) in self.tokens.iter().enumerate() {
+                                if matches!(
+                                    &token.kind,
+                                    TokenKind::WidgetClockAttr { clock_id, .. } if clock_id == &cw.id
+                                ) {
+                                    rows.push(TreeRow::Token(idx));
+                                }
+                            }
+                        }
+                    }
+                    for (p_idx, pw) in self.plugin_widgets.iter().enumerate() {
+                        rows.push(TreeRow::PluginGroup(p_idx));
+                        if self.expanded_plugins.contains(&pw.id) {
+                            for (idx, token) in self.tokens.iter().enumerate() {
+                                if matches!(
+                                    &token.kind,
+                                    TokenKind::WidgetPluginAttr { plugin_id, .. } if plugin_id == &pw.id
+                                ) {
+                                    rows.push(TreeRow::Token(idx));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1999,6 +3150,7 @@ impl ThemeEditorState {
     /// Expands the specified category in the sidebar tree.
     pub fn expand_category(&mut self, cat: TokenCategory) {
         self.expanded_categories.insert(cat);
+        self.scroll_follow_selection = true;
     }
 
     /// Collapses the specified category in the sidebar tree.
@@ -2014,6 +3166,7 @@ impl ThemeEditorState {
         } else if self.scroll_offset > self.selected_row {
             self.scroll_offset = self.selected_row;
         }
+        self.scroll_follow_selection = true;
         self.sync_selected_idx_from_row(&rows);
     }
 
@@ -2034,13 +3187,64 @@ impl ThemeEditorState {
     }
 
     /// Selects the visible row at the given index, synchronizing selected token index.
+    /// If `row_idx` points to a non-selectable `TreeRow::Divider`, nudges to the nearest
+    /// selectable row.
     pub fn select_visible_row(&mut self, row_idx: usize) {
         let rows = self.visible_rows();
         if rows.is_empty() {
             return;
         }
-        self.selected_row = row_idx.min(rows.len().saturating_sub(1));
+        let mut target = row_idx.min(rows.len().saturating_sub(1));
+        if matches!(rows.get(target), Some(TreeRow::Divider)) {
+            if target + 1 < rows.len() {
+                target += 1;
+            } else {
+                target = target.saturating_sub(1);
+            }
+        }
+        self.selected_row = target;
+        self.scroll_follow_selection = true;
         self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Moves `selected_row` by `delta` (positive or negative), skipping over
+    /// non-selectable `TreeRow::Divider` rows in the direction of movement.
+    pub fn move_selected_row(&mut self, delta: isize) {
+        let rows = self.visible_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let max_idx = rows.len() - 1;
+        let mut target = (self.selected_row as isize + delta).clamp(0, max_idx as isize) as usize;
+        if matches!(rows.get(target), Some(TreeRow::Divider)) {
+            if delta < 0 {
+                while target > 0 && matches!(rows.get(target), Some(TreeRow::Divider)) {
+                    target -= 1;
+                }
+            } else {
+                while target < max_idx && matches!(rows.get(target), Some(TreeRow::Divider)) {
+                    target += 1;
+                }
+            }
+        }
+        if !matches!(rows.get(target), Some(TreeRow::Divider)) {
+            self.selected_row = target;
+            self.scroll_follow_selection = true;
+            self.sync_selected_idx_from_row(&rows);
+        }
+    }
+
+    /// Scrolls the sidebar viewport upward by `lines` without moving `selected_row`.
+    pub fn scroll_sidebar_up(&mut self, lines: usize) {
+        self.scroll_offset = self.scroll_offset.saturating_sub(lines);
+        self.scroll_follow_selection = false;
+    }
+
+    /// Scrolls the sidebar viewport downward by `lines` without moving `selected_row`.
+    pub fn scroll_sidebar_down(&mut self, lines: usize, viewport_h: usize) {
+        let max_scroll = self.visible_rows().len().saturating_sub(viewport_h);
+        self.scroll_offset = (self.scroll_offset + lines).min(max_scroll);
+        self.scroll_follow_selection = false;
     }
 
     /// Returns the currently selected TokenItem, if the active tree row points to a token
@@ -2057,14 +3261,53 @@ impl ThemeEditorState {
     /// Handles Right arrow key navigation (expanding categories or descending into tokens).
     pub fn handle_right_key(&mut self) -> bool {
         let rows = self.visible_rows();
-        if let Some(&TreeRow::Category(cat)) = rows.get(self.selected_row) {
-            if !self.expanded_categories.contains(&cat) {
-                self.expand_category(cat);
-                return true;
-            } else if self.selected_row + 1 < self.visible_rows().len() {
-                self.select_visible_row(self.selected_row + 1);
-                return true;
+        match rows.get(self.selected_row).copied() {
+            Some(TreeRow::Category(cat)) => {
+                if !self.expanded_categories.contains(&cat) {
+                    self.expand_category(cat);
+                    return true;
+                } else if self.selected_row + 1 < self.visible_rows().len() {
+                    self.select_visible_row(self.selected_row + 1);
+                    return true;
+                }
             }
+            Some(TreeRow::TintGroup) => {
+                if !self.tinted_expanded {
+                    self.tinted_expanded = true;
+                    self.scroll_follow_selection = true;
+                    return true;
+                } else if self.selected_row + 1 < self.visible_rows().len() {
+                    self.select_visible_row(self.selected_row + 1);
+                    return true;
+                }
+            }
+            Some(TreeRow::ClockGroup(c_idx)) => {
+                if let Some(cw) = self.clock_widgets.get(c_idx) {
+                    let id = cw.id.clone();
+                    if !self.expanded_clocks.contains(&id) {
+                        self.expanded_clocks.insert(id);
+                        self.scroll_follow_selection = true;
+                        return true;
+                    } else if self.selected_row + 1 < self.visible_rows().len() {
+                        self.select_visible_row(self.selected_row + 1);
+                        return true;
+                    }
+                }
+            }
+            Some(TreeRow::PluginGroup(p_idx)) => {
+                if let Some(pw) = self.plugin_widgets.get(p_idx) {
+                    let id = pw.id.clone();
+                    if !self.expanded_plugins.contains(&id) {
+                        self.expanded_plugins.insert(id);
+                        self.scroll_follow_selection = true;
+                        return true;
+                    } else if self.selected_row + 1 < self.visible_rows().len() {
+                        self.select_visible_row(self.selected_row + 1);
+                        return true;
+                    }
+                }
+            }
+            _ => {}
         }
         false
     }
@@ -2079,38 +3322,136 @@ impl ThemeEditorState {
                     return true;
                 }
             }
+            Some(TreeRow::TintGroup) => {
+                if self.tinted_expanded {
+                    self.tinted_expanded = false;
+                    self.scroll_follow_selection = true;
+                    return true;
+                } else {
+                    self.collapse_category(TokenCategory::Colors);
+                    let new_rows = self.visible_rows();
+                    if let Some(pos) = new_rows
+                        .iter()
+                        .position(|r| *r == TreeRow::Category(TokenCategory::Colors))
+                    {
+                        self.selected_row = pos;
+                    }
+                    self.scroll_follow_selection = true;
+                    return true;
+                }
+            }
+            Some(TreeRow::ClockGroup(c_idx)) => {
+                if let Some(cw) = self.clock_widgets.get(c_idx) {
+                    let id = cw.id.clone();
+                    if self.expanded_clocks.remove(&id) {
+                        self.scroll_follow_selection = true;
+                        return true;
+                    }
+                }
+                self.collapse_category(TokenCategory::Widgets);
+                let new_rows = self.visible_rows();
+                if let Some(pos) = new_rows
+                    .iter()
+                    .position(|r| *r == TreeRow::Category(TokenCategory::Widgets))
+                {
+                    self.selected_row = pos;
+                }
+                self.scroll_follow_selection = true;
+                return true;
+            }
+            Some(TreeRow::PluginGroup(p_idx)) => {
+                if let Some(pw) = self.plugin_widgets.get(p_idx) {
+                    let id = pw.id.clone();
+                    if self.expanded_plugins.remove(&id) {
+                        self.scroll_follow_selection = true;
+                        return true;
+                    }
+                }
+                self.collapse_category(TokenCategory::Widgets);
+                let new_rows = self.visible_rows();
+                if let Some(pos) = new_rows
+                    .iter()
+                    .position(|r| *r == TreeRow::Category(TokenCategory::Widgets))
+                {
+                    self.selected_row = pos;
+                }
+                self.scroll_follow_selection = true;
+                return true;
+            }
             Some(TreeRow::Token(idx)) => {
+                if let TokenKind::WidgetClockAttr { ref clock_id, .. } = self.tokens[idx].kind {
+                    let cid = clock_id.clone();
+                    self.expanded_clocks.remove(&cid);
+                    if let Some(c_idx) = self.clock_widgets.iter().position(|c| c.id == cid) {
+                        let new_rows = self.visible_rows();
+                        if let Some(pos) = new_rows
+                            .iter()
+                            .position(|r| *r == TreeRow::ClockGroup(c_idx))
+                        {
+                            self.selected_row = pos;
+                        }
+                    }
+                    self.scroll_follow_selection = true;
+                    return true;
+                }
+                if let TokenKind::WidgetPluginAttr { ref plugin_id, .. } = self.tokens[idx].kind {
+                    let pid = plugin_id.clone();
+                    self.expanded_plugins.remove(&pid);
+                    if let Some(p_idx) = self.plugin_widgets.iter().position(|p| p.id == pid) {
+                        let new_rows = self.visible_rows();
+                        if let Some(pos) = new_rows
+                            .iter()
+                            .position(|r| *r == TreeRow::PluginGroup(p_idx))
+                        {
+                            self.selected_row = pos;
+                        }
+                    }
+                    self.scroll_follow_selection = true;
+                    return true;
+                }
+                if self.tokens[idx].is_tinted_group() {
+                    self.tinted_expanded = false;
+                    let new_rows = self.visible_rows();
+                    if let Some(pos) = new_rows.iter().position(|r| *r == TreeRow::TintGroup) {
+                        self.selected_row = pos;
+                    }
+                    self.scroll_follow_selection = true;
+                    return true;
+                }
                 let cat = self.tokens[idx].category();
                 self.collapse_category(cat);
                 let new_rows = self.visible_rows();
                 if let Some(cat_pos) = new_rows.iter().position(|r| *r == TreeRow::Category(cat)) {
                     self.selected_row = cat_pos;
                 }
+                self.scroll_follow_selection = true;
                 return true;
             }
-            None => {}
+            Some(TreeRow::Divider) | None => {}
         }
         false
     }
 
-    /// Adjusts viewport scroll offset so selected row remains visible.
+    /// Adjusts viewport scroll offset so selected row remains visible when following selection.
     pub fn adjust_scroll(&mut self, viewport_h: usize) {
         if viewport_h == 0 {
             return;
         }
         let rows = self.visible_rows();
-        let active_pos = if self.expanded_categories.is_empty() && self.selected_idx > 0 {
-            // Backward compatibility when tests set selected_idx directly without expanding tree
-            self.selected_idx
-        } else {
-            self.selected_row.min(rows.len().saturating_sub(1))
-        };
-        if active_pos < self.scroll_offset {
-            self.scroll_offset = active_pos;
-        } else if active_pos >= self.scroll_offset + viewport_h {
-            self.scroll_offset = active_pos.saturating_sub(viewport_h - 1);
+        if self.scroll_follow_selection {
+            let active_pos = if self.expanded_categories.is_empty() && self.selected_idx > 0 {
+                // Backward compatibility when tests set selected_idx directly without expanding tree
+                self.selected_idx
+            } else {
+                self.selected_row.min(rows.len().saturating_sub(1))
+            };
+            if active_pos < self.scroll_offset {
+                self.scroll_offset = active_pos;
+            } else if active_pos >= self.scroll_offset + viewport_h {
+                self.scroll_offset = active_pos.saturating_sub(viewport_h - 1);
+            }
         }
-        if !self.expanded_categories.is_empty() {
+        if !self.expanded_categories.is_empty() || !self.scroll_follow_selection {
             let max_scroll = rows.len().saturating_sub(viewport_h);
             if self.scroll_offset > max_scroll {
                 self.scroll_offset = max_scroll;
@@ -2365,6 +3706,11 @@ impl ThemeEditorState {
                 TokenKind::DisplayIcons => key == "display_icons",
                 TokenKind::DisplayShortcuts => key == "display_shortcuts",
                 TokenKind::DisplayDividers => key == "display_dividers",
+                TokenKind::TintBorders => key == "tint_borders",
+                TokenKind::TintOpacity(_)
+                | TokenKind::TintColor(_)
+                | TokenKind::TintBordersFor(_)
+                | TokenKind::WidgetClockAttr { .. } => false,
                 TokenKind::DividerChar => key == "divider_char",
                 TokenKind::DividerLength => key == "divider_length",
                 TokenKind::MarqueeChar => key == "marquee_char",
@@ -2381,6 +3727,7 @@ impl ThemeEditorState {
                 TokenKind::WallpaperQuantization => {
                     key == "wallpaper_quantization" || key == "quantization"
                 }
+                TokenKind::WidgetPluginAttr { .. } => false,
             })
             .or_else(|| {
                 // 2. Fallback aliases
@@ -2477,6 +3824,7 @@ impl ThemeEditorState {
             if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
                 self.selected_row = r_idx;
             }
+            self.scroll_follow_selection = true;
             self.status_message.clear();
             return true;
         }
@@ -3730,6 +5078,11 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 3, p_inner_x, p_inner_x + p_avail_w));
             }
         }
+        TokenKind::TintBorders
+        | TokenKind::TintOpacity(_)
+        | TokenKind::TintColor(_)
+        | TokenKind::TintBordersFor(_)
+        | TokenKind::WidgetClockAttr { .. } => {}
         TokenKind::Color(key) if key == "divider" => match mode {
             PreviewMode::TextEditor => {
                 spans.push((content_start_y + 1, p_inner_x, p_inner_x + p_avail_w));
@@ -4305,4 +5658,264 @@ pub fn collect_theme_colors(theme: &Theme) -> Vec<Color> {
         (is_chromatic, hue_bucket, lum, r, g, b)
     });
     colors
+}
+
+#[cfg(test)]
+mod tint_ui_tests {
+    use super::*;
+    use ratatui::layout::Rect;
+
+    #[test]
+    fn test_tinted_group_and_empty_bg_click_to_focus() {
+        let html = r##"
+<!DOCTYPE html>
+<html>
+<body>
+  <tbody id="clock" height="5" border="single" tint="0%">
+    <tr><td><object type="clock" /></td></tr>
+  </tbody>
+  <tbody id="menu" flex="1" scroll="vertical">
+    <tr data-for="item"><td data-slot="label" /></tr>
+  </tbody>
+</body>
+</html>
+"##;
+        let tpl =
+            bashmenu_tui::parse_layout_template("menu-tint-test", html).expect("parse layout");
+        let theme = bashmenu_core::Theme::default();
+        let styles = bashmenu_tui::ResolvedThemeStyles::from_theme_with_tier(
+            &theme,
+            true,
+            bashmenu_tui::ColorTier::TrueColor,
+        );
+        let area = Rect::new(0, 0, 60, 20);
+        // Click empty background inside `#clock` (row 2, right edge inside border)
+        let hit = hit_test_menu_preview_ex(55, 3, area, &styles, &tpl);
+        assert!(
+            matches!(hit, Some(MenuPreviewHit::Tint(ref id, _, _, _)) if id == "clock"),
+            "expected Tint(\"clock\") hit on empty space inside #clock, got {hit:?}"
+        );
+
+        // Verify ThemeEditorState `Colors -> Tinted` dropdown sync & `select_tint_id`
+        let mut state =
+            ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
+        state.sync_tinted_tokens(&tpl.tintable_regions());
+        assert_eq!(state.tinted_id_count(), 1);
+        assert!(state.select_tint_id("clock"));
+        assert!(state.expanded_categories.contains(&TokenCategory::Colors));
+        assert!(state.tinted_expanded);
+        assert!(matches!(
+            state.current_selected_token().map(|t| &t.kind),
+            Some(TokenKind::TintOpacity(id)) if id == "clock"
+        ));
+
+        // Verify `Tinted` group appears immediately under `Colors`, and a non-selectable
+        // `Divider` separates the last tinted token from `Background Color` when expanded.
+        let rows = state.visible_rows();
+        let colors_pos = rows
+            .iter()
+            .position(|r| *r == TreeRow::Category(TokenCategory::Colors))
+            .expect("Colors category visible");
+        assert_eq!(rows.get(colors_pos + 1), Some(&TreeRow::TintGroup));
+        let div_pos = rows
+            .iter()
+            .position(|r| *r == TreeRow::Divider)
+            .expect("Divider after expanded Tinted items");
+        assert_eq!(div_pos, colors_pos + 5); // TintGroup + 3 tokens for "clock" + Divider
+        state.select_visible_row(div_pos - 1);
+        state.move_selected_row(1);
+        assert_eq!(state.selected_row, div_pos + 1);
+        state.move_selected_row(-1);
+        assert_eq!(state.selected_row, div_pos - 1);
+
+        // Verify mouse-wheel viewport scrolling does not snap back to `selected_row`
+        state.select_visible_row(rows.len().saturating_sub(1));
+        state.adjust_scroll(10);
+        assert!(state.scroll_offset > 0);
+        let prev_offset = state.scroll_offset;
+        state.scroll_sidebar_up(prev_offset);
+        state.adjust_scroll(10);
+        assert_eq!(state.scroll_offset, 0);
+
+        // Keyboard selection re-enables following selection
+        state.select_visible_row(rows.len().saturating_sub(1));
+        state.adjust_scroll(10);
+        assert!(state.scroll_offset > 0);
+    }
+
+    #[test]
+    fn widgets_clock_auto_detection_and_overrides() {
+        let mut state =
+            ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
+        // Without a clock widget in layout or `widget-clock` in theme, `Widgets:` is hidden
+        state.sync_widget_tokens(&[], &[]);
+        assert!(!state.has_widget_tokens());
+        assert!(!state
+            .visible_rows()
+            .contains(&TreeRow::Category(TokenCategory::Widgets)));
+
+        let no_clock_html = r##"<!DOCTYPE html><html><body><table><tbody id="menu" flex="1"></tbody></table></body></html>"##;
+        let no_clock_tpl =
+            bashmenu_tui::parse_layout_template("no-clock", no_clock_html).expect("parse");
+        assert!(no_clock_tpl.clock_widgets().is_empty());
+
+        let clock_html = r##"<!DOCTYPE html><html><body><table>
+            <tbody height="auto">
+                <tr><td><object id="utc-clock" type="clock" format="12h" seconds="true" blink="false" font="led" date="true" align="center" token="title" timezone="UTC" /></td></tr>
+            </tbody>
+            <tbody id="menu" flex="1"></tbody>
+        </table></body></html>"##;
+        let clock_tpl =
+            bashmenu_tui::parse_layout_template("with-clock", clock_html).expect("parse");
+        let clocks = clock_tpl.clock_widgets();
+        assert_eq!(clocks.len(), 1);
+        assert_eq!(clocks[0].id, "utc-clock");
+        state.sync_widget_tokens(&clocks, &[]);
+        assert!(state.has_widget_tokens());
+        assert!(state
+            .visible_rows()
+            .contains(&TreeRow::Category(TokenCategory::Widgets)));
+
+        // Layout defaults show as `(auto)` until overridden
+        assert_eq!(
+            state.get_token_value_display(&TokenItem {
+                label: "Format".to_string(),
+                kind: TokenKind::WidgetClockAttr {
+                    clock_id: "utc-clock".to_string(),
+                    attr: "format".to_string(),
+                }
+            }),
+            "12h (auto)"
+        );
+        assert_eq!(
+            state.get_token_value_display(&TokenItem {
+                label: "Blink".to_string(),
+                kind: TokenKind::WidgetClockAttr {
+                    clock_id: "utc-clock".to_string(),
+                    attr: "blink".to_string(),
+                }
+            }),
+            "false (auto)"
+        );
+        assert_eq!(
+            state.get_token_value_display(&TokenItem {
+                label: "Timezone".to_string(),
+                kind: TokenKind::WidgetClockAttr {
+                    clock_id: "utc-clock".to_string(),
+                    attr: "timezone".to_string(),
+                }
+            }),
+            "UTC (auto)"
+        );
+
+        // Select and cycle clock fields
+        assert!(state.select_widget_clock("utc-clock"));
+        assert!(state.expanded_categories.contains(&TokenCategory::Widgets));
+        assert!(state.expanded_clocks.contains("utc-clock"));
+        assert!(matches!(
+            state.current_selected_token().map(|t| &t.kind),
+            Some(TokenKind::WidgetClockAttr { clock_id, attr }) if clock_id == "utc-clock" && attr == "format"
+        ));
+
+        for attr in [
+            "format",
+            "seconds",
+            "blink",
+            "font",
+            "date",
+            "align",
+            "color-token",
+        ] {
+            state.cycle_widget_clock_attr("utc-clock", attr);
+        }
+        state.set_widget_clock_attr("utc-clock", "timezone", Some("UTC-5".to_string()));
+
+        let wc = state
+            .current_theme
+            .widget_clocks
+            .as_ref()
+            .and_then(|m| m.get("utc-clock"))
+            .expect("widget-clocks.utc-clock populated");
+        assert_eq!(wc.format.as_deref(), Some("24h"));
+        assert_eq!(wc.seconds, Some(false));
+        assert_eq!(wc.blink, Some(true));
+        assert_eq!(wc.font.as_deref(), Some("led-bold"));
+        assert_eq!(wc.date, Some(false));
+        assert_eq!(wc.align.as_deref(), Some("right"));
+        assert_eq!(wc.color_token.as_deref(), Some("text"));
+        assert_eq!(wc.timezone.as_deref(), Some("UTC-5"));
+
+        // Resetting all 8 fields prunes `widget_clocks` back to `None`
+        for attr in [
+            "format",
+            "seconds",
+            "blink",
+            "font",
+            "date",
+            "align",
+            "color-token",
+            "timezone",
+        ] {
+            state.select_widget_clock("utc-clock");
+            let target_kind = TokenKind::WidgetClockAttr {
+                clock_id: "utc-clock".to_string(),
+                attr: attr.to_string(),
+            };
+            if let Some(idx) = state.tokens.iter().position(|t| t.kind == target_kind) {
+                let rows = state.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
+                    state.select_visible_row(r_idx);
+                    assert!(state.reset_selected_token_to_default().is_some());
+                }
+            }
+        }
+        assert!(state.current_theme.widget_clocks.is_none());
+    }
+
+    #[test]
+    fn widgets_plugin_auto_detection_and_overrides() {
+        let mut state =
+            ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
+        let plugin_meta = bashmenu_tui::PluginWidgetMeta {
+            id: "otd".to_string(),
+            name: "otd.html".to_string(),
+            attrs: vec![
+                ("height".to_string(), "auto".to_string()),
+                ("tint".to_string(), "0%".to_string()),
+                ("token".to_string(), "text".to_string()),
+                ("refresh".to_string(), "3600".to_string()),
+            ],
+            scripts: vec!["{scripts}/otd.sh".to_string()],
+        };
+        state.sync_widget_tokens(&[], &[plugin_meta]);
+        assert!(state.has_widget_tokens());
+        assert!(state.select_widget_plugin("otd"));
+        assert!(state.expanded_categories.contains(&TokenCategory::Widgets));
+        assert!(state.expanded_plugins.contains("otd"));
+
+        // Layout default shows `(layout)` until overridden
+        assert_eq!(
+            state.get_token_value_display(&TokenItem {
+                label: "refresh".to_string(),
+                kind: TokenKind::WidgetPluginAttr {
+                    plugin_id: "otd".to_string(),
+                    attr: "refresh".to_string(),
+                }
+            }),
+            "3600 (layout)"
+        );
+
+        // Cycle tint and token, set refresh, then reset
+        state.cycle_widget_plugin_attr("otd", "tint");
+        assert_eq!(state.widget_plugin_override("otd", "tint"), Some("0%"));
+        state.cycle_widget_plugin_attr("otd", "tint");
+        assert_eq!(state.widget_plugin_override("otd", "tint"), Some("10%"));
+
+        state.set_widget_plugin_attr("otd", "refresh", Some("600".to_string()));
+        assert_eq!(state.widget_plugin_override("otd", "refresh"), Some("600"));
+
+        state.set_widget_plugin_attr("otd", "tint", None);
+        state.set_widget_plugin_attr("otd", "refresh", None);
+        assert!(state.current_theme.widget_plugins.is_none());
+    }
 }

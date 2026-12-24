@@ -115,7 +115,7 @@ jobs:
   cross-platform-check:
     name: Cross-Platform Check (${{ matrix.os }})
     needs: detect-changes
-    if: needs.detect-changes.outputs.docs_only != 'true'
+    if: needs.detect-changes.outputs.docs_only != 'true' && (github.base_ref == 'main' || github.ref == 'refs/heads/main')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

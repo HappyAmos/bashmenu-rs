@@ -33,6 +33,15 @@ fn default_sleep() -> u64 {
     300
 }
 
+/// Plugin script invocation discovered from an HTML plugin fragment (`<object type="plugin" />`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HtmlPluginCommand {
+    /// Raw script command inside `{plugin:...}` (also used as the cache key).
+    pub script: String,
+    /// Refresh interval in seconds (from `refresh="..."` or theme override; defaults to 300).
+    pub refresh_secs: u64,
+}
+
 /// Definition of an individual plugin.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PluginDef {
@@ -495,6 +504,113 @@ impl PluginEngine {
                 }
             });
         }
+    }
+
+    /// Trigger background updates for `{plugin:...}` commands discovered in HTML plugin fragments.
+    ///
+    /// Uses each command's raw `script` string as the cache key so rendered HTML nodes
+    /// can look up cached lines directly via [`Self::get_cached_lines`] or [`Self::cached_snapshot`].
+    pub fn trigger_html_plugins(
+        &self,
+        config: &BashMenuConfig,
+        ctx: &MacroContext,
+        commands: &[HtmlPluginCommand],
+        force: bool,
+    ) {
+        let now = Instant::now();
+        let scripts_dir_str = config
+            .settings
+            .scripts_dir
+            .as_deref()
+            .unwrap_or("{config_dir}/scripts");
+        let expanded_scripts_dir = interpolate_placeholders(scripts_dir_str, ctx);
+        let scripts_dir = PathBuf::from(expanded_scripts_dir);
+
+        for cmd in commands {
+            let key = cmd.script.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let script_cmd = interpolate_placeholders(key, ctx);
+
+            let needs_fetch = if force {
+                true
+            } else if let Ok(c) = self.cache.read() {
+                if let Some(entry) = c.get(key) {
+                    if cmd.refresh_secs == 0 {
+                        true
+                    } else {
+                        now.duration_since(entry.fetched_at).as_secs() >= cmd.refresh_secs
+                    }
+                } else {
+                    true
+                }
+            } else {
+                true
+            };
+
+            if !needs_fetch {
+                continue;
+            }
+
+            {
+                let mut flight = match self.in_flight.lock() {
+                    Ok(f) => f,
+                    Err(_) => continue,
+                };
+                if flight.contains(key) {
+                    continue;
+                }
+                flight.insert(key.to_string());
+            }
+
+            let engine_cache = Arc::clone(&self.cache);
+            let engine_flight = Arc::clone(&self.in_flight);
+            let key_clone = key.to_string();
+            let scripts_dir_clone = scripts_dir.clone();
+            let sender_clone = self.update_sender.clone();
+
+            std::thread::spawn(move || {
+                let lines = Self::fetch_plugin_sync(&script_cmd, Some(&scripts_dir_clone), 120);
+
+                if let Ok(mut c) = engine_cache.write() {
+                    c.insert(
+                        key_clone.clone(),
+                        PluginCacheEntry {
+                            fetched_at: Instant::now(),
+                            lines,
+                        },
+                    );
+                }
+
+                if let Ok(mut flight) = engine_flight.lock() {
+                    flight.remove(&key_clone);
+                }
+
+                if let Some(tx) = sender_clone {
+                    let _ = tx.send(key_clone);
+                }
+            });
+        }
+    }
+
+    /// Returns a snapshot of all cached plugin output lines keyed by script/plugin key.
+    pub fn cached_snapshot(&self) -> HashMap<String, Vec<String>> {
+        if let Ok(c) = self.cache.read() {
+            c.iter()
+                .map(|(k, v)| (k.clone(), v.lines.clone()))
+                .collect()
+        } else {
+            HashMap::new()
+        }
+    }
+
+    /// Returns cached output lines for a single plugin key, if available.
+    pub fn get_cached_lines(&self, key: &str) -> Option<Vec<String>> {
+        self.cache
+            .read()
+            .ok()
+            .and_then(|c| c.get(key.trim()).map(|e| e.lines.clone()))
     }
 
     /// Format display rows for active plugins adhering to layout constraints,

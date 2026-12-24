@@ -1444,6 +1444,219 @@ impl LocalClockNow {
     }
 }
 
+/// Converts a Unix timestamp (seconds) plus a fixed UTC offset (seconds) into [`LocalClockNow`].
+fn utc_secs_to_clock(unix_secs: i64, offset_secs: i32) -> LocalClockNow {
+    let secs = unix_secs.saturating_add(offset_secs as i64);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday (4)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    LocalClockNow {
+        year: y as i32,
+        month: m as u32,
+        day: d as u32,
+        weekday,
+        hour: (rem / 3600) as u32,
+        minute: ((rem % 3600) / 60) as u32,
+        second: (rem % 60) as u32,
+    }
+}
+
+/// Parses fixed UTC/GMT offsets (`UTC`, `GMT`, `Z`, `UTC+5`, `UTC-04:30`, `+05:30`, `-0500`, etc.)
+/// into seconds east of UTC.
+fn parse_fixed_tz_offset_secs(spec: &str) -> Option<i32> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if matches!(upper.as_str(), "UTC" | "GMT" | "Z") {
+        return Some(0);
+    }
+    let rest = if let Some(r) = upper
+        .strip_prefix("UTC")
+        .or_else(|| upper.strip_prefix("GMT"))
+    {
+        r.trim()
+    } else if trimmed.starts_with('+') || trimmed.starts_with('-') {
+        trimmed
+    } else {
+        return None;
+    };
+    let (sign, digits) = if let Some(r) = rest.strip_prefix('+') {
+        (1i32, r.trim())
+    } else {
+        let r = rest.strip_prefix('-')?;
+        (-1i32, r.trim())
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let (hh, mm): (i32, i32) = if let Some((h_str, m_str)) = digits.split_once(':') {
+        if h_str.is_empty() || m_str.len() != 2 {
+            return None;
+        }
+        (h_str.parse().ok()?, m_str.parse().ok()?)
+    } else if digits.len() <= 2 {
+        (digits.parse().ok()?, 0)
+    } else if digits.len() == 4 {
+        (digits[..2].parse().ok()?, digits[2..].parse().ok()?)
+    } else {
+        return None;
+    };
+    if !(0..=14).contains(&hh) || !(0..=59).contains(&mm) || (hh == 14 && mm > 0) {
+        return None;
+    }
+    Some(sign * (hh * 3600 + mm * 60))
+}
+
+/// Validates and reads an IANA zoneinfo TZif file from `$TZDIR` or `/usr/share/zoneinfo`.
+fn read_tzif_bytes(name: &str) -> Option<Vec<u8>> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-' | '/'))
+    {
+        return None;
+    }
+    let base = std::env::var_os("TZDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/usr/share/zoneinfo"));
+    let path = base.join(trimmed);
+    let canon_base = std::fs::canonicalize(&base).ok()?;
+    let canon_path = std::fs::canonicalize(&path).ok()?;
+    if !canon_path.starts_with(&canon_base) {
+        return None;
+    }
+    std::fs::read(&canon_path).ok()
+}
+
+/// Parses a TZif (RFC 8536) binary blob and returns the UTC offset (in seconds) at `unix_secs`.
+fn parse_tzif_offset_at(data: &[u8], unix_secs: i64) -> Option<i32> {
+    if data.len() < 44 || &data[0..4] != b"TZif" {
+        return None;
+    }
+    let read_u32 = |off: usize| -> Option<usize> {
+        let bytes: [u8; 4] = data.get(off..off + 4)?.try_into().ok()?;
+        Some(u32::from_be_bytes(bytes) as usize)
+    };
+    let version = data[4];
+    let (hdr_off, is_64) = if matches!(version, b'2'..=b'4') {
+        let ttisutcnt = read_u32(20)?;
+        let ttisstdcnt = read_u32(24)?;
+        let leapcnt = read_u32(28)?;
+        let timecnt = read_u32(32)?;
+        let typecnt = read_u32(36)?;
+        let charcnt = read_u32(40)?;
+        let v1_body =
+            timecnt * 4 + timecnt + typecnt * 6 + charcnt + leapcnt * 8 + ttisstdcnt + ttisutcnt;
+        let v2_off = 44usize.checked_add(v1_body)?;
+        if data.get(v2_off..v2_off + 4)? != b"TZif" {
+            return None;
+        }
+        (v2_off, true)
+    } else {
+        (0usize, false)
+    };
+
+    let timecnt = read_u32(hdr_off + 32)?;
+    let typecnt = read_u32(hdr_off + 36)?;
+    if typecnt == 0 {
+        return None;
+    }
+    let body_off = hdr_off + 44;
+    let time_size = if is_64 { 8 } else { 4 };
+    let times_len = timecnt.checked_mul(time_size)?;
+    let types_off = body_off.checked_add(times_len)?;
+    let ttinfos_off = types_off.checked_add(timecnt)?;
+    let ttinfos_len = typecnt.checked_mul(6)?;
+    if data.len() < ttinfos_off.checked_add(ttinfos_len)? {
+        return None;
+    }
+
+    let mut transitions = Vec::with_capacity(timecnt);
+    for i in 0..timecnt {
+        let off = body_off + i * time_size;
+        let t = if is_64 {
+            i64::from_be_bytes(data[off..off + 8].try_into().ok()?)
+        } else {
+            i32::from_be_bytes(data[off..off + 4].try_into().ok()?) as i64
+        };
+        transitions.push(t);
+    }
+
+    let mut utoffs = Vec::with_capacity(typecnt);
+    for i in 0..typecnt {
+        let off = ttinfos_off + i * 6;
+        utoffs.push(i32::from_be_bytes(data[off..off + 4].try_into().ok()?));
+    }
+
+    if timecnt == 0 || unix_secs < transitions[0] {
+        return utoffs.first().copied();
+    }
+    let idx = transitions
+        .partition_point(|&t| t <= unix_secs)
+        .saturating_sub(1);
+    let type_idx = *data.get(types_off + idx)? as usize;
+    utoffs.get(type_idx).copied()
+}
+
+/// Returns `true` if `tz` is `"auto"`, `"local"`, a valid fixed UTC offset,
+/// or a valid IANA timezone file in `/usr/share/zoneinfo`.
+pub fn is_valid_timezone(tz: &str) -> bool {
+    let trimmed = tz.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("auto")
+        || trimmed.eq_ignore_ascii_case("local")
+    {
+        return true;
+    }
+    if parse_fixed_tz_offset_secs(trimmed).is_some() {
+        return true;
+    }
+    read_tzif_bytes(trimmed)
+        .and_then(|bytes| parse_tzif_offset_at(&bytes, 0))
+        .is_some()
+}
+
+/// Queries the current date/time in the requested timezone (`None` / `"auto"` / `"local"`
+/// for system local time, fixed offsets like `"UTC"` / `"UTC-5"` / `"+05:30"`, or IANA
+/// names like `"America/New_York"`). Falls back to [`current_local_clock`] if invalid.
+pub fn current_clock_in_timezone(tz: Option<&str>) -> LocalClockNow {
+    let Some(spec) = tz.map(str::trim).filter(|s| !s.is_empty()) else {
+        return current_local_clock();
+    };
+    if spec.eq_ignore_ascii_case("auto") || spec.eq_ignore_ascii_case("local") {
+        return current_local_clock();
+    }
+    let unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if let Some(offset_secs) = parse_fixed_tz_offset_secs(spec) {
+        return utc_secs_to_clock(unix_secs, offset_secs);
+    }
+    if let Some(bytes) = read_tzif_bytes(spec) {
+        if let Some(offset_secs) = parse_tzif_offset_at(&bytes, unix_secs) {
+            return utc_secs_to_clock(unix_secs, offset_secs);
+        }
+    }
+    current_local_clock()
+}
+
 /// Queries the current system local date and time (via `localtime_r` on Unix,
 /// or UTC fallback on non-Unix targets).
 pub fn current_local_clock() -> LocalClockNow {
@@ -1470,28 +1683,7 @@ pub fn current_local_clock() -> LocalClockNow {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday (4)
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    LocalClockNow {
-        year: y as i32,
-        month: m as u32,
-        day: d as u32,
-        weekday,
-        hour: (rem / 3600) as u32,
-        minute: ((rem % 3600) / 60) as u32,
-        second: (rem % 60) as u32,
-    }
+    utc_secs_to_clock(secs, 0)
 }
 
 /// Queries the system local time (via `localtime_r` on Unix, or UTC fallback on
@@ -1829,10 +2021,13 @@ static PRECEDING_UNQUOTED_DIR_RE: std::sync::LazyLock<Regex> =
 /// Cache TTL duration in seconds for evaluated command substitutions (30s).
 const CMD_CACHE_TTL_SECS: u64 = 30;
 
-/// Global thread-safe cache mapping shell command strings to their evaluation timestamp and stdout output.
-static CMD_CACHE: std::sync::LazyLock<
-    std::sync::Mutex<HashMap<String, (std::time::Instant, String)>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+/// Cached command substitution entry: `(evaluated_at, trimmed_stdout, exit_success)`.
+type CmdCacheEntry = (std::time::Instant, String, bool);
+
+/// Global thread-safe cache mapping shell command strings to their evaluation
+/// timestamp, trimmed stdout output, and process exit success (`exit 0`).
+static CMD_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, CmdCacheEntry>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
 /// Clears the `{command:<cmd>}` substitution TTL cache so subsequent evaluations run fresh.
 pub fn clear_command_cache() {
@@ -1841,34 +2036,45 @@ pub fn clear_command_cache() {
     }
 }
 
-/// Executes a `{command:...}` macro string in bash with caching up to `CMD_CACHE_TTL_SECS`.
-fn eval_command_substitution(cmd_str: &str) -> String {
+/// Executes a `{command:...}` macro string in bash with caching up to `CMD_CACHE_TTL_SECS`,
+/// returning `(trimmed_stdout, exit_success)`.
+fn eval_command_substitution_with_status(cmd_str: &str) -> (String, bool) {
     let trimmed = cmd_str.trim();
     if trimmed.is_empty() {
-        return String::new();
+        return (String::new(), false);
     }
     if let Ok(cache) = CMD_CACHE.lock() {
-        if let Some((ts, cached_out)) = cache.get(trimmed) {
+        if let Some((ts, cached_out, cached_ok)) = cache.get(trimmed) {
             if ts.elapsed() < std::time::Duration::from_secs(CMD_CACHE_TTL_SECS) {
-                return cached_out.clone();
+                return (cached_out.clone(), *cached_ok);
             }
         }
     }
-    let output = std::process::Command::new("/bin/bash")
+    let (output, success) = std::process::Command::new("/bin/bash")
         .arg("-c")
         .arg(trimmed)
         .stdin(std::process::Stdio::null())
         .output()
         .ok()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .unwrap_or_default();
+        .map(|out| {
+            (
+                String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                out.status.success(),
+            )
+        })
+        .unwrap_or_else(|| (String::new(), false));
     if let Ok(mut cache) = CMD_CACHE.lock() {
         cache.insert(
             trimmed.to_string(),
-            (std::time::Instant::now(), output.clone()),
+            (std::time::Instant::now(), output.clone(), success),
         );
     }
-    output
+    (output, success)
+}
+
+/// Executes a `{command:...}` macro string in bash with caching up to `CMD_CACHE_TTL_SECS`.
+fn eval_command_substitution(cmd_str: &str) -> String {
+    eval_command_substitution_with_status(cmd_str).0
 }
 
 /// Checks whether `path` refers to a regular file with execute permissions
@@ -3355,38 +3561,62 @@ fn expand_conditional_text_macros(text: &str, ctx: &MacroContext, depth: usize) 
 
         out.push_str(&text[cursor..start]);
 
-        let base_macro = format!("{{{}}}", base_inner);
-        let evaluated = interpolate_internal(&base_macro, ctx, depth + 1);
-
-        if evaluated == base_macro {
-            // Base placeholder did not resolve (e.g. unknown or blocked `{command:...}`).
-            out.push_str(&text[start..end]);
-        } else {
-            let replacement = match parse_boolean_result(&evaluated) {
-                Some(true) => match mods.if_true_text {
-                    Some(t) => {
-                        if t.contains('{') && depth < 3 {
-                            interpolate_internal(&t, ctx, depth + 1)
-                        } else {
-                            t
-                        }
-                    }
-                    None => evaluated,
-                },
-                Some(false) => match mods.if_false_text {
-                    Some(f) => {
-                        if f.contains('{') && depth < 3 {
-                            interpolate_internal(&f, ctx, depth + 1)
-                        } else {
-                            f
-                        }
-                    }
-                    None => evaluated,
-                },
-                None => evaluated,
+        let (evaluated, bool_result) = if let Some(raw_cmd) = base_inner
+            .strip_prefix("command:")
+            .or_else(|| base_inner.strip_prefix("cmd:"))
+        {
+            if !ctx.allow_command_macros {
+                // Keep blocked `{command:...}` intact without executing it.
+                out.push_str(&text[start..end]);
+                cursor = end;
+                continue;
+            }
+            let resolved_cmd = if raw_cmd.contains('{') && depth < 3 {
+                interpolate_internal(raw_cmd, ctx, depth + 1)
+            } else {
+                raw_cmd.to_string()
             };
-            out.push_str(&replacement);
-        }
+            let unmasked_cmd = unmask_escaped_braces(&resolved_cmd);
+            let (stdout, exit_ok) = eval_command_substitution_with_status(&unmasked_cmd);
+            let parsed = parse_boolean_result(&stdout).or(Some(exit_ok));
+            (stdout, parsed)
+        } else {
+            let base_macro = format!("{{{}}}", base_inner);
+            let evaluated = interpolate_internal(&base_macro, ctx, depth + 1);
+            if evaluated == base_macro {
+                // Base placeholder did not resolve (e.g. unknown placeholder).
+                out.push_str(&text[start..end]);
+                cursor = end;
+                continue;
+            }
+            let parsed = parse_boolean_result(&evaluated);
+            (evaluated, parsed)
+        };
+
+        let replacement = match bool_result {
+            Some(true) => match mods.if_true_text {
+                Some(t) => {
+                    if t.contains('{') && depth < 3 {
+                        interpolate_internal(&t, ctx, depth + 1)
+                    } else {
+                        t
+                    }
+                }
+                None => evaluated,
+            },
+            Some(false) => match mods.if_false_text {
+                Some(f) => {
+                    if f.contains('{') && depth < 3 {
+                        interpolate_internal(&f, ctx, depth + 1)
+                    } else {
+                        f
+                    }
+                }
+                None => evaluated,
+            },
+            None => evaluated,
+        };
+        out.push_str(&replacement);
 
         cursor = end;
     }
@@ -4162,5 +4392,99 @@ Body text
             interpolate_placeholders(r#"{{concat: "wel": "come"}}"#, &ctx),
             r#"{concat: "wel": "come"}"#
         );
+    }
+
+    #[test]
+    fn test_conditional_text_command_exit_code_fallback() {
+        let config = BashMenuConfig::default();
+        let _mode_lock = RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        clear_command_cache();
+
+        let mut ctx = MacroContext::new(&config);
+        ctx.allow_command_macros = true;
+
+        // Non-boolean stdout with exit 0 -> true
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:printf '/usr/bin/bm':if-true-text="Yep":if-false-text="Nope"}"#,
+                &ctx
+            ),
+            "Yep"
+        );
+        // Non-boolean stdout with non-zero exit -> false
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:printf 'not found' && exit 1:if-true-text="Yep":if-false-text="Nope"}"#,
+                &ctx
+            ),
+            "Nope"
+        );
+        // Silent success (exit 0) -> true; silent failure (exit 1) -> false
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:test 1 -eq 1:if-true-text="OK":if-false-text="FAIL"}"#,
+                &ctx
+            ),
+            "OK"
+        );
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:test 1 -eq 2:if-true-text="OK":if-false-text="FAIL"}"#,
+                &ctx
+            ),
+            "FAIL"
+        );
+        // Explicit boolean stdout still takes precedence over exit code 0
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:echo false:if-true-text="Yes":if-false-text="No"}"#,
+                &ctx
+            ),
+            "No"
+        );
+        // Omitting the matching modifier preserves original stdout
+        assert_eq!(
+            interpolate_placeholders(
+                r#"{command:printf '/usr/bin/bm':if-false-text="Missing"}"#,
+                &ctx
+            ),
+            "/usr/bin/bm"
+        );
+        // Blocked when allow_command_macros is false
+        ctx.allow_command_macros = false;
+        let blocked = r#"{command:test 1 -eq 1:if-true-text="OK"}"#;
+        assert_eq!(interpolate_placeholders(blocked, &ctx), blocked);
+    }
+
+    #[test]
+    fn clock_timezone_parsing_and_validation() {
+        assert_eq!(parse_fixed_tz_offset_secs("UTC"), Some(0));
+        assert_eq!(parse_fixed_tz_offset_secs("GMT"), Some(0));
+        assert_eq!(parse_fixed_tz_offset_secs("Z"), Some(0));
+        assert_eq!(parse_fixed_tz_offset_secs("UTC+5"), Some(5 * 3600));
+        assert_eq!(parse_fixed_tz_offset_secs("UTC-4"), Some(-4 * 3600));
+        assert_eq!(
+            parse_fixed_tz_offset_secs("UTC+05:30"),
+            Some(5 * 3600 + 30 * 60)
+        );
+        assert_eq!(parse_fixed_tz_offset_secs("-0500"), Some(-5 * 3600));
+        assert_eq!(parse_fixed_tz_offset_secs("UTC+99"), None);
+
+        assert!(is_valid_timezone("local"));
+        assert!(is_valid_timezone("auto"));
+        assert!(is_valid_timezone("UTC-5"));
+        assert!(!is_valid_timezone("../etc/passwd"));
+        assert!(!is_valid_timezone("/etc/passwd"));
+        assert!(!is_valid_timezone("Mars/Olympus_Mons"));
+
+        let c_utc = utc_secs_to_clock(0, 0);
+        assert_eq!(
+            (c_utc.year, c_utc.month, c_utc.day, c_utc.hour),
+            (1970, 1, 1, 0)
+        );
+        let c_plus = utc_secs_to_clock(0, 5 * 3600 + 30 * 60);
+        assert_eq!((c_plus.hour, c_plus.minute), (5, 30));
     }
 }

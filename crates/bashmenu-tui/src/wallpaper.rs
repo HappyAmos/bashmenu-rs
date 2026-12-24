@@ -680,12 +680,185 @@ pub fn scale_image(
     }
 }
 
+/// A rectangular screen-space region to tint with a target color and opacity (`0..=100`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TintRegion {
+    /// Screen-space rectangle covered by the tint.
+    pub rect: Rect,
+    /// Target color to blend toward.
+    pub color: Color,
+    /// Tint strength percentage (`0` = no tint, `100` = solid tint color).
+    pub opacity: u8,
+}
+
+impl TintRegion {
+    /// Returns `true` if `(x, y)` lies inside this tint region.
+    #[inline]
+    pub fn contains(&self, x: u16, y: u16) -> bool {
+        x >= self.rect.left()
+            && x < self.rect.right()
+            && y >= self.rect.top()
+            && y < self.rect.bottom()
+    }
+}
+
+/// Linearly blends `base` toward `tint` by `opacity` percent (`0..=100`),
+/// downsampling the result to the active [`ColorTier`].
+fn blend_color_towards(base: Color, tint: Color, opacity: u8, tier: ColorTier) -> Color {
+    let pct = opacity.min(100) as u32;
+    if pct == 0 {
+        return base;
+    }
+    if pct == 100 {
+        return downsample_color_to_tier(tint, tier);
+    }
+    let (br, bg, bb) = color_to_rgb(base);
+    let (tr, tg, tb) = color_to_rgb(tint);
+    let inv = 100 - pct;
+    let r = ((br as u32 * inv + tr as u32 * pct + 50) / 100) as u8;
+    let g = ((bg as u32 * inv + tg as u32 * pct + 50) / 100) as u8;
+    let b = ((bb as u32 * inv + tb as u32 * pct + 50) / 100) as u8;
+    downsample_color_to_tier(Color::Rgb(r, g, b), tier)
+}
+
+/// Linearly blends an `(r, g, b)` pixel toward `tint_rgb` by `opacity` (`0..=100`).
+pub(crate) fn blend_rgb_towards(
+    base: (u8, u8, u8),
+    tint: (u8, u8, u8),
+    opacity: u8,
+) -> (u8, u8, u8) {
+    let pct = opacity.min(100) as u32;
+    let inv = 100 - pct;
+    let r = ((base.0 as u32 * inv + tint.0 as u32 * pct + 50) / 100) as u8;
+    let g = ((base.1 as u32 * inv + tint.1 as u32 * pct + 50) / 100) as u8;
+    let b = ((base.2 as u32 * inv + tint.2 as u32 * pct + 50) / 100) as u8;
+    (r, g, b)
+}
+
+/// Converts a cell-space [`Rect`] into clamped `(px0, py0, px1, py1)` pixel
+/// bounds within a `(px_w, px_h)` surface for a `(cols, rows)` terminal grid.
+pub(crate) fn cell_rect_to_pixel_bounds(
+    rect: Rect,
+    cols: u16,
+    rows: u16,
+    px_w: u32,
+    px_h: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    if cols == 0 || rows == 0 || rect.width == 0 || rect.height == 0 {
+        return None;
+    }
+    let cols_u32 = cols as u32;
+    let rows_u32 = rows as u32;
+    let cx0 = (rect.x as u32).min(cols_u32);
+    let cx1 = (rect.x.saturating_add(rect.width) as u32).min(cols_u32);
+    let cy0 = (rect.y as u32).min(rows_u32);
+    let cy1 = (rect.y.saturating_add(rect.height) as u32).min(rows_u32);
+    if cx0 >= cx1 || cy0 >= cy1 {
+        return None;
+    }
+    let px0 = ((cx0 * px_w) / cols_u32).min(px_w);
+    let px1 = ((cx1 * px_w) / cols_u32).min(px_w);
+    let py0 = ((cy0 * px_h) / rows_u32).min(px_h);
+    let py1 = ((cy1 * px_h) / rows_u32).min(px_h);
+    (px0 < px1 && py0 < py1).then_some((px0, py0, px1, py1))
+}
+
+std::thread_local! {
+    static PENDING_FRAME_TINTS: std::cell::RefCell<Option<Vec<TintRegion>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Publishes the current frame's background tint regions for full-resolution
+/// wallpaper backends (Kitty Graphics Protocol and `/dev/fb0` image mode) to
+/// consume on the exact same `TerminalGuard::draw*` call.
+pub(crate) fn publish_frame_tints(tints: &[TintRegion]) {
+    PENDING_FRAME_TINTS.with(|slot| {
+        *slot.borrow_mut() = Some(tints.to_vec());
+    });
+}
+
+/// Takes any tint regions published by `MenuView::render` during the current
+/// frame, returning `None` if no full-resolution view rendered.
+pub(crate) fn take_frame_tints() -> Option<Vec<TintRegion>> {
+    PENDING_FRAME_TINTS.with(|slot| slot.borrow_mut().take())
+}
+
+/// Applies `tints` directly onto non-highlighted cells in `buf` when no
+/// wallpaper grid is active, blending `theme_bg` toward each matching region's
+/// tint color.
+pub fn apply_buffer_tints(
+    area: Rect,
+    buf: &mut Buffer,
+    tints: &[TintRegion],
+    theme_bg: Color,
+    tier: ColorTier,
+) {
+    if tints.is_empty() {
+        return;
+    }
+    let target = area.intersection(*buf.area());
+    if target.width == 0 || target.height == 0 {
+        return;
+    }
+    // Snapshot highlighted cells once before applying tints so outer regions
+    // (e.g. <body>) do not cause inner nested regions (<tbody>/<tr>/<td>) to
+    // treat the outer-tinted background as a highlight and skip blending.
+    let w = target.width as usize;
+    let h = target.height as usize;
+    let mut is_highlight = vec![false; w * h];
+    for dy in 0..target.height {
+        for dx in 0..target.width {
+            let bg = buf[(target.x + dx, target.y + dy)].bg;
+            is_highlight[(dy as usize) * w + (dx as usize)] = bg != theme_bg && bg != Color::Reset;
+        }
+    }
+
+    for region in tints {
+        if region.opacity == 0 {
+            continue;
+        }
+        let clipped = region.rect.intersection(target);
+        if clipped.width == 0 || clipped.height == 0 {
+            continue;
+        }
+        for y in clipped.top()..clipped.bottom() {
+            let row_off = ((y - target.y) as usize) * w;
+            for x in clipped.left()..clipped.right() {
+                if is_highlight[row_off + ((x - target.x) as usize)] {
+                    continue;
+                }
+                let cell = &mut buf[(x, y)];
+                let base = if cell.bg == Color::Reset {
+                    theme_bg
+                } else {
+                    cell.bg
+                };
+                cell.bg = blend_color_towards(base, region.color, region.opacity, tier);
+            }
+        }
+    }
+}
+
 /// Composites the half-block wallpaper onto a Ratatui `Buffer` across the specified `area`.
 ///
 /// Converts padding spaces into `'▀'` half-blocks with dual TrueColor foreground and
 /// background, while setting the background of text characters and window borders
 /// to the blended underlying cell color.
 pub fn composite_buffer(area: Rect, buf: &mut Buffer, grid: &WallpaperGrid, theme_bg: Color) {
+    composite_buffer_with_tints(area, buf, grid, theme_bg, &[], ColorTier::TrueColor);
+}
+
+/// Composites the half-block wallpaper onto a Ratatui `Buffer` across `area`,
+/// optionally applying per-region color tints (`tints`) to darken or lighten
+/// busy wallpaper areas for improved text contrast.
+pub fn composite_buffer_with_tints(
+    area: Rect,
+    buf: &mut Buffer,
+    grid: &WallpaperGrid,
+    theme_bg: Color,
+    tints: &[TintRegion],
+    tier: ColorTier,
+) {
     let w = area.width as usize;
     let h = area.height as usize;
 
@@ -740,12 +913,26 @@ pub fn composite_buffer(area: Rect, buf: &mut Buffer, grid: &WallpaperGrid, them
 
             if padding {
                 // Padding space: render wallpaper glyph with upper/fg and lower/bg colors
+                let mut upper = wp.upper;
+                let mut lower = wp.lower;
+                for region in tints {
+                    if region.opacity > 0 && region.contains(x, y) {
+                        upper = blend_color_towards(upper, region.color, region.opacity, tier);
+                        lower = blend_color_towards(lower, region.color, region.opacity, tier);
+                    }
+                }
                 cell.set_symbol(wp.symbol);
-                cell.fg = wp.upper;
-                cell.bg = wp.lower;
+                cell.fg = upper;
+                cell.bg = lower;
             } else {
                 // Text character, border glyph, or intra-word space: set background to blended wallpaper color
-                cell.bg = wp.avg_bg;
+                let mut bg = wp.avg_bg;
+                for region in tints {
+                    if region.opacity > 0 && region.contains(x, y) {
+                        bg = blend_color_towards(bg, region.color, region.opacity, tier);
+                    }
+                }
+                cell.bg = bg;
             }
         }
     }
@@ -1988,5 +2175,106 @@ mod tests {
             cloned.cached_grid.as_ref().unwrap()
         ));
         assert_eq!(cloned.cached_image_dimensions(), Some((32, 16)));
+    }
+
+    #[test]
+    fn test_composite_buffer_with_tints_blends_wallpaper_and_preserves_highlights() {
+        let area = Rect::new(0, 0, 3, 1);
+        let theme_bg = Color::Rgb(0, 0, 0);
+        let mut buf = Buffer::empty(area);
+        buf[(0, 0)].set_symbol(" ").set_bg(theme_bg);
+        buf[(1, 0)].set_symbol("A").set_bg(theme_bg);
+        buf[(2, 0)].set_symbol("H").set_bg(Color::Rgb(10, 20, 30)); // explicit highlight
+
+        let grid = WallpaperGrid {
+            width: 3,
+            height: 1,
+            cells: vec![
+                WallpaperCell::new(
+                    Color::Rgb(200, 100, 100),
+                    Color::Rgb(100, 200, 100),
+                    Color::Rgb(100, 100, 200),
+                );
+                3
+            ],
+        };
+        let tints = [TintRegion {
+            rect: area,
+            color: Color::Rgb(0, 0, 0),
+            opacity: 50,
+        }];
+
+        composite_buffer_with_tints(
+            area,
+            &mut buf,
+            &grid,
+            theme_bg,
+            &tints,
+            ColorTier::TrueColor,
+        );
+
+        // Padding cell gets half-block symbol with darkened upper/lower colors
+        assert_eq!(buf[(0, 0)].symbol(), "▀");
+        assert_eq!(buf[(0, 0)].fg, Color::Rgb(100, 50, 50));
+        assert_eq!(buf[(0, 0)].bg, Color::Rgb(50, 100, 50));
+        // Text cell gets darkened avg_bg
+        assert_eq!(buf[(1, 0)].symbol(), "A");
+        assert_eq!(buf[(1, 0)].bg, Color::Rgb(50, 50, 100));
+        // Highlight cell stays untouched
+        assert_eq!(buf[(2, 0)].symbol(), "H");
+        assert_eq!(buf[(2, 0)].bg, Color::Rgb(10, 20, 30));
+    }
+
+    #[test]
+    fn test_apply_buffer_tints_without_wallpaper_and_preserves_highlights() {
+        let area = Rect::new(0, 0, 3, 1);
+        let theme_bg = Color::Rgb(20, 20, 40);
+        let mut buf = Buffer::empty(area);
+        buf[(0, 0)].set_symbol(" ").set_bg(theme_bg);
+        buf[(1, 0)].set_symbol("B").set_bg(Color::Reset);
+        buf[(2, 0)].set_symbol("H").set_bg(Color::Rgb(200, 0, 0));
+
+        let tints = [TintRegion {
+            rect: Rect::new(0, 0, 3, 1),
+            color: Color::Rgb(220, 220, 240),
+            opacity: 50,
+        }];
+
+        apply_buffer_tints(area, &mut buf, &tints, theme_bg, ColorTier::TrueColor);
+
+        assert_eq!(buf[(0, 0)].bg, Color::Rgb(120, 120, 140));
+        assert_eq!(buf[(1, 0)].bg, Color::Rgb(120, 120, 140));
+        assert_eq!(buf[(2, 0)].bg, Color::Rgb(200, 0, 0));
+    }
+
+    #[test]
+    fn test_apply_buffer_tints_composes_nested_regions_while_preserving_highlights() {
+        let area = Rect::new(0, 0, 3, 1);
+        let theme_bg = Color::Rgb(0, 0, 0);
+        let mut buf = Buffer::empty(area);
+        buf[(0, 0)].set_symbol("A").set_bg(theme_bg);
+        buf[(1, 0)].set_symbol("B").set_bg(Color::Reset);
+        buf[(2, 0)].set_symbol("H").set_bg(Color::Rgb(200, 0, 0));
+
+        // Outer body tint (50% toward 200,0,0 -> 100,0,0), then inner cell tint
+        // on x=1 (50% toward 0,200,0 -> 50,100,0) and x=2 (highlighted, untouched).
+        let tints = [
+            TintRegion {
+                rect: Rect::new(0, 0, 3, 1),
+                color: Color::Rgb(200, 0, 0),
+                opacity: 50,
+            },
+            TintRegion {
+                rect: Rect::new(1, 0, 2, 1),
+                color: Color::Rgb(0, 200, 0),
+                opacity: 50,
+            },
+        ];
+
+        apply_buffer_tints(area, &mut buf, &tints, theme_bg, ColorTier::TrueColor);
+
+        assert_eq!(buf[(0, 0)].bg, Color::Rgb(100, 0, 0));
+        assert_eq!(buf[(1, 0)].bg, Color::Rgb(50, 100, 0));
+        assert_eq!(buf[(2, 0)].bg, Color::Rgb(200, 0, 0));
     }
 }

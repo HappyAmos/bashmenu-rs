@@ -141,10 +141,6 @@ impl HelpModal {
                     .min(area.width.saturating_sub(4))
                     .max(20);
                 let dialog_h = (area.height.saturating_sub(2)).max(10);
-                let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
-                if super::frame::is_close_button_clicked(inner, mouse.row, mouse.column) {
-                    return true;
-                }
                 let footer_tokens = [
                     "[UP/DN/PGUP/PGDN]: Scroll",
                     "|",
@@ -152,11 +148,36 @@ impl HelpModal {
                     "|",
                     "[ESC/ENTER]: Close",
                 ];
-                let max_footer_w = inner.width.saturating_sub(4) as usize;
-                let footer_lines = wrap_footer_tokens(&footer_tokens, max_footer_w);
+                let approx_footer_w = dialog_w.saturating_sub(4) as usize;
+                let footer_lines = wrap_footer_tokens(&footer_tokens, approx_footer_w);
                 let footer_h = footer_lines.len().max(1);
-                let footer_start_y = inner.y + inner.height.saturating_sub(1 + footer_h as u16);
-                mouse.row >= footer_start_y && mouse.row < inner.y + inner.height
+
+                let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+                let flags = crate::ModalEvalFlags::default()
+                    .with_flag("has_footer", true)
+                    .with_height("footer", (footer_h + 1) as u16);
+                let geom =
+                    super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
+                if super::frame::is_window_close_button_clicked(
+                    geom.window_rect,
+                    mouse.row,
+                    mouse.column,
+                ) {
+                    return true;
+                }
+                let footer_rect = geom.slot("modal-footer").unwrap_or_else(|| {
+                    Rect::new(
+                        geom.inner_rect.x,
+                        geom.inner_rect.y
+                            + geom.inner_rect.height.saturating_sub(1 + footer_h as u16),
+                        geom.inner_rect.width,
+                        (footer_h + 1) as u16,
+                    )
+                });
+                mouse.row >= footer_rect.y
+                    && mouse.row < footer_rect.y + footer_rect.height
+                    && mouse.column >= footer_rect.x
+                    && mouse.column < footer_rect.x + footer_rect.width
             }
             _ => false,
         }

@@ -68,7 +68,7 @@ Top-level YAML keys:
 | `inactivity_timeout` | map | — | `{ milliseconds: <u64>, command: <str>, exec_mode: <str> }` (`exec_mode`: `"console"` default, or `"kitty_console"` / `"bm-kitty"` for `/dev/fb0` TTYs). |
 | `refresh_interval` | number/str | — | Periodic refresh interval in seconds. |
 | `pager_editor` | string | — | Preferred editor (e.g., `vim`, `nano`). |
-| `plugins` | map | — | Plugin layout and plugin definitions. |
+| `plugins` | map | — | Legacy plugin config (ignored at runtime; tolerated on load for compatibility). |
 | `background` | str / map | — | Wallpaper path or `WallpaperConfig` map. |
 | `transition` | string | — | `"instant"`, `"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`, `"none"`. |
 | `transition_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
@@ -112,14 +112,14 @@ Animation aliases accepted in `bashmenu.yml`:
   (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`, `blackhole`), `glitch`
   (`static`, `tear`), `none` (`disabled`, `off`, `false`, `0`, `instant`).
 
-### `settings.plugins` Keys
+### `settings.plugins` Keys (Legacy)
 
-- **Layout keys:** `type` (`"list"` or `"table"`), `width` (default
-  `"100%"`), `entries` / `columns` (default `2`), `headers` (list of
-  strings), `divider` (bool or string).
-- **Per-plugin entry keys:** `script` (string), `sleep` (uint seconds,
-  default `300`), `pretext` (string), `posttext` (string), `standalone`
-  (bool), `span` (`"full"` or column count).
+`settings.plugins` in `bashmenu.yml` is now ignored by the runtime engine and
+tolerated on load only so older configuration files remain valid. Background
+plugins are now declared as HTML fragments (`plugins/*.html`) embedded via
+`<object type="plugin" name="<file>.html" />` in menu layouts, with per-theme
+overrides under `widget-plugins` in `bashmenu.themes`. See
+[plugins-and-scripts.md](plugins-and-scripts.md#plugins).
 
 ```yaml
 version: "0.0.1"
@@ -248,6 +248,10 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_icons` | bool | Show menu item icons by default (`true` when omitted). |
 | `display_shortcuts` | bool | Show menu hotkeys by default (`true` when omitted). |
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
+| `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
+| `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
+| `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone }`). |
+| `widget-plugins` | map | Per-theme `<object type="plugin" />` overrides keyed by plugin ID (`<id>: { <attr>: <value> }`). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
 | `toast` | map | `{ style: "bar"|"framed", char: "▌", timeout }`. |
@@ -261,6 +265,45 @@ is `true`, so omitting a slot in the HTML layout still hides it.
 `display_dividers` applies only to user menu divider items in `#menu`;
 standalone layout `<hr />` dividers and plugin divider rows in `#plugins`
 remain visible even when `display_dividers` is `false`.
+
+`tint_borders` defaults to `true` (extending HTML `tint` overlays onto border
+glyphs of bordered `<body>`, `<tbody>`, and `<td>` containers); set
+`tint_borders: false` to tint interiors only. Under `tints`, each lowercase
+section ID maps to `{ opacity, color, tint_borders }` (`opacity` `0..=100`,
+`color` token or literal, and per-ID `tint_borders` bool). Theme `tints.<id>`
+values override matching HTML `tint` / `tint-opacity` / `tint-color`
+attributes (so `tint="0%"` in HTML can be enabled or customized per theme;
+see [layouts.md](layouts.md#valid-attributes)).
+
+### `widget-clocks` Keys
+
+Optional per-theme overrides for `<object type="clock" />` widgets, keyed by
+lowercase clock `id` (defaults to `clock`, then `clock_2`, `clock_3`, … when
+omitted in the layout). Any omitted key inherits the attribute on the matching
+`<object type="clock" />` in the active HTML layout, falling back to built-in
+defaults:
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `format` | string | `"24h"` | Time format (`"12h"` or `"24h"`). |
+| `seconds` | bool | `true` | Show `:SS` seconds. |
+| `blink` | bool | `true` | Blink `:` separators on odd seconds. |
+| `font` | string | `"led"` | Font style (`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`). |
+| `date` | bool | `false` | Show date line below clock digits. |
+| `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
+| `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
+| `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`). |
+
+### `widget-plugins` Keys
+
+Optional per-theme overrides for `<object type="plugin" />` HTML fragments,
+keyed by lowercase plugin ID (for example, `otd`). Each entry is a map of
+scalar attribute overrides (strings, numbers, or booleans) matching attributes
+declared on the plugin fragment's root `<div>` wrapper—such as `height`,
+`min-height`, `max-height`, `border`, `align`, `token` / `color-token`,
+`tint` / `tint-opacity`, `tint-color`, `tint-borders`, `refresh`, or
+`data-if`. Theme values take precedence over the HTML fragment's `<div>`
+defaults at render and execution time.
 
 ### `window` Keys (23 Supported)
 

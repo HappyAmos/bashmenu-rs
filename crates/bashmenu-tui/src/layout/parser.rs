@@ -139,6 +139,15 @@ fn parse_optional_bool_attr(attr: Option<&str>) -> Option<bool> {
     }
 }
 
+/// Parses an HTML `tint` or `tint-opacity` percentage attribute (`"0%"`..`"100%"`),
+/// clamping values above `100` down to `100`.
+fn parse_tint_percent(attr: Option<&str>) -> Option<u8> {
+    let raw = attr?.trim();
+    let trimmed = raw.strip_suffix('%').unwrap_or(raw).trim();
+    let val = trimmed.parse::<u32>().ok()?;
+    Some(val.min(100) as u8)
+}
+
 fn parse_bool_attr(attr: Option<&str>, default: bool) -> bool {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("true") | Some("1") | Some("yes") | Some("theme") => true,
@@ -159,6 +168,17 @@ pub fn parse_layout_template(
     name: impl Into<String>,
     html: &str,
 ) -> Result<LayoutTemplate, LayoutParseError> {
+    parse_layout_template_with_dirs(name, html, None, None)
+}
+
+/// Parses an HTML layout template and resolves any `<object type="plugin" ... />`
+/// fragment references from `<user_config_dir>/plugins/` or `<defaults_dir>/plugins/`.
+pub fn parse_layout_template_with_dirs(
+    name: impl Into<String>,
+    html: &str,
+    user_config_dir: Option<&std::path::Path>,
+    defaults_dir: Option<&std::path::Path>,
+) -> Result<LayoutTemplate, LayoutParseError> {
     let name = name.into();
     let tokens = tokenize_html(html);
 
@@ -167,6 +187,7 @@ pub fn parse_layout_template(
     let mut title: Option<String> = None;
     let mut in_title = false;
     let mut title_buf = String::new();
+    let mut plugin_widgets: Vec<super::ast::PluginWidgetMeta> = Vec::new();
 
     let mut saw_body = false;
     let mut body = BodyDef {
@@ -175,11 +196,19 @@ pub fn parse_layout_template(
         ..BodyDef::default()
     };
 
+    struct PendingDirectPlugin {
+        sec: SectionDef,
+        object_attrs: Vec<(String, String)>,
+        plugin_id: String,
+    }
+
     #[derive(Default)]
     struct ParseFrame {
         is_nested_table: bool,
         sections: Vec<SectionDef>,
         current_tbody: Option<SectionDef>,
+        current_tbody_raw_attrs: Vec<(String, String)>,
+        pending_direct_plugins: Vec<PendingDirectPlugin>,
         current_block_tag: Option<String>,
         block_text_buf: String,
         current_row: Option<RowTemplate>,
@@ -218,8 +247,10 @@ pub fn parse_layout_template(
             }
         }
 
-        fn flush_section(&mut self) {
+        fn flush_section(&mut self, plugin_widgets: &mut [super::ast::PluginWidgetMeta]) {
             self.flush_row();
+            let tbody_raw_attrs = std::mem::take(&mut self.current_tbody_raw_attrs);
+            let mut direct_plugins = std::mem::take(&mut self.pending_direct_plugins);
             if let Some(mut sec) = self.current_tbody.take() {
                 let trimmed = self.block_text_buf.trim();
                 if !trimmed.is_empty() {
@@ -242,10 +273,58 @@ pub fn parse_layout_template(
                 }
                 self.block_text_buf.clear();
                 self.current_block_tag = None;
+                let has_existing_rows =
+                    matches!(&sec.kind, SectionKind::TableBody(rows) if !rows.is_empty());
+                if !has_existing_rows && direct_plugins.len() == 1 {
+                    let mut pending = direct_plugins.pop().unwrap();
+                    apply_plugin_attr_overrides(&mut pending.sec, &tbody_raw_attrs);
+                    apply_plugin_attr_overrides(&mut pending.sec, &pending.object_attrs);
+                    if let Some(meta) = plugin_widgets
+                        .iter_mut()
+                        .find(|m| m.id == pending.plugin_id)
+                    {
+                        merge_plugin_meta_attrs(&mut meta.attrs, &tbody_raw_attrs);
+                        merge_plugin_meta_attrs(&mut meta.attrs, &pending.object_attrs);
+                    }
+                    self.sections.push(pending.sec);
+                    return;
+                }
+                if !direct_plugins.is_empty() {
+                    if let SectionKind::TableBody(rows) = &mut sec.kind {
+                        for mut pending in direct_plugins {
+                            apply_plugin_attr_overrides(&mut pending.sec, &pending.object_attrs);
+                            if let Some(meta) = plugin_widgets
+                                .iter_mut()
+                                .find(|m| m.id == pending.plugin_id)
+                            {
+                                merge_plugin_meta_attrs(&mut meta.attrs, &pending.object_attrs);
+                            }
+                            rows.push(RowTemplate {
+                                cells: vec![CellDef {
+                                    colspan: 1,
+                                    width: SizeSpec::Flex(1),
+                                    children: vec![pending.sec],
+                                    ..CellDef::default()
+                                }],
+                                ..RowTemplate::default()
+                            });
+                        }
+                    }
+                }
                 self.sections.push(sec);
             } else {
                 self.block_text_buf.clear();
                 self.current_block_tag = None;
+                for mut pending in direct_plugins {
+                    apply_plugin_attr_overrides(&mut pending.sec, &pending.object_attrs);
+                    if let Some(meta) = plugin_widgets
+                        .iter_mut()
+                        .find(|m| m.id == pending.plugin_id)
+                    {
+                        merge_plugin_meta_attrs(&mut meta.attrs, &pending.object_attrs);
+                    }
+                    self.sections.push(pending.sec);
+                }
             }
         }
     }
@@ -289,6 +368,10 @@ pub fn parse_layout_template(
                         body.align = a;
                     }
                     body.title = non_empty_attr(&attrs, "title");
+                    body.tint = parse_tint_percent(
+                        html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                    );
+                    body.tint_color = non_empty_attr(&attrs, "tint-color");
                 }
                 "table" => {
                     if let Some(frame) = stack.last() {
@@ -308,7 +391,7 @@ pub fn parse_layout_template(
                     if frame.current_cell.is_some() {
                         continue;
                     }
-                    frame.flush_section();
+                    frame.flush_section(&mut plugin_widgets);
                     let sec = SectionDef {
                         id: non_empty_attr(&attrs, "id"),
                         kind: SectionKind::TableBody(Vec::new()),
@@ -334,11 +417,18 @@ pub fn parse_layout_template(
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
+                        plugin_widget_id: None,
                     };
                     if self_closing {
                         frame.sections.push(sec);
                     } else {
                         frame.current_tbody = Some(sec);
+                        frame.current_tbody_raw_attrs = attrs;
                     }
                 }
                 "widget" => {
@@ -370,11 +460,17 @@ pub fn parse_layout_template(
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
+                        plugin_widget_id: None,
                     };
                     if let Some(cell) = frame.current_cell.as_mut() {
                         cell.children.push(sec);
                     } else {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         frame.sections.push(sec);
                     }
                 }
@@ -405,6 +501,13 @@ pub fn parse_layout_template(
                             align: extract_html_align(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
+                            tint: parse_tint_percent(
+                                html_attr(&attrs, "tint")
+                                    .or_else(|| html_attr(&attrs, "tint-opacity")),
+                            ),
+                            tint_color: non_empty_attr(&attrs, "tint-color"),
+                            tint_id: None,
+                            plugin_widget_id: None,
                         };
                         frame.current_tbody = Some(sec);
                         frame.current_row = Some(RowTemplate {
@@ -414,6 +517,9 @@ pub fn parse_layout_template(
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                             active_token: non_empty_attr(&attrs, "active-token"),
+                            tint: None,
+                            tint_color: None,
+                            tint_id: None,
                             cells: Vec::new(),
                         });
                     }
@@ -441,6 +547,10 @@ pub fn parse_layout_template(
                             align: None,
                             data_if: None,
                             token: None,
+                            tint: None,
+                            tint_color: None,
+                            tint_id: None,
+                            plugin_widget_id: None,
                         });
                     }
                     let row = RowTemplate {
@@ -450,6 +560,11 @@ pub fn parse_layout_template(
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                         active_token: non_empty_attr(&attrs, "active-token"),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
                         cells: Vec::new(),
                     };
                     if !self_closing {
@@ -487,6 +602,12 @@ pub fn parse_layout_template(
                         scrollbar: parse_optional_bool_attr(html_attr(&attrs, "scrollbar")),
                         hr: None,
                         static_text: None,
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
+                        clock_id: None,
                         children: Vec::new(),
                     };
                     if self_closing {
@@ -505,6 +626,57 @@ pub fn parse_layout_template(
                     let obj_type = non_empty_attr(&attrs, "type")
                         .or_else(|| non_empty_attr(&attrs, "data-slot"));
                     let obj_data = non_empty_attr(&attrs, "data");
+                    if obj_type
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("plugin"))
+                    {
+                        let plugin_ref = non_empty_attr(&attrs, "name")
+                            .or_else(|| non_empty_attr(&attrs, "src"))
+                            .or(obj_data);
+                        if let Some(ref_name) = plugin_ref {
+                            if let Some((mut sec, mut meta)) = load_and_parse_plugin_fragment(
+                                &ref_name,
+                                user_config_dir,
+                                defaults_dir,
+                            ) {
+                                let plugin_id = meta.id.clone();
+                                if let Some(cell) = frame.current_cell.as_mut() {
+                                    apply_plugin_attr_overrides(&mut sec, &attrs);
+                                    merge_plugin_meta_attrs(&mut meta.attrs, &attrs);
+                                    if !plugin_widgets.iter().any(|p| p.id == meta.id) {
+                                        plugin_widgets.push(meta);
+                                    } else if let Some(existing) =
+                                        plugin_widgets.iter_mut().find(|p| p.id == plugin_id)
+                                    {
+                                        merge_plugin_meta_attrs(&mut existing.attrs, &attrs);
+                                    }
+                                    cell.children.push(sec);
+                                } else if frame.current_tbody.is_some() {
+                                    if !plugin_widgets.iter().any(|p| p.id == meta.id) {
+                                        plugin_widgets.push(meta);
+                                    }
+                                    frame.pending_direct_plugins.push(PendingDirectPlugin {
+                                        sec,
+                                        object_attrs: attrs,
+                                        plugin_id,
+                                    });
+                                } else if saw_body {
+                                    frame.flush_section(&mut plugin_widgets);
+                                    apply_plugin_attr_overrides(&mut sec, &attrs);
+                                    merge_plugin_meta_attrs(&mut meta.attrs, &attrs);
+                                    if !plugin_widgets.iter().any(|p| p.id == meta.id) {
+                                        plugin_widgets.push(meta);
+                                    } else if let Some(existing) =
+                                        plugin_widgets.iter_mut().find(|p| p.id == plugin_id)
+                                    {
+                                        merge_plugin_meta_attrs(&mut existing.attrs, &attrs);
+                                    }
+                                    frame.sections.push(sec);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let obj_width =
                         parse_size_spec(html_attr(&attrs, "width"), html_attr(&attrs, "flex"));
                     let obj_height =
@@ -513,15 +685,20 @@ pub fn parse_layout_template(
                     let obj_align = extract_html_align(&attrs);
                     let obj_overflow = parse_overflow(html_attr(&attrs, "overflow"));
                     let obj_data_if = non_empty_attr(&attrs, "data-if");
-                    let obj_token = non_empty_attr(&attrs, "token");
+                    let obj_token = non_empty_attr(&attrs, "token")
+                        .or_else(|| non_empty_attr(&attrs, "color-token"));
                     let obj_active_token = non_empty_attr(&attrs, "active-token");
                     let obj_border = parse_section_border(html_attr(&attrs, "border"));
                     let obj_title = non_empty_attr(&attrs, "title");
                     let obj_id = non_empty_attr(&attrs, "id");
                     let obj_scrollbar = parse_optional_bool_attr(html_attr(&attrs, "scrollbar"));
+                    let obj_tint = parse_tint_percent(
+                        html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                    );
+                    let obj_tint_color = non_empty_attr(&attrs, "tint-color");
                     let mut obj_attrs = std::collections::BTreeMap::new();
                     for key in [
-                        "font", "style", "text", "format", "seconds", "blink", "date",
+                        "font", "style", "text", "format", "seconds", "blink", "date", "timezone",
                     ] {
                         if let Some(val) = html_attr(&attrs, key) {
                             obj_attrs.insert(key.to_string(), val.to_string());
@@ -529,9 +706,13 @@ pub fn parse_layout_template(
                     }
 
                     if let Some(cell) = frame.current_cell.as_mut() {
+                        let no_tint_or_id_conflict = (obj_id.is_none() || cell.id.is_none())
+                            && (obj_tint.is_none() || cell.tint.is_none())
+                            && (obj_tint_color.is_none() || cell.tint_color.is_none());
                         if cell.slot.is_none()
                             && cell.children.is_empty()
                             && frame.cell_text_buf.trim().is_empty()
+                            && no_tint_or_id_conflict
                         {
                             cell.slot = obj_type;
                             cell.object_data = obj_data;
@@ -577,6 +758,12 @@ pub fn parse_layout_template(
                             if let Some(sb) = obj_scrollbar {
                                 cell.scrollbar = Some(sb);
                             }
+                            if cell.tint.is_none() {
+                                cell.tint = obj_tint;
+                            }
+                            if cell.tint_color.is_none() {
+                                cell.tint_color = obj_tint_color;
+                            }
                         } else {
                             let child_cell = CellDef {
                                 id: obj_id.clone(),
@@ -598,6 +785,8 @@ pub fn parse_layout_template(
                                 active_token: obj_active_token,
                                 border: obj_border,
                                 title: obj_title,
+                                tint: obj_tint,
+                                tint_color: obj_tint_color.clone(),
                                 ..CellDef::default()
                             };
                             cell.children.push(SectionDef {
@@ -623,10 +812,14 @@ pub fn parse_layout_template(
                                 align: obj_align,
                                 data_if: obj_data_if,
                                 token: obj_token,
+                                tint: None,
+                                tint_color: None,
+                                tint_id: None,
+                                plugin_widget_id: None,
                             });
                         }
                     } else if saw_body {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         let standalone_cell = CellDef {
                             id: obj_id.clone(),
                             slot: obj_type,
@@ -646,6 +839,8 @@ pub fn parse_layout_template(
                             active_token: obj_active_token,
                             border: obj_border,
                             title: obj_title,
+                            tint: None,
+                            tint_color: None,
                             ..CellDef::default()
                         };
                         frame.sections.push(SectionDef {
@@ -671,6 +866,10 @@ pub fn parse_layout_template(
                             align: obj_align,
                             data_if: obj_data_if,
                             token: obj_token,
+                            tint: obj_tint,
+                            tint_color: obj_tint_color,
+                            tint_id: None,
+                            plugin_widget_id: None,
                         });
                     }
                 }
@@ -712,10 +911,14 @@ pub fn parse_layout_template(
                                 align: None,
                                 data_if: non_empty_attr(&attrs, "data-if"),
                                 token: tok,
+                                tint: None,
+                                tint_color: None,
+                                tint_id: None,
+                                plugin_widget_id: None,
                             });
                         }
                     } else if saw_body {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         let tok = non_empty_attr(&attrs, "token");
                         frame.sections.push(SectionDef {
                             id: non_empty_attr(&attrs, "id"),
@@ -742,6 +945,10 @@ pub fn parse_layout_template(
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: tok,
+                            tint: None,
+                            tint_color: None,
+                            tint_id: None,
+                            plugin_widget_id: None,
                         });
                     }
                 }
@@ -765,17 +972,34 @@ pub fn parse_layout_template(
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: None,
+                            tint: None,
+                            tint_color: None,
+                            tint_id: None,
+                            plugin_widget_id: None,
                         };
                         if let Some(cell) = frame.current_cell.as_mut() {
                             cell.children.push(br_sec);
                         } else {
-                            frame.flush_section();
+                            frame.flush_section(&mut plugin_widgets);
                             frame.sections.push(br_sec);
                         }
                     }
                 }
+                "b" | "strong" | "i" | "em" | "u" | "s" | "del" | "strike" => {
+                    if !self_closing {
+                        if let Some(marker) = inline_html_to_bbcode(tag.as_str(), false) {
+                            if let Some(frame) = stack.last_mut() {
+                                if frame.current_cell.is_some() {
+                                    frame.cell_text_buf.push_str(marker);
+                                } else if frame.current_block_tag.is_some() {
+                                    frame.block_text_buf.push_str(marker);
+                                }
+                            }
+                        }
+                    }
+                }
                 "head" | "meta" | "link" | "style" | "script" | "colgroup" | "ul" | "ol"
-                | "span" | "b" | "strong" | "i" | "em" | "u" | "small" | "code" | "a" => {}
+                | "span" | "small" | "code" | "a" => {}
                 other_tag => {
                     if !saw_body {
                         continue;
@@ -811,6 +1035,12 @@ pub fn parse_layout_template(
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token").or(default_tok),
+                        tint: parse_tint_percent(
+                            html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
+                        ),
+                        tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
+                        plugin_widget_id: None,
                     };
                     let in_cell = stack.last().is_some_and(|f| f.current_cell.is_some());
                     if in_cell {
@@ -829,7 +1059,7 @@ pub fn parse_layout_template(
                             });
                         }
                     } else if let Some(frame) = stack.last_mut() {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         if self_closing {
                             frame.sections.push(sec);
                         } else {
@@ -851,7 +1081,7 @@ pub fn parse_layout_template(
                 "table" => {
                     if stack.len() > 1 && stack.last().is_some_and(|f| f.is_nested_table) {
                         if let Some(mut child) = stack.pop() {
-                            child.flush_section();
+                            child.flush_section(&mut plugin_widgets);
                             if let Some(parent_cell) =
                                 stack.last_mut().and_then(|f| f.current_cell.as_mut())
                             {
@@ -863,7 +1093,7 @@ pub fn parse_layout_template(
                 "td" | "th" | "col" => {
                     while stack.len() > 1 && stack.last().is_some_and(|f| !f.is_nested_table) {
                         if let Some(mut child) = stack.pop() {
-                            child.flush_section();
+                            child.flush_section(&mut plugin_widgets);
                             if let Some(parent_cell) =
                                 stack.last_mut().and_then(|f| f.current_cell.as_mut())
                             {
@@ -882,13 +1112,24 @@ pub fn parse_layout_template(
                 }
                 "row" => {
                     if let Some(frame) = stack.last_mut() {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                     }
                 }
                 "tbody" | "thead" | "tfoot" => {
                     if let Some(frame) = stack.last_mut() {
                         if frame.current_cell.is_none() {
-                            frame.flush_section();
+                            frame.flush_section(&mut plugin_widgets);
+                        }
+                    }
+                }
+                "b" | "strong" | "i" | "em" | "u" | "s" | "del" | "strike" => {
+                    if let Some(marker) = inline_html_to_bbcode(tag.as_str(), true) {
+                        if let Some(frame) = stack.last_mut() {
+                            if frame.current_cell.is_some() {
+                                frame.cell_text_buf.push_str(marker);
+                            } else if frame.current_block_tag.is_some() {
+                                frame.block_text_buf.push_str(marker);
+                            }
                         }
                     }
                 }
@@ -900,7 +1141,7 @@ pub fn parse_layout_template(
                     {
                         if stack.len() > 1 && stack.last().is_some_and(|f| !f.is_nested_table) {
                             if let Some(mut child) = stack.pop() {
-                                child.flush_section();
+                                child.flush_section(&mut plugin_widgets);
                                 if let Some(parent_cell) =
                                     stack.last_mut().and_then(|f| f.current_cell.as_mut())
                                 {
@@ -908,7 +1149,7 @@ pub fn parse_layout_template(
                                 }
                             }
                         } else if let Some(frame) = stack.last_mut() {
-                            frame.flush_section();
+                            frame.flush_section(&mut plugin_widgets);
                         }
                     }
                 }
@@ -930,7 +1171,7 @@ pub fn parse_layout_template(
 
     while stack.len() > 1 {
         if let Some(mut child) = stack.pop() {
-            child.flush_section();
+            child.flush_section(&mut plugin_widgets);
             if let Some(parent_cell) = stack.last_mut().and_then(|f| f.current_cell.as_mut()) {
                 parent_cell.children.extend(child.sections);
             } else if let Some(parent) = stack.last_mut() {
@@ -939,7 +1180,7 @@ pub fn parse_layout_template(
         }
     }
     if let Some(mut root) = stack.pop() {
-        root.flush_section();
+        root.flush_section(&mut plugin_widgets);
         body.sections = root.sections;
     }
 
@@ -954,13 +1195,488 @@ pub fn parse_layout_template(
         )));
     }
 
+    assign_fallback_tint_ids(&mut body);
+    assign_clock_ids(&mut body);
+
     Ok(LayoutTemplate {
         name,
         lang,
         dir: html_dir,
         title,
         body,
+        plugin_widgets,
     })
+}
+
+/// Extracts `{plugin:...}` script commands from a text string.
+fn extract_plugin_scripts(text: &str, out: &mut Vec<String>) {
+    let mut rest = text;
+    while let Some(start) = rest.find("{plugin:") {
+        let after = &rest[start + "{plugin:".len()..];
+        let mut depth = 1usize;
+        let mut end_idx = None;
+        for (idx, ch) in after.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_idx = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end_idx else {
+            break;
+        };
+        let script = after[..end].trim();
+        if !script.is_empty() && !out.iter().any(|s| s == script) {
+            out.push(script.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+}
+
+/// Resolves `<object type="plugin" name="..." />` from `<user_config_dir>/plugins/`
+/// or `<defaults_dir>/plugins/` and parses its `<div>` wrapper and inner elements.
+fn load_and_parse_plugin_fragment(
+    raw_name: &str,
+    user_config_dir: Option<&std::path::Path>,
+    defaults_dir: Option<&std::path::Path>,
+) -> Option<(SectionDef, super::ast::PluginWidgetMeta)> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return None;
+    }
+    let file_name = if trimmed.to_ascii_lowercase().ends_with(".html") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.html")
+    };
+    let mut comps = std::path::Path::new(&file_name).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {}
+        _ => return None,
+    }
+
+    let mut path_found = None;
+    for dir in [user_config_dir, defaults_dir].into_iter().flatten() {
+        let plugins_dir = dir.join("plugins");
+        let candidate = plugins_dir.join(&file_name);
+        if candidate.is_file() {
+            if let (Ok(canon_dir), Ok(canon_cand)) =
+                (plugins_dir.canonicalize(), candidate.canonicalize())
+            {
+                if canon_cand.starts_with(&canon_dir) {
+                    path_found = Some(canon_cand);
+                    break;
+                }
+            }
+        }
+    }
+    let path = path_found?;
+    let html = std::fs::read_to_string(&path).ok()?;
+    Some(parse_plugin_fragment(&file_name, &html))
+}
+
+/// Parses an HTML plugin fragment (typically `<div id="..." ...>...</div>`) into a
+/// [`SectionDef`] and [`super::ast::PluginWidgetMeta`].
+pub fn parse_plugin_fragment(
+    file_name: &str,
+    fragment_html: &str,
+) -> (SectionDef, super::ast::PluginWidgetMeta) {
+    let tokens = tokenize_html(fragment_html);
+    let stem = std::path::Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("plugin")
+        .trim()
+        .to_ascii_lowercase();
+
+    let mut plugin_id = stem.clone();
+    let mut div_attrs: Vec<(String, String)> = Vec::new();
+    let mut raw_attr_pairs: Vec<(String, String)> = Vec::new();
+    let mut saw_div = false;
+
+    let mut rows: Vec<RowTemplate> = Vec::new();
+    let mut scripts: Vec<String> = Vec::new();
+    let mut in_p = false;
+    let mut p_buf = String::new();
+    let mut p_token: Option<String> = None;
+    let mut p_align: Option<bashmenu_core::Align> = None;
+    let mut loose_buf = String::new();
+
+    let flush_loose = |buf: &mut String, rows: &mut Vec<RowTemplate>, scripts: &mut Vec<String>| {
+        let trimmed = buf.trim();
+        if !trimmed.is_empty() {
+            extract_plugin_scripts(trimmed, scripts);
+            rows.push(RowTemplate {
+                cells: vec![CellDef {
+                    static_text: Some(trimmed.to_string()),
+                    width: SizeSpec::Flex(1),
+                    ..CellDef::default()
+                }],
+                ..RowTemplate::default()
+            });
+        }
+        buf.clear();
+    };
+
+    for tok in tokens {
+        match tok {
+            HtmlToken::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
+                "div" if !saw_div => {
+                    saw_div = true;
+                    if let Some(id_val) = non_empty_attr(&attrs, "id") {
+                        plugin_id = id_val.to_ascii_lowercase();
+                    }
+                    for (k, v) in &attrs {
+                        if !k.eq_ignore_ascii_case("id") {
+                            div_attrs.push((k.clone(), v.clone()));
+                        }
+                    }
+                    raw_attr_pairs = attrs;
+                }
+                "br" => {
+                    if in_p {
+                        p_buf.push('\n');
+                    } else {
+                        flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                        rows.push(RowTemplate {
+                            cells: vec![CellDef {
+                                static_text: Some(String::new()),
+                                width: SizeSpec::Flex(1),
+                                ..CellDef::default()
+                            }],
+                            ..RowTemplate::default()
+                        });
+                    }
+                }
+                "hr" => {
+                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    rows.push(RowTemplate {
+                        cells: vec![CellDef {
+                            hr: Some(HrDef {
+                                char_expr: non_empty_attr(&attrs, "char"),
+                                length_expr: non_empty_attr(&attrs, "length"),
+                            }),
+                            width: SizeSpec::Flex(1),
+                            ..CellDef::default()
+                        }],
+                        ..RowTemplate::default()
+                    });
+                }
+                "p" => {
+                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    if !self_closing {
+                        in_p = true;
+                        p_buf.clear();
+                        p_token = non_empty_attr(&attrs, "token")
+                            .or_else(|| non_empty_attr(&attrs, "color-token"));
+                        p_align = extract_html_align(&attrs);
+                    }
+                }
+                _ => {}
+            },
+            HtmlToken::EndTag { name } => match name.as_str() {
+                "p" if in_p => {
+                    in_p = false;
+                    let trimmed = p_buf.trim();
+                    if !trimmed.is_empty() {
+                        extract_plugin_scripts(trimmed, &mut scripts);
+                        rows.push(RowTemplate {
+                            cells: vec![CellDef {
+                                static_text: Some(trimmed.to_string()),
+                                width: SizeSpec::Flex(1),
+                                token: p_token.take(),
+                                align: p_align.take().unwrap_or_default(),
+                                ..CellDef::default()
+                            }],
+                            ..RowTemplate::default()
+                        });
+                    }
+                    p_buf.clear();
+                }
+                "div" => {
+                    if in_p {
+                        in_p = false;
+                        let trimmed = p_buf.trim();
+                        if !trimmed.is_empty() {
+                            extract_plugin_scripts(trimmed, &mut scripts);
+                            rows.push(RowTemplate {
+                                cells: vec![CellDef {
+                                    static_text: Some(trimmed.to_string()),
+                                    width: SizeSpec::Flex(1),
+                                    token: p_token.take(),
+                                    align: p_align.take().unwrap_or_default(),
+                                    ..CellDef::default()
+                                }],
+                                ..RowTemplate::default()
+                            });
+                        }
+                        p_buf.clear();
+                    }
+                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                }
+                _ => {}
+            },
+            HtmlToken::Text(text) => {
+                if in_p {
+                    p_buf.push_str(&text);
+                } else {
+                    loose_buf.push_str(&text);
+                }
+            }
+            HtmlToken::Comment(_) => {}
+        }
+    }
+    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+
+    let height = parse_size_spec(
+        html_attr(&raw_attr_pairs, "height"),
+        html_attr(&raw_attr_pairs, "flex"),
+    );
+    let min_height =
+        html_attr(&raw_attr_pairs, "min-height").and_then(|v| v.trim().parse::<u16>().ok());
+    let max_height = parse_optional_size(html_attr(&raw_attr_pairs, "max-height"));
+    let border = parse_section_border(html_attr(&raw_attr_pairs, "border"));
+    let align = extract_html_align(&raw_attr_pairs);
+    let data_if = non_empty_attr(&raw_attr_pairs, "data-if");
+    let token = non_empty_attr(&raw_attr_pairs, "token")
+        .or_else(|| non_empty_attr(&raw_attr_pairs, "color-token"));
+    let tint = parse_tint_percent(
+        html_attr(&raw_attr_pairs, "tint").or_else(|| html_attr(&raw_attr_pairs, "tint-opacity")),
+    );
+    let tint_color = non_empty_attr(&raw_attr_pairs, "tint-color");
+
+    let sec = SectionDef {
+        id: Some(plugin_id.clone()),
+        kind: SectionKind::TableBody(rows),
+        height,
+        min_height,
+        max_height,
+        expanded_max_height: None,
+        scroll: ScrollMode::None,
+        wrap: None,
+        item_width: None,
+        visible_siblings: None,
+        border,
+        align,
+        data_if,
+        token,
+        tint,
+        tint_color,
+        tint_id: Some(plugin_id.clone()),
+        plugin_widget_id: Some(plugin_id.clone()),
+    };
+
+    let meta = super::ast::PluginWidgetMeta {
+        id: plugin_id,
+        name: file_name.to_string(),
+        attrs: div_attrs,
+        scripts,
+    };
+
+    (sec, meta)
+}
+
+/// Applies explicit layout/style attribute overrides (from an enclosing `<tbody>`
+/// or `<object type="plugin" ... />`) onto a parsed plugin [`SectionDef`].
+fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)]) {
+    if let Some(raw) = html_attr(attrs, "border") {
+        sec.border = parse_section_border(Some(raw));
+    }
+    if html_attr(attrs, "height").is_some() || html_attr(attrs, "flex").is_some() {
+        sec.height = parse_size_spec(html_attr(attrs, "height"), html_attr(attrs, "flex"));
+    }
+    if let Some(v) = html_attr(attrs, "min-height").and_then(|v| v.trim().parse::<u16>().ok()) {
+        sec.min_height = Some(v);
+    }
+    if html_attr(attrs, "max-height").is_some() {
+        sec.max_height = parse_optional_size(html_attr(attrs, "max-height"));
+    }
+    if html_attr(attrs, "expanded-max-height").is_some() {
+        sec.expanded_max_height = parse_optional_size(html_attr(attrs, "expanded-max-height"));
+    }
+    if let Some(a) = extract_html_align(attrs) {
+        sec.align = Some(a);
+    }
+    if let Some(v) = non_empty_attr(attrs, "data-if") {
+        sec.data_if = Some(v);
+    }
+    if let Some(v) = non_empty_attr(attrs, "token").or_else(|| non_empty_attr(attrs, "color-token"))
+    {
+        sec.token = Some(v);
+    }
+    if let Some(v) =
+        parse_tint_percent(html_attr(attrs, "tint").or_else(|| html_attr(attrs, "tint-opacity")))
+    {
+        sec.tint = Some(v);
+    }
+    if let Some(v) = non_empty_attr(attrs, "tint-color") {
+        sec.tint_color = Some(v);
+    }
+}
+
+/// Merges explicit layout/style attributes into [`PluginWidgetMeta::attrs`],
+/// skipping structural tags (`id`, `type`, `name`, `src`, `data`, `width`).
+fn merge_plugin_meta_attrs(meta_attrs: &mut Vec<(String, String)>, attrs: &[(String, String)]) {
+    for (k, v) in attrs {
+        if matches!(
+            k.to_ascii_lowercase().as_str(),
+            "id" | "type" | "name" | "src" | "data" | "width"
+        ) {
+            continue;
+        }
+        if let Some(existing) = meta_attrs
+            .iter_mut()
+            .find(|(ek, _)| ek.eq_ignore_ascii_case(k))
+        {
+            existing.1 = v.clone();
+        } else {
+            meta_attrs.push((k.clone(), v.clone()));
+        }
+    }
+}
+
+/// Assigns deterministic `tint_id` values (`"body"`, explicit lowercase `id`, or
+/// `"tint_1"`, `"tint_2"`, ...) to every HTML element that declares `tint`,
+/// `tint-opacity`, or `tint-color`.
+fn assign_fallback_tint_ids(body: &mut BodyDef) {
+    if body.tint.is_some() || body.tint_color.is_some() {
+        body.tint_id = Some("body".to_string());
+    }
+    let mut next_idx = 1usize;
+    fn resolve_tint_id(
+        explicit_id: Option<&str>,
+        has_tint: bool,
+        next_idx: &mut usize,
+    ) -> Option<String> {
+        if !has_tint {
+            return None;
+        }
+        if let Some(id) = explicit_id.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(id.to_ascii_lowercase());
+        }
+        let fallback = format!("tint_{}", *next_idx);
+        *next_idx += 1;
+        Some(fallback)
+    }
+    fn walk(sections: &mut [SectionDef], next_idx: &mut usize) {
+        for sec in sections {
+            sec.tint_id = resolve_tint_id(
+                sec.id.as_deref(),
+                sec.tint.is_some() || sec.tint_color.is_some(),
+                next_idx,
+            );
+            if let SectionKind::TableBody(rows) = &mut sec.kind {
+                for row in rows {
+                    row.tint_id = resolve_tint_id(
+                        row.id.as_deref(),
+                        row.tint.is_some() || row.tint_color.is_some(),
+                        next_idx,
+                    );
+                    for cell in &mut row.cells {
+                        cell.tint_id = resolve_tint_id(
+                            cell.id.as_deref(),
+                            cell.tint.is_some() || cell.tint_color.is_some(),
+                            next_idx,
+                        );
+                        walk(&mut cell.children, next_idx);
+                    }
+                }
+            }
+        }
+    }
+    walk(&mut body.sections, &mut next_idx);
+}
+
+/// Assigns deterministic, unique `clock_id` values (explicit lowercase `id`,
+/// or `"clock"`, `"clock_2"`, ...) to every `<object type="clock" ... />` cell.
+fn assign_clock_ids(body: &mut BodyDef) {
+    let mut used = std::collections::HashSet::<String>::new();
+    let mut next_unnamed = 1usize;
+
+    fn walk(
+        sections: &mut [SectionDef],
+        used: &mut std::collections::HashSet<String>,
+        next_unnamed: &mut usize,
+    ) {
+        for sec in sections {
+            if let SectionKind::TableBody(rows) = &mut sec.kind {
+                for row in rows {
+                    for cell in &mut row.cells {
+                        if cell.slot.as_deref() == Some("clock") {
+                            let base = cell
+                                .id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_ascii_lowercase);
+                            let resolved = match base {
+                                Some(b) => {
+                                    if used.insert(b.clone()) {
+                                        b
+                                    } else {
+                                        let mut suffix = 2usize;
+                                        loop {
+                                            let cand = format!("{b}_{suffix}");
+                                            if used.insert(cand.clone()) {
+                                                break cand;
+                                            }
+                                            suffix += 1;
+                                        }
+                                    }
+                                }
+                                None => loop {
+                                    let cand = if *next_unnamed == 1 {
+                                        "clock".to_string()
+                                    } else {
+                                        format!("clock_{}", *next_unnamed)
+                                    };
+                                    *next_unnamed += 1;
+                                    if used.insert(cand.clone()) {
+                                        break cand;
+                                    }
+                                },
+                            };
+                            cell.clock_id = Some(resolved);
+                        }
+                        walk(&mut cell.children, used, next_unnamed);
+                    }
+                }
+            }
+        }
+    }
+
+    walk(&mut body.sections, &mut used, &mut next_unnamed);
+}
+
+/// Maps supported inline HTML formatting tags to BBCode markers so both
+/// HTML tags (`<b>`, `<i>`, `<u>`, `<s>`, etc.) and BBCode (`[b]`, `[i]`,
+/// `[u]`, `[s]`) render consistently through `crate::bbcode::parse_bbcode_spans`.
+fn inline_html_to_bbcode(tag: &str, closing: bool) -> Option<&'static str> {
+    match (tag, closing) {
+        ("b" | "strong", false) => Some("[b]"),
+        ("b" | "strong", true) => Some("[/b]"),
+        ("i" | "em", false) => Some("[i]"),
+        ("i" | "em", true) => Some("[/i]"),
+        ("u", false) => Some("[u]"),
+        ("u", true) => Some("[/u]"),
+        ("s" | "del" | "strike", false) => Some("[s]"),
+        ("s" | "del" | "strike", true) => Some("[/s]"),
+        _ => None,
+    }
 }
 
 /// Performs a cursory structural lint verifying that `html` is a valid
@@ -1074,10 +1790,21 @@ pub fn load_layout_with_fallback(
     name: &str,
     custom_html: Option<&str>,
 ) -> (LayoutTemplate, Option<String>) {
+    load_layout_with_fallback_dirs(name, custom_html, None, None)
+}
+
+/// Like [`load_layout_with_fallback`], but resolves `<object type="plugin" ... />`
+/// fragments from `<user_config_dir>/plugins/` and `<defaults_dir>/plugins/`.
+pub fn load_layout_with_fallback_dirs(
+    name: &str,
+    custom_html: Option<&str>,
+    user_config_dir: Option<&std::path::Path>,
+    defaults_dir: Option<&std::path::Path>,
+) -> (LayoutTemplate, Option<String>) {
     let Some(html) = custom_html else {
         return (load_default_menu_layout(), None);
     };
-    match parse_layout_template(name, html) {
+    match parse_layout_template_with_dirs(name, html, user_config_dir, defaults_dir) {
         Ok(tpl) => (tpl, None),
         Err(err) => (
             load_default_menu_layout(),
@@ -1425,5 +2152,99 @@ pub fn load_themeedit_layout_with_fallback(
                 "ThemeEdit layout '{name}' error ({err}); fell back to built-in default"
             )),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_temp_plugin(dir: &std::path::Path, file_name: &str, html: &str) {
+        let plugins_dir = dir.join("plugins");
+        std::fs::create_dir_all(&plugins_dir).unwrap();
+        std::fs::write(plugins_dir.join(file_name), html).unwrap();
+    }
+
+    #[test]
+    fn tbody_plugin_merges_border_and_precedence() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bashmenu_parser_plugin_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        write_temp_plugin(
+            &tmp,
+            "otd.html",
+            r#"<div id="otd" height="3" tint="0%" token="text"><p>Hello</p></div>"#,
+        );
+        write_temp_plugin(
+            &tmp,
+            "sys.html",
+            r#"<div id="sys" height="auto"><p>Sys</p></div>"#,
+        );
+
+        // 1. Single <object type="plugin"> inside <tbody id="plugins" width="auto" border="theme">
+        //    collapses into the plugin section with border=Theme, id="otd" (not "plugins"),
+        //    preserves div height="3" (since tbody omitted height), and exposes border in meta.attrs.
+        let html_single = r#"
+        <html><body><table>
+          <tbody id="plugins" width="auto" border="theme">
+            <object type="plugin" name="otd.html" />
+          </tbody>
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("test", html_single, Some(&tmp), None).unwrap();
+        assert_eq!(tpl.body.sections.len(), 1);
+        let sec = &tpl.body.sections[0];
+        assert_eq!(sec.id.as_deref(), Some("otd"));
+        assert_eq!(sec.plugin_widget_id.as_deref(), Some("otd"));
+        assert_eq!(sec.border, SectionBorder::Theme);
+        assert_eq!(sec.height, SizeSpec::Fixed(3));
+        assert_eq!(sec.tint, Some(0));
+        let meta = tpl.plugin_widgets.iter().find(|p| p.id == "otd").unwrap();
+        assert!(meta
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "border" && v == "theme"));
+        assert!(!meta.attrs.iter().any(|(k, _)| k == "id" || k == "width"));
+
+        // 2. <object> overrides <tbody>, and explicit <tbody height="auto"> overrides <div height="3">.
+        let html_override = r#"
+        <html><body><table>
+          <tbody id="plugins" height="auto" border="theme">
+            <object type="plugin" name="otd.html" border="none" tint="25%" />
+          </tbody>
+        </table></body></html>"#;
+        let tpl2 =
+            parse_layout_template_with_dirs("test2", html_override, Some(&tmp), None).unwrap();
+        let sec2 = &tpl2.body.sections[0];
+        assert_eq!(sec2.border, SectionBorder::None);
+        assert_eq!(sec2.height, SizeSpec::Auto);
+        assert_eq!(sec2.tint, Some(25));
+        let meta2 = tpl2.plugin_widgets.iter().find(|p| p.id == "otd").unwrap();
+        assert!(meta2
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "border" && v == "none"));
+        assert!(meta2.attrs.iter().any(|(k, v)| k == "tint" && v == "25%"));
+
+        // 3. Multiple <object type="plugin"> inside one <tbody id="plugins" border="theme">
+        //    keep one outer <tbody> border and wrap both plugins as nested children.
+        let html_multi = r#"
+        <html><body><table>
+          <tbody id="plugins" border="theme">
+            <object type="plugin" name="otd.html" />
+            <object type="plugin" name="sys.html" />
+          </tbody>
+        </table></body></html>"#;
+        let tpl3 = parse_layout_template_with_dirs("test3", html_multi, Some(&tmp), None).unwrap();
+        assert_eq!(tpl3.body.sections.len(), 1);
+        let outer = &tpl3.body.sections[0];
+        assert_eq!(outer.id.as_deref(), Some("plugins"));
+        assert_eq!(outer.border, SectionBorder::Theme);
+        assert!(outer.has_nested_children());
+        let meta_otd3 = tpl3.plugin_widgets.iter().find(|p| p.id == "otd").unwrap();
+        assert!(!meta_otd3.attrs.iter().any(|(k, _)| k == "border"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

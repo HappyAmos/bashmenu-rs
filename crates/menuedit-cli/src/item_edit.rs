@@ -1744,34 +1744,48 @@ impl ItemEditModal {
             });
             let footer_y1 = foot_rect.y;
             let footer_y2 = foot_rect.y + 1;
-            if is_left_down && mouse.row == footer_y1 {
-                let w = inner.width / 4;
-                if mouse.column < inner.x + w {
-                    return ItemEditResult::ShowHelp;
-                } else if mouse.column < inner.x + w * 2 {
-                    return ItemEditResult::Save(Box::new(self.build_updated_item()));
-                } else if mouse.column < inner.x + w * 3 {
-                    return ItemEditResult::ChangeType;
-                } else {
-                    return ItemEditResult::ShowAscii;
-                }
-            } else if is_left_down && mouse.row == footer_y2 {
-                let w = inner.width / 3;
-                if mouse.column < inner.x + w {
-                    return ItemEditResult::ShowGlyphs;
-                } else if mouse.column < inner.x + w * 2 {
-                    return ItemEditResult::ShowPlaceholders;
-                } else {
-                    return ItemEditResult::Cancel;
+            if is_left_down
+                && mouse.column >= foot_rect.x
+                && mouse.column < foot_rect.x + foot_rect.width
+            {
+                if mouse.row == footer_y1 {
+                    let w = foot_rect.width / 4;
+                    if mouse.column < foot_rect.x + w {
+                        return ItemEditResult::ShowHelp;
+                    } else if mouse.column < foot_rect.x + w * 2 {
+                        return ItemEditResult::Save(Box::new(self.build_updated_item()));
+                    } else if mouse.column < foot_rect.x + w * 3 {
+                        return ItemEditResult::ChangeType;
+                    } else {
+                        return ItemEditResult::ShowAscii;
+                    }
+                } else if mouse.row == footer_y2 {
+                    let w = foot_rect.width / 3;
+                    if mouse.column < foot_rect.x + w {
+                        return ItemEditResult::ShowGlyphs;
+                    } else if mouse.column < foot_rect.x + w * 2 {
+                        return ItemEditResult::ShowPlaceholders;
+                    } else {
+                        return ItemEditResult::Cancel;
+                    }
                 }
             }
 
-            // Click inside form rows viewport
-            let form_start_y = inner.y + 2;
-            let footer_rows = 4;
-            let form_h = inner.height.saturating_sub(footer_rows + 2) as usize;
-            if mouse.row >= form_start_y && mouse.row < form_start_y + form_h as u16 {
-                let clicked_row = (mouse.row - form_start_y) as usize;
+            // Click inside form rows viewport using solved item-form slot
+            let form_rect = geom.slot("item-form").unwrap_or_else(|| {
+                Rect::new(
+                    inner.x,
+                    inner.y + 2,
+                    inner.width,
+                    inner.height.saturating_sub(6),
+                )
+            });
+            if mouse.row >= form_rect.y
+                && mouse.row < form_rect.y + form_rect.height
+                && mouse.column >= form_rect.x
+                && mouse.column < form_rect.x + form_rect.width
+            {
+                let clicked_row = (mouse.row - form_rect.y) as usize;
                 let form_lines = self.build_form_lines(inner.width);
                 let line_idx = self.scroll_offset + clicked_row;
                 if line_idx < form_lines.len() {

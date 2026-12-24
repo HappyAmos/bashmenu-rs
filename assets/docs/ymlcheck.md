@@ -44,7 +44,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-H`, `--layout` | `--html` | Validate any of the 19 app or modal layout templates (`layouts/*.html`). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-l`) are
 mutually exclusive.
@@ -89,7 +89,11 @@ mutually exclusive.
   `radio` `key` or `action`, and `inject_block` `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
-  ranges, `window` border keys, and `toast.style`.
+  ranges, `window` border keys, `toast.style`, `widget-clocks.<id>` settings
+  (`format`, `font` including `system`, `align`, `color-token`, and
+  `timezone`), and `widget-plugins.<id>` attributes
+  (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`, `tint-borders`,
+  `refresh`, and `align`).
 - **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates
   `leader_key` and shortcut key specifications against reserved-key rules,
   requires non-empty `description` on non-`builtin` entries, checks for

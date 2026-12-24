@@ -828,8 +828,8 @@ pub fn solve_modal_layout_slots(
                     });
                 }
             }
-            SolvedTreeNode::BorderBox { border, rect } => {
-                if rect.width > 0 && rect.height > 0 {
+            SolvedTreeNode::BorderBox { border, rect, .. } => {
+                if border != super::SectionBorder::None && rect.width > 0 && rect.height > 0 {
                     extra_items.push(ExtraLayoutItem::BorderBox { border, rect });
                 }
             }

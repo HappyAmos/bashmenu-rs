@@ -884,7 +884,7 @@ impl ClockModal {
             if w > 0 && r.height > 0 {
                 match self.state.tab {
                     ClockTab::Clock => {
-                        let info = "Fonts: led | led-bold | block | compact | tall";
+                        let info = "Fonts: mini | thin | led | led-bold | block | compact | tall";
                         let iw = info.len().min(w) as u16;
                         let ix = r.x + r.width.saturating_sub(iw) / 2;
                         buf.set_stringn(ix, r.y, info, w, styles.help_text);

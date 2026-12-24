@@ -125,8 +125,10 @@ enum FooterAction {
     ViewColors,
     /// Open dynamic macro placeholders reference
     PlaceholdersHelp,
-    /// Launch markdown preview pager
+    /// Launch markdown preview pager (safe, F6)
     MarkdownPreview,
+    /// Launch markdown preview pager with command macros enabled (unsafe, Shift+F6)
+    MarkdownPreviewUnsafe,
     /// Toggle line number gutter display
     ToggleLineno,
     /// Toggle soft-wrap text display
@@ -135,8 +137,10 @@ enum FooterAction {
     ToggleSpell,
     /// Open interactive spell check fix modal (F12)
     SpellFix,
-    /// Open Markdown syntax reference modal
+    /// Open Markdown syntax reference modal (F8)
     MarkdownReference,
+    /// Open HTML & Layout reference documentation (Shift+F8)
+    HtmlLayoutReference,
     /// Create a new untitled editor tab
     NewTab,
     /// Open file browser modal
@@ -1237,10 +1241,11 @@ fn main() -> Result<()> {
                             ("F4 Colors", FooterAction::ViewColors),
                             ("F5 Macros", FooterAction::PlaceholdersHelp),
                             ("F6 MD", FooterAction::MarkdownPreview),
+                            ("⇧F6 MD!", FooterAction::MarkdownPreviewUnsafe),
                             ("F7 Lineno", FooterAction::ToggleLineno),
                             ("F8 MD Ref", FooterAction::MarkdownReference),
+                            ("⇧F8 HTML", FooterAction::HtmlLayoutReference),
                             ("F9 Wrap", FooterAction::ToggleWrap),
-                            ("F10 Spell", FooterAction::ToggleSpell),
                         ];
                         let labels_r1: Vec<&str> = items_r1.iter().map(|(lbl, _)| *lbl).collect();
                         let (line_r1, ranges_r1) =
@@ -1266,6 +1271,7 @@ fn main() -> Result<()> {
                     if help_rect.height >= 2 && legend_avail_w > 0 {
                         let row2_y = help_rect.y + 1;
                         let items_r2 = [
+                            ("F10 Spell", FooterAction::ToggleSpell),
                             ("F12 Fix", FooterAction::SpellFix),
                             ("^N Tab", FooterAction::NewTab),
                             ("^O Open", FooterAction::OpenFile),
@@ -1573,14 +1579,49 @@ fn main() -> Result<()> {
                             );
                             continue;
                         }
-                        KeyCode::F(8) => {
-                            active_modal = ActiveModal::MarkdownReference(
-                                HelpModal::new(
-                                    t!("bashedit.markdown_ref_title"),
-                                    &markdown_reference_text(),
-                                )
-                                .with_last_col_bbcode(true),
-                            );
+                        KeyCode::F(8)
+                            if k.modifiers == KeyModifiers::NONE
+                                || k.modifiers == KeyModifiers::SHIFT =>
+                        {
+                            if k.modifiers.contains(KeyModifiers::SHIFT) {
+                                if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                    &mut guard,
+                                    "layouts.md",
+                                    Some(active_theme_name),
+                                ) {
+                                    let doc = load_tool_doc_markdown("layouts.md");
+                                    active_modal = ActiveModal::HelpManual(HelpModal::new(
+                                        t!("bashedit.html_layout_ref_title"),
+                                        &doc,
+                                    ));
+                                }
+                            } else {
+                                active_modal = ActiveModal::MarkdownReference(
+                                    HelpModal::new(
+                                        t!("bashedit.markdown_ref_title"),
+                                        &markdown_reference_text(),
+                                    )
+                                    .with_last_col_bbcode(true),
+                                );
+                            }
+                            continue;
+                        }
+                        KeyCode::F(20) => {
+                            // Legacy terminal / VT220 / xterm fallback for Shift+F8 (8 + 12):
+                            // On bare Linux virtual consoles, `linux_tty_input` already normalizes
+                            // both modern offset-12 (\x1b[34~) and legacy offset-10 (\x1b[32~)
+                            // directly to `KeyCode::F(8)` + `KeyModifiers::SHIFT`.
+                            if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                &mut guard,
+                                "layouts.md",
+                                Some(active_theme_name),
+                            ) {
+                                let doc = load_tool_doc_markdown("layouts.md");
+                                active_modal = ActiveModal::HelpManual(HelpModal::new(
+                                    t!("bashedit.html_layout_ref_title"),
+                                    &doc,
+                                ));
+                            }
                             continue;
                         }
                         KeyCode::F(9) => {
@@ -2249,6 +2290,15 @@ fn main() -> Result<()> {
                                             false,
                                         );
                                     }
+                                    FooterAction::MarkdownPreviewUnsafe => {
+                                        launch_markdown_preview(
+                                            &mut guard,
+                                            &tabs[active_tab_idx],
+                                            &config,
+                                            Some(active_theme_name),
+                                            true,
+                                        );
+                                    }
                                     FooterAction::ToggleLineno => {
                                         show_line_numbers = !show_line_numbers;
                                         tabs[active_tab_idx].status_message = t!(
@@ -2316,6 +2366,19 @@ fn main() -> Result<()> {
                                             )
                                             .with_last_col_bbcode(true),
                                         );
+                                    }
+                                    FooterAction::HtmlLayoutReference => {
+                                        if !bashmenu_tui::open_tool_doc_in_bmpager(
+                                            &mut guard,
+                                            "layouts.md",
+                                            Some(active_theme_name),
+                                        ) {
+                                            let doc = load_tool_doc_markdown("layouts.md");
+                                            active_modal = ActiveModal::HelpManual(HelpModal::new(
+                                                t!("bashedit.html_layout_ref_title"),
+                                                &doc,
+                                            ));
+                                        }
                                     }
                                     FooterAction::NewTab => {
                                         tabs.push(EditorBuffer::new_empty());
@@ -2838,10 +2901,23 @@ fn handle_active_modal(
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| "buffer".to_string());
                     let is_running = is_pid_running(header.pid);
-                    let (dialog_w, dialog_h, _, _, _) =
+                    let (dialog_w, dialog_h, _, info_lines2, opt_lines) =
                         compute_swap_recovery_layout(area, &file_display, header.pid, is_running);
-                    let inner = bashmenu_tui::compute_modal_inner(area, dialog_w, dialog_h);
-                    if bashmenu_tui::is_close_button_clicked(inner, m.row, m.column) {
+                    let modal_layout =
+                        bashmenu_tui::active_modal_layout(bashmenu_tui::ModalLayoutKind::Universal);
+                    let modal_flags = bashmenu_tui::ModalEvalFlags::default();
+                    let geom = bashmenu_tui::solve_modal_in_area(
+                        area,
+                        dialog_w,
+                        dialog_h,
+                        &modal_layout,
+                        &modal_flags,
+                    );
+                    if bashmenu_tui::is_window_close_button_clicked(
+                        geom.window_rect,
+                        m.row,
+                        m.column,
+                    ) {
                         tabs[*tab_idx].cleanup_swap();
                         if tabs.len() == 1 {
                             tabs.clear();
@@ -2856,10 +2932,17 @@ fn handle_active_modal(
                             return true;
                         }
                     }
-                    if m.row == inner.y + 4 {
-                        let rel_x = m.column.saturating_sub(inner.x + 2) as usize;
-                        let opts =
-                            "Press: [R]ecover edits  [D]elete swap  [O]pen read-only  [Q]uit";
+                    let inner = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+                    let opt_start_y = inner.y + 3 + info_lines2.len() as u16;
+                    let opt_end_y = opt_start_y + opt_lines.len() as u16;
+                    if m.row >= opt_start_y
+                        && m.row < opt_end_y
+                        && m.column > inner.x
+                        && m.column < inner.x + inner.width.saturating_sub(1)
+                    {
+                        let opt_row = (m.row - opt_start_y) as usize;
+                        let rel_x = (m.column - (inner.x + 1)) as usize;
+                        let opts = opt_lines.get(opt_row).map(|s| s.as_str()).unwrap_or("");
                         if let Some(pos) = opts.find("[R]") {
                             if rel_x >= pos && rel_x < pos + 16 {
                                 let tab = &mut tabs[*tab_idx];
@@ -2891,7 +2974,7 @@ fn handle_active_modal(
                             }
                         }
                         if let Some(pos) = opts.find("[Q]") {
-                            if rel_x >= pos {
+                            if rel_x >= pos && rel_x < pos + 6 {
                                 tabs[*tab_idx].cleanup_swap();
                                 if tabs.len() == 1 {
                                     tabs.clear();
@@ -3446,5 +3529,15 @@ mod tests {
         }
         assert_eq!(tab.lines[0], "color: #12abef # end");
         assert_eq!(tab.cursor_col, 14);
+    }
+
+    #[test]
+    fn test_load_html_layout_reference_markdown() {
+        let doc = load_tool_doc_markdown("layouts.md");
+        assert!(
+            doc.contains("BashMenu HTML Layouts Reference"),
+            "Expected layouts.md heading, got: {}",
+            doc.lines().next().unwrap_or_default()
+        );
     }
 }

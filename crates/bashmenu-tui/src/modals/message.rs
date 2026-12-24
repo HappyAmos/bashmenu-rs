@@ -108,11 +108,17 @@ impl MessageModal {
     /// Handles mouse scroll and scrollbar clicks. Returns `true` when dismissed.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> bool {
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
+        let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
+        let geom = super::frame::solve_modal_in_area(area, dialog_w, dialog_h, &layout, &flags);
         let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
-        let content_h = inner.height.saturating_sub(3) as usize;
-        let avail_inner_w = inner.width.saturating_sub(4) as usize;
+        let body_rect = geom.slot("modal-body").unwrap_or(geom.inner_rect);
+        let avail_inner_w = body_rect.width.saturating_sub(2) as usize;
+        let top_pad: u16 = if body_rect.height > 2 { 1 } else { 0 };
+        let content_h = body_rect.height.saturating_sub(top_pad) as usize;
         let total_lines = parse_markdown_message_lines(&self.message, avail_inner_w, None).len();
         let max_scroll = total_lines.saturating_sub(content_h);
+        let has_scrollbar = geom.slot_scrollbar("modal-body", true);
         self.last_max_scroll.set(Some(max_scroll));
         self.last_content_h.set(Some(content_h));
 
@@ -126,9 +132,9 @@ impl MessageModal {
                 false
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                if total_lines > content_h && content_h > 0 && inner.width >= 4 {
+                if has_scrollbar && total_lines > content_h && content_h > 0 && inner.width >= 4 {
                     let sb_x = inner.x + inner.width.saturating_sub(1);
-                    let content_start_y = inner.y + 1;
+                    let content_start_y = body_rect.y + top_pad;
                     let content_end_y = content_start_y + content_h as u16;
                     if mouse.column == sb_x
                         && mouse.row >= content_start_y
@@ -166,9 +172,14 @@ impl MessageModal {
                 true
             }
             MouseEventKind::Drag(MouseButton::Left) => {
-                if total_lines > content_h && content_h >= 3 && inner.width >= 4 && max_scroll > 0 {
+                if has_scrollbar
+                    && total_lines > content_h
+                    && content_h >= 3
+                    && inner.width >= 4
+                    && max_scroll > 0
+                {
                     let sb_x = inner.x + inner.width.saturating_sub(1);
-                    let content_start_y = inner.y + 1;
+                    let content_start_y = body_rect.y + top_pad;
                     let content_end_y = content_start_y + content_h as u16;
                     if mouse.column == sb_x
                         && mouse.row > content_start_y

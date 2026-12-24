@@ -200,6 +200,7 @@ bashedit:
   help_manual_title: "دليل BashEdit"
   placeholders_title: "العناصر النائبة والماكرو المتاحة"
   markdown_ref_title: "مرجع صيغة Markdown"
+  html_layout_ref_title: "مرجع HTML والتخطيطات"
 
 menuedit:
   inspector_title: "فاحص العنصر"
@@ -644,7 +645,7 @@ help:
     | {{command:<cmd>}} / {{cmd:<cmd>}} | ينفّذ أمر صدفة (تخزين مؤقت 30 ثانية) ويدرج المخرجات |
     | {{installed:<name>}} | فحص أصلي مباشر دون تخزين مؤقت لملف تنفيذي في PATH أو مسار (`true` / `false`، آمن في `--local` و`F6`) |
     | {{usergroup:user="<u>":group="<g>"}} | فحص أصلي مباشر دون تخزين مؤقت لعضوية مجموعة Unix (`user=` اختياري، يعيد `true` / `false`، آمن في `--local` و`F6`) |
-    | {{<placeholder>:if-true-text="...":if-false-text="..."}} | يحوّل القيم المنطقية (`true`/`false`, `yes`/`no`, `1`/`0`) إلى نص مخصص؛ استخدم أحدهما أو كليهما (`""` = فارغ) |
+    | {{<placeholder>:if-true-text="...":if-false-text="..."}} | يحوّل القيم المنطقية (`true`/`false`, `yes`/`no`, `1`/`0`) أو رمز خروج `{{command:...}}`/`{{cmd:...}}` (`0`/غير صفري إذا لم يكن المخرج منطقياً) إلى نص مخصص؛ استخدم أحدهما أو كليهما (`""` = فارغ) |
     | {{toast:SECONDS:"MESSAGE"}} | يعرض إشعاراً منبثقاً غير حاجز |
     | {{nf:<char>:<hex>:<emoji>}} | رمز تكيّفي من Nerd Font / Unicode / Emoji |
     | {{app.<key.path>}} | مفتاح إعدادات في bashmenu.yml (مثل {{app.theme}}) |

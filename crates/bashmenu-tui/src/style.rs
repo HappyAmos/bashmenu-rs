@@ -380,6 +380,14 @@ pub struct ResolvedThemeStyles {
     pub display_shortcuts: bool,
     /// Whether menu dividers are shown by default for this theme
     pub display_dividers: bool,
+    /// Whether HTML section `tint` overlays also cover section border glyphs (defaults to `true`)
+    pub tint_borders: bool,
+    /// Per-ID HTML section tint overrides resolved from `Theme::tints` (lowercase keys)
+    pub tints: HashMap<String, bashmenu_core::TintConfig>,
+    /// Per-theme `<object type="clock" />` widget overrides resolved from `Theme::widget_clocks` (lowercase keys)
+    pub widget_clocks: std::collections::BTreeMap<String, bashmenu_core::WidgetClockConfig>,
+    /// Per-theme `<object type="plugin" />` widget overrides resolved from `Theme::widget_plugins` (lowercase keys)
+    pub widget_plugins: std::collections::BTreeMap<String, bashmenu_core::WidgetPluginConfig>,
     /// Resolved box-drawing glyphs for window borders
     pub borders: ResolvedWindowBorders,
     /// Visual layout style for toast notification popups
@@ -466,6 +474,10 @@ impl Default for ResolvedThemeStyles {
             display_icons: true,
             display_shortcuts: true,
             display_dividers: true,
+            tint_borders: true,
+            tints: HashMap::new(),
+            widget_clocks: std::collections::BTreeMap::new(),
+            widget_plugins: std::collections::BTreeMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -535,6 +547,10 @@ impl ResolvedThemeStyles {
             display_icons: true,
             display_shortcuts: true,
             display_dividers: true,
+            tint_borders: true,
+            tints: HashMap::new(),
+            widget_clocks: std::collections::BTreeMap::new(),
+            widget_plugins: std::collections::BTreeMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -568,6 +584,87 @@ impl ResolvedThemeStyles {
         } else {
             base_style.add_modifier(Modifier::REVERSED)
         }
+    }
+
+    /// Resolves effective `(opacity, color, tint_borders)` for an HTML tintable
+    /// `id`, letting theme overrides (`self.tints`) win over HTML attributes.
+    pub fn resolve_tint_for_id(
+        &self,
+        tint_id: Option<&str>,
+        html_opacity: Option<u8>,
+        html_color: Option<&str>,
+    ) -> (u8, Color, bool) {
+        let ov = tint_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|id| self.tints.get(&id.to_ascii_lowercase()));
+        let opacity = ov
+            .and_then(|c| c.opacity)
+            .or(html_opacity)
+            .unwrap_or(0)
+            .min(100);
+        let color_str = ov.and_then(|c| c.color.as_deref()).or(html_color);
+        let color = crate::layout::resolve_tint_color(self, color_str);
+        let tint_borders = ov.and_then(|c| c.tint_borders).unwrap_or(self.tint_borders);
+        (opacity, color, tint_borders)
+    }
+
+    /// Looks up per-theme overrides for a clock widget (`widget-clocks.<id>`).
+    pub fn widget_clock_for(
+        &self,
+        clock_id: Option<&str>,
+    ) -> Option<&bashmenu_core::WidgetClockConfig> {
+        let key = clock_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("clock")
+            .to_ascii_lowercase();
+        self.widget_clocks.get(&key)
+    }
+
+    /// Looks up a per-theme attribute override for a plugin widget (`widget-plugins.<id>.<attr>`).
+    pub fn plugin_widget_attr(&self, plugin_id: &str, attr: &str) -> Option<&str> {
+        let wp = self
+            .widget_plugins
+            .get(&plugin_id.trim().to_ascii_lowercase())?;
+        if let Some(val) = wp.attrs.get(attr) {
+            return Some(val.as_str());
+        }
+        wp.attrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(attr))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Resolves effective `(opacity, tint_color, tint_borders)` for a plugin widget section,
+    /// letting `widget-plugins.<id>` overrides win over the HTML fragment `<div>` defaults.
+    pub fn resolve_plugin_tint_for_id(
+        &self,
+        plugin_id: &str,
+        html_opacity: Option<u8>,
+        html_color: Option<&str>,
+    ) -> (u8, Color, bool) {
+        let ov_opacity = self
+            .plugin_widget_attr(plugin_id, "tint")
+            .or_else(|| self.plugin_widget_attr(plugin_id, "tint-opacity"))
+            .and_then(|raw| {
+                let s = raw.trim().strip_suffix('%').unwrap_or(raw).trim();
+                s.parse::<u16>().ok().map(|v| v.min(100) as u8)
+            });
+        let opacity = ov_opacity.or(html_opacity).unwrap_or(0).min(100);
+        let color_str = self
+            .plugin_widget_attr(plugin_id, "tint-color")
+            .or(html_color);
+        let color = crate::layout::resolve_tint_color(self, color_str);
+        let tint_borders = self
+            .plugin_widget_attr(plugin_id, "tint-borders")
+            .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            })
+            .unwrap_or(self.tint_borders);
+        (opacity, color, tint_borders)
     }
 
     /// Returns a crisp monochrome fallback theme (white/gray/black only) used
@@ -1171,6 +1268,31 @@ impl ResolvedThemeStyles {
         resolved.display_icons = theme.display_icons.unwrap_or(true);
         resolved.display_shortcuts = theme.display_shortcuts.unwrap_or(true);
         resolved.display_dividers = theme.display_dividers.unwrap_or(true);
+        resolved.tint_borders = theme.tint_borders.unwrap_or(true);
+        if let Some(tints) = &theme.tints {
+            for (k, v) in tints {
+                let key = k.trim().to_ascii_lowercase();
+                if !key.is_empty() {
+                    resolved.tints.insert(key, v.clone());
+                }
+            }
+        }
+        if let Some(wc_map) = &theme.widget_clocks {
+            for (clock_id, wc) in wc_map {
+                let norm = clock_id.trim().to_ascii_lowercase();
+                if !norm.is_empty() && !wc.is_empty() {
+                    resolved.widget_clocks.insert(norm, wc.clone());
+                }
+            }
+        }
+        if let Some(wp_map) = &theme.widget_plugins {
+            for (plugin_id, wp) in wp_map {
+                let norm = plugin_id.trim().to_ascii_lowercase();
+                if !norm.is_empty() && !wp.is_empty() {
+                    resolved.widget_plugins.insert(norm, wp.clone());
+                }
+            }
+        }
 
         // Divider configuration
         if let Some(div) = &theme.divider {

@@ -1851,7 +1851,7 @@ impl MarkdownRenderer {
 
 /// Fast magic-byte pre-check returning `true` only when `bytes` plausibly
 /// contains an SVG or gzipped SVGZ document. Prevents raster formats (PNG,
-/// JPEG, GIF, WebP) from triggering expensive `svg_fontdb()` system font scans.
+/// JPEG, GIF, WebP) from triggering expensive `svg_resolvers()` system font scans.
 fn looks_like_svg(bytes: &[u8]) -> bool {
     if bytes.len() < 4 {
         return false;
@@ -2442,33 +2442,38 @@ fn write_remote_image_cache(cache_dir: &Path, hash_hex: &str, cache_path: &Path,
     }
 }
 
-/// Shared lazily-loaded system font database for SVG `<text>` rendering.
-fn svg_fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
-    static DB: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> =
-        std::sync::OnceLock::new();
-    std::sync::Arc::clone(DB.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        // Ensure generic CSS font families (e.g. `sans-serif` used by shields.io)
-        // always resolve even on minimal Linux systems.
-        let first_family = db
-            .faces()
-            .find_map(|f| f.families.first().map(|(name, _)| name.clone()));
-        if let Some(first_family) = first_family {
-            let preferred_sans = ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial"]
-                .into_iter()
-                .find(|cand| {
-                    db.faces()
-                        .any(|f| f.families.iter().any(|(n, _)| n == cand))
-                })
-                .map(String::from)
-                .unwrap_or_else(|| first_family.clone());
-            db.set_sans_serif_family(&preferred_sans);
-            db.set_serif_family(&preferred_sans);
-            db.set_monospace_family(&first_family);
-        }
-        std::sync::Arc::new(db)
-    }))
+/// Shared lazily-loaded system font resolver for SVG `<text>` rendering.
+fn svg_resolvers() -> resvg::usvg::Resolvers<'static> {
+    static RESOLVER: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
+    let font = RESOLVER.get_or_init(|| {
+        resvg::usvg::FontdbResolver::new(|| {
+            let mut db = resvg::usvg::fontdb::Database::new();
+            db.load_system_fonts();
+            // Ensure generic CSS font families (e.g. `sans-serif` used by shields.io)
+            // always resolve even on minimal Linux systems.
+            let first_family = db
+                .faces()
+                .find_map(|f| f.families.first().map(|(name, _)| name.clone()));
+            if let Some(first_family) = first_family {
+                let preferred_sans = ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial"]
+                    .into_iter()
+                    .find(|cand| {
+                        db.faces()
+                            .any(|f| f.families.iter().any(|(n, _)| n == cand))
+                    })
+                    .map(String::from)
+                    .unwrap_or_else(|| first_family.clone());
+                db.set_sans_serif_family(&preferred_sans);
+                db.set_serif_family(&preferred_sans);
+                db.set_monospace_family(&first_family);
+            }
+            db
+        })
+    });
+    resvg::usvg::Resolvers {
+        font,
+        ..Default::default()
+    }
 }
 
 /// Extracted text segment from a badge-like SVG (`shields.io`, GitHub Actions, etc.).
@@ -2528,11 +2533,9 @@ fn collect_svg_text_segments(group: &resvg::usvg::Group, out: &mut Vec<SvgBadgeS
 /// (`▄` top cap, bold TrueColor terminal text middle row, `▀` bottom cap) using
 /// the exact background and foreground colors sampled from the SVG.
 fn try_render_svg_badge(bytes: &[u8]) -> Option<([String; 3], usize)> {
-    let opt = resvg::usvg::Options {
-        fontdb: svg_fontdb(),
-        ..Default::default()
-    };
-    let tree = resvg::usvg::Tree::from_data(bytes, &opt).ok()?;
+    let opt = resvg::usvg::Options::default();
+    let resolvers = svg_resolvers();
+    let tree = resvg::usvg::Tree::from_data(bytes, &opt, &resolvers).ok()?;
     let size = tree.size();
     let w = size.width();
     let h = size.height();
@@ -2711,11 +2714,9 @@ fn decode_image_or_svg_for_kitty(
             (out, target_w, target_h)
         }
     } else {
-        let opt = resvg::usvg::Options {
-            fontdb: svg_fontdb(),
-            ..Default::default()
-        };
-        let tree = resvg::usvg::Tree::from_data(bytes, &opt).ok()?;
+        let opt = resvg::usvg::Options::default();
+        let resolvers = svg_resolvers();
+        let tree = resvg::usvg::Tree::from_data(bytes, &opt, &resolvers).ok()?;
         let size = tree.size();
         let (target_w, target_h) = fit_dims(size.width() as f64, size.height() as f64);
         let mut pixmap = resvg::tiny_skia::Pixmap::new(target_w, target_h)?;
@@ -2785,11 +2786,9 @@ fn decode_image_or_svg(bytes: &[u8], max_cols: usize, max_rows: usize) -> Option
         return Some(resized.to_rgba8());
     }
 
-    let opt = resvg::usvg::Options {
-        fontdb: svg_fontdb(),
-        ..Default::default()
-    };
-    let tree = resvg::usvg::Tree::from_data(bytes, &opt).ok()?;
+    let opt = resvg::usvg::Options::default();
+    let resolvers = svg_resolvers();
+    let tree = resvg::usvg::Tree::from_data(bytes, &opt, &resolvers).ok()?;
     let size = tree.size();
     let (target_w, target_h) = compute_target_dimensions(
         size.width() as f64,

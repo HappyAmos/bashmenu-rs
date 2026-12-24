@@ -43,9 +43,10 @@ the wrong screen.
      `shortcut`, `label`, `tag`), `<tbody id="active_tag">` (`active_tag`),
      `<tbody id="plugins">` (`plugin_row`), `<tbody id="gutter">` (`help`,
      `status`), or separate `<tbody id="status">` and `<tbody id="help">`.
-   - **Built-in presets:** `menu.html`, `menu-rtl.html`, `menu-top-status.html`,
-     `menu-carousel-v.html`, `menu-carousel-v-centered.html`,
-     `menu-carousel-h.html`, and `menu-carousel-h-centered.html`.
+   - **Built-in presets:** `menu.html`, `menu-centered.html`, `menu-clock.html`,
+     `menu-compact.html`, `menu-minimal.html`, `menu-rtl.html`,
+     `menu-split.html`, `menu-tag-below.html`, `menu-top-status.html`,
+     `menu-carousel-v-centered.html`, and `menu-carousel-h-centered.html`.
 2. **`bashmenu-notes` (`note-layout.html`)**
    - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
    - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
@@ -107,7 +108,8 @@ primary signature slot (listed first below):
 ## 3. Valid HTML Tags & Arbitrary Extra HTML
 
 - **Document & window root:** `<!DOCTYPE html>`, `<html>` (`lang`, `dir`),
-  `<head>`, `<title>`, and `<body>`.
+  `<head>`, `<title>` (HTML document metadata only—never rendered on screen),
+  and `<body>`.
 - **Table structure:** `<table>`, `<tbody>` (also `<thead>`, `<tfoot>`), `<tr>`
   (or standalone `<row>`), and `<td>` (also `<th>`, `<col>`).
 - **Widget & rule tags:** `<object />` (modal slot placeholders), `<hr />`
@@ -120,7 +122,16 @@ primary signature slot (listed first below):
   which default to `token="title"`), static text rows (`<p>`, `<div>`, or
   plain text inside `<td>...</td>`), spacer columns or rows, and bordered
   `<tbody>` wrapper boxes are all solved and drawn alongside your app or modal
-  slots.
+  slots. In `menu*.html` layouts, static `<td>...</td>` cells expand
+  `{menu.*}`, `{locale.<key>}`, and safe BashMenu placeholders (with
+  `{command:...}` / `{cmd:...}` blocked).
+- **Inline HTML & BBCode in static cells:** Static text cells (`<td>...</td>`,
+  `<p>...</p>`, `<div>...</div>`, and headings `<h1>`–`<h6>`) support both
+  BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, etc.) and inline
+  HTML formatting tags: `<b>` / `<strong>` (bold), `<i>` / `<em>` (italic),
+  `<u>` (underline), and `<s>` / `<del>` / `<strike>` (strikethrough). Visible
+  width strips formatting tags before calculating `align` placement and
+  `width="auto"` column sizing.
 
 ```html
 <tbody id="banner" height="auto" border="rounded">
@@ -147,6 +158,8 @@ primary signature slot (listed first below):
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal placement when `max-width` is smaller than screen. |
 | `dir` | `ltr`, `rtl`, `{locale.dir}` | Reading direction override (mirrors columns when `rtl`). |
 | `title` | string or macro | Optional window title override. |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for the window (alias: `tint-opacity`, clamped to `0..=100`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
 ### `<tbody>` Attributes
 
@@ -166,6 +179,64 @@ primary signature slot (listed first below):
 | `item-width` | integer (`>= 6`) | Target column width per item in `horizontal-carousel` (default `24`). |
 | `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content. |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this section (alias: `tint-opacity`, clamped to `0..=100`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
+
+- **Background tint (`tint` / `tint-opacity` and `tint-color`):**
+  - **Supported elements:** Works on `<body>`, `<tbody>` / `<thead>` / `<tfoot>`,
+    `<tr>`, `<td>` / `<th>` / `<col>`, `<widget>`, standalone `<row>`,
+    `<object>`, and generic block tags inside `<body>` (such as `<div>`,
+    `<section>`, `<header>`, `<footer>`, and `<h1>`–`<h6>`). Inline text tags
+    (`<span>`, `<a>`, `<code>`, etc.) and `<table>` wrappers remain unaffected.
+  - **With wallpaper:** Half-block wallpapers blend each non-highlighted cell
+    (`upper`, `lower`, and `avg_bg`) toward `tint-color` by `tint`%.
+    Full-resolution wallpapers are also tinted in **Kitty Graphics Protocol**
+    terminals (`Kitty`, `Ghostty`, `WezTerm` — baked into the uploaded PNG with
+    automatic cache invalidation) and in **Linux `/dev/fb0` image mode**
+    (`-i` / `--image` — blended directly onto the framebuffer wallpaper slice).
+  - **Without wallpaper:** Blends `theme.background` toward `tint-color` by
+    `tint`% on non-highlighted cells (including when `/dev/fb0` image mode has
+    no wallpaper image) so solid-background themes can shade panels. Omitting
+    `tint-color` defaults to `background` (a no-op without a wallpaper), so
+    specify a contrasting color such as `shadow` or `#1a1b26`.
+  - **Bordered containers & `tint_borders`:** Works on bordered `<body>`,
+    `<tbody>`, and `<td>` frames. By default (`tint_borders: true` in
+    `bashmenu.themes`), overlays cover border glyphs as well as the interior;
+    set `tint_borders: false` globally or per ID under `tints.<id>` to tint
+    only the interior.
+  - **Theme overrides (`tints.<id>`) & fallback IDs:** Theme entries under
+    `tints.<id>` (`opacity`, `color`, `tint_borders`) override HTML `tint` /
+    `tint-opacity` / `tint-color` attributes for matching IDs (for example, an
+    HTML layout can set `tint="0%"` so the region appears in `themeedit` while
+    staying untinted unless a theme overrides it). When an element declares
+    tint attributes without an `id`, `<body>` resolves to `"body"`, and other
+    elements (`<tbody>`, `<tr>`, `<td>`/`<th>`/`<col>`, `<object>`, etc.)
+    receive deterministic lowercase IDs `"tint_1"`, `"tint_2"`, ... in document
+    order.
+
+```html
+<tbody id="menu" border="theme" tint="45%" tint-color="shadow">
+  <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+</tbody>
+```
+
+- **Two-tier vertical `height="auto"` allocation:**
+  1. **Rigid sections first:** Fixed, percentage, and non-scrollable
+     `height="auto"` sections (such as `<object type="clock" />`,
+     `<object type="banner" />`, `#plugins`, `<hr />`, and static rows) claim
+     their natural vertical height first so an earlier scrollable section
+     never starves them.
+  2. **Scrollable `height="auto"` sections second:** Scrollable
+     `height="auto"` sections (such as `<tbody id="menu" height="auto"
+     scroll="vertical">`) take the remaining vertical space capped at their
+     visible item count (shrinking when short and scrolling when tall), while
+     keeping a floor (`min-height` if set, or up to `3` rows) on tiny
+     terminals so `#menu` stays usable.
+- **`#menu` `flex="1"` vs. `#plugins`:** Built-in layouts use `flex="1"` on
+  `#menu` so it stretches to fill all remaining vertical space. `#plugins`
+  consumes any unused vertical space below `#menu` (whether `#menu` uses fixed
+  `height`, `N%`, `max-height`, `height="auto"`, or spare space in a
+  `flex="1"` layout) while preserving menu priority when space is tight.
 
 ### `<tr>` Attributes
 
@@ -177,6 +248,8 @@ primary signature slot (listed first below):
 | `data-if` | predicate name | Conditional visibility predicate. |
 | `token` | theme token name | Default color token for cells in this row. |
 | `active-token` | theme token name | Color token applied when this row is selected. |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this row (alias: `tint-opacity`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
 ### `<td>` Attributes
 
@@ -198,6 +271,19 @@ primary signature slot (listed first below):
 | `title` | string | Optional pane title override (used by `menuedit` and `shortcutedit`). |
 | `src` | filename | Sub-layout `.html` file reference (required on `menuedit`'s `inspector` cell). |
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
+| `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this cell (alias: `tint-opacity`). |
+| `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
+
+- **Two-tier horizontal `width="auto"` allocation (multi-column rows):**
+  1. **Rigid `width="auto"` columns first:** Columns containing rigid widgets
+     (big-font `<object type="clock" />`, `<object type="banner" />`, static
+     text, or nested `<table>`s of rigid widgets) measure and claim their
+     natural column width first instead of splitting 50/50 or taking 100% of
+     the row, squeezing proportionally if rigid columns would crowd sibling
+     flexible columns on narrow terminals.
+  2. **Flexible `width="auto"` columns second:** Columns containing `#menu`,
+     `#plugins`, `#active_tag`, `<hr />`, scrollable sections, or empty spacers
+     share the remaining horizontal width.
 
 ### `<object>` Attributes
 
@@ -208,7 +294,7 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | :--- | :--- | :--- |
 | `type` | slot name | Required modal slot name (also accepts `data-slot`). |
 | `data` | string | Optional payload hint associated with the slot. |
-| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `active-token`, `border`, `title`, `scrollbar` | Behave identically to the same attributes on `<td>` / `<tbody>`. |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `color-token`, `active-token`, `border`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<td>` / `<tbody>` (`color-token` aliases `token`). |
 
 - **`scrollbar="true|false"`:** Explicitly enables or disables the vertical
   scrollbar for a modal slot on `<td>`, `<th>`, `<col>`, or an `<object>`
@@ -239,29 +325,44 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 <a id="big-font-objects"></a>
 ## 5. Big-Font `<object>` Widgets (`clock` & `banner`)
 
-You can embed enlarged ANSI/Unicode block-character widgets in menu or modal
-layouts using `<object type="clock" />` and `<object type="banner" />` inside a
-`<td>` (or directly in `<body>`). Both widgets default to `token="accent"` and
-render with a built-in zero-dependency 5-style big-font engine:
+You can embed enlarged ANSI/Unicode block-character (or plain 1-row) widgets
+in menu or modal layouts using `<object type="clock" />` and
+`<object type="banner" />` inside a `<td>` (or directly in `<body>`). Both
+widgets default to `token="accent"` and render with a built-in zero-dependency
+8-style font engine:
 
 | Style (`font` / `style`) | Aliases | Height | Appearance |
 | :--- | :--- | :--- | :--- |
+| `system` | `plain`, `normal`, `tiny`, `1row` | 1 row | Plain 1-row terminal text with colon-blink support. |
+| `mini` | `small`, `3row`, `half-mini` | 3 rows | Compact 3-row half-block glyphs (bare-TTY safe). |
+| `thin` | `line`, `wire` | 3 rows | Cap-aligned 3-row box-drawing line-art glyphs. |
 | `led` | `7seg`, `digital` | 4 rows | Crisp 1-pixel 7-segment LED (bare-TTY safe). |
 | `led-bold` | `led_bold`, `ledbold` | 4 rows | Chunky 2-pixel 7-segment LED (bare-TTY safe). |
 | `block` | `half`, `half-block` | 4 rows | Bold retro half-block glyphs (bare-TTY safe). |
 | `compact` | `quad`, `quadrant` | 4 rows | Half-width 2x2 quadrant-block glyphs. |
 | `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |
 
+When a `<tbody>` (or nested child section) uses `height="auto"` around an
+`<object type="clock" />` or `<object type="banner" />`, the solver
+automatically reserves the font's natural row height (`1` row for `system`;
+`3` rows for `mini` and `thin`; `4` rows for `led`, `led-bold`, `block`, and
+`compact`; `7` rows for `tall`; plus `+1` row when `<object type="clock"
+date="true" />` is enabled—for example, `2` rows for `system` with
+`date="true"`, `4` rows for `mini`/`thin` with `date="true"`, `5` rows for
+`led` with `date="true"`).
+
 ### Responsive Fallback
 
 When a widget's solved area is smaller than the requested font, the engine
 scales down automatically without awkward clipping:
 
-1. If `tall` is selected and height is under `7` rows, it steps down to
+1. If height is `3` rows and the requested font is taller than `3`, it steps
+   down to `mini`.
+2. If `tall` is selected and height is under `7` rows, it steps down to
    `block`.
-2. If the rendered text is wider than the available columns, it tries
-   `compact`.
-3. If it still does not fit or height is under `4` rows, it falls back to
+3. If the rendered text is wider than the available columns and height is at
+   least `4`, it tries `compact`.
+4. If it still does not fit or height is under `3` rows, it falls back to
    plain single-line text.
 
 ### `<object type="clock" />` Attributes
@@ -271,24 +372,118 @@ built-in `{clock}` modal. Supported attributes:
 
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `font` / `style` | `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Big-digit font style. |
+| `id` | string | `clock` | Optional unique ID (`clock`, `clock_2`, … when omitted) for per-clock theme overrides. |
+| `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Clock font style (`system` renders 1-row plain text). |
 | `format` | `12h`, `24h` | `24h` | 12-hour or 24-hour clock display. |
 | `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
 | `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
-| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits when height >= `5`. |
+| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits (`>= 2` rows for `system`, `>= 4` for `mini`/`thin`, `5`+ for `led`+). |
+| `timezone` | `local`/`auto`, UTC offset, IANA zone | `local` | Fixed offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`) or IANA name (`America/New_York`) via `/usr/share/zoneinfo` / `$TZDIR`. |
+| `token` / `color-token` | theme token name | `accent` | Theme color token used for clock digits (`color-token` aliases `token`). |
+
+Per-theme `widget-clocks.<id>` settings in `bashmenu.themes` override matching
+HTML `<object type="clock" />` attributes (and resize `#clock` automatically in
+both 1D and 2D layout solving), falling back to HTML attributes and then
+built-in defaults (`24h`, `seconds: true`, `blink: true`, `font: led`,
+`date: false`, `align: left`, `color-token: accent`, `timezone: local`).
 
 ### `<object type="banner" />` Attributes
 
 | Attribute | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`). |
-| `font` / `style` | `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Big-font style. |
+| `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
+| `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Banner font style. |
+
+### `<object type="plugin" />` HTML Fragments
+
+Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
+(without `<tr><td>`), inside `<tr><td>`, or directly in `<body>`:
+
+```html
+<tbody id="plugins" border="theme">
+  <object type="plugin" name="otd.html" />
+</tbody>
+```
+
+- **Fragment resolution:** Accepts `name`, `src`, or `data` and automatically
+  appends `.html` when omitted. Files are resolved from `{config_dir}/plugins/`
+  first, then `defaults/plugins/`. Single filenames only—paths containing `/`,
+  `\`, or `..` are rejected. Missing fragment files are skipped silently so
+  built-in layouts referencing `otd.html` stay clean until you create a
+  fragment.
+- **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
+  defaulting to the filename stem when omitted):
+
+```html
+<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
+  <br />
+  <p>{plugin:{scripts}/otd.sh}</p>
+  <br />
+</div>
+```
+
+- **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
+  `expanded-max-height`, `flex`, `border`, `align`, `data-if`, `token` /
+  `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`, and
+  `refresh` (cache lifetime in seconds, default `300`; `0` refreshes on every
+  tick).
+- **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
+  `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
+  `color-token` and `align`), plain text, and `{plugin:<script>}` placeholders.
+- **Overrides & `<tbody>` collapsing:** `<object type="plugin" ... />` (and an
+  enclosing single-plugin `<tbody>`) accepts `border`, `height` / `flex`,
+  `min-height`, `max-height`, `expanded-max-height`, `align`, `data-if`,
+  `token` / `color-token`, `tint` / `tint-opacity`, and `tint-color` overrides.
+  When a `<tbody>` wraps a single direct `<object type="plugin" />`, it
+  collapses into that plugin section; if it wraps multiple `<object
+  type="plugin" />` tags or `<tr>` rows, `<tbody>`'s `border` and `tint` stay
+  on the outer wrapper instead.
+- **Attribute precedence (highest to lowest):**
+  1. Theme `widget-plugins.<id>` (`bashmenu.themes`)
+  2. Explicit attributes on `<object type="plugin" ... />`
+  3. Explicit attributes on an enclosing single-plugin `<tbody>`
+  4. Plugin fragment `<div>` defaults (for example, `otd.html`)
+- **`themeedit` integration:** Merged layout/style attributes from the `<div>`,
+  a collapsed `<tbody>`, and `<object type="plugin" />` (excluding `id`,
+  `type`, `name`, `src`, `data`, and `width`) appear in `themeedit` under
+  `Widgets:` -> `<plugin-id>`.
+
+<a id="layout-placeholders"></a>
+### Dynamic `{menu.*}` & Safe Placeholders (`menu*.html`)
+
+In `menu*.html` layouts, `<head><title>{menu.title}</title></head>` is HTML
+document metadata only and is not rendered on screen. To display a dynamic
+title header or live menu metadata, place `<object type="banner" text="..." />`
+or a static `<td>...</td>` cell inside a `<tbody>` in `<body>`:
+
+| Placeholder | Value |
+| :--- | :--- |
+| `{menu.title}` | Current menu's title (BBCode stripped). |
+| `{menu.item}` | Currently selected item's label without its `[...]` right-aligned data tag. |
+| `{menu.data}` | Selected item's right-aligned `[...]` data text (outer brackets stripped; empty string if none). |
+| `{menu.path}` | Breadcrumb trail from the root menu to the current submenu joined by `" > "`. |
+| `{menu.shortcut}` | Dynamically assigned shortcut key for the selected item (`1`–`9`, `a`–`z`, `A`–`Z`, or empty string if none). |
+| `{menu.index}` | 1-based position of the selected item among selectable items (or `0` if empty). |
+| `{menu.count}` | Total count of selectable items in the current menu. |
+| `{menu.depth}` | Submenu nesting depth (`0` for root menu, `1` for first submenu, etc.). |
+
+Safe BashMenu placeholders (such as `{user}`, `{host}`, `{theme}`, and
+`{version}`) and `{locale.<key>}` also expand inside `<object type="banner"
+text="..." />` and static `<td>...</td>` cells. `{command:...}` / `{cmd:...}`
+shell macros are intentionally blocked in layout banners and cells for safety
+and render performance.
 
 ```html
 <tbody id="header" height="5">
   <tr>
-    <td><object type="banner" text="BASHMENU" font="block" align="left" /></td>
+    <td><object type="banner" text="{menu.title}" font="block" align="left" /></td>
     <td width="36"><object type="clock" font="led" format="12h" date="true" align="right" /></td>
+  </tr>
+</tbody>
+<tbody id="breadcrumb" height="auto">
+  <tr>
+    <td align="left" token="gutter">{menu.path}</td>
+    <td align="right" token="accent">{menu.index}/{menu.count}</td>
   </tr>
 </tbody>
 ```
@@ -305,6 +500,14 @@ any left/right border walls):
 - Empty or whitespace-only content resolves to **0** content rows.
 - 1 wrapped line resolves to **1** row, 3 wrapped lines resolve to **3** rows,
   and 5 wrapped lines resolve to **5** rows.
+- `<object type="clock" />` and `<object type="banner" />` widgets resolve to
+  their font row height (`1` row for `system`, `3` rows for `mini`/`thin`, `4`
+  rows for `led`/`led-bold`/`block`/`compact`, `7` rows for `tall`, plus `+1`
+  row for `clock` `date="true"`).
+- `#menu` with `height="auto"` resolves into remaining vertical space up to its
+  visible item count (clamped by `max-height` if set, with a `min-height` or
+  up to `3`-row floor on tiny terminals) and scrolls when more items exist than
+  fit.
 
 If that `<tbody>` also sets a `border="..."` attribute (and content height is
 greater than 0), the solver automatically adds only the vertical thickness of
@@ -349,6 +552,10 @@ Templates resolve in this order (highest priority first):
 In `themeedit`, open the **`Layouts:`** heading in the left sidebar to browse
 and assign validated templates for all apps and modals. Selecting
 `"[ default ] (inherit)"` clears the override so the next tier takes over.
+When selecting any color token in `themeedit`, the `HTML tokens:` line at
+the bottom of the preview pane also lists all HTML `token="..."` attribute
+names (including aliases such as `selected` and `status_text`) that map to
+that color.
 
 ### Validating Templates with `ymlcheck -H`
 

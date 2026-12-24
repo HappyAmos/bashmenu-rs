@@ -690,6 +690,9 @@ mod tests {
 
     #[test]
     fn test_notebook_crud_roundtrip() {
+        let _guard = crate::macro_engine::RUNTIME_MODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let tmp_dir = std::env::temp_dir().join(format!("nb_test_{}", std::process::id()));
         let _ = fs::create_dir_all(&tmp_dir);
         let nb_path = tmp_dir.join("test_notes.yml");

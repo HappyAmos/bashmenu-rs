@@ -48,6 +48,8 @@ jobs:
           BUMP_TYPE: ${{ inputs.bump || 'patch' }}
           FORCE_RELEASE: ${{ inputs.force || false }}
         run: |
+          git fetch origin main --tags --force
+
           LAST_TAG=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)
           if [ -z "$LAST_TAG" ]; then
             echo "No previous v*.*.* tag found; skipping."
@@ -55,7 +57,25 @@ jobs:
             exit 0
           fi
 
-          COMMITS=$(git log "${LAST_TAG}..HEAD" --pretty=format:"%s")
+          # Resolve the true commit baseline on dev even when main advances via
+          # squash-merges (where LAST_TAG sits on main and is not an ancestor of dev).
+          LOG_BASE=""
+          if git merge-base --is-ancestor "$LAST_TAG" HEAD; then
+            LOG_BASE="$LAST_TAG"
+          else
+            SYNC_COMMIT=$(git log -n 1 --format=%H --grep="^chore(release):.*${LAST_TAG}" HEAD)
+            if [ -n "$SYNC_COMMIT" ]; then
+              LOG_BASE="$SYNC_COMMIT"
+            fi
+          fi
+
+          if [ -n "$LOG_BASE" ]; then
+            COMMITS=$(git log "${LOG_BASE}..HEAD" --pretty=format:"%s" | grep -Ev '^chore\(release\):' || true)
+          else
+            TAG_DATE=$(git log -1 --format=%cI "$LAST_TAG")
+            COMMITS=$(git log --since="$TAG_DATE" HEAD --pretty=format:"%s" | grep -Ev '^chore\(release\):' || true)
+          fi
+
           if [ -z "$COMMITS" ]; then
             echo "No new commits since ${LAST_TAG}; skipping."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
@@ -69,7 +89,7 @@ jobs:
               exit 0
             fi
 
-            CHANGED_FILES=$(git diff --name-only "${LAST_TAG}..HEAD")
+            CHANGED_FILES=$(git diff --name-only origin/main..HEAD)
             DOCS_ONLY="true"
             if [ -z "$CHANGED_FILES" ]; then
               DOCS_ONLY="false"
@@ -87,13 +107,13 @@ jobs:
             fi
 
             if [ "$DOCS_ONLY" = "true" ]; then
-              echo "Only documentation files changed since ${LAST_TAG}; skipping version bump."
+              echo "Only documentation files changed since origin/main (${LAST_TAG}); skipping version bump."
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
 
-          CUR_VER=$(grep -m1 '^version = "' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
+          CUR_VER="${LAST_TAG#v}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$CUR_VER"
           if [ "$BUMP_TYPE" = "minor" ]; then
             NEXT_VER="${MAJOR}.$((MINOR + 1)).0"
@@ -102,30 +122,41 @@ jobs:
           fi
 
           echo "last_tag=${LAST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "log_base=${LOG_BASE}" >> "$GITHUB_OUTPUT"
           echo "cur_ver=${CUR_VER}" >> "$GITHUB_OUTPUT"
           echo "next_ver=${NEXT_VER}" >> "$GITHUB_OUTPUT"
           echo "should_release=true" >> "$GITHUB_OUTPUT"
-          echo "Planned release: v${CUR_VER} -> v${NEXT_VER}"
+          echo "Planned release: v${CUR_VER} -> v${NEXT_VER} (log_base=${LOG_BASE:-timestamp-fallback})"
 
       - name: Bump version files and update CHANGELOG.md
         if: steps.plan.outputs.should_release == 'true'
         env:
           LAST_TAG: ${{ steps.plan.outputs.last_tag }}
+          LOG_BASE: ${{ steps.plan.outputs.log_base }}
           CUR_VER: ${{ steps.plan.outputs.cur_ver }}
           NEXT_VER: ${{ steps.plan.outputs.next_ver }}
         run: |
+          # Always build CHANGELOG.md on top of origin/main's authoritative history.
+          git checkout origin/main -- CHANGELOG.md
+
           python3 - <<'PY'
           import datetime, os, pathlib, re, subprocess
 
           last_tag = os.environ["LAST_TAG"]
-          cur_ver = os.environ["CUR_VER"]
+          log_base = os.environ.get("LOG_BASE", "")
           next_ver = os.environ["NEXT_VER"]
           today = datetime.date.today().isoformat()
 
           # 1. Cargo.toml
           cargo_toml = pathlib.Path("Cargo.toml")
           cargo_toml.write_text(
-              cargo_toml.read_text().replace(f'version = "{cur_ver}"', f'version = "{next_ver}"', 1)
+              re.sub(
+                  r'^(version = ")[^"]+(")',
+                  rf'\g<1>{next_ver}\g<2>',
+                  cargo_toml.read_text(),
+                  count=1,
+                  flags=re.MULTILINE,
+              )
           )
 
           # 2. assets/bashmenu.1
@@ -140,12 +171,25 @@ jobs:
           man.write_text(man_text)
 
           # 3. CHANGELOG.md
-          raw_commits = subprocess.check_output(
-              ["git", "log", f"{last_tag}..HEAD", "--pretty=format:%s"], text=True
-          ).splitlines()
+          cl = pathlib.Path("CHANGELOG.md")
+          cl_text = cl.read_text()
+          existing_prs = set(re.findall(r"\(#\d+\)", cl_text))
+
+          if log_base:
+              git_cmd = ["git", "log", f"{log_base}..HEAD", "--pretty=format:%s"]
+          else:
+              tag_date = subprocess.check_output(
+                  ["git", "log", "-1", "--format=%cI", last_tag], text=True
+              ).strip()
+              git_cmd = ["git", "log", f"--since={tag_date}", "HEAD", "--pretty=format:%s"]
+
+          raw_commits = subprocess.check_output(git_cmd, text=True).splitlines()
           added, fixed, changed = [], [], []
           for msg in raw_commits:
               if msg.startswith("chore(release):"):
+                  continue
+              pr_match = re.search(r"\(#\d+\)", msg)
+              if pr_match and pr_match.group(0) in existing_prs:
                   continue
               if re.match(r"^feat(\([^)]*\))?!?:", msg):
                   added.append(f"- {msg}")
@@ -163,8 +207,6 @@ jobs:
               section += ["### Changed", *changed, ""]
           section_text = "\n".join(section).rstrip() + "\n"
 
-          cl = pathlib.Path("CHANGELOG.md")
-          cl_text = cl.read_text()
           cl_text = cl_text.replace("## [Unreleased]\n", f"## [Unreleased]\n\n{section_text}", 1)
           cl_text = cl_text.replace(
               f"[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/{last_tag}...HEAD",
@@ -187,8 +229,11 @@ jobs:
           BRANCH="release/v${NEXT_VER}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Build the release branch as a single clean commit on top of origin/main
+          # with dev's tree + version bump so the PR never hits squash-merge conflicts.
           git checkout -B "$BRANCH"
-          git add Cargo.toml Cargo.lock CHANGELOG.md assets/bashmenu.1
+          git reset --soft origin/main
+          git add -A
           git commit -m "chore(release): prepare v${NEXT_VER}"
           git push --force origin "$BRANCH"
 

@@ -216,6 +216,14 @@ pub struct CellDef {
     pub hr: Option<HrDef>,
     /// Literal static text inside `<td>...</td>` when no slot or `<hr>` is set.
     pub static_text: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
+    /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
+    pub tint_id: Option<String>,
+    /// Resolved clock identifier (`id="..."` lowercased, or `"clock"` / `"clock_N"`).
+    pub clock_id: Option<String>,
     /// Nested child sections (e.g. a `<table>` or block elements inside `<td>`).
     pub children: Vec<SectionDef>,
 }
@@ -235,6 +243,12 @@ pub struct RowTemplate {
     pub token: Option<String>,
     /// Active/selected theme color token when this row is highlighted.
     pub active_token: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
+    /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
+    pub tint_id: Option<String>,
     /// Ordered cell definitions (in logical LTR order; mirrored in RTL).
     pub cells: Vec<CellDef>,
 }
@@ -284,6 +298,14 @@ pub struct SectionDef {
     pub data_if: Option<String>,
     /// Optional section-level theme color token.
     pub token: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
+    /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
+    pub tint_id: Option<String>,
+    /// Set when this section is the root wrapper of an injected `<object type="plugin" />` fragment.
+    pub plugin_widget_id: Option<String>,
 }
 
 impl SectionDef {
@@ -382,8 +404,61 @@ pub struct BodyDef {
     pub align: Align,
     /// Optional title override (`title="{menu.title}"`).
     pub title: Option<String>,
+    /// Optional background tint strength percentage (`0..=100`, from `tint="..."` or `tint-opacity="..."`).
+    pub tint: Option<u8>,
+    /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
+    pub tint_color: Option<String>,
+    /// Resolved tint identifier (`"body"` when `<body>` has tint attributes).
+    pub tint_id: Option<String>,
     /// Ordered vertical layout sections.
     pub sections: Vec<SectionDef>,
+}
+
+/// Metadata for an `<object type="clock" ... />` widget discovered in a [`LayoutTemplate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockWidgetMeta {
+    /// Resolved clock identifier (`id="..."` lowercased, or `"clock"` / `"clock_N"`).
+    pub id: String,
+    /// HTML default time format (`"12h"` or `"24h"`).
+    pub default_format: String,
+    /// HTML default seconds visibility (`true`/`false`).
+    pub default_seconds: bool,
+    /// HTML default colon blink (`true`/`false`).
+    pub default_blink: bool,
+    /// HTML default font style name (`"system"`, `"led"`, `"mini"`, etc.).
+    pub default_font: String,
+    /// HTML default date line visibility (`true`/`false`).
+    pub default_date: bool,
+    /// HTML default horizontal alignment (`"left"`, `"center"`, `"right"`).
+    pub default_align: String,
+    /// HTML default color token name (e.g., `"accent"`, `"title"`).
+    pub default_color_token: String,
+    /// HTML default timezone (`"local"`, `"UTC"`, `"UTC-5"`, `"America/New_York"`, etc.).
+    pub default_timezone: Option<String>,
+}
+
+/// Metadata for a tintable HTML region discovered in a [`LayoutTemplate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TintableRegionMeta {
+    /// Resolved tint identifier (`id="..."` or fallback `"body"` / `"tint_1"`).
+    pub id: String,
+    /// HTML default opacity (`0..=100`, defaulting to `0` if only `tint-color` was set).
+    pub default_opacity: u8,
+    /// HTML default `tint-color` attribute, if specified.
+    pub default_color: Option<String>,
+}
+
+/// Metadata for an `<object type="plugin" ... />` fragment discovered in a [`LayoutTemplate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginWidgetMeta {
+    /// Plugin identifier (`<div id="...">` or fallback filename stem, e.g. `"otd"`).
+    pub id: String,
+    /// Fragment filename from `name="..."` / `src="..."` (e.g. `"otd.html"`).
+    pub name: String,
+    /// Ordered attributes declared on the plugin fragment's root `<div>` wrapper (excluding `id`).
+    pub attrs: Vec<(String, String)>,
+    /// Script commands discovered inside `{plugin:...}` placeholders within the fragment.
+    pub scripts: Vec<String>,
 }
 
 /// Compiled, immutable HTML TUI layout template ready for per-frame binding.
@@ -399,6 +474,221 @@ pub struct LayoutTemplate {
     pub title: Option<String>,
     /// Root `<body>` definition and vertical sections.
     pub body: BodyDef,
+    /// Discovered `<object type="plugin" ... />` fragments in document order.
+    pub plugin_widgets: Vec<PluginWidgetMeta>,
+}
+
+impl LayoutTemplate {
+    /// Returns all `<object type="plugin" ... />` fragments discovered in this layout.
+    pub fn plugin_widgets(&self) -> &[PluginWidgetMeta] {
+        &self.plugin_widgets
+    }
+
+    /// Collects `{plugin:...}` commands from all plugin fragments in this layout,
+    /// resolving each plugin's `refresh` interval from `widget-plugins.<id>.refresh`
+    /// -> `<div>` `refresh` attribute -> default `300` seconds.
+    pub fn plugin_commands(
+        &self,
+        theme_plugins: Option<
+            &std::collections::BTreeMap<String, bashmenu_core::WidgetPluginConfig>,
+        >,
+    ) -> Vec<bashmenu_core::HtmlPluginCommand> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for pw in &self.plugin_widgets {
+            let html_refresh = pw
+                .attrs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("refresh"))
+                .and_then(|(_, v)| v.trim().parse::<u64>().ok());
+            let theme_refresh = theme_plugins
+                .and_then(|m| m.get(&pw.id.to_ascii_lowercase()))
+                .and_then(|cfg| {
+                    cfg.attrs
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("refresh"))
+                        .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+                });
+            let refresh_secs = theme_refresh.or(html_refresh).unwrap_or(300);
+            for script in &pw.scripts {
+                let trimmed = script.trim();
+                if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                    out.push(bashmenu_core::HtmlPluginCommand {
+                        script: trimmed.to_string(),
+                        refresh_secs,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns all tintable regions declared in this layout in document order,
+    /// deduplicated by lowercase `id`.
+    ///
+    /// Plugin widget sections (`plugin_widget_id.is_some()`) are intentionally excluded
+    /// so widget configuration stays separated under `Widgets:` rather than `Colors: -> Tinted:`.
+    pub fn tintable_regions(&self) -> Vec<TintableRegionMeta> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut push = |id: Option<&str>, opacity: Option<u8>, color: Option<&str>| {
+            let Some(raw) = id.map(str::trim).filter(|s| !s.is_empty()) else {
+                return;
+            };
+            let key = raw.to_ascii_lowercase();
+            if seen.insert(key.clone()) {
+                out.push(TintableRegionMeta {
+                    id: key,
+                    default_opacity: opacity.unwrap_or(0).min(100),
+                    default_color: color.map(str::to_string),
+                });
+            }
+        };
+        push(
+            self.body.tint_id.as_deref(),
+            self.body.tint,
+            self.body.tint_color.as_deref(),
+        );
+        fn walk_sections<F: FnMut(Option<&str>, Option<u8>, Option<&str>)>(
+            sections: &[SectionDef],
+            push: &mut F,
+        ) {
+            for sec in sections {
+                if sec.plugin_widget_id.is_some() {
+                    continue;
+                }
+                push(sec.tint_id.as_deref(), sec.tint, sec.tint_color.as_deref());
+                if let SectionKind::TableBody(rows) = &sec.kind {
+                    for row in rows {
+                        push(row.tint_id.as_deref(), row.tint, row.tint_color.as_deref());
+                        for cell in &row.cells {
+                            push(
+                                cell.tint_id.as_deref(),
+                                cell.tint,
+                                cell.tint_color.as_deref(),
+                            );
+                            walk_sections(&cell.children, push);
+                        }
+                    }
+                }
+            }
+        }
+        walk_sections(&self.body.sections, &mut push);
+        out
+    }
+
+    /// Returns metadata for all `<object type="clock" ... />` widgets declared in
+    /// this layout, in document order.
+    pub fn clock_widgets(&self) -> Vec<ClockWidgetMeta> {
+        fn collect(sections: &[SectionDef], out: &mut Vec<ClockWidgetMeta>) {
+            for sec in sections {
+                if let SectionKind::TableBody(rows) = &sec.kind {
+                    for row in rows {
+                        for cell in &row.cells {
+                            if cell.slot.as_deref() == Some("clock") {
+                                let id = cell
+                                    .clock_id
+                                    .clone()
+                                    .or_else(|| {
+                                        cell.id
+                                            .as_deref()
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                            .map(str::to_ascii_lowercase)
+                                    })
+                                    .unwrap_or_else(|| "clock".to_string());
+                                let default_format = cell
+                                    .object_attrs
+                                    .get("format")
+                                    .map(|v| {
+                                        if v.trim().eq_ignore_ascii_case("12h") {
+                                            "12h".to_string()
+                                        } else {
+                                            "24h".to_string()
+                                        }
+                                    })
+                                    .unwrap_or_else(|| "24h".to_string());
+                                let default_seconds = cell
+                                    .object_attrs
+                                    .get("seconds")
+                                    .map(|v| {
+                                        !matches!(
+                                            v.trim().to_ascii_lowercase().as_str(),
+                                            "false" | "0" | "no"
+                                        )
+                                    })
+                                    .unwrap_or(true);
+                                let default_blink = cell
+                                    .object_attrs
+                                    .get("blink")
+                                    .map(|v| {
+                                        !matches!(
+                                            v.trim().to_ascii_lowercase().as_str(),
+                                            "false" | "0" | "no"
+                                        )
+                                    })
+                                    .unwrap_or(true);
+                                let default_font = cell
+                                    .object_attrs
+                                    .get("font")
+                                    .or_else(|| cell.object_attrs.get("style"))
+                                    .and_then(|v| crate::big_font::BigFontStyle::parse(v))
+                                    .unwrap_or(crate::big_font::BigFontStyle::Led)
+                                    .name()
+                                    .to_string();
+                                let default_date = cell
+                                    .object_attrs
+                                    .get("date")
+                                    .map(|v| {
+                                        matches!(
+                                            v.trim().to_ascii_lowercase().as_str(),
+                                            "true" | "1" | "yes"
+                                        )
+                                    })
+                                    .unwrap_or(false);
+                                let default_align = match cell.align {
+                                    Align::Center => "center",
+                                    Align::Right | Align::End => "right",
+                                    Align::Left | Align::Start => "left",
+                                }
+                                .to_string();
+                                let default_color_token = cell
+                                    .token
+                                    .as_deref()
+                                    .or(row.token.as_deref())
+                                    .or(sec.token.as_deref())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("accent")
+                                    .to_ascii_lowercase();
+                                let default_timezone = cell
+                                    .object_attrs
+                                    .get("timezone")
+                                    .map(|s| s.trim())
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string);
+                                out.push(ClockWidgetMeta {
+                                    id,
+                                    default_format,
+                                    default_seconds,
+                                    default_blink,
+                                    default_font,
+                                    default_date,
+                                    default_align,
+                                    default_color_token,
+                                    default_timezone,
+                                });
+                            }
+                            collect(&cell.children, out);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(&self.body.sections, &mut out);
+        out
+    }
 }
 
 /// Placement of the decoupled active-item `[...]` tag readout band
