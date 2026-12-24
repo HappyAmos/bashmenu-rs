@@ -457,6 +457,55 @@ impl Default for WallpaperConfig {
 }
 
 /// Per-section background tint override configured under `Theme::tints`.
+/// Per-theme configuration for `<object type="clock" ... />` widgets (`widget-clock:`).
+///
+/// Any field left `None` inherits the attribute declared in the active HTML layout
+/// (or the built-in clock default when omitted in the layout as well).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct WidgetClockConfig {
+    /// Time format (`"12h"` or `"24h"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+
+    /// Whether to display seconds (`true`/`false`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<bool>,
+
+    /// Whether colons blink on odd seconds (`true`/`false`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blink: Option<bool>,
+
+    /// Big-font style name (`"mini"`, `"thin"`, `"led"`, `"led-bold"`, `"block"`, `"compact"`, `"tall"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+
+    /// Whether to display the date line underneath the clock (`true`/`false`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<bool>,
+
+    /// Horizontal alignment (`"left"`, `"center"`, `"right"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+
+    /// Theme color token name for the clock digits (e.g., `"accent"`, `"title"`, `"text"`).
+    #[serde(rename = "color-token", skip_serializing_if = "Option::is_none")]
+    pub color_token: Option<String>,
+}
+
+impl WidgetClockConfig {
+    /// Returns `true` when no clock overrides are configured.
+    pub fn is_empty(&self) -> bool {
+        self.format.is_none()
+            && self.seconds.is_none()
+            && self.blink.is_none()
+            && self.font.is_none()
+            && self.date.is_none()
+            && self.align.is_none()
+            && self.color_token.is_none()
+    }
+}
+
+/// Per-ID HTML section tint overrides (`tints.<id>`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct TintConfig {
     /// Tint opacity percentage (`0..=100`).
@@ -616,6 +665,10 @@ pub struct Theme {
     /// Per-ID HTML section tint overrides (`tints.<id>.opacity`, `color`, `tint_borders`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tints: Option<HashMap<String, TintConfig>>,
+
+    /// Per-theme `<object type="clock" />` widget overrides (`widget-clock:`)
+    #[serde(rename = "widget-clock", skip_serializing_if = "Option::is_none")]
+    pub widget_clock: Option<WidgetClockConfig>,
 
     /// Window borders and frame glyphs
     #[serde(skip_serializing_if = "Option::is_none")]

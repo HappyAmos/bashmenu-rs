@@ -760,9 +760,10 @@ fn main() -> Result<()> {
                 let div_w = left_area.width as usize;
                 buf.set_string(left_area.x, left_area.y + 1, "─".repeat(div_w), sep_style);
 
-                // Sync dynamic `Colors -> Tinted` tokens from active menu layout
+                // Sync dynamic `Colors -> Tinted` and `Widgets` tokens from active menu layout
                 let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
                 state.sync_tinted_tokens(&preview_layouts.menu.tintable_regions());
+                state.sync_widget_tokens(preview_layouts.menu.clock_widget_meta().as_ref());
 
                 // Tokens header
                 let visible_rows = (left_area.height.saturating_sub(3)) as usize;
@@ -2111,6 +2112,27 @@ fn main() -> Result<()> {
                                                     need_redraw = true;
                                                     continue;
                                                 }
+                                                MenuPreviewHit::ClockWidget(
+                                                    _,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    state.select_widget_clock();
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: "Selected: Widgets -> Clock"
+                                                            .to_string(),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
                                                 MenuPreviewHit::Token(
                                                     key,
                                                     fy,
@@ -3168,6 +3190,27 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
         }
         TokenKind::TintBordersFor(id) => {
             state.cycle_tint_borders_for(&id);
+        }
+        TokenKind::WidgetClockFormat => {
+            state.cycle_widget_clock_format();
+        }
+        TokenKind::WidgetClockSeconds => {
+            state.cycle_widget_clock_seconds();
+        }
+        TokenKind::WidgetClockBlink => {
+            state.cycle_widget_clock_blink();
+        }
+        TokenKind::WidgetClockFont => {
+            state.cycle_widget_clock_font();
+        }
+        TokenKind::WidgetClockDate => {
+            state.cycle_widget_clock_date();
+        }
+        TokenKind::WidgetClockAlign => {
+            state.cycle_widget_clock_align();
+        }
+        TokenKind::WidgetClockColorToken => {
+            state.cycle_widget_clock_color_token();
         }
         TokenKind::DividerChar => {
             *active_modal = ActiveModal::AsciiPicker(
@@ -5341,6 +5384,20 @@ mod tests {
         )
         .map(|(k, ..)| k);
         assert_eq!(clock_hit, Some("title"));
+        let clock_ex_hit = themeedit_cli::hit_test_menu_preview_ex(
+            area.x + 20,
+            area.y + 2,
+            area,
+            &styles,
+            &tpl,
+        );
+        assert!(
+            matches!(
+                clock_ex_hit,
+                Some(themeedit_cli::MenuPreviewHit::ClockWidget("title", ..))
+            ),
+            "expected ClockWidget(\"title\", ..) hit even for title-colored clock, got {clock_ex_hit:?}"
+        );
 
         // Inside the banner section without explicit token defaults to "accent"
         let banner_hit = hit_test_preview_with_styles(

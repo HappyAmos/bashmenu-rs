@@ -250,6 +250,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
+| `widget-clock` | map | Per-theme `<object type="clock" />` overrides (`format`, `seconds`, `blink`, `font`, `date`, `align`, `color-token`). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
 | `toast` | map | `{ style: "bar"|"framed", char: "▌", timeout }`. |
@@ -272,6 +273,22 @@ section ID maps to `{ opacity, color, tint_borders }` (`opacity` `0..=100`,
 values override matching HTML `tint` / `tint-opacity` / `tint-color`
 attributes (so `tint="0%"` in HTML can be enabled or customized per theme;
 see [layouts.md](layouts.md#valid-attributes)).
+
+### `widget-clock` Keys
+
+Optional per-theme overrides for `<object type="clock" />` widgets. Any
+omitted key inherits the attribute on `<object type="clock" />` in the active
+HTML layout, falling back to built-in defaults:
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `format` | string | `"24h"` | Time format (`"12h"` or `"24h"`). |
+| `seconds` | bool | `true` | Show `:SS` seconds. |
+| `blink` | bool | `true` | Blink `:` separators on odd seconds. |
+| `font` | string | `"led"` | Big-font style (`mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`). |
+| `date` | bool | `false` | Show date line below clock digits. |
+| `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
+| `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
 
 ### `window` Keys (23 Supported)
 

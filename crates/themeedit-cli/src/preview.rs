@@ -543,6 +543,8 @@ pub enum MenuPreviewHit {
     Token(&'static str, u16, u16, u16),
     /// Empty-background hit inside a tintable HTML section `(tint_id, row, x_start, x_end)`.
     Tint(String, u16, u16, u16),
+    /// Click on a `<object type="clock" />` widget `(token_key, row, x_start, x_end)`.
+    ClockWidget(&'static str, u16, u16, u16),
 }
 
 /// Resolves the exact clicked theme token `(token_key, row, x_start, x_end)`
@@ -558,6 +560,7 @@ pub fn hit_test_menu_preview(
     match hit_test_menu_preview_ex(col, row, right_area, preview_styles, menu_layout)? {
         MenuPreviewHit::Token(tok, y, x0, x1) => Some((tok, y, x0, x1)),
         MenuPreviewHit::Tint(_, y, x0, x1) => Some(("background", y, x0, x1)),
+        MenuPreviewHit::ClockWidget(tok, y, x0, x1) => Some((tok, y, x0, x1)),
     }
 }
 
@@ -675,6 +678,27 @@ pub fn hit_test_menu_preview_ex(
                 {
                     return Some(MenuPreviewHit::Tint(id.clone(), row, r.x, r.x + r.width));
                 }
+            }
+            let is_frame_chrome = matches!(
+                tok,
+                "border_horizontal"
+                    | "border_vertical"
+                    | "border_top_left"
+                    | "border_top_right"
+                    | "border_bottom_left"
+                    | "border_bottom_right"
+                    | "left_tee"
+                    | "right_tee"
+                    | "window_close_button"
+                    | "scrollbar"
+            );
+            if !is_frame_chrome
+                && matches!(
+                    preview_menu.hit_map().hit_test(col, row),
+                    Some(bashmenu_tui::HitTarget::ClockWidget)
+                )
+            {
+                return Some(MenuPreviewHit::ClockWidget(tok, row, x0, x1));
             }
             Some(MenuPreviewHit::Token(tok, row, x0, x1))
         }

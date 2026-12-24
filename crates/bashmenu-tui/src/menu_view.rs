@@ -2375,8 +2375,12 @@ impl MenuView {
             _ => visible_menu_items.max(1).min(u16::MAX as usize) as u16,
         };
 
+        let styles_for_measure = self.styles.clone();
         let generic_content_h = |sec: &crate::layout::SectionDef| -> u16 {
-            crate::layout::natural_section_content_height(sec)
+            crate::layout::natural_section_content_height_with_styles(
+                sec,
+                Some(&styles_for_measure),
+            )
         };
 
         // Pass 1: recursively solve the full nested HTML layout tree with #plugins
@@ -2418,8 +2422,13 @@ impl MenuView {
                 }
             }
         };
-        let solved_pass1 =
-            crate::layout::solve_section_tree(content_rect, &content_sections, dir, &eval_pass1);
+        let solved_pass1 = crate::layout::solve_section_tree_with_styles(
+            content_rect,
+            &content_sections,
+            dir,
+            Some(&styles_for_measure),
+            &eval_pass1,
+        );
 
         let menu_plus_plugins_h = solved_pass1
             .iter()
@@ -2580,7 +2589,13 @@ impl MenuView {
         };
 
         let solved_nodes = if plugins_band_h > 0 {
-            crate::layout::solve_section_tree(content_rect, &content_sections, dir, &eval_pass2)
+            crate::layout::solve_section_tree_with_styles(
+                content_rect,
+                &content_sections,
+                dir,
+                Some(&self.styles),
+                &eval_pass2,
+            )
         } else {
             solved_pass1
         };
@@ -2688,12 +2703,25 @@ impl MenuView {
                         cell.tint_color.as_deref(),
                     );
                     if rect.width > 0 && rect.height > 0 {
-                        let raw_tok = cell.token.as_deref().or(row_token).or(section_token);
-                        let is_big_obj =
-                            matches!(cell.slot.as_deref(), Some("clock") | Some("banner"));
+                        let is_clock = cell.slot.as_deref() == Some("clock");
+                        let is_big_obj = is_clock || cell.slot.as_deref() == Some("banner");
+                        let raw_tok = if is_clock {
+                            self.styles
+                                .widget_clock
+                                .color_token
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        } else {
+                            None
+                        }
+                        .or_else(|| cell.token.as_deref().or(row_token).or(section_token));
                         let key = crate::layout::canonical_layout_token_key(raw_tok)
                             .unwrap_or(if is_big_obj { "accent" } else { "text" });
                         push_tok(&mut tok_regions, rect, key);
+                        if is_clock {
+                            pending_hits.push((rect, HitTarget::ClockWidget));
+                        }
                     }
                     continue;
                 }
@@ -3434,11 +3462,22 @@ impl MenuView {
                                             has_big_obj = true;
                                         }
                                         if first_tok.is_none() {
-                                            first_tok = cell
-                                                .token
-                                                .as_deref()
-                                                .or(row.token.as_deref())
-                                                .or(sec.token.as_deref());
+                                            if cell.slot.as_deref() == Some("clock") {
+                                                first_tok = self
+                                                    .styles
+                                                    .widget_clock
+                                                    .color_token
+                                                    .as_deref()
+                                                    .map(str::trim)
+                                                    .filter(|s| !s.is_empty());
+                                            }
+                                            if first_tok.is_none() {
+                                                first_tok = cell
+                                                    .token
+                                                    .as_deref()
+                                                    .or(row.token.as_deref())
+                                                    .or(sec.token.as_deref());
+                                            }
                                         }
                                     }
                                 }

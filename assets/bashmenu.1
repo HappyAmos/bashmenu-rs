@@ -516,19 +516,19 @@ Undo or redo edit operations.
 .B Pure-Rust Spell Checker:
 bashedit includes a bundled ~73k-word English dictionary plus a personal wordlist at ~/.config/bashmenu/dictionary.txt (respecting \fB\-\-repo\fR and \fB\-\-local\fR isolation). Spell checking is Markdown- and code-aware, automatically skipping URLs, file paths, {macros}, BBCode tags, inline code, fenced code blocks, acronyms, and snake_case / camelCase identifiers.
 .SS Visual Theme Editor (themeedit)
-Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. When the preview pane is at least 8 rows tall, its bottom row displays an HTML tokens: reference line showing all HTML layout token="..." names mapped to the selected color token (or (none) for unmapped color keys, and blank for non-color tokens). Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
+Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:, plus auto-populated Widgets: when <object type="clock" /> is present in the layout or widget-clock: is set on the theme) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. When the preview pane is at least 8 rows tall, its bottom row displays an HTML tokens: reference line showing all HTML layout token="..." names mapped to the selected color token (or (none) for unmapped color keys, and blank for non-color tokens). Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
 .TP
 .B UP, DOWN, k, j
 Navigate collapsible category nodes and tokens (pressing UP or k at row 0 focuses the theme name for inline renaming).
 .TP
 .B LEFT, RIGHT, h, l
-Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Colors:, Borders:).
+Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Widgets:, Colors:, Borders:).
 .TP
 .B HOME, END, PGUP, PGDN
 Jump to first/last visible row or scroll by 5 rows.
 .TP
 .B ENTER, SPACE
-Toggle selected category node (or \fBTinted (N):\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
+Toggle selected category node (or \fBTinted (N):\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBClock Format\fR, \fBClock Seconds\fR, \fBClock Blink\fR, \fBClock Font\fR, \fBClock Date\fR, \fBClock Align\fR, \fBClock Color Token\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
 .TP
 .B +, =, -, _
 Step the selected \fB<id> Opacity\fR tint entry up (\fB+\fR/\fB=\fR) or down (\fB-\fR/\fB_\fR) by 5 percentage points.
@@ -555,7 +555,7 @@ Create a new theme using the monochrome base palette.
 Rename current theme inline.
 .TP
 .B F8, Delete
-Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) is focused, Delete resets it to its layout or theme default.
+Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) or \fBWidgets:\fR clock entry is focused, Delete resets it to its layout or theme default (removing an empty \fBwidget-clock:\fR map automatically).
 .TP
 .B Ctrl+S
 Save theme directly to bashmenu.themes (prompts Save As only if untitled).
@@ -567,7 +567,7 @@ Save As under a new theme name.
 Launch the Nerd Font and Emoji glyph search tool (glyphs.sh).
 .TP
 .B Left Click (Preview Pane)
-Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans. In the \fB1:Menu\fR preview, clicking empty background inside any tintable HTML region (even at \fB0%\fR opacity) expands \fBColors:\fR -> \fBTinted (N):\fR and selects \fB<id> Opacity\fR, while clicking text, items, borders, titles, dividers, or gutters still selects those tokens.
+Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans. In the \fB1:Menu\fR preview, clicking empty background inside any tintable HTML region (even at \fB0%\fR opacity) expands \fBColors:\fR -> \fBTinted (N):\fR and selects \fB<id> Opacity\fR, clicking the live \fB<object type="clock" />\fR widget expands \fBWidgets:\fR and selects \fBClock Format\fR, and clicking text, items, borders, titles, dividers, or gutters selects those tokens.
 .TP
 .B Right Click (Preview Pane)
 Color Dropper tool: samples the visible pixel color from the clicked location in the live preview pane, copies the color code to the system clipboard, and assigns it directly to whichever Theme Token or \fB<id> Color\fR tint entry is currently selected.
@@ -1385,7 +1385,7 @@ and \fBborder_vertical\fR as shorthands), \fBborder_top_left\fR,
 \fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR, \fBtitle_left_cap\fR,
 \fBtitle_right_cap\fR, and \fBshadow_char\fR.
 Omitted keys fall back to standard single-line box drawing characters.
-Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, plus per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes.
+Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes, and \fBwidget-clock:\fR overrides (\fBformat\fR, \fBseconds\fR, \fBblink\fR, \fBfont\fR, \fBdate\fR, \fBalign\fR, \fBcolor-token\fR) that win over HTML \fB<object type="clock" />\fR attributes (including \fBtoken\fR / \fBcolor-token\fR).
 Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}) and outer window borders never override dividers. Dividers only appear in a menu if declared as an option in bashmenu.mnu. Dividers of length \fB{window_width}\fR render within standard margins with vertical borders and no tees; dividers of length \fB{screen_width}\fR run border to border using left and right tees without margins.
 .PP
 .B Toast Notification Style (toast:):

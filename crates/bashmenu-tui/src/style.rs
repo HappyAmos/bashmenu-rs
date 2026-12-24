@@ -384,6 +384,8 @@ pub struct ResolvedThemeStyles {
     pub tint_borders: bool,
     /// Per-ID HTML section tint overrides resolved from `Theme::tints` (lowercase keys)
     pub tints: HashMap<String, bashmenu_core::TintConfig>,
+    /// Per-theme `<object type="clock" />` widget overrides resolved from `Theme::widget_clock`
+    pub widget_clock: bashmenu_core::WidgetClockConfig,
     /// Resolved box-drawing glyphs for window borders
     pub borders: ResolvedWindowBorders,
     /// Visual layout style for toast notification popups
@@ -472,6 +474,7 @@ impl Default for ResolvedThemeStyles {
             display_dividers: true,
             tint_borders: true,
             tints: HashMap::new(),
+            widget_clock: bashmenu_core::WidgetClockConfig::default(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -543,6 +546,7 @@ impl ResolvedThemeStyles {
             display_dividers: true,
             tint_borders: true,
             tints: HashMap::new(),
+            widget_clock: bashmenu_core::WidgetClockConfig::default(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -1210,6 +1214,9 @@ impl ResolvedThemeStyles {
                     resolved.tints.insert(key, v.clone());
                 }
             }
+        }
+        if let Some(wc) = &theme.widget_clock {
+            resolved.widget_clock = wc.clone();
         }
 
         // Divider configuration

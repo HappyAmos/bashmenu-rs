@@ -27,9 +27,9 @@ pub use modal_layouts::{
 };
 
 pub use ast::{
-    ActiveTagPosition, BodyDef, BorderSpec, CellDef, GutterLayoutMode, HrDef, LayoutTemplate,
-    MenuSlotKind, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder, SectionDef,
-    SectionKind, SizeSpec, TintableRegionMeta,
+    ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta, GutterLayoutMode, HrDef,
+    LayoutTemplate, MenuSlotKind, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder,
+    SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
@@ -48,8 +48,8 @@ pub use parser::{
 };
 pub use solver::{
     inset_by_section_border, section_border_horizontal_overhead, section_border_vertical_overhead,
-    solve_inner_rect, solve_row_cells, solve_section_tree, solve_vertical_sections,
-    solve_window_rect, CellEval, SectionEval, SolvedTreeNode,
+    solve_inner_rect, solve_row_cells, solve_section_tree, solve_section_tree_with_styles,
+    solve_vertical_sections, solve_window_rect, CellEval, SectionEval, SolvedTreeNode,
 };
 
 use crate::style::ResolvedThemeStyles;
@@ -658,11 +658,106 @@ const fn section_border_rows(border: SectionBorder) -> u16 {
 /// Computes the intrinsic vertical content height (in terminal rows, excluding
 /// the section's own outer border) of a generic HTML layout section.
 ///
+/// Effective `<object type="clock" ... />` settings after applying theme
+/// `widget-clock:` overrides over HTML layout attributes and built-in defaults.
+#[derive(Debug, Clone)]
+struct ResolvedClockSettings<'a> {
+    use_12h: bool,
+    show_seconds: bool,
+    blink: bool,
+    font: crate::big_font::BigFontStyle,
+    show_date: bool,
+    align: bashmenu_core::Align,
+    color_token: Option<&'a str>,
+}
+
+fn parse_clock_align_str(s: &str) -> Option<bashmenu_core::Align> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "left" | "start" => Some(bashmenu_core::Align::Left),
+        "center" | "centre" | "middle" => Some(bashmenu_core::Align::Center),
+        "right" | "end" => Some(bashmenu_core::Align::Right),
+        _ => None,
+    }
+}
+
+fn resolve_clock_settings<'a>(
+    styles: Option<&'a ResolvedThemeStyles>,
+    cell: &CellDef,
+    inherited_token: Option<&'a str>,
+) -> ResolvedClockSettings<'a> {
+    let wc = styles.map(|s| &s.widget_clock);
+    let use_12h = wc
+        .and_then(|c| c.format.as_deref())
+        .or_else(|| cell.object_attrs.get("format").map(String::as_str))
+        .map(|v| v.trim().eq_ignore_ascii_case("12h"))
+        .unwrap_or(false);
+    let show_seconds = wc
+        .and_then(|c| c.seconds)
+        .unwrap_or_else(|| {
+            cell.object_attrs
+                .get("seconds")
+                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+                .unwrap_or(true)
+        });
+    let blink = wc.and_then(|c| c.blink).unwrap_or_else(|| {
+        cell.object_attrs
+            .get("blink")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+            .unwrap_or(true)
+    });
+    let font_attr = wc
+        .and_then(|c| c.font.as_deref())
+        .or_else(|| {
+            cell.object_attrs
+                .get("font")
+                .or_else(|| cell.object_attrs.get("style"))
+                .map(String::as_str)
+        });
+    let font = crate::big_font::BigFontStyle::parse_or_default(
+        font_attr,
+        crate::big_font::BigFontStyle::Led,
+    );
+    let show_date = wc.and_then(|c| c.date).unwrap_or_else(|| {
+        cell.object_attrs
+            .get("date")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+            .unwrap_or(false)
+    });
+    let align = wc
+        .and_then(|c| c.align.as_deref())
+        .and_then(parse_clock_align_str)
+        .unwrap_or(cell.align);
+    let color_token = wc
+        .and_then(|c| c.color_token.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(inherited_token);
+
+    ResolvedClockSettings {
+        use_12h,
+        show_seconds,
+        blink,
+        font,
+        show_date,
+        align,
+        color_token,
+    }
+}
+
 /// Big-font `<object type="clock" ... />` and `<object type="banner" ... />`
 /// cells report their font's real row height (plus 1 row for `date="true"` on
 /// clocks) instead of collapsing to 1 row when `height="auto"` is used.
 pub fn natural_section_content_height(sec: &SectionDef) -> u16 {
-    fn cell_height(cell: &CellDef) -> u16 {
+    natural_section_content_height_with_styles(sec, None)
+}
+
+/// Like [`natural_section_content_height`], but also applies per-theme
+/// `widget-clock:` overrides from `styles` when measuring `<object type="clock" />`.
+pub fn natural_section_content_height_with_styles(
+    sec: &SectionDef,
+    styles: Option<&ResolvedThemeStyles>,
+) -> u16 {
+    fn cell_height(cell: &CellDef, styles: Option<&ResolvedThemeStyles>) -> u16 {
         let border_h = section_border_rows(cell.border);
         if !cell.children.is_empty() {
             let children_h: u16 = cell
@@ -671,7 +766,7 @@ pub fn natural_section_content_height(sec: &SectionDef) -> u16 {
                 .fold(0u16, |acc, child| {
                     let child_h = match child.height {
                         SizeSpec::Fixed(n) => n.saturating_add(section_border_rows(child.border)),
-                        _ => natural_section_content_height(child)
+                        _ => natural_section_content_height_with_styles(child, styles)
                             .saturating_add(section_border_rows(child.border)),
                     };
                     acc.saturating_add(child_h)
@@ -688,16 +783,8 @@ pub fn natural_section_content_height(sec: &SectionDef) -> u16 {
 
         let inner_h = match cell.slot.as_deref() {
             Some("clock") => {
-                let font = crate::big_font::BigFontStyle::parse_or_default(
-                    font_attr,
-                    crate::big_font::BigFontStyle::Led,
-                );
-                let show_date = cell
-                    .object_attrs
-                    .get("date")
-                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
-                    .unwrap_or(false);
-                (font.row_height() as u16).saturating_add(u16::from(show_date))
+                let clock = resolve_clock_settings(styles, cell, None);
+                (clock.font.row_height() as u16).saturating_add(u16::from(clock.show_date))
             }
             Some("banner") => {
                 let font = crate::big_font::BigFontStyle::parse_or_default(
@@ -713,7 +800,13 @@ pub fn natural_section_content_height(sec: &SectionDef) -> u16 {
 
     match &sec.kind {
         SectionKind::TableBody(rows) if !rows.is_empty() => rows.iter().fold(0u16, |acc, row| {
-            let row_h = row.cells.iter().map(cell_height).max().unwrap_or(1).max(1);
+            let row_h = row
+                .cells
+                .iter()
+                .map(|c| cell_height(c, styles))
+                .max()
+                .unwrap_or(1)
+                .max(1);
             acc.saturating_add(row_h)
         }),
         SectionKind::TableBody(_) | SectionKind::Widget { .. } => 1,
@@ -746,6 +839,16 @@ pub fn natural_cell_content_width(
     cell: &CellDef,
     text_ctx: Option<&LayoutTextContext<'_>>,
 ) -> Option<u16> {
+    natural_cell_content_width_with_styles(cell, text_ctx, None)
+}
+
+/// Like [`natural_cell_content_width`], but applies per-theme `widget-clock:`
+/// overrides from `styles` when measuring `<object type="clock" />`.
+pub fn natural_cell_content_width_with_styles(
+    cell: &CellDef,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    styles: Option<&ResolvedThemeStyles>,
+) -> Option<u16> {
     use unicode_width::UnicodeWidthStr;
 
     let border_w = section_border_cols(cell.border);
@@ -774,7 +877,7 @@ pub fn natural_cell_content_width(
                     let cw = match c.width {
                         SizeSpec::Fixed(w) => w,
                         SizeSpec::Auto | SizeSpec::Flex(_) => {
-                            natural_cell_content_width(c, text_ctx)?
+                            natural_cell_content_width_with_styles(c, text_ctx, styles)?
                         }
                         SizeSpec::Percent(_) => return None,
                     };
@@ -804,38 +907,20 @@ pub fn natural_cell_content_width(
 
     match cell.slot.as_deref() {
         Some("clock") => {
-            let use_12h = cell
-                .object_attrs
-                .get("format")
-                .map(|v| v.trim().eq_ignore_ascii_case("12h"))
-                .unwrap_or(false);
-            let show_seconds = cell
-                .object_attrs
-                .get("seconds")
-                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
-                .unwrap_or(true);
-            let show_date = cell
-                .object_attrs
-                .get("date")
-                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
-                .unwrap_or(false);
-            let font = crate::big_font::BigFontStyle::parse_or_default(
-                font_attr,
-                crate::big_font::BigFontStyle::Led,
-            );
+            let clock = resolve_clock_settings(styles, cell, None);
             // Use a fixed widest sample string so the column width never jitters as time ticks.
-            let sample = match (use_12h, show_seconds) {
+            let sample = match (clock.use_12h, clock.show_seconds) {
                 (true, true) => "12:00:00 PM",
                 (true, false) => "12:00 PM",
                 (false, true) => "23:59:59",
                 (false, false) => "23:59",
             };
-            let clock_w = crate::big_font::render_big_text(sample, font)
+            let clock_w = crate::big_font::render_big_text(sample, clock.font)
                 .iter()
                 .map(|line| UnicodeWidthStr::width(line.as_str()) as u16)
                 .max()
                 .unwrap_or(sample.len() as u16);
-            let date_w = if show_date {
+            let date_w = if clock.show_date {
                 let date_line = bashmenu_core::current_local_clock().format_date_line();
                 (UnicodeWidthStr::width(date_line.as_str()) as u16).max(24)
             } else {
@@ -1062,7 +1147,8 @@ fn render_generic_layout_section_in_window(
         let row_h = if single_row_big_obj { inner.height } else { 1 };
         let row_rect = ratatui::layout::Rect::new(inner.x, row_y, inner.width, row_h);
         let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
-            let cw = natural_cell_content_width(cell, text_ctx).unwrap_or(row_rect.width);
+            let cw = natural_cell_content_width_with_styles(cell, text_ctx, Some(styles))
+                .unwrap_or(row_rect.width);
             CellEval {
                 visible: true,
                 content_width: cw,
@@ -1123,42 +1209,18 @@ fn render_big_object_cell(
         .get("font")
         .or_else(|| cell.object_attrs.get("style"))
         .map(String::as_str);
-    let st = resolve_layout_token(styles, token.or(Some("accent")));
-
     match cell.slot.as_deref() {
         Some("clock") => {
-            let use_12h = cell
-                .object_attrs
-                .get("format")
-                .map(|v| v.trim().eq_ignore_ascii_case("12h"))
-                .unwrap_or(false);
-            let show_seconds = cell
-                .object_attrs
-                .get("seconds")
-                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
-                .unwrap_or(true);
-            let blink = cell
-                .object_attrs
-                .get("blink")
-                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
-                .unwrap_or(true);
-            let show_date = cell
-                .object_attrs
-                .get("date")
-                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
-                .unwrap_or(false);
-            let font = crate::big_font::BigFontStyle::parse_or_default(
-                font_attr,
-                crate::big_font::BigFontStyle::Led,
-            );
+            let clock = resolve_clock_settings(Some(styles), cell, token);
+            let st = resolve_layout_token(styles, clock.color_token.or(Some("accent")));
             let now = bashmenu_core::current_local_clock();
-            let time_str = now.format_time(use_12h, show_seconds, false);
-            let hide_colons = blink && now.second % 2 == 1;
-            let date_rows: u16 = if show_date && rect.height >= 5 { 1 } else { 0 };
+            let time_str = now.format_time(clock.use_12h, clock.show_seconds, false);
+            let hide_colons = clock.blink && now.second % 2 == 1;
+            let date_rows: u16 = if clock.show_date && rect.height >= 4 { 1 } else { 0 };
             let clock_h = rect.height.saturating_sub(date_rows);
             let lines = crate::big_font::render_big_text_fit_with_blink(
                 &time_str,
-                font,
+                clock.font,
                 rect.width,
                 clock_h,
                 hide_colons,
@@ -1175,7 +1237,7 @@ fn render_big_object_cell(
                 }
                 let clipped: String = line.chars().take(rect.width as usize).collect();
                 let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                let x = match bashmenu_core::resolve_align(clock.align, dir) {
                     bashmenu_core::ResolvedAlign::Left => rect.x,
                     bashmenu_core::ResolvedAlign::Center => {
                         rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
@@ -1193,7 +1255,7 @@ fn render_big_object_cell(
                     let date_line = now.format_date_line();
                     let clipped: String = date_line.chars().take(rect.width as usize).collect();
                     let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                    let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                    let x = match bashmenu_core::resolve_align(clock.align, dir) {
                         bashmenu_core::ResolvedAlign::Left => rect.x,
                         bashmenu_core::ResolvedAlign::Center => {
                             rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
@@ -1207,6 +1269,7 @@ fn render_big_object_cell(
             }
         }
         Some("banner") => {
+            let st = resolve_layout_token(styles, token.or(Some("accent")));
             let font = crate::big_font::BigFontStyle::parse_or_default(
                 font_attr,
                 crate::big_font::BigFontStyle::Block,
@@ -4256,5 +4319,50 @@ mod note_layout_tests {
         assert_eq!(op, 55);
         assert_eq!(col, ratatui::style::Color::Rgb(0x11, 0x22, 0x33));
         assert!(!borders);
+    }
+
+    #[test]
+    fn clock_widget_meta_and_theme_override_sizing() {
+        let html = r##"
+<!DOCTYPE html>
+<html><body><table>
+  <tbody id="clock" height="auto">
+    <tr><td><object type="clock" format="12h" seconds="false" blink="false" font="mini" date="false" align="center" token="title" /></td></tr>
+  </tbody>
+  <tbody id="menu" flex="1"></tbody>
+</table></body></html>
+"##;
+        let tpl = parse_layout_template("clock-test", html).expect("parse clock layout");
+        let meta = tpl.clock_widget_meta().expect("clock widget detected");
+        assert_eq!(meta.default_format, "12h");
+        assert!(!meta.default_seconds);
+        assert!(!meta.default_blink);
+        assert_eq!(meta.default_font, "mini");
+        assert!(!meta.default_date);
+        assert_eq!(meta.default_align, "center");
+        assert_eq!(meta.default_color_token, "title");
+
+        let clock_sec = tpl.section_by_id("clock").expect("clock section");
+        // HTML mini (3 rows) + no date (0) = 3 rows
+        assert_eq!(natural_section_content_height(clock_sec), 3);
+
+        // Theme `widget-clock` overrides font to `tall` (7 rows) and `date: true` (+1 row) = 8 rows
+        let theme = bashmenu_core::Theme {
+            widget_clock: Some(bashmenu_core::WidgetClockConfig {
+                format: Some("24h".to_string()),
+                seconds: Some(true),
+                blink: Some(true),
+                font: Some("tall".to_string()),
+                date: Some(true),
+                align: Some("right".to_string()),
+                color_token: Some("highlight".to_string()),
+            }),
+            ..Default::default()
+        };
+        let styles = crate::ResolvedThemeStyles::from_theme(&theme, true);
+        assert_eq!(
+            natural_section_content_height_with_styles(clock_sec, Some(&styles)),
+            8
+        );
     }
 }

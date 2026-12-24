@@ -410,6 +410,25 @@ pub struct BodyDef {
     pub sections: Vec<SectionDef>,
 }
 
+/// Metadata for a `<object type="clock" ... />` widget discovered in a [`LayoutTemplate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockWidgetMeta {
+    /// HTML default time format (`"12h"` or `"24h"`).
+    pub default_format: String,
+    /// HTML default seconds visibility (`true`/`false`).
+    pub default_seconds: bool,
+    /// HTML default colon blink (`true`/`false`).
+    pub default_blink: bool,
+    /// HTML default big-font style name (`"led"`, `"mini"`, etc.).
+    pub default_font: String,
+    /// HTML default date line visibility (`true`/`false`).
+    pub default_date: bool,
+    /// HTML default horizontal alignment (`"left"`, `"center"`, `"right"`).
+    pub default_align: String,
+    /// HTML default color token name (e.g., `"accent"`, `"title"`).
+    pub default_color_token: String,
+}
+
 /// Metadata for a tintable HTML region discovered in a [`LayoutTemplate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TintableRegionMeta {
@@ -483,6 +502,101 @@ impl LayoutTemplate {
         }
         walk_sections(&self.body.sections, &mut push);
         out
+    }
+
+    /// Returns metadata for the first `<object type="clock" ... />` declared in
+    /// this layout, or `None` if no clock widget is present.
+    pub fn clock_widget_meta(&self) -> Option<ClockWidgetMeta> {
+        fn find_in_sections(sections: &[SectionDef]) -> Option<ClockWidgetMeta> {
+            for sec in sections {
+                if let SectionKind::TableBody(rows) = &sec.kind {
+                    for row in rows {
+                        for cell in &row.cells {
+                            if cell.slot.as_deref() == Some("clock") {
+                                let default_format = cell
+                                    .object_attrs
+                                    .get("format")
+                                    .map(|v| {
+                                        if v.trim().eq_ignore_ascii_case("12h") {
+                                            "12h".to_string()
+                                        } else {
+                                            "24h".to_string()
+                                        }
+                                    })
+                                    .unwrap_or_else(|| "24h".to_string());
+                                let default_seconds = cell
+                                    .object_attrs
+                                    .get("seconds")
+                                    .map(|v| {
+                                        !matches!(
+                                            v.trim().to_ascii_lowercase().as_str(),
+                                            "false" | "0" | "no"
+                                        )
+                                    })
+                                    .unwrap_or(true);
+                                let default_blink = cell
+                                    .object_attrs
+                                    .get("blink")
+                                    .map(|v| {
+                                        !matches!(
+                                            v.trim().to_ascii_lowercase().as_str(),
+                                            "false" | "0" | "no"
+                                        )
+                                    })
+                                    .unwrap_or(true);
+                                let default_font = cell
+                                    .object_attrs
+                                    .get("font")
+                                    .or_else(|| cell.object_attrs.get("style"))
+                                    .and_then(|v| crate::big_font::BigFontStyle::parse(v))
+                                    .unwrap_or(crate::big_font::BigFontStyle::Led)
+                                    .name()
+                                    .to_string();
+                                let default_date = cell
+                                    .object_attrs
+                                    .get("date")
+                                    .map(|v| {
+                                        matches!(
+                                            v.trim().to_ascii_lowercase().as_str(),
+                                            "true" | "1" | "yes"
+                                        )
+                                    })
+                                    .unwrap_or(false);
+                                let default_align = match cell.align {
+                                    Align::Center => "center",
+                                    Align::Right | Align::End => "right",
+                                    Align::Left | Align::Start => "left",
+                                }
+                                .to_string();
+                                let default_color_token = cell
+                                    .token
+                                    .as_deref()
+                                    .or(row.token.as_deref())
+                                    .or(sec.token.as_deref())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("accent")
+                                    .to_ascii_lowercase();
+                                return Some(ClockWidgetMeta {
+                                    default_format,
+                                    default_seconds,
+                                    default_blink,
+                                    default_font,
+                                    default_date,
+                                    default_align,
+                                    default_color_token,
+                                });
+                            }
+                            if let Some(found) = find_in_sections(&cell.children) {
+                                return Some(found);
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        }
+        find_in_sections(&self.body.sections)
     }
 }
 
