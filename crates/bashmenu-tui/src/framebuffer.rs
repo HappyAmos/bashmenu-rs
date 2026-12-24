@@ -1706,7 +1706,6 @@ impl FramebufferDevice {
     }
 
     /// Updates the active background [`TintRegion`]s for `/dev/fb0` image mode.
-    #[cfg(target_os = "linux")]
     pub fn set_wallpaper_tints(&mut self, tints: &[TintRegion]) {
         if self.wallpaper_tints != tints {
             self.wallpaper_tints.clear();
