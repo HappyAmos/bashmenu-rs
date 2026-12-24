@@ -2024,10 +2024,17 @@ fn test_preview_faux_plugin_uniform_color_and_shortcuts() {
             for x in p_inner_x..(p_inner_x + p_avail_w) {
                 let cell = &buf[(x, y)];
                 if !cell.symbol().trim().is_empty() {
+                    let is_plugin_border =
+                        (x == p_inner_x || x == p_inner_x + p_avail_w - 1) && cell.symbol() == "│";
+                    let expected_fg = if is_plugin_border {
+                        styles.border
+                    } else {
+                        styles.plugin.fg.unwrap()
+                    };
                     assert_eq!(
                         cell.fg,
-                        styles.plugin.fg.unwrap(),
-                        "Cell '{}' at ({}, {}) in faux plugin must have styles.plugin foreground",
+                        expected_fg,
+                        "Cell '{}' at ({}, {}) in faux plugin must have expected foreground",
                         cell.symbol(),
                         x,
                         y
@@ -4736,11 +4743,11 @@ fn test_theme_display_indicator_icon_shortcut_toggles_and_live_preview() {
     assert_eq!(state.current_theme.display_dividers, Some(false));
     assert_eq!(state.get_token_value_display(&div_tok), "false");
 
-    // Render with menu-carousel-h.html layout and verify real MenuView renders
+    // Render with menu-carousel-h-centered.html layout and verify real MenuView renders
     // the horizontal carousel AND decoupled "Active Tag" band!
-    let carousel_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
+    let carousel_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
     let carousel_tpl =
-        bashmenu_tui::validate_menu_layout_html("menu-carousel-h", carousel_html).unwrap();
+        bashmenu_tui::validate_menu_layout_html("menu-carousel-h-centered", carousel_html).unwrap();
     let carousel_styles = bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, true);
     let mut cbuf = Buffer::empty(Rect::new(0, 0, 80, 20));
     themeedit_cli::render_preview_pane_with_layout(

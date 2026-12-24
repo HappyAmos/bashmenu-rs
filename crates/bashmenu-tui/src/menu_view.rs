@@ -5818,18 +5818,18 @@ mod tests {
 
     #[test]
     fn test_carousel_presets_parse_and_validate() {
-        let v_html = include_str!("../../../defaults/layouts/menu-carousel-v.html");
-        let v_tpl = crate::layout::validate_menu_layout_html("menu-carousel-v", v_html)
-            .expect("menu-carousel-v.html must validate");
+        let v_html = include_str!("../../../defaults/layouts/menu-carousel-v-centered.html");
+        let v_tpl = crate::layout::validate_menu_layout_html("menu-carousel-v-centered", v_html)
+            .expect("menu-carousel-v-centered.html must validate");
         assert_eq!(v_tpl.menu_scroll_mode(), ScrollMode::VerticalCarousel);
         assert!(v_tpl.menu_wrap());
-        assert_eq!(v_tpl.menu_visible_siblings(), None);
+        assert_eq!(v_tpl.menu_visible_siblings(), Some(4));
         assert_eq!(v_tpl.active_tag_position(), ActiveTagPosition::BelowMenu);
         assert!(!v_tpl.has_menu_slot("tag"));
 
-        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
-        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h", h_html)
-            .expect("menu-carousel-h.html must validate");
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html)
+            .expect("menu-carousel-h-centered.html must validate");
         assert_eq!(h_tpl.menu_scroll_mode(), ScrollMode::HorizontalCarousel);
         assert!(h_tpl.menu_wrap());
         assert!(h_tpl.menu_item_width() >= 6);
@@ -5870,8 +5870,9 @@ mod tests {
             ..Default::default()
         };
 
-        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
-        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h", h_html).unwrap();
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_tpl =
+            crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html).unwrap();
 
         let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
             .with_layout(h_tpl);
@@ -6027,15 +6028,16 @@ mod tests {
             ..Default::default()
         };
 
-        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h.html");
-        let h_tpl = crate::layout::validate_menu_layout_html("menu-carousel-h", h_html).unwrap();
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_tpl =
+            crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html).unwrap();
 
         let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new())
             .with_layout(h_tpl);
         // Select Beta (index 2); Alpha is to the left across a divider, Gamma is to the right
         view.move_down();
 
-        let area = Rect::new(0, 0, 120, 12);
+        let area = Rect::new(0, 0, 120, 24);
         let mut buf = Buffer::empty(area);
         view.render(area, &mut buf);
 

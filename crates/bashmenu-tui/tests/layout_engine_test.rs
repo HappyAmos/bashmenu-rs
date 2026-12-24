@@ -18,7 +18,7 @@ fn test_builtin_default_menu_layout_parses_with_expected_sections() {
     assert_eq!(tpl.body.padding.bottom, 0);
 
     let menu = tpl.section_by_id("menu").expect("menu section");
-    assert_eq!(menu.height, SizeSpec::Flex(1));
+    assert_eq!(menu.height, SizeSpec::Auto);
     if let SectionKind::TableBody(rows) = &menu.kind {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].data_when.as_deref(), Some("item"));
@@ -67,8 +67,8 @@ fn test_vertical_solver_handles_normal_and_expanded_help_gutter() {
             _ => SectionEval::default(),
         });
     assert_eq!(normal.len(), 3);
-    assert_eq!(normal[0].1.height, 18); // flex menu
-    assert_eq!(normal[1].1.height, 1); // plugins
+    assert_eq!(normal[0].1.height, 15); // auto menu fits 15 content rows
+    assert_eq!(normal[1].1.height, 3); // plugins (1 content row + 2 border rows from border="theme")
     assert_eq!(normal[2].1.height, 2); // capped gutter
 
     // Expanded state: gutter can grow up to 50% (10 rows), wants 6 -> takes 6
@@ -405,9 +405,10 @@ fn test_discover_valid_menu_layouts_lints_and_filters_invalid_html() {
         view.hit_map().hit_test(10, 1),
         Some(&HitTarget::StatusGutter)
     );
-    // Menu starts at y = 3 (after top border + status + status divider) + pad_top (1) = y 4
+    // Menu starts at y = 3 (after top border + status + pad_top) + menu border (1) = y 5 (or y 3? let's check)
+    // Top border (y=0), status (y=1), status/pad (y=2..3), menu border (y=4) -> MenuItem(0) at y=5
     assert_eq!(
-        view.hit_map().hit_test(10, 4),
+        view.hit_map().hit_test(10, 5),
         Some(&HitTarget::MenuItem(0))
     );
     // Bottom help gutter spans full width at y = 18
