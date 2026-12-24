@@ -3879,6 +3879,212 @@ impl MenuView {
                 );
             }
         }
+
+        // Record background tint regions for `#gutter`, `#help`, and `#status`
+        // (which are rendered outside `content_sections`).
+        {
+            let gutter_sec = self.layout.body.sections.iter().find(|s| {
+                s.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case("gutter"))
+            });
+            let help_sec = self.layout.body.sections.iter().find(|s| {
+                s.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case("help"))
+            });
+            let status_sec = self.layout.body.sections.iter().find(|s| {
+                s.id.as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case("status"))
+            });
+
+            let gutter_row = gutter_sec.and_then(|s| match &s.kind {
+                crate::layout::SectionKind::TableBody(rows) => rows.first(),
+                _ => None,
+            });
+            let help_cell = gutter_row.and_then(|r| {
+                r.cells.iter().find(|c| {
+                    c.slot
+                        .as_deref()
+                        .is_some_and(|sl| sl.eq_ignore_ascii_case("help"))
+                        || c.id
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case("gutter-help"))
+                })
+            });
+            let status_cell = gutter_row.and_then(|r| {
+                r.cells.iter().find(|c| {
+                    c.slot
+                        .as_deref()
+                        .is_some_and(|sl| sl.eq_ignore_ascii_case("status"))
+                        || c.id
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case("gutter-status"))
+                })
+            });
+
+            if has_bottom_gutter {
+                let gt_y = if !split_bottom && has_help {
+                    help_border_y
+                } else {
+                    normal_gutter_border_y
+                };
+                let full_gutter_rect = Rect::new(
+                    win.x + 1,
+                    gt_y + 1,
+                    win.width.saturating_sub(2),
+                    if !split_bottom && has_help {
+                        help_rows as u16
+                    } else {
+                        normal_rows as u16
+                    },
+                );
+                if let Some(gs) = gutter_sec {
+                    if gs.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            full_gutter_rect,
+                            crate::layout::SectionBorder::None,
+                            gs.tint_id.as_deref(),
+                            gs.tint,
+                            gs.tint_color.as_deref(),
+                        );
+                    }
+                }
+                if let Some(gr) = gutter_row {
+                    if gr.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            full_gutter_rect,
+                            crate::layout::SectionBorder::None,
+                            gr.tint_id.as_deref(),
+                            gr.tint,
+                            gr.tint_color.as_deref(),
+                        );
+                    }
+                }
+
+                let help_rect = if split_bottom {
+                    Some(Rect::new(
+                        win.x + 1,
+                        help_border_y + 1,
+                        sep_x.saturating_sub(1) as u16,
+                        help_rows as u16,
+                    ))
+                } else if has_help {
+                    Some(Rect::new(
+                        win.x + 1,
+                        help_border_y + 1,
+                        win.width.saturating_sub(2),
+                        help_rows as u16,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(hr) = help_rect {
+                    if let Some(hc) = help_cell {
+                        if hc.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                hr,
+                                crate::layout::SectionBorder::None,
+                                hc.tint_id.as_deref(),
+                                hc.tint,
+                                hc.tint_color.as_deref(),
+                            );
+                        }
+                    } else if let Some(hs) = help_sec {
+                        if hs.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                hr,
+                                crate::layout::SectionBorder::None,
+                                hs.tint_id.as_deref(),
+                                hs.tint,
+                                hs.tint_color.as_deref(),
+                            );
+                        }
+                    }
+                }
+
+                let bottom_status_rect = if split_bottom {
+                    Some(Rect::new(
+                        win.x + sep_x as u16 + 1,
+                        gt_y + 1,
+                        right_seg_len as u16,
+                        normal_rows as u16,
+                    ))
+                } else if has_bottom_status {
+                    Some(Rect::new(
+                        win.x + 1,
+                        gt_y + 1,
+                        win.width.saturating_sub(2),
+                        normal_rows as u16,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(sr) = bottom_status_rect {
+                    if let Some(sc) = status_cell {
+                        if sc.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                sr,
+                                crate::layout::SectionBorder::None,
+                                sc.tint_id.as_deref(),
+                                sc.tint,
+                                sc.tint_color.as_deref(),
+                            );
+                        }
+                    } else if let Some(ss) = status_sec {
+                        if ss.tint_id.is_some() {
+                            push_tint_region(
+                                &mut tint_regions,
+                                &mut tint_hit_regions,
+                                sr,
+                                crate::layout::SectionBorder::None,
+                                ss.tint_id.as_deref(),
+                                ss.tint,
+                                ss.tint_color.as_deref(),
+                            );
+                        }
+                    }
+                }
+            }
+
+            if status_on_top {
+                let top_status_rect =
+                    Rect::new(win.x + 1, win.y + 1, win.width.saturating_sub(2), 1);
+                if let Some(sc) = status_cell {
+                    if sc.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            top_status_rect,
+                            crate::layout::SectionBorder::None,
+                            sc.tint_id.as_deref(),
+                            sc.tint,
+                            sc.tint_color.as_deref(),
+                        );
+                    }
+                } else if let Some(ss) = status_sec {
+                    if ss.tint_id.is_some() {
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            top_status_rect,
+                            crate::layout::SectionBorder::None,
+                            ss.tint_id.as_deref(),
+                            ss.tint,
+                            ss.tint_color.as_deref(),
+                        );
+                    }
+                }
+            }
+        }
         if let Some(regs) = tok_regions {
             self.token_regions = regs;
         }
@@ -6849,6 +7055,89 @@ mod tests {
         assert!(
             !left_slice.contains('═'),
             "Divider must not bleed into left 25% pane (first 20 cols = '{left_slice}'):\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_gutter_help_and_status_tint_regions_and_hits() {
+        let html = r#"<!DOCTYPE html>
+<html><body>
+  <table>
+    <tbody id="menu" flex="1" scroll="vertical">
+      <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="2">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1" max-width="50%" tint="0%"></td>
+        <td id="gutter-status" data-slot="status" width="auto" max-width="50%" align="end" tint="0%"></td>
+      </tr>
+    </tbody>
+  </table>
+</body></html>"#;
+        let layout = crate::layout::parse_layout_template("menu-gutter-tint", html)
+            .expect("parse gutter tint layout");
+        let mut theme = bashmenu_core::Theme::default();
+        let mut tints = std::collections::HashMap::new();
+        tints.insert(
+            "gutter-help".to_string(),
+            bashmenu_core::TintConfig {
+                opacity: Some(25),
+                color: None,
+                tint_borders: None,
+            },
+        );
+        tints.insert(
+            "gutter-status".to_string(),
+            bashmenu_core::TintConfig {
+                opacity: Some(40),
+                color: None,
+                tint_borders: None,
+            },
+        );
+        theme.tints = Some(tints);
+        let styles = ResolvedThemeStyles::from_theme_with_tier(
+            &theme,
+            true,
+            crate::style::ColorTier::TrueColor,
+        );
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![MenuItem {
+                label: "Item".to_string(),
+                command: Some("echo 1".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut view = MenuView::new(schema, styles, false, "| Status |".to_string())
+            .with_layout(layout);
+        view.record_token_regions = true;
+
+        let area = Rect::new(0, 0, 80, 12);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        assert!(
+            view.tint_regions().iter().any(|r| r.opacity == 25),
+            "Expected gutter-help TintRegion (opacity 25), got: {:?}",
+            view.tint_regions()
+        );
+        assert!(
+            view.tint_regions().iter().any(|r| r.opacity == 40),
+            "Expected gutter-status TintRegion (opacity 40), got: {:?}",
+            view.tint_regions()
+        );
+        assert!(
+            view.tint_hit_regions()
+                .iter()
+                .any(|(_, id)| id == "gutter-help"),
+            "Expected gutter-help in tint_hit_regions"
+        );
+        assert!(
+            view.tint_hit_regions()
+                .iter()
+                .any(|(_, id)| id == "gutter-status"),
+            "Expected gutter-status in tint_hit_regions"
         );
     }
 }
