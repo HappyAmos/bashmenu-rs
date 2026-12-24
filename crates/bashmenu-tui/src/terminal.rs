@@ -704,6 +704,7 @@ impl TerminalGuard {
 
         let viewport = Rect::new(0, 0, size.width, size.height);
         let bg_snapshot = capture_snapshot(size.width, size.height, |f| render_background(f));
+        let _ = crate::wallpaper::take_frame_tints();
         let mut pacer = TransitionPacer::new(speed.total_duration_out(), 4);
 
         while let Some((factor, _idx, is_final)) = pacer.next_frame(Instant::now()) {
@@ -712,7 +713,7 @@ impl TerminalGuard {
             }
             let intermediate_rect = interpolate_zoom_rect(anchor, target_rect, factor, viewport);
             let draw_start = Instant::now();
-            let _ = self.draw(|f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
                 copy_snapshot_to_buffer(&bg_snapshot, f.buffer_mut());
                 render_animated_modal_frame(viewport, intermediate_rect, styles, f.buffer_mut());
             });
@@ -751,6 +752,7 @@ impl TerminalGuard {
 
         let viewport = Rect::new(0, 0, size.width, size.height);
         let bg_snapshot = capture_snapshot(size.width, size.height, |f| render_background(f));
+        let _ = crate::wallpaper::take_frame_tints();
         let mut pacer = TransitionPacer::new(speed.total_duration_out(), 4);
 
         while let Some((progress, _idx, is_final)) = pacer.next_frame(Instant::now()) {
@@ -760,7 +762,7 @@ impl TerminalGuard {
             let factor = (1.0 - progress).clamp(0.0, 1.0);
             let intermediate_rect = interpolate_zoom_rect(anchor, source_rect, factor, viewport);
             let draw_start = Instant::now();
-            let _ = self.draw(|f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
                 copy_snapshot_to_buffer(&bg_snapshot, f.buffer_mut());
                 render_animated_modal_frame(viewport, intermediate_rect, styles, f.buffer_mut());
             });
@@ -864,6 +866,7 @@ impl TerminalGuard {
         let viewport = Rect::new(0, 0, size.width, size.height);
         let bg_snapshot = capture_snapshot(size.width, size.height, |f| render_background(f));
         let modal_snapshot = capture_snapshot(size.width, size.height, render_modal);
+        let _ = crate::wallpaper::take_frame_tints();
         let particles = if anim == crate::ModalAnimation::Vortex {
             extract_modal_particles(&modal_snapshot, target_rect, viewport)
         } else {
@@ -876,7 +879,7 @@ impl TerminalGuard {
                 break;
             }
             let draw_start = Instant::now();
-            let _ = self.draw(|f| match anim {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| match anim {
                 crate::ModalAnimation::Crt => render_modal_crt_frame(
                     &modal_snapshot,
                     target_rect,
@@ -952,6 +955,7 @@ impl TerminalGuard {
             Vec::new()
         };
         let bg_snapshot = capture_snapshot(size.width, size.height, |f| render_background(f));
+        let _ = crate::wallpaper::take_frame_tints();
         let mut pacer = TransitionPacer::new(speed.total_duration_out(), 8);
 
         while let Some((progress, frame_idx, is_final)) = pacer.next_frame(Instant::now()) {
@@ -959,7 +963,7 @@ impl TerminalGuard {
                 break;
             }
             let draw_start = Instant::now();
-            let _ = self.draw(|f| match anim {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| match anim {
                 crate::ModalAnimation::Crt => render_modal_crt_frame(
                     &modal_snapshot,
                     source_rect,
@@ -1034,6 +1038,7 @@ impl TerminalGuard {
         let viewport = Rect::new(0, 0, size.width, size.height);
         let bg_snapshot = capture_snapshot(size.width, size.height, |f| render_background(f));
         let modal_snapshot = capture_snapshot(size.width, size.height, render_modal);
+        let _ = crate::wallpaper::take_frame_tints();
         let particles = extract_modal_particles(&modal_snapshot, target_rect, viewport);
         if particles.is_empty() {
             return Ok(());
@@ -1050,7 +1055,7 @@ impl TerminalGuard {
             let inv = (1.0 - progress).clamp(0.0, 1.0);
             let spread = inv * inv;
             let draw_start = Instant::now();
-            let _ = self.draw(|f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
                 render_modal_shatter_frame(
                     &particles,
                     viewport,
@@ -1098,6 +1103,7 @@ impl TerminalGuard {
         }
 
         let bg_snapshot = capture_snapshot(size.width, size.height, |f| render_background(f));
+        let _ = crate::wallpaper::take_frame_tints();
         let mut pacer = TransitionPacer::new(speed.total_duration_in(), 8);
 
         while let Some((progress, _idx, is_final)) = pacer.next_frame(Instant::now()) {
@@ -1109,7 +1115,7 @@ impl TerminalGuard {
             let inv = (1.0 - progress).clamp(0.0, 1.0);
             let spread = 1.0 - inv * inv;
             let draw_start = Instant::now();
-            let _ = self.draw(|f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
                 render_modal_shatter_frame(
                     &particles,
                     viewport,
