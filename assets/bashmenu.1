@@ -27,6 +27,8 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-update\-version\fR \fItag\fR]
 [\fB\-\-merge\fR|\fB\-\-merge\-menu\fR|\fB\-\-update\-menu\fR]
 [\fB\-\-update\-scripts\fR]
+[\fB\-\-update\-layouts\fR]
+[\fB\-\-update\-templates\fR]
 [\fB\-\-force\-binary\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
 .br
@@ -54,8 +56,8 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fBwget \-\-tries=3 \-\-waitretry=2\fR). Supports
 \fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
-\fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-overwrite\fR, and
-\fB\-y\fR/\fB\-\-yes\fR.
+\fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
+\fB\-\-update\-templates\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
 .TP
 .I install.sh
 Universal POSIX installation script. When pre\-built binaries are not present in
@@ -63,10 +65,12 @@ Universal POSIX installation script. When pre\-built binaries are not present in
 Rust toolchain and a C compiler/linker toolchain such as \fBbuild\-essential\fR
 on Debian/Ubuntu). Supports \fB\-\-binaries\-only\fR (update
 binaries, assets, locales, and man page without modifying user configs),
-\fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR (installs
-updated upstream scripts into \fI~/.config/bashmenu/scripts/\fR using
-\fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging, creating
-\fI.bak\fR backups for locally modified scripts), \fB\-\-overwrite\fR,
+\fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR,
+\fB\-\-update\-layouts\fR, \fB\-\-update\-templates\fR (install updated
+upstream files into \fI~/.config/bashmenu/{scripts,layouts,templates}/\fR
+using \fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging\(emincluding
+during \fB\-\-binaries\-only\fR\(emcreating \fI.bak\fR backups for modified or
+untracked local copies), \fB\-\-overwrite\fR,
 \fB\-\-nothin\fR/\fB\-\-no\-lto\fR (disable thin LTO for faster local release
 builds), and \fB\-d\fR/\fB\-\-debug\fR.
 .TP
@@ -179,7 +183,16 @@ Replace \fIbashmenu.mnu\fR with the latest vanilla template during the update
 .TP
 .B \-\-update\-scripts
 Install updated upstream scripts into \fI~/.config/bashmenu/scripts/\fR during
-the update (saving a \fI.bak\fR backup for locally modified copies).
+the update (saving a \fI.bak\fR backup for modified or untracked local copies).
+.TP
+.B \-\-update\-layouts
+Install updated upstream layouts into \fI~/.config/bashmenu/layouts/\fR during
+the update (saving a \fI.bak\fR backup for modified or untracked local copies).
+.TP
+.B \-\-update\-templates
+Install updated upstream templates into \fI~/.config/bashmenu/templates/\fR
+during the update (saving a \fI.bak\fR backup for modified or untracked local
+copies).
 .TP
 .B \-\-force\-binary
 Override git-clone detection and switch to pre-built release binaries.

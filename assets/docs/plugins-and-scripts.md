@@ -46,28 +46,31 @@
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
 
-### Non-Destructive Script Updates (`--update-scripts`)
+### Non-Destructive Updates (Scripts, Templates, and Layouts)
 
-`install.sh` never silently overwrites existing scripts in
-`~/.config/bashmenu/scripts/`. It records upstream file hashes in
-`~/.config/bashmenu/scripts/.upstream-hashes` and copies new scripts
-automatically. When an upstream script differs from your installed copy,
-`install.sh` stages the new version under `~/.config/bashmenu/scripts/.updates/`
-and lists the pending updates instead of replacing your file.
+`install.sh` never silently overwrites existing files in
+`~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`, or
+`~/.config/bashmenu/layouts/` (including during `--binaries-only` or
+`bm --update --nightly --force-binary`). It records upstream file hashes in
+`.upstream-hashes` inside each directory and copies new files automatically.
+When an upstream file differs from your installed copy, `install.sh` stages the
+new version under `.updates/` inside that directory and lists the pending
+updates instead of replacing your file.
 
-Run `./install.sh --update-scripts` (or `bm --update --update-scripts`, or
-`get.sh --update-scripts`) to install staged upstream updates. Any script that
-was modified locally is backed up to `<script>.bak` before replacement. Passing
-`--overwrite` to `install.sh` or `get.sh` replaces all config files after
-saving a `.zip` backup first.
+Run `./install.sh` (or `bm --update`, or `get.sh`) with `--update-scripts`,
+`--update-templates`, or `--update-layouts` to install staged upstream updates
+for that directory. Any locally modified or untracked copy is backed up to
+`<file>.bak` before replacement. Passing `--overwrite` to `install.sh` or
+`get.sh` replaces all config files after saving a `.zip` backup first.
 
 ---
 
 <a id="templates"></a>
 ## Provided Templates (`defaults/templates/`)
 
-`install.sh` copies templates into `~/.config/bashmenu/templates/` (the
-`{templates_dir}` placeholder) for code generation and `inject_block` actions:
+`install.sh` syncs templates into `~/.config/bashmenu/templates/` (the
+`{templates_dir}` placeholder) using `.upstream-hashes` and `.updates/`
+tracking (`--update-templates`) for code generation and `inject_block` actions:
 
 | Template | Description |
 | :--- | :--- |

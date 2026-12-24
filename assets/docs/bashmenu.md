@@ -69,6 +69,8 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--merge`, `--merge-menu` | — | With `--update`: interactively merge `bashmenu.mnu`. |
 | `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
 | `--update-scripts` | — | With `--update`: install updated scripts (`.bak` if modified). |
+| `--update-layouts` | — | With `--update`: install updated layouts (`.bak` if modified). |
+| `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
@@ -334,12 +336,16 @@ locales, and the manual page without touching your personal configuration files
   pre-release.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu & script updates:** Pass `--merge` (or `--merge-menu`) to
-  interactively merge new default menu entries into `bashmenu.mnu`, or
-  `--update-menu` to replace `bashmenu.mnu` with the latest template (saving a
-  `.bak` backup first). Pass `--update-scripts` to install updated upstream
-  scripts into `~/.config/bashmenu/scripts/` (saving a `.bak` backup if a local
-  copy was modified). Add `-y` / `--yes` to skip confirmation prompts.
+- **Menu, script, layout & template updates:** Pass `--merge` (or
+  `--merge-menu`) to interactively merge new default menu entries into
+  `bashmenu.mnu`, or `--update-menu` to replace `bashmenu.mnu` with the latest
+  template (saving a `.bak` backup first). Pass `--update-scripts`,
+  `--update-layouts`, or `--update-templates` to install staged upstream
+  updates into `~/.config/bashmenu/{scripts,layouts,templates}/` (saving a
+  `.bak` backup if a local copy was modified or untracked; otherwise pending
+  changes are staged under `.updates/` via `.upstream-hashes` without
+  overwriting your files, including during `--binaries-only`). Add `-y` /
+  `--yes` to skip confirmation prompts.
 
 `bashmenu` automatically detects how it was installed so it does not clobber
 local checkouts or fight system package managers:
@@ -356,10 +362,12 @@ local checkouts or fight system package managers:
    release binaries via `get.sh`.
 
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
-`install.sh --update-scripts`, and `get.sh --weekly` / `--stable`, `--nightly`,
-`--binaries-only`, and `--update-scripts` expose the same update behavior.
-`get.sh` automatically retries transient network or CDN failures
-(`curl --retry 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
+`install.sh --update-scripts`, `install.sh --update-layouts`,
+`install.sh --update-templates`, and `get.sh --weekly` / `--stable`,
+`--nightly`, `--binaries-only`, `--update-scripts`, `--update-layouts`, and
+`--update-templates` expose the same update behavior. `get.sh` automatically
+retries transient network or CDN failures (`curl --retry 3 --retry-delay 2`,
+`wget --tries=3 --waitretry=2`).
 
 ---
 
