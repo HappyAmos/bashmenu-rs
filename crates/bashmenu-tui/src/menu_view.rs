@@ -2495,19 +2495,24 @@ impl MenuView {
             matches!(m.height, crate::layout::SizeSpec::Auto)
                 && !matches!(m.scroll, crate::layout::ScrollMode::None)
         });
-        let used_pass1_h = solved_pass1
-            .iter()
-            .map(|node| {
-                let r = match node {
-                    crate::layout::SolvedTreeNode::Section { rect, .. }
-                    | crate::layout::SolvedTreeNode::LeafCell { rect, .. }
-                    | crate::layout::SolvedTreeNode::BorderBox { rect, .. } => rect,
-                };
-                r.y.saturating_add(r.height)
-            })
-            .max()
-            .unwrap_or(content_rect.y)
-            .saturating_sub(content_rect.y) as usize;
+        let used_pass1_h: usize =
+            crate::layout::solve_vertical_sections(content_rect, &content_sections, eval_pass1)
+                .into_iter()
+                .filter_map(|(idx, rect)| {
+                    let sec = &content_sections[idx];
+                    if matches!(sec.height, crate::layout::SizeSpec::Flex(_))
+                        && !sec
+                            .id
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case("menu"))
+                        && sec.find_by_id("menu").is_none()
+                    {
+                        None
+                    } else {
+                        Some(rect.height as usize)
+                    }
+                })
+                .sum();
         let unallocated_h = content_avail_h.saturating_sub(used_pass1_h);
         let menu_spare_h = if menu_is_flex {
             menu_plus_plugins_h.saturating_sub(menu_needed_total)
@@ -7138,6 +7143,75 @@ mod tests {
                 .iter()
                 .any(|(_, id)| id == "gutter-status"),
             "Expected gutter-status in tint_hit_regions"
+        );
+    }
+
+    #[test]
+    fn test_flex_spacer_does_not_starve_plugins() {
+        let html = r#"<!DOCTYPE html>
+<html>
+<body border="none">
+  <table width="100%" height="100%">
+    <tbody id="clock" height="3">
+      <tr><td>Header</td></tr>
+    </tbody>
+    <tbody id="menu" height="auto" scroll="horizontal-carousel" item-width="20" visible-siblings="1">
+      <tr data-for="item" data-when="item" token="text" active-token="highlight">
+        <td data-slot="label" flex="1"></td>
+      </tr>
+    </tbody>
+    <tbody id="spacer" flex="1"></tbody>
+    <tbody id="plugins" height="auto" data-if="has_plugins">
+      <tr data-for="plugin" token="plugin">
+        <td data-slot="plugin_row"></td>
+      </tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="1">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1" token="help_text"></td>
+        <td id="gutter-status" data-slot="status" width="auto" token="gutter"></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+        let layout =
+            crate::layout::parse_layout_template("menu-flex-spacer", html).expect("valid layout");
+        let styles = ResolvedThemeStyles::builtin_default();
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![MenuItem {
+                label: "Alpha".to_string(),
+                command: Some("echo 1".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut view =
+            MenuView::new(schema, styles, false, "Status".to_string()).with_layout(layout);
+        view.set_plugin_rows(vec![PluginDisplayRow {
+            text: "PLUGIN_BOTTOM_ROW".to_string(),
+            is_divider: false,
+        }]);
+
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let mut plugin_y = None;
+        for y in 0..area.height {
+            let line: String = (0..area.width)
+                .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+                .collect();
+            if line.contains("PLUGIN_BOTTOM_ROW") {
+                plugin_y = Some(y);
+                break;
+            }
+        }
+        assert!(
+            plugin_y.is_some_and(|y| y >= 15),
+            "Expected #plugins to render near the bottom below #spacer, got y={:?}",
+            plugin_y
         );
     }
 }
