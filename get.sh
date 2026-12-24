@@ -24,6 +24,7 @@ Releases, then delegates installation to the bundle's ./install.sh.
 
 Options:
   -v, --version TAG       Install a specific release tag (e.g. v0.1.15; default: latest)
+      --testing           Install the rolling testing build (same as --version testing)
       --nightly           Install the rolling nightly pre-release (same as --version nightly)
       --weekly, --stable  Install the latest stable/weekly release (default)
       --target TRIPLE     Override detected Rust target triple
@@ -52,6 +53,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --version=*)
             VERSION="${1#*=}"
+            shift
+            ;;
+        --testing)
+            VERSION="testing"
             shift
             ;;
         --nightly)

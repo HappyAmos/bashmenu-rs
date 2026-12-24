@@ -283,12 +283,16 @@ struct Cli {
     #[arg(long = "update")]
     update: bool,
 
+    /// With --update: pull the rolling `testing` build channel (built from `exp`)
+    #[arg(long = "testing", conflicts_with_all = ["nightly", "weekly"])]
+    testing: bool,
+
     /// With --update: pull the rolling `nightly` pre-release channel
-    #[arg(long = "nightly", conflicts_with = "weekly")]
+    #[arg(long = "nightly", conflicts_with_all = ["testing", "weekly"])]
     nightly: bool,
 
     /// With --update: pull the latest weekly/stable release channel (default)
-    #[arg(long = "weekly", visible_alias = "stable", conflicts_with = "nightly")]
+    #[arg(long = "weekly", visible_alias = "stable", conflicts_with_all = ["testing", "nightly"])]
     weekly: bool,
 
     /// With --update: install a specific release tag (e.g. `v0.1.15`)
@@ -370,6 +374,7 @@ fn parse_install_meta(content: &str) -> InstallSource {
 /// Builds the argument list passed to `get.sh` for a binary self-update.
 #[allow(clippy::too_many_arguments)]
 fn build_get_sh_args(
+    testing: bool,
     nightly: bool,
     version: Option<&str>,
     merge: bool,
@@ -383,6 +388,8 @@ fn build_get_sh_args(
     if let Some(tag) = version.filter(|s| !s.trim().is_empty()) {
         args.push("--version".to_string());
         args.push(tag.trim().to_string());
+    } else if testing {
+        args.push("--testing".to_string());
     } else if nightly {
         args.push("--nightly".to_string());
     } else {
@@ -512,10 +519,16 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         _ => {}
     }
 
-    // Pre-built binary update via get.sh (uses `dev` branch get.sh when --nightly is set).
+    // Pre-built binary update via get.sh (uses `exp` for --testing, `dev` for --nightly).
     let repo =
         std::env::var("BASHMENU_REPO").unwrap_or_else(|_| "HappyAmos/bashmenu-rs".to_string());
-    let script_branch = if cli.nightly { "dev" } else { "main" };
+    let script_branch = if cli.testing {
+        "exp"
+    } else if cli.nightly {
+        "dev"
+    } else {
+        "main"
+    };
     let script_url = format!(
         "https://raw.githubusercontent.com/{}/{}/get.sh",
         repo, script_branch
@@ -547,6 +560,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
     }
 
     let args = build_get_sh_args(
+        cli.testing,
         cli.nightly,
         cli.update_version.as_deref(),
         cli.merge,
@@ -6432,19 +6446,24 @@ mod tests {
         assert_eq!(parse_install_meta(""), InstallSource::Binary);
 
         assert_eq!(
-            build_get_sh_args(true, None, false, false, false, false, false, false),
+            build_get_sh_args(true, false, None, false, false, false, false, false, false),
+            vec!["--testing", "--binaries-only"]
+        );
+        assert_eq!(
+            build_get_sh_args(false, true, None, false, false, false, false, false, false),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(true, None, true, false, false, false, false, true),
+            build_get_sh_args(false, true, None, true, false, false, false, false, true),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
-            build_get_sh_args(false, None, false, true, false, false, false, false),
+            build_get_sh_args(false, false, None, false, true, false, false, false, false),
             vec!["--weekly", "--update-menu"]
         );
         assert_eq!(
             build_get_sh_args(
+                false,
                 false,
                 Some("v0.1.15"),
                 false,
