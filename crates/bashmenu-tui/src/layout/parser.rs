@@ -168,6 +168,17 @@ pub fn parse_layout_template(
     name: impl Into<String>,
     html: &str,
 ) -> Result<LayoutTemplate, LayoutParseError> {
+    parse_layout_template_with_dirs(name, html, None, None)
+}
+
+/// Parses an HTML layout template and resolves any `<object type="plugin" ... />`
+/// fragment references from `<user_config_dir>/plugins/` or `<defaults_dir>/plugins/`.
+pub fn parse_layout_template_with_dirs(
+    name: impl Into<String>,
+    html: &str,
+    user_config_dir: Option<&std::path::Path>,
+    defaults_dir: Option<&std::path::Path>,
+) -> Result<LayoutTemplate, LayoutParseError> {
     let name = name.into();
     let tokens = tokenize_html(html);
 
@@ -176,6 +187,7 @@ pub fn parse_layout_template(
     let mut title: Option<String> = None;
     let mut in_title = false;
     let mut title_buf = String::new();
+    let mut plugin_widgets: Vec<super::ast::PluginWidgetMeta> = Vec::new();
 
     let mut saw_body = false;
     let mut body = BodyDef {
@@ -352,6 +364,7 @@ pub fn parse_layout_template(
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
+                        plugin_widget_id: None,
                     };
                     if self_closing {
                         frame.sections.push(sec);
@@ -393,6 +406,7 @@ pub fn parse_layout_template(
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
+                        plugin_widget_id: None,
                     };
                     if let Some(cell) = frame.current_cell.as_mut() {
                         cell.children.push(sec);
@@ -434,6 +448,7 @@ pub fn parse_layout_template(
                             ),
                             tint_color: non_empty_attr(&attrs, "tint-color"),
                             tint_id: None,
+                            plugin_widget_id: None,
                         };
                         frame.current_tbody = Some(sec);
                         frame.current_row = Some(RowTemplate {
@@ -476,6 +491,7 @@ pub fn parse_layout_template(
                             tint: None,
                             tint_color: None,
                             tint_id: None,
+                            plugin_widget_id: None,
                         });
                     }
                     let row = RowTemplate {
@@ -550,6 +566,32 @@ pub fn parse_layout_template(
                     let obj_type = non_empty_attr(&attrs, "type")
                         .or_else(|| non_empty_attr(&attrs, "data-slot"));
                     let obj_data = non_empty_attr(&attrs, "data");
+                    if obj_type
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("plugin"))
+                    {
+                        let plugin_ref = non_empty_attr(&attrs, "name")
+                            .or_else(|| non_empty_attr(&attrs, "src"))
+                            .or(obj_data);
+                        if let Some(ref_name) = plugin_ref {
+                            if let Some((sec, meta)) = load_and_parse_plugin_fragment(
+                                &ref_name,
+                                user_config_dir,
+                                defaults_dir,
+                            ) {
+                                if !plugin_widgets.iter().any(|p| p.id == meta.id) {
+                                    plugin_widgets.push(meta);
+                                }
+                                if let Some(cell) = frame.current_cell.as_mut() {
+                                    cell.children.push(sec);
+                                } else if saw_body {
+                                    frame.flush_section();
+                                    frame.sections.push(sec);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let obj_width =
                         parse_size_spec(html_attr(&attrs, "width"), html_attr(&attrs, "flex"));
                     let obj_height =
@@ -688,6 +730,7 @@ pub fn parse_layout_template(
                                 tint: None,
                                 tint_color: None,
                                 tint_id: None,
+                                plugin_widget_id: None,
                             });
                         }
                     } else if saw_body {
@@ -741,6 +784,7 @@ pub fn parse_layout_template(
                             tint: obj_tint,
                             tint_color: obj_tint_color,
                             tint_id: None,
+                            plugin_widget_id: None,
                         });
                     }
                 }
@@ -785,6 +829,7 @@ pub fn parse_layout_template(
                                 tint: None,
                                 tint_color: None,
                                 tint_id: None,
+                                plugin_widget_id: None,
                             });
                         }
                     } else if saw_body {
@@ -818,6 +863,7 @@ pub fn parse_layout_template(
                             tint: None,
                             tint_color: None,
                             tint_id: None,
+                            plugin_widget_id: None,
                         });
                     }
                 }
@@ -844,6 +890,7 @@ pub fn parse_layout_template(
                             tint: None,
                             tint_color: None,
                             tint_id: None,
+                            plugin_widget_id: None,
                         };
                         if let Some(cell) = frame.current_cell.as_mut() {
                             cell.children.push(br_sec);
@@ -908,6 +955,7 @@ pub fn parse_layout_template(
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
+                        plugin_widget_id: None,
                     };
                     let in_cell = stack.last().is_some_and(|f| f.current_cell.is_some());
                     if in_cell {
@@ -1070,7 +1118,290 @@ pub fn parse_layout_template(
         dir: html_dir,
         title,
         body,
+        plugin_widgets,
     })
+}
+
+/// Extracts `{plugin:...}` script commands from a text string.
+fn extract_plugin_scripts(text: &str, out: &mut Vec<String>) {
+    let mut rest = text;
+    while let Some(start) = rest.find("{plugin:") {
+        let after = &rest[start + "{plugin:".len()..];
+        let mut depth = 1usize;
+        let mut end_idx = None;
+        for (idx, ch) in after.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_idx = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end_idx else {
+            break;
+        };
+        let script = after[..end].trim();
+        if !script.is_empty() && !out.iter().any(|s| s == script) {
+            out.push(script.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+}
+
+/// Resolves `<object type="plugin" name="..." />` from `<user_config_dir>/plugins/`
+/// or `<defaults_dir>/plugins/` and parses its `<div>` wrapper and inner elements.
+fn load_and_parse_plugin_fragment(
+    raw_name: &str,
+    user_config_dir: Option<&std::path::Path>,
+    defaults_dir: Option<&std::path::Path>,
+) -> Option<(SectionDef, super::ast::PluginWidgetMeta)> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return None;
+    }
+    let file_name = if trimmed.to_ascii_lowercase().ends_with(".html") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.html")
+    };
+    let mut comps = std::path::Path::new(&file_name).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {}
+        _ => return None,
+    }
+
+    let mut path_found = None;
+    for dir in [user_config_dir, defaults_dir].into_iter().flatten() {
+        let plugins_dir = dir.join("plugins");
+        let candidate = plugins_dir.join(&file_name);
+        if candidate.is_file() {
+            if let (Ok(canon_dir), Ok(canon_cand)) =
+                (plugins_dir.canonicalize(), candidate.canonicalize())
+            {
+                if canon_cand.starts_with(&canon_dir) {
+                    path_found = Some(canon_cand);
+                    break;
+                }
+            }
+        }
+    }
+    let path = path_found?;
+    let html = std::fs::read_to_string(&path).ok()?;
+    Some(parse_plugin_fragment(&file_name, &html))
+}
+
+/// Parses an HTML plugin fragment (typically `<div id="..." ...>...</div>`) into a
+/// [`SectionDef`] and [`super::ast::PluginWidgetMeta`].
+pub fn parse_plugin_fragment(
+    file_name: &str,
+    fragment_html: &str,
+) -> (SectionDef, super::ast::PluginWidgetMeta) {
+    let tokens = tokenize_html(fragment_html);
+    let stem = std::path::Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("plugin")
+        .trim()
+        .to_ascii_lowercase();
+
+    let mut plugin_id = stem.clone();
+    let mut div_attrs: Vec<(String, String)> = Vec::new();
+    let mut raw_attr_pairs: Vec<(String, String)> = Vec::new();
+    let mut saw_div = false;
+
+    let mut rows: Vec<RowTemplate> = Vec::new();
+    let mut scripts: Vec<String> = Vec::new();
+    let mut in_p = false;
+    let mut p_buf = String::new();
+    let mut p_token: Option<String> = None;
+    let mut p_align: Option<bashmenu_core::Align> = None;
+    let mut loose_buf = String::new();
+
+    let flush_loose = |buf: &mut String, rows: &mut Vec<RowTemplate>, scripts: &mut Vec<String>| {
+        let trimmed = buf.trim();
+        if !trimmed.is_empty() {
+            extract_plugin_scripts(trimmed, scripts);
+            rows.push(RowTemplate {
+                cells: vec![CellDef {
+                    static_text: Some(trimmed.to_string()),
+                    width: SizeSpec::Flex(1),
+                    ..CellDef::default()
+                }],
+                ..RowTemplate::default()
+            });
+        }
+        buf.clear();
+    };
+
+    for tok in tokens {
+        match tok {
+            HtmlToken::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
+                "div" if !saw_div => {
+                    saw_div = true;
+                    if let Some(id_val) = non_empty_attr(&attrs, "id") {
+                        plugin_id = id_val.to_ascii_lowercase();
+                    }
+                    for (k, v) in &attrs {
+                        if !k.eq_ignore_ascii_case("id") {
+                            div_attrs.push((k.clone(), v.clone()));
+                        }
+                    }
+                    raw_attr_pairs = attrs;
+                }
+                "br" => {
+                    if in_p {
+                        p_buf.push('\n');
+                    } else {
+                        flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                        rows.push(RowTemplate {
+                            cells: vec![CellDef {
+                                static_text: Some(String::new()),
+                                width: SizeSpec::Flex(1),
+                                ..CellDef::default()
+                            }],
+                            ..RowTemplate::default()
+                        });
+                    }
+                }
+                "hr" => {
+                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    rows.push(RowTemplate {
+                        cells: vec![CellDef {
+                            hr: Some(HrDef {
+                                char_expr: non_empty_attr(&attrs, "char"),
+                                length_expr: non_empty_attr(&attrs, "length"),
+                            }),
+                            width: SizeSpec::Flex(1),
+                            ..CellDef::default()
+                        }],
+                        ..RowTemplate::default()
+                    });
+                }
+                "p" => {
+                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    if !self_closing {
+                        in_p = true;
+                        p_buf.clear();
+                        p_token = non_empty_attr(&attrs, "token")
+                            .or_else(|| non_empty_attr(&attrs, "color-token"));
+                        p_align = extract_html_align(&attrs);
+                    }
+                }
+                _ => {}
+            },
+            HtmlToken::EndTag { name } => match name.as_str() {
+                "p" if in_p => {
+                    in_p = false;
+                    let trimmed = p_buf.trim();
+                    if !trimmed.is_empty() {
+                        extract_plugin_scripts(trimmed, &mut scripts);
+                        rows.push(RowTemplate {
+                            cells: vec![CellDef {
+                                static_text: Some(trimmed.to_string()),
+                                width: SizeSpec::Flex(1),
+                                token: p_token.take(),
+                                align: p_align.take().unwrap_or_default(),
+                                ..CellDef::default()
+                            }],
+                            ..RowTemplate::default()
+                        });
+                    }
+                    p_buf.clear();
+                }
+                "div" => {
+                    if in_p {
+                        in_p = false;
+                        let trimmed = p_buf.trim();
+                        if !trimmed.is_empty() {
+                            extract_plugin_scripts(trimmed, &mut scripts);
+                            rows.push(RowTemplate {
+                                cells: vec![CellDef {
+                                    static_text: Some(trimmed.to_string()),
+                                    width: SizeSpec::Flex(1),
+                                    token: p_token.take(),
+                                    align: p_align.take().unwrap_or_default(),
+                                    ..CellDef::default()
+                                }],
+                                ..RowTemplate::default()
+                            });
+                        }
+                        p_buf.clear();
+                    }
+                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                }
+                _ => {}
+            },
+            HtmlToken::Text(text) => {
+                if in_p {
+                    p_buf.push_str(&text);
+                } else {
+                    loose_buf.push_str(&text);
+                }
+            }
+            HtmlToken::Comment(_) => {}
+        }
+    }
+    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+
+    let height = parse_size_spec(
+        html_attr(&raw_attr_pairs, "height"),
+        html_attr(&raw_attr_pairs, "flex"),
+    );
+    let min_height =
+        html_attr(&raw_attr_pairs, "min-height").and_then(|v| v.trim().parse::<u16>().ok());
+    let max_height = parse_optional_size(html_attr(&raw_attr_pairs, "max-height"));
+    let border = parse_section_border(html_attr(&raw_attr_pairs, "border"));
+    let align = extract_html_align(&raw_attr_pairs);
+    let data_if = non_empty_attr(&raw_attr_pairs, "data-if");
+    let token = non_empty_attr(&raw_attr_pairs, "token")
+        .or_else(|| non_empty_attr(&raw_attr_pairs, "color-token"));
+    let tint = parse_tint_percent(
+        html_attr(&raw_attr_pairs, "tint").or_else(|| html_attr(&raw_attr_pairs, "tint-opacity")),
+    );
+    let tint_color = non_empty_attr(&raw_attr_pairs, "tint-color");
+
+    let sec = SectionDef {
+        id: Some(plugin_id.clone()),
+        kind: SectionKind::TableBody(rows),
+        height,
+        min_height,
+        max_height,
+        expanded_max_height: None,
+        scroll: ScrollMode::None,
+        wrap: None,
+        item_width: None,
+        visible_siblings: None,
+        border,
+        align,
+        data_if,
+        token,
+        tint,
+        tint_color,
+        tint_id: Some(plugin_id.clone()),
+        plugin_widget_id: Some(plugin_id.clone()),
+    };
+
+    let meta = super::ast::PluginWidgetMeta {
+        id: plugin_id,
+        name: file_name.to_string(),
+        attrs: div_attrs,
+        scripts,
+    };
+
+    (sec, meta)
 }
 
 /// Assigns deterministic `tint_id` values (`"body"`, explicit lowercase `id`, or
@@ -1253,10 +1584,21 @@ pub fn load_layout_with_fallback(
     name: &str,
     custom_html: Option<&str>,
 ) -> (LayoutTemplate, Option<String>) {
+    load_layout_with_fallback_dirs(name, custom_html, None, None)
+}
+
+/// Like [`load_layout_with_fallback`], but resolves `<object type="plugin" ... />`
+/// fragments from `<user_config_dir>/plugins/` and `<defaults_dir>/plugins/`.
+pub fn load_layout_with_fallback_dirs(
+    name: &str,
+    custom_html: Option<&str>,
+    user_config_dir: Option<&std::path::Path>,
+    defaults_dir: Option<&std::path::Path>,
+) -> (LayoutTemplate, Option<String>) {
     let Some(html) = custom_html else {
         return (load_default_menu_layout(), None);
     };
-    match parse_layout_template(name, html) {
+    match parse_layout_template_with_dirs(name, html, user_config_dir, defaults_dir) {
         Ok(tpl) => (tpl, None),
         Err(err) => (
             load_default_menu_layout(),

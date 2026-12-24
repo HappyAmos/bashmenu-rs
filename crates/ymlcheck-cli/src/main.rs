@@ -608,6 +608,76 @@ fn validate_theme_file(path: &Path) -> bool {
                 }
             }
         }
+
+        // Validate widget-plugins overrides if configured
+        if let Some(wp_map) = &theme.widget_plugins {
+            for (plugin_id, wp) in wp_map {
+                for (attr, val) in &wp.attrs {
+                    let key_norm = attr.trim().to_ascii_lowercase();
+                    let val_norm = val.trim().to_ascii_lowercase();
+                    match key_norm.as_str() {
+                        "token" | "color-token" | "active-token" => {
+                            if bashmenu_tui::layout::canonical_layout_token_key(Some(
+                                val_norm.as_str(),
+                            ))
+                            .is_none()
+                                && !valid_base.contains(val_norm.as_str())
+                            {
+                                errors.push(format!(
+                                    "'{}.widget-plugins.{}.{}': Unknown color token '{}'",
+                                    name, plugin_id, attr, val
+                                ));
+                            }
+                        }
+                        "tint" | "tint-opacity" => {
+                            let stripped = val_norm.strip_suffix('%').unwrap_or(&val_norm).trim();
+                            match stripped.parse::<u16>() {
+                                Ok(pct) if pct <= 100 => {}
+                                _ => errors.push(format!(
+                                    "'{}.widget-plugins.{}.{}': Invalid tint percentage '{}' (expected 0%-100%)",
+                                    name, plugin_id, attr, val
+                                )),
+                            }
+                        }
+                        "tint-borders" => {
+                            if !matches!(val_norm.as_str(), "true" | "false") {
+                                errors.push(format!(
+                                    "'{}.widget-plugins.{}.{}': Invalid boolean '{}' (expected true or false)",
+                                    name, plugin_id, attr, val
+                                ));
+                            }
+                        }
+                        "refresh" => {
+                            if val_norm.parse::<u64>().is_err() {
+                                errors.push(format!(
+                                    "'{}.widget-plugins.{}.refresh': Invalid interval '{}' (expected non-negative integer seconds)",
+                                    name, plugin_id, val
+                                ));
+                            }
+                        }
+                        "align"
+                            if !matches!(
+                                val_norm.as_str(),
+                                "left"
+                                    | "center"
+                                    | "centre"
+                                    | "middle"
+                                    | "right"
+                                    | "start"
+                                    | "end"
+                                    | "auto"
+                            ) =>
+                        {
+                            errors.push(format!(
+                                "'{}.widget-plugins.{}.align': Unknown align '{}'",
+                                name, plugin_id, val
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 
     if !errors.is_empty() {

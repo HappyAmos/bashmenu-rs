@@ -302,6 +302,8 @@ pub struct SectionDef {
     pub tint_color: Option<String>,
     /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
     pub tint_id: Option<String>,
+    /// Set when this section is the root wrapper of an injected `<object type="plugin" />` fragment.
+    pub plugin_widget_id: Option<String>,
 }
 
 impl SectionDef {
@@ -440,6 +442,19 @@ pub struct TintableRegionMeta {
     pub default_color: Option<String>,
 }
 
+/// Metadata for an `<object type="plugin" ... />` fragment discovered in a [`LayoutTemplate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginWidgetMeta {
+    /// Plugin identifier (`<div id="...">` or fallback filename stem, e.g. `"otd"`).
+    pub id: String,
+    /// Fragment filename from `name="..."` / `src="..."` (e.g. `"otd.html"`).
+    pub name: String,
+    /// Ordered attributes declared on the plugin fragment's root `<div>` wrapper (excluding `id`).
+    pub attrs: Vec<(String, String)>,
+    /// Script commands discovered inside `{plugin:...}` placeholders within the fragment.
+    pub scripts: Vec<String>,
+}
+
 /// Compiled, immutable HTML TUI layout template ready for per-frame binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutTemplate {
@@ -453,11 +468,60 @@ pub struct LayoutTemplate {
     pub title: Option<String>,
     /// Root `<body>` definition and vertical sections.
     pub body: BodyDef,
+    /// Discovered `<object type="plugin" ... />` fragments in document order.
+    pub plugin_widgets: Vec<PluginWidgetMeta>,
 }
 
 impl LayoutTemplate {
+    /// Returns all `<object type="plugin" ... />` fragments discovered in this layout.
+    pub fn plugin_widgets(&self) -> &[PluginWidgetMeta] {
+        &self.plugin_widgets
+    }
+
+    /// Collects `{plugin:...}` commands from all plugin fragments in this layout,
+    /// resolving each plugin's `refresh` interval from `widget-plugins.<id>.refresh`
+    /// -> `<div>` `refresh` attribute -> default `300` seconds.
+    pub fn plugin_commands(
+        &self,
+        theme_plugins: Option<
+            &std::collections::BTreeMap<String, bashmenu_core::WidgetPluginConfig>,
+        >,
+    ) -> Vec<bashmenu_core::HtmlPluginCommand> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for pw in &self.plugin_widgets {
+            let html_refresh = pw
+                .attrs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("refresh"))
+                .and_then(|(_, v)| v.trim().parse::<u64>().ok());
+            let theme_refresh = theme_plugins
+                .and_then(|m| m.get(&pw.id.to_ascii_lowercase()))
+                .and_then(|cfg| {
+                    cfg.attrs
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("refresh"))
+                        .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+                });
+            let refresh_secs = theme_refresh.or(html_refresh).unwrap_or(300);
+            for script in &pw.scripts {
+                let trimmed = script.trim();
+                if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                    out.push(bashmenu_core::HtmlPluginCommand {
+                        script: trimmed.to_string(),
+                        refresh_secs,
+                    });
+                }
+            }
+        }
+        out
+    }
+
     /// Returns all tintable regions declared in this layout in document order,
     /// deduplicated by lowercase `id`.
+    ///
+    /// Plugin widget sections (`plugin_widget_id.is_some()`) are intentionally excluded
+    /// so widget configuration stays separated under `Widgets:` rather than `Colors: -> Tinted:`.
     pub fn tintable_regions(&self) -> Vec<TintableRegionMeta> {
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -484,6 +548,9 @@ impl LayoutTemplate {
             push: &mut F,
         ) {
             for sec in sections {
+                if sec.plugin_widget_id.is_some() {
+                    continue;
+                }
                 push(sec.tint_id.as_deref(), sec.tint, sec.tint_color.as_deref());
                 if let SectionKind::TableBody(rows) = &sec.kind {
                     for row in rows {

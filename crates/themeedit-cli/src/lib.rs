@@ -71,6 +71,8 @@ pub enum TreeRow {
     Category(TokenCategory),
     /// Collapsible `Tinted` sub-group header under `Colors:`
     TintGroup,
+    /// Collapsible `<plugin-id>` sub-group header under `Widgets:` (index into `plugin_widgets`)
+    PluginGroup(usize),
     /// Non-selectable visual divider separating `Tinted` items from regular `Colors:`
     Divider,
     /// Individual token item row referencing an index in `tokens`
@@ -132,6 +134,13 @@ pub enum TokenKind {
     WidgetClockAlign,
     /// Per-theme `<object type="clock" />` color token name (`accent`, `title`, etc.)
     WidgetClockColorToken,
+    /// Per-theme `<object type="plugin" />` attribute override under `Widgets -> <plugin-id>`
+    WidgetPluginAttr {
+        /// Plugin identifier (`<div id="...">` lowercase).
+        plugin_id: String,
+        /// Attribute name declared on the plugin `<div>` wrapper (e.g. `height`, `tint`, `token`, `refresh`).
+        attr: String,
+    },
     /// Section divider rule character
     DividerChar,
     /// Section divider rule length expression
@@ -181,7 +190,8 @@ impl TokenItem {
             | TokenKind::WidgetClockFont
             | TokenKind::WidgetClockDate
             | TokenKind::WidgetClockAlign
-            | TokenKind::WidgetClockColorToken => TokenCategory::Widgets,
+            | TokenKind::WidgetClockColorToken
+            | TokenKind::WidgetPluginAttr { .. } => TokenCategory::Widgets,
             TokenKind::Border(_) => TokenCategory::Borders,
             TokenKind::Layout
             | TokenKind::NoteLayout
@@ -367,6 +377,10 @@ pub struct ThemeEditorState {
     pub tint_layout_defaults: HashMap<String, (u8, Option<String>)>,
     /// Layout default `<object type="clock" />` metadata when a clock widget is present
     pub clock_layout_default: Option<bashmenu_tui::ClockWidgetMeta>,
+    /// Discovered `<object type="plugin" />` fragments from the active menu layout
+    pub plugin_widgets: Vec<bashmenu_tui::PluginWidgetMeta>,
+    /// Set of expanded plugin widget IDs under `Widgets:`
+    pub expanded_plugins: HashSet<String>,
     /// Vertical scroll offset in lines for sidebar tree
     pub scroll_offset: usize,
     /// When true, `adjust_scroll` keeps `selected_row` inside the viewport
@@ -946,6 +960,8 @@ impl ThemeEditorState {
             tinted_expanded: false,
             tint_layout_defaults: HashMap::new(),
             clock_layout_default: None,
+            plugin_widgets: Vec::new(),
+            expanded_plugins: HashSet::new(),
             scroll_offset: 0,
             scroll_follow_selection: true,
             status_message: "Ready".to_string(),
@@ -1264,6 +1280,18 @@ impl ThemeEditorState {
                     format!("{def} (auto)")
                 }
             }
+            TokenKind::WidgetPluginAttr {
+                ref plugin_id,
+                ref attr,
+            } => {
+                if let Some(v) = self.widget_plugin_override(plugin_id, attr) {
+                    v.to_string()
+                } else if let Some(def) = self.widget_plugin_layout_default(plugin_id, attr) {
+                    format!("{def} (layout)")
+                } else {
+                    "unset".to_string()
+                }
+            }
             TokenKind::DividerChar => {
                 let raw = self
                     .current_theme
@@ -1387,6 +1415,35 @@ impl ThemeEditorState {
                     .unwrap_or("accent")
                     .to_string();
                 &color_key_owned
+            }
+            TokenKind::WidgetPluginAttr {
+                ref plugin_id,
+                ref attr,
+            } => {
+                let norm = attr.trim().to_ascii_lowercase();
+                if norm == "tint-color" {
+                    let raw = self
+                        .widget_plugin_override(plugin_id, attr)
+                        .or_else(|| self.widget_plugin_layout_default(plugin_id, attr))
+                        .unwrap_or("background")
+                        .to_string();
+                    let resolved =
+                        bashmenu_tui::ResolvedThemeStyles::from_theme(&self.current_theme, false);
+                    return Some(bashmenu_tui::layout::resolve_tint_color(
+                        &resolved,
+                        Some(&raw),
+                    ));
+                }
+                if matches!(norm.as_str(), "token" | "color-token" | "active-token") {
+                    color_key_owned = self
+                        .widget_plugin_override(plugin_id, attr)
+                        .or_else(|| self.widget_plugin_layout_default(plugin_id, attr))
+                        .unwrap_or("text")
+                        .to_string();
+                    &color_key_owned
+                } else {
+                    return None;
+                }
             }
             _ => return None,
         };
@@ -1718,6 +1775,17 @@ impl ThemeEditorState {
                 }
                 self.is_modified = true;
                 Some("Clock color-token reset to layout default".to_string())
+            }
+            TokenKind::WidgetPluginAttr {
+                ref plugin_id,
+                ref attr,
+            } => {
+                let pid = plugin_id.clone();
+                let attr_name = attr.clone();
+                self.set_widget_plugin_attr(&pid, &attr_name, None);
+                Some(format!(
+                    "Plugin '{pid}.{attr_name}' reset to layout default"
+                ))
             }
             TokenKind::Border(ref key) => {
                 let mono = Self::create_default_theme();
@@ -2593,10 +2661,51 @@ impl ThemeEditorState {
     }
 
     /// Synchronizes dynamic `Widgets:` tokens from the active menu layout
-    /// (and `self.current_theme.widget_clock`).
-    pub fn sync_widget_tokens(&mut self, clock_meta: Option<&bashmenu_tui::ClockWidgetMeta>) {
+    /// (`widget-clock:` and `widget-plugins.<id>`).
+    pub fn sync_widget_tokens(
+        &mut self,
+        clock_meta: Option<&bashmenu_tui::ClockWidgetMeta>,
+        plugin_metas: &[bashmenu_tui::PluginWidgetMeta],
+    ) {
         self.clock_layout_default = clock_meta.cloned();
+        let mut merged_plugins: Vec<bashmenu_tui::PluginWidgetMeta> = plugin_metas.to_vec();
+        if let Some(wp_map) = &self.current_theme.widget_plugins {
+            for (pid, cfg) in wp_map {
+                let norm = pid.trim().to_ascii_lowercase();
+                if norm.is_empty() {
+                    continue;
+                }
+                if let Some(existing) = merged_plugins.iter_mut().find(|p| p.id == norm) {
+                    for (k, v) in &cfg.attrs {
+                        if !existing
+                            .attrs
+                            .iter()
+                            .any(|(ek, _)| ek.eq_ignore_ascii_case(k))
+                        {
+                            existing.attrs.push((k.clone(), v.clone()));
+                        }
+                    }
+                } else {
+                    merged_plugins.push(bashmenu_tui::PluginWidgetMeta {
+                        id: norm.clone(),
+                        name: format!("{norm}.html"),
+                        attrs: cfg
+                            .attrs
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect(),
+                        scripts: Vec::new(),
+                    });
+                }
+            }
+        }
+        self.plugin_widgets = merged_plugins;
+
         let prev_kind = self.current_selected_token().map(|t| t.kind.clone());
+        let prev_plugin_group_id = match self.visible_rows().get(self.selected_row).copied() {
+            Some(TreeRow::PluginGroup(idx)) => self.plugin_widgets.get(idx).map(|p| p.id.clone()),
+            _ => None,
+        };
         self.tokens
             .retain(|t| t.category() != TokenCategory::Widgets);
 
@@ -2617,7 +2726,26 @@ impl ThemeEditorState {
             }
         }
 
-        if let Some(k) = prev_kind {
+        for pw in &self.plugin_widgets {
+            for (attr_name, _) in &pw.attrs {
+                self.tokens.push(TokenItem {
+                    label: attr_name.clone(),
+                    kind: TokenKind::WidgetPluginAttr {
+                        plugin_id: pw.id.clone(),
+                        attr: attr_name.clone(),
+                    },
+                });
+            }
+        }
+
+        if let Some(pid) = prev_plugin_group_id {
+            if let Some(p_idx) = self.plugin_widgets.iter().position(|p| p.id == pid) {
+                let rows = self.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::PluginGroup(p_idx)) {
+                    self.selected_row = r_idx;
+                }
+            }
+        } else if let Some(k) = prev_kind {
             if let Some(idx) = self.tokens.iter().position(|t| t.kind == k) {
                 self.selected_idx = idx;
                 let rows = self.visible_rows();
@@ -2636,11 +2764,214 @@ impl ThemeEditorState {
         self.sync_selected_idx_from_row(&rows);
     }
 
-    /// Returns `true` when at least one widget token is populated under `Widgets:`.
+    /// Returns `true` when at least one widget token or plugin group is populated under `Widgets:`.
     pub fn has_widget_tokens(&self) -> bool {
-        self.tokens
+        !self.plugin_widgets.is_empty()
+            || self
+                .tokens
+                .iter()
+                .any(|t| t.category() == TokenCategory::Widgets)
+    }
+
+    /// Toggles the collapsible `<plugin-id>` sub-group under `Widgets:`.
+    pub fn toggle_plugin_group(&mut self, plugin_idx: usize) {
+        if let Some(pw) = self.plugin_widgets.get(plugin_idx) {
+            let id = pw.id.clone();
+            if !self.expanded_plugins.remove(&id) {
+                self.expanded_plugins.insert(id);
+            }
+            self.scroll_follow_selection = true;
+        }
+    }
+
+    /// Expands `Widgets:` and the `<plugin-id>` sub-group and selects its first attribute (or group header).
+    pub fn select_widget_plugin(&mut self, plugin_id: &str) -> bool {
+        let norm = plugin_id.trim().to_ascii_lowercase();
+        let Some(p_idx) = self.plugin_widgets.iter().position(|p| p.id == norm) else {
+            return false;
+        };
+        self.expanded_categories.insert(TokenCategory::Widgets);
+        self.expanded_plugins.insert(norm.clone());
+        let rows = self.visible_rows();
+        if let Some(first_tok_idx) = self.tokens.iter().position(|t| {
+            matches!(&t.kind, TokenKind::WidgetPluginAttr { plugin_id: pid, .. } if pid == &norm)
+        }) {
+            if let Some(r_idx) = rows
+                .iter()
+                .position(|r| *r == TreeRow::Token(first_tok_idx))
+            {
+                self.selected_row = r_idx;
+                self.selected_idx = first_tok_idx;
+                self.scroll_follow_selection = true;
+                return true;
+            }
+        }
+        if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::PluginGroup(p_idx)) {
+            self.selected_row = r_idx;
+            self.scroll_follow_selection = true;
+            return true;
+        }
+        false
+    }
+
+    /// Returns the theme override value for `widget-plugins.<plugin_id>.<attr>`, if set.
+    pub fn widget_plugin_override(&self, plugin_id: &str, attr: &str) -> Option<&str> {
+        let norm_id = plugin_id.trim().to_ascii_lowercase();
+        let wp = self.current_theme.widget_plugins.as_ref()?.get(&norm_id)?;
+        wp.attrs
+            .get(attr)
+            .or_else(|| {
+                wp.attrs
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(attr))
+                    .map(|(_, v)| v)
+            })
+            .map(String::as_str)
+    }
+
+    /// Returns the layout `<div>` default value for `<plugin_id>.<attr>`, if declared.
+    pub fn widget_plugin_layout_default(&self, plugin_id: &str, attr: &str) -> Option<&str> {
+        let norm_id = plugin_id.trim().to_ascii_lowercase();
+        let pw = self.plugin_widgets.iter().find(|p| p.id == norm_id)?;
+        pw.attrs
             .iter()
-            .any(|t| t.category() == TokenCategory::Widgets)
+            .find(|(k, _)| k.eq_ignore_ascii_case(attr))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Sets or clears (`None`) `widget-plugins.<plugin_id>.<attr>`, pruning empty maps.
+    pub fn set_widget_plugin_attr(&mut self, plugin_id: &str, attr: &str, value: Option<String>) {
+        let norm_id = plugin_id.trim().to_ascii_lowercase();
+        if norm_id.is_empty() {
+            return;
+        }
+        match value {
+            Some(v) => {
+                let map = self
+                    .current_theme
+                    .widget_plugins
+                    .get_or_insert_with(Default::default);
+                let cfg = map.entry(norm_id).or_default();
+                cfg.attrs.insert(attr.to_string(), v);
+            }
+            None => {
+                if let Some(map) = self.current_theme.widget_plugins.as_mut() {
+                    if let Some(cfg) = map.get_mut(&norm_id) {
+                        let exact_keys: Vec<String> = cfg
+                            .attrs
+                            .keys()
+                            .filter(|k| k.eq_ignore_ascii_case(attr))
+                            .cloned()
+                            .collect();
+                        for k in exact_keys {
+                            cfg.attrs.remove(&k);
+                        }
+                        if cfg.is_empty() {
+                            map.remove(&norm_id);
+                        }
+                    }
+                    if map.is_empty() {
+                        self.current_theme.widget_plugins = None;
+                    }
+                }
+            }
+        }
+        self.is_modified = true;
+    }
+
+    /// Cycles cyclable plugin `<div>` attributes (`tint`, `tint-borders`, `token`, `align`, `border`).
+    pub fn cycle_widget_plugin_attr(&mut self, plugin_id: &str, attr: &str) {
+        let norm = attr.trim().to_ascii_lowercase();
+        let cur = self
+            .widget_plugin_override(plugin_id, attr)
+            .map(str::to_string);
+        match norm.as_str() {
+            "tint" | "tint-opacity" => {
+                let cur_pct = cur.as_deref().and_then(|s| {
+                    s.trim()
+                        .strip_suffix('%')
+                        .unwrap_or(s)
+                        .trim()
+                        .parse::<u8>()
+                        .ok()
+                });
+                let next = match cur_pct {
+                    None => Some("0%".to_string()),
+                    Some(v) if v < 100 => Some(format!("{}%", (v + 10).min(100))),
+                    _ => None,
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "tint-borders" => {
+                let next = match cur.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                    None => Some("true".to_string()),
+                    Some("true") => Some("false".to_string()),
+                    _ => None,
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "token" | "color-token" | "active-token" => {
+                let candidates = [
+                    "text",
+                    "accent",
+                    "title",
+                    "highlight",
+                    "footer",
+                    "gutter",
+                    "help_text",
+                    "plugin",
+                    "divider",
+                ];
+                let next = match cur.as_deref() {
+                    None => Some(candidates[0].to_string()),
+                    Some(c) => {
+                        let pos = candidates.iter().position(|x| x.eq_ignore_ascii_case(c));
+                        match pos {
+                            Some(i) if i + 1 < candidates.len() => {
+                                Some(candidates[i + 1].to_string())
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "align" => {
+                let candidates = ["left", "center", "right"];
+                let next = match cur.as_deref() {
+                    None => Some(candidates[0].to_string()),
+                    Some(c) => {
+                        let pos = candidates.iter().position(|x| x.eq_ignore_ascii_case(c));
+                        match pos {
+                            Some(i) if i + 1 < candidates.len() => {
+                                Some(candidates[i + 1].to_string())
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            "border" => {
+                let candidates = [
+                    "none", "theme", "single", "double", "rounded", "top", "bottom",
+                ];
+                let next = match cur.as_deref() {
+                    None => Some(candidates[0].to_string()),
+                    Some(c) => {
+                        let pos = candidates.iter().position(|x| x.eq_ignore_ascii_case(c));
+                        match pos {
+                            Some(i) if i + 1 < candidates.len() => {
+                                Some(candidates[i + 1].to_string())
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                self.set_widget_plugin_attr(plugin_id, attr, next);
+            }
+            _ => {}
+        }
     }
 
     /// Expands `Widgets:` and selects `Clock Format` in the sidebar tree.
@@ -2938,8 +3269,26 @@ impl ThemeEditorState {
                     }
                 }
                 for (idx, token) in self.tokens.iter().enumerate() {
-                    if token.category() == cat && !token.is_tinted_group() {
+                    if token.category() == cat
+                        && !token.is_tinted_group()
+                        && !matches!(token.kind, TokenKind::WidgetPluginAttr { .. })
+                    {
                         rows.push(TreeRow::Token(idx));
+                    }
+                }
+                if cat == TokenCategory::Widgets {
+                    for (p_idx, pw) in self.plugin_widgets.iter().enumerate() {
+                        rows.push(TreeRow::PluginGroup(p_idx));
+                        if self.expanded_plugins.contains(&pw.id) {
+                            for (idx, token) in self.tokens.iter().enumerate() {
+                                if matches!(
+                                    &token.kind,
+                                    TokenKind::WidgetPluginAttr { plugin_id, .. } if plugin_id == &pw.id
+                                ) {
+                                    rows.push(TreeRow::Token(idx));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3086,6 +3435,19 @@ impl ThemeEditorState {
                     return true;
                 }
             }
+            Some(TreeRow::PluginGroup(p_idx)) => {
+                if let Some(pw) = self.plugin_widgets.get(p_idx) {
+                    let id = pw.id.clone();
+                    if !self.expanded_plugins.contains(&id) {
+                        self.expanded_plugins.insert(id);
+                        self.scroll_follow_selection = true;
+                        return true;
+                    } else if self.selected_row + 1 < self.visible_rows().len() {
+                        self.select_visible_row(self.selected_row + 1);
+                        return true;
+                    }
+                }
+            }
             _ => {}
         }
         false
@@ -3119,7 +3481,41 @@ impl ThemeEditorState {
                     return true;
                 }
             }
+            Some(TreeRow::PluginGroup(p_idx)) => {
+                if let Some(pw) = self.plugin_widgets.get(p_idx) {
+                    let id = pw.id.clone();
+                    if self.expanded_plugins.remove(&id) {
+                        self.scroll_follow_selection = true;
+                        return true;
+                    }
+                }
+                self.collapse_category(TokenCategory::Widgets);
+                let new_rows = self.visible_rows();
+                if let Some(pos) = new_rows
+                    .iter()
+                    .position(|r| *r == TreeRow::Category(TokenCategory::Widgets))
+                {
+                    self.selected_row = pos;
+                }
+                self.scroll_follow_selection = true;
+                return true;
+            }
             Some(TreeRow::Token(idx)) => {
+                if let TokenKind::WidgetPluginAttr { ref plugin_id, .. } = self.tokens[idx].kind {
+                    let pid = plugin_id.clone();
+                    self.expanded_plugins.remove(&pid);
+                    if let Some(p_idx) = self.plugin_widgets.iter().position(|p| p.id == pid) {
+                        let new_rows = self.visible_rows();
+                        if let Some(pos) = new_rows
+                            .iter()
+                            .position(|r| *r == TreeRow::PluginGroup(p_idx))
+                        {
+                            self.selected_row = pos;
+                        }
+                    }
+                    self.scroll_follow_selection = true;
+                    return true;
+                }
                 if self.tokens[idx].is_tinted_group() {
                     self.tinted_expanded = false;
                     let new_rows = self.visible_rows();
@@ -3444,6 +3840,7 @@ impl ThemeEditorState {
                 TokenKind::WallpaperQuantization => {
                     key == "wallpaper_quantization" || key == "quantization"
                 }
+                TokenKind::WidgetPluginAttr { .. } => false,
             })
             .or_else(|| {
                 // 2. Fallback aliases
@@ -5470,7 +5867,7 @@ mod tint_ui_tests {
         let mut state =
             ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
         // Without a clock widget in layout or `widget-clock` in theme, `Widgets:` is hidden
-        state.sync_widget_tokens(None);
+        state.sync_widget_tokens(None, &[]);
         assert!(!state.has_widget_tokens());
         assert!(!state
             .visible_rows()
@@ -5490,7 +5887,7 @@ mod tint_ui_tests {
         let clock_tpl =
             bashmenu_tui::parse_layout_template("with-clock", clock_html).expect("parse");
         let meta = clock_tpl.clock_widget_meta().expect("clock detected");
-        state.sync_widget_tokens(Some(&meta));
+        state.sync_widget_tokens(Some(&meta), &[]);
         assert!(state.has_widget_tokens());
         assert!(state
             .visible_rows()
@@ -5561,5 +5958,52 @@ mod tint_ui_tests {
             }
         }
         assert!(state.current_theme.widget_clock.is_none());
+    }
+
+    #[test]
+    fn widgets_plugin_auto_detection_and_overrides() {
+        let mut state =
+            ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
+        let plugin_meta = bashmenu_tui::PluginWidgetMeta {
+            id: "otd".to_string(),
+            name: "otd.html".to_string(),
+            attrs: vec![
+                ("height".to_string(), "auto".to_string()),
+                ("tint".to_string(), "0%".to_string()),
+                ("token".to_string(), "text".to_string()),
+                ("refresh".to_string(), "3600".to_string()),
+            ],
+            scripts: vec!["{scripts}/otd.sh".to_string()],
+        };
+        state.sync_widget_tokens(None, &[plugin_meta]);
+        assert!(state.has_widget_tokens());
+        assert!(state.select_widget_plugin("otd"));
+        assert!(state.expanded_categories.contains(&TokenCategory::Widgets));
+        assert!(state.expanded_plugins.contains("otd"));
+
+        // Layout default shows `(layout)` until overridden
+        assert_eq!(
+            state.get_token_value_display(&TokenItem {
+                label: "refresh".to_string(),
+                kind: TokenKind::WidgetPluginAttr {
+                    plugin_id: "otd".to_string(),
+                    attr: "refresh".to_string(),
+                }
+            }),
+            "3600 (layout)"
+        );
+
+        // Cycle tint and token, set refresh, then reset
+        state.cycle_widget_plugin_attr("otd", "tint");
+        assert_eq!(state.widget_plugin_override("otd", "tint"), Some("0%"));
+        state.cycle_widget_plugin_attr("otd", "tint");
+        assert_eq!(state.widget_plugin_override("otd", "tint"), Some("10%"));
+
+        state.set_widget_plugin_attr("otd", "refresh", Some("600".to_string()));
+        assert_eq!(state.widget_plugin_override("otd", "refresh"), Some("600"));
+
+        state.set_widget_plugin_attr("otd", "tint", None);
+        state.set_widget_plugin_attr("otd", "refresh", None);
+        assert!(state.current_theme.widget_plugins.is_none());
     }
 }

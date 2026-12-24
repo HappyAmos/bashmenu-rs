@@ -388,6 +388,43 @@ defaults (`24h`, `seconds: true`, `blink: true`, `font: led`, `date: false`,
 | `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
 | `font` / `style` | `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Big-font style. |
 
+### `<object type="plugin" />` HTML Fragments
+
+Menu layouts can embed external HTML plugin fragments inside a `<td>` or directly
+in `<body>`:
+
+```html
+<object type="plugin" name="otd.html" />
+```
+
+- **Fragment resolution:** Accepts `name`, `src`, or `data` and automatically
+  appends `.html` when omitted. Files are resolved from `{config_dir}/plugins/`
+  first, then `defaults/plugins/`. Single filenames only—paths containing `/`,
+  `\`, or `..` are rejected.
+- **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
+  defaulting to the filename stem when omitted):
+
+```html
+<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
+  <br />
+  <p>{plugin:{scripts}/otd.sh}</p>
+  <br />
+</div>
+```
+
+- **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
+  `flex`, `border`, `align`, `data-if`, `token` / `color-token`, `tint` /
+  `tint-opacity`, `tint-color`, `tint-borders`, and `refresh` (cache lifetime in
+  seconds, default `300`; `0` refreshes on every tick).
+- **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
+  `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
+  `color-token` and `align`), plain text, and `{plugin:<script>}` placeholders.
+- **Theme overrides (`widget-plugins.<id>`):** Any attribute declared on the
+  plugin's `<div>` wrapper can be overridden per theme under
+  `widget-plugins.<id>` in `bashmenu.themes` (editable in `themeedit` under
+  `Widgets:` -> `<plugin-id>`). Theme values take precedence over the HTML
+  fragment's `<div>` defaults at render and execution time.
+
 <a id="layout-placeholders"></a>
 ### Dynamic `{menu.*}` & Safe Placeholders (`menu*.html`)
 

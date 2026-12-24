@@ -516,7 +516,7 @@ Undo or redo edit operations.
 .B Pure-Rust Spell Checker:
 bashedit includes a bundled ~73k-word English dictionary plus a personal wordlist at ~/.config/bashmenu/dictionary.txt (respecting \fB\-\-repo\fR and \fB\-\-local\fR isolation). Spell checking is Markdown- and code-aware, automatically skipping URLs, file paths, {macros}, BBCode tags, inline code, fenced code blocks, acronyms, and snake_case / camelCase identifiers.
 .SS Visual Theme Editor (themeedit)
-Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:, plus auto-populated Widgets: when <object type="clock" /> is present in the layout or widget-clock: is set on the theme) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. When the preview pane is at least 8 rows tall, its bottom row displays an HTML tokens: reference line showing all HTML layout token="..." names mapped to the selected color token (or (none) for unmapped color keys, and blank for non-color tokens). Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
+Interactive split-screen theme designer with a collapsible token tree (Theme:, Layouts:, Colors:, Borders:, plus auto-populated Widgets: when <object type="clock" /> or <object type="plugin" /> is present in the layout or widget-clock: / widget-plugins: is set on the theme) and an 8-tab multi-view live preview pane. themeedit's own UI chrome stays styled by the active theme configured in bashmenu.yml while the right-hand preview pane reflects unsaved edits for the active activity tab. When the preview pane is at least 8 rows tall, its bottom row displays an HTML tokens: reference line showing all HTML layout token="..." names mapped to the selected color token (or (none) for unmapped color keys, and blank for non-color tokens). Launch directly with themeedit [-f|--file FILE] [-t|--theme NAME] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save].
 .TP
 .B UP, DOWN, k, j
 Navigate collapsible category nodes and tokens (pressing UP or k at row 0 focuses the theme name for inline renaming).
@@ -528,7 +528,7 @@ Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Widg
 Jump to first/last visible row or scroll by 5 rows.
 .TP
 .B ENTER, SPACE
-Toggle selected category node (or \fBTinted (N):\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBClock Format\fR, \fBClock Seconds\fR, \fBClock Blink\fR, \fBClock Font\fR, \fBClock Date\fR, \fBClock Align\fR, \fBClock Color Token\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
+Toggle selected category node (or \fBTinted (N):\fR / \fB<plugin-id>\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBClock Format\fR, \fBClock Seconds\fR, \fBClock Blink\fR, \fBClock Font\fR, \fBClock Date\fR, \fBClock Align\fR, \fBClock Color Token\fR) or edit \fBWidgets:\fR plugin attributes (Color Picker for \fBtint-color\fR, preset cycling for \fBtint\fR/\fBtint-borders\fR/\fBtoken\fR/\fBalign\fR/\fBborder\fR, input modal for other attributes such as \fBheight\fR or \fBrefresh\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
 .TP
 .B +, =, -, _
 Step the selected \fB<id> Opacity\fR tint entry up (\fB+\fR/\fB=\fR) or down (\fB-\fR/\fB_\fR) by 5 percentage points.
@@ -555,7 +555,7 @@ Create a new theme using the monochrome base palette.
 Rename current theme inline.
 .TP
 .B F8, Delete
-Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) or \fBWidgets:\fR clock entry is focused, Delete resets it to its layout or theme default (removing an empty \fBwidget-clock:\fR map automatically).
+Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) or \fBWidgets:\fR clock/plugin entry is focused, Delete resets it to its layout or theme default (removing empty \fBwidget-clock:\fR / \fBwidget-plugins:\fR entries automatically).
 .TP
 .B Ctrl+S
 Save theme directly to bashmenu.themes (prompts Save As only if untitled).
@@ -567,7 +567,7 @@ Save As under a new theme name.
 Launch the Nerd Font and Emoji glyph search tool (glyphs.sh).
 .TP
 .B Left Click (Preview Pane)
-Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans. In the \fB1:Menu\fR preview, clicking empty background inside any tintable HTML region (even at \fB0%\fR opacity) expands \fBColors:\fR -> \fBTinted (N):\fR and selects \fB<id> Opacity\fR, clicking the live \fB<object type="clock" />\fR widget expands \fBWidgets:\fR and selects \fBClock Format\fR, and clicking text, items, borders, titles, dividers, or gutters selects those tokens.
+Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans. In the \fB1:Menu\fR preview, clicking empty background inside any tintable HTML region (even at \fB0%\fR opacity) expands \fBColors:\fR -> \fBTinted (N):\fR and selects \fB<id> Opacity\fR, clicking the live \fB<object type="clock" />\fR widget expands \fBWidgets:\fR and selects \fBClock Format\fR, clicking an \fB<object type="plugin" />\fR region expands \fBWidgets:\fR -> \fB<plugin-id>\fR and selects its first attribute, and clicking text, items, borders, titles, dividers, or gutters selects those tokens.
 .TP
 .B Right Click (Preview Pane)
 Color Dropper tool: samples the visible pixel color from the clicked location in the live preview pane, copies the color code to the system clipboard, and assigns it directly to whichever Theme Token or \fB<id> Color\fR tint entry is currently selected.
@@ -1385,7 +1385,7 @@ and \fBborder_vertical\fR as shorthands), \fBborder_top_left\fR,
 \fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR, \fBtitle_left_cap\fR,
 \fBtitle_right_cap\fR, and \fBshadow_char\fR.
 Omitted keys fall back to standard single-line box drawing characters.
-Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes, and \fBwidget-clock:\fR overrides (\fBformat\fR, \fBseconds\fR, \fBblink\fR, \fBfont\fR, \fBdate\fR, \fBalign\fR, \fBcolor-token\fR) that win over HTML \fB<object type="clock" />\fR attributes (including \fBtoken\fR / \fBcolor-token\fR).
+Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes, \fBwidget-clock:\fR overrides (\fBformat\fR, \fBseconds\fR, \fBblink\fR, \fBfont\fR, \fBdate\fR, \fBalign\fR, \fBcolor-token\fR) that win over HTML \fB<object type="clock" />\fR attributes (including \fBtoken\fR / \fBcolor-token\fR), and \fBwidget-plugins.<id>\fR overrides winning over HTML plugin fragment \fB<div>\fR attributes.
 Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}) and outer window borders never override dividers. Dividers only appear in a menu if declared as an option in bashmenu.mnu. Dividers of length \fB{window_width}\fR render within standard margins with vertical borders and no tees; dividers of length \fB{screen_width}\fR run border to border using left and right tees without margins.
 .PP
 .B Toast Notification Style (toast:):
@@ -1448,68 +1448,27 @@ Executes the command in the background and streams output in real time into an i
 .IP \(bu 2
 .B Interactive Mode (interactive: true / execution_mode: interactive):
 Runs an interactive subprocess session inside a floating pseudo-terminal (PTY) with VT100 terminal emulation in the streaming modal frame.
-.SS Background Footer Plugins & Plugin Creation
-HA Bash Menu features an asynchronous, background-cached plugin architecture configured under
-.I settings.plugins
-in
-.I bashmenu.yml.
-Plugin output lines are rendered in a dedicated display area above the help footer.
+.SS Background HTML Plugin Fragments & Plugin Creation
+HA Bash Menu runs background plugin scripts asynchronously via HTML plugin fragments embedded in menu layouts with \fB<object type="plugin" name="<file>.html" />\fR (also accepts \fBsrc\fR or \fBdata\fR, and appends \fI.html\fR automatically). Fragments are resolved from \fI{config_dir}/plugins/\fR or \fIdefaults/plugins/\fR (single filenames only; paths containing \fB/\fR, \fB\\\fR, or \fB..\fR are rejected).
 .IP \(bu 2
 .B Asynchronous Execution & Caching:
-Plugin scripts run in detached background worker threads with thread-safe caching and channel synchronization to ensure network calls never lag the main TUI rendering loop. Script outputs are cached in memory for the duration specified by
-.I sleep
-(in seconds, defaulting to 300). Setting
-.I sleep: 0
-forces live execution on every frame refresh.
+\fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
-.B Priority Rendering:
-Menu options hold top rendering priority. The engine calculates available vertical screen space between the menu options list and help footer; if terminal height is constrained, plugin lines are automatically wrapped, truncated, or dropped so menu navigation remains unhindered.
+.B Wrapper Attributes & Inner Elements:
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to filename stem), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBflex\fR, \fBborder\fR, \fBalign\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR. Inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR placeholders.
 .IP \(bu 2
-.B Pretext & Posttext:
-Plugins support optional
-.I pretext
-and
-.I posttext
-lines (such as {user.divider}) rendered before and after script output lines.
-.IP \(bu 2
-.B Declarative Multi-Column Table Layout & Entries Chunking:
-Plugins can be arranged horizontally in equal-width columns (e.g. 50/50, 33/33/33) across the terminal window by specifying
-.I type: table
-directly under
-.I settings.plugins
-or within a nested
-.I layout
-mapping. Setting
-.I divider: true
-(or
-.I top_divider: true\c
-) renders a native horizontal divider above the plugin dashboard, automatically allocating vertical line budget. The
-.I entries
-setting (default: 2) sets the maximum plugins per table row. When additional plugins are encountered, subsequent tables are constructed automatically. Long text within cells wraps cleanly at word boundaries.
-.IP \(bu 2
-.B Standalone Plugins (standalone: true or span: full):
-Full-width plugins such as Quote of the Day or system status banners can stretch across the entire screen on their own line without table borders by setting
-.I standalone: true
-or
-.I span: full,
-rendering cleanly above or below multi-column tables.
+.B Per-Theme Overrides (widget-plugins):
+Any attribute declared on the plugin's \fB<div>\fR wrapper can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR (and edited interactively in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR). Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).
 .PP
-.B Creating & Registering a Custom Plugin:
-To create a custom plugin, write an executable script in
-.I scripts_dir
-(e.g., scripts/my_status.sh) that outputs text to standard stdout (supporting BBCode styling tags like [b] or [color=cyan]). Then register it under
-.I settings.plugins
-in
-.I bashmenu.yml:
+.B Creating & Embedding a Custom Plugin Fragment:
+Write an executable script in \fIscripts_dir\fR (e.g. \fIscripts/otd.sh\fR) outputting BBCode-formatted text to stdout, create \fIplugins/otd.html\fR, and embed \fB<object type="plugin" name="otd.html" />\fR in your layout:
 .RS
 .nf
-settings:
-  plugins:
-    my_status:
-      script: my_status.sh
-      sleep: 60
-      pretext: '{user.divider}'
-      posttext: '{user.divider}'
+<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
+  <br />
+  <p>{plugin:{scripts}/otd.sh}</p>
+  <br />
+</div>
 .fi
 .RE
 .SS Inactivity Timeout & Screensaver (settings.inactivity_timeout)

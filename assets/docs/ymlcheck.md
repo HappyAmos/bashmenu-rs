@@ -89,8 +89,10 @@ mutually exclusive.
   `radio` `key` or `action`, and `inject_block` `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
-  ranges, `window` border keys, `toast.style`, and `widget-clock` settings
-  (`format`, `font`, `align`, and `color-token`).
+  ranges, `window` border keys, `toast.style`, `widget-clock` settings
+  (`format`, `font`, `align`, and `color-token`), and `widget-plugins.<id>`
+  attributes (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
+  `tint-borders`, `refresh`, and `align`).
 - **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates
   `leader_key` and shortcut key specifications against reserved-key rules,
   requires non-empty `description` on non-`builtin` entries, checks for

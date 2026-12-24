@@ -19,6 +19,8 @@ pub enum HitTarget {
     Widget(String),
     /// Clickable `<object type="clock" />` widget region.
     ClockWidget,
+    /// Clickable `<object type="plugin" />` widget region (holds lowercase plugin ID).
+    PluginWidget(String),
     /// Outer window border frame.
     WindowBorder,
 }
