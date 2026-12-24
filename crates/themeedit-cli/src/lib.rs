@@ -340,6 +340,8 @@ pub struct ThemeEditorState {
     pub tint_layout_defaults: HashMap<String, (u8, Option<String>)>,
     /// Vertical scroll offset in lines for sidebar tree
     pub scroll_offset: usize,
+    /// When true, `adjust_scroll` keeps `selected_row` inside the viewport
+    pub scroll_follow_selection: bool,
     /// Transient status notification message
     pub status_message: String,
     /// Active preview pane mode
@@ -915,6 +917,7 @@ impl ThemeEditorState {
             tinted_expanded: false,
             tint_layout_defaults: HashMap::new(),
             scroll_offset: 0,
+            scroll_follow_selection: true,
             status_message: "Ready".to_string(),
             preview_mode: PreviewMode::default(),
             name_input,
@@ -2344,6 +2347,7 @@ impl ThemeEditorState {
         if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
             self.selected_row = r_idx;
             self.selected_idx = idx;
+            self.scroll_follow_selection = true;
             return true;
         }
         false
@@ -2355,11 +2359,6 @@ impl ThemeEditorState {
         for cat in TokenCategory::ALL {
             rows.push(TreeRow::Category(cat));
             if self.expanded_categories.contains(&cat) {
-                for (idx, token) in self.tokens.iter().enumerate() {
-                    if token.category() == cat && !token.is_tinted_group() {
-                        rows.push(TreeRow::Token(idx));
-                    }
-                }
                 if cat == TokenCategory::Colors && self.tinted_id_count() > 0 {
                     rows.push(TreeRow::TintGroup);
                     if self.tinted_expanded {
@@ -2368,6 +2367,11 @@ impl ThemeEditorState {
                                 rows.push(TreeRow::Token(idx));
                             }
                         }
+                    }
+                }
+                for (idx, token) in self.tokens.iter().enumerate() {
+                    if token.category() == cat && !token.is_tinted_group() {
+                        rows.push(TreeRow::Token(idx));
                     }
                 }
             }
@@ -2383,6 +2387,7 @@ impl ThemeEditorState {
     /// Expands the specified category in the sidebar tree.
     pub fn expand_category(&mut self, cat: TokenCategory) {
         self.expanded_categories.insert(cat);
+        self.scroll_follow_selection = true;
     }
 
     /// Collapses the specified category in the sidebar tree.
@@ -2398,6 +2403,7 @@ impl ThemeEditorState {
         } else if self.scroll_offset > self.selected_row {
             self.scroll_offset = self.selected_row;
         }
+        self.scroll_follow_selection = true;
         self.sync_selected_idx_from_row(&rows);
     }
 
@@ -2424,7 +2430,21 @@ impl ThemeEditorState {
             return;
         }
         self.selected_row = row_idx.min(rows.len().saturating_sub(1));
+        self.scroll_follow_selection = true;
         self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Scrolls the sidebar viewport upward by `lines` without moving `selected_row`.
+    pub fn scroll_sidebar_up(&mut self, lines: usize) {
+        self.scroll_offset = self.scroll_offset.saturating_sub(lines);
+        self.scroll_follow_selection = false;
+    }
+
+    /// Scrolls the sidebar viewport downward by `lines` without moving `selected_row`.
+    pub fn scroll_sidebar_down(&mut self, lines: usize, viewport_h: usize) {
+        let max_scroll = self.visible_rows().len().saturating_sub(viewport_h);
+        self.scroll_offset = (self.scroll_offset + lines).min(max_scroll);
+        self.scroll_follow_selection = false;
     }
 
     /// Returns the currently selected TokenItem, if the active tree row points to a token
@@ -2454,6 +2474,7 @@ impl ThemeEditorState {
             Some(TreeRow::TintGroup) => {
                 if !self.tinted_expanded {
                     self.tinted_expanded = true;
+                    self.scroll_follow_selection = true;
                     return true;
                 } else if self.selected_row + 1 < self.visible_rows().len() {
                     self.select_visible_row(self.selected_row + 1);
@@ -2478,6 +2499,7 @@ impl ThemeEditorState {
             Some(TreeRow::TintGroup) => {
                 if self.tinted_expanded {
                     self.tinted_expanded = false;
+                    self.scroll_follow_selection = true;
                     return true;
                 } else {
                     self.collapse_category(TokenCategory::Colors);
@@ -2488,6 +2510,7 @@ impl ThemeEditorState {
                     {
                         self.selected_row = pos;
                     }
+                    self.scroll_follow_selection = true;
                     return true;
                 }
             }
@@ -2498,6 +2521,7 @@ impl ThemeEditorState {
                     if let Some(pos) = new_rows.iter().position(|r| *r == TreeRow::TintGroup) {
                         self.selected_row = pos;
                     }
+                    self.scroll_follow_selection = true;
                     return true;
                 }
                 let cat = self.tokens[idx].category();
@@ -2506,6 +2530,7 @@ impl ThemeEditorState {
                 if let Some(cat_pos) = new_rows.iter().position(|r| *r == TreeRow::Category(cat)) {
                     self.selected_row = cat_pos;
                 }
+                self.scroll_follow_selection = true;
                 return true;
             }
             None => {}
@@ -2513,24 +2538,26 @@ impl ThemeEditorState {
         false
     }
 
-    /// Adjusts viewport scroll offset so selected row remains visible.
+    /// Adjusts viewport scroll offset so selected row remains visible when following selection.
     pub fn adjust_scroll(&mut self, viewport_h: usize) {
         if viewport_h == 0 {
             return;
         }
         let rows = self.visible_rows();
-        let active_pos = if self.expanded_categories.is_empty() && self.selected_idx > 0 {
-            // Backward compatibility when tests set selected_idx directly without expanding tree
-            self.selected_idx
-        } else {
-            self.selected_row.min(rows.len().saturating_sub(1))
-        };
-        if active_pos < self.scroll_offset {
-            self.scroll_offset = active_pos;
-        } else if active_pos >= self.scroll_offset + viewport_h {
-            self.scroll_offset = active_pos.saturating_sub(viewport_h - 1);
+        if self.scroll_follow_selection {
+            let active_pos = if self.expanded_categories.is_empty() && self.selected_idx > 0 {
+                // Backward compatibility when tests set selected_idx directly without expanding tree
+                self.selected_idx
+            } else {
+                self.selected_row.min(rows.len().saturating_sub(1))
+            };
+            if active_pos < self.scroll_offset {
+                self.scroll_offset = active_pos;
+            } else if active_pos >= self.scroll_offset + viewport_h {
+                self.scroll_offset = active_pos.saturating_sub(viewport_h - 1);
+            }
         }
-        if !self.expanded_categories.is_empty() {
+        if !self.expanded_categories.is_empty() || !self.scroll_follow_selection {
             let max_scroll = rows.len().saturating_sub(viewport_h);
             if self.scroll_offset > max_scroll {
                 self.scroll_offset = max_scroll;
@@ -2901,6 +2928,7 @@ impl ThemeEditorState {
             if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
                 self.selected_row = r_idx;
             }
+            self.scroll_follow_selection = true;
             self.status_message.clear();
             return true;
         }
@@ -4783,5 +4811,27 @@ mod tint_ui_tests {
             state.current_selected_token().map(|t| &t.kind),
             Some(TokenKind::TintOpacity(id)) if id == "clock"
         ));
+
+        // Verify `Tinted` group appears immediately under `Colors` (index right after Category(Colors))
+        let rows = state.visible_rows();
+        let colors_pos = rows
+            .iter()
+            .position(|r| *r == TreeRow::Category(TokenCategory::Colors))
+            .expect("Colors category visible");
+        assert_eq!(rows.get(colors_pos + 1), Some(&TreeRow::TintGroup));
+
+        // Verify mouse-wheel viewport scrolling does not snap back to `selected_row`
+        state.select_visible_row(rows.len().saturating_sub(1));
+        state.adjust_scroll(10);
+        assert!(state.scroll_offset > 0);
+        let prev_offset = state.scroll_offset;
+        state.scroll_sidebar_up(prev_offset);
+        state.adjust_scroll(10);
+        assert_eq!(state.scroll_offset, 0);
+
+        // Keyboard selection re-enables following selection
+        state.select_visible_row(rows.len().saturating_sub(1));
+        state.adjust_scroll(10);
+        assert!(state.scroll_offset > 0);
     }
 }

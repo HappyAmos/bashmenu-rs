@@ -1896,19 +1896,20 @@ fn main() -> Result<()> {
                             if m.kind == MouseEventKind::ScrollUp {
                                 if m.column >= left_area.x
                                     && m.column < left_area.x + left_area.width
-                                    && state.selected_row > 0
                                 {
-                                    state.select_visible_row(state.selected_row - 1);
+                                    state.scroll_sidebar_up(3);
+                                    need_redraw = true;
                                 }
                                 continue;
                             }
                             if m.kind == MouseEventKind::ScrollDown {
-                                let total_rows = state.visible_rows().len();
                                 if m.column >= left_area.x
                                     && m.column < left_area.x + left_area.width
-                                    && state.selected_row + 1 < total_rows
                                 {
-                                    state.select_visible_row(state.selected_row + 1);
+                                    let visible_rows =
+                                        (left_area.height.saturating_sub(3)) as usize;
+                                    state.scroll_sidebar_down(3, visible_rows);
+                                    need_redraw = true;
                                 }
                                 continue;
                             }
