@@ -834,6 +834,16 @@ fn main() -> Result<()> {
                                 left_area.width,
                             );
                         }
+                        TreeRow::Divider => {
+                            let rule = "─".repeat(left_area.width.saturating_sub(4) as usize);
+                            let line = format!("   {rule}");
+                            buf.set_line(
+                                left_area.x,
+                                row_y,
+                                &Line::from(vec![Span::styled(line, themeedit_styles.divider)]),
+                                left_area.width,
+                            );
+                        }
                         TreeRow::Token(t_idx) => {
                             let token = &state.tokens[t_idx];
                             let val_str = state.get_token_value_display(token);
@@ -1981,6 +1991,9 @@ fn main() -> Result<()> {
                                         state.scroll_offset + (m.row - (left_area.y + 3)) as usize;
                                     let rows = state.visible_rows();
                                     if let Some(&clicked_row) = rows.get(clicked_row_idx) {
+                                        if matches!(clicked_row, TreeRow::Divider) {
+                                            continue;
+                                        }
                                         let was_selected = clicked_row_idx == state.selected_row;
                                         state.select_visible_row(clicked_row_idx);
 
@@ -1993,6 +2006,7 @@ fn main() -> Result<()> {
                                                 state.toggle_tinted_group();
                                                 need_redraw = true;
                                             }
+                                            TreeRow::Divider => {}
                                             TreeRow::Token(t_idx) => {
                                                 let token = state.tokens[t_idx].clone();
                                                 toast_rack.add(ToastNotification {
@@ -2671,7 +2685,7 @@ fn main() -> Result<()> {
                                         is_editing_name = true;
                                         state.name_input.select_all();
                                     } else {
-                                        state.select_visible_row(state.selected_row - 1);
+                                        state.move_selected_row(-1);
                                         if let Some(TreeRow::Token(t_idx)) =
                                             state.visible_rows().get(state.selected_row).copied()
                                         {
@@ -2687,7 +2701,7 @@ fn main() -> Result<()> {
                                 KeyCode::Down | KeyCode::Char('j') => {
                                     let total_rows = state.visible_rows().len();
                                     if state.selected_row + 1 < total_rows {
-                                        state.select_visible_row(state.selected_row + 1);
+                                        state.move_selected_row(1);
                                         if let Some(TreeRow::Token(t_idx)) =
                                             state.visible_rows().get(state.selected_row).copied()
                                         {
@@ -2701,7 +2715,7 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::PageUp => {
-                                    state.select_visible_row(state.selected_row.saturating_sub(5));
+                                    state.move_selected_row(-5);
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
@@ -2714,8 +2728,7 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::PageDown => {
-                                    let max_row = state.visible_rows().len().saturating_sub(1);
-                                    state.select_visible_row((state.selected_row + 5).min(max_row));
+                                    state.move_selected_row(5);
                                     if let Some(TreeRow::Token(t_idx)) =
                                         state.visible_rows().get(state.selected_row).copied()
                                     {
@@ -2835,7 +2848,7 @@ fn main() -> Result<()> {
                                                 &mut active_modal,
                                             );
                                         }
-                                        None => {}
+                                        Some(TreeRow::Divider) | None => {}
                                     }
                                 }
                                 KeyCode::Esc | KeyCode::Char('q') => {
