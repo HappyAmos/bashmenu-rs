@@ -43,9 +43,10 @@ the wrong screen.
      `shortcut`, `label`, `tag`), `<tbody id="active_tag">` (`active_tag`),
      `<tbody id="plugins">` (`plugin_row`), `<tbody id="gutter">` (`help`,
      `status`), or separate `<tbody id="status">` and `<tbody id="help">`.
-   - **Built-in presets:** `menu.html`, `menu-rtl.html`, `menu-top-status.html`,
-     `menu-carousel-v.html`, `menu-carousel-v-centered.html`,
-     `menu-carousel-h.html`, and `menu-carousel-h-centered.html`.
+   - **Built-in presets:** `menu.html`, `menu-centered.html`, `menu-clock.html`,
+     `menu-compact.html`, `menu-minimal.html`, `menu-rtl.html`,
+     `menu-split.html`, `menu-tag-below.html`, `menu-top-status.html`,
+     `menu-carousel-v-centered.html`, and `menu-carousel-h-centered.html`.
 2. **`bashmenu-notes` (`note-layout.html`)**
    - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
    - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
@@ -407,7 +408,9 @@ Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
 - **Fragment resolution:** Accepts `name`, `src`, or `data` and automatically
   appends `.html` when omitted. Files are resolved from `{config_dir}/plugins/`
   first, then `defaults/plugins/`. Single filenames only—paths containing `/`,
-  `\`, or `..` are rejected.
+  `\`, or `..` are rejected. Missing fragment files are skipped silently so
+  built-in layouts referencing `otd.html` stay clean until you create a
+  fragment.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
   defaulting to the filename stem when omitted):
 

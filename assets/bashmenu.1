@@ -23,7 +23,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 .br
 .B bashmenu
 \fB\-\-update\fR
-[\fB\-\-weekly\fR|\fB\-\-stable\fR|\fB\-\-nightly\fR]
+[\fB\-\-weekly\fR|\fB\-\-stable\fR|\fB\-\-nightly\fR|\fB\-\-testing\fR]
 [\fB\-\-update\-version\fR \fItag\fR]
 [\fB\-\-merge\fR|\fB\-\-merge\-menu\fR|\fB\-\-update\-menu\fR]
 [\fB\-\-update\-scripts\fR]
@@ -54,7 +54,7 @@ custom Nerd Fonts, visual file chooser dialogs, and modular code templates.
 Pre-built release binary bootstrapper with SHA-256 verification and automatic
 retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2\fR /
 \fBwget \-\-tries=3 \-\-waitretry=2\fR). Supports
-\fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR,
+\fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR, \fB\-\-testing\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
 \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
 \fB\-\-update\-templates\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
@@ -85,7 +85,7 @@ Core Ratatui application containing the main menu rendering engine. All 9
 workspace binaries (\fBbashmenu\fR, \fBbm-kitty\fR, \fBymlcheck\fR,
 \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, \fBbashedit\fR,
 \fBbmpager\fR, \fBcheat\fR) stamp \fB\-V\fR / \fB\-\-version\fR with
-\fI<version> | Weekly|Nightly|Dev: <sha>\fR.
+\fI<version> | Weekly|Nightly|Testing|Dev: <sha>\fR.
 .TP
 .I bm-kitty
 Standalone Kitty Graphics Protocol terminal wrapper. Passes through natively in
@@ -168,7 +168,14 @@ in-place without modifying personal configuration files in
 Update to the latest stable/weekly release (default channel).
 .TP
 .B \-\-nightly
-Update to the rolling \fBnightly\fR pre-release channel.
+Update to the rolling \fBnightly\fR pre-release channel (fetches \fIget.sh\fR
+from \fBdev\fR).
+.TP
+.B \-\-testing
+Update to the manually dispatched rolling \fBtesting\fR pre-release channel
+(built from \fBexp\fR or \fBdev\fR via \fI.github/workflows/testing.yml\fR;
+fetches \fIget.sh\fR from \fBexp\fR). Pass \fB\-\-force\-binary\fR to override
+a git-clone install.
 .TP
 .B \-\-update\-version TAG
 Install a specific release tag (for example, \fBv0.1.16\fR).
@@ -1236,7 +1243,7 @@ Primary outbound IPv4 address (e.g. 192.168.1.50) via UDP socket probe.
 Application release version string resolved from workspace root Cargo.toml (workspace.package.version) or compile-time release version.
 .TP
 .B {build}
-Compile-time build channel and short Git commit hash (e.g., \fBWeekly: 7fe8957\fR, \fBNightly: 7fe8957\fR, or \fBDev: 7fe8957\fR).
+Compile-time build channel and short Git commit hash (e.g., \fBWeekly: 7fe8957\fR, \fBNightly: 7fe8957\fR, \fBTesting: 7fe8957\fR, or \fBDev: 7fe8957\fR).
 .TP
 .B {utc_seconds}
 Current UTC epoch seconds.

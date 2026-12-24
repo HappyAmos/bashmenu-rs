@@ -2,7 +2,7 @@
 
 This roadmap outlines planned improvements for BashMenu-RS. It builds on what
 is already released—compiled Rust binaries, `/dev/fb0` framebuffer rendering,
-full-resolution wallpapers, and the 18-family HTML layout engine—alongside
+full-resolution wallpapers, and the 19-family HTML layout engine—alongside
 the `v0.1.16` / `exp` additions (`get.sh`, `.deb` packages, `cargo-binstall`
 metadata, `bm --update`, `fontdue` TrueType Nerd Font rasterization via
 `settings.framebuffer_font` and `{fonts_dir}`, `evdev` TTY touchpad support,
@@ -79,8 +79,8 @@ support, localization, and layout flexibility:
   bundled translations using `ymlcheck -l` parity validation and improve
   Right-To-Left (RTL) spacing across modals and editors. See
   [TRANSLATIONS.md](TRANSLATIONS.md) to contribute a translation.
-- **HTML layout ecosystem:** Add new templates across the 18 validated app and
-  modal layout families (7 app + 11 modal in `defaults/layouts/*.html`),
+- **HTML layout ecosystem:** Add new templates across the 19 validated app and
+  modal layout families (7 app + 12 modal in `defaults/layouts/*.html`),
   refine `data-slot` and `<object>` ergonomics, and strengthen `ymlcheck -H`
   authoring feedback. See [HTML Layouts Reference](assets/docs/layouts.md).
 
@@ -132,8 +132,8 @@ and remove cleanly:
   `author`, `description`, `requires` (external CLI tools), and
   `min_bashmenu_version`, plus optional declarations for `scripts/`, `menus/`,
   `layouts/`, `themes/`, and `widget:` (building on background plugin
-  scripts, `imh`, `--ui-rpc`, and future `<object type="plugin" name="..." />`
-  layout widgets).
+  scripts, `imh`, `--ui-rpc`, and `<object type="plugin" name="..." />`
+  HTML plugin fragments).
 - **Zero-server community registry & built-in `{plugins}` manager:** Host a
   GitHub-based community `registry.yml` index with plugin metadata, release or
   repository URLs, tags, and SHA-256 checksums, plus direct installs from any

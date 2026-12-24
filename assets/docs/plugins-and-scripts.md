@@ -50,8 +50,9 @@
 
 `install.sh` never silently overwrites existing files in
 `~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`, or
-`~/.config/bashmenu/layouts/` (including during `--binaries-only` or
-`bm --update --nightly --force-binary`). It records upstream file hashes in
+`~/.config/bashmenu/layouts/` (including during `--binaries-only`,
+`bm --update --nightly --force-binary`, or
+`bm --update --testing --force-binary`). It records upstream file hashes in
 `.upstream-hashes` inside each directory and copies new files automatically.
 When an upstream file differs from your installed copy, `install.sh` stages the
 new version under `.updates/` inside that directory and lists the pending
@@ -226,8 +227,11 @@ layouts and displays their cached output without blocking keyboard navigation.
    <object type="plugin" name="my_plugin.html" />
    ```
 
-> **Note:** Legacy `settings.plugins` entries in `bashmenu.yml` are ignored by
-> the runtime engine (tolerated on load so older configs do not fail).
+> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd.html" />`,
+> which stays hidden until `{config_dir}/plugins/otd.html` (or
+> `defaults/plugins/otd.html`) exists. Legacy `settings.plugins` entries in
+> `bashmenu.yml` are ignored by the runtime engine (tolerated on load so older
+> configs do not fail).
 
 ---
 

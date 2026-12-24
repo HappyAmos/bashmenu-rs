@@ -64,7 +64,8 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
-| `--nightly` | — | With `--update`: pull rolling `nightly` pre-release. |
+| `--nightly` | — | With `--update`: pull rolling `nightly` pre-release (`dev`). |
+| `--testing` | — | With `--update`: pull rolling `testing` pre-release (`exp`). |
 | `--update-version` | `<TAG>` | With `--update`: install specific tag (e.g., `v0.1.16`). |
 | `--merge`, `--merge-menu` | — | With `--update`: interactively merge `bashmenu.mnu`. |
 | `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
@@ -73,7 +74,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.16 \| Weekly\|Nightly\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -333,7 +334,12 @@ locales, and the manual page without touching your personal configuration files
   `bm --update --weekly` (alias `--stable`) installs the latest stable
   release.
 - **Nightly channel:** `bm --update --nightly` installs the rolling `nightly`
-  pre-release.
+  pre-release (fetches `get.sh` from `dev`).
+- **Testing channel:** `bm --update --testing` installs the manually dispatched
+  rolling `testing` pre-release (`x86_64-unknown-linux-musl`, built from `exp`
+  or `dev` via `.github/workflows/testing.yml`; fetches `get.sh` from `exp`).
+  Pass `--force-binary` (`bm --update --testing --force-binary`) when
+  switching from a git-clone install.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
 - **Menu, script, layout & template updates:** Pass `--merge` (or
@@ -364,10 +370,10 @@ local checkouts or fight system package managers:
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
 `install.sh --update-scripts`, `install.sh --update-layouts`,
 `install.sh --update-templates`, and `get.sh --weekly` / `--stable`,
-`--nightly`, `--binaries-only`, `--update-scripts`, `--update-layouts`, and
-`--update-templates` expose the same update behavior. `get.sh` automatically
-retries transient network or CDN failures (`curl --retry 3 --retry-delay 2`,
-`wget --tries=3 --waitretry=2`).
+`--nightly`, `--testing`, `--binaries-only`, `--update-scripts`,
+`--update-layouts`, and `--update-templates` expose the same update behavior.
+`get.sh` automatically retries transient network or CDN failures (`curl --retry
+3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 
 ---
 
