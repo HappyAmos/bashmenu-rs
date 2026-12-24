@@ -278,6 +278,9 @@ pub struct KittyWallpaperState {
     tints: Vec<TintRegion>,
     /// Cache key of the last successfully uploaded Kitty wallpaper.
     uploaded_key: Option<KittyWallpaperCacheKey>,
+    /// Pre-encoded Kitty Graphics APC sequence for `cached_seq.0`, preserved
+    /// across `clear()` so suspend/resume re-uploads without re-encoding PNG.
+    cached_seq: Option<(KittyWallpaperCacheKey, Vec<u8>)>,
     /// Whether an image is currently placed on the terminal screen.
     is_displayed: bool,
 }
@@ -313,6 +316,7 @@ impl KittyWallpaperState {
     /// suspend/resume).
     pub fn invalidate(&mut self) {
         self.uploaded_key = None;
+        self.cached_seq = None;
         self.is_displayed = false;
     }
 
@@ -391,6 +395,16 @@ impl KittyWallpaperState {
             return;
         }
 
+        if let Some((ref cached_key, ref seq)) = self.cached_seq {
+            if cached_key == &key {
+                let _ = writer.write_all(seq);
+                let _ = writer.flush();
+                self.uploaded_key = Some(key);
+                self.is_displayed = true;
+                return;
+            }
+        }
+
         let Ok(dyn_img) = image::open(&resolved_path) else {
             self.clear(writer);
             return;
@@ -435,6 +449,7 @@ impl KittyWallpaperState {
         let seq = encode_kitty_wallpaper_sequence(&png_bytes, cols, rows);
         let _ = writer.write_all(&seq);
         let _ = writer.flush();
+        self.cached_seq = Some((key.clone(), seq));
         self.uploaded_key = Some(key);
         self.is_displayed = true;
     }
@@ -633,6 +648,24 @@ mod tests {
         let mut out_tinted = Vec::new();
         state.sync_to_writer(&mut out_tinted, 10, 10);
         assert!(!out_tinted.is_empty(), "changed tints must re-upload PNG");
+
+        // Overwriting the file with invalid bytes then calling clear() +
+        // sync_to_writer() must reuse the cached encoded Kitty sequence
+        // without re-opening/decoding the image from disk.
+        std::fs::write(&tmp, b"not-a-png").expect("corrupt temp png");
+        let mut del_buf = Vec::new();
+        state.clear(&mut del_buf);
+        assert!(
+            !del_buf.is_empty(),
+            "clear() must emit Kitty delete sequence"
+        );
+
+        let mut out_reused = Vec::new();
+        state.sync_to_writer(&mut out_reused, 10, 10);
+        assert_eq!(
+            out_reused, out_tinted,
+            "sync_to_writer() after clear() must re-emit cached Kitty sequence"
+        );
 
         let _ = std::fs::remove_file(&tmp);
     }
