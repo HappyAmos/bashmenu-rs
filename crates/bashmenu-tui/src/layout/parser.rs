@@ -139,10 +139,12 @@ fn parse_optional_bool_attr(attr: Option<&str>) -> Option<bool> {
     }
 }
 
+/// Parses an HTML `tint` or `tint-opacity` percentage attribute (`"0%"`..`"100%"`),
+/// clamping values above `100` down to `100`.
 fn parse_tint_percent(attr: Option<&str>) -> Option<u8> {
     let raw = attr?.trim();
     let trimmed = raw.strip_suffix('%').unwrap_or(raw).trim();
-    let val = trimmed.parse::<u16>().ok()?;
+    let val = trimmed.parse::<u32>().ok()?;
     Some(val.min(100) as u8)
 }
 
@@ -349,6 +351,7 @@ pub fn parse_layout_template(
                             html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
                     };
                     if self_closing {
                         frame.sections.push(sec);
@@ -389,6 +392,7 @@ pub fn parse_layout_template(
                             html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
                     };
                     if let Some(cell) = frame.current_cell.as_mut() {
                         cell.children.push(sec);
@@ -429,6 +433,7 @@ pub fn parse_layout_template(
                                     .or_else(|| html_attr(&attrs, "tint-opacity")),
                             ),
                             tint_color: non_empty_attr(&attrs, "tint-color"),
+                            tint_id: None,
                         };
                         frame.current_tbody = Some(sec);
                         frame.current_row = Some(RowTemplate {
@@ -438,11 +443,9 @@ pub fn parse_layout_template(
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                             active_token: non_empty_attr(&attrs, "active-token"),
-                            tint: parse_tint_percent(
-                                html_attr(&attrs, "tint")
-                                    .or_else(|| html_attr(&attrs, "tint-opacity")),
-                            ),
-                            tint_color: non_empty_attr(&attrs, "tint-color"),
+                            tint: None,
+                            tint_color: None,
+                            tint_id: None,
                             cells: Vec::new(),
                         });
                     }
@@ -472,6 +475,7 @@ pub fn parse_layout_template(
                             token: None,
                             tint: None,
                             tint_color: None,
+                            tint_id: None,
                         });
                     }
                     let row = RowTemplate {
@@ -485,6 +489,7 @@ pub fn parse_layout_template(
                             html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
                         cells: Vec::new(),
                     };
                     if !self_closing {
@@ -526,6 +531,7 @@ pub fn parse_layout_template(
                             html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
                         children: Vec::new(),
                     };
                     if self_closing {
@@ -572,9 +578,13 @@ pub fn parse_layout_template(
                     }
 
                     if let Some(cell) = frame.current_cell.as_mut() {
+                        let no_tint_or_id_conflict = (obj_id.is_none() || cell.id.is_none())
+                            && (obj_tint.is_none() || cell.tint.is_none())
+                            && (obj_tint_color.is_none() || cell.tint_color.is_none());
                         if cell.slot.is_none()
                             && cell.children.is_empty()
                             && frame.cell_text_buf.trim().is_empty()
+                            && no_tint_or_id_conflict
                         {
                             cell.slot = obj_type;
                             cell.object_data = obj_data;
@@ -676,6 +686,7 @@ pub fn parse_layout_template(
                                 token: obj_token,
                                 tint: None,
                                 tint_color: None,
+                                tint_id: None,
                             });
                         }
                     } else if saw_body {
@@ -699,8 +710,8 @@ pub fn parse_layout_template(
                             active_token: obj_active_token,
                             border: obj_border,
                             title: obj_title,
-                            tint: obj_tint,
-                            tint_color: obj_tint_color,
+                            tint: None,
+                            tint_color: None,
                             ..CellDef::default()
                         };
                         frame.sections.push(SectionDef {
@@ -726,8 +737,9 @@ pub fn parse_layout_template(
                             align: obj_align,
                             data_if: obj_data_if,
                             token: obj_token,
-                            tint: None,
-                            tint_color: None,
+                            tint: obj_tint,
+                            tint_color: obj_tint_color,
+                            tint_id: None,
                         });
                     }
                 }
@@ -771,6 +783,7 @@ pub fn parse_layout_template(
                                 token: tok,
                                 tint: None,
                                 tint_color: None,
+                                tint_id: None,
                             });
                         }
                     } else if saw_body {
@@ -803,6 +816,7 @@ pub fn parse_layout_template(
                             token: tok,
                             tint: None,
                             tint_color: None,
+                            tint_id: None,
                         });
                     }
                 }
@@ -828,6 +842,7 @@ pub fn parse_layout_template(
                             token: None,
                             tint: None,
                             tint_color: None,
+                            tint_id: None,
                         };
                         if let Some(cell) = frame.current_cell.as_mut() {
                             cell.children.push(br_sec);
@@ -891,6 +906,7 @@ pub fn parse_layout_template(
                             html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
+                        tint_id: None,
                     };
                     let in_cell = stack.last().is_some_and(|f| f.current_cell.is_some());
                     if in_cell {
@@ -1045,6 +1061,8 @@ pub fn parse_layout_template(
         )));
     }
 
+    assign_fallback_tint_ids(&mut body);
+
     Ok(LayoutTemplate {
         name,
         lang,
@@ -1052,6 +1070,58 @@ pub fn parse_layout_template(
         title,
         body,
     })
+}
+
+/// Assigns deterministic `tint_id` values (`"body"`, explicit lowercase `id`, or
+/// `"tint_1"`, `"tint_2"`, ...) to every HTML element that declares `tint`,
+/// `tint-opacity`, or `tint-color`.
+fn assign_fallback_tint_ids(body: &mut BodyDef) {
+    if body.tint.is_some() || body.tint_color.is_some() {
+        body.tint_id = Some("body".to_string());
+    }
+    let mut next_idx = 1usize;
+    fn resolve_tint_id(
+        explicit_id: Option<&str>,
+        has_tint: bool,
+        next_idx: &mut usize,
+    ) -> Option<String> {
+        if !has_tint {
+            return None;
+        }
+        if let Some(id) = explicit_id.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(id.to_ascii_lowercase());
+        }
+        let fallback = format!("tint_{}", *next_idx);
+        *next_idx += 1;
+        Some(fallback)
+    }
+    fn walk(sections: &mut [SectionDef], next_idx: &mut usize) {
+        for sec in sections {
+            sec.tint_id = resolve_tint_id(
+                sec.id.as_deref(),
+                sec.tint.is_some() || sec.tint_color.is_some(),
+                next_idx,
+            );
+            if let SectionKind::TableBody(rows) = &mut sec.kind {
+                for row in rows {
+                    row.tint_id = resolve_tint_id(
+                        row.id.as_deref(),
+                        row.tint.is_some() || row.tint_color.is_some(),
+                        next_idx,
+                    );
+                    for cell in &mut row.cells {
+                        cell.tint_id = resolve_tint_id(
+                            cell.id.as_deref(),
+                            cell.tint.is_some() || cell.tint_color.is_some(),
+                            next_idx,
+                        );
+                        walk(&mut cell.children, next_idx);
+                    }
+                }
+            }
+        }
+    }
+    walk(&mut body.sections, &mut next_idx);
 }
 
 /// Maps supported inline HTML formatting tags to BBCode markers so both

@@ -220,6 +220,8 @@ pub struct CellDef {
     pub tint: Option<u8>,
     /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
     pub tint_color: Option<String>,
+    /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
+    pub tint_id: Option<String>,
     /// Nested child sections (e.g. a `<table>` or block elements inside `<td>`).
     pub children: Vec<SectionDef>,
 }
@@ -243,6 +245,8 @@ pub struct RowTemplate {
     pub tint: Option<u8>,
     /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
     pub tint_color: Option<String>,
+    /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
+    pub tint_id: Option<String>,
     /// Ordered cell definitions (in logical LTR order; mirrored in RTL).
     pub cells: Vec<CellDef>,
 }
@@ -296,6 +300,8 @@ pub struct SectionDef {
     pub tint: Option<u8>,
     /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
     pub tint_color: Option<String>,
+    /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
+    pub tint_id: Option<String>,
 }
 
 impl SectionDef {
@@ -398,8 +404,21 @@ pub struct BodyDef {
     pub tint: Option<u8>,
     /// Optional background tint color token or literal (`tint-color="..."`). Defaults to `"background"`.
     pub tint_color: Option<String>,
+    /// Resolved tint identifier (`"body"` when `<body>` has tint attributes).
+    pub tint_id: Option<String>,
     /// Ordered vertical layout sections.
     pub sections: Vec<SectionDef>,
+}
+
+/// Metadata for a tintable HTML region discovered in a [`LayoutTemplate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TintableRegionMeta {
+    /// Resolved tint identifier (`id="..."` or fallback `"body"` / `"tint_1"`).
+    pub id: String,
+    /// HTML default opacity (`0..=100`, defaulting to `0` if only `tint-color` was set).
+    pub default_opacity: u8,
+    /// HTML default `tint-color` attribute, if specified.
+    pub default_color: Option<String>,
 }
 
 /// Compiled, immutable HTML TUI layout template ready for per-frame binding.
@@ -415,6 +434,56 @@ pub struct LayoutTemplate {
     pub title: Option<String>,
     /// Root `<body>` definition and vertical sections.
     pub body: BodyDef,
+}
+
+impl LayoutTemplate {
+    /// Returns all tintable regions declared in this layout in document order,
+    /// deduplicated by lowercase `id`.
+    pub fn tintable_regions(&self) -> Vec<TintableRegionMeta> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut push = |id: Option<&str>, opacity: Option<u8>, color: Option<&str>| {
+            let Some(raw) = id.map(str::trim).filter(|s| !s.is_empty()) else {
+                return;
+            };
+            let key = raw.to_ascii_lowercase();
+            if seen.insert(key.clone()) {
+                out.push(TintableRegionMeta {
+                    id: key,
+                    default_opacity: opacity.unwrap_or(0).min(100),
+                    default_color: color.map(str::to_string),
+                });
+            }
+        };
+        push(
+            self.body.tint_id.as_deref(),
+            self.body.tint,
+            self.body.tint_color.as_deref(),
+        );
+        fn walk_sections<F: FnMut(Option<&str>, Option<u8>, Option<&str>)>(
+            sections: &[SectionDef],
+            push: &mut F,
+        ) {
+            for sec in sections {
+                push(sec.tint_id.as_deref(), sec.tint, sec.tint_color.as_deref());
+                if let SectionKind::TableBody(rows) = &sec.kind {
+                    for row in rows {
+                        push(row.tint_id.as_deref(), row.tint, row.tint_color.as_deref());
+                        for cell in &row.cells {
+                            push(
+                                cell.tint_id.as_deref(),
+                                cell.tint,
+                                cell.tint_color.as_deref(),
+                            );
+                            walk_sections(&cell.children, push);
+                        }
+                    }
+                }
+            }
+        }
+        walk_sections(&self.body.sections, &mut push);
+        out
+    }
 }
 
 /// Placement of the decoupled active-item `[...]` tag readout band

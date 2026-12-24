@@ -105,7 +105,7 @@ pub use syntax::{
 pub use theme::{
     activity_override_tokens, default_activity_overrides_map, is_default_theme_spec,
     is_random_theme_spec, is_scalar_color_token, load_themes, pick_random_theme, save_themes,
-    DividerConfig, MarqueeConfig, Theme, ThemeCollection, ToastConfig, ToastStyle, WallpaperConfig,
-    WallpaperSetting, WindowBorders, ACTIVITY_OVERRIDE_KEYS, DEFAULT_ITEM_ICON,
+    DividerConfig, MarqueeConfig, Theme, ThemeCollection, TintConfig, ToastConfig, ToastStyle,
+    WallpaperConfig, WallpaperSetting, WindowBorders, ACTIVITY_OVERRIDE_KEYS, DEFAULT_ITEM_ICON,
     DEFAULT_THEME_LABEL, RANDOM_THEME_LABEL,
 };

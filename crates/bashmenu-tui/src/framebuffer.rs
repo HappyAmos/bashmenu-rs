@@ -7,7 +7,8 @@
 
 use crate::fb_font::{draw_bitmap_glyph, draw_procedural_glyph, CellPixelRect, FbTtfFont};
 use crate::wallpaper::{
-    blend_rgb_towards, color_to_rgb, resolve_wallpaper_path, scale_image, TintRegion,
+    blend_rgb_towards, cell_rect_to_pixel_bounds, color_to_rgb, resolve_wallpaper_path,
+    scale_image, TintRegion,
 };
 use bashmenu_core::WallpaperConfig;
 use image::{imageops, Rgb, RgbImage};
@@ -1289,29 +1290,21 @@ pub fn apply_tints_to_fb_slice(
     if tints.is_empty() || cols == 0 || rows == 0 || width == 0 || height == 0 {
         return;
     }
-    let cols_u32 = cols as u32;
-    let rows_u32 = rows as u32;
     let stride = line_length as usize;
     let bpp_bytes = (bpp / 8) as usize;
-    if bpp_bytes != 2 && bpp_bytes != 4 {
+    if bpp_bytes != 2 && bpp_bytes != 3 && bpp_bytes != 4 {
         return;
     }
 
     for region in tints {
-        if region.opacity == 0 || region.rect.width == 0 || region.rect.height == 0 {
+        if region.opacity == 0 {
             continue;
         }
-        let cx0 = (region.rect.x as u32).min(cols_u32);
-        let cx1 = (region.rect.x.saturating_add(region.rect.width) as u32).min(cols_u32);
-        let cy0 = (region.rect.y as u32).min(rows_u32);
-        let cy1 = (region.rect.y.saturating_add(region.rect.height) as u32).min(rows_u32);
-        if cx0 >= cx1 || cy0 >= cy1 {
+        let Some((px0, py0, px1, py1)) =
+            cell_rect_to_pixel_bounds(region.rect, cols, rows, width, height)
+        else {
             continue;
-        }
-        let px0 = ((cx0 * width) / cols_u32).min(width);
-        let px1 = ((cx1 * width) / cols_u32).min(width);
-        let py0 = ((cy0 * height) / rows_u32).min(height);
-        let py1 = ((cy1 * height) / rows_u32).min(height);
+        };
         let tint_rgb = color_to_rgb(region.color);
         for y in py0..py1 {
             let row_off = (y as usize) * stride;
@@ -1335,6 +1328,22 @@ pub fn apply_tints_to_fb_slice(
                         | ((ng as u32) << green_offset)
                         | ((nb as u32) << blue_offset);
                     slice[off..off + 4].copy_from_slice(&out.to_ne_bytes());
+                } else if bpp_bytes == 3 {
+                    let (r, g, b) = if red_offset == 16 {
+                        (slice[off + 2], slice[off + 1], slice[off])
+                    } else {
+                        (slice[off], slice[off + 1], slice[off + 2])
+                    };
+                    let (nr, ng, nb) = blend_rgb_towards((r, g, b), tint_rgb, region.opacity);
+                    if red_offset == 16 {
+                        slice[off] = nb;
+                        slice[off + 1] = ng;
+                        slice[off + 2] = nr;
+                    } else {
+                        slice[off] = nr;
+                        slice[off + 1] = ng;
+                        slice[off + 2] = nb;
+                    }
                 } else {
                     let px = u16::from_ne_bytes([slice[off], slice[off + 1]]) as u32;
                     let r = (((px >> red_offset) & 0x1f) * 255 / 31) as u8;
@@ -1571,6 +1580,13 @@ impl FramebufferDevice {
         true
     }
 
+    /// Drops all cached base and tinted wallpaper buffers.
+    fn clear_wallpaper_cache(&mut self) {
+        self.wallpaper_fb = None;
+        self.wallpaper_tinted_fb = None;
+        self.wallpaper_key = None;
+    }
+
     /// Enables or disables full-resolution pixel wallpaper mode (`-i` / `--image`).
     pub fn set_image_mode(&mut self, enabled: bool) {
         if self.image_mode != enabled {
@@ -1578,8 +1594,7 @@ impl FramebufferDevice {
         }
         self.image_mode = enabled;
         if !enabled {
-            self.wallpaper_fb = None;
-            self.wallpaper_key = None;
+            self.clear_wallpaper_cache();
         }
     }
 
@@ -1591,32 +1606,27 @@ impl FramebufferDevice {
     /// Updates and caches the full-resolution wallpaper image for `--image` mode.
     pub fn set_wallpaper(&mut self, config: Option<&WallpaperConfig>, theme_bg: Color) {
         if !self.image_mode || self.width == 0 || self.height == 0 {
-            self.wallpaper_fb = None;
-            self.wallpaper_key = None;
+            self.clear_wallpaper_cache();
             return;
         }
 
         let Some(cfg) = config else {
-            self.wallpaper_fb = None;
-            self.wallpaper_key = None;
+            self.clear_wallpaper_cache();
             return;
         };
 
         if !cfg.enabled {
-            self.wallpaper_fb = None;
-            self.wallpaper_key = None;
+            self.clear_wallpaper_cache();
             return;
         }
 
         let Some(ref img_str) = cfg.image else {
-            self.wallpaper_fb = None;
-            self.wallpaper_key = None;
+            self.clear_wallpaper_cache();
             return;
         };
 
         let Some(resolved_path) = resolve_wallpaper_path(img_str) else {
-            self.wallpaper_fb = None;
-            self.wallpaper_key = None;
+            self.clear_wallpaper_cache();
             return;
         };
 
@@ -1644,8 +1654,7 @@ impl FramebufferDevice {
         }
 
         let Ok(dyn_img) = image::open(&resolved_path) else {
-            self.wallpaper_fb = None;
-            self.wallpaper_key = None;
+            self.clear_wallpaper_cache();
             return;
         };
 
@@ -1820,7 +1829,7 @@ impl FramebufferDevice {
                 None
             };
 
-            let wp_slice = if self.image_mode {
+            let wp_slice = if self.image_mode && self.wallpaper_fb.is_some() {
                 if self.wallpaper_tints.is_empty() {
                     self.wallpaper_fb.as_deref()
                 } else {
@@ -2794,5 +2803,29 @@ mod tests {
         assert_eq!(left, base_px);
         let right = u32::from_ne_bytes([slice[8], slice[9], slice[10], slice[11]]);
         assert_eq!(right, (100 << 16) | (50 << 8) | 25);
+    }
+
+    #[test]
+    fn test_apply_tints_to_fb_slice_16bpp_and_24bpp() {
+        // 16bpp RGB565: R=248 (31<<11), G=0, B=0
+        let mut slice16 = vec![0u8; 4];
+        let red16: u16 = 31 << 11;
+        slice16[0..2].copy_from_slice(&red16.to_ne_bytes());
+        slice16[2..4].copy_from_slice(&red16.to_ne_bytes());
+        let tints16 = [TintRegion {
+            rect: ratatui::layout::Rect::new(1, 0, 1, 1),
+            color: Color::Rgb(0, 0, 0),
+            opacity: 50,
+        }];
+        apply_tints_to_fb_slice(&mut slice16, 2, 1, 4, 16, 11, 5, 0, 2, 1, &tints16);
+        assert_eq!(u16::from_ne_bytes([slice16[0], slice16[1]]), red16);
+        let tinted16 = u16::from_ne_bytes([slice16[2], slice16[3]]);
+        assert!(tinted16 < red16 && tinted16 > 0);
+
+        // 24bpp BGR (red_offset == 16): B=50, G=100, R=200
+        let mut slice24 = vec![50, 100, 200, 50, 100, 200];
+        apply_tints_to_fb_slice(&mut slice24, 2, 1, 6, 24, 16, 8, 0, 2, 1, &tints16);
+        assert_eq!(&slice24[0..3], &[50, 100, 200]);
+        assert_eq!(&slice24[3..6], &[25, 50, 100]);
     }
 }

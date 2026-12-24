@@ -69,7 +69,11 @@ tool's active HTML layout; `8:Syntax` previews code highlighting):
 8. `8:Syntax` (`syntax` highlighting overrides)
 
 Click any element in the preview pane to jump to its token, or right-click
-to sample a cell color with the eyedropper.
+to sample a cell color with the eyedropper (assigns to any selected color
+token or `<id> Color` entry). In the `1:Menu` preview, clicking empty
+background inside any tintable HTML region—even at `0%` opacity—expands
+`Colors:` -> `Tinted (N):` and selects `<id> Opacity`, while clicking text,
+items, borders, titles, dividers, or gutters still selects those tokens.
 
 When the preview pane is at least 8 rows tall, its bottom row displays an
 `HTML tokens:` reference line whenever a color token is selected via
@@ -104,13 +108,27 @@ stays blank for non-color tokens or category headings.
   `Mouse Settings`, `Calculator Layout`, and `Clock Layout`). Matching
   `settings.*_layout` keys in `bashmenu.yml` override theme choices unless set
   to `"[ default ] (inherit)"`. See [layouts.md](layouts.md).
-- **Display Toggles (`Theme` category):** Toggle `Display Indicator`,
-  `Display Icon`, `Display Shortcut`, and `Display Divider` between `true`
-  and `false` to set the theme's menu display defaults live in the
-  `1:Menu` preview, or press `Delete` to reset any toggle to its default
-  (`true`). `Display Divider` (`display_dividers`) affects only user menu
-  divider items in `#menu`; standalone layout `<hr />` dividers and plugin
-  divider rows in `#plugins` remain visible when it is `false`.
+- **Display & Border Toggles (`Theme:` category):** Toggle
+  `Display Indicator`, `Display Icon`, `Display Shortcut`,
+  `Display Divider`, and `Tint Borders` (`tint_borders`) between `true` and
+  `false` to update the `1:Menu` preview live, or press `Delete` to reset
+  any toggle to its default (`true`). `Display Divider` (`display_dividers`)
+  affects only user menu divider items in `#menu`; standalone layout `<hr />`
+  dividers and plugin divider rows in `#plugins` remain visible when it is
+  `false`. `Tint Borders` controls globally whether HTML `tint` overlays
+  also cover section border glyphs.
+- **Per-ID Tint Controls (`Colors:` -> `Tinted (N):`):** When the active
+  menu layout has tintable regions (or the theme stores `tints` entries), a
+  collapsible `Tinted (N):` sub-group lists each region ID with three
+  controls:
+  - `<id> Opacity`: Press `+` / `=` or `-` / `_` to step opacity by `5%`,
+    `Enter` / `Space` to cycle presets (`0%`, `15%`, `25%`, `35%`, `50%`,
+    `65%`, `80%`, `100%`), or `Delete` to reset to the layout default.
+  - `<id> Color`: Press `Enter` / `Space` to open the Color Picker,
+    right-click in the preview pane to apply the Color Dropper color, or
+    press `Delete` to reset to the layout default.
+  - `<id> Borders`: Press `Enter` / `Space` to cycle `auto` (global
+    `tint_borders`), `false`, and `true`, or `Delete` to reset to `auto`.
 
 ![Preview of color-picker](../images/themeedit-color-picker.png)
 

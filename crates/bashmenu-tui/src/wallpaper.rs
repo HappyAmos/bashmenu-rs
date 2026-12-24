@@ -735,6 +735,34 @@ pub(crate) fn blend_rgb_towards(
     (r, g, b)
 }
 
+/// Converts a cell-space [`Rect`] into clamped `(px0, py0, px1, py1)` pixel
+/// bounds within a `(px_w, px_h)` surface for a `(cols, rows)` terminal grid.
+pub(crate) fn cell_rect_to_pixel_bounds(
+    rect: Rect,
+    cols: u16,
+    rows: u16,
+    px_w: u32,
+    px_h: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    if cols == 0 || rows == 0 || rect.width == 0 || rect.height == 0 {
+        return None;
+    }
+    let cols_u32 = cols as u32;
+    let rows_u32 = rows as u32;
+    let cx0 = (rect.x as u32).min(cols_u32);
+    let cx1 = (rect.x.saturating_add(rect.width) as u32).min(cols_u32);
+    let cy0 = (rect.y as u32).min(rows_u32);
+    let cy1 = (rect.y.saturating_add(rect.height) as u32).min(rows_u32);
+    if cx0 >= cx1 || cy0 >= cy1 {
+        return None;
+    }
+    let px0 = ((cx0 * px_w) / cols_u32).min(px_w);
+    let px1 = ((cx1 * px_w) / cols_u32).min(px_w);
+    let py0 = ((cy0 * px_h) / rows_u32).min(px_h);
+    let py1 = ((cy1 * px_h) / rows_u32).min(px_h);
+    (px0 < px1 && py0 < py1).then_some((px0, py0, px1, py1))
+}
+
 std::thread_local! {
     static PENDING_FRAME_TINTS: std::cell::RefCell<Option<Vec<TintRegion>>> =
         const { std::cell::RefCell::new(None) };
@@ -768,23 +796,44 @@ pub fn apply_buffer_tints(
     if tints.is_empty() {
         return;
     }
-    let buf_area = *buf.area();
+    let target = area.intersection(*buf.area());
+    if target.width == 0 || target.height == 0 {
+        return;
+    }
+    // Snapshot highlighted cells once before applying tints so outer regions
+    // (e.g. <body>) do not cause inner nested regions (<tbody>/<tr>/<td>) to
+    // treat the outer-tinted background as a highlight and skip blending.
+    let w = target.width as usize;
+    let h = target.height as usize;
+    let mut is_highlight = vec![false; w * h];
+    for dy in 0..target.height {
+        for dx in 0..target.width {
+            let bg = buf[(target.x + dx, target.y + dy)].bg;
+            is_highlight[(dy as usize) * w + (dx as usize)] = bg != theme_bg && bg != Color::Reset;
+        }
+    }
+
     for region in tints {
         if region.opacity == 0 {
             continue;
         }
-        let clipped = region.rect.intersection(area).intersection(buf_area);
+        let clipped = region.rect.intersection(target);
         if clipped.width == 0 || clipped.height == 0 {
             continue;
         }
-        let blended = blend_color_towards(theme_bg, region.color, region.opacity, tier);
         for y in clipped.top()..clipped.bottom() {
+            let row_off = ((y - target.y) as usize) * w;
             for x in clipped.left()..clipped.right() {
-                let cell = &mut buf[(x, y)];
-                let is_highlight = cell.bg != theme_bg && cell.bg != Color::Reset;
-                if !is_highlight {
-                    cell.bg = blended;
+                if is_highlight[row_off + ((x - target.x) as usize)] {
+                    continue;
                 }
+                let cell = &mut buf[(x, y)];
+                let base = if cell.bg == Color::Reset {
+                    theme_bg
+                } else {
+                    cell.bg
+                };
+                cell.bg = blend_color_towards(base, region.color, region.opacity, tier);
             }
         }
     }
@@ -2195,6 +2244,37 @@ mod tests {
 
         assert_eq!(buf[(0, 0)].bg, Color::Rgb(120, 120, 140));
         assert_eq!(buf[(1, 0)].bg, Color::Rgb(120, 120, 140));
+        assert_eq!(buf[(2, 0)].bg, Color::Rgb(200, 0, 0));
+    }
+
+    #[test]
+    fn test_apply_buffer_tints_composes_nested_regions_while_preserving_highlights() {
+        let area = Rect::new(0, 0, 3, 1);
+        let theme_bg = Color::Rgb(0, 0, 0);
+        let mut buf = Buffer::empty(area);
+        buf[(0, 0)].set_symbol("A").set_bg(theme_bg);
+        buf[(1, 0)].set_symbol("B").set_bg(Color::Reset);
+        buf[(2, 0)].set_symbol("H").set_bg(Color::Rgb(200, 0, 0));
+
+        // Outer body tint (50% toward 200,0,0 -> 100,0,0), then inner cell tint
+        // on x=1 (50% toward 0,200,0 -> 50,100,0) and x=2 (highlighted, untouched).
+        let tints = [
+            TintRegion {
+                rect: Rect::new(0, 0, 3, 1),
+                color: Color::Rgb(200, 0, 0),
+                opacity: 50,
+            },
+            TintRegion {
+                rect: Rect::new(1, 0, 2, 1),
+                color: Color::Rgb(0, 200, 0),
+                opacity: 50,
+            },
+        ];
+
+        apply_buffer_tints(area, &mut buf, &tints, theme_bg, ColorTier::TrueColor);
+
+        assert_eq!(buf[(0, 0)].bg, Color::Rgb(100, 0, 0));
+        assert_eq!(buf[(1, 0)].bg, Color::Rgb(50, 100, 0));
         assert_eq!(buf[(2, 0)].bg, Color::Rgb(200, 0, 0));
     }
 }

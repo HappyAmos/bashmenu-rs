@@ -380,8 +380,10 @@ pub struct ResolvedThemeStyles {
     pub display_shortcuts: bool,
     /// Whether menu dividers are shown by default for this theme
     pub display_dividers: bool,
-    /// Whether HTML section `tint` overlays also cover section border glyphs
+    /// Whether HTML section `tint` overlays also cover section border glyphs (defaults to `true`)
     pub tint_borders: bool,
+    /// Per-ID HTML section tint overrides resolved from `Theme::tints` (lowercase keys)
+    pub tints: HashMap<String, bashmenu_core::TintConfig>,
     /// Resolved box-drawing glyphs for window borders
     pub borders: ResolvedWindowBorders,
     /// Visual layout style for toast notification popups
@@ -468,7 +470,8 @@ impl Default for ResolvedThemeStyles {
             display_icons: true,
             display_shortcuts: true,
             display_dividers: true,
-            tint_borders: false,
+            tint_borders: true,
+            tints: HashMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -538,7 +541,8 @@ impl ResolvedThemeStyles {
             display_icons: true,
             display_shortcuts: true,
             display_dividers: true,
-            tint_borders: false,
+            tint_borders: true,
+            tints: HashMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -572,6 +576,29 @@ impl ResolvedThemeStyles {
         } else {
             base_style.add_modifier(Modifier::REVERSED)
         }
+    }
+
+    /// Resolves effective `(opacity, color, tint_borders)` for an HTML tintable
+    /// `id`, letting theme overrides (`self.tints`) win over HTML attributes.
+    pub fn resolve_tint_for_id(
+        &self,
+        tint_id: Option<&str>,
+        html_opacity: Option<u8>,
+        html_color: Option<&str>,
+    ) -> (u8, Color, bool) {
+        let ov = tint_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|id| self.tints.get(&id.to_ascii_lowercase()));
+        let opacity = ov
+            .and_then(|c| c.opacity)
+            .or(html_opacity)
+            .unwrap_or(0)
+            .min(100);
+        let color_str = ov.and_then(|c| c.color.as_deref()).or(html_color);
+        let color = crate::layout::resolve_tint_color(self, color_str);
+        let tint_borders = ov.and_then(|c| c.tint_borders).unwrap_or(self.tint_borders);
+        (opacity, color, tint_borders)
     }
 
     /// Returns a crisp monochrome fallback theme (white/gray/black only) used
@@ -1175,7 +1202,15 @@ impl ResolvedThemeStyles {
         resolved.display_icons = theme.display_icons.unwrap_or(true);
         resolved.display_shortcuts = theme.display_shortcuts.unwrap_or(true);
         resolved.display_dividers = theme.display_dividers.unwrap_or(true);
-        resolved.tint_borders = theme.tint_borders.unwrap_or(false);
+        resolved.tint_borders = theme.tint_borders.unwrap_or(true);
+        if let Some(tints) = &theme.tints {
+            for (k, v) in tints {
+                let key = k.trim().to_ascii_lowercase();
+                if !key.is_empty() {
+                    resolved.tints.insert(key, v.clone());
+                }
+            }
+        }
 
         // Divider configuration
         if let Some(div) = &theme.divider {

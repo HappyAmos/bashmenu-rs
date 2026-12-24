@@ -248,7 +248,8 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_icons` | bool | Show menu item icons by default (`true` when omitted). |
 | `display_shortcuts` | bool | Show menu hotkeys by default (`true` when omitted). |
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
-| `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`false` by default; interior only). |
+| `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
+| `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
 | `toast` | map | `{ style: "bar"|"framed", char: "▌", timeout }`. |
@@ -261,11 +262,16 @@ when both its HTML `layout` slot is present and its effective display flag
 is `true`, so omitting a slot in the HTML layout still hides it.
 `display_dividers` applies only to user menu divider items in `#menu`;
 standalone layout `<hr />` dividers and plugin divider rows in `#plugins`
-remain visible even when `display_dividers` is `false`. `tint_borders`
-defaults to `false` (tinting only the interior of bordered `<body>`,
-`<tbody>`, and `<td>` containers); set `tint_borders: true` to extend HTML
-`tint` overlays onto border glyphs as well (see
-[layouts.md](layouts.md#valid-attributes)).
+remain visible even when `display_dividers` is `false`.
+
+`tint_borders` defaults to `true` (extending HTML `tint` overlays onto border
+glyphs of bordered `<body>`, `<tbody>`, and `<td>` containers); set
+`tint_borders: false` to tint interiors only. Under `tints`, each lowercase
+section ID maps to `{ opacity, color, tint_borders }` (`opacity` `0..=100`,
+`color` token or literal, and per-ID `tint_borders` bool). Theme `tints.<id>`
+values override matching HTML `tint` / `tint-opacity` / `tint-color`
+attributes (so `tint="0%"` in HTML can be enabled or customized per theme;
+see [layouts.md](layouts.md#valid-attributes)).
 
 ### `window` Keys (23 Supported)
 

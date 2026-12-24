@@ -9,7 +9,8 @@
 
 use crate::clipboard::base64_encode;
 use crate::wallpaper::{
-    blend_rgb_towards, color_to_rgb, resolve_wallpaper_path, scale_image, TintRegion,
+    blend_rgb_towards, cell_rect_to_pixel_bounds, color_to_rgb, resolve_wallpaper_path,
+    scale_image, TintRegion,
 };
 use bashmenu_core::WallpaperConfig;
 use image::{ImageFormat, Rgb, RgbImage};
@@ -220,6 +221,7 @@ fn query_terminal_pixel_size(cols: u16, rows: u16) -> (u32, u32) {
     (fallback_w, fallback_h)
 }
 
+/// Cache-key representation of a [`TintRegion`]: `(x, y, width, height, rgb, opacity)`.
 type TintCacheKey = (u16, u16, u16, u16, (u8, u8, u8), u8);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,24 +246,15 @@ pub fn apply_tints_to_rgb_image(img: &mut RgbImage, cols: u16, rows: u16, tints:
     }
     let w = img.width();
     let h = img.height();
-    let cols_u32 = cols as u32;
-    let rows_u32 = rows as u32;
 
     for region in tints {
-        if region.opacity == 0 || region.rect.width == 0 || region.rect.height == 0 {
+        if region.opacity == 0 {
             continue;
         }
-        let cx0 = (region.rect.x as u32).min(cols_u32);
-        let cx1 = (region.rect.x.saturating_add(region.rect.width) as u32).min(cols_u32);
-        let cy0 = (region.rect.y as u32).min(rows_u32);
-        let cy1 = (region.rect.y.saturating_add(region.rect.height) as u32).min(rows_u32);
-        if cx0 >= cx1 || cy0 >= cy1 {
+        let Some((px0, py0, px1, py1)) = cell_rect_to_pixel_bounds(region.rect, cols, rows, w, h)
+        else {
             continue;
-        }
-        let px0 = ((cx0 * w) / cols_u32).min(w);
-        let px1 = ((cx1 * w) / cols_u32).min(w);
-        let py0 = ((cy0 * h) / rows_u32).min(h);
-        let py1 = ((cy1 * h) / rows_u32).min(h);
+        };
         let tint_rgb = color_to_rgb(region.color);
         for y in py0..py1 {
             for x in px0..px1 {

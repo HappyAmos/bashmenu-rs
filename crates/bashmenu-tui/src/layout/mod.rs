@@ -29,7 +29,7 @@ pub use modal_layouts::{
 pub use ast::{
     ActiveTagPosition, BodyDef, BorderSpec, CellDef, GutterLayoutMode, HrDef, LayoutTemplate,
     MenuSlotKind, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder, SectionDef,
-    SectionKind, SizeSpec,
+    SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
@@ -4212,5 +4212,49 @@ mod note_layout_tests {
         assert_eq!(rows[0].cells[0].tint, Some(60));
         assert_eq!(rows[0].cells[0].tint_color.as_deref(), Some("#112233"));
         assert_eq!(rows[0].cells[1].tint, None);
+    }
+
+    #[test]
+    fn test_fallback_tint_ids_and_theme_override_precedence() {
+        let html = r##"
+<!DOCTYPE html>
+<html>
+<body tint="0%">
+  <tbody id="clock" tint="0%"><tr><td><object type="clock" /></td></tr></tbody>
+  <tbody flex="1" tint="25%">
+    <tr>
+      <td width="50%" tint-color="accent">left</td>
+      <td width="50%" data-slot="menu"></td>
+    </tr>
+  </tbody>
+</body>
+</html>
+"##;
+        let tpl = parse_layout_template("tint-ids", html).expect("parse tint ids");
+        let regions = tpl.tintable_regions();
+        let ids: Vec<&str> = regions.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["body", "clock", "tint_1", "tint_2"]);
+
+        let mut theme = bashmenu_core::Theme::default();
+        let mut tints = std::collections::HashMap::new();
+        tints.insert(
+            "clock".to_string(),
+            bashmenu_core::TintConfig {
+                opacity: Some(55),
+                color: Some("#112233".to_string()),
+                tint_borders: Some(false),
+            },
+        );
+        theme.tints = Some(tints);
+        let styles = crate::ResolvedThemeStyles::from_theme(&theme, true);
+        assert!(
+            styles.tint_borders,
+            "global tint_borders should default to true"
+        );
+
+        let (op, col, borders) = styles.resolve_tint_for_id(Some("clock"), Some(0), None);
+        assert_eq!(op, 55);
+        assert_eq!(col, ratatui::style::Color::Rgb(0x11, 0x22, 0x33));
+        assert!(!borders);
     }
 }
