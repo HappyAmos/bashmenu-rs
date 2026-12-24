@@ -28,17 +28,18 @@ pub use modal_layouts::{
 
 pub use ast::{
     ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta, GutterLayoutMode, HrDef,
-    LayoutTemplate, MenuSlotKind, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder,
-    SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
+    LayoutTemplate, MenuSlotKind, OverflowMode, Padding, PluginWidgetMeta, RowTemplate, ScrollMode,
+    SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
     load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
     load_default_menuedit_inspector_layout, load_default_menuedit_layout, load_default_note_layout,
     load_default_shortcutedit_layout, load_default_themeedit_layout, load_layout_with_fallback,
-    load_menuedit_inspector_layout_with_fallback, load_menuedit_layout_with_fallback,
-    load_note_layout_with_fallback, load_shortcutedit_layout_with_fallback,
-    load_themeedit_layout_with_fallback, parse_layout_template, validate_bashedit_layout_html,
+    load_layout_with_fallback_dirs, load_menuedit_inspector_layout_with_fallback,
+    load_menuedit_layout_with_fallback, load_note_layout_with_fallback,
+    load_shortcutedit_layout_with_fallback, load_themeedit_layout_with_fallback,
+    parse_layout_template, parse_layout_template_with_dirs, validate_bashedit_layout_html,
     validate_menu_layout_html, validate_menuedit_inspector_layout_html,
     validate_menuedit_layout_html, validate_note_layout_html, validate_shortcutedit_layout_html,
     validate_themeedit_layout_html, LayoutParseError, BUILTIN_DEFAULT_BASHEDIT_LAYOUT,
@@ -753,7 +754,21 @@ pub fn natural_section_content_height_with_styles(
     sec: &SectionDef,
     styles: Option<&ResolvedThemeStyles>,
 ) -> u16 {
-    fn cell_height(cell: &CellDef, styles: Option<&ResolvedThemeStyles>) -> u16 {
+    natural_section_content_height_with_context(sec, styles, None)
+}
+
+/// Like [`natural_section_content_height_with_styles`], but also expands `{plugin:...}`
+/// placeholders using `plugin_outputs` when measuring `height="auto"` plugin sections.
+pub fn natural_section_content_height_with_context(
+    sec: &SectionDef,
+    styles: Option<&ResolvedThemeStyles>,
+    plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+) -> u16 {
+    fn cell_height(
+        cell: &CellDef,
+        styles: Option<&ResolvedThemeStyles>,
+        plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+    ) -> u16 {
         let border_h = section_border_rows(cell.border);
         if !cell.children.is_empty() {
             let children_h: u16 = cell
@@ -762,8 +777,12 @@ pub fn natural_section_content_height_with_styles(
                 .fold(0u16, |acc, child| {
                     let child_h = match child.height {
                         SizeSpec::Fixed(n) => n.saturating_add(section_border_rows(child.border)),
-                        _ => natural_section_content_height_with_styles(child, styles)
-                            .saturating_add(section_border_rows(child.border)),
+                        _ => natural_section_content_height_with_context(
+                            child,
+                            styles,
+                            plugin_outputs,
+                        )
+                        .saturating_add(section_border_rows(child.border)),
                     };
                     acc.saturating_add(child_h)
                 })
@@ -789,7 +808,14 @@ pub fn natural_section_content_height_with_styles(
                 );
                 font.row_height() as u16
             }
-            _ => 1,
+            _ => {
+                if let Some(txt) = cell.static_text.as_deref() {
+                    if let Some(lines) = expand_plugin_lines(txt, plugin_outputs) {
+                        return (lines.len() as u16).saturating_add(border_h);
+                    }
+                }
+                1
+            }
         };
         inner_h.saturating_add(border_h)
     }
@@ -799,10 +825,9 @@ pub fn natural_section_content_height_with_styles(
             let row_h = row
                 .cells
                 .iter()
-                .map(|c| cell_height(c, styles))
+                .map(|c| cell_height(c, styles, plugin_outputs))
                 .max()
-                .unwrap_or(1)
-                .max(1);
+                .unwrap_or(0);
             acc.saturating_add(row_h)
         }),
         SectionKind::TableBody(_) | SectionKind::Widget { .. } => 1,
@@ -979,6 +1004,70 @@ pub struct LayoutTextContext<'a> {
     pub menu_depth: Option<usize>,
     /// Optional safe macro context for standard BashMenu placeholders (`{user}`, `{host}`, `{theme}`, etc.).
     pub macro_ctx: Option<&'a bashmenu_core::MacroContext<'a>>,
+    /// Cached output lines for `{plugin:<script>}` placeholders.
+    pub plugin_outputs: Option<&'a std::collections::HashMap<String, Vec<String>>>,
+}
+
+/// Expands `{plugin:<script>}` placeholders in `raw` using cached plugin output lines.
+///
+/// Returns `None` when `raw` does not contain any `{plugin:...}` placeholder.
+pub fn expand_plugin_lines(
+    raw: &str,
+    plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+) -> Option<Vec<String>> {
+    fn find_next_plugin(s: &str) -> Option<(usize, usize, &str)> {
+        let start = s.find("{plugin:")?;
+        let after = &s[start + "{plugin:".len()..];
+        let mut depth = 1usize;
+        let mut end_rel = None;
+        for (idx, ch) in after.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_rel = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end_rel?;
+        let key = after[..end].trim();
+        let full_end = start + "{plugin:".len() + end + 1;
+        Some((start, full_end, key))
+    }
+
+    let (first_start, first_end, first_key) = find_next_plugin(raw)?;
+    let prefix = &raw[..first_start];
+    let rest = &raw[first_end..];
+    if prefix.is_empty() && rest.is_empty() {
+        let lines = plugin_outputs
+            .and_then(|map| map.get(first_key))
+            .cloned()
+            .unwrap_or_default();
+        return Some(lines);
+    }
+
+    let mut current = raw.to_string();
+    let mut any_non_empty = false;
+    while let Some((start, end, key)) = find_next_plugin(&current) {
+        let replacement = plugin_outputs
+            .and_then(|map| map.get(key))
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                any_non_empty = true;
+                v.join("\n")
+            })
+            .unwrap_or_default();
+        current.replace_range(start..end, &replacement);
+    }
+    if !any_non_empty && current.trim().is_empty() {
+        Some(Vec::new())
+    } else {
+        Some(current.lines().map(str::to_string).collect())
+    }
 }
 
 /// Resolves `{locale.<key>}`, `{menu.*}`, and safe BashMenu placeholders in
@@ -1080,20 +1169,49 @@ fn render_generic_layout_section_in_window(
         return;
     }
 
+    let plugin_id = sec.plugin_widget_id.as_deref();
+    let effective_sec_token = plugin_id
+        .and_then(|pid| {
+            styles
+                .plugin_widget_attr(pid, "token")
+                .or_else(|| styles.plugin_widget_attr(pid, "color-token"))
+        })
+        .or(sec.token.as_deref());
+    let effective_sec_align = plugin_id
+        .and_then(|pid| styles.plugin_widget_attr(pid, "align"))
+        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "left" | "start" => Some(bashmenu_core::Align::Left),
+            "center" | "centre" | "middle" => Some(bashmenu_core::Align::Center),
+            "right" | "end" => Some(bashmenu_core::Align::Right),
+            _ => None,
+        });
+    let effective_border = plugin_id
+        .and_then(|pid| styles.plugin_widget_attr(pid, "border"))
+        .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "theme" | "true" => SectionBorder::Theme,
+            "single" => SectionBorder::Single,
+            "double" => SectionBorder::Double,
+            "rounded" => SectionBorder::Rounded,
+            "top" => SectionBorder::Top,
+            "bottom" => SectionBorder::Bottom,
+            _ => SectionBorder::None,
+        })
+        .unwrap_or(sec.border);
+
     if let Some(hr) = sec.standalone_hr() {
         render_hr_divider(
             rect,
             hr,
             window_rect,
             body_border,
-            sec.token.as_deref(),
+            effective_sec_token,
             styles,
             buf,
         );
         return;
     }
 
-    let inner = match sec.border {
+    let inner = match effective_border {
         SectionBorder::None => rect,
         SectionBorder::Top => {
             buf.set_string(
@@ -1121,7 +1239,7 @@ fn render_generic_layout_section_in_window(
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
-        | SectionBorder::Rounded => render_section_border_box(rect, sec.border, styles, buf),
+        | SectionBorder::Rounded => render_section_border_box(rect, effective_border, styles, buf),
     };
 
     if inner.width == 0 || inner.height == 0 {
@@ -1138,10 +1256,17 @@ fn render_generic_layout_section_in_window(
             .iter()
             .any(|c| matches!(c.slot.as_deref(), Some("clock") | Some("banner")));
 
-    for (r_idx, row) in rows.iter().take(inner.height as usize).enumerate() {
-        let row_y = inner.y + r_idx as u16;
-        let row_h = if single_row_big_obj { inner.height } else { 1 };
-        let row_rect = ratatui::layout::Rect::new(inner.x, row_y, inner.width, row_h);
+    let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
+    let mut cursor_y = inner.y;
+    let max_y = inner.y.saturating_add(inner.height);
+
+    for row in rows {
+        if cursor_y >= max_y {
+            break;
+        }
+        let avail_h = max_y - cursor_y;
+        let row_h = if single_row_big_obj { avail_h } else { 1 };
+        let row_rect = ratatui::layout::Rect::new(inner.x, cursor_y, inner.width, row_h);
         let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
             let cw = natural_cell_content_width_with_styles(cell, text_ctx, Some(styles))
                 .unwrap_or(row_rect.width);
@@ -1150,6 +1275,7 @@ fn render_generic_layout_section_in_window(
                 content_width: cw,
             }
         });
+        let mut consumed_rows: u16 = 1;
         for (c_idx, c_rect) in solved_cells {
             if c_rect.width == 0 {
                 continue;
@@ -1160,14 +1286,14 @@ fn render_generic_layout_section_in_window(
                     .token
                     .as_deref()
                     .or(row.token.as_deref())
-                    .or(sec.token.as_deref());
+                    .or(effective_sec_token);
                 render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
             } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
                 let tok = cell
                     .token
                     .as_deref()
                     .or(row.token.as_deref())
-                    .or(sec.token.as_deref());
+                    .or(effective_sec_token);
                 render_big_object_cell(c_rect, cell, tok, dir, styles, text_ctx, buf);
             } else if let Some(ref txt) = cell.static_text {
                 let st = resolve_layout_token(
@@ -1175,11 +1301,30 @@ fn render_generic_layout_section_in_window(
                     cell.token
                         .as_deref()
                         .or(row.token.as_deref())
-                        .or(sec.token.as_deref()),
+                        .or(effective_sec_token),
                 );
-                render_styled_static_text(c_rect, txt, cell.align, dir, st, text_ctx, buf);
+                let align = effective_sec_align.unwrap_or(cell.align);
+                if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+                    let count = expanded.len().min(avail_h as usize);
+                    for (idx, line) in expanded.into_iter().take(count).enumerate() {
+                        let line_rect = ratatui::layout::Rect::new(
+                            c_rect.x,
+                            cursor_y + idx as u16,
+                            c_rect.width,
+                            1,
+                        );
+                        render_styled_static_text(line_rect, &line, align, dir, st, text_ctx, buf);
+                    }
+                    consumed_rows = consumed_rows.max(count as u16);
+                    if count == 0 {
+                        consumed_rows = 0;
+                    }
+                } else {
+                    render_styled_static_text(c_rect, txt, align, dir, st, text_ctx, buf);
+                }
             }
         }
+        cursor_y = cursor_y.saturating_add(consumed_rows);
     }
 }
 
@@ -1346,7 +1491,14 @@ pub fn load_named_menu_layout(
     for path in candidates {
         if path.is_file() {
             match std::fs::read_to_string(&path) {
-                Ok(src) => return load_layout_with_fallback(raw_name, Some(&src)),
+                Ok(src) => {
+                    return load_layout_with_fallback_dirs(
+                        raw_name,
+                        Some(&src),
+                        user_config_dir,
+                        defaults_dir,
+                    );
+                }
                 Err(err) => {
                     return (
                         load_default_menu_layout(),
@@ -4364,5 +4516,80 @@ mod note_layout_tests {
             natural_section_content_height_with_styles(clock_sec, Some(&styles)),
             8
         );
+    }
+
+    #[test]
+    fn plugin_object_fragment_injection_and_overrides() {
+        let tmp = std::env::temp_dir().join("bashmenu_plugin_fragment_test");
+        let plugins_dir = tmp.join("plugins");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&plugins_dir).expect("create plugins dir");
+        std::fs::write(
+            plugins_dir.join("otd.html"),
+            r#"<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
+  <br/>
+  <p>{plugin:{scripts}/otd.sh}</p>
+  <br/>
+</div>"#,
+        )
+        .expect("write otd.html");
+
+        let layout_html = r##"<!DOCTYPE html>
+<html><body><table>
+  <tbody id="menu" flex="1"></tbody>
+  <object type="plugin" name="otd.html"/>
+</table></body></html>"##;
+        let tpl = parse_layout_template_with_dirs("plugin-test", layout_html, Some(&tmp), None)
+            .expect("parse layout with plugin");
+
+        // Plugin widget metadata collected with all <div> attributes (excluding id)
+        assert_eq!(tpl.plugin_widgets().len(), 1);
+        let pw = &tpl.plugin_widgets()[0];
+        assert_eq!(pw.id, "otd");
+        assert_eq!(pw.name, "otd.html");
+        assert_eq!(
+            pw.attrs,
+            vec![
+                ("height".to_string(), "auto".to_string()),
+                ("tint".to_string(), "0%".to_string()),
+                ("token".to_string(), "text".to_string()),
+                ("refresh".to_string(), "3600".to_string()),
+            ]
+        );
+        assert_eq!(pw.scripts, vec!["{scripts}/otd.sh".to_string()]);
+
+        // Plugin sections are excluded from Colors -> Tinted (kept separated under Widgets:)
+        assert!(tpl.tintable_regions().is_empty());
+
+        // Dynamic height expands {plugin:...} lines + surrounding <br/> rows
+        let otd_sec = tpl.section_by_id("otd").expect("otd section");
+        let mut outputs = std::collections::HashMap::new();
+        outputs.insert(
+            "{scripts}/otd.sh".to_string(),
+            vec![
+                "Line 1".to_string(),
+                "Line 2".to_string(),
+                "Line 3".to_string(),
+            ],
+        );
+        assert_eq!(
+            natural_section_content_height_with_context(otd_sec, None, Some(&outputs)),
+            5
+        );
+
+        // Theme widget-plugins.otd.refresh overrides fragment's 3600
+        let mut wp_attrs = std::collections::BTreeMap::new();
+        wp_attrs.insert("refresh".to_string(), "900".to_string());
+        let mut wp_map = std::collections::BTreeMap::new();
+        wp_map.insert(
+            "otd".to_string(),
+            bashmenu_core::WidgetPluginConfig { attrs: wp_attrs },
+        );
+        let cmds = tpl.plugin_commands(Some(&wp_map));
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].script, "{scripts}/otd.sh");
+        assert_eq!(cmds[0].refresh_secs, 900);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

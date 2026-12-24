@@ -20,8 +20,9 @@
 sidebar organizes settings under four core collapsible headings (`Theme:`,
 `Layouts:`, `Colors:`, and `Borders:`, all collapsed on startup), plus a
 `Widgets:` heading that appears when the active menu layout uses
-`<object type="clock" />` (or `widget-clock:` is set on the theme). The right
-pane shows live previews of how those values render across BashMenu tools.
+`<object type="clock" />` or `<object type="plugin" />` (or `widget-clock:` /
+`widget-plugins:` is set on the theme). The right pane shows live previews of
+how those values render across BashMenu tools.
 
 ![Preview of ThemeEdit](../images/themeedit.png)
 
@@ -76,8 +77,9 @@ token or `<id> Color` entry). In the `1:Menu` preview, clicking empty
 background inside any tintable HTML region—even at `0%` opacity—expands
 `Colors:` -> `Tinted (N):` and selects `<id> Opacity`, clicking the live
 `<object type="clock" />` widget expands `Widgets:` and selects `Clock Format`,
-and clicking text, items, borders, titles, dividers, or gutters selects those
-tokens.
+clicking an `<object type="plugin" />` region expands `Widgets:` ->
+`<plugin-id>` and selects its first attribute, and clicking text, items,
+borders, titles, dividers, or gutters selects those tokens.
 
 When the preview pane is at least 8 rows tall, its bottom row displays an
 `HTML tokens:` reference line whenever a color token is selected via
@@ -134,16 +136,30 @@ stays blank for non-color tokens or category headings.
   - `<id> Borders`: Press `Enter` / `Space` to cycle `auto` (global
     `tint_borders`), `false`, and `true`, or `Delete` to reset to `auto`.
 - **Widget Controls (`Widgets:` category):** Automatically appears when the
-  active menu layout includes `<object type="clock" />` (or the theme already
-  defines `widget-clock:`). Lists `Clock Format` (`12h` / `24h`),
-  `Clock Seconds` (`true` / `false`), `Clock Blink` (`true` / `false`),
-  `Clock Font` (`mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`),
-  `Clock Date` (`true` / `false`), `Clock Align` (`left`, `center`, `right`),
-  and `Clock Color Token` (`accent`, `title`, `text`, `highlight`,
-  `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`). Fields inherited
-  from the HTML layout show `<default> (auto)` (or `auto (<default>)` for
-  booleans). Press `Enter`, `Space`, or click to cycle values, or `Delete` to
-  reset a field to the layout default (removing `widget-clock:` when empty).
+  active menu layout includes `<object type="clock" />` or
+  `<object type="plugin" />` (or the theme already defines `widget-clock:` or
+  `widget-plugins:`).
+  - **Clock controls:** Lists `Clock Format` (`12h` / `24h`), `Clock Seconds`
+    (`true` / `false`), `Clock Blink` (`true` / `false`), `Clock Font` (`mini`,
+    `thin`, `led`, `led-bold`, `block`, `compact`, `tall`), `Clock Date`
+    (`true` / `false`), `Clock Align` (`left`, `center`, `right`), and
+    `Clock Color Token` (`accent`, `title`, `text`, `highlight`,
+    `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`). Fields
+    inherited from the HTML layout show `<default> (auto)` (or
+    `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
+    cycle values, or `Delete` to reset a field to the layout default (removing
+    `widget-clock:` when empty).
+  - **Plugin widget controls (`<plugin-id>` sub-groups):** Each detected
+    `<object type="plugin" />` (or saved `widget-plugins.<id>` entry) gets a
+    collapsible `<plugin-id>` dropdown under `Widgets:` listing every non-`id`
+    attribute from its `<div>` wrapper (kept separate from `Colors:` ->
+    `Tinted (N):`). Inherited attributes show `<default> (layout)`. Press
+    `Enter`, `Space`, or click to open the Color Picker for `tint-color`, cycle
+    presets for `tint`, `tint-opacity`, `tint-borders`, `token`,
+    `color-token`, `active-token`, `align`, and `border`, or open an input
+    dialog for other attributes (such as `height` or `refresh`). Press
+    `Delete` to reset any attribute to its layout default (pruning empty
+    `widget-plugins` entries automatically).
 
 ![Preview of color-picker](../images/themeedit-color-picker.png)
 

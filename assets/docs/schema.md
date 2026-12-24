@@ -68,7 +68,7 @@ Top-level YAML keys:
 | `inactivity_timeout` | map | — | `{ milliseconds: <u64>, command: <str>, exec_mode: <str> }` (`exec_mode`: `"console"` default, or `"kitty_console"` / `"bm-kitty"` for `/dev/fb0` TTYs). |
 | `refresh_interval` | number/str | — | Periodic refresh interval in seconds. |
 | `pager_editor` | string | — | Preferred editor (e.g., `vim`, `nano`). |
-| `plugins` | map | — | Plugin layout and plugin definitions. |
+| `plugins` | map | — | Legacy plugin config (ignored at runtime; tolerated on load for compatibility). |
 | `background` | str / map | — | Wallpaper path or `WallpaperConfig` map. |
 | `transition` | string | — | `"instant"`, `"fade"`, `"curtain"`, `"dissolve"`, `"matrix"`, `"slide_left"`, `"slide_right"`, `"blinds"`, `"iris"`, `"wipedown"`, `"shatter"`, `"vortex"`, `"crt"`, `"glitch"`, `"none"`. |
 | `transition_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
@@ -112,14 +112,14 @@ Animation aliases accepted in `bashmenu.yml`:
   (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`, `blackhole`), `glitch`
   (`static`, `tear`), `none` (`disabled`, `off`, `false`, `0`, `instant`).
 
-### `settings.plugins` Keys
+### `settings.plugins` Keys (Legacy)
 
-- **Layout keys:** `type` (`"list"` or `"table"`), `width` (default
-  `"100%"`), `entries` / `columns` (default `2`), `headers` (list of
-  strings), `divider` (bool or string).
-- **Per-plugin entry keys:** `script` (string), `sleep` (uint seconds,
-  default `300`), `pretext` (string), `posttext` (string), `standalone`
-  (bool), `span` (`"full"` or column count).
+`settings.plugins` in `bashmenu.yml` is now ignored by the runtime engine and
+tolerated on load only so older configuration files remain valid. Background
+plugins are now declared as HTML fragments (`plugins/*.html`) embedded via
+`<object type="plugin" name="<file>.html" />` in menu layouts, with per-theme
+overrides under `widget-plugins` in `bashmenu.themes`. See
+[plugins-and-scripts.md](plugins-and-scripts.md#plugins).
 
 ```yaml
 version: "0.0.1"
@@ -251,6 +251,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
 | `widget-clock` | map | Per-theme `<object type="clock" />` overrides (`format`, `seconds`, `blink`, `font`, `date`, `align`, `color-token`). |
+| `widget-plugins` | map | Per-theme `<object type="plugin" />` overrides keyed by plugin ID (`<id>: { <attr>: <value> }`). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
 | `toast` | map | `{ style: "bar"|"framed", char: "▌", timeout }`. |
@@ -289,6 +290,17 @@ HTML layout, falling back to built-in defaults:
 | `date` | bool | `false` | Show date line below clock digits. |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
+
+### `widget-plugins` Keys
+
+Optional per-theme overrides for `<object type="plugin" />` HTML fragments,
+keyed by lowercase plugin ID (for example, `otd`). Each entry is a map of
+scalar attribute overrides (strings, numbers, or booleans) matching attributes
+declared on the plugin fragment's root `<div>` wrapper—such as `height`,
+`min-height`, `max-height`, `border`, `align`, `token` / `color-token`,
+`tint` / `tint-opacity`, `tint-color`, `tint-borders`, `refresh`, or
+`data-if`. Theme values take precedence over the HTML fragment's `<div>`
+defaults at render and execution time.
 
 ### `window` Keys (23 Supported)
 

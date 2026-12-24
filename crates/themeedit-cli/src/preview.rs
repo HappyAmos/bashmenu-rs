@@ -532,6 +532,18 @@ pub fn build_menu_preview_view(
         },
     ]);
 
+    if !menu_layout.plugin_widgets().is_empty() {
+        let mut sample_outputs = std::collections::HashMap::new();
+        for pw in menu_layout.plugin_widgets() {
+            for script in &pw.scripts {
+                sample_outputs
+                    .entry(script.trim().to_string())
+                    .or_insert_with(|| vec![format!("[plugin: {}]", pw.id)]);
+            }
+        }
+        preview_menu.set_plugin_outputs(sample_outputs);
+    }
+
     preview_menu
 }
 
@@ -545,6 +557,8 @@ pub enum MenuPreviewHit {
     Tint(String, u16, u16, u16),
     /// Click on a `<object type="clock" />` widget `(token_key, row, x_start, x_end)`.
     ClockWidget(&'static str, u16, u16, u16),
+    /// Click on a `<object type="plugin" />` widget `(plugin_id, row, x_start, x_end)`.
+    PluginWidget(String, u16, u16, u16),
 }
 
 /// Resolves the exact clicked theme token `(token_key, row, x_start, x_end)`
@@ -561,6 +575,7 @@ pub fn hit_test_menu_preview(
         MenuPreviewHit::Token(tok, y, x0, x1) => Some((tok, y, x0, x1)),
         MenuPreviewHit::Tint(_, y, x0, x1) => Some(("background", y, x0, x1)),
         MenuPreviewHit::ClockWidget(tok, y, x0, x1) => Some((tok, y, x0, x1)),
+        MenuPreviewHit::PluginWidget(_, y, x0, x1) => Some(("text", y, x0, x1)),
     }
 }
 
@@ -692,13 +707,16 @@ pub fn hit_test_menu_preview_ex(
                     | "window_close_button"
                     | "scrollbar"
             );
-            if !is_frame_chrome
-                && matches!(
-                    preview_menu.hit_map().hit_test(col, row),
-                    Some(bashmenu_tui::HitTarget::ClockWidget)
-                )
-            {
-                return Some(MenuPreviewHit::ClockWidget(tok, row, x0, x1));
+            if !is_frame_chrome {
+                match preview_menu.hit_map().hit_test(col, row) {
+                    Some(bashmenu_tui::HitTarget::ClockWidget) => {
+                        return Some(MenuPreviewHit::ClockWidget(tok, row, x0, x1));
+                    }
+                    Some(bashmenu_tui::HitTarget::PluginWidget(pid)) => {
+                        return Some(MenuPreviewHit::PluginWidget(pid.clone(), row, x0, x1));
+                    }
+                    _ => {}
+                }
             }
             Some(MenuPreviewHit::Token(tok, row, x0, x1))
         }

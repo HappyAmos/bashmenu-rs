@@ -505,6 +505,52 @@ impl WidgetClockConfig {
     }
 }
 
+/// Deserializes a YAML/JSON map whose values may be strings, numbers, or booleans into
+/// `BTreeMap<String, String>`.
+fn deserialize_string_scalar_map<'de, D>(
+    deserializer: D,
+) -> std::result::Result<std::collections::BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?;
+    let mut out = std::collections::BTreeMap::new();
+    for (k, v) in raw {
+        let s = match v {
+            serde_json::Value::String(s) => s,
+            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Null => continue,
+            other => {
+                return Err(serde::de::Error::custom(format!(
+                    "expected scalar string/number/bool for plugin attribute '{k}', got {other}"
+                )));
+            }
+        };
+        out.insert(k, s);
+    }
+    Ok(out)
+}
+
+/// Per-theme overrides for a `<object type="plugin" ... />` fragment (`widget-plugins.<id>`).
+///
+/// Keys match attributes declared on the plugin fragment's root `<div>` wrapper
+/// (e.g. `height`, `tint`, `tint-color`, `tint-borders`, `token`, `refresh`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(transparent)]
+pub struct WidgetPluginConfig {
+    /// Attribute overrides keyed by attribute name (accepts YAML strings, numbers, or bools).
+    #[serde(deserialize_with = "deserialize_string_scalar_map")]
+    pub attrs: std::collections::BTreeMap<String, String>,
+}
+
+impl WidgetPluginConfig {
+    /// Returns `true` when no plugin attribute overrides are configured.
+    pub fn is_empty(&self) -> bool {
+        self.attrs.is_empty()
+    }
+}
+
 /// Per-ID HTML section tint overrides (`tints.<id>`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct TintConfig {
@@ -669,6 +715,14 @@ pub struct Theme {
     /// Per-theme `<object type="clock" />` widget overrides (`widget-clock:`)
     #[serde(rename = "widget-clock", skip_serializing_if = "Option::is_none")]
     pub widget_clock: Option<WidgetClockConfig>,
+
+    /// Per-theme `<object type="plugin" />` widget overrides (`widget-plugins.<id>`)
+    #[serde(
+        rename = "widget-plugins",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub widget_plugins: Option<std::collections::BTreeMap<String, WidgetPluginConfig>>,
 
     /// Window borders and frame glyphs
     #[serde(skip_serializing_if = "Option::is_none")]

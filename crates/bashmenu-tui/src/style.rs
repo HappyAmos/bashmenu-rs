@@ -386,6 +386,8 @@ pub struct ResolvedThemeStyles {
     pub tints: HashMap<String, bashmenu_core::TintConfig>,
     /// Per-theme `<object type="clock" />` widget overrides resolved from `Theme::widget_clock`
     pub widget_clock: bashmenu_core::WidgetClockConfig,
+    /// Per-theme `<object type="plugin" />` widget overrides resolved from `Theme::widget_plugins` (lowercase keys)
+    pub widget_plugins: std::collections::BTreeMap<String, bashmenu_core::WidgetPluginConfig>,
     /// Resolved box-drawing glyphs for window borders
     pub borders: ResolvedWindowBorders,
     /// Visual layout style for toast notification popups
@@ -475,6 +477,7 @@ impl Default for ResolvedThemeStyles {
             tint_borders: true,
             tints: HashMap::new(),
             widget_clock: bashmenu_core::WidgetClockConfig::default(),
+            widget_plugins: std::collections::BTreeMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -547,6 +550,7 @@ impl ResolvedThemeStyles {
             tint_borders: true,
             tints: HashMap::new(),
             widget_clock: bashmenu_core::WidgetClockConfig::default(),
+            widget_plugins: std::collections::BTreeMap::new(),
             borders: ResolvedWindowBorders::default(),
             toast_style: bashmenu_core::ToastStyle::default(),
             toast_bar_char: "▌".to_string(),
@@ -602,6 +606,51 @@ impl ResolvedThemeStyles {
         let color_str = ov.and_then(|c| c.color.as_deref()).or(html_color);
         let color = crate::layout::resolve_tint_color(self, color_str);
         let tint_borders = ov.and_then(|c| c.tint_borders).unwrap_or(self.tint_borders);
+        (opacity, color, tint_borders)
+    }
+
+    /// Looks up a per-theme attribute override for a plugin widget (`widget-plugins.<id>.<attr>`).
+    pub fn plugin_widget_attr(&self, plugin_id: &str, attr: &str) -> Option<&str> {
+        let wp = self
+            .widget_plugins
+            .get(&plugin_id.trim().to_ascii_lowercase())?;
+        if let Some(val) = wp.attrs.get(attr) {
+            return Some(val.as_str());
+        }
+        wp.attrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(attr))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Resolves effective `(opacity, tint_color, tint_borders)` for a plugin widget section,
+    /// letting `widget-plugins.<id>` overrides win over the HTML fragment `<div>` defaults.
+    pub fn resolve_plugin_tint_for_id(
+        &self,
+        plugin_id: &str,
+        html_opacity: Option<u8>,
+        html_color: Option<&str>,
+    ) -> (u8, Color, bool) {
+        let ov_opacity = self
+            .plugin_widget_attr(plugin_id, "tint")
+            .or_else(|| self.plugin_widget_attr(plugin_id, "tint-opacity"))
+            .and_then(|raw| {
+                let s = raw.trim().strip_suffix('%').unwrap_or(raw).trim();
+                s.parse::<u16>().ok().map(|v| v.min(100) as u8)
+            });
+        let opacity = ov_opacity.or(html_opacity).unwrap_or(0).min(100);
+        let color_str = self
+            .plugin_widget_attr(plugin_id, "tint-color")
+            .or(html_color);
+        let color = crate::layout::resolve_tint_color(self, color_str);
+        let tint_borders = self
+            .plugin_widget_attr(plugin_id, "tint-borders")
+            .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            })
+            .unwrap_or(self.tint_borders);
         (opacity, color, tint_borders)
     }
 
@@ -1217,6 +1266,14 @@ impl ResolvedThemeStyles {
         }
         if let Some(wc) = &theme.widget_clock {
             resolved.widget_clock = wc.clone();
+        }
+        if let Some(wp_map) = &theme.widget_plugins {
+            for (plugin_id, wp) in wp_map {
+                let norm = plugin_id.trim().to_ascii_lowercase();
+                if !norm.is_empty() && !wp.is_empty() {
+                    resolved.widget_plugins.insert(norm, wp.clone());
+                }
+            }
         }
 
         // Divider configuration

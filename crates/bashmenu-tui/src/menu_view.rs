@@ -159,6 +159,8 @@ pub struct MenuView {
     show_dividers: bool,
     /// Formatted plugin output rows displayed above the help gutter
     plugin_rows: Vec<PluginDisplayRow>,
+    /// Cached `{plugin:<script>}` output lines for `<object type="plugin" />` fragments
+    plugin_outputs: std::collections::HashMap<String, Vec<String>>,
     /// Active runtime configuration parameters
     pub config: BashMenuConfig,
     /// Background wallpaper compositor for full-window backdrop rendering
@@ -244,6 +246,7 @@ impl MenuView {
             show_shortcuts: true,
             show_dividers: true,
             plugin_rows: Vec::new(),
+            plugin_outputs: std::collections::HashMap::new(),
             config,
             wallpaper: None,
             framebuffer_image_mode: false,
@@ -825,6 +828,11 @@ impl MenuView {
     /// Update plugin rows rendered below menu items
     pub fn set_plugin_rows(&mut self, rows: Vec<PluginDisplayRow>) {
         self.plugin_rows = rows;
+    }
+
+    /// Update cached `{plugin:<script>}` outputs for HTML plugin fragments
+    pub fn set_plugin_outputs(&mut self, outputs: std::collections::HashMap<String, Vec<String>>) {
+        self.plugin_outputs = outputs;
     }
 
     /// Current active menu items
@@ -2280,11 +2288,67 @@ impl MenuView {
         // Recursively normalize section heights so nested <td><table><tbody id="menu">...
         // containers automatically inherit flex="1" when their own height is Auto, and
         // #active_tag accounts for its border rows.
+        fn parse_plugin_size_override(raw: &str) -> Option<crate::layout::SizeSpec> {
+            let s = raw.trim().to_ascii_lowercase();
+            if s.is_empty() {
+                return None;
+            }
+            if s == "auto" {
+                Some(crate::layout::SizeSpec::Auto)
+            } else if let Some(rest) = s.strip_prefix("flex:") {
+                rest.trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|&v| v > 0)
+                    .map(crate::layout::SizeSpec::Flex)
+            } else if let Some(pct) = s.strip_suffix('%') {
+                pct.trim()
+                    .parse::<u16>()
+                    .ok()
+                    .map(|p| crate::layout::SizeSpec::Percent(p.min(100) as u8))
+            } else {
+                s.parse::<u16>().ok().map(crate::layout::SizeSpec::Fixed)
+            }
+        }
+
         fn normalize_section(
             sec: &crate::layout::SectionDef,
             border_extra: &impl Fn(SectionBorder) -> usize,
+            styles: &ResolvedThemeStyles,
         ) -> crate::layout::SectionDef {
             let mut eff = sec.clone();
+            if let Some(pid) = eff.plugin_widget_id.as_deref() {
+                if let Some(h_raw) = styles.plugin_widget_attr(pid, "height") {
+                    if let Some(sz) = parse_plugin_size_override(h_raw) {
+                        eff.height = sz;
+                    }
+                }
+                if let Some(mh_raw) = styles.plugin_widget_attr(pid, "min-height") {
+                    if let Ok(mh) = mh_raw.trim().parse::<u16>() {
+                        eff.min_height = Some(mh);
+                    }
+                }
+                if let Some(mx_raw) = styles.plugin_widget_attr(pid, "max-height") {
+                    if let Some(sz) = parse_plugin_size_override(mx_raw) {
+                        eff.max_height = Some(sz);
+                    }
+                }
+                if let Some(b_raw) = styles.plugin_widget_attr(pid, "border") {
+                    eff.border = match b_raw.trim().to_ascii_lowercase().as_str() {
+                        "theme" | "true" => SectionBorder::Theme,
+                        "single" => SectionBorder::Single,
+                        "double" => SectionBorder::Double,
+                        "rounded" => SectionBorder::Rounded,
+                        "top" => SectionBorder::Top,
+                        "bottom" => SectionBorder::Bottom,
+                        _ => SectionBorder::None,
+                    };
+                }
+                if let Some(di_raw) = styles.plugin_widget_attr(pid, "data-if") {
+                    let trimmed = di_raw.trim();
+                    eff.data_if = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                }
+            }
             if let crate::layout::SectionKind::TableBody(ref mut rows) = eff.kind {
                 for row in rows.iter_mut() {
                     for cell in row.cells.iter_mut() {
@@ -2292,7 +2356,7 @@ impl MenuView {
                             cell.children = cell
                                 .children
                                 .iter()
-                                .map(|c| normalize_section(c, border_extra))
+                                .map(|c| normalize_section(c, border_extra, styles))
                                 .collect();
                         }
                     }
@@ -2322,7 +2386,7 @@ impl MenuView {
             if matches!(id_lower.as_str(), "gutter" | "help" | "status") {
                 continue;
             }
-            content_sections.push(normalize_section(sec, &border_extra));
+            content_sections.push(normalize_section(sec, &border_extra, &self.styles));
         }
         if !content_sections
             .iter()
@@ -2346,6 +2410,7 @@ impl MenuView {
                 tint: None,
                 tint_color: None,
                 tint_id: None,
+                plugin_widget_id: None,
             });
         }
 
@@ -2376,10 +2441,20 @@ impl MenuView {
         };
 
         let styles_for_measure = self.styles.clone();
+        let plugin_outputs_for_measure = self.plugin_outputs.clone();
         let generic_content_h = |sec: &crate::layout::SectionDef| -> u16 {
-            crate::layout::natural_section_content_height_with_styles(
+            if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                if let Some(h_raw) = styles_for_measure.plugin_widget_attr(pid, "height") {
+                    let norm = h_raw.trim().to_ascii_lowercase();
+                    if let Ok(fixed) = norm.parse::<u16>() {
+                        return fixed;
+                    }
+                }
+            }
+            crate::layout::natural_section_content_height_with_context(
                 sec,
                 Some(&styles_for_measure),
+                Some(&plugin_outputs_for_measure),
             )
         };
 
@@ -2762,15 +2837,48 @@ impl MenuView {
             let clamped_h =
                 (node_rect.height as usize).min(gutter_border_y.saturating_sub(cur_y) as usize);
             let sec_rect = Rect::new(sec_inner_x, cur_y, node_rect.width, clamped_h as u16);
-            push_tint_region(
-                &mut tint_regions,
-                &mut tint_hit_regions,
-                sec_rect,
-                sec.border,
-                sec.tint_id.as_deref(),
-                sec.tint,
-                sec.tint_color.as_deref(),
-            );
+            if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                let (opacity, color, tint_borders) = self.styles.resolve_plugin_tint_for_id(
+                    pid,
+                    sec.tint,
+                    sec.tint_color.as_deref(),
+                );
+                let effective_border = self
+                    .styles
+                    .plugin_widget_attr(pid, "border")
+                    .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                        "theme" | "true" => SectionBorder::Theme,
+                        "single" => SectionBorder::Single,
+                        "double" => SectionBorder::Double,
+                        "rounded" => SectionBorder::Rounded,
+                        "top" => SectionBorder::Top,
+                        "bottom" => SectionBorder::Bottom,
+                        _ => SectionBorder::None,
+                    })
+                    .unwrap_or(sec.border);
+                let tint_rect = if tint_borders || effective_border == SectionBorder::None {
+                    sec_rect
+                } else {
+                    crate::layout::inset_by_section_border(sec_rect, effective_border)
+                };
+                if opacity > 0 && tint_rect.width > 0 && tint_rect.height > 0 {
+                    tint_regions.push(TintRegion {
+                        rect: tint_rect,
+                        color,
+                        opacity,
+                    });
+                }
+            } else {
+                push_tint_region(
+                    &mut tint_regions,
+                    &mut tint_hit_regions,
+                    sec_rect,
+                    sec.border,
+                    sec.tint_id.as_deref(),
+                    sec.tint,
+                    sec.tint_color.as_deref(),
+                );
+            }
             let id_lower = sec
                 .id
                 .as_deref()
@@ -3440,6 +3548,7 @@ impl MenuView {
                             menu_count: Some(selectable_count),
                             menu_depth: Some(self.stack.len().saturating_sub(1)),
                             macro_ctx: Some(&safe_macro_ctx),
+                            plugin_outputs: Some(&self.plugin_outputs),
                         };
                         crate::layout::render_generic_layout_section_with_context(
                             sec_rect,
@@ -3451,7 +3560,16 @@ impl MenuView {
                         );
                         if sec_rect.width > 0 && sec_rect.height > 0 {
                             let mut has_big_obj = false;
-                            let mut first_tok: Option<&str> = None;
+                            let mut first_tok: Option<&str> =
+                                sec.plugin_widget_id.as_deref().and_then(|pid| {
+                                    self.styles
+                                        .plugin_widget_attr(pid, "token")
+                                        .or_else(|| {
+                                            self.styles.plugin_widget_attr(pid, "color-token")
+                                        })
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                });
                             if let crate::layout::SectionKind::TableBody(rows) = &sec.kind {
                                 for row in rows {
                                     for cell in &row.cells {
@@ -3492,7 +3610,9 @@ impl MenuView {
                             });
                             push_tok(&mut tok_regions, sec_rect, key);
                         }
-                        if sec.contains_clock_object() {
+                        if let Some(pid) = sec.plugin_widget_id.as_deref() {
+                            pending_hits.push((sec_rect, HitTarget::PluginWidget(pid.to_string())));
+                        } else if sec.contains_clock_object() {
                             pending_hits.push((sec_rect, HitTarget::ClockWidget));
                         }
                     }

@@ -156,6 +156,10 @@ enum ActiveModal {
     ColorPicker(String, ColorPickerModal),
     /// Color picker dialog for a per-ID HTML tint (`Colors -> Tinted -> <id> Color`).
     TintColorPicker(String, ColorPickerModal),
+    /// Color picker dialog for a plugin widget `tint-color` (`Widgets -> <id> -> tint-color`).
+    WidgetPluginTintColorPicker(String, String, ColorPickerModal),
+    /// Text input dialog for a plugin widget `<div>` attribute (`Widgets -> <id> -> <attr>`).
+    WidgetPluginInput(String, String, InputModal),
     /// ASCII symbol picker grid dialog.
     AsciiPicker(String, AsciiGridModal),
     /// Interactive HTML layout template picker dialog.
@@ -763,7 +767,10 @@ fn main() -> Result<()> {
                 // Sync dynamic `Colors -> Tinted` and `Widgets` tokens from active menu layout
                 let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
                 state.sync_tinted_tokens(&preview_layouts.menu.tintable_regions());
-                state.sync_widget_tokens(preview_layouts.menu.clock_widget_meta().as_ref());
+                state.sync_widget_tokens(
+                    preview_layouts.menu.clock_widget_meta().as_ref(),
+                    preview_layouts.menu.plugin_widgets(),
+                );
 
                 // Tokens header
                 let visible_rows = (left_area.height.saturating_sub(3)) as usize;
@@ -834,6 +841,25 @@ fn main() -> Result<()> {
                                 &Line::from(vec![Span::styled(label_text, row_style)]),
                                 left_area.width,
                             );
+                        }
+                        TreeRow::PluginGroup(p_idx) => {
+                            if let Some(pw) = state.plugin_widgets.get(p_idx) {
+                                let expanded = state.expanded_plugins.contains(&pw.id);
+                                let icon = if expanded { "▾ " } else { "▸ " };
+                                let row_style = if is_sel {
+                                    themeedit_styles.highlight.add_modifier(Modifier::BOLD)
+                                } else {
+                                    themeedit_styles.accent.add_modifier(Modifier::BOLD)
+                                };
+                                let label_text =
+                                    format!("   {}{} ({}):", icon, pw.id, pw.attrs.len());
+                                buf.set_line(
+                                    left_area.x,
+                                    row_y,
+                                    &Line::from(vec![Span::styled(label_text, row_style)]),
+                                    left_area.width,
+                                );
+                            }
                         }
                         TreeRow::Divider => {
                             let rule = "─".repeat(left_area.width.saturating_sub(4) as usize);
@@ -985,7 +1011,9 @@ fn main() -> Result<()> {
 
                 // 4. Render Active Modal if present (using configured theme's Modals activity)
                 match &mut active_modal {
-                    ActiveModal::ColorPicker(_, modal) | ActiveModal::TintColorPicker(_, modal) => {
+                    ActiveModal::ColorPicker(_, modal)
+                    | ActiveModal::TintColorPicker(_, modal)
+                    | ActiveModal::WidgetPluginTintColorPicker(_, _, modal) => {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
                     }
@@ -1002,7 +1030,8 @@ fn main() -> Result<()> {
                     | ActiveModal::ModalLayoutPicker(_, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
-                    ActiveModal::IndicatorInput(modal) => {
+                    ActiveModal::IndicatorInput(modal)
+                    | ActiveModal::WidgetPluginInput(_, _, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::DefaultIconInput(modal) => {
@@ -1117,6 +1146,41 @@ fn main() -> Result<()> {
                         if let Some(res) = modal.handle_mouse(m, area) {
                             if let Some(color) = res {
                                 state.set_tint_color(id, color);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
+                ActiveModal::WidgetPluginTintColorPicker(pid, attr, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(color) = res {
+                                let formatted = match color {
+                                    ratatui::style::Color::Reset => None,
+                                    ratatui::style::Color::Rgb(r, g, b) => {
+                                        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+                                    }
+                                    ratatui::style::Color::Indexed(idx) => Some(idx.to_string()),
+                                    other => Some(other.to_string().to_ascii_lowercase()),
+                                };
+                                state.set_widget_plugin_attr(pid, attr, formatted);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(color) = res {
+                                let formatted = match color {
+                                    ratatui::style::Color::Reset => None,
+                                    ratatui::style::Color::Rgb(r, g, b) => {
+                                        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+                                    }
+                                    ratatui::style::Color::Indexed(idx) => Some(idx.to_string()),
+                                    other => Some(other.to_string().to_ascii_lowercase()),
+                                };
+                                state.set_widget_plugin_attr(pid, attr, formatted);
                             }
                             active_modal = ActiveModal::None;
                         }
@@ -1397,6 +1461,35 @@ fn main() -> Result<()> {
                         active_modal = ActiveModal::None;
                     }
                 }
+                ActiveModal::WidgetPluginInput(pid, attr, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                state.set_widget_plugin_attr(
+                                    pid,
+                                    attr,
+                                    (!trimmed.is_empty()).then_some(trimmed),
+                                );
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(val) = res {
+                                let trimmed = val.trim().to_string();
+                                state.set_widget_plugin_attr(
+                                    pid,
+                                    attr,
+                                    (!trimmed.is_empty()).then_some(trimmed),
+                                );
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
                 ActiveModal::IndicatorInput(modal) => match ev {
                     Event::Key(k) => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
@@ -2007,6 +2100,10 @@ fn main() -> Result<()> {
                                                 state.toggle_tinted_group();
                                                 need_redraw = true;
                                             }
+                                            TreeRow::PluginGroup(p_idx) => {
+                                                state.toggle_plugin_group(p_idx);
+                                                need_redraw = true;
+                                            }
                                             TreeRow::Divider => {}
                                             TreeRow::Token(t_idx) => {
                                                 let token = state.tokens[t_idx].clone();
@@ -2123,6 +2220,29 @@ fn main() -> Result<()> {
                                                         title: Some("Theme Editor".to_string()),
                                                         message: "Selected: Widgets -> Clock"
                                                             .to_string(),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
+                                                MenuPreviewHit::PluginWidget(
+                                                    pid,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    state.select_widget_plugin(&pid);
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Selected: Widgets -> {}",
+                                                            pid
+                                                        ),
                                                         severity: ToastSeverity::Information,
                                                         timeout_secs: 1.5,
                                                     });
@@ -2864,6 +2984,9 @@ fn main() -> Result<()> {
                                         Some(TreeRow::TintGroup) => {
                                             state.toggle_tinted_group();
                                         }
+                                        Some(TreeRow::PluginGroup(p_idx)) => {
+                                            state.toggle_plugin_group(p_idx);
+                                        }
                                         Some(TreeRow::Token(_)) => {
                                             open_selected_token_picker(
                                                 &mut state,
@@ -3211,6 +3334,65 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
         }
         TokenKind::WidgetClockColorToken => {
             state.cycle_widget_clock_color_token();
+        }
+        TokenKind::WidgetPluginAttr { plugin_id, attr } => {
+            let norm = attr.trim().to_ascii_lowercase();
+            if norm == "tint-color" {
+                let current_val = state
+                    .widget_plugin_override(&plugin_id, &attr)
+                    .or_else(|| state.widget_plugin_layout_default(&plugin_id, &attr))
+                    .unwrap_or("background");
+                let resolved =
+                    bashmenu_tui::ResolvedThemeStyles::from_theme(&state.current_theme, false);
+                let initial_color =
+                    bashmenu_tui::layout::resolve_tint_color(&resolved, Some(current_val));
+                let mut picker = ColorPickerModal::new(
+                    format!("Plugin '{}' Tint Color", plugin_id),
+                    initial_color,
+                )
+                .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+                if let Some(resolved_wp) = state
+                    .current_theme
+                    .wallpaper_config()
+                    .and_then(|wp| wp.image)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+                {
+                    if let Ok((swatches_256, swatches_rgb)) =
+                        bashmenu_tui::extract_image_swatches(&resolved_wp)
+                    {
+                        picker = picker.with_background_palette(swatches_256, swatches_rgb);
+                    }
+                }
+                *active_modal = ActiveModal::WidgetPluginTintColorPicker(plugin_id, attr, picker);
+            } else if matches!(
+                norm.as_str(),
+                "tint"
+                    | "tint-opacity"
+                    | "tint-borders"
+                    | "token"
+                    | "color-token"
+                    | "active-token"
+                    | "align"
+                    | "border"
+            ) {
+                state.cycle_widget_plugin_attr(&plugin_id, &attr);
+            } else {
+                let current_val = state
+                    .widget_plugin_override(&plugin_id, &attr)
+                    .or_else(|| state.widget_plugin_layout_default(&plugin_id, &attr))
+                    .unwrap_or("");
+                *active_modal = ActiveModal::WidgetPluginInput(
+                    plugin_id.clone(),
+                    attr.clone(),
+                    InputModal::new(
+                        format!("Plugin '{}' — {}", plugin_id, attr),
+                        format!("Value for '{attr}' (leave blank to reset to layout default):"),
+                        current_val,
+                    ),
+                );
+            }
         }
         TokenKind::DividerChar => {
             *active_modal = ActiveModal::AsciiPicker(
