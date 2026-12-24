@@ -250,7 +250,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
-| `widget-clock` | map | Per-theme `<object type="clock" />` overrides (`format`, `seconds`, `blink`, `font`, `date`, `align`, `color-token`). |
+| `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone }`). |
 | `widget-plugins` | map | Per-theme `<object type="plugin" />` overrides keyed by plugin ID (`<id>: { <attr>: <value> }`). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
@@ -275,21 +275,24 @@ values override matching HTML `tint` / `tint-opacity` / `tint-color`
 attributes (so `tint="0%"` in HTML can be enabled or customized per theme;
 see [layouts.md](layouts.md#valid-attributes)).
 
-### `widget-clock` Keys
+### `widget-clocks` Keys
 
-Optional per-theme overrides for `<object type="clock" />` widgets. Any
-omitted key inherits the attribute on `<object type="clock" />` in the active
-HTML layout, falling back to built-in defaults:
+Optional per-theme overrides for `<object type="clock" />` widgets, keyed by
+lowercase clock `id` (defaults to `clock`, then `clock_2`, `clock_3`, … when
+omitted in the layout). Any omitted key inherits the attribute on the matching
+`<object type="clock" />` in the active HTML layout, falling back to built-in
+defaults:
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `format` | string | `"24h"` | Time format (`"12h"` or `"24h"`). |
 | `seconds` | bool | `true` | Show `:SS` seconds. |
 | `blink` | bool | `true` | Blink `:` separators on odd seconds. |
-| `font` | string | `"led"` | Big-font style (`mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`). |
+| `font` | string | `"led"` | Font style (`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`). |
 | `date` | bool | `false` | Show date line below clock digits. |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
+| `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`). |
 
 ### `widget-plugins` Keys
 

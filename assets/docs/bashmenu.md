@@ -187,12 +187,12 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
   custom `HHMMSS` entry (e.g., `500` for `05:00`, `Backspace` to edit), or
   adjust with `Up`/`Down`/`+`/`-` (±1m) and `Left`/`Right` (±10s). Press
   `Space` or `Enter` to start or pause, and `r` or `Delete` to reset.
-- **Global controls & background persistence:** Press `b` to cycle the 7
-  big-font styles (`mini`, `thin`, `led`, `led-bold`, `block`, `compact`,
-  `tall`), `Ctrl+C` or `c` to copy the active readout to the clipboard, and
-  `Esc` or `q` (or `[X]`) to close the modal. Active stopwatches and timers keep
-  running in the background and display a live status gutter badge (`SW MM:SS`
-  or `TMR MM:SS`).
+- **Global controls & background persistence:** Press `b` to cycle the 8
+  clock font styles (`system`, `mini`, `thin`, `led`, `led-bold`, `block`,
+  `compact`, `tall`), `Ctrl+C` or `c` to copy the active readout to the
+  clipboard, and `Esc` or `q` (or `[X]`) to close the modal. Active
+  stopwatches and timers keep running in the background and display a live
+  status gutter badge (`SW MM:SS` or `TMR MM:SS`).
 - **Timer completion alerts:** When a countdown hits zero, BashMenu shows a
   toast notification, alternates the status gutter badge between `TMR DONE!`
   and `TMR 00:00`, and switches the modal button to `[ Dismiss ]` (dismiss with

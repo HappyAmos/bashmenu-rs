@@ -222,6 +222,8 @@ pub struct CellDef {
     pub tint_color: Option<String>,
     /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
     pub tint_id: Option<String>,
+    /// Resolved clock identifier (`id="..."` lowercased, or `"clock"` / `"clock_N"`).
+    pub clock_id: Option<String>,
     /// Nested child sections (e.g. a `<table>` or block elements inside `<td>`).
     pub children: Vec<SectionDef>,
 }
@@ -412,16 +414,18 @@ pub struct BodyDef {
     pub sections: Vec<SectionDef>,
 }
 
-/// Metadata for a `<object type="clock" ... />` widget discovered in a [`LayoutTemplate`].
+/// Metadata for an `<object type="clock" ... />` widget discovered in a [`LayoutTemplate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClockWidgetMeta {
+    /// Resolved clock identifier (`id="..."` lowercased, or `"clock"` / `"clock_N"`).
+    pub id: String,
     /// HTML default time format (`"12h"` or `"24h"`).
     pub default_format: String,
     /// HTML default seconds visibility (`true`/`false`).
     pub default_seconds: bool,
     /// HTML default colon blink (`true`/`false`).
     pub default_blink: bool,
-    /// HTML default big-font style name (`"led"`, `"mini"`, etc.).
+    /// HTML default font style name (`"system"`, `"led"`, `"mini"`, etc.).
     pub default_font: String,
     /// HTML default date line visibility (`true`/`false`).
     pub default_date: bool,
@@ -429,6 +433,8 @@ pub struct ClockWidgetMeta {
     pub default_align: String,
     /// HTML default color token name (e.g., `"accent"`, `"title"`).
     pub default_color_token: String,
+    /// HTML default timezone (`"local"`, `"UTC"`, `"UTC-5"`, `"America/New_York"`, etc.).
+    pub default_timezone: Option<String>,
 }
 
 /// Metadata for a tintable HTML region discovered in a [`LayoutTemplate`].
@@ -571,15 +577,26 @@ impl LayoutTemplate {
         out
     }
 
-    /// Returns metadata for the first `<object type="clock" ... />` declared in
-    /// this layout, or `None` if no clock widget is present.
-    pub fn clock_widget_meta(&self) -> Option<ClockWidgetMeta> {
-        fn find_in_sections(sections: &[SectionDef]) -> Option<ClockWidgetMeta> {
+    /// Returns metadata for all `<object type="clock" ... />` widgets declared in
+    /// this layout, in document order.
+    pub fn clock_widgets(&self) -> Vec<ClockWidgetMeta> {
+        fn collect(sections: &[SectionDef], out: &mut Vec<ClockWidgetMeta>) {
             for sec in sections {
                 if let SectionKind::TableBody(rows) = &sec.kind {
                     for row in rows {
                         for cell in &row.cells {
                             if cell.slot.as_deref() == Some("clock") {
+                                let id = cell
+                                    .clock_id
+                                    .clone()
+                                    .or_else(|| {
+                                        cell.id
+                                            .as_deref()
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                            .map(str::to_ascii_lowercase)
+                                    })
+                                    .unwrap_or_else(|| "clock".to_string());
                                 let default_format = cell
                                     .object_attrs
                                     .get("format")
@@ -644,7 +661,14 @@ impl LayoutTemplate {
                                     .filter(|s| !s.is_empty())
                                     .unwrap_or("accent")
                                     .to_ascii_lowercase();
-                                return Some(ClockWidgetMeta {
+                                let default_timezone = cell
+                                    .object_attrs
+                                    .get("timezone")
+                                    .map(|s| s.trim())
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string);
+                                out.push(ClockWidgetMeta {
+                                    id,
                                     default_format,
                                     default_seconds,
                                     default_blink,
@@ -652,18 +676,18 @@ impl LayoutTemplate {
                                     default_date,
                                     default_align,
                                     default_color_token,
+                                    default_timezone,
                                 });
                             }
-                            if let Some(found) = find_in_sections(&cell.children) {
-                                return Some(found);
-                            }
+                            collect(&cell.children, out);
                         }
                     }
                 }
             }
-            None
         }
-        find_in_sections(&self.body.sections)
+        let mut out = Vec::new();
+        collect(&self.body.sections, &mut out);
+        out
     }
 }
 

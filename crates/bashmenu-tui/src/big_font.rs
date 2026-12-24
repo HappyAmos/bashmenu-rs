@@ -15,6 +15,8 @@
 /// Named big-font rendering styles for HTML `<object>` widgets and `{clock}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BigFontStyle {
+    /// Plain single-row terminal text (1 row tall).
+    System,
     /// Compact 3-row half-block font (bare-TTY safe).
     Mini,
     /// Cap-aligned 3-row box-drawing line-art font.
@@ -36,6 +38,7 @@ impl BigFontStyle {
     /// Parses a named font style (case-insensitive, with friendly aliases).
     pub fn parse(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "system" | "plain" | "normal" | "tiny" | "1row" => Some(Self::System),
             "mini" | "small" | "3row" | "half-mini" => Some(Self::Mini),
             "thin" | "line" | "wire" => Some(Self::Thin),
             "led" | "7seg" | "digital" => Some(Self::Led),
@@ -55,6 +58,7 @@ impl BigFontStyle {
     /// Canonical lowercase name of this font style.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::System => "system",
             Self::Mini => "mini",
             Self::Thin => "thin",
             Self::Led => "led",
@@ -65,22 +69,24 @@ impl BigFontStyle {
         }
     }
 
-    /// Cycles to the next font style (`Mini -> Thin -> Led -> LedBold -> Block -> Compact -> Tall -> Mini`).
+    /// Cycles to the next font style (`System -> Mini -> Thin -> Led -> LedBold -> Block -> Compact -> Tall -> System`).
     pub const fn next(self) -> Self {
         match self {
+            Self::System => Self::Mini,
             Self::Mini => Self::Thin,
             Self::Thin => Self::Led,
             Self::Led => Self::LedBold,
             Self::LedBold => Self::Block,
             Self::Block => Self::Compact,
             Self::Compact => Self::Tall,
-            Self::Tall => Self::Mini,
+            Self::Tall => Self::System,
         }
     }
 
     /// Terminal row height required by this font style.
     pub const fn row_height(self) -> usize {
         match self {
+            Self::System => 1,
             Self::Mini | Self::Thin => 3,
             Self::Tall => 7,
             Self::Led | Self::LedBold | Self::Block | Self::Compact => 4,
@@ -133,6 +139,14 @@ pub fn render_big_text_with_options(
         return vec![String::new(); style.row_height()];
     }
     match style {
+        BigFontStyle::System => {
+            let plain = if hide_colons {
+                text.replace(':', " ")
+            } else {
+                text.to_string()
+            };
+            vec![plain]
+        }
         BigFontStyle::Mini => render_3row_from_fn(text, mini_glyph, hide_colons),
         BigFontStyle::Thin => render_3row_from_fn(text, thin_glyph, hide_colons),
         BigFontStyle::Led => render_half_from_fn(text, led_thin_bitmap, hide_colons),
@@ -168,7 +182,7 @@ pub fn render_big_text_fit_with_blink(
 ) -> Vec<String> {
     let max_w = max_width as usize;
     let max_h = max_height as usize;
-    if max_h < 3 || max_w == 0 {
+    if preferred == BigFontStyle::System || max_h < 3 || max_w == 0 {
         let plain = if hide_colons {
             text.replace(':', " ")
         } else {

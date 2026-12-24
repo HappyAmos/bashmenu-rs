@@ -469,6 +469,7 @@ pub fn render_extra_layout_items_in_window(
                     body_border,
                     styles,
                     None,
+                    None,
                     buf,
                 );
             }
@@ -670,6 +671,7 @@ struct ResolvedClockSettings<'a> {
     show_date: bool,
     align: bashmenu_core::Align,
     color_token: Option<&'a str>,
+    timezone: Option<&'a str>,
 }
 
 fn parse_clock_align_str(s: &str) -> Option<bashmenu_core::Align> {
@@ -683,10 +685,11 @@ fn parse_clock_align_str(s: &str) -> Option<bashmenu_core::Align> {
 
 fn resolve_clock_settings<'a>(
     styles: Option<&'a ResolvedThemeStyles>,
-    cell: &CellDef,
+    cell: &'a CellDef,
     inherited_token: Option<&'a str>,
 ) -> ResolvedClockSettings<'a> {
-    let wc = styles.map(|s| &s.widget_clock);
+    let clock_id = cell.clock_id.as_deref().or(cell.id.as_deref());
+    let wc = styles.and_then(|s| s.widget_clock_for(clock_id));
     let use_12h = wc
         .and_then(|c| c.format.as_deref())
         .or_else(|| cell.object_attrs.get("format").map(String::as_str))
@@ -729,6 +732,17 @@ fn resolve_clock_settings<'a>(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or(inherited_token);
+    let timezone = wc
+        .and_then(|c| c.timezone.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            cell.object_attrs
+                .get("timezone")
+                .map(String::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
 
     ResolvedClockSettings {
         use_12h,
@@ -738,6 +752,7 @@ fn resolve_clock_settings<'a>(
         show_date,
         align,
         color_token,
+        timezone,
     }
 }
 
@@ -942,7 +957,8 @@ pub fn natural_cell_content_width_with_styles(
                 .max()
                 .unwrap_or(sample.len() as u16);
             let date_w = if clock.show_date {
-                let date_line = bashmenu_core::current_local_clock().format_date_line();
+                let date_line =
+                    bashmenu_core::current_clock_in_timezone(clock.timezone).format_date_line();
                 (UnicodeWidthStr::width(date_line.as_str()) as u16).max(24)
             } else {
                 0
@@ -1128,6 +1144,7 @@ pub fn render_generic_layout_section(
         BorderSpec::None,
         styles,
         None,
+        None,
         buf,
     );
 }
@@ -1150,6 +1167,33 @@ pub fn render_generic_layout_section_with_context(
         BorderSpec::None,
         styles,
         text_ctx,
+        None,
+        buf,
+    );
+}
+
+/// Like [`render_generic_layout_section_with_context`], and also records per-cell
+/// `(rect, Option<clock_id>, canonical_token_key)` entries for hit-testing and
+/// `themeedit` token overlays.
+#[allow(clippy::too_many_arguments)]
+pub fn render_generic_layout_section_with_hits(
+    rect: ratatui::layout::Rect,
+    sec: &SectionDef,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    out_cell_hits: &mut Vec<(ratatui::layout::Rect, Option<String>, &'static str)>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
+    render_generic_layout_section_in_window(
+        rect,
+        sec,
+        dir,
+        None,
+        BorderSpec::None,
+        styles,
+        text_ctx,
+        Some(out_cell_hits),
         buf,
     );
 }
@@ -1163,6 +1207,7 @@ fn render_generic_layout_section_in_window(
     body_border: BorderSpec,
     styles: &ResolvedThemeStyles,
     text_ctx: Option<&LayoutTextContext<'_>>,
+    mut out_cell_hits: Option<&mut Vec<(ratatui::layout::Rect, Option<String>, &'static str)>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
     if rect.width == 0 || rect.height == 0 {
@@ -1281,6 +1326,29 @@ fn render_generic_layout_section_in_window(
                 continue;
             }
             let cell = &row.cells[c_idx];
+            if let Some(hits) = out_cell_hits.as_deref_mut() {
+                if cell.slot.as_deref() == Some("clock") {
+                    let cid = cell
+                        .clock_id
+                        .as_deref()
+                        .or(cell.id.as_deref())
+                        .unwrap_or("clock")
+                        .to_string();
+                    let raw_tok = styles
+                        .widget_clock_for(Some(&cid))
+                        .and_then(|c| c.color_token.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            cell.token
+                                .as_deref()
+                                .or(row.token.as_deref())
+                                .or(effective_sec_token)
+                        });
+                    let key = canonical_layout_token_key(raw_tok).unwrap_or("accent");
+                    hits.push((c_rect, Some(cid), key));
+                }
+            }
             if let Some(ref hr) = cell.hr {
                 let tok = cell
                     .token
@@ -1354,10 +1422,11 @@ fn render_big_object_cell(
         Some("clock") => {
             let clock = resolve_clock_settings(Some(styles), cell, token);
             let st = resolve_layout_token(styles, clock.color_token.or(Some("accent")));
-            let now = bashmenu_core::current_local_clock();
+            let now = bashmenu_core::current_clock_in_timezone(clock.timezone);
             let time_str = now.format_time(clock.use_12h, clock.show_seconds, false);
             let hide_colons = clock.blink && now.second % 2 == 1;
-            let date_rows: u16 = if clock.show_date && rect.height >= 4 {
+            let min_date_container_h = (clock.font.row_height().min(3) as u16).saturating_add(1);
+            let date_rows: u16 = if clock.show_date && rect.height >= min_date_container_h {
                 1
             } else {
                 0
@@ -4485,7 +4554,10 @@ mod note_layout_tests {
 </table></body></html>
 "##;
         let tpl = parse_layout_template("clock-test", html).expect("parse clock layout");
-        let meta = tpl.clock_widget_meta().expect("clock widget detected");
+        let clocks = tpl.clock_widgets();
+        assert_eq!(clocks.len(), 1);
+        let meta = &clocks[0];
+        assert_eq!(meta.id, "clock");
         assert_eq!(meta.default_format, "12h");
         assert!(!meta.default_seconds);
         assert!(!meta.default_blink);
@@ -4493,14 +4565,17 @@ mod note_layout_tests {
         assert!(!meta.default_date);
         assert_eq!(meta.default_align, "center");
         assert_eq!(meta.default_color_token, "title");
+        assert_eq!(meta.default_timezone, None);
 
         let clock_sec = tpl.section_by_id("clock").expect("clock section");
         // HTML mini (3 rows) + no date (0) = 3 rows
         assert_eq!(natural_section_content_height(clock_sec), 3);
 
-        // Theme `widget-clock` overrides font to `tall` (7 rows) and `date: true` (+1 row) = 8 rows
-        let theme = bashmenu_core::Theme {
-            widget_clock: Some(bashmenu_core::WidgetClockConfig {
+        // Theme `widget-clocks.clock` overrides font to `tall` (7 rows) and `date: true` (+1 row) = 8 rows
+        let mut wc_map = std::collections::BTreeMap::new();
+        wc_map.insert(
+            "clock".to_string(),
+            bashmenu_core::WidgetClockConfig {
                 format: Some("24h".to_string()),
                 seconds: Some(true),
                 blink: Some(true),
@@ -4508,13 +4583,55 @@ mod note_layout_tests {
                 date: Some(true),
                 align: Some("right".to_string()),
                 color_token: Some("highlight".to_string()),
-            }),
+                timezone: Some("UTC".to_string()),
+            },
+        );
+        let theme = bashmenu_core::Theme {
+            widget_clocks: Some(wc_map),
             ..Default::default()
         };
         let styles = crate::ResolvedThemeStyles::from_theme(&theme, true);
         assert_eq!(
             natural_section_content_height_with_styles(clock_sec, Some(&styles)),
             8
+        );
+    }
+
+    #[test]
+    fn multi_clock_ids_and_system_font_sizing() {
+        let html = r##"
+<!DOCTYPE html>
+<html><body><table>
+  <tbody id="c1" height="auto">
+    <tr><td><object type="clock" font="system" date="true" timezone="UTC" /></td></tr>
+  </tbody>
+  <tbody id="c2" height="auto">
+    <tr><td><object id="tokyo" type="clock" font="system" date="false" timezone="Asia/Tokyo" /></td></tr>
+  </tbody>
+  <tbody id="c3" height="auto">
+    <tr><td><object type="clock" font="mini" /></td></tr>
+  </tbody>
+  <tbody id="menu" flex="1"></tbody>
+</table></body></html>
+"##;
+        let tpl = parse_layout_template("multi-clock", html).expect("parse");
+        let clocks = tpl.clock_widgets();
+        assert_eq!(clocks.len(), 3);
+        assert_eq!(clocks[0].id, "clock");
+        assert_eq!(clocks[0].default_font, "system");
+        assert_eq!(clocks[0].default_timezone.as_deref(), Some("UTC"));
+        assert_eq!(clocks[1].id, "tokyo");
+        assert_eq!(clocks[1].default_timezone.as_deref(), Some("Asia/Tokyo"));
+        assert_eq!(clocks[2].id, "clock_2");
+
+        // System font: 1 row + date (1 row) = 2 rows; without date = 1 row
+        assert_eq!(
+            natural_section_content_height(tpl.section_by_id("c1").unwrap()),
+            2
+        );
+        assert_eq!(
+            natural_section_content_height(tpl.section_by_id("c2").unwrap()),
+            1
         );
     }
 
