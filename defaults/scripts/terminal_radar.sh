@@ -9,6 +9,8 @@ set -euo pipefail
 
 # --- Configuration ---
 DEFAULT_LOCATION="KDTX"
+FORMAT_MODE="auto"       # "auto", "kitty", "sixels", "iterm", or "symbols"
+RENDER_FORMAT=""         # Resolved output format passed to chafa --format
 SYMBOL_MODE="block"      # "block" (ANSI half-blocks) or "braille" (Unicode Braille)
 COLOR_MODE="full"        # "full" (truecolor), "256", "16", "8", or "none"
 SIZE=""                  # Optional WxH (e.g. 80x40), auto-detected if empty
@@ -20,8 +22,10 @@ USER_AGENT="terminal-radar-bash/3.1"
 
 TMP_DIR=""
 SAVED_STTY=""
+TTY_INIT=0
 BG_PID=""
 TARGET_SIZE=""
+FOOTER_ROW=24
 FRAME_COUNT=0
 LAST_MOD_EPOCH=0
 STATION=""
@@ -30,6 +34,7 @@ FRAMES=()
 TIMESTAMPS=()
 CURL_OPTS=(-sfL --connect-timeout 8 --max-time 20)
 
+# Print CLI usage and interactive keybindings, then exit.
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS] [LOCATION]
@@ -44,6 +49,7 @@ LOCATION can be:
   - An NWS regional mosaic name (e.g., CENTGRLAKES, CONUS)
 
 Options:
+  -f, --format MODE     Output format: auto, kitty, sixels, iterm, symbols (default: auto)
   -b, --braille         Use Unicode Braille characters instead of ANSI half-blocks
   -c, --colors MODE     Color mode: full, 256, 16, 8, none (default: full)
   -s, --size WxH        Set output dimensions in columns x rows (e.g., 80x40)
@@ -62,27 +68,44 @@ EOF
     exit 0
 }
 
+# Clean up background jobs, Kitty graphics state, terminal settings, and temp files.
 cleanup() {
     if [[ -n "$BG_PID" ]]; then
+        pkill -P "$BG_PID" 2>/dev/null || true
         kill "$BG_PID" 2>/dev/null || true
         wait "$BG_PID" 2>/dev/null || true
     fi
-    printf "\033[?25h\033[0m"
-    if [[ -n "$SAVED_STTY" ]]; then
-        stty "$SAVED_STTY" 2>/dev/null || true
-    else
-        stty echo icanon 2>/dev/null || true
+    if (( TTY_INIT == 1 )); then
+        if [[ "$RENDER_FORMAT" == "kitty" ]]; then
+            printf '\033_Ga=d,d=A,q=2\033\\'
+        fi
+        printf "\033[?25h\033[0m"
+        if [[ -n "$SAVED_STTY" ]]; then
+            stty "$SAVED_STTY" 2>/dev/null || true
+        else
+            stty echo icanon 2>/dev/null || true
+        fi
     fi
     if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
         rm -rf "$TMP_DIR"
     fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # --- Parse Arguments ---
 TARGET=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        -f|--format)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: '$1' requires a value (auto, kitty, sixels, iterm, symbols)." >&2
+                exit 1
+            fi
+            FORMAT_MODE="$2"
+            shift 2
+            ;;
         -b|--braille)
             SYMBOL_MODE="braille"
             shift
@@ -138,6 +161,97 @@ fi
 TARGET="${TARGET:-$DEFAULT_LOCATION}"
 TARGET="${TARGET^^}"
 
+case "$FORMAT_MODE" in
+    auto|kitty|sixels|iterm|symbols) ;;
+    *)
+        echo "Error: --format must be one of: auto, kitty, sixels, iterm, symbols." >&2
+        exit 1
+        ;;
+esac
+
+case "$COLOR_MODE" in
+    full|256|16|8|none) ;;
+    *)
+        echo "Error: --colors must be one of: full, 256, 16, 8, none." >&2
+        exit 1
+        ;;
+esac
+
+if [[ -n "$SIZE" ]] && ! [[ "$SIZE" =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]]; then
+    echo "Error: --size must be in WxH format (e.g., 80x40)." >&2
+    exit 1
+fi
+
+# Actively probe the terminal via Kitty Graphics query + Primary DA (\033[c)
+# so any Kitty- or Sixel-capable terminal is detected without hardcoding names.
+probe_terminal_graphics() {
+    [[ -t 0 && -t 1 ]] || return 1
+    local saved_probe_stty resp ch in_csi=0
+    saved_probe_stty=$(stty -g 2>/dev/null || true)
+    stty -echo -icanon min 0 time 1 2>/dev/null || return 1
+
+    printf '\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\\033[c'
+    resp=""
+    while IFS= read -rsn1 -t 0.15 ch; do
+        resp+="$ch"
+        if [[ "$ch" == "[" ]]; then
+            in_csi=1
+        elif (( in_csi == 1 )) && [[ "$ch" == "c" ]]; then
+            break
+        fi
+    done
+
+    if [[ -n "$saved_probe_stty" ]]; then
+        stty "$saved_probe_stty" 2>/dev/null || true
+    fi
+
+    if [[ "$resp" == *"_Gi=31;OK"* ]]; then
+        RENDER_FORMAT="kitty"
+        return 0
+    fi
+    if [[ "$resp" =~ \[\?([0-9]+\;)*4(\;|$|c) ]]; then
+        RENDER_FORMAT="sixels"
+        return 0
+    fi
+    if [[ -n "$resp" ]]; then
+        RENDER_FORMAT="symbols"
+        return 0
+    fi
+    return 1
+}
+
+# Resolve output format: explicit -f wins, then explicit -b forces symbols,
+# then active TTY capability probe, then env-var fallback.
+resolve_render_format() {
+    if [[ "$FORMAT_MODE" != "auto" ]]; then
+        RENDER_FORMAT="$FORMAT_MODE"
+        return
+    fi
+    if [[ "$SYMBOL_MODE" == "braille" ]]; then
+        RENDER_FORMAT="symbols"
+        return
+    fi
+    if probe_terminal_graphics; then
+        return
+    fi
+    if [[ -n "${KITTY_WINDOW_ID:-}" || "${TERM:-}" == "xterm-kitty" || "${TERM_PROGRAM:-}" == "bm-kitty" || -n "${GHOSTTY_RESOURCES_DIR:-}" || "${TERM:-}" == "xterm-ghostty" || "${TERM_PROGRAM:-}" == "ghostty" ]]; then
+        RENDER_FORMAT="kitty"
+    elif [[ "${TERM:-}" == foot* || "${TERM:-}" == yaft* || "${TERM:-}" == mlterm* || "${TERM_PROGRAM:-}" == "WezTerm" ]]; then
+        RENDER_FORMAT="sixels"
+    else
+        RENDER_FORMAT="symbols"
+    fi
+}
+resolve_render_format
+
+# Build chafa CLI arguments; --symbols/--colors apply only in symbols mode.
+build_chafa_args() {
+    CHAFA_ARGS=(--format="$RENDER_FORMAT" --size "$1")
+    if [[ "$RENDER_FORMAT" == "symbols" ]]; then
+        CHAFA_ARGS+=(--symbols "$SYMBOL_MODE" --colors "$COLOR_MODE")
+    fi
+}
+
 # --- Dependency Check (Pure Bash + curl + chafa) ---
 for cmd in curl chafa; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -157,6 +271,7 @@ json_val() {
 }
 
 # --- Location Resolution ---
+# Resolves mosaic name, 5-digit US ZIP, 3/4-letter airport/ICAO, or radar ID into STATION.
 resolve_station() {
     local input="$1"
 
@@ -218,23 +333,29 @@ resolve_station() {
 }
 
 # --- Determine Target Render Dimensions ---
+# Computes WxH reserving 4 rows for header/footer and using ~2:1 terminal cell aspect ratio.
 compute_target_size() {
-    if [[ -n "$SIZE" ]]; then
-        TARGET_SIZE="$SIZE"
-        return
-    fi
     local cols rows max_h max_w
     cols=$(tput cols 2>/dev/null || echo 80)
     rows=$(tput lines 2>/dev/null || echo 36)
-    max_h=$(( rows - 4 ))
-    if (( max_h < 12 )); then
-        max_h=12
+    if [[ -n "$SIZE" ]]; then
+        TARGET_SIZE="$SIZE"
+        max_h=${SIZE#*x}
+    else
+        max_h=$(( rows - 4 ))
+        if (( max_h < 12 )); then
+            max_h=12
+        fi
+        max_w=$(( max_h * 2 ))
+        if (( max_w > cols )); then
+            max_w=$cols
+        fi
+        TARGET_SIZE="${max_w}x${max_h}"
     fi
-    max_w=$(( max_h * 2 ))
-    if (( max_w > cols )); then
-        max_w=$cols
+    FOOTER_ROW=$(( max_h + 2 ))
+    if (( FOOTER_ROW > rows )); then
+        FOOTER_ROW=$rows
     fi
-    TARGET_SIZE="${max_w}x${max_h}"
 }
 
 # --- Animated GIF Composited Frame Renderer (chafa + awk) ---
@@ -248,35 +369,28 @@ render_gif_frames_to_dir() {
 
     rm -f "$out_dir"/frame_*.ansi
     local count
+    build_chafa_args "$target_size"
     count=$(
-        chafa --format=symbols --animate=on --duration=0 --speed=1000fps \
-            --symbols "$SYMBOL_MODE" --colors "$COLOR_MODE" --size "$target_size" \
+        chafa "${CHAFA_ARGS[@]}" --animate=on --duration=0 --speed=1000fps \
             "$gif_file" \
         | awk -v outdir="$out_dir" '
             BEGIN {
                 esc = sprintf("%c", 27)
-                save_seq = esc "[s"
                 rest_seq = esc "[u"
                 idx = 0
-                started = 0
                 fname = sprintf("%s/frame_%03d.ansi", outdir, idx)
                 buf = ""
             }
             {
                 line = $0
-                if (!started) {
-                    pos = index(line, save_seq)
-                    if (pos > 0) {
-                        line = substr(line, pos + length(save_seq))
-                    }
-                    started = 1
-                }
+                gsub(/\033\[s/, "", line)
                 gsub(/\033\[\?25[lh]/, "", line)
                 while ((pos = index(line, rest_seq)) > 0) {
                     before = substr(line, 1, pos - 1)
                     if (before != "") {
                         buf = (buf == "" ? before : buf "\n" before)
                     }
+                    gsub(/^\n+|\n+$/, "", buf)
                     if (buf != "") {
                         printf "%s", buf > fname
                         close(fname)
@@ -291,6 +405,7 @@ render_gif_frames_to_dir() {
                 }
             }
             END {
+                gsub(/^\n+|\n+$/, "", buf)
                 if (buf != "") {
                     printf "%s", buf > fname
                     close(fname)
@@ -317,25 +432,29 @@ fetch_and_render_to_dir() {
     mkdir -p "$out_dir"
     rm -f "$out_dir"/frame_*.ansi "$out_dir/timestamps.txt" "$out_dir/count.txt" "$raw_gif" "$hdr_file"
 
-    if ! curl "${CURL_OPTS[@]}" -D "$hdr_file" -H "User-Agent: $USER_AGENT" "$url" -o "$raw_gif"; then
-        return 1
+    local loop_ok=0
+    if curl "${CURL_OPTS[@]}" -D "$hdr_file" -H "User-Agent: $USER_AGENT" "$url" -o "$raw_gif"; then
+        if render_gif_frames_to_dir "$raw_gif" "$target_size" "$out_dir"; then
+            loop_ok=1
+        fi
     fi
 
     # Parse HTTP Last-Modified header into epoch seconds for frame timestamps
     local last_mod_str=""
-    last_mod_str=$(
-        grep -i '^last-modified:' "$hdr_file" \
-            | head -n 1 \
-            | sed -E 's/^[Ll]ast-[Mm]odified:[[:space:]]*//; s/\r$//'
-    ) || true
+    if [[ -f "$hdr_file" ]]; then
+        last_mod_str=$(
+            grep -i '^last-modified:' "$hdr_file" \
+                | head -n 1 \
+                | sed -E 's/^[Ll]ast-[Mm]odified:[[:space:]]*//; s/\r$//'
+        ) || true
+    fi
     if [[ -n "$last_mod_str" ]]; then
         LAST_MOD_EPOCH=$(date -d "$last_mod_str" +%s 2>/dev/null || date +%s)
     else
         LAST_MOD_EPOCH=$(date +%s)
     fi
 
-    # Decode and composite all frames directly via chafa + awk
-    if render_gif_frames_to_dir "$raw_gif" "$target_size" "$out_dir"; then
+    if (( loop_ok == 1 )); then
         local count i
         count=$(cat "$out_dir/count.txt")
         # NWS standard loops update roughly every 5 minutes (300s) leading up to Last-Modified
@@ -350,8 +469,9 @@ fetch_and_render_to_dir() {
     else
         # Fallback to single static image if station has no active multi-frame loop
         local static_url="https://radar.weather.gov/ridge/standard/${STATION}_0.gif"
-        curl "${CURL_OPTS[@]}" -H "User-Agent: $USER_AGENT" "$static_url" -o "$raw_gif" || return 1
-        chafa --format=symbols --symbols "$SYMBOL_MODE" --colors "$COLOR_MODE" --size "$target_size" "$raw_gif" \
+        curl "${CURL_OPTS[@]}" -D "$hdr_file" -H "User-Agent: $USER_AGENT" "$static_url" -o "$raw_gif" || return 1
+        build_chafa_args "$target_size"
+        chafa "${CHAFA_ARGS[@]}" "$raw_gif" \
             > "$out_dir/frame_000.ansi" || return 1
         printf "1\n" > "$out_dir/count.txt"
         local local_ts utc_ts
@@ -389,6 +509,16 @@ load_frames_from_dir() {
         mapfile -t TIMESTAMPS < "$src_dir/timestamps.txt"
     fi
     FRAME_COUNT=${#FRAMES[@]}
+    if [[ "$RENDER_FORMAT" == "kitty" ]]; then
+        local esc=$'\033'
+        for (( i=0; i<FRAME_COUNT; i++ )); do
+            # Strip chafa's leading cursor-reservation escapes (IND/CUU) before APC
+            if [[ "${FRAMES[$i]}" == *"${esc}_G"* ]]; then
+                FRAMES[$i]="${esc}_G${FRAMES[$i]#*"${esc}_G"}"
+            fi
+            FRAMES[$i]="${FRAMES[$i]/a=T,/a=T,C=1,q=2,}"
+        done
+    fi
     (( FRAME_COUNT > 0 ))
 }
 
@@ -398,6 +528,7 @@ compute_target_size
 
 # Save terminal state, hide cursor, and disable echo immediately so q/Esc works during loading
 SAVED_STTY=$(stty -g 2>/dev/null || true)
+TTY_INIT=1
 printf "\033[?25l"
 stty -echo 2>/dev/null || true
 
@@ -472,6 +603,7 @@ while true; do
             if (( idx >= FRAME_COUNT )); then
                 idx=0
             fi
+            clear
             status_note="[Refreshed $(date +%H:%M:%S)]"
         else
             status_note="[Refresh failed]"
@@ -493,12 +625,17 @@ while true; do
     fi
 
     header_line=$(printf "\033[1;36mNWS Radar:\033[0m %-22s \033[1;33mFrame:\033[0m %02d/%02d  \033[1;32mTime:\033[0m %s" \
-        "$RESOLVED_LABEL" "$(( idx + 1 ))" "$FRAME_COUNT" "${TIMESTAMPS[$idx]}")
+        "$RESOLVED_LABEL" "$(( idx + 1 ))" "$FRAME_COUNT" "${TIMESTAMPS[$idx]:-Unknown}")
     footer_line=$(printf "\033[7m %s \033[0m Speed: %dms (%s FPS) | [+/-] Speed  [</>] Step  [r] Refresh  [Space] Pause  [q/Esc] Quit %s" \
         "$local_state" "$DELAY_MS" "$fps_str" "$live_note")
 
-    # Move cursor to home (1,1), print header + pre-rendered frame + footer, clear trailing lines
-    printf "\033[H%s\033[K\n%s\n%s\033[K\033[J" "$header_line" "${FRAMES[$idx]}" "$footer_line"
+    # Render frame + header + footer; Kitty mode swaps a=T inside Synchronized Output
+    if [[ "$RENDER_FORMAT" == "kitty" ]]; then
+        printf '\033[?2026h\033[H%s\033[K\033[2;1H\033_Ga=d,d=A,q=2\033\\%s\033[%d;1H%s\033[K\033[J\033[?2026l' \
+            "$header_line" "${FRAMES[$idx]}" "$FOOTER_ROW" "$footer_line"
+    else
+        printf "\033[H%s\033[K\n%s\n%s\033[K\033[J" "$header_line" "${FRAMES[$idx]}" "$footer_line"
+    fi
     status_note=""
 
     # Format delay in seconds for bash `read -t`
