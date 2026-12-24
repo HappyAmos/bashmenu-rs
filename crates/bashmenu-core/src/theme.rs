@@ -456,6 +456,22 @@ impl Default for WallpaperConfig {
     }
 }
 
+/// Per-section background tint override configured under `Theme::tints`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct TintConfig {
+    /// Tint opacity percentage (`0..=100`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<u8>,
+
+    /// Tint color token name or literal color string (e.g. `"shadow"`, `"#000000"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+
+    /// Per-section override for whether the tint also covers section border glyphs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint_borders: Option<bool>,
+}
+
 /// Wallpaper configuration setting representation in YAML (string path or full config map)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
@@ -593,9 +609,13 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_dividers: Option<bool>,
 
-    /// Whether section `tint` overlays also cover section border glyphs (defaults to `false`, interior only)
+    /// Whether section `tint` overlays also cover section border glyphs (defaults to `true`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tint_borders: Option<bool>,
+
+    /// Per-ID HTML section tint overrides (`tints.<id>.opacity`, `color`, `tint_borders`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tints: Option<HashMap<String, TintConfig>>,
 
     /// Window borders and frame glyphs
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -385,6 +385,8 @@ pub enum SolvedTreeNode<'a> {
         tint: Option<u8>,
         /// Optional background tint color token or literal.
         tint_color: Option<&'a str>,
+        /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`).
+        tint_id: Option<&'a str>,
     },
 }
 
@@ -477,15 +479,87 @@ fn solve_section_tree_into<'a, F>(
                 section: sec,
                 rect: sec_rect,
             });
+            // Emit row/cell tint overlays for non-nested TableBody sections so
+            // <tr tint="..."> and <td tint="..."> work in ordinary bands too.
+            if let SectionKind::TableBody(rows) = &sec.kind {
+                let has_inner_tints = rows.iter().any(|r| {
+                    r.tint.is_some()
+                        || r.tint_color.is_some()
+                        || r.cells
+                            .iter()
+                            .any(|c| c.tint.is_some() || c.tint_color.is_some())
+                });
+                if has_inner_tints {
+                    let inner = inset_by_section_border(sec_rect, sec.border);
+                    if inner.width > 0 && inner.height > 0 && !rows.is_empty() {
+                        let has_data_for = rows.iter().any(|r| r.data_for.is_some());
+                        let row_count = rows.len() as u16;
+                        let base_h = inner.height / row_count;
+                        let rem_h = inner.height % row_count;
+                        let mut cursor_y = inner.y;
+                        for (r_idx, row) in rows.iter().enumerate() {
+                            let row_rect = if has_data_for {
+                                if row.data_when.as_deref() == Some("divider") {
+                                    continue;
+                                }
+                                // `data-for` template rows describe repeated items over the
+                                // full section body rather than fixed vertical fractions.
+                                inner
+                            } else {
+                                let h = base_h + if (r_idx as u16) < rem_h { 1 } else { 0 };
+                                if h == 0 {
+                                    continue;
+                                }
+                                let r = Rect::new(inner.x, cursor_y, inner.width, h);
+                                cursor_y = cursor_y.saturating_add(h);
+                                r
+                            };
+                            if row.tint.is_some() || row.tint_color.is_some() {
+                                out.push(SolvedTreeNode::BorderBox {
+                                    border: SectionBorder::None,
+                                    rect: row_rect,
+                                    tint: row.tint,
+                                    tint_color: row.tint_color.as_deref(),
+                                    tint_id: row.tint_id.as_deref(),
+                                });
+                            }
+                            if row
+                                .cells
+                                .iter()
+                                .any(|c| c.tint.is_some() || c.tint_color.is_some())
+                            {
+                                for (c_idx, cell_rect) in
+                                    solve_row_cells_2d(row_rect, &row.cells, dir)
+                                {
+                                    if cell_rect.width == 0 || cell_rect.height == 0 {
+                                        continue;
+                                    }
+                                    let cell = &row.cells[c_idx];
+                                    if cell.tint.is_some() || cell.tint_color.is_some() {
+                                        out.push(SolvedTreeNode::BorderBox {
+                                            border: SectionBorder::None,
+                                            rect: cell_rect,
+                                            tint: cell.tint,
+                                            tint_color: cell.tint_color.as_deref(),
+                                            tint_id: cell.tint_id.as_deref(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             continue;
         }
 
-        if sec.border != SectionBorder::None || sec.tint.is_some_and(|t| t > 0) {
+        if sec.border != SectionBorder::None || sec.tint.is_some() || sec.tint_color.is_some() {
             out.push(SolvedTreeNode::BorderBox {
                 border: sec.border,
                 rect: sec_rect,
                 tint: sec.tint,
                 tint_color: sec.tint_color.as_deref(),
+                tint_id: sec.tint_id.as_deref(),
             });
         }
         let inner = inset_by_section_border(sec_rect, sec.border);
@@ -511,93 +585,19 @@ fn solve_section_tree_into<'a, F>(
             }
             let row_rect = Rect::new(inner.x, cursor_y, inner.width, h);
             cursor_y = cursor_y.saturating_add(h);
-            if row.tint.is_some_and(|t| t > 0) {
+            // Emit a borderless overlay node so row tints compose over section
+            // tints without re-drawing any border.
+            if row.tint.is_some() || row.tint_color.is_some() {
                 out.push(SolvedTreeNode::BorderBox {
                     border: SectionBorder::None,
                     rect: row_rect,
                     tint: row.tint,
                     tint_color: row.tint_color.as_deref(),
+                    tint_id: row.tint_id.as_deref(),
                 });
             }
 
-            // Horizontal 2D auto sizing for multi-column container rows:
-            // Rigid width="auto" columns (clocks, banners, static text, or nested
-            // rigid tables) claim their natural column width first; flexible/dynamic
-            // width="auto" columns (#menu, #plugins, spacers) share remaining width.
-            let mut natural_widths: Vec<Option<u16>> = Vec::with_capacity(row.cells.len());
-            let mut eff_cells: Vec<CellDef> = Vec::with_capacity(row.cells.len());
-            let mut flex_count: u16 = 0;
-            let mut rigid_auto_sum: u32 = 0;
-            let mut fixed_or_pct_sum: u32 = 0;
-
-            for c in &row.cells {
-                let mut cloned = c.clone();
-                let nat_w = if cloned.width == SizeSpec::Auto {
-                    super::natural_cell_content_width(c, None)
-                } else {
-                    None
-                };
-                match cloned.width {
-                    SizeSpec::Auto => {
-                        if let Some(w) = nat_w {
-                            let capped = cloned.max_width.map_or(w, |mw| {
-                                w.min(resolve_non_flex(mw, row_rect.width, row_rect.width))
-                            });
-                            rigid_auto_sum += u32::from(capped);
-                            natural_widths.push(Some(capped));
-                        } else {
-                            cloned.width = SizeSpec::Flex(cloned.colspan.max(1));
-                            flex_count = flex_count.saturating_add(1);
-                            natural_widths.push(None);
-                        }
-                    }
-                    SizeSpec::Flex(_) => {
-                        flex_count = flex_count.saturating_add(1);
-                        natural_widths.push(None);
-                    }
-                    SizeSpec::Fixed(w) => {
-                        fixed_or_pct_sum += u32::from(w.min(row_rect.width));
-                        natural_widths.push(None);
-                    }
-                    SizeSpec::Percent(p) => {
-                        fixed_or_pct_sum +=
-                            u32::from(resolve_non_flex(SizeSpec::Percent(p), row_rect.width, 0));
-                        natural_widths.push(None);
-                    }
-                }
-                eff_cells.push(cloned);
-            }
-
-            // If rigid width="auto" columns would crowd out sibling flexible columns
-            // (or overflow the row), proportionally squeeze the rigid columns so every
-            // column remains visible.
-            let avail_after_fixed = u32::from(row_rect.width).saturating_sub(fixed_or_pct_sum);
-            let flex_floor = if flex_count > 0 {
-                (u32::from(flex_count) * 12).min(avail_after_fixed / 2)
-            } else {
-                0
-            };
-            let rigid_budget = avail_after_fixed.saturating_sub(flex_floor);
-            if rigid_auto_sum > rigid_budget && rigid_auto_sum > 0 {
-                for w in natural_widths.iter_mut().flatten() {
-                    *w = ((u32::from(*w) * rigid_budget) / rigid_auto_sum).max(1) as u16;
-                }
-            }
-
-            let solved_cells = solve_row_cells(row_rect, &eff_cells, dir, |cell| {
-                // Match cell pointer back to its index in `eff_cells`.
-                let idx = eff_cells
-                    .iter()
-                    .position(|ec| std::ptr::eq(ec, cell))
-                    .unwrap_or(0);
-                CellEval {
-                    visible: true,
-                    content_width: natural_widths
-                        .get(idx)
-                        .and_then(|w| *w)
-                        .unwrap_or(row_rect.width),
-                }
-            });
+            let solved_cells = solve_row_cells_2d(row_rect, &row.cells, dir);
 
             for (c_idx, cell_rect) in solved_cells {
                 if cell_rect.width == 0 || cell_rect.height == 0 {
@@ -605,8 +605,11 @@ fn solve_section_tree_into<'a, F>(
                 }
                 let orig_cell = &row.cells[c_idx];
                 if !orig_cell.children.is_empty() {
+                    // Emit the parent cell before recursing so its border and
+                    // optional tint render underneath child sections.
                     if orig_cell.border != SectionBorder::None
-                        || orig_cell.tint.is_some_and(|t| t > 0)
+                        || orig_cell.tint.is_some()
+                        || orig_cell.tint_color.is_some()
                     {
                         out.push(SolvedTreeNode::LeafCell {
                             cell: orig_cell,
@@ -628,4 +631,79 @@ fn solve_section_tree_into<'a, F>(
             }
         }
     }
+}
+
+/// Solves horizontal cell widths for a 2D table row, reserving natural width for
+/// rigid `width="auto"` columns before distributing remaining space to flex cells.
+fn solve_row_cells_2d(row_rect: Rect, cells: &[CellDef], dir: TextDir) -> Vec<(usize, Rect)> {
+    let mut natural_widths: Vec<Option<u16>> = Vec::with_capacity(cells.len());
+    let mut eff_cells: Vec<CellDef> = Vec::with_capacity(cells.len());
+    let mut flex_count: u16 = 0;
+    let mut rigid_auto_sum: u32 = 0;
+    let mut fixed_or_pct_sum: u32 = 0;
+
+    for c in cells {
+        let mut cloned = c.clone();
+        let nat_w = if cloned.width == SizeSpec::Auto {
+            super::natural_cell_content_width(c, None)
+        } else {
+            None
+        };
+        match cloned.width {
+            SizeSpec::Auto => {
+                if let Some(w) = nat_w {
+                    let capped = cloned.max_width.map_or(w, |mw| {
+                        w.min(resolve_non_flex(mw, row_rect.width, row_rect.width))
+                    });
+                    rigid_auto_sum += u32::from(capped);
+                    natural_widths.push(Some(capped));
+                } else {
+                    cloned.width = SizeSpec::Flex(cloned.colspan.max(1));
+                    flex_count = flex_count.saturating_add(1);
+                    natural_widths.push(None);
+                }
+            }
+            SizeSpec::Flex(_) => {
+                flex_count = flex_count.saturating_add(1);
+                natural_widths.push(None);
+            }
+            SizeSpec::Fixed(w) => {
+                fixed_or_pct_sum += u32::from(w.min(row_rect.width));
+                natural_widths.push(None);
+            }
+            SizeSpec::Percent(p) => {
+                fixed_or_pct_sum +=
+                    u32::from(resolve_non_flex(SizeSpec::Percent(p), row_rect.width, 0));
+                natural_widths.push(None);
+            }
+        }
+        eff_cells.push(cloned);
+    }
+
+    let avail_after_fixed = u32::from(row_rect.width).saturating_sub(fixed_or_pct_sum);
+    let flex_floor = if flex_count > 0 {
+        (u32::from(flex_count) * 12).min(avail_after_fixed / 2)
+    } else {
+        0
+    };
+    let rigid_budget = avail_after_fixed.saturating_sub(flex_floor);
+    if rigid_auto_sum > rigid_budget && rigid_auto_sum > 0 {
+        for w in natural_widths.iter_mut().flatten() {
+            *w = ((u32::from(*w) * rigid_budget) / rigid_auto_sum).max(1) as u16;
+        }
+    }
+
+    solve_row_cells(row_rect, &eff_cells, dir, |cell| {
+        let idx = eff_cells
+            .iter()
+            .position(|ec| std::ptr::eq(ec, cell))
+            .unwrap_or(0);
+        CellEval {
+            visible: true,
+            content_width: natural_widths
+                .get(idx)
+                .and_then(|w| *w)
+                .unwrap_or(row_rect.width),
+        }
+    })
 }

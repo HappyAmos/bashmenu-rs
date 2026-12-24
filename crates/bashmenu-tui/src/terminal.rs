@@ -346,6 +346,18 @@ impl TerminalGuard {
     where
         F: FnOnce(&mut Frame<'_>),
     {
+        self.draw_with_fb_overlays_and_tint_policy(overlays, true, render_callback)
+    }
+
+    fn draw_with_fb_overlays_and_tint_policy<F>(
+        &mut self,
+        overlays: &[crate::framebuffer::FbInlineOverlay<'_>],
+        clear_missing_tints: bool,
+        render_callback: F,
+    ) -> io::Result<()>
+    where
+        F: FnOnce(&mut Frame<'_>),
+    {
         let has_fb = self.fb_device.is_some();
         if !has_fb {
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026h\x1b[0m");
@@ -364,12 +376,16 @@ impl TerminalGuard {
                 if let Some(fb) = fb_opt {
                     if let Some(ref tints) = frame_tints {
                         fb.set_wallpaper_tints(tints);
+                    } else if clear_missing_tints {
+                        fb.set_wallpaper_tints(&[]);
                     }
                     fb.render_buffer_with_overlays(f.buffer_mut(), default_bg, overlays);
                 } else {
-                    if let Some(ref tints) = frame_tints {
-                        if let Some(kw) = kw_opt {
+                    if let Some(kw) = kw_opt {
+                        if let Some(ref tints) = frame_tints {
                             kw.set_tints(tints);
+                        } else if clear_missing_tints {
+                            kw.set_tints(&[]);
                         }
                     }
                     if crate::tty_mouse::needs_software_cell_cursor() {
@@ -439,7 +455,7 @@ impl TerminalGuard {
         let mut pacer = TransitionPacer::new(speed.total_duration_in(), steps);
         while let Some((fraction, frame_idx, is_final)) = pacer.next_frame(Instant::now()) {
             let draw_start = Instant::now();
-            let _ = self.draw(|f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
                 apply_transition_in_frame(
                     effect,
                     tier,
@@ -485,6 +501,9 @@ impl TerminalGuard {
         }
 
         let snapshot = capture_snapshot(size.width, size.height, |f| render_callback(f));
+        // `draw_with_transition_out` renders into an offscreen snapshot;
+        // drain any pending tints so they don't leak if the loop exits early.
+        let _ = crate::wallpaper::take_frame_tints();
         let tier = if self.fb_device.is_some() {
             ColorTier::TrueColor
         } else {
@@ -503,7 +522,7 @@ impl TerminalGuard {
         while let Some((progress, frame_idx, is_final)) = pacer.next_frame(Instant::now()) {
             let visible_fraction = (1.0 - progress).clamp(0.0, 1.0);
             let draw_start = Instant::now();
-            let _ = self.draw(|f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
                 apply_transition_out_frame(
                     effect,
                     tier,

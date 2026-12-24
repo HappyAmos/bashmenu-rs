@@ -23,10 +23,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use themeedit_cli::{
     default_wallpaper_dir, extract_preview_cell_color, extract_preview_color_at, format_color_code,
-    get_token_preview_spans, hit_test_menu_preview, preview_tab_bar_layout,
-    relativize_wallpaper_path, render_preview_pane_with_layouts, render_root_frame,
-    theme_editor_preview_layout_with_template, toast_preview_boxes, EditorChromeTheme,
-    PreviewLayouts, PreviewMode, ThemeEditorState, TokenKind, TreeRow,
+    get_token_preview_spans, hit_test_menu_preview, hit_test_menu_preview_ex,
+    preview_tab_bar_layout, relativize_wallpaper_path, render_preview_pane_with_layouts,
+    render_root_frame, theme_editor_preview_layout_with_template, toast_preview_boxes,
+    EditorChromeTheme, MenuPreviewHit, PreviewLayouts, PreviewMode, ThemeEditorState, TokenKind,
+    TreeRow,
 };
 
 /// Command-line argument configuration for the Theme Editor (`themeedit`).
@@ -153,6 +154,8 @@ enum ActiveModal {
     None,
     /// Color picker dialog (ANSI 256 + TrueColor HSV + Hex).
     ColorPicker(String, ColorPickerModal),
+    /// Color picker dialog for a per-ID HTML tint (`Colors -> Tinted -> <id> Color`).
+    TintColorPicker(String, ColorPickerModal),
     /// ASCII symbol picker grid dialog.
     AsciiPicker(String, AsciiGridModal),
     /// Interactive HTML layout template picker dialog.
@@ -757,6 +760,10 @@ fn main() -> Result<()> {
                 let div_w = left_area.width as usize;
                 buf.set_string(left_area.x, left_area.y + 1, "─".repeat(div_w), sep_style);
 
+                // Sync dynamic `Colors -> Tinted` tokens from active menu layout
+                let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
+                state.sync_tinted_tokens(&preview_layouts.menu.tintable_regions());
+
                 // Tokens header
                 let visible_rows = (left_area.height.saturating_sub(3)) as usize;
                 state.adjust_scroll(visible_rows);
@@ -807,6 +814,26 @@ fn main() -> Result<()> {
                                 left_area.width,
                             );
                         }
+                        TreeRow::TintGroup => {
+                            let icon = if state.tinted_expanded {
+                                "▾ "
+                            } else {
+                                "▸ "
+                            };
+                            let row_style = if is_sel {
+                                themeedit_styles.highlight.add_modifier(Modifier::BOLD)
+                            } else {
+                                themeedit_styles.accent.add_modifier(Modifier::BOLD)
+                            };
+                            let label_text =
+                                format!("   {}Tinted ({}):", icon, state.tinted_id_count());
+                            buf.set_line(
+                                left_area.x,
+                                row_y,
+                                &Line::from(vec![Span::styled(label_text, row_style)]),
+                                left_area.width,
+                            );
+                        }
                         TreeRow::Token(t_idx) => {
                             let token = &state.tokens[t_idx];
                             let val_str = state.get_token_value_display(token);
@@ -837,7 +864,6 @@ fn main() -> Result<()> {
                 // 2. Render Right Panel: Live Multi-View Preview Block
                 //    (navigable tab bar styled with live configured theme,
                 //     each tab driven by that program's active HTML layout)
-                let preview_layouts = resolve_preview_layouts(&state, cfg.as_ref());
                 render_preview_pane_with_layouts(
                     right_area,
                     buf,
@@ -948,7 +974,7 @@ fn main() -> Result<()> {
 
                 // 4. Render Active Modal if present (using configured theme's Modals activity)
                 match &mut active_modal {
-                    ActiveModal::ColorPicker(_, modal) => {
+                    ActiveModal::ColorPicker(_, modal) | ActiveModal::TintColorPicker(_, modal) => {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
                     }
@@ -1067,6 +1093,25 @@ fn main() -> Result<()> {
 
             // Modal interaction handles events first
             match &mut active_modal {
+                ActiveModal::TintColorPicker(id, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(color) = res {
+                                state.set_tint_color(id, color);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(color) = res {
+                                state.set_tint_color(id, color);
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
                 ActiveModal::ColorPicker(key, modal) => match ev {
                     Event::Key(k) => {
                         if let Some(res) = modal.handle_key(k.code) {
@@ -1943,6 +1988,10 @@ fn main() -> Result<()> {
                                                 state.toggle_category(cat);
                                                 need_redraw = true;
                                             }
+                                            TreeRow::TintGroup => {
+                                                state.toggle_tinted_group();
+                                                need_redraw = true;
+                                            }
                                             TreeRow::Token(t_idx) => {
                                                 let token = state.tokens[t_idx].clone();
                                                 toast_rack.add(ToastNotification {
@@ -2009,7 +2058,82 @@ fn main() -> Result<()> {
                                 {
                                     let click_layouts =
                                         resolve_preview_layouts(&state, cfg.as_ref());
-                                    if let Some((key, fy, fx_start, fx_end)) =
+                                    if state.preview_mode == PreviewMode::Menu {
+                                        if let Some(hit) = hit_test_menu_preview_ex(
+                                            m.column,
+                                            m.row,
+                                            right_area,
+                                            &preview_styles,
+                                            &click_layouts.menu,
+                                        ) {
+                                            match hit {
+                                                MenuPreviewHit::Tint(
+                                                    tint_id,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    let color_str = extract_preview_color_at(
+                                                        &preview_buffer,
+                                                        m.column,
+                                                        m.row,
+                                                        &preview_styles,
+                                                    );
+                                                    state.select_tint_id(&tint_id);
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Selected: Tinted -> {}\nColor Clicked: {}",
+                                                            tint_id, color_str
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
+                                                MenuPreviewHit::Token(
+                                                    key,
+                                                    fy,
+                                                    fx_start,
+                                                    fx_end,
+                                                ) => {
+                                                    let color_str = extract_preview_color_at(
+                                                        &preview_buffer,
+                                                        m.column,
+                                                        m.row,
+                                                        &preview_styles,
+                                                    );
+                                                    let label = if state.select_token_by_key(key) {
+                                                        state.tokens[state.selected_idx]
+                                                            .label
+                                                            .clone()
+                                                    } else {
+                                                        key.to_string()
+                                                    };
+                                                    toast_rack.add(ToastNotification {
+                                                        title: Some("Theme Editor".to_string()),
+                                                        message: format!(
+                                                            "Selected: {}\nColor Clicked: {}",
+                                                            label, color_str
+                                                        ),
+                                                        severity: ToastSeverity::Information,
+                                                        timeout_secs: 1.5,
+                                                    });
+                                                    click_flash = Some((
+                                                        std::time::Instant::now(),
+                                                        vec![(fy, fx_start, fx_end)],
+                                                    ));
+                                                    need_redraw = true;
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                    } else if let Some((key, fy, fx_start, fx_end)) =
                                         hit_test_preview_with_layouts(
                                             m.column,
                                             m.row,
@@ -2146,6 +2270,17 @@ fn main() -> Result<()> {
                                     if let Some(tok) = token {
                                         if let TokenKind::Color(ref key) = tok.kind {
                                             state.set_color_token_value(key, sampled_color);
+                                            toast_rack.add(ToastNotification {
+                                                title: Some("Color Dropper".to_string()),
+                                                message: format!(
+                                                    "Sampled: {}\nAssigned to: {}",
+                                                    color_str, tok.label
+                                                ),
+                                                severity: ToastSeverity::Information,
+                                                timeout_secs: 1.5,
+                                            });
+                                        } else if let TokenKind::TintColor(ref id) = tok.kind {
+                                            state.set_tint_color(id, sampled_color);
                                             toast_rack.add(ToastNotification {
                                                 title: Some("Color Dropper".to_string()),
                                                 message: format!(
@@ -2670,11 +2805,28 @@ fn main() -> Result<()> {
                                         });
                                     }
                                 }
+                                KeyCode::Char('+') | KeyCode::Char('=') => {
+                                    if let Some(tok) = state.current_selected_token().cloned() {
+                                        if let TokenKind::TintOpacity(ref id) = tok.kind {
+                                            state.adjust_tint_opacity(id, 5);
+                                        }
+                                    }
+                                }
+                                KeyCode::Char('-') | KeyCode::Char('_') => {
+                                    if let Some(tok) = state.current_selected_token().cloned() {
+                                        if let TokenKind::TintOpacity(ref id) = tok.kind {
+                                            state.adjust_tint_opacity(id, -5);
+                                        }
+                                    }
+                                }
                                 KeyCode::Enter | KeyCode::Char(' ') => {
                                     let rows = state.visible_rows();
                                     match rows.get(state.selected_row).copied() {
                                         Some(TreeRow::Category(cat)) => {
                                             state.toggle_category(cat);
+                                        }
+                                        Some(TreeRow::TintGroup) => {
+                                            state.toggle_tinted_group();
                                         }
                                         Some(TreeRow::Token(_)) => {
                                             open_selected_token_picker(
@@ -2972,6 +3124,36 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
         }
         TokenKind::DisplayDividers => {
             state.toggle_display_dividers();
+        }
+        TokenKind::TintBorders => {
+            state.toggle_tint_borders();
+        }
+        TokenKind::TintOpacity(id) => {
+            state.cycle_tint_opacity(&id);
+        }
+        TokenKind::TintColor(id) => {
+            let initial_color = state.get_tint_color_for(&id);
+            let mut picker =
+                ColorPickerModal::new(format!("Pick Tint Color ({id})"), initial_color)
+                    .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            if let Some(resolved_wp) = state
+                .current_theme
+                .wallpaper_config()
+                .and_then(|wp| wp.image)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .and_then(|s| bashmenu_tui::resolve_wallpaper_path(&s))
+            {
+                if let Ok((swatches_256, swatches_rgb)) =
+                    bashmenu_tui::extract_image_swatches(&resolved_wp)
+                {
+                    picker = picker.with_background_palette(swatches_256, swatches_rgb);
+                }
+            }
+            *active_modal = ActiveModal::TintColorPicker(id, picker);
+        }
+        TokenKind::TintBordersFor(id) => {
+            state.cycle_tint_borders_for(&id);
         }
         TokenKind::DividerChar => {
             *active_modal = ActiveModal::AsciiPicker(

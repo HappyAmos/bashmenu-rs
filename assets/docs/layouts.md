@@ -199,9 +199,19 @@ primary signature slot (listed first below):
     `tint-color` defaults to `background` (a no-op without a wallpaper), so
     specify a contrasting color such as `shadow` or `#1a1b26`.
   - **Bordered containers & `tint_borders`:** Works on bordered `<body>`,
-    `<tbody>`, and `<td>` frames. By default (`tint_borders: false` in
-    `bashmenu.themes`), only the interior is tinted; set `tint_borders: true`
-    in your theme to cover border glyphs too.
+    `<tbody>`, and `<td>` frames. By default (`tint_borders: true` in
+    `bashmenu.themes`), overlays cover border glyphs as well as the interior;
+    set `tint_borders: false` globally or per ID under `tints.<id>` to tint
+    only the interior.
+  - **Theme overrides (`tints.<id>`) & fallback IDs:** Theme entries under
+    `tints.<id>` (`opacity`, `color`, `tint_borders`) override HTML `tint` /
+    `tint-opacity` / `tint-color` attributes for matching IDs (for example, an
+    HTML layout can set `tint="0%"` so the region appears in `themeedit` while
+    staying untinted unless a theme overrides it). When an element declares
+    tint attributes without an `id`, `<body>` resolves to `"body"`, and other
+    elements (`<tbody>`, `<tr>`, `<td>`/`<th>`/`<col>`, `<object>`, etc.)
+    receive deterministic lowercase IDs `"tint_1"`, `"tint_2"`, ... in document
+    order.
 
 ```html
 <tbody id="menu" border="theme" tint="45%" tint-color="shadow">

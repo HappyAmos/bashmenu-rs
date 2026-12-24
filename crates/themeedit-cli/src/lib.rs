@@ -3,13 +3,13 @@
 pub mod preview;
 pub use preview::{
     build_menu_preview_view, extract_preview_cell_color, extract_preview_color_at,
-    format_color_code, hit_test_menu_preview, hit_test_syntax_preview, menu_preview_canvas,
-    preview_tab_bar_layout, render_preview_pane, render_preview_pane_with_base,
-    render_preview_pane_with_chrome, render_preview_pane_with_layout,
-    render_preview_pane_with_layouts, syntax_preview_token_spans, theme_editor_preview_layout,
-    theme_editor_preview_layout_with_template, toast_preview_boxes, FauxTabSpan,
-    MenuPreviewGeometry, PreviewLayouts, PreviewTabSpan, ThemeEditorPreviewLayout,
-    SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
+    format_color_code, hit_test_menu_preview, hit_test_menu_preview_ex, hit_test_syntax_preview,
+    menu_preview_canvas, preview_tab_bar_layout, render_preview_pane,
+    render_preview_pane_with_base, render_preview_pane_with_chrome,
+    render_preview_pane_with_layout, render_preview_pane_with_layouts, syntax_preview_token_spans,
+    theme_editor_preview_layout, theme_editor_preview_layout_with_template, toast_preview_boxes,
+    FauxTabSpan, MenuPreviewGeometry, MenuPreviewHit, PreviewLayouts, PreviewTabSpan,
+    ThemeEditorPreviewLayout, SYNTAX_PREVIEW_ROWS, THEME_EDITOR_SAMPLE_NAME,
 };
 
 use anyhow::Result;
@@ -65,6 +65,8 @@ impl TokenCategory {
 pub enum TreeRow {
     /// Category header row (expandable/collapsible)
     Category(TokenCategory),
+    /// Collapsible `Tinted` sub-group header under `Colors:`
+    TintGroup,
     /// Individual token item row referencing an index in `tokens`
     Token(usize),
 }
@@ -102,6 +104,14 @@ pub enum TokenKind {
     DisplayShortcuts,
     /// Whether menu dividers are displayed by default for this theme
     DisplayDividers,
+    /// Whether HTML section `tint` overlays also cover section border glyphs (defaults to `true`)
+    TintBorders,
+    /// Per-ID tint opacity percentage (`0..=100`) under `Colors -> Tinted`
+    TintOpacity(String),
+    /// Per-ID tint color under `Colors -> Tinted`
+    TintColor(String),
+    /// Per-ID `tint_borders` override (`Auto`/`On`/`Off`) under `Colors -> Tinted`
+    TintBordersFor(String),
     /// Section divider rule character
     DividerChar,
     /// Section divider rule length expression
@@ -141,7 +151,10 @@ impl TokenItem {
     /// Returns the category under which this token is grouped.
     pub fn category(&self) -> TokenCategory {
         match &self.kind {
-            TokenKind::Color(_) => TokenCategory::Colors,
+            TokenKind::Color(_)
+            | TokenKind::TintOpacity(_)
+            | TokenKind::TintColor(_)
+            | TokenKind::TintBordersFor(_) => TokenCategory::Colors,
             TokenKind::Border(_) => TokenCategory::Borders,
             TokenKind::Layout
             | TokenKind::NoteLayout
@@ -162,6 +175,7 @@ impl TokenItem {
             | TokenKind::DisplayIcons
             | TokenKind::DisplayShortcuts
             | TokenKind::DisplayDividers
+            | TokenKind::TintBorders
             | TokenKind::DividerChar
             | TokenKind::DividerLength
             | TokenKind::MarqueeChar
@@ -169,6 +183,14 @@ impl TokenItem {
             | TokenKind::ToastStyle
             | TokenKind::ToastChar => TokenCategory::Theme,
         }
+    }
+
+    /// Returns `true` if this token belongs to the collapsible `Colors -> Tinted` sub-group.
+    pub fn is_tinted_group(&self) -> bool {
+        matches!(
+            self.kind,
+            TokenKind::TintOpacity(_) | TokenKind::TintColor(_) | TokenKind::TintBordersFor(_)
+        )
     }
 }
 
@@ -312,6 +334,10 @@ pub struct ThemeEditorState {
     pub selected_row: usize,
     /// Set of expanded sidebar categories
     pub expanded_categories: HashSet<TokenCategory>,
+    /// Whether the `Colors -> Tinted` sub-group is expanded
+    pub tinted_expanded: bool,
+    /// Layout default `(opacity, tint_color)` per tintable HTML `id`
+    pub tint_layout_defaults: HashMap<String, (u8, Option<String>)>,
     /// Vertical scroll offset in lines for sidebar tree
     pub scroll_offset: usize,
     /// Transient status notification message
@@ -537,6 +563,10 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Display Divider".to_string(),
                 kind: TokenKind::DisplayDividers,
+            },
+            TokenItem {
+                label: "Tint Borders".to_string(),
+                kind: TokenKind::TintBorders,
             },
             TokenItem {
                 label: "Wallpaper Image".to_string(),
@@ -882,6 +912,8 @@ impl ThemeEditorState {
             selected_idx: 0,
             selected_row: 0,
             expanded_categories: HashSet::new(),
+            tinted_expanded: false,
+            tint_layout_defaults: HashMap::new(),
             scroll_offset: 0,
             status_message: "Ready".to_string(),
             preview_mode: PreviewMode::default(),
@@ -1030,6 +1062,56 @@ impl ThemeEditorState {
                     "false".to_string()
                 }
             }
+            TokenKind::TintBorders => {
+                if self.current_theme.tint_borders.unwrap_or(true) {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                }
+            }
+            TokenKind::TintOpacity(id) => {
+                let theme_op = self
+                    .current_theme
+                    .tints
+                    .as_ref()
+                    .and_then(|m| m.get(id))
+                    .and_then(|c| c.opacity);
+                if let Some(op) = theme_op {
+                    format!("{}%", op.min(100))
+                } else if let Some((def_op, _)) = self.tint_layout_defaults.get(id) {
+                    format!("{}% (auto)", (*def_op).min(100))
+                } else {
+                    "0% (auto)".to_string()
+                }
+            }
+            TokenKind::TintColor(id) => {
+                if let Some(c) = self
+                    .current_theme
+                    .tints
+                    .as_ref()
+                    .and_then(|m| m.get(id))
+                    .and_then(|c| c.color.as_deref())
+                {
+                    c.to_string()
+                } else if let Some((_, Some(def_c))) = self.tint_layout_defaults.get(id) {
+                    format!("{def_c} (auto)")
+                } else {
+                    "background (auto)".to_string()
+                }
+            }
+            TokenKind::TintBordersFor(id) => {
+                match self
+                    .current_theme
+                    .tints
+                    .as_ref()
+                    .and_then(|m| m.get(id))
+                    .and_then(|c| c.tint_borders)
+                {
+                    Some(true) => "true".to_string(),
+                    Some(false) => "false".to_string(),
+                    None => format!("auto ({})", self.current_theme.tint_borders.unwrap_or(true)),
+                }
+            }
             TokenKind::DividerChar => {
                 let raw = self
                     .current_theme
@@ -1133,6 +1215,9 @@ impl ThemeEditorState {
     /// Returns the resolved color for a color token's sidebar swatch (`Some(Color::Reset)`
     /// for transparent/default tokens, `None` for non-color tokens).
     pub fn get_token_swatch_color(&self, token: &TokenItem) -> Option<Color> {
+        if let TokenKind::TintColor(id) = &token.kind {
+            return Some(self.get_tint_color_for(id));
+        }
         let TokenKind::Color(key) = &token.kind else {
             return None;
         };
@@ -1341,6 +1426,59 @@ impl ThemeEditorState {
                 self.current_theme.display_dividers = None;
                 self.is_modified = true;
                 Some("Display Divider reset to default (true)".to_string())
+            }
+            TokenKind::TintBorders => {
+                self.current_theme.tint_borders = None;
+                self.is_modified = true;
+                Some("Tint Borders reset to default (true)".to_string())
+            }
+            TokenKind::TintOpacity(ref id) => {
+                let id = id.clone();
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&id) {
+                        c.opacity = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&id);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                Some(format!("Tint '{id}' opacity reset to layout default"))
+            }
+            TokenKind::TintColor(ref id) => {
+                let id = id.clone();
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&id) {
+                        c.color = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&id);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                Some(format!("Tint '{id}' color reset to layout default"))
+            }
+            TokenKind::TintBordersFor(ref id) => {
+                let id = id.clone();
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&id) {
+                        c.tint_borders = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&id);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                Some(format!("Tint '{id}' borders reset to theme default"))
             }
             TokenKind::Border(ref key) => {
                 let mono = Self::create_default_theme();
@@ -1975,6 +2113,242 @@ impl ThemeEditorState {
         }
     }
 
+    /// Toggles global `tint_borders` default on the active theme.
+    pub fn toggle_tint_borders(&mut self) -> bool {
+        let next = !self.current_theme.tint_borders.unwrap_or(true);
+        self.current_theme.tint_borders = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Tint Borders set to {next}");
+        next
+    }
+
+    /// Synchronizes dynamic `Colors -> Tinted` tokens from the active menu layout
+    /// and any extra IDs already stored in `self.current_theme.tints`.
+    pub fn sync_tinted_tokens(&mut self, regions: &[bashmenu_tui::TintableRegionMeta]) {
+        // Normalize any mixed-case keys in `current_theme.tints` so all
+        // theme lookups/edits consistently operate on lowercase IDs.
+        if let Some(existing) = self.current_theme.tints.take() {
+            let mut normalized = HashMap::new();
+            for (k, v) in existing {
+                let low = k.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    normalized.entry(low).or_insert(v);
+                }
+            }
+            if !normalized.is_empty() {
+                self.current_theme.tints = Some(normalized);
+            }
+        }
+        let prev_kind = self.current_selected_token().map(|t| t.kind.clone());
+        self.tokens.retain(|t| !t.is_tinted_group());
+        self.tint_layout_defaults.clear();
+
+        let mut ordered_ids: Vec<String> = Vec::new();
+        for r in regions {
+            let id = r.id.to_ascii_lowercase();
+            self.tint_layout_defaults
+                .insert(id.clone(), (r.default_opacity, r.default_color.clone()));
+            if !ordered_ids.contains(&id) {
+                ordered_ids.push(id);
+            }
+        }
+        if let Some(theme_tints) = &self.current_theme.tints {
+            let mut extra: Vec<String> = theme_tints
+                .keys()
+                .map(|k| k.to_ascii_lowercase())
+                .filter(|k| !ordered_ids.contains(k))
+                .collect();
+            extra.sort();
+            extra.dedup();
+            ordered_ids.extend(extra);
+        }
+
+        for id in ordered_ids {
+            self.tokens.push(TokenItem {
+                label: format!("{id} Opacity"),
+                kind: TokenKind::TintOpacity(id.clone()),
+            });
+            self.tokens.push(TokenItem {
+                label: format!("{id} Color"),
+                kind: TokenKind::TintColor(id.clone()),
+            });
+            self.tokens.push(TokenItem {
+                label: format!("{id} Borders"),
+                kind: TokenKind::TintBordersFor(id),
+            });
+        }
+
+        if let Some(k) = prev_kind {
+            if let Some(idx) = self.tokens.iter().position(|t| t.kind == k) {
+                self.selected_idx = idx;
+                let rows = self.visible_rows();
+                if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
+                    self.selected_row = r_idx;
+                }
+            }
+        }
+        let rows = self.visible_rows();
+        if self.selected_row >= rows.len() {
+            self.selected_row = rows.len().saturating_sub(1);
+        }
+        self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Returns the number of distinct tintable IDs in the `Tinted` group.
+    pub fn tinted_id_count(&self) -> usize {
+        self.tokens
+            .iter()
+            .filter(|t| matches!(t.kind, TokenKind::TintOpacity(_)))
+            .count()
+    }
+
+    /// Toggles the collapsible `Colors -> Tinted` sub-group.
+    pub fn toggle_tinted_group(&mut self) {
+        self.tinted_expanded = !self.tinted_expanded;
+        let rows = self.visible_rows();
+        if self.selected_row >= rows.len() {
+            self.selected_row = rows.len().saturating_sub(1);
+        }
+        self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Adjusts per-ID tint opacity by `delta` percentage points (clamped `0..=100`).
+    pub fn adjust_tint_opacity(&mut self, id: &str, delta: i16) -> u8 {
+        let key = id.to_ascii_lowercase();
+        let cur = self
+            .current_theme
+            .tints
+            .as_ref()
+            .and_then(|m| m.get(&key))
+            .and_then(|c| c.opacity)
+            .or_else(|| self.tint_layout_defaults.get(&key).map(|(op, _)| *op))
+            .unwrap_or(0) as i16;
+        let next = (cur + delta).clamp(0, 100) as u8;
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        let entry = map.entry(key.clone()).or_default();
+        entry.opacity = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Tint '{key}' opacity set to {next}%");
+        next
+    }
+
+    /// Cycles per-ID tint opacity through common presets (`0 -> 15 -> 25 -> 35 -> 50 -> 65 -> 80 -> 100 -> 0`).
+    pub fn cycle_tint_opacity(&mut self, id: &str) -> u8 {
+        const PRESETS: [u8; 8] = [0, 15, 25, 35, 50, 65, 80, 100];
+        let key = id.to_ascii_lowercase();
+        let cur = self
+            .current_theme
+            .tints
+            .as_ref()
+            .and_then(|m| m.get(&key))
+            .and_then(|c| c.opacity)
+            .or_else(|| self.tint_layout_defaults.get(&key).map(|(op, _)| *op))
+            .unwrap_or(0);
+        let next = PRESETS.iter().copied().find(|&p| p > cur).unwrap_or(0);
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        map.entry(key.clone()).or_default().opacity = Some(next);
+        self.is_modified = true;
+        self.status_message = format!("Tint '{key}' opacity set to {next}%");
+        next
+    }
+
+    /// Sets per-ID tint color from a picked Ratatui `Color`.
+    pub fn set_tint_color(&mut self, id: &str, color: Color) {
+        let key = id.to_ascii_lowercase();
+        let color_str = match color {
+            Color::Reset => {
+                if let Some(m) = self.current_theme.tints.as_mut() {
+                    if let Some(c) = m.get_mut(&key) {
+                        c.color = None;
+                        if c.opacity.is_none() && c.color.is_none() && c.tint_borders.is_none() {
+                            m.remove(&key);
+                        }
+                    }
+                    if m.is_empty() {
+                        self.current_theme.tints = None;
+                    }
+                }
+                self.is_modified = true;
+                self.status_message = format!("Tint '{key}' color reset to auto");
+                return;
+            }
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            other => format!("{}", color_to_u8(other)),
+        };
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        map.entry(key.clone()).or_default().color = Some(color_str.clone());
+        self.is_modified = true;
+        self.status_message = format!("Tint '{key}' color set to {color_str}");
+    }
+
+    /// Cycles per-ID `tint_borders` override (`auto -> false -> true -> auto`).
+    pub fn cycle_tint_borders_for(&mut self, id: &str) {
+        let key = id.to_ascii_lowercase();
+        let cur = self
+            .current_theme
+            .tints
+            .as_ref()
+            .and_then(|m| m.get(&key))
+            .and_then(|c| c.tint_borders);
+        let next = match cur {
+            None => Some(false),
+            Some(false) => Some(true),
+            Some(true) => None,
+        };
+        let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
+        let entry = map.entry(key.clone()).or_default();
+        entry.tint_borders = next;
+        if entry.opacity.is_none() && entry.color.is_none() && entry.tint_borders.is_none() {
+            map.remove(&key);
+            if map.is_empty() {
+                self.current_theme.tints = None;
+            }
+        }
+        self.is_modified = true;
+        self.status_message = format!(
+            "Tint '{key}' borders set to {}",
+            next.map_or("auto".to_string(), |b| b.to_string())
+        );
+    }
+
+    /// Resolves the preview swatch `Color` for a per-ID tint color token.
+    pub fn get_tint_color_for(&self, id: &str) -> Color {
+        let styles = bashmenu_tui::ResolvedThemeStyles::from_theme_with_tier(
+            &self.current_theme,
+            true,
+            bashmenu_tui::ColorTier::TrueColor,
+        );
+        let key = id.to_ascii_lowercase();
+        let (html_op, html_col) = self
+            .tint_layout_defaults
+            .get(&key)
+            .map(|(op, c)| (Some(*op), c.as_deref()))
+            .unwrap_or((None, None));
+        let (_, col, _) = styles.resolve_tint_for_id(Some(&key), html_op, html_col);
+        col
+    }
+
+    /// Expands `Colors -> Tinted` and selects `<id> Opacity` in the sidebar tree.
+    pub fn select_tint_id(&mut self, id: &str) -> bool {
+        let key = id.to_ascii_lowercase();
+        let Some(idx) = self
+            .tokens
+            .iter()
+            .position(|t| matches!(&t.kind, TokenKind::TintOpacity(tid) if tid == &key))
+        else {
+            return false;
+        };
+        self.expanded_categories.insert(TokenCategory::Colors);
+        self.tinted_expanded = true;
+        let rows = self.visible_rows();
+        if let Some(r_idx) = rows.iter().position(|r| *r == TreeRow::Token(idx)) {
+            self.selected_row = r_idx;
+            self.selected_idx = idx;
+            return true;
+        }
+        false
+    }
+
     /// Computes the list of currently visible sidebar rows based on expanded categories.
     pub fn visible_rows(&self) -> Vec<TreeRow> {
         let mut rows = Vec::new();
@@ -1982,8 +2356,18 @@ impl ThemeEditorState {
             rows.push(TreeRow::Category(cat));
             if self.expanded_categories.contains(&cat) {
                 for (idx, token) in self.tokens.iter().enumerate() {
-                    if token.category() == cat {
+                    if token.category() == cat && !token.is_tinted_group() {
                         rows.push(TreeRow::Token(idx));
+                    }
+                }
+                if cat == TokenCategory::Colors && self.tinted_id_count() > 0 {
+                    rows.push(TreeRow::TintGroup);
+                    if self.tinted_expanded {
+                        for (idx, token) in self.tokens.iter().enumerate() {
+                            if token.is_tinted_group() {
+                                rows.push(TreeRow::Token(idx));
+                            }
+                        }
                     }
                 }
             }
@@ -2057,14 +2441,26 @@ impl ThemeEditorState {
     /// Handles Right arrow key navigation (expanding categories or descending into tokens).
     pub fn handle_right_key(&mut self) -> bool {
         let rows = self.visible_rows();
-        if let Some(&TreeRow::Category(cat)) = rows.get(self.selected_row) {
-            if !self.expanded_categories.contains(&cat) {
-                self.expand_category(cat);
-                return true;
-            } else if self.selected_row + 1 < self.visible_rows().len() {
-                self.select_visible_row(self.selected_row + 1);
-                return true;
+        match rows.get(self.selected_row).copied() {
+            Some(TreeRow::Category(cat)) => {
+                if !self.expanded_categories.contains(&cat) {
+                    self.expand_category(cat);
+                    return true;
+                } else if self.selected_row + 1 < self.visible_rows().len() {
+                    self.select_visible_row(self.selected_row + 1);
+                    return true;
+                }
             }
+            Some(TreeRow::TintGroup) => {
+                if !self.tinted_expanded {
+                    self.tinted_expanded = true;
+                    return true;
+                } else if self.selected_row + 1 < self.visible_rows().len() {
+                    self.select_visible_row(self.selected_row + 1);
+                    return true;
+                }
+            }
+            _ => {}
         }
         false
     }
@@ -2079,7 +2475,31 @@ impl ThemeEditorState {
                     return true;
                 }
             }
+            Some(TreeRow::TintGroup) => {
+                if self.tinted_expanded {
+                    self.tinted_expanded = false;
+                    return true;
+                } else {
+                    self.collapse_category(TokenCategory::Colors);
+                    let new_rows = self.visible_rows();
+                    if let Some(pos) = new_rows
+                        .iter()
+                        .position(|r| *r == TreeRow::Category(TokenCategory::Colors))
+                    {
+                        self.selected_row = pos;
+                    }
+                    return true;
+                }
+            }
             Some(TreeRow::Token(idx)) => {
+                if self.tokens[idx].is_tinted_group() {
+                    self.tinted_expanded = false;
+                    let new_rows = self.visible_rows();
+                    if let Some(pos) = new_rows.iter().position(|r| *r == TreeRow::TintGroup) {
+                        self.selected_row = pos;
+                    }
+                    return true;
+                }
                 let cat = self.tokens[idx].category();
                 self.collapse_category(cat);
                 let new_rows = self.visible_rows();
@@ -2365,6 +2785,10 @@ impl ThemeEditorState {
                 TokenKind::DisplayIcons => key == "display_icons",
                 TokenKind::DisplayShortcuts => key == "display_shortcuts",
                 TokenKind::DisplayDividers => key == "display_dividers",
+                TokenKind::TintBorders => key == "tint_borders",
+                TokenKind::TintOpacity(_)
+                | TokenKind::TintColor(_)
+                | TokenKind::TintBordersFor(_) => false,
                 TokenKind::DividerChar => key == "divider_char",
                 TokenKind::DividerLength => key == "divider_length",
                 TokenKind::MarqueeChar => key == "marquee_char",
@@ -3730,6 +4154,10 @@ pub fn get_token_preview_spans(
                 spans.push((content_start_y + 3, p_inner_x, p_inner_x + p_avail_w));
             }
         }
+        TokenKind::TintBorders
+        | TokenKind::TintOpacity(_)
+        | TokenKind::TintColor(_)
+        | TokenKind::TintBordersFor(_) => {}
         TokenKind::Color(key) if key == "divider" => match mode {
             PreviewMode::TextEditor => {
                 spans.push((content_start_y + 1, p_inner_x, p_inner_x + p_avail_w));
@@ -4305,4 +4733,55 @@ pub fn collect_theme_colors(theme: &Theme) -> Vec<Color> {
         (is_chromatic, hue_bucket, lum, r, g, b)
     });
     colors
+}
+
+#[cfg(test)]
+mod tint_ui_tests {
+    use super::*;
+    use ratatui::layout::Rect;
+
+    #[test]
+    fn test_tinted_group_and_empty_bg_click_to_focus() {
+        let html = r##"
+<!DOCTYPE html>
+<html>
+<body>
+  <tbody id="clock" height="5" border="single" tint="0%">
+    <tr><td><object type="clock" /></td></tr>
+  </tbody>
+  <tbody id="menu" flex="1" scroll="vertical">
+    <tr data-for="item"><td data-slot="label" /></tr>
+  </tbody>
+</body>
+</html>
+"##;
+        let tpl =
+            bashmenu_tui::parse_layout_template("menu-tint-test", html).expect("parse layout");
+        let theme = bashmenu_core::Theme::default();
+        let styles = bashmenu_tui::ResolvedThemeStyles::from_theme_with_tier(
+            &theme,
+            true,
+            bashmenu_tui::ColorTier::TrueColor,
+        );
+        let area = Rect::new(0, 0, 60, 20);
+        // Click empty background inside `#clock` (row 2, right edge inside border)
+        let hit = hit_test_menu_preview_ex(55, 3, area, &styles, &tpl);
+        assert!(
+            matches!(hit, Some(MenuPreviewHit::Tint(ref id, _, _, _)) if id == "clock"),
+            "expected Tint(\"clock\") hit on empty space inside #clock, got {hit:?}"
+        );
+
+        // Verify ThemeEditorState `Colors -> Tinted` dropdown sync & `select_tint_id`
+        let mut state =
+            ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
+        state.sync_tinted_tokens(&tpl.tintable_regions());
+        assert_eq!(state.tinted_id_count(), 1);
+        assert!(state.select_tint_id("clock"));
+        assert!(state.expanded_categories.contains(&TokenCategory::Colors));
+        assert!(state.tinted_expanded);
+        assert!(matches!(
+            state.current_selected_token().map(|t| &t.kind),
+            Some(TokenKind::TintOpacity(id)) if id == "clock"
+        ));
+    }
 }

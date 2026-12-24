@@ -188,6 +188,9 @@ pub struct MenuView {
     record_token_regions: bool,
     /// Coarse-to-specific `(Rect, token_key)` regions recorded on the last `render()`.
     token_regions: Vec<(Rect, &'static str)>,
+    /// Coarse-to-specific `(Rect, tint_id)` regions recorded on the last `render()`
+    /// for ThemeEdit click-to-focus on tintable HTML sections (even when opacity is 0%).
+    tint_hit_regions: Vec<(Rect, String)>,
     /// When true, skips applying tints inside `MenuView::render` so a caller
     /// that overlays a wallpaper afterwards (e.g. ThemeEdit preview) can apply
     /// `tint_regions()` directly onto the wallpaper grid.
@@ -254,6 +257,7 @@ impl MenuView {
             hit_map: HitMap::new(),
             record_token_regions: false,
             token_regions: Vec::new(),
+            tint_hit_regions: Vec::new(),
             defer_tints: false,
             tint_regions: Vec::new(),
             cached_home_dir,
@@ -281,6 +285,12 @@ impl MenuView {
     /// Ordered coarse-to-specific so reverse iteration yields the topmost clicked token.
     pub fn token_regions(&self) -> &[(Rect, &'static str)] {
         &self.token_regions
+    }
+
+    /// Returns the tintable `(Rect, tint_id)` regions recorded during the last `render()`.
+    /// Ordered coarse-to-specific so reverse iteration yields the innermost tintable ID.
+    pub fn tint_hit_regions(&self) -> &[(Rect, String)] {
+        &self.tint_hit_regions
     }
 
     /// Returns the background [`TintRegion`]s recorded during the last `render()`.
@@ -2335,6 +2345,7 @@ impl MenuView {
                 token: None,
                 tint: None,
                 tint_color: None,
+                tint_id: None,
             });
         }
 
@@ -2600,29 +2611,50 @@ impl MenuView {
         let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
         let mut pending_hits: Vec<(Rect, HitTarget)> = Vec::new();
         let mut tint_regions: Vec<TintRegion> = Vec::new();
-        if let Some(opacity) = self.layout.body.tint.filter(|&t| t > 0) {
-            let has_outer_border = self.layout.body.border != crate::layout::BorderSpec::None;
-            let body_rect = if self.styles.tint_borders || !has_outer_border {
-                win
+        let mut tint_hit_regions: Option<Vec<(Rect, String)>> =
+            self.record_token_regions.then(Vec::new);
+        let push_tint_region = |regions: &mut Vec<TintRegion>,
+                                hit_regions: &mut Option<Vec<(Rect, String)>>,
+                                rect: Rect,
+                                border: SectionBorder,
+                                tint_id: Option<&str>,
+                                tint: Option<u8>,
+                                tint_color: Option<&str>| {
+            let (opacity, color, tint_borders) =
+                self.styles.resolve_tint_for_id(tint_id, tint, tint_color);
+            let tint_rect = if tint_borders || border == SectionBorder::None {
+                rect
             } else {
-                Rect::new(
-                    win.x.saturating_add(1),
-                    win.y.saturating_add(1),
-                    win.width.saturating_sub(2),
-                    win.height.saturating_sub(2),
-                )
+                crate::layout::inset_by_section_border(rect, border)
             };
-            if body_rect.width > 0 && body_rect.height > 0 {
-                tint_regions.push(TintRegion {
-                    rect: body_rect,
-                    color: crate::layout::resolve_tint_color(
-                        &self.styles,
-                        self.layout.body.tint_color.as_deref(),
-                    ),
+            if tint_rect.width == 0 || tint_rect.height == 0 {
+                return;
+            }
+            if let (Some(hits), Some(id)) = (hit_regions.as_mut(), tint_id) {
+                hits.push((tint_rect, id.to_string()));
+            }
+            if opacity > 0 {
+                regions.push(TintRegion {
+                    rect: tint_rect,
+                    color,
                     opacity,
                 });
             }
-        }
+        };
+        let body_border = if self.layout.body.border != crate::layout::BorderSpec::None {
+            SectionBorder::Single
+        } else {
+            SectionBorder::None
+        };
+        push_tint_region(
+            &mut tint_regions,
+            &mut tint_hit_regions,
+            win,
+            body_border,
+            self.layout.body.tint_id.as_deref(),
+            self.layout.body.tint,
+            self.layout.body.tint_color.as_deref(),
+        );
 
         for node in solved_nodes {
             let (sec, node_rect) = match node {
@@ -2641,24 +2673,15 @@ impl MenuView {
                         &self.styles,
                         buf,
                     );
-                    if let Some(opacity) = cell.tint.filter(|&t| t > 0) {
-                        let tint_rect =
-                            if self.styles.tint_borders || cell.border == SectionBorder::None {
-                                rect
-                            } else {
-                                crate::layout::inset_by_section_border(rect, cell.border)
-                            };
-                        if tint_rect.width > 0 && tint_rect.height > 0 {
-                            tint_regions.push(TintRegion {
-                                rect: tint_rect,
-                                color: crate::layout::resolve_tint_color(
-                                    &self.styles,
-                                    cell.tint_color.as_deref(),
-                                ),
-                                opacity,
-                            });
-                        }
-                    }
+                    push_tint_region(
+                        &mut tint_regions,
+                        &mut tint_hit_regions,
+                        rect,
+                        cell.border,
+                        cell.tint_id.as_deref(),
+                        cell.tint,
+                        cell.tint_color.as_deref(),
+                    );
                     if rect.width > 0 && rect.height > 0 {
                         let raw_tok = cell.token.as_deref().or(row_token).or(section_token);
                         let is_big_obj =
@@ -2674,6 +2697,7 @@ impl MenuView {
                     rect,
                     tint,
                     tint_color,
+                    tint_id,
                 } => {
                     if border != SectionBorder::None {
                         let _ = crate::layout::render_section_border_box(
@@ -2683,21 +2707,15 @@ impl MenuView {
                             buf,
                         );
                     }
-                    if let Some(opacity) = tint.filter(|&t| t > 0) {
-                        let tint_rect = if self.styles.tint_borders || border == SectionBorder::None
-                        {
-                            rect
-                        } else {
-                            crate::layout::inset_by_section_border(rect, border)
-                        };
-                        if tint_rect.width > 0 && tint_rect.height > 0 {
-                            tint_regions.push(TintRegion {
-                                rect: tint_rect,
-                                color: crate::layout::resolve_tint_color(&self.styles, tint_color),
-                                opacity,
-                            });
-                        }
-                    }
+                    push_tint_region(
+                        &mut tint_regions,
+                        &mut tint_hit_regions,
+                        rect,
+                        border,
+                        tint_id,
+                        tint,
+                        tint_color,
+                    );
                     continue;
                 }
                 crate::layout::SolvedTreeNode::Section { section, rect } => (section, rect),
@@ -2710,24 +2728,16 @@ impl MenuView {
             let sec_avail_w = node_rect.width as usize;
             let clamped_h =
                 (node_rect.height as usize).min(gutter_border_y.saturating_sub(cur_y) as usize);
-            if let Some(opacity) = sec.tint.filter(|&t| t > 0) {
-                let sec_rect = Rect::new(sec_inner_x, cur_y, node_rect.width, clamped_h as u16);
-                let tint_rect = if self.styles.tint_borders || sec.border == SectionBorder::None {
-                    sec_rect
-                } else {
-                    crate::layout::inset_by_section_border(sec_rect, sec.border)
-                };
-                if tint_rect.width > 0 && tint_rect.height > 0 {
-                    tint_regions.push(TintRegion {
-                        rect: tint_rect,
-                        color: crate::layout::resolve_tint_color(
-                            &self.styles,
-                            sec.tint_color.as_deref(),
-                        ),
-                        opacity,
-                    });
-                }
-            }
+            let sec_rect = Rect::new(sec_inner_x, cur_y, node_rect.width, clamped_h as u16);
+            push_tint_region(
+                &mut tint_regions,
+                &mut tint_hit_regions,
+                sec_rect,
+                sec.border,
+                sec.tint_id.as_deref(),
+                sec.tint,
+                sec.tint_color.as_deref(),
+            );
             let id_lower = sec
                 .id
                 .as_deref()
@@ -3871,6 +3881,9 @@ impl MenuView {
         }
         if let Some(regs) = tok_regions {
             self.token_regions = regs;
+        }
+        if let Some(hits) = tint_hit_regions {
+            self.tint_hit_regions = hits;
         }
         self.tint_regions = tint_regions;
 

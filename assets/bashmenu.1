@@ -528,7 +528,10 @@ Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Colo
 Jump to first/last visible row or scroll by 5 rows.
 .TP
 .B ENTER, SPACE
-Toggle selected category node, or open 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
+Toggle selected category node (or \fBTinted (N):\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
+.TP
+.B +, =, -, _
+Step the selected \fB<id> Opacity\fR tint entry up (\fB+\fR/\fB=\fR) or down (\fB-\fR/\fB_\fR) by 5 percentage points.
 .TP
 .B [, ]
 Cycle to previous or next theme (alphabetically sorted).
@@ -552,7 +555,7 @@ Create a new theme using the monochrome base palette.
 Rename current theme inline.
 .TP
 .B F8, Delete
-Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '.
+Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) is focused, Delete resets it to its layout or theme default.
 .TP
 .B Ctrl+S
 Save theme directly to bashmenu.themes (prompts Save As only if untitled).
@@ -564,10 +567,10 @@ Save As under a new theme name.
 Launch the Nerd Font and Emoji glyph search tool (glyphs.sh).
 .TP
 .B Left Click (Preview Pane)
-Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans.
+Focuses the clicked UI element's matching Theme Token in the tree and flashes its preview spans. In the \fB1:Menu\fR preview, clicking empty background inside any tintable HTML region (even at \fB0%\fR opacity) expands \fBColors:\fR -> \fBTinted (N):\fR and selects \fB<id> Opacity\fR, while clicking text, items, borders, titles, dividers, or gutters still selects those tokens.
 .TP
 .B Right Click (Preview Pane)
-Color Dropper tool: samples the visible pixel color from the clicked location in the live preview pane, copies the color code to the system clipboard, and assigns it directly to whichever Theme Token is currently selected (if it is a color setting).
+Color Dropper tool: samples the visible pixel color from the clicked location in the live preview pane, copies the color code to the system clipboard, and assigns it directly to whichever Theme Token or \fB<id> Color\fR tint entry is currently selected.
 .TP
 .B ESC, q
 Exit theme editor (prompts to save if modifications exist).
@@ -795,7 +798,7 @@ two-tier horizontal allocation: rigid columns (\fBclock\fR, \fBbanner\fR,
 static text, or nested rigid tables) claim their natural width first
 (squeezing proportionally on narrow terminals), while flexible columns
 (\fB#menu\fR, \fB#plugins\fR, \fB#active_tag\fR, \fB<hr />\fR, spacers) share
-the remaining width. Layout containers (\fB<body>\fR, \fB<tbody>\fR/\fB<thead>\fR/\fB<tfoot>\fR, \fB<tr>\fR, \fB<td>\fR/\fB<th>\fR/\fB<col>\fR, \fB<widget>\fR, standalone \fB<row>\fR, \fB<object>\fR, and block tags inside \fB<body>\fR such as \fB<div>\fR/\fB<section>\fR/\fB<header>\fR/\fB<footer>\fR/\fB<h1>\fR\-\fB<h6>\fR; inline text tags and \fB<table>\fR wrappers excluded) also support \fBtint="0..=100"\fR (alias \fBtint-opacity\fR, optional \fB%\fR suffix) and \fBtint-color="..."\fR (theme token, \fB#rrggbb\fR hex, ANSI name, or xterm-256 index; defaults to \fBbackground\fR) to blend half-block wallpapers, Kitty Graphics PNG wallpapers, \fI/dev/fb0\fR \fB\-i\fR/\fB\-\-image\fR wallpapers, or solid \fBtheme.background\fR cells toward \fBtint-color\fR while keeping explicit highlights solid.
+the remaining width. Layout containers (\fB<body>\fR, \fB<tbody>\fR/\fB<thead>\fR/\fB<tfoot>\fR, \fB<tr>\fR, \fB<td>\fR/\fB<th>\fR/\fB<col>\fR, \fB<widget>\fR, standalone \fB<row>\fR, \fB<object>\fR, and block tags inside \fB<body>\fR such as \fB<div>\fR/\fB<section>\fR/\fB<header>\fR/\fB<footer>\fR/\fB<h1>\fR\-\fB<h6>\fR; inline text tags and \fB<table>\fR wrappers excluded) also support \fBtint="0..=100"\fR (alias \fBtint-opacity\fR, optional \fB%\fR suffix) and \fBtint-color="..."\fR (theme token, \fB#rrggbb\fR hex, ANSI name, or xterm-256 index; defaults to \fBbackground\fR) to blend half-block wallpapers, Kitty Graphics PNG wallpapers, \fI/dev/fb0\fR \fB\-i\fR/\fB\-\-image\fR wallpapers, or solid \fBtheme.background\fR cells toward \fBtint-color\fR while keeping explicit highlights solid. When tint attributes appear without an \fBid\fR, \fB<body>\fR resolves to \fB"body"\fR and other elements receive deterministic IDs \fB"tint_1"\fR, \fB"tint_2"\fR, ... in document order; theme \fBtints.<id>\fR overrides win over HTML tint attributes.
 Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 .I settings.framebuffer
 (auto, image, true, false) or at launch via the
@@ -1382,7 +1385,7 @@ and \fBborder_vertical\fR as shorthands), \fBborder_top_left\fR,
 \fBgutter_top_tee\fR, \fBgutter_bottom_tee\fR, \fBtitle_left_cap\fR,
 \fBtitle_right_cap\fR, and \fBshadow_char\fR.
 Omitted keys fall back to standard single-line box drawing characters.
-Themes also support \fBtint_borders: true|false\fR (default \fBfalse\fR) to control whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior.
+Themes also support \fBtint_borders: true|false\fR (default \fBtrue\fR) to control globally whether HTML layout \fBtint\fR overlays cover border glyphs or only the interior, plus per-ID \fBtints.<id>\fR overrides (\fBopacity\fR, \fBcolor\fR, \fBtint_borders\fR) that win over HTML \fBtint\fR / \fBtint-opacity\fR / \fBtint-color\fR attributes.
 Divider styles are defined in \fBbashmenu.themes\fR (falling back to {ascii:196}) and outer window borders never override dividers. Dividers only appear in a menu if declared as an option in bashmenu.mnu. Dividers of length \fB{window_width}\fR render within standard margins with vertical borders and no tees; dividers of length \fB{screen_width}\fR run border to border using left and right tees without margins.
 .PP
 .B Toast Notification Style (toast:):
