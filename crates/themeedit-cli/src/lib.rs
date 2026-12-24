@@ -67,6 +67,8 @@ pub enum TreeRow {
     Category(TokenCategory),
     /// Collapsible `Tinted` sub-group header under `Colors:`
     TintGroup,
+    /// Non-selectable visual divider separating `Tinted` items from regular `Colors:`
+    Divider,
     /// Individual token item row referencing an index in `tokens`
     Token(usize),
 }
@@ -2362,10 +2364,15 @@ impl ThemeEditorState {
                 if cat == TokenCategory::Colors && self.tinted_id_count() > 0 {
                     rows.push(TreeRow::TintGroup);
                     if self.tinted_expanded {
+                        let mut pushed_tinted = false;
                         for (idx, token) in self.tokens.iter().enumerate() {
                             if token.is_tinted_group() {
                                 rows.push(TreeRow::Token(idx));
+                                pushed_tinted = true;
                             }
+                        }
+                        if pushed_tinted {
+                            rows.push(TreeRow::Divider);
                         }
                     }
                 }
@@ -2424,14 +2431,51 @@ impl ThemeEditorState {
     }
 
     /// Selects the visible row at the given index, synchronizing selected token index.
+    /// If `row_idx` points to a non-selectable `TreeRow::Divider`, nudges to the nearest
+    /// selectable row.
     pub fn select_visible_row(&mut self, row_idx: usize) {
         let rows = self.visible_rows();
         if rows.is_empty() {
             return;
         }
-        self.selected_row = row_idx.min(rows.len().saturating_sub(1));
+        let mut target = row_idx.min(rows.len().saturating_sub(1));
+        if matches!(rows.get(target), Some(TreeRow::Divider)) {
+            if target + 1 < rows.len() {
+                target += 1;
+            } else {
+                target = target.saturating_sub(1);
+            }
+        }
+        self.selected_row = target;
         self.scroll_follow_selection = true;
         self.sync_selected_idx_from_row(&rows);
+    }
+
+    /// Moves `selected_row` by `delta` (positive or negative), skipping over
+    /// non-selectable `TreeRow::Divider` rows in the direction of movement.
+    pub fn move_selected_row(&mut self, delta: isize) {
+        let rows = self.visible_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let max_idx = rows.len() - 1;
+        let mut target = (self.selected_row as isize + delta).clamp(0, max_idx as isize) as usize;
+        if matches!(rows.get(target), Some(TreeRow::Divider)) {
+            if delta < 0 {
+                while target > 0 && matches!(rows.get(target), Some(TreeRow::Divider)) {
+                    target -= 1;
+                }
+            } else {
+                while target < max_idx && matches!(rows.get(target), Some(TreeRow::Divider)) {
+                    target += 1;
+                }
+            }
+        }
+        if !matches!(rows.get(target), Some(TreeRow::Divider)) {
+            self.selected_row = target;
+            self.scroll_follow_selection = true;
+            self.sync_selected_idx_from_row(&rows);
+        }
     }
 
     /// Scrolls the sidebar viewport upward by `lines` without moving `selected_row`.
@@ -2533,7 +2577,7 @@ impl ThemeEditorState {
                 self.scroll_follow_selection = true;
                 return true;
             }
-            None => {}
+            Some(TreeRow::Divider) | None => {}
         }
         false
     }
@@ -4812,13 +4856,24 @@ mod tint_ui_tests {
             Some(TokenKind::TintOpacity(id)) if id == "clock"
         ));
 
-        // Verify `Tinted` group appears immediately under `Colors` (index right after Category(Colors))
+        // Verify `Tinted` group appears immediately under `Colors`, and a non-selectable
+        // `Divider` separates the last tinted token from `Background Color` when expanded.
         let rows = state.visible_rows();
         let colors_pos = rows
             .iter()
             .position(|r| *r == TreeRow::Category(TokenCategory::Colors))
             .expect("Colors category visible");
         assert_eq!(rows.get(colors_pos + 1), Some(&TreeRow::TintGroup));
+        let div_pos = rows
+            .iter()
+            .position(|r| *r == TreeRow::Divider)
+            .expect("Divider after expanded Tinted items");
+        assert_eq!(div_pos, colors_pos + 5); // TintGroup + 3 tokens for "clock" + Divider
+        state.select_visible_row(div_pos - 1);
+        state.move_selected_row(1);
+        assert_eq!(state.selected_row, div_pos + 1);
+        state.move_selected_row(-1);
+        assert_eq!(state.selected_row, div_pos - 1);
 
         // Verify mouse-wheel viewport scrolling does not snap back to `selected_row`
         state.select_visible_row(rows.len().saturating_sub(1));
