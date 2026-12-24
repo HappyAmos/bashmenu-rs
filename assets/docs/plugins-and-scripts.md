@@ -210,9 +210,14 @@ layouts and displays their cached output without blocking keyboard navigation.
    `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
    `tint-borders`, and `refresh`.
 
-3. Embed the fragment in your menu layout (`layouts/*.html`) using
+3. Embed the fragment in your menu layout (`layouts/*.html`) directly inside
+   `<tbody>`, inside `<tr><td>`, or directly in `<body>` using
    `<object type="plugin" />` (accepts `name`, `src`, or `data`; `.html` is
-   appended automatically; single filenames only):
+   appended automatically; single filenames only). You can also override layout
+   attributes (`border`, `height`/`flex`, `min-height`, `max-height`,
+   `expanded-max-height`, `align`, `data-if`, `token`/`color-token`,
+   `tint`/`tint-opacity`, `tint-color`) on `<object>` or an enclosing
+   single-plugin `<tbody>`:
 
    ```html
    <object type="plugin" name="my_plugin.html" />

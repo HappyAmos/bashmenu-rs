@@ -2468,11 +2468,13 @@ impl MenuView {
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
             match id_lower.as_str() {
-                "plugins" => crate::layout::SectionEval {
-                    visible: false,
-                    content_height: 0,
-                    expanded: false,
-                },
+                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
+                    crate::layout::SectionEval {
+                        visible: false,
+                        content_height: 0,
+                        expanded: false,
+                    }
+                }
                 "menu" => crate::layout::SectionEval {
                     visible: true,
                     content_height: menu_intrinsic_rows,
@@ -2633,11 +2635,13 @@ impl MenuView {
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
             match id_lower.as_str() {
-                "plugins" => crate::layout::SectionEval {
-                    visible: plugins_band_h > 0,
-                    content_height: active_plugin_rows as u16,
-                    expanded: false,
-                },
+                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
+                    crate::layout::SectionEval {
+                        visible: plugins_band_h > 0,
+                        content_height: active_plugin_rows as u16,
+                        expanded: false,
+                    }
+                }
                 "menu" => crate::layout::SectionEval {
                     visible: true,
                     content_height: menu_intrinsic_rows,
@@ -3312,7 +3316,7 @@ impl MenuView {
                         );
                     }
                 }
-                "plugins" => {
+                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
                     let border = &sec.border;
                     let align = &sec.align;
                     let (sec_x, sec_y, sec_w, sec_h) = Self::draw_section_border(

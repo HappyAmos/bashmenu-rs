@@ -196,11 +196,19 @@ pub fn parse_layout_template_with_dirs(
         ..BodyDef::default()
     };
 
+    struct PendingDirectPlugin {
+        sec: SectionDef,
+        object_attrs: Vec<(String, String)>,
+        plugin_id: String,
+    }
+
     #[derive(Default)]
     struct ParseFrame {
         is_nested_table: bool,
         sections: Vec<SectionDef>,
         current_tbody: Option<SectionDef>,
+        current_tbody_raw_attrs: Vec<(String, String)>,
+        pending_direct_plugins: Vec<PendingDirectPlugin>,
         current_block_tag: Option<String>,
         block_text_buf: String,
         current_row: Option<RowTemplate>,
@@ -239,8 +247,10 @@ pub fn parse_layout_template_with_dirs(
             }
         }
 
-        fn flush_section(&mut self) {
+        fn flush_section(&mut self, plugin_widgets: &mut [super::ast::PluginWidgetMeta]) {
             self.flush_row();
+            let tbody_raw_attrs = std::mem::take(&mut self.current_tbody_raw_attrs);
+            let mut direct_plugins = std::mem::take(&mut self.pending_direct_plugins);
             if let Some(mut sec) = self.current_tbody.take() {
                 let trimmed = self.block_text_buf.trim();
                 if !trimmed.is_empty() {
@@ -263,10 +273,58 @@ pub fn parse_layout_template_with_dirs(
                 }
                 self.block_text_buf.clear();
                 self.current_block_tag = None;
+                let has_existing_rows =
+                    matches!(&sec.kind, SectionKind::TableBody(rows) if !rows.is_empty());
+                if !has_existing_rows && direct_plugins.len() == 1 {
+                    let mut pending = direct_plugins.pop().unwrap();
+                    apply_plugin_attr_overrides(&mut pending.sec, &tbody_raw_attrs);
+                    apply_plugin_attr_overrides(&mut pending.sec, &pending.object_attrs);
+                    if let Some(meta) = plugin_widgets
+                        .iter_mut()
+                        .find(|m| m.id == pending.plugin_id)
+                    {
+                        merge_plugin_meta_attrs(&mut meta.attrs, &tbody_raw_attrs);
+                        merge_plugin_meta_attrs(&mut meta.attrs, &pending.object_attrs);
+                    }
+                    self.sections.push(pending.sec);
+                    return;
+                }
+                if !direct_plugins.is_empty() {
+                    if let SectionKind::TableBody(rows) = &mut sec.kind {
+                        for mut pending in direct_plugins {
+                            apply_plugin_attr_overrides(&mut pending.sec, &pending.object_attrs);
+                            if let Some(meta) = plugin_widgets
+                                .iter_mut()
+                                .find(|m| m.id == pending.plugin_id)
+                            {
+                                merge_plugin_meta_attrs(&mut meta.attrs, &pending.object_attrs);
+                            }
+                            rows.push(RowTemplate {
+                                cells: vec![CellDef {
+                                    colspan: 1,
+                                    width: SizeSpec::Flex(1),
+                                    children: vec![pending.sec],
+                                    ..CellDef::default()
+                                }],
+                                ..RowTemplate::default()
+                            });
+                        }
+                    }
+                }
                 self.sections.push(sec);
             } else {
                 self.block_text_buf.clear();
                 self.current_block_tag = None;
+                for mut pending in direct_plugins {
+                    apply_plugin_attr_overrides(&mut pending.sec, &pending.object_attrs);
+                    if let Some(meta) = plugin_widgets
+                        .iter_mut()
+                        .find(|m| m.id == pending.plugin_id)
+                    {
+                        merge_plugin_meta_attrs(&mut meta.attrs, &pending.object_attrs);
+                    }
+                    self.sections.push(pending.sec);
+                }
             }
         }
     }
@@ -333,7 +391,7 @@ pub fn parse_layout_template_with_dirs(
                     if frame.current_cell.is_some() {
                         continue;
                     }
-                    frame.flush_section();
+                    frame.flush_section(&mut plugin_widgets);
                     let sec = SectionDef {
                         id: non_empty_attr(&attrs, "id"),
                         kind: SectionKind::TableBody(Vec::new()),
@@ -370,6 +428,7 @@ pub fn parse_layout_template_with_dirs(
                         frame.sections.push(sec);
                     } else {
                         frame.current_tbody = Some(sec);
+                        frame.current_tbody_raw_attrs = attrs;
                     }
                 }
                 "widget" => {
@@ -411,7 +470,7 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(cell) = frame.current_cell.as_mut() {
                         cell.children.push(sec);
                     } else {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         frame.sections.push(sec);
                     }
                 }
@@ -575,18 +634,43 @@ pub fn parse_layout_template_with_dirs(
                             .or_else(|| non_empty_attr(&attrs, "src"))
                             .or(obj_data);
                         if let Some(ref_name) = plugin_ref {
-                            if let Some((sec, meta)) = load_and_parse_plugin_fragment(
+                            if let Some((mut sec, mut meta)) = load_and_parse_plugin_fragment(
                                 &ref_name,
                                 user_config_dir,
                                 defaults_dir,
                             ) {
-                                if !plugin_widgets.iter().any(|p| p.id == meta.id) {
-                                    plugin_widgets.push(meta);
-                                }
+                                let plugin_id = meta.id.clone();
                                 if let Some(cell) = frame.current_cell.as_mut() {
+                                    apply_plugin_attr_overrides(&mut sec, &attrs);
+                                    merge_plugin_meta_attrs(&mut meta.attrs, &attrs);
+                                    if !plugin_widgets.iter().any(|p| p.id == meta.id) {
+                                        plugin_widgets.push(meta);
+                                    } else if let Some(existing) =
+                                        plugin_widgets.iter_mut().find(|p| p.id == plugin_id)
+                                    {
+                                        merge_plugin_meta_attrs(&mut existing.attrs, &attrs);
+                                    }
                                     cell.children.push(sec);
+                                } else if frame.current_tbody.is_some() {
+                                    if !plugin_widgets.iter().any(|p| p.id == meta.id) {
+                                        plugin_widgets.push(meta);
+                                    }
+                                    frame.pending_direct_plugins.push(PendingDirectPlugin {
+                                        sec,
+                                        object_attrs: attrs,
+                                        plugin_id,
+                                    });
                                 } else if saw_body {
-                                    frame.flush_section();
+                                    frame.flush_section(&mut plugin_widgets);
+                                    apply_plugin_attr_overrides(&mut sec, &attrs);
+                                    merge_plugin_meta_attrs(&mut meta.attrs, &attrs);
+                                    if !plugin_widgets.iter().any(|p| p.id == meta.id) {
+                                        plugin_widgets.push(meta);
+                                    } else if let Some(existing) =
+                                        plugin_widgets.iter_mut().find(|p| p.id == plugin_id)
+                                    {
+                                        merge_plugin_meta_attrs(&mut existing.attrs, &attrs);
+                                    }
                                     frame.sections.push(sec);
                                 }
                             }
@@ -735,7 +819,7 @@ pub fn parse_layout_template_with_dirs(
                             });
                         }
                     } else if saw_body {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         let standalone_cell = CellDef {
                             id: obj_id.clone(),
                             slot: obj_type,
@@ -834,7 +918,7 @@ pub fn parse_layout_template_with_dirs(
                             });
                         }
                     } else if saw_body {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         let tok = non_empty_attr(&attrs, "token");
                         frame.sections.push(SectionDef {
                             id: non_empty_attr(&attrs, "id"),
@@ -896,7 +980,7 @@ pub fn parse_layout_template_with_dirs(
                         if let Some(cell) = frame.current_cell.as_mut() {
                             cell.children.push(br_sec);
                         } else {
-                            frame.flush_section();
+                            frame.flush_section(&mut plugin_widgets);
                             frame.sections.push(br_sec);
                         }
                     }
@@ -975,7 +1059,7 @@ pub fn parse_layout_template_with_dirs(
                             });
                         }
                     } else if let Some(frame) = stack.last_mut() {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                         if self_closing {
                             frame.sections.push(sec);
                         } else {
@@ -997,7 +1081,7 @@ pub fn parse_layout_template_with_dirs(
                 "table" => {
                     if stack.len() > 1 && stack.last().is_some_and(|f| f.is_nested_table) {
                         if let Some(mut child) = stack.pop() {
-                            child.flush_section();
+                            child.flush_section(&mut plugin_widgets);
                             if let Some(parent_cell) =
                                 stack.last_mut().and_then(|f| f.current_cell.as_mut())
                             {
@@ -1009,7 +1093,7 @@ pub fn parse_layout_template_with_dirs(
                 "td" | "th" | "col" => {
                     while stack.len() > 1 && stack.last().is_some_and(|f| !f.is_nested_table) {
                         if let Some(mut child) = stack.pop() {
-                            child.flush_section();
+                            child.flush_section(&mut plugin_widgets);
                             if let Some(parent_cell) =
                                 stack.last_mut().and_then(|f| f.current_cell.as_mut())
                             {
@@ -1028,13 +1112,13 @@ pub fn parse_layout_template_with_dirs(
                 }
                 "row" => {
                     if let Some(frame) = stack.last_mut() {
-                        frame.flush_section();
+                        frame.flush_section(&mut plugin_widgets);
                     }
                 }
                 "tbody" | "thead" | "tfoot" => {
                     if let Some(frame) = stack.last_mut() {
                         if frame.current_cell.is_none() {
-                            frame.flush_section();
+                            frame.flush_section(&mut plugin_widgets);
                         }
                     }
                 }
@@ -1057,7 +1141,7 @@ pub fn parse_layout_template_with_dirs(
                     {
                         if stack.len() > 1 && stack.last().is_some_and(|f| !f.is_nested_table) {
                             if let Some(mut child) = stack.pop() {
-                                child.flush_section();
+                                child.flush_section(&mut plugin_widgets);
                                 if let Some(parent_cell) =
                                     stack.last_mut().and_then(|f| f.current_cell.as_mut())
                                 {
@@ -1065,7 +1149,7 @@ pub fn parse_layout_template_with_dirs(
                                 }
                             }
                         } else if let Some(frame) = stack.last_mut() {
-                            frame.flush_section();
+                            frame.flush_section(&mut plugin_widgets);
                         }
                     }
                 }
@@ -1087,7 +1171,7 @@ pub fn parse_layout_template_with_dirs(
 
     while stack.len() > 1 {
         if let Some(mut child) = stack.pop() {
-            child.flush_section();
+            child.flush_section(&mut plugin_widgets);
             if let Some(parent_cell) = stack.last_mut().and_then(|f| f.current_cell.as_mut()) {
                 parent_cell.children.extend(child.sections);
             } else if let Some(parent) = stack.last_mut() {
@@ -1096,7 +1180,7 @@ pub fn parse_layout_template_with_dirs(
         }
     }
     if let Some(mut root) = stack.pop() {
-        root.flush_section();
+        root.flush_section(&mut plugin_widgets);
         body.sections = root.sections;
     }
 
@@ -1404,6 +1488,65 @@ pub fn parse_plugin_fragment(
     };
 
     (sec, meta)
+}
+
+/// Applies explicit layout/style attribute overrides (from an enclosing `<tbody>`
+/// or `<object type="plugin" ... />`) onto a parsed plugin [`SectionDef`].
+fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)]) {
+    if let Some(raw) = html_attr(attrs, "border") {
+        sec.border = parse_section_border(Some(raw));
+    }
+    if html_attr(attrs, "height").is_some() || html_attr(attrs, "flex").is_some() {
+        sec.height = parse_size_spec(html_attr(attrs, "height"), html_attr(attrs, "flex"));
+    }
+    if let Some(v) = html_attr(attrs, "min-height").and_then(|v| v.trim().parse::<u16>().ok()) {
+        sec.min_height = Some(v);
+    }
+    if html_attr(attrs, "max-height").is_some() {
+        sec.max_height = parse_optional_size(html_attr(attrs, "max-height"));
+    }
+    if html_attr(attrs, "expanded-max-height").is_some() {
+        sec.expanded_max_height = parse_optional_size(html_attr(attrs, "expanded-max-height"));
+    }
+    if let Some(a) = extract_html_align(attrs) {
+        sec.align = Some(a);
+    }
+    if let Some(v) = non_empty_attr(attrs, "data-if") {
+        sec.data_if = Some(v);
+    }
+    if let Some(v) = non_empty_attr(attrs, "token").or_else(|| non_empty_attr(attrs, "color-token"))
+    {
+        sec.token = Some(v);
+    }
+    if let Some(v) =
+        parse_tint_percent(html_attr(attrs, "tint").or_else(|| html_attr(attrs, "tint-opacity")))
+    {
+        sec.tint = Some(v);
+    }
+    if let Some(v) = non_empty_attr(attrs, "tint-color") {
+        sec.tint_color = Some(v);
+    }
+}
+
+/// Merges explicit layout/style attributes into [`PluginWidgetMeta::attrs`],
+/// skipping structural tags (`id`, `type`, `name`, `src`, `data`, `width`).
+fn merge_plugin_meta_attrs(meta_attrs: &mut Vec<(String, String)>, attrs: &[(String, String)]) {
+    for (k, v) in attrs {
+        if matches!(
+            k.to_ascii_lowercase().as_str(),
+            "id" | "type" | "name" | "src" | "data" | "width"
+        ) {
+            continue;
+        }
+        if let Some(existing) = meta_attrs
+            .iter_mut()
+            .find(|(ek, _)| ek.eq_ignore_ascii_case(k))
+        {
+            existing.1 = v.clone();
+        } else {
+            meta_attrs.push((k.clone(), v.clone()));
+        }
+    }
 }
 
 /// Assigns deterministic `tint_id` values (`"body"`, explicit lowercase `id`, or
@@ -2009,5 +2152,99 @@ pub fn load_themeedit_layout_with_fallback(
                 "ThemeEdit layout '{name}' error ({err}); fell back to built-in default"
             )),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_temp_plugin(dir: &std::path::Path, file_name: &str, html: &str) {
+        let plugins_dir = dir.join("plugins");
+        std::fs::create_dir_all(&plugins_dir).unwrap();
+        std::fs::write(plugins_dir.join(file_name), html).unwrap();
+    }
+
+    #[test]
+    fn tbody_plugin_merges_border_and_precedence() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bashmenu_parser_plugin_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        write_temp_plugin(
+            &tmp,
+            "otd.html",
+            r#"<div id="otd" height="3" tint="0%" token="text"><p>Hello</p></div>"#,
+        );
+        write_temp_plugin(
+            &tmp,
+            "sys.html",
+            r#"<div id="sys" height="auto"><p>Sys</p></div>"#,
+        );
+
+        // 1. Single <object type="plugin"> inside <tbody id="plugins" width="auto" border="theme">
+        //    collapses into the plugin section with border=Theme, id="otd" (not "plugins"),
+        //    preserves div height="3" (since tbody omitted height), and exposes border in meta.attrs.
+        let html_single = r#"
+        <html><body><table>
+          <tbody id="plugins" width="auto" border="theme">
+            <object type="plugin" name="otd.html" />
+          </tbody>
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("test", html_single, Some(&tmp), None).unwrap();
+        assert_eq!(tpl.body.sections.len(), 1);
+        let sec = &tpl.body.sections[0];
+        assert_eq!(sec.id.as_deref(), Some("otd"));
+        assert_eq!(sec.plugin_widget_id.as_deref(), Some("otd"));
+        assert_eq!(sec.border, SectionBorder::Theme);
+        assert_eq!(sec.height, SizeSpec::Fixed(3));
+        assert_eq!(sec.tint, Some(0));
+        let meta = tpl.plugin_widgets.iter().find(|p| p.id == "otd").unwrap();
+        assert!(meta
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "border" && v == "theme"));
+        assert!(!meta.attrs.iter().any(|(k, _)| k == "id" || k == "width"));
+
+        // 2. <object> overrides <tbody>, and explicit <tbody height="auto"> overrides <div height="3">.
+        let html_override = r#"
+        <html><body><table>
+          <tbody id="plugins" height="auto" border="theme">
+            <object type="plugin" name="otd.html" border="none" tint="25%" />
+          </tbody>
+        </table></body></html>"#;
+        let tpl2 =
+            parse_layout_template_with_dirs("test2", html_override, Some(&tmp), None).unwrap();
+        let sec2 = &tpl2.body.sections[0];
+        assert_eq!(sec2.border, SectionBorder::None);
+        assert_eq!(sec2.height, SizeSpec::Auto);
+        assert_eq!(sec2.tint, Some(25));
+        let meta2 = tpl2.plugin_widgets.iter().find(|p| p.id == "otd").unwrap();
+        assert!(meta2
+            .attrs
+            .iter()
+            .any(|(k, v)| k == "border" && v == "none"));
+        assert!(meta2.attrs.iter().any(|(k, v)| k == "tint" && v == "25%"));
+
+        // 3. Multiple <object type="plugin"> inside one <tbody id="plugins" border="theme">
+        //    keep one outer <tbody> border and wrap both plugins as nested children.
+        let html_multi = r#"
+        <html><body><table>
+          <tbody id="plugins" border="theme">
+            <object type="plugin" name="otd.html" />
+            <object type="plugin" name="sys.html" />
+          </tbody>
+        </table></body></html>"#;
+        let tpl3 = parse_layout_template_with_dirs("test3", html_multi, Some(&tmp), None).unwrap();
+        assert_eq!(tpl3.body.sections.len(), 1);
+        let outer = &tpl3.body.sections[0];
+        assert_eq!(outer.id.as_deref(), Some("plugins"));
+        assert_eq!(outer.border, SectionBorder::Theme);
+        assert!(outer.has_nested_children());
+        let meta_otd3 = tpl3.plugin_widgets.iter().find(|p| p.id == "otd").unwrap();
+        assert!(!meta_otd3.attrs.iter().any(|(k, _)| k == "border"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
