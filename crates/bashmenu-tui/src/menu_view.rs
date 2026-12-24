@@ -7109,8 +7109,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        let mut view = MenuView::new(schema, styles, false, "| Status |".to_string())
-            .with_layout(layout);
+        let mut view =
+            MenuView::new(schema, styles, false, "| Status |".to_string()).with_layout(layout);
         view.record_token_regions = true;
 
         let area = Rect::new(0, 0, 80, 12);
