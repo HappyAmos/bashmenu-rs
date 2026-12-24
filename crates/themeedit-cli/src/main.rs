@@ -5384,13 +5384,8 @@ mod tests {
         )
         .map(|(k, ..)| k);
         assert_eq!(clock_hit, Some("title"));
-        let clock_ex_hit = themeedit_cli::hit_test_menu_preview_ex(
-            area.x + 20,
-            area.y + 2,
-            area,
-            &styles,
-            &tpl,
-        );
+        let clock_ex_hit =
+            themeedit_cli::hit_test_menu_preview_ex(area.x + 20, area.y + 2, area, &styles, &tpl);
         assert!(
             matches!(
                 clock_ex_hit,

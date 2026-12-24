@@ -5487,7 +5487,8 @@ mod tint_ui_tests {
             </tbody>
             <tbody id="menu" flex="1"></tbody>
         </table></body></html>"##;
-        let clock_tpl = bashmenu_tui::parse_layout_template("with-clock", clock_html).expect("parse");
+        let clock_tpl =
+            bashmenu_tui::parse_layout_template("with-clock", clock_html).expect("parse");
         let meta = clock_tpl.clock_widget_meta().expect("clock detected");
         state.sync_widget_tokens(Some(&meta));
         assert!(state.has_widget_tokens());

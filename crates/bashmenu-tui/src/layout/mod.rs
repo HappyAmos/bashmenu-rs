@@ -691,28 +691,24 @@ fn resolve_clock_settings<'a>(
         .or_else(|| cell.object_attrs.get("format").map(String::as_str))
         .map(|v| v.trim().eq_ignore_ascii_case("12h"))
         .unwrap_or(false);
-    let show_seconds = wc
-        .and_then(|c| c.seconds)
-        .unwrap_or_else(|| {
-            cell.object_attrs
-                .get("seconds")
-                .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
-                .unwrap_or(true)
-        });
+    let show_seconds = wc.and_then(|c| c.seconds).unwrap_or_else(|| {
+        cell.object_attrs
+            .get("seconds")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+            .unwrap_or(true)
+    });
     let blink = wc.and_then(|c| c.blink).unwrap_or_else(|| {
         cell.object_attrs
             .get("blink")
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
             .unwrap_or(true)
     });
-    let font_attr = wc
-        .and_then(|c| c.font.as_deref())
-        .or_else(|| {
-            cell.object_attrs
-                .get("font")
-                .or_else(|| cell.object_attrs.get("style"))
-                .map(String::as_str)
-        });
+    let font_attr = wc.and_then(|c| c.font.as_deref()).or_else(|| {
+        cell.object_attrs
+            .get("font")
+            .or_else(|| cell.object_attrs.get("style"))
+            .map(String::as_str)
+    });
     let font = crate::big_font::BigFontStyle::parse_or_default(
         font_attr,
         crate::big_font::BigFontStyle::Led,
@@ -1216,7 +1212,11 @@ fn render_big_object_cell(
             let now = bashmenu_core::current_local_clock();
             let time_str = now.format_time(clock.use_12h, clock.show_seconds, false);
             let hide_colons = clock.blink && now.second % 2 == 1;
-            let date_rows: u16 = if clock.show_date && rect.height >= 4 { 1 } else { 0 };
+            let date_rows: u16 = if clock.show_date && rect.height >= 4 {
+                1
+            } else {
+                0
+            };
             let clock_h = rect.height.saturating_sub(date_rows);
             let lines = crate::big_font::render_big_text_fit_with_blink(
                 &time_str,
