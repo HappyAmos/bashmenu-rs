@@ -17,7 +17,6 @@ games=(
     "moon-buggy"
     "nethack-console"
     "bsdgames"
-    "asteroids"
 )
 
 # Function to check whether a game is already installed
@@ -31,12 +30,6 @@ is_game_installed() {
                     return 0
                 fi
             done
-            return 1
-            ;;
-        asteroids)
-            if [ -x "/usr/local/bin/asteroids" ] || command -v asteroids &>/dev/null; then
-                return 0
-            fi
             return 1
             ;;
         nethack-console)
@@ -77,14 +70,6 @@ for game in "${games[@]}"; do
         echo "Game '$game' is already installed."
     else
         echo "Installing game '$game'..."
-        if [ "$game" = "asteroids" ]; then
-            if [ -f "$SCRIPT_DIR/asteroids.sh" ]; then
-                bash "$SCRIPT_DIR/asteroids.sh"
-            else
-                echo "Error: $SCRIPT_DIR/asteroids.sh not found." >&2
-            fi
-            continue
-        fi
 
         if [ "$IS_TERMUX" = true ] && command -v pkg &>/dev/null; then
             pkg_name="$game"

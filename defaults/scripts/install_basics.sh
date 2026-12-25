@@ -372,7 +372,7 @@ for pkg in "${PACKAGES[@]}"; do
         continue
     fi
 
-    # Fallback: check for package-specific script in scripts/ (e.g. install_node.sh)
+    # Fallback: check for a package-specific install_<pkg>.sh script in scripts/
     FALLBACK_SCRIPT="$SCRIPT_DIR/install_${pkg}.sh"
     if [ -f "$FALLBACK_SCRIPT" ]; then
         echo "  [!] Package manager failed for $pkg. Trying fallback installer: install_${pkg}.sh..."

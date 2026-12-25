@@ -72,16 +72,34 @@ CONFIG_FILE="${BASHMENU_DIR}/bashmenu.yml"
 CFG_BROWSER=""
 
 if [ -f "$CONFIG_FILE" ]; then
-    CFG_BROWSER="$(python3 -c "
-import yaml
-try:
-    with open('$CONFIG_FILE') as f:
-        d = yaml.safe_load(f) or {}
-    val = d.get('settings', {}).get('browser', '') or ''
-    print(val.strip())
-except Exception:
-    pass
-" 2>/dev/null || true)"
+    CFG_BROWSER="$(awk '
+        /^settings:[[:space:]]*(#.*)?$/ { in_settings = 1; child_indent = -1; next }
+        in_settings && /^[^[:space:]#]/ { in_settings = 0; next }
+        in_settings && /^[[:space:]]*($|#)/ { next }
+        in_settings {
+            match($0, /^[[:space:]]+/)
+            indent = RLENGTH
+            if (child_indent < 0) child_indent = indent
+            if (indent == child_indent && $0 ~ /^[[:space:]]+browser:[[:space:]]*/) {
+                val = $0
+                sub(/^[[:space:]]+browser:[[:space:]]*/, "", val)
+                if (val ~ /^"/) {
+                    sub(/^"/, "", val)
+                    sub(/"[[:space:]]*(#.*)?$/, "", val)
+                } else if (val ~ /^'\''/) {
+                    sub(/^'\''/, "", val)
+                    sub(/'\''[[:space:]]*(#.*)?$/, "", val)
+                } else {
+                    sub(/[[:space:]]+#.*$/, "", val)
+                    sub(/[[:space:]]+$/, "", val)
+                }
+                if (val != "" && val != "null" && val != "~") {
+                    print val
+                }
+                exit
+            }
+        }
+    ' "$CONFIG_FILE" 2>/dev/null || true)"
 fi
 
 # Helper to attempt launching a browser binary
@@ -98,17 +116,22 @@ try_launch() {
     fi
 }
 
-# Known Terminal / Console browser candidates in priority order
-KNOWN_TTY_BROWSERS=(
-    "$HOME/.local/bin/brow6el"
+# Graphical / pixel-capable terminal browsers in priority order
+KNOWN_GRAPHICAL_TTY_BROWSERS=(
+    "$HOME/.local/bin/terminal-browser"
     terminal-browser
+    "$HOME/.local/bin/brow6el"
     brow6el
+    carbonyl
+)
+
+# Text-only terminal / console browser candidates in priority order
+KNOWN_TEXT_TTY_BROWSERS=(
     links
     links2
     lynx
     w3m
     elinks
-    carbonyl
     edbrowse
 )
 
@@ -141,18 +164,23 @@ KNOWN_GUI_BROWSERS=(
 
 # Function: Launch in TTY / Console mode
 launch_tty_mode() {
-    # Check system default CLI alternative (Debian/Ubuntu/etc.)
+    # Prefer graphical/pixel-capable terminal browsers over text-only ones
+    for tb in "${KNOWN_GRAPHICAL_TTY_BROWSERS[@]}"; do
+        try_launch "$tb" || true
+    done
+
+    # Check system default CLI alternative (Debian/Ubuntu/etc., usually lynx/w3m)
     if command -v www-browser >/dev/null 2>&1; then
         try_launch www-browser || true
     fi
 
-    # Check known terminal browser candidates
-    for tb in "${KNOWN_TTY_BROWSERS[@]}"; do
+    # Fallback to text-only terminal browser candidates
+    for tb in "${KNOWN_TEXT_TTY_BROWSERS[@]}"; do
         try_launch "$tb" || true
     done
 
     echo "Error: No terminal/console web browser could be found or launched." >&2
-    echo "Please install a terminal browser (e.g., brow6el, links, lynx, w3m, elinks)." >&2
+    echo "Please install a terminal browser (e.g., terminal-browser, brow6el, links, lynx, w3m, elinks)." >&2
     exit 1
 }
 
