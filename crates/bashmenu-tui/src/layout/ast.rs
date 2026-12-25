@@ -471,14 +471,16 @@ pub struct TintableRegionMeta {
 /// Metadata for an `<object type="plugin" ... />` fragment discovered in a [`LayoutTemplate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginWidgetMeta {
-    /// Plugin identifier (`<div id="...">` or fallback filename stem, e.g. `"otd"`).
+    /// Plugin identifier (`<div id="...">` or fallback folder name, e.g. `"otd"`).
     pub id: String,
-    /// Fragment filename from `name="..."` / `src="..."` (e.g. `"otd.html"`).
+    /// Plugin folder name from `name="..."` / `src="..."` (e.g. `"otd"`).
     pub name: String,
     /// Ordered attributes declared on the plugin fragment's root `<div>` wrapper (excluding `id`).
     pub attrs: Vec<(String, String)>,
     /// Script commands discovered inside `{plugin:...}` placeholders within the fragment.
     pub scripts: Vec<String>,
+    /// Canonical directory containing the resolved plugin bundle (for safe `{plugin_dir}` expansion).
+    pub plugin_dir: Option<std::path::PathBuf>,
 }
 
 /// Compiled, immutable HTML TUI layout template ready for per-frame binding.
@@ -536,6 +538,7 @@ impl LayoutTemplate {
                     out.push(bashmenu_core::HtmlPluginCommand {
                         script: trimmed.to_string(),
                         refresh_secs,
+                        plugin_dir: pw.plugin_dir.clone(),
                     });
                 }
             }

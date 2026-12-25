@@ -1333,23 +1333,37 @@ pub fn natural_section_content_height_for_width(
                         .saturating_sub(sec.padding.horizontal_overhead())
                         .saturating_sub(row.padding.horizontal_overhead())
                 });
-                let row_h = row
-                    .cells
-                    .iter()
-                    .map(|c| {
-                        let cw = match (row_w, c.width) {
-                            (Some(rw), SizeSpec::Fixed(fw)) => Some(fw.min(rw)),
-                            (Some(rw), SizeSpec::Percent(p)) => {
-                                Some(((rw as u32 * p as u32) / 100) as u16)
-                            }
-                            (Some(rw), _) => Some(rw),
-                            (None, _) => None,
-                        };
-                        cell_height(c, styles, text_ctx, cw)
-                    })
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(row.padding.vertical_overhead());
+                let row_h = match row_w {
+                    Some(rw) if rw > 0 => {
+                        let solved = solver::solve_row_cells_2d_with_ctx(
+                            ratatui::layout::Rect::new(0, 0, rw, 1),
+                            &row.cells,
+                            bashmenu_core::TextDir::Ltr,
+                            styles,
+                            text_ctx,
+                        );
+                        solved
+                            .into_iter()
+                            .map(|(idx, rect)| {
+                                cell_height(&row.cells[idx], styles, text_ctx, Some(rect.width))
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    }
+                    Some(_) => row
+                        .cells
+                        .iter()
+                        .map(|c| cell_height(c, styles, text_ctx, Some(0)))
+                        .max()
+                        .unwrap_or(0),
+                    None => row
+                        .cells
+                        .iter()
+                        .map(|c| cell_height(c, styles, text_ctx, None))
+                        .max()
+                        .unwrap_or(0),
+                }
+                .saturating_add(row.padding.vertical_overhead());
                 acc.saturating_add(row_h)
             })
             .saturating_add(sec.padding.vertical_overhead()),
@@ -5353,14 +5367,14 @@ mod note_layout_tests {
     #[test]
     fn plugin_object_fragment_injection_and_overrides() {
         let tmp = std::env::temp_dir().join("bashmenu_plugin_fragment_test");
-        let plugins_dir = tmp.join("plugins");
+        let plugin_dir = tmp.join("plugins").join("otd");
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&plugins_dir).expect("create plugins dir");
+        std::fs::create_dir_all(&plugin_dir).expect("create plugin dir");
         std::fs::write(
-            plugins_dir.join("otd.html"),
+            plugin_dir.join("otd.html"),
             r#"<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
   <br/>
-  <p>{plugin:{scripts}/otd.sh}</p>
+  <p>{plugin:{plugin_dir}/otd.sh}</p>
   <br/>
 </div>"#,
         )
@@ -5369,7 +5383,7 @@ mod note_layout_tests {
         let layout_html = r##"<!DOCTYPE html>
 <html><body><table>
   <tbody id="menu" flex="1"></tbody>
-  <object type="plugin" name="otd.html"/>
+  <object type="plugin" name="otd"/>
 </table></body></html>"##;
         let tpl = parse_layout_template_with_dirs("plugin-test", layout_html, Some(&tmp), None)
             .expect("parse layout with plugin");
@@ -5378,7 +5392,7 @@ mod note_layout_tests {
         assert_eq!(tpl.plugin_widgets().len(), 1);
         let pw = &tpl.plugin_widgets()[0];
         assert_eq!(pw.id, "otd");
-        assert_eq!(pw.name, "otd.html");
+        assert_eq!(pw.name, "otd");
         assert_eq!(
             pw.attrs,
             vec![
@@ -5388,7 +5402,10 @@ mod note_layout_tests {
                 ("refresh".to_string(), "3600".to_string()),
             ]
         );
-        assert_eq!(pw.scripts, vec!["{scripts}/otd.sh".to_string()]);
+        let canon_dir = plugin_dir.canonicalize().expect("canonicalize plugin dir");
+        assert_eq!(pw.plugin_dir.as_deref(), Some(canon_dir.as_path()));
+        let expected_script = "{plugin_dir:otd}/otd.sh".to_string();
+        assert_eq!(pw.scripts, vec![expected_script.clone()]);
 
         // Plugin sections are excluded from Colors -> Tinted (kept separated under Widgets:)
         assert!(tpl.tintable_regions().is_empty());
@@ -5397,7 +5414,7 @@ mod note_layout_tests {
         let otd_sec = tpl.section_by_id("otd").expect("otd section");
         let mut outputs = std::collections::HashMap::new();
         outputs.insert(
-            "{scripts}/otd.sh".to_string(),
+            expected_script.clone(),
             vec![
                 "Line 1".to_string(),
                 "Line 2".to_string(),
@@ -5419,7 +5436,8 @@ mod note_layout_tests {
         );
         let cmds = tpl.plugin_commands(Some(&wp_map));
         assert_eq!(cmds.len(), 1);
-        assert_eq!(cmds[0].script, "{scripts}/otd.sh");
+        assert_eq!(cmds[0].script, expected_script);
+        assert_eq!(cmds[0].plugin_dir.as_deref(), Some(canon_dir.as_path()));
         assert_eq!(cmds[0].refresh_secs, 900);
 
         let _ = std::fs::remove_dir_all(&tmp);

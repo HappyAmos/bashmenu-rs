@@ -2435,12 +2435,7 @@ impl MenuView {
 
         let styles_for_measure = self.styles.clone();
         let plugin_outputs_for_measure = self.plugin_outputs.clone();
-        let config_for_measure = self.config.clone();
-        let safe_macro_ctx_for_measure = MacroContext::new(&config_for_measure)
-            .with_home_dir(self.cached_home_dir.clone())
-            .with_dev_dir(self.cached_dev_dir.clone())
-            .with_version(self.cached_version.clone())
-            .with_allow_command_macros(false);
+        let safe_macro_ctx_for_measure = macro_ctx.clone().with_allow_command_macros(false);
         let layout_text_ctx_for_measure = crate::layout::LayoutTextContext {
             macro_ctx: Some(&safe_macro_ctx_for_measure),
             plugin_outputs: Some(&plugin_outputs_for_measure),
@@ -3565,11 +3560,7 @@ impl MenuView {
                         } else {
                             String::new()
                         };
-                        let safe_macro_ctx = MacroContext::new(&self.config)
-                            .with_home_dir(self.cached_home_dir.clone())
-                            .with_dev_dir(self.cached_dev_dir.clone())
-                            .with_version(self.cached_version.clone())
-                            .with_allow_command_macros(false);
+                        let safe_macro_ctx = macro_ctx.clone().with_allow_command_macros(false);
                         let layout_text_ctx = crate::layout::LayoutTextContext {
                             menu_title: Some(menu_title_text),
                             menu_item: Some(menu_item_text),

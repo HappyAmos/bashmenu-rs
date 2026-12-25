@@ -368,6 +368,67 @@ impl TerminalGuard {
     where
         F: FnOnce(&mut Frame<'_>),
     {
+        self.draw_with_fb_overlays_inner(
+            overlays,
+            clear_missing_tints,
+            capture_last_buffer,
+            true,
+            render_callback,
+        )
+    }
+
+    /// Renders a frame without syncing Kitty/Ghostty wallpaper, used inside
+    /// transition/animation loops after pre-loop wallpaper sync.
+    fn draw_with_fb_overlays_no_wp_sync<F>(
+        &mut self,
+        overlays: &[crate::framebuffer::FbInlineOverlay<'_>],
+        clear_missing_tints: bool,
+        capture_last_buffer: bool,
+        render_callback: F,
+    ) -> io::Result<()>
+    where
+        F: FnOnce(&mut Frame<'_>),
+    {
+        self.draw_with_fb_overlays_inner(
+            overlays,
+            clear_missing_tints,
+            capture_last_buffer,
+            false,
+            render_callback,
+        )
+    }
+
+    /// Returns `Color::Reset` when a wallpaper is active so transitions clear
+    /// to transparent cells instead of flashing opaque `Color::Black`.
+    fn transition_clear_bg(&self) -> Color {
+        let has_wp = self
+            .fb_device
+            .as_ref()
+            .is_some_and(|fb| fb.has_active_wallpaper())
+            || self
+                .kitty_wallpaper
+                .as_ref()
+                .is_some_and(|kw| kw.has_active_wallpaper());
+        if has_wp {
+            Color::Reset
+        } else {
+            Color::Black
+        }
+    }
+
+    /// Shared implementation for [`Self::draw_with_fb_overlays_and_tint_policy`]
+    /// and [`Self::draw_with_fb_overlays_no_wp_sync`].
+    fn draw_with_fb_overlays_inner<F>(
+        &mut self,
+        overlays: &[crate::framebuffer::FbInlineOverlay<'_>],
+        clear_missing_tints: bool,
+        capture_last_buffer: bool,
+        sync_wallpaper: bool,
+        render_callback: F,
+    ) -> io::Result<()>
+    where
+        F: FnOnce(&mut Frame<'_>),
+    {
         let has_fb = self.fb_device.is_some();
         if !has_fb {
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026h\x1b[0m");
@@ -422,9 +483,11 @@ impl TerminalGuard {
             // Sync Kitty/Ghostty wallpaper AFTER `terminal.draw()` so any
             // `\x1b[2J` emitted by Ratatui's `autoresize()` on window resize
             // or maximize happens before the `z=-1` wallpaper is placed.
-            if let Some(ref mut kw) = self.kitty_wallpaper {
-                if let Some((w, h)) = drawn_size {
-                    kw.sync_to_writer(self.terminal.backend_mut(), w, h);
+            if sync_wallpaper {
+                if let Some(ref mut kw) = self.kitty_wallpaper {
+                    if let Some((w, h)) = drawn_size {
+                        kw.sync_to_writer(self.terminal.backend_mut(), w, h);
+                    }
                 }
             }
             let _ = self.terminal.backend_mut().write_all(b"\x1b[?2026l");
@@ -465,6 +528,7 @@ impl TerminalGuard {
             if let Some(ref tints) = frame_tints {
                 fb.set_wallpaper_tints(tints);
             }
+            fb.prepare_wallpaper_tints(size.width, size.height);
         } else if let Some(ref mut kw) = self.kitty_wallpaper {
             if let Some(ref tints) = frame_tints {
                 kw.set_tints(tints);
@@ -478,15 +542,17 @@ impl TerminalGuard {
         } else {
             ColorTier::detect()
         };
-        let steps = if effect == TransitionEffect::Fade
+        let steps = if (effect == TransitionEffect::Fade
             && tier != ColorTier::Color8
-            && tier != ColorTier::Color16
+            && tier != ColorTier::Color16)
+            || matches!(effect, TransitionEffect::Shatter | TransitionEffect::Vortex)
         {
             7
         } else {
             8
         };
 
+        let clear_bg = self.transition_clear_bg();
         let vp = Rect::new(0, 0, size.width, size.height);
         let black_bg = matches!(
             effect,
@@ -495,15 +561,15 @@ impl TerminalGuard {
                 | TransitionEffect::Crt
                 | TransitionEffect::Glitch
         )
-        .then(|| build_cleared_buffer(vp));
+        .then(|| build_cleared_buffer_with_bg(vp, clear_bg));
         let particles = matches!(effect, TransitionEffect::Shatter | TransitionEffect::Vortex)
             .then(|| extract_modal_particles(&snapshot, vp, vp));
 
         let mut pacer = TransitionPacer::new(speed.total_duration_in(), steps);
         while let Some((fraction, frame_idx, is_final)) = pacer.next_frame(Instant::now()) {
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
-                apply_transition_in_frame_cached(
+            let _ = self.draw_with_fb_overlays_no_wp_sync(&[], false, false, |f| {
+                apply_transition_in_frame_with_bg(
                     effect,
                     tier,
                     &snapshot,
@@ -511,6 +577,7 @@ impl TerminalGuard {
                     fraction,
                     frame_idx,
                     is_final,
+                    clear_bg,
                     black_bg.as_ref(),
                     particles.as_deref(),
                 );
@@ -525,6 +592,11 @@ impl TerminalGuard {
         }
         self.last_drawn_buffer = Some(snapshot);
         Ok(())
+    }
+
+    /// Returns a clone of the last rendered UI buffer, if available.
+    pub fn last_drawn_buffer_clone(&self) -> Option<Buffer> {
+        self.last_drawn_buffer.clone()
     }
 
     /// Draws a transition-out sequence (ramp-down/curtain close) before
@@ -554,20 +626,39 @@ impl TerminalGuard {
         // `draw_with_transition_out` renders into an offscreen snapshot;
         // drain any pending tints so they don't leak if the loop exits early.
         let _ = crate::wallpaper::take_frame_tints();
+        self.draw_snapshot_with_transition_out(effect, speed, snapshot)
+    }
+
+    /// Draws a transition-out sequence using an already-captured `snapshot` buffer.
+    pub fn draw_snapshot_with_transition_out(
+        &mut self,
+        effect: TransitionEffect,
+        speed: TransitionSpeed,
+        snapshot: Buffer,
+    ) -> io::Result<()> {
+        if effect == TransitionEffect::None || effect == TransitionEffect::Instant {
+            return Ok(());
+        }
+        let size = self.terminal.size()?;
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
+        }
         let tier = if self.fb_device.is_some() {
             ColorTier::TrueColor
         } else {
             ColorTier::detect()
         };
-        let steps = if effect == TransitionEffect::Fade
+        let steps = if (effect == TransitionEffect::Fade
             && tier != ColorTier::Color8
-            && tier != ColorTier::Color16
+            && tier != ColorTier::Color16)
+            || matches!(effect, TransitionEffect::Shatter | TransitionEffect::Vortex)
         {
             7
         } else {
             8
         };
 
+        let clear_bg = self.transition_clear_bg();
         let vp = Rect::new(0, 0, size.width, size.height);
         let black_bg = matches!(
             effect,
@@ -576,7 +667,7 @@ impl TerminalGuard {
                 | TransitionEffect::Crt
                 | TransitionEffect::Glitch
         )
-        .then(|| build_cleared_buffer(vp));
+        .then(|| build_cleared_buffer_with_bg(vp, clear_bg));
         let particles = matches!(effect, TransitionEffect::Shatter | TransitionEffect::Vortex)
             .then(|| extract_modal_particles(&snapshot, vp, vp));
 
@@ -584,8 +675,8 @@ impl TerminalGuard {
         while let Some((progress, frame_idx, is_final)) = pacer.next_frame(Instant::now()) {
             let visible_fraction = (1.0 - progress).clamp(0.0, 1.0);
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
-                apply_transition_out_frame_cached(
+            let _ = self.draw_with_fb_overlays_no_wp_sync(&[], false, false, |f| {
+                apply_transition_out_frame_with_bg(
                     effect,
                     tier,
                     &snapshot,
@@ -593,6 +684,7 @@ impl TerminalGuard {
                     visible_fraction,
                     frame_idx,
                     is_final,
+                    clear_bg,
                     black_bg.as_ref(),
                     particles.as_deref(),
                 );
@@ -972,6 +1064,7 @@ impl TerminalGuard {
                     let inv = (1.0 - progress).clamp(0.0, 1.0);
                     render_modal_vortex_frame(
                         &particles,
+                        &modal_snapshot,
                         target_rect,
                         viewport,
                         inv * inv,
@@ -1064,6 +1157,7 @@ impl TerminalGuard {
                     let inv = (1.0 - progress).clamp(0.0, 1.0);
                     render_modal_vortex_frame(
                         &particles,
+                        &modal_snapshot,
                         source_rect,
                         viewport,
                         1.0 - inv * inv,
@@ -1137,6 +1231,7 @@ impl TerminalGuard {
             let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 render_modal_shatter_frame(
                     &particles,
+                    &modal_snapshot,
                     viewport,
                     spread,
                     &bg_snapshot,
@@ -1199,6 +1294,7 @@ impl TerminalGuard {
             let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 render_modal_shatter_frame(
                     &particles,
+                    &modal_snapshot,
                     viewport,
                     spread,
                     &bg_snapshot,
@@ -1226,7 +1322,8 @@ pub(crate) struct ModalParticle {
     home_y: f32,
     edge_x: f32,
     edge_y: f32,
-    symbol: String,
+    src_x: u16,
+    src_y: u16,
     style: ratatui::style::Style,
     speed_bias: f32,
     is_fill: bool,
@@ -1326,11 +1423,8 @@ pub(crate) fn extract_modal_particles(
                 home_y: y as f32,
                 edge_x,
                 edge_y,
-                symbol: if is_blank {
-                    "·".to_string()
-                } else {
-                    sym.to_string()
-                },
+                src_x: x,
+                src_y: y,
                 style: cell.style(),
                 speed_bias,
                 is_fill: is_blank,
@@ -1347,6 +1441,7 @@ pub(crate) fn extract_modal_particles(
 /// `spread == 1.0` blasts every particle out to the edges of `viewport`.
 pub(crate) fn render_modal_shatter_frame(
     particles: &[ModalParticle],
+    modal_snapshot: &Buffer,
     viewport: Rect,
     spread: f32,
     bg_snapshot: &Buffer,
@@ -1385,7 +1480,7 @@ pub(crate) fn render_modal_shatter_frame(
         } else if eff > 0.76 {
             "*"
         } else {
-            &p.symbol
+            modal_snapshot[(p.src_x, p.src_y)].symbol()
         };
         let mut st = p.style;
         if eff > 0.65 {
@@ -1547,6 +1642,7 @@ pub(crate) fn render_modal_drop_frame(
 /// [`ModalParticle`]s.
 pub(crate) fn render_modal_vortex_frame(
     particles: &[ModalParticle],
+    modal_snapshot: &Buffer,
     region: Rect,
     viewport: Rect,
     spread: f32,
@@ -1585,7 +1681,7 @@ pub(crate) fn render_modal_vortex_frame(
         } else if eff > 0.72 {
             "*"
         } else {
-            &p.symbol
+            modal_snapshot[(p.src_x, p.src_y)].symbol()
         };
         let mut st = p.style;
         if eff > 0.65 {
@@ -1693,20 +1789,20 @@ fn copy_snapshot_to_buffer(snapshot: &Buffer, dst: &mut Buffer) {
     }
 }
 
-/// Blanks a single terminal cell to a black space with empty modifiers.
+/// Blanks a single terminal cell to a cleared space with explicit background.
 #[inline]
-fn clear_cell(cell: &mut Cell) {
+fn clear_cell_with_bg(cell: &mut Cell, bg: Color) {
     cell.set_char(' ');
     cell.set_fg(Color::Black);
-    cell.set_bg(Color::Black);
+    cell.set_bg(bg);
     cell.modifier = Modifier::empty();
 }
 
-/// Allocates a buffer of size `vp` filled with black cleared cells.
-fn build_cleared_buffer(vp: Rect) -> Buffer {
+/// Allocates a buffer of size `vp` filled with cleared cells using `bg`.
+fn build_cleared_buffer_with_bg(vp: Rect, bg: Color) -> Buffer {
     let mut buf = Buffer::empty(vp);
     for cell in buf.content.iter_mut() {
-        clear_cell(cell);
+        clear_cell_with_bg(cell, bg);
     }
     buf
 }
@@ -1727,6 +1823,9 @@ pub(crate) fn apply_transition_in_frame(
     );
 }
 
+/// Applies one transition-in frame using precomputed background/particles and
+/// `Color::Black` as the cleared-cell background.
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_transition_in_frame_cached(
     effect: TransitionEffect,
@@ -1739,9 +1838,48 @@ pub(crate) fn apply_transition_in_frame_cached(
     cached_black_bg: Option<&Buffer>,
     cached_particles: Option<&[ModalParticle]>,
 ) {
-    copy_snapshot_to_buffer(snapshot, dst);
+    apply_transition_in_frame_with_bg(
+        effect,
+        tier,
+        snapshot,
+        dst,
+        fraction,
+        frame_idx,
+        is_final,
+        Color::Black,
+        cached_black_bg,
+        cached_particles,
+    );
+}
+
+/// Applies one transition-in frame using an explicit `clear_bg` (`Color::Reset`
+/// when wallpaper is active, `Color::Black` otherwise).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_transition_in_frame_with_bg(
+    effect: TransitionEffect,
+    tier: ColorTier,
+    snapshot: &Buffer,
+    dst: &mut Buffer,
+    fraction: f32,
+    frame_idx: usize,
+    is_final: bool,
+    clear_bg: Color,
+    cached_black_bg: Option<&Buffer>,
+    cached_particles: Option<&[ModalParticle]>,
+) {
     if is_final || effect == TransitionEffect::None || effect == TransitionEffect::Instant {
+        copy_snapshot_to_buffer(snapshot, dst);
         return;
+    }
+
+    if !matches!(
+        effect,
+        TransitionEffect::Shatter
+            | TransitionEffect::Vortex
+            | TransitionEffect::Crt
+            | TransitionEffect::Glitch
+    ) {
+        copy_snapshot_to_buffer(snapshot, dst);
     }
 
     let w = dst.area.width;
@@ -1755,7 +1893,7 @@ pub(crate) fn apply_transition_in_frame_cached(
                     for x in 0..w {
                         let dither = BAYER_4X4[(y % 4) as usize][(x % 4) as usize];
                         if dither >= threshold {
-                            clear_cell(&mut dst[(x, y)]);
+                            clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                         }
                     }
                 }
@@ -1775,7 +1913,7 @@ pub(crate) fn apply_transition_in_frame_cached(
             for y in 0..h {
                 for x in 0..w {
                     if x < left_bound || x >= right_bound {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -1786,7 +1924,7 @@ pub(crate) fn apply_transition_in_frame_cached(
                 for x in 0..w {
                     let dither = BAYER_4X4[(y % 4) as usize][(x % 4) as usize];
                     if dither >= threshold {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -1799,7 +1937,7 @@ pub(crate) fn apply_transition_in_frame_cached(
                 for y in 0..h {
                     let yi = y as i32;
                     if yi > lead_y {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     } else if yi == lead_y || yi == lead_y - 1 {
                         let cell = &mut dst[(x, y)];
                         let seed = (x as u32)
@@ -1829,7 +1967,7 @@ pub(crate) fn apply_transition_in_frame_cached(
                         if x >= offset && (x - offset) < snap_w && y < snap_h {
                             dst[(x, y)] = snapshot[(x - offset, y)].clone();
                         } else {
-                            clear_cell(&mut dst[(x, y)]);
+                            clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                         }
                     }
                 }
@@ -1845,7 +1983,7 @@ pub(crate) fn apply_transition_in_frame_cached(
                         if x + offset < snap_w && y < snap_h {
                             dst[(x, y)] = snapshot[(x + offset, y)].clone();
                         } else {
-                            clear_cell(&mut dst[(x, y)]);
+                            clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                         }
                     }
                 }
@@ -1857,7 +1995,7 @@ pub(crate) fn apply_transition_in_frame_cached(
             for y in 0..h {
                 if (y % slat_size) >= visible_per_slat {
                     for x in 0..w {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -1872,7 +2010,7 @@ pub(crate) fn apply_transition_in_frame_cached(
                 for x in 0..w {
                     let dx = x.abs_diff(cx);
                     if dx > rx || dy > ry {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -1881,7 +2019,7 @@ pub(crate) fn apply_transition_in_frame_cached(
             let visible_height = ((h as f32) * fraction).round() as u16;
             for y in visible_height..h {
                 for x in 0..w {
-                    clear_cell(&mut dst[(x, y)]);
+                    clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                 }
             }
         }
@@ -1891,7 +2029,7 @@ pub(crate) fn apply_transition_in_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -1904,7 +2042,14 @@ pub(crate) fn apply_transition_in_frame_cached(
                 }
             };
             let inv = (1.0 - fraction).clamp(0.0, 1.0);
-            render_modal_shatter_frame(particles, vp, inv * inv, black_bg, dst);
+            render_modal_shatter_frame(
+                particles,
+                snapshot,
+                vp,
+                0.75 * inv.powf(1.35),
+                black_bg,
+                dst,
+            );
         }
         TransitionEffect::Vortex => {
             let vp = Rect::new(0, 0, w, h);
@@ -1912,7 +2057,7 @@ pub(crate) fn apply_transition_in_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -1925,7 +2070,15 @@ pub(crate) fn apply_transition_in_frame_cached(
                 }
             };
             let inv = (1.0 - fraction).clamp(0.0, 1.0);
-            render_modal_vortex_frame(particles, vp, vp, inv * inv, black_bg, dst);
+            render_modal_vortex_frame(
+                particles,
+                snapshot,
+                vp,
+                vp,
+                0.75 * inv.powf(1.35),
+                black_bg,
+                dst,
+            );
         }
         TransitionEffect::Crt => {
             let vp = Rect::new(0, 0, w, h);
@@ -1933,7 +2086,7 @@ pub(crate) fn apply_transition_in_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -1945,7 +2098,7 @@ pub(crate) fn apply_transition_in_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -1978,6 +2131,9 @@ pub(crate) fn apply_transition_out_frame(
     );
 }
 
+/// Applies one transition-out frame using precomputed background/particles and
+/// `Color::Black` as the cleared-cell background.
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_transition_out_frame_cached(
     effect: TransitionEffect,
@@ -1990,14 +2146,51 @@ pub(crate) fn apply_transition_out_frame_cached(
     cached_black_bg: Option<&Buffer>,
     cached_particles: Option<&[ModalParticle]>,
 ) {
+    apply_transition_out_frame_with_bg(
+        effect,
+        tier,
+        snapshot,
+        dst,
+        visible_fraction,
+        frame_idx,
+        is_final,
+        Color::Black,
+        cached_black_bg,
+        cached_particles,
+    );
+}
+
+/// Applies one transition-out frame using an explicit `clear_bg` (`Color::Reset`
+/// when wallpaper is active, `Color::Black` otherwise).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_transition_out_frame_with_bg(
+    effect: TransitionEffect,
+    tier: ColorTier,
+    snapshot: &Buffer,
+    dst: &mut Buffer,
+    visible_fraction: f32,
+    frame_idx: usize,
+    is_final: bool,
+    clear_bg: Color,
+    cached_black_bg: Option<&Buffer>,
+    cached_particles: Option<&[ModalParticle]>,
+) {
     if is_final {
         for cell in dst.content.iter_mut() {
-            clear_cell(cell);
+            clear_cell_with_bg(cell, clear_bg);
         }
         return;
     }
 
-    copy_snapshot_to_buffer(snapshot, dst);
+    if !matches!(
+        effect,
+        TransitionEffect::Shatter
+            | TransitionEffect::Vortex
+            | TransitionEffect::Crt
+            | TransitionEffect::Glitch
+    ) {
+        copy_snapshot_to_buffer(snapshot, dst);
+    }
     let w = dst.area.width;
     let h = dst.area.height;
     match effect {
@@ -2009,7 +2202,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                     for x in 0..w {
                         let dither = BAYER_4X4[(y % 4) as usize][(x % 4) as usize];
                         if dither >= threshold {
-                            clear_cell(&mut dst[(x, y)]);
+                            clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                         }
                     }
                 }
@@ -2029,7 +2222,7 @@ pub(crate) fn apply_transition_out_frame_cached(
             for y in 0..h {
                 for x in 0..w {
                     if x < left_bound || x >= right_bound {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -2040,7 +2233,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                 for x in 0..w {
                     let dither = BAYER_4X4[(y % 4) as usize][(x % 4) as usize];
                     if dither >= threshold {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -2054,7 +2247,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                 for y in 0..h {
                     let yi = y as i32;
                     if yi < lead_y - 1 {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     } else if yi == lead_y || yi == lead_y - 1 {
                         let cell = &mut dst[(x, y)];
                         let seed = (x as u32)
@@ -2079,7 +2272,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                     if x + shift < snap_w && y < snap_h {
                         dst[(x, y)] = snapshot[(x + shift, y)].clone();
                     } else {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -2093,7 +2286,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                     if x >= shift && (x - shift) < snap_w && y < snap_h {
                         dst[(x, y)] = snapshot[(x - shift, y)].clone();
                     } else {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -2104,7 +2297,7 @@ pub(crate) fn apply_transition_out_frame_cached(
             for y in 0..h {
                 if (y % slat_size) >= visible_per_slat {
                     for x in 0..w {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -2119,7 +2312,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                 for x in 0..w {
                     let dx = x.abs_diff(cx);
                     if dx > rx || dy > ry {
-                        clear_cell(&mut dst[(x, y)]);
+                        clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                     }
                 }
             }
@@ -2128,7 +2321,7 @@ pub(crate) fn apply_transition_out_frame_cached(
             let visible_height = ((h as f32) * visible_fraction).round() as u16;
             for y in visible_height..h {
                 for x in 0..w {
-                    clear_cell(&mut dst[(x, y)]);
+                    clear_cell_with_bg(&mut dst[(x, y)], clear_bg);
                 }
             }
         }
@@ -2138,7 +2331,7 @@ pub(crate) fn apply_transition_out_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -2151,8 +2344,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                 }
             };
             let progress = (1.0 - visible_fraction).clamp(0.0, 1.0);
-            let inv = 1.0 - progress;
-            render_modal_shatter_frame(particles, vp, 1.0 - inv * inv, black_bg, dst);
+            render_modal_shatter_frame(particles, snapshot, vp, progress, black_bg, dst);
         }
         TransitionEffect::Vortex => {
             let vp = Rect::new(0, 0, w, h);
@@ -2160,7 +2352,7 @@ pub(crate) fn apply_transition_out_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -2173,8 +2365,7 @@ pub(crate) fn apply_transition_out_frame_cached(
                 }
             };
             let progress = (1.0 - visible_fraction).clamp(0.0, 1.0);
-            let inv = 1.0 - progress;
-            render_modal_vortex_frame(particles, vp, vp, 1.0 - inv * inv, black_bg, dst);
+            render_modal_vortex_frame(particles, snapshot, vp, vp, progress, black_bg, dst);
         }
         TransitionEffect::Crt => {
             let vp = Rect::new(0, 0, w, h);
@@ -2182,7 +2373,7 @@ pub(crate) fn apply_transition_out_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -2194,7 +2385,7 @@ pub(crate) fn apply_transition_out_frame_cached(
             let black_bg = match cached_black_bg.filter(|b| b.area == vp) {
                 Some(b) => b,
                 None => {
-                    owned_bg = build_cleared_buffer(vp);
+                    owned_bg = build_cleared_buffer_with_bg(vp, clear_bg);
                     &owned_bg
                 }
             };
@@ -2619,14 +2810,14 @@ mod tests {
 
         // At spread = 0.0 (assembled), real modal characters land at their exact home cells
         let mut frame0 = Buffer::empty(viewport);
-        render_modal_shatter_frame(&particles, viewport, 0.0, &bg, &mut frame0);
+        render_modal_shatter_frame(&particles, &modal_snap, viewport, 0.0, &bg, &mut frame0);
         assert_eq!(frame0[(modal_rect.x, modal_rect.y)].symbol(), "┌");
         assert_eq!(frame0[(modal_rect.x + 2, modal_rect.y + 3)].symbol(), "K");
 
         // At spread = 1.0 (exploded to edges), particles have left the modal interior
         // and reached the outer viewport borders
         let mut frame_end = Buffer::empty(viewport);
-        render_modal_shatter_frame(&particles, viewport, 1.0, &bg, &mut frame_end);
+        render_modal_shatter_frame(&particles, &modal_snap, viewport, 1.0, &bg, &mut frame_end);
         assert_eq!(
             frame_end[(modal_rect.x + 2, modal_rect.y + 3)].symbol(),
             "."
@@ -2681,7 +2872,15 @@ mod tests {
         );
 
         let mut vortex_mid = Buffer::empty(viewport);
-        render_modal_vortex_frame(&particles, modal_rect, viewport, 0.5, &bg, &mut vortex_mid);
+        render_modal_vortex_frame(
+            &particles,
+            &modal_snap,
+            modal_rect,
+            viewport,
+            0.5,
+            &bg,
+            &mut vortex_mid,
+        );
 
         let mut glitch_mid = Buffer::empty(viewport);
         render_modal_glitch_frame(

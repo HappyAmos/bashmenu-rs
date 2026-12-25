@@ -23,50 +23,43 @@
 
 | Script | Description |
 | :--- | :--- |
-| `asteroids.sh` | Downloads, compiles, and launches the terminal Asteroids game. |
 | `bsdgames.sh` | Interactive launcher for classic BSD terminal games. |
-| `cheat.sh` | Launcher wrapper for the native `cheat` binary. |
-| `games.sh` | Interactive runner menu for terminal games. |
+| `games.sh` | Interactive runner menu for 6 terminal games (`[1-6, q]`). |
 | `get_api_key.sh` | Retrieves and formats API keys or credentials. |
 | `get_term_em.sh` | Detects active terminal emulator, SSH hint, or bare Linux TTY. |
 | `glyphs.sh` | Searches Unicode emoji and Nerd Font icons. |
 | `hostname.sh` | Reports hostname, FQDN, kernel, architecture, and OS distribution. |
 | `install_basics.sh` | Cross-platform basic terminal tools installer wrapper. |
-| `install_cheat.sh` | Clones a cheatsheet Git repository into your local environment. |
 | `install_games.sh` | Cross-platform installer for terminal games. |
-| `install_node.sh` | Installs Node.js via `nvm` or the system package manager. |
 | `ip_info.sh` | Shows active network interface IP addresses and status. |
-| `man-roulette.sh` | Prints a random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
-| `otd.sh` | Fetches an "On This Day" historical event from `today.zenquotes.io`. |
 | `ping.sh` | Cross-platform ping wrapper with unprivileged TCP latency fallback. |
 | `serverup.sh` | Server ping and uptime availability check. |
-| `skippy-insult.sh` | Prints a rotating Skippy the Magnificent roast adapted to the host OS. |
 | `sso-ssh.sh` | Automates Ed25519 SSH key generation and passwordless login setup. |
 | `system_update.sh` | Package update wrapper for `apt`, `dnf`, `pacman`, `pkg`, and `brew`. |
 | `temp.sh` | CPU and server temperature reporter (supports `-f` / `--fahrenheit`). |
 | `terminal_radar.sh` | Terminal weather radar viewer. |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
-| `vitals.sh` | Cross-platform CPU load sparkline, RAM, disk, and optional Linux thermal sensor report (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`; falls back to `metric` if unset). |
-| `weather.sh` | Fetches current forecast and daily high/low from Open-Meteo (`lat,lon` -> ZIP/postal -> IP geolocation fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`; falls back to `imperial` if unset). |
-| `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
+| `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux (pure POSIX `awk` reads `settings.browser` with no `python3`/`PyYAML`; `--tty` prefers `terminal-browser`, `brow6el`, and `carbonyl` before `www-browser` and text-only browsers). |
 
-### Non-Destructive Updates (Scripts, Templates, and Layouts)
+### Non-Destructive Updates (Scripts, Templates, Layouts, and Plugins)
 
 `install.sh` never silently overwrites existing files in
-`~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`, or
-`~/.config/bashmenu/layouts/` (including during `--binaries-only`,
-`bm --update --nightly --force-binary`, or
+`~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`,
+`~/.config/bashmenu/layouts/`, or `~/.config/bashmenu/plugins/` (including
+during `--binaries-only`, `bm --update --nightly --force-binary`, or
 `bm --update --testing --force-binary`). It records upstream file hashes in
-`.upstream-hashes` inside each directory and copies new files automatically.
-When an upstream file differs from your installed copy, `install.sh` stages the
-new version under `.updates/` inside that directory and lists the pending
-updates instead of replacing your file.
+`.upstream-hashes` inside each directory (recursively for `plugins/`, setting
+`+x` on `*.sh`) and copies new files automatically. When an upstream file
+differs from your installed copy, `install.sh` stages the new version under
+`.updates/` inside that directory and lists the pending updates instead of
+replacing your file.
 
 Run `./install.sh` (or `bm --update`, or `get.sh`) with `--update-scripts`,
-`--update-templates`, or `--update-layouts` to install staged upstream updates
-for that directory. Any locally modified or untracked copy is backed up to
-`<file>.bak` before replacement. Passing `--overwrite` to `install.sh` or
-`get.sh` replaces all config files after saving a `.zip` backup first.
+`--update-templates`, `--update-layouts`, or `--update-plugins` to install
+staged upstream updates for that directory. Any locally modified or untracked
+copy is backed up to `<file>.bak` before replacement. Passing `--overwrite` to
+`install.sh` or `get.sh` replaces all config files after saving a `.zip` backup
+first.
 
 ---
 
@@ -189,10 +182,12 @@ layouts and displays their cached output without blocking keyboard navigation.
    plugin's `<div>` wrapper can be overridden per theme under `widget-plugins:`
    in `bashmenu.themes` or in `themeedit` under `Widgets:` -> `<plugin-id>`.
 
-### Creating a Custom Plugin Fragment
+### Creating a Custom Plugin Bundle
 
-1. Save an executable script in `{scripts_dir}` (for example,
-   `~/.config/bashmenu/scripts/my_plugin.sh`):
+Plugins are self-contained folders under `{config_dir}/plugins/<name>/` (no
+legacy flat `plugins/<name>.html` fallback).
+
+1. Create `{config_dir}/plugins/my_plugin/my_plugin.sh` and make it executable:
 
    ```bash
    #!/usr/bin/env bash
@@ -200,13 +195,14 @@ layouts and displays their cached output without blocking keyboard navigation.
    echo "[b]System Uptime:[/b] [color=cyan]${UPTIME}[/color]"
    ```
 
-2. Create an HTML fragment in `{config_dir}/plugins/my_plugin.html` wrapped in
-   a root `<div>`:
+2. Create `{config_dir}/plugins/my_plugin/my_plugin.html` (or `index.html` as
+   fallback inside the folder) wrapped in a root `<div>`, referencing scripts
+   with `{plugin_dir}`:
 
    ```html
    <div id="my_plugin" height="auto" tint="0%" token="text" refresh="60">
      <br />
-     <p>{plugin:{scripts}/my_plugin.sh}</p>
+     <p>{plugin:{plugin_dir}/my_plugin.sh}</p>
      <br />
    </div>
    ```
@@ -222,34 +218,45 @@ layouts and displays their cached output without blocking keyboard navigation.
    `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
    `tint-borders`, and `refresh`.
 
-3. Embed the fragment in your menu layout (`layouts/*.html`) directly inside
+3. Embed the bundle in your menu layout (`layouts/*.html`) directly inside
    `<tbody>`, inside `<tr><td>`, or directly in `<body>` using
-   `<object type="plugin" />` (accepts `name`, `src`, or `data`; `.html` is
-   appended automatically; single filenames only). You can also override layout
-   attributes (`border`, `padding`—invalid values raise a parse error,
-   `height`/`flex`, `min-height`, `max-height`, `expanded-max-height`, `align`,
-   `overflow`, `data-if`, `token`/`color-token`, `tint`/`tint-opacity`,
-   `tint-color`) on `<object>` or an enclosing single-plugin `<tbody>`:
+   `<object type="plugin" />` with the folder name (accepts `name`, `src`, or
+   `data`; single folder names only—paths containing `/`, `\`, `..`, `{`, or
+   `}` are rejected). You can also override layout attributes (`border`,
+   `padding`—invalid values raise a parse error, `height`/`flex`,
+   `min-height`, `max-height`, `expanded-max-height`, `align`, `overflow`,
+   `data-if`, `token`/`color-token`, `tint`/`tint-opacity`, `tint-color`) on
+   `<object>` or an enclosing single-plugin `<tbody>`:
 
    ```html
-   <object type="plugin" name="my_plugin.html" />
+   <object type="plugin" name="my_plugin" />
    ```
 
-### Bundled Plugin Fragments (`defaults/plugins/`)
+### Bundled Plugin Bundles (`defaults/plugins/`, 12 total)
 
-| Fragment | Script | Refresh | Purpose |
-| :--- | :--- | :--- | :--- |
-| `otd.html` | `otd.sh` | `3600`s | Random "On This Day" historical event from `today.zenquotes.io`. |
-| `vitals.html` | `vitals.sh` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp. |
-| `weather.html` | `weather.sh` | `1800`s | Open-Meteo current conditions and daily high/low. |
-| `man-roulette.html` | `man-roulette.sh` | `3600`s | Random CLI/manpage discovery tip. |
-| `skippy-insult.html` | `skippy-insult.sh` | `1800`s | Rotating Skippy the Magnificent roast. |
+Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
+`<name>.sh`:
 
-> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd.html" />`
-> (and `menu-clock.html` / `menu-split.html` also include `weather.html`,
-> `man-roulette.html`, and `vitals.html`). Missing fragment files are skipped
-> silently. Legacy `settings.plugins` entries in `bashmenu.yml` are ignored by
-> the runtime engine (tolerated on load so older configs do not fail).
+| Bundle | Refresh | Config / Notes |
+| :--- | :--- | :--- |
+| `otd` | `3600`s | Random "On This Day" historical event from `today.zenquotes.io`. |
+| `vitals` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `metric`). |
+| `weather` | `1800`s | Open-Meteo current conditions and daily high/low (`lat,lon` -> ZIP/postal -> IP fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `imperial`). |
+| `man-roulette` | `3600`s | Random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
+| `skippy-insult` | `1800`s | Rotating Skippy the Magnificent roast adapted to the host OS. |
+| `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`user.git_dirs`, default `~/github`; `--dirs`, `--max` default `6`). |
+| `watchdog` | `15`s | Local TCP port and systemd/process health pills (`user.watchdog_targets` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`, or `BASHMENU_WATCHDOG_TARGETS`; `--targets`). |
+| `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`user.peers_hosts`; `--hosts`, `--max-ts` default `6`). |
+| `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`user.storage_limit`, default `5`; `--limit`). |
+| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`user.top_procs_limit`, default `4`; `--limit`). |
+| `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`user.notes_digest_file`, `user.notes_digest_note` default `Testing Checklist`, `user.notes_digest_limit` default `4`; `--file`, `--note`, `--limit`). |
+| `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `user.sys_alerts_limit`, default `3`; `--limit`). |
+
+> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd" />`
+> (and `menu-clock.html`, `menu-split.html`, and `menu-dashboard.html` embed
+> additional bundled plugins). Missing bundles are skipped silently. Legacy
+> `settings.plugins` entries in `bashmenu.yml` are ignored by the runtime engine
+> (tolerated on load so older configs do not fail).
 
 ---
 

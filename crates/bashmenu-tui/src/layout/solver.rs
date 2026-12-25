@@ -109,13 +109,14 @@ where
 
     let mut heights = vec![0u16; sections.len()];
     let mut visible_indices = Vec::with_capacity(sections.len());
+    let mut rigid_entries: Vec<(usize, u16)> = Vec::new();
     let mut scrollable_auto_entries: Vec<(usize, u16, u16)> = Vec::new();
-    let mut flex_entries: Vec<(usize, u16)> = Vec::new();
-    let mut remaining = inner.height;
+    let mut flex_entries: Vec<(usize, u16, Option<u16>)> = Vec::new();
+    let mut flex_min_reserve: u16 = 0;
 
-    // Pass 1a: allocate rigid sections (fixed, percent, and non-scrollable auto)
-    // first so clocks, banners, plugins, and static rows are never starved by a
-    // scrollable height="auto" section (like #menu) that happens to appear earlier.
+    // Collect visible sections and classify them as rigid, scrollable-auto, or flex.
+    // Reserve declared `min-height` of visible flex sections up front so rigid
+    // sections cannot starve a flex section's guaranteed floor on short terminals.
     for (idx, sec) in sections.iter().enumerate() {
         let ev = eval(sec);
         if !ev.visible {
@@ -124,7 +125,18 @@ where
         visible_indices.push(idx);
 
         if let SizeSpec::Flex(weight) = sec.height {
-            flex_entries.push((idx, weight.max(1)));
+            let active_max = if ev.expanded {
+                sec.expanded_max_height.or(sec.max_height)
+            } else {
+                sec.max_height
+            };
+            let max_cap =
+                active_max.map(|max_spec| resolve_non_flex(max_spec, inner.height, inner.height));
+            flex_entries.push((idx, weight.max(1), max_cap));
+            if let Some(min_h) = sec.min_height {
+                let effective_min = max_cap.map_or(min_h, |cap| min_h.min(cap));
+                flex_min_reserve = flex_min_reserve.saturating_add(effective_min);
+            }
             continue;
         }
 
@@ -150,9 +162,18 @@ where
 
         if matches!(sec.height, SizeSpec::Auto) && !matches!(sec.scroll, ScrollMode::None) {
             scrollable_auto_entries.push((idx, desired, sec.min_height.unwrap_or(0)));
-            continue;
+        } else {
+            rigid_entries.push((idx, desired));
         }
+    }
 
+    flex_min_reserve = flex_min_reserve.min(inner.height);
+    let mut remaining = inner.height.saturating_sub(flex_min_reserve);
+
+    // Pass 1a: allocate rigid sections (fixed, percent, and non-scrollable auto)
+    // first so clocks, banners, plugins, and static rows are never starved by a
+    // scrollable height="auto" section (like #menu) that happens to appear earlier.
+    for &(idx, desired) in &rigid_entries {
         let h = desired.min(remaining);
         heights[idx] = h;
         remaining = remaining.saturating_sub(h);
@@ -190,28 +211,52 @@ where
         }
     }
 
+    // Release reserved flex min-heights before Pass 2 distributes flex space.
+    remaining = remaining.saturating_add(flex_min_reserve);
+
     // Pass 2: distribute remaining height across flex sections.
-    let total_weight: u32 = flex_entries.iter().map(|(_, w)| u32::from(*w)).sum();
+    let total_weight: u32 = flex_entries.iter().map(|(_, w, _)| u32::from(*w)).sum();
     if total_weight > 0 && remaining > 0 {
         let mut leftover = remaining;
-        let last_pos = flex_entries.len().saturating_sub(1);
-        for (pos, &(idx, weight)) in flex_entries.iter().enumerate() {
-            let share = if pos == last_pos {
-                leftover
-            } else {
-                ((u32::from(remaining) * u32::from(weight)) / total_weight) as u16
-            };
+
+        // Pass 2a: satisfy declared min_height floors first so sibling flex
+        // sections without a floor cannot steal from a floored flex section.
+        for &(idx, _, max_cap) in &flex_entries {
+            if leftover == 0 {
+                break;
+            }
             let sec = &sections[idx];
-            let mut h = share.min(leftover);
             if let Some(min_h) = sec.min_height {
-                h = h.max(min_h.min(leftover));
+                let mut floor = min_h.min(leftover);
+                if let Some(cap) = max_cap {
+                    floor = floor.min(cap);
+                }
+                heights[idx] = floor;
+                leftover = leftover.saturating_sub(floor);
             }
-            if let Some(max_spec) = sec.max_height {
-                let cap = resolve_non_flex(max_spec, inner.height, inner.height);
-                h = h.min(cap);
+        }
+
+        // Pass 2b: distribute any remaining height proportionally by flex weight.
+        if leftover > 0 {
+            let distributable = leftover;
+            let last_pos = flex_entries.len().saturating_sub(1);
+            for (pos, &(idx, weight, max_cap)) in flex_entries.iter().enumerate() {
+                if leftover == 0 {
+                    break;
+                }
+                let share = if pos == last_pos {
+                    leftover
+                } else {
+                    ((u32::from(distributable) * u32::from(weight)) / total_weight) as u16
+                };
+                let mut add = share.min(leftover);
+                if let Some(cap) = max_cap {
+                    let headroom = cap.saturating_sub(heights[idx]);
+                    add = add.min(headroom);
+                }
+                heights[idx] = heights[idx].saturating_add(add);
+                leftover = leftover.saturating_sub(add);
             }
-            heights[idx] = h;
-            leftover = leftover.saturating_sub(h);
         }
     }
 
@@ -726,6 +771,18 @@ fn solve_row_cells_2d(
     dir: TextDir,
     styles: Option<&crate::ResolvedThemeStyles>,
 ) -> Vec<(usize, Rect)> {
+    solve_row_cells_2d_with_ctx(row_rect, cells, dir, styles, None)
+}
+
+/// Like [`solve_row_cells_2d`], with optional [`LayoutTextContext`] so macro/plugin
+/// cells measure their expanded natural width accurately.
+pub(super) fn solve_row_cells_2d_with_ctx(
+    row_rect: Rect,
+    cells: &[CellDef],
+    dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
+    text_ctx: Option<&super::LayoutTextContext<'_>>,
+) -> Vec<(usize, Rect)> {
     let mut natural_widths: Vec<Option<u16>> = Vec::with_capacity(cells.len());
     let mut eff_cells: Vec<CellDef> = Vec::with_capacity(cells.len());
     let mut flex_count: u16 = 0;
@@ -735,7 +792,7 @@ fn solve_row_cells_2d(
     for c in cells {
         let mut cloned = c.clone();
         let nat_w = if cloned.width == SizeSpec::Auto {
-            super::natural_cell_content_width_with_styles(c, None, styles)
+            super::natural_cell_content_width_with_styles(c, text_ctx, styles)
         } else {
             None
         };

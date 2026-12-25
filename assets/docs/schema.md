@@ -31,8 +31,23 @@ Top-level YAML keys:
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `units` | string | `"imperial"` | Universal measurement unit system (`"imperial"` or `"metric"`), configurable in **Options & Settings** -> **Measurement Units [{user.units}]** and honored by `vitals.sh` and `weather.sh` (after CLI flags and `BASHMENU_UNITS`). |
-| `postal_code` | string | `""` | Optional ZIP/postal code or location string read by `weather.sh` and the **Weather** submenu. |
+| `units` | string | `"imperial"` | Universal measurement unit system (`"imperial"` or `"metric"`), configurable in **Options & Settings** -> **Measurement Units [{user.units}]** and honored by `vitals` and `weather` plugins (after CLI flags and `BASHMENU_UNITS`). |
+| `postal_code` | string | `""` | Optional ZIP/postal code or location string read by the `weather` plugin and the **Weather** submenu. |
+
+Optional `user` keys read by bundled plugins (not populated in
+`defaults/bashmenu.yml`):
+
+| Key | Plugin | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `git_dirs` | `git-pulse` | `~/github` | Comma/colon-separated directories scanned for Git repos. |
+| `watchdog_targets` | `watchdog` | — | Comma-separated `label:spec` checks (`<port> \| svc \| svc:<unit_or_proc>`). |
+| `peers_hosts` | `peers` | — | Comma-separated LAN hosts/IPs to probe in parallel. |
+| `storage_limit` | `storage` | `5` | Maximum mounted filesystems displayed. |
+| `top_procs_limit` | `top-procs` | `4` | Maximum top CPU/memory processes displayed. |
+| `notes_digest_file` | `notes-digest` | — | Path to `notes.yml` file to digest. |
+| `notes_digest_note` | `notes-digest` | `"Testing Checklist"` | Target note name inside `notes.yml`. |
+| `notes_digest_limit` | `notes-digest` | `4` | Maximum pending checklist items displayed. |
+| `sys_alerts_limit` | `sys-alerts` | `3` | Maximum recent `journalctl -p warning` alerts shown. |
 
 ### `settings` Keys
 
@@ -125,8 +140,9 @@ Animation aliases accepted in `bashmenu.yml`:
 
 `settings.plugins` in `bashmenu.yml` is now ignored by the runtime engine and
 tolerated on load only so older configuration files remain valid. Background
-plugins are now declared as HTML fragments (`plugins/*.html`) embedded via
-`<object type="plugin" name="<file>.html" />` in menu layouts, with per-theme
+plugins are now declared as self-contained folder bundles
+(`plugins/<name>/<name>.html` or `index.html`) embedded via
+`<object type="plugin" name="<name>" />` in menu layouts, with per-theme
 overrides under `widget-plugins` in `bashmenu.themes`. See
 [plugins-and-scripts.md](plugins-and-scripts.md#plugins).
 

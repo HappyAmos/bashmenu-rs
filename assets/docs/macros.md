@@ -104,6 +104,7 @@ plugins, modals, and `[IMH]` documents.
 | `{config_dir}` / `{config}` | Active config folder (`~/.config/bashmenu`, `{defaults_dir}` with `--repo`, or current directory with `--local`). |
 | `{templates_dir}` / `{templates}` | `{config_dir}/templates`. |
 | `{scripts_dir}` / `{scripts}` | `{config_dir}/scripts`. |
+| `{plugin_dir}` | Inside plugin HTML fragments (`plugins/<name>/`): resolves safely to that plugin bundle's canonical directory (e.g., `{plugin:{plugin_dir}/weather.sh}`). |
 | `{cache_dir}` / `{cache}` | Cache folder (`settings.cache_dir`, `$XDG_CACHE_HOME/bashmenu`, or `~/.cache/bashmenu`; also sets `$CACHE_DIR`). |
 | `{notebooks_dir}` / `{notebooks}` | Notebooks folder (`{config_dir}/notebooks`, or `{config_dir}` with `--repo`). |
 | `{fonts_dir}` / `{fonts}` | Smartest existing user or system font directory (`$XDG_DATA_HOME/fonts` → `~/.local/share/fonts` → `~/.fonts` → `/usr/local/share/fonts` → `/usr/share/fonts` on Linux; `~/Library/Fonts` → `/Library/Fonts` on macOS; `%LOCALAPPDATA%\Microsoft\Windows\Fonts` → `%WINDIR%\Fonts` on Windows). Default starting folder for the custom font picker in `Linux Framebuffer Nerd Font`. |
@@ -136,7 +137,7 @@ plugins, modals, and `[IMH]` documents.
 | `{build}` | Compile-time build channel and short Git commit hash (e.g., `Weekly: 7fe8957`, `Nightly: 7fe8957`, `Testing: 7fe8957`, or `Dev: 7fe8957`). |
 | `{color_mode}` | Detected terminal color depth (`3-bit (8 color)`, `16 color`, `256 color`, `truecolor`). |
 | `{tty_mode}` | Session type (`pty`, `virtual console (tty)`, `serial console (tty)`, `system console`, or `non-tty`). |
-| `{window_width}`, `{window_height}`, `{screen_width}` | Current viewport width/height and full screen width in columns/rows. |
+| `{window_width}`, `{window_height}`, `{screen_width}` | Current live viewport width/height and full screen width in columns/rows (including inside static `menu*.html` cells). |
 | `{divider}` | Themed horizontal rule line. |
 | `{ascii:NNN}` | Character by decimal CP437 code (for example, `{ascii:168}` → `¿`). |
 

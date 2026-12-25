@@ -28,6 +28,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-merge\fR|\fB\-\-merge\-menu\fR|\fB\-\-update\-menu\fR]
 [\fB\-\-update\-scripts\fR]
 [\fB\-\-update\-layouts\fR]
+[\fB\-\-update\-plugins\fR]
 [\fB\-\-update\-templates\fR]
 [\fB\-\-force\-binary\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
@@ -57,7 +58,7 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR, \fB\-\-testing\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
 \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
-\fB\-\-update\-templates\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
+\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
 .TP
 .I install.sh
 Universal POSIX installation script. When pre\-built binaries are not present in
@@ -66,11 +67,13 @@ Rust toolchain and a C compiler/linker toolchain such as \fBbuild\-essential\fR
 on Debian/Ubuntu). Supports \fB\-\-binaries\-only\fR (update
 binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR,
-\fB\-\-update\-layouts\fR, \fB\-\-update\-templates\fR (install updated
-upstream files into \fI~/.config/bashmenu/{scripts,layouts,templates}/\fR
-using \fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging\(emincluding
-during \fB\-\-binaries\-only\fR\(emcreating \fI.bak\fR backups for modified or
-untracked local copies), \fB\-\-overwrite\fR,
+\fB\-\-update\-layouts\fR, \fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR
+(install updated upstream files into
+\fI~/.config/bashmenu/{scripts,layouts,plugins,templates}/\fR using
+\fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging\(emincluding during
+\fB\-\-binaries\-only\fR, recursively tracking \fIplugins/\fR and setting
+\fB+x\fR on \fI*.sh\fR\(emcreating \fI.bak\fR backups for modified or untracked
+local copies), \fB\-\-overwrite\fR,
 \fB\-\-nothin\fR/\fB\-\-no\-lto\fR (disable thin LTO for faster local release
 builds), and \fB\-d\fR/\fB\-\-debug\fR.
 .TP
@@ -196,6 +199,11 @@ the update (saving a \fI.bak\fR backup for modified or untracked local copies).
 Install updated upstream layouts into \fI~/.config/bashmenu/layouts/\fR during
 the update (saving a \fI.bak\fR backup for modified or untracked local copies).
 .TP
+.B \-\-update\-plugins
+Install updated upstream plugin bundles into \fI~/.config/bashmenu/plugins/\fR
+during the update (recursively tracked, setting \fB+x\fR on \fI*.sh\fR, and
+saving a \fI.bak\fR backup for modified or untracked local copies).
+.TP
 .B \-\-update\-templates
 Install updated upstream templates into \fI~/.config/bashmenu/templates/\fR
 during the update (saving a \fI.bak\fR backup for modified or untracked local
@@ -218,17 +226,11 @@ installs download and run \fIget.sh\fR.
 .SS Provided Utility Scripts (scripts/)
 These custom utility scripts are stored inside the scripts directory:
 .TP
-.I scripts/asteroids.sh
-Terminal Asteroids game runner and automatic source build installer.
-.TP
 .I scripts/bsdgames.sh
 Interactive menu runner for classic BSD games (adventure, atc, tetris).
 .TP
-.I scripts/cheat.sh
-Cheatsheet lookup utility launcher trampoline for the native cheat binary.
-.TP
 .I scripts/games.sh
-Interactive menu runner for terminal games (ninvaders, greed, nsnake).
+Interactive menu runner for 6 terminal games (ninvaders, pacman4console, nsnake, greed, moon-buggy, nethack-console).
 .TP
 .I scripts/get_api_key.sh
 Securely retrieves and formats credentials or keys.
@@ -245,32 +247,17 @@ Discovers and displays system hostname, FQDN, kernel, and OS identity.
 .I scripts/install_basics.sh
 Cross-platform basic tools installer wrapper.
 .TP
-.I scripts/install_cheat.sh
-Helper script to clone a cheatsheet Git repository into the local environment.
-.TP
 .I scripts/install_games.sh
 Cross-platform installer for terminal games.
 .TP
-.I scripts/install_node.sh
-Installer script for Node.js via nvm or system package manager.
-.TP
 .I scripts/ip_info.sh
 Displays current network interface IP addresses and connection status.
-.TP
-.I scripts/man-roulette.sh
-Prints a random CLI/manpage tip from \fBapropos\fR, \fBwhatis\fR on \fB$PATH\fR, or a built-in command bank.
-.TP
-.I scripts/otd.sh
-Fetches a random "On This Day" historical quote/event and link from today.zenquotes.io API using curl and jq.
 .TP
 .I scripts/ping.sh
 Cross-platform ping wrapper with unprivileged TCP handshake latency fallback.
 .TP
 .I scripts/serverup.sh
 Cross-platform server ping and uptime availability check script.
-.TP
-.I scripts/skippy-insult.sh
-Prints a rotating Skippy the Magnificent roast adapted to the host OS.
 .TP
 .I scripts/sso-ssh.sh
 Automates Ed25519 SSH key generation, authorization, and configuration for passwordless remote server connections.
@@ -287,14 +274,8 @@ Terminal weather radar viewer script.
 .I scripts/unicode.sh
 Interactive Unicode Block Explorer script.
 .TP
-.I scripts/vitals.sh
-Cross-platform system vitals with rolling Unicode CPU sparkline, RAM, disk, and optional Linux thermal sensor readout (honors \fB--imperial\fR/\fB-f\fR, \fB--metric\fR/\fB-c\fR, \fBBASHMENU_UNITS\fR, and \fIuser.units\fR).
-.TP
-.I scripts/weather.sh
-Cross-platform Open-Meteo weather widget (location priority: \fIlat,lon\fR -> ZIP/postal code -> IP geolocation fallback; honors \fB--imperial\fR/\fB-f\fR, \fB--metric\fR/\fB-c\fR, \fBBASHMENU_UNITS\fR, and \fIuser.units\fR).
-.TP
 .I scripts/webopen.sh
-Cross-platform web browser launcher wrapper script. Supports --gui for graphical browsers and --tty or tty for console/terminal browsers (such as lynx, links, brow6el).
+Cross-platform web browser launcher wrapper script. Reads \fIsettings.browser\fR via pure POSIX \fBawk\fR (no \fBpython3\fR/\fBPyYAML\fR). Supports --gui for graphical browsers and --tty or tty for console/terminal browsers (preferring terminal-browser, brow6el, and carbonyl ahead of www-browser and text-only browsers).
 .SS Provided Templates (templates/)
 Utilized as layout sources for code generation and block injections:
 .TP
@@ -1488,24 +1469,24 @@ Executes the command in the background and streams output in real time into an i
 .B Interactive Mode (interactive: true / execution_mode: interactive):
 Runs an interactive subprocess session inside a floating pseudo-terminal (PTY) with VT100 terminal emulation in the streaming modal frame.
 .SS Background HTML Plugin Fragments & Plugin Creation
-HA Bash Menu runs background plugin scripts asynchronously via HTML plugin fragments embedded directly inside \fB<tbody>\fR, inside \fB<tr><td>\fR, or directly in \fB<body>\fR with \fB<object type="plugin" name="<file>.html" />\fR (also accepts \fBsrc\fR or \fBdata\fR, and appends \fI.html\fR automatically). Fragments are resolved from \fI{config_dir}/plugins/\fR or \fIdefaults/plugins/\fR (single filenames only; paths containing \fB/\fR, \fB\\\fR, or \fB..\fR are rejected).
+HA Bash Menu runs background plugin scripts asynchronously via self-contained plugin folder bundles embedded directly inside \fB<tbody>\fR, inside \fB<tr><td>\fR, or directly in \fB<body>\fR with \fB<object type="plugin" name="<name>" />\fR (also accepts \fBsrc\fR or \fBdata\fR). Each bundle resolves from \fI{config_dir}/plugins/<name>/\fR first, then \fIdefaults/plugins/<name>/\fR, loading \fI<name>.html\fR and falling back to \fIindex.html\fR (no legacy flat \fIplugins/<name>.html\fR fallback; folder names containing \fB/\fR, \fB\\\fR, \fB..\fR, \fB{\fR, or \fB}\fR are rejected). Inside a plugin fragment, \fB{plugin_dir}\fR expands to the bundle's canonical directory.
 .IP \(bu 2
 .B Asynchronous Execution & Caching:
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to filename stem), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled fragments in \fIdefaults/plugins/\fR include \fIvitals.html\fR, \fIweather.html\fR, \fIman-roulette.html\fR, \fIskippy-insult.html\fR, and \fIotd.html\fR.
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fIman-roulette\fR, \fIskippy-insult\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, and \fIsys-alerts\fR.
 .IP \(bu 2
 .B Per-Theme Overrides (widget-plugins):
 Merged layout/style attributes (from \fB<div>\fR, a collapsed \fB<tbody>\fR, and \fB<object>\fR, excluding \fBid\fR, \fBtype\fR, \fBname\fR, \fBsrc\fR, \fBdata\fR, and \fBwidth\fR) appear in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR and can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR. Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).
 .PP
-.B Creating & Embedding a Custom Plugin Fragment:
-Write an executable script in \fIscripts_dir\fR (e.g. \fIscripts/otd.sh\fR) outputting BBCode-formatted text to stdout, create \fIplugins/otd.html\fR, and embed \fB<object type="plugin" name="otd.html" />\fR in your layout:
+.B Creating & Embedding a Custom Plugin Bundle:
+Create a folder under \fIplugins/\fR (e.g. \fIplugins/otd/\fR) containing an executable script (\fIplugins/otd/otd.sh\fR) outputting BBCode-formatted text to stdout and a fragment (\fIplugins/otd/otd.html\fR or \fIindex.html\fR), then embed \fB<object type="plugin" name="otd" />\fR in your layout:
 .RS
 .nf
 <div id="otd" height="auto" tint="0%" token="text" refresh="3600">
   <br />
-  <p>{plugin:{scripts}/otd.sh}</p>
+  <p>{plugin:{plugin_dir}/otd.sh}</p>
   <br />
 </div>
 .fi
