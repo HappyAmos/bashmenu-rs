@@ -2713,6 +2713,7 @@ impl MenuView {
         }
         let level = self.current_level();
 
+        let _vert_span_guard = crate::layout::VerticalBorderSpanScope::begin();
         let selectable_nums = Self::compute_selectable_nums(&level.items);
         let mut item_hit_rects: Vec<(Rect, usize)> = Vec::new();
         let mut pending_hits: Vec<(Rect, HitTarget)> = Vec::new();
@@ -4279,6 +4280,8 @@ impl MenuView {
             draw_box_drop_shadow(win, area, &self.styles, buf);
         }
 
+        _vert_span_guard.finish(buf, &b);
+
         // 8. Composite background wallpaper if active
         if self.framebuffer_image_mode {
             let wp_active = self
@@ -4341,7 +4344,8 @@ impl MenuView {
         }
     }
 
-    /// Draws an optional per-`<tbody>` border (`border="theme|single|top|bottom|none"`)
+    /// Draws an optional per-`<tbody>` border (`border="theme|single|double|rounded|top|bottom|left|right|none"`),
+    /// connecting any touching horizontal borders with themed T-junctions,
     /// and returns the inset `(content_x, content_y, content_w, content_h)` for the section.
     #[allow(clippy::too_many_arguments)]
     fn draw_section_border(
@@ -4412,9 +4416,23 @@ impl MenuView {
                 if avail_w < 2 {
                     return (inner_x, sec_y, avail_w, sec_h);
                 }
+                let vl = if borders.border_vertical_left.trim().is_empty() {
+                    "│"
+                } else {
+                    borders.border_vertical_left.as_str()
+                };
                 for y in sec_y..sec_y.saturating_add(sec_h) {
-                    buf.set_string(inner_x, y, &borders.border_vertical_left, border_style);
+                    buf.set_string(inner_x, y, vl, border_style);
                 }
+                crate::layout::record_and_connect_vertical_border_tees(
+                    buf,
+                    inner_x,
+                    sec_y,
+                    sec_h,
+                    vl,
+                    borders,
+                );
+                // Leave a 1-column breathing-room gap inside the vertical border.
                 (
                     inner_x + 2,
                     sec_y,
@@ -4426,10 +4444,23 @@ impl MenuView {
                 if avail_w < 2 {
                     return (inner_x, sec_y, avail_w, sec_h);
                 }
+                let vr = if borders.border_vertical_right.trim().is_empty() {
+                    "│"
+                } else {
+                    borders.border_vertical_right.as_str()
+                };
                 let right_x = inner_x + avail_w as u16 - 1;
                 for y in sec_y..sec_y.saturating_add(sec_h) {
-                    buf.set_string(right_x, y, &borders.border_vertical_right, border_style);
+                    buf.set_string(right_x, y, vr, border_style);
                 }
+                crate::layout::record_and_connect_vertical_border_tees(
+                    buf,
+                    right_x,
+                    sec_y,
+                    sec_h,
+                    vr,
+                    borders,
+                );
                 (inner_x, sec_y, avail_w.saturating_sub(2), sec_h)
             }
             SectionBorder::Theme

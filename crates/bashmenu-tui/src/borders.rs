@@ -177,8 +177,8 @@ impl ResolvedWindowBorders {
         }
     }
 
-    /// Resolves the exact Unicode top T-junction (`┬`, `╤`, `╥`, `╦`) where a
-    /// horizontal stroke (`─`/`═`) meets a downward vertical separator (`│`/`║`).
+    /// Resolves the exact Unicode top T-junction (`┬`, `╤`, `╥`, `╦`, `┯`, `┳`, `┰`)
+    /// where a horizontal stroke (`─`/`═`/`━`) meets a downward vertical separator (`│`/`║`/`┃`).
     /// Falls back to `fallback` for non-standard or ASCII strokes.
     pub fn resolve_top_tee<'a>(horiz: &str, vert_sep: &str, fallback: &'a str) -> &'a str {
         match (horiz.trim(), vert_sep.trim()) {
@@ -186,12 +186,15 @@ impl ResolvedWindowBorders {
             ("═", "│") => "╤",
             ("─", "║") => "╥",
             ("═", "║") => "╦",
+            ("━", "│") => "┯",
+            ("━", "┃") => "┳",
+            ("─", "┃") => "┰",
             _ => fallback,
         }
     }
 
-    /// Resolves the exact Unicode bottom T-junction (`┴`, `╧`, `╨`, `╩`) where a
-    /// horizontal bottom border (`─`/`═`) meets an upward vertical separator (`│`/`║`).
+    /// Resolves the exact Unicode bottom T-junction (`┴`, `╧`, `╨`, `╩`, `┷`, `┻`, `┸`)
+    /// where a horizontal bottom border (`─`/`═`/`━`) meets an upward vertical separator (`│`/`║`/`┃`).
     /// Falls back to `fallback` for non-standard or ASCII strokes.
     pub fn resolve_bottom_tee<'a>(horiz_bot: &str, vert_sep: &str, fallback: &'a str) -> &'a str {
         match (horiz_bot.trim(), vert_sep.trim()) {
@@ -199,6 +202,9 @@ impl ResolvedWindowBorders {
             ("═", "│") => "╧",
             ("─", "║") => "╨",
             ("═", "║") => "╩",
+            ("━", "│") => "┷",
+            ("━", "┃") => "┻",
+            ("─", "┃") => "┸",
             _ => fallback,
         }
     }

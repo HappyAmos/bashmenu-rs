@@ -242,6 +242,153 @@ pub enum ExtraLayoutItem {
     },
 }
 
+/// Returns `true` when `sym` is a horizontal border/divider stroke that can
+/// connect to a vertical cell border via a T-junction.
+/// Recorded vertical border span `(x, y_start, height, vert_glyph)` used by
+/// [`VerticalBorderSpanScope`] to connect bottom T-junctions after all
+/// horizontal borders (gutter/window/dividers) have been drawn.
+#[derive(Debug, Clone)]
+struct VerticalBorderSpan {
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: String,
+}
+
+thread_local! {
+    static ACTIVE_VERTICAL_SPANS: std::cell::RefCell<Option<Vec<VerticalBorderSpan>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// RAII scope guard that records `Left`/`Right` vertical border spans during a
+/// render pass and connects their T-junctions in [`Self::finish`].
+pub(crate) struct VerticalBorderSpanScope;
+
+impl VerticalBorderSpanScope {
+    /// Begins recording vertical border spans on the current thread.
+    pub(crate) fn begin() -> Self {
+        ACTIVE_VERTICAL_SPANS.with(|cell| {
+            *cell.borrow_mut() = Some(Vec::new());
+        });
+        Self
+    }
+
+    /// Connects all recorded vertical border spans against `buf` using `borders`
+    /// and clears the thread-local recorder.
+    pub(crate) fn finish(
+        self,
+        buf: &mut ratatui::buffer::Buffer,
+        borders: &crate::borders::ResolvedWindowBorders,
+    ) {
+        let spans = ACTIVE_VERTICAL_SPANS.with(|cell| cell.borrow_mut().take());
+        if let Some(spans) = spans {
+            for span in spans {
+                connect_vertical_border_tees(
+                    buf,
+                    span.x,
+                    span.y_start,
+                    span.height,
+                    &span.vert_glyph,
+                    borders,
+                );
+            }
+        }
+    }
+}
+
+impl Drop for VerticalBorderSpanScope {
+    fn drop(&mut self) {
+        ACTIVE_VERTICAL_SPANS.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+/// Records a vertical border span if a [`VerticalBorderSpanScope`] is active on
+/// this thread, and immediately connects any already-drawn horizontal borders.
+pub(crate) fn record_and_connect_vertical_border_tees(
+    buf: &mut ratatui::buffer::Buffer,
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+) {
+    connect_vertical_border_tees(buf, x, y_start, height, vert_glyph, borders);
+    if !vert_glyph.trim().is_empty() && height > 0 {
+        ACTIVE_VERTICAL_SPANS.with(|cell| {
+            if let Some(ref mut spans) = *cell.borrow_mut() {
+                spans.push(VerticalBorderSpan {
+                    x,
+                    y_start,
+                    height,
+                    vert_glyph: vert_glyph.to_string(),
+                });
+            }
+        });
+    }
+}
+
+fn is_horizontal_border_glyph(sym: &str, borders: &crate::borders::ResolvedWindowBorders) -> bool {
+    let s = sym.trim();
+    matches!(s, "─" | "═" | "━" | "-")
+        || (!s.is_empty()
+            && (s == borders.border_horizontal_top.trim()
+                || s == borders.border_horizontal_bottom.trim()
+                || s == borders.gutter_border.trim()))
+}
+
+/// Connects a vertical border at column `x` spanning `y_start..y_start+height`
+/// to any horizontal border glyph immediately above (`y_start - 1`) or below
+/// (`y_start + height`) using the matching themed T-junction.
+///
+/// Preserves each existing horizontal cell's `Style` so outer window/gutter
+/// colors remain intact.
+pub(crate) fn connect_vertical_border_tees(
+    buf: &mut ratatui::buffer::Buffer,
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+) {
+    if vert_glyph.trim().is_empty() || x < buf.area.x || x >= buf.area.right() || height == 0 {
+        return;
+    }
+    // Only connect when `y_start` itself is inside `buf.area` so a touching vertical cell exists.
+    if y_start > buf.area.y && y_start < buf.area.bottom() {
+        let above_y = y_start - 1;
+        let above_sym = buf[(x, above_y)].symbol().to_string();
+        if is_horizontal_border_glyph(&above_sym, borders) {
+            let tee = crate::borders::ResolvedWindowBorders::resolve_top_tee(
+                &above_sym,
+                vert_glyph,
+                &borders.top_tee,
+            );
+            if !tee.trim().is_empty() {
+                let st = buf[(x, above_y)].style();
+                buf.set_string(x, above_y, tee, st);
+            }
+        }
+    }
+    if let Some(bot_y) = y_start.checked_add(height) {
+        if y_start < buf.area.bottom() && bot_y > buf.area.y && bot_y < buf.area.bottom() {
+            let below_sym = buf[(x, bot_y)].symbol().to_string();
+            if is_horizontal_border_glyph(&below_sym, borders) {
+                let tee = crate::borders::ResolvedWindowBorders::resolve_bottom_tee(
+                    &below_sym,
+                    vert_glyph,
+                    &borders.bottom_tee,
+                );
+                if !tee.trim().is_empty() {
+                    let st = buf[(x, bot_y)].style();
+                    buf.set_string(x, bot_y, tee, st);
+                }
+            }
+        }
+    }
+}
+
 /// Renders a [`SectionBorder`] box around `rect` (using actual `styles.borders`
 /// characters when `border == SectionBorder::Theme`) and returns the inner rect.
 pub fn render_section_border_box(
@@ -293,6 +440,14 @@ pub fn render_section_border_box(
             for y in rect.y..rect.y.saturating_add(rect.height) {
                 buf.set_string(rect.x, y, &styles.borders.border_vertical_left, st);
             }
+            record_and_connect_vertical_border_tees(
+                buf,
+                rect.x,
+                rect.y,
+                rect.height,
+                &styles.borders.border_vertical_left,
+                &styles.borders,
+            );
             ratatui::layout::Rect::new(
                 rect.x.saturating_add(1),
                 rect.y,
@@ -306,6 +461,14 @@ pub fn render_section_border_box(
             for y in rect.y..rect.y.saturating_add(rect.height) {
                 buf.set_string(right_x, y, &styles.borders.border_vertical_right, st);
             }
+            record_and_connect_vertical_border_tees(
+                buf,
+                right_x,
+                rect.y,
+                rect.height,
+                &styles.borders.border_vertical_right,
+                &styles.borders,
+            );
             ratatui::layout::Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
         }
         SectionBorder::Theme => {

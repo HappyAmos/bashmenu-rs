@@ -2367,5 +2367,81 @@ mod tests {
         assert_eq!(inner_l, ratatui::layout::Rect::new(6, 0, 4, 3));
         assert_eq!(buf[(5, 0)].symbol(), styles.borders.border_vertical_left);
         assert_eq!(buf[(5, 2)].symbol(), styles.borders.border_vertical_left);
+
+        // Surrounding Theme box connects to Left/Right vertical divider via top/bottom T-junctions
+        let mut box_buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 12, 5));
+        let box_inner = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 0, 12, 5),
+            SectionBorder::Theme,
+            &styles,
+            &mut box_buf,
+        );
+        crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(box_inner.x, box_inner.y, 5, box_inner.height),
+            SectionBorder::Right,
+            &styles,
+            &mut box_buf,
+        );
+        let div_x = box_inner.x + 4;
+        assert_eq!(box_buf[(div_x, 0)].symbol(), "┬");
+        assert_eq!(box_buf[(div_x, 4)].symbol(), "┴");
+
+        // Left border inside surrounding Theme box also connects via ┬ / ┴
+        crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(box_inner.x + 5, box_inner.y, 5, box_inner.height),
+            SectionBorder::Left,
+            &styles,
+            &mut box_buf,
+        );
+        let left_div_x = box_inner.x + 5;
+        assert_eq!(box_buf[(left_div_x, 0)].symbol(), "┬");
+        assert_eq!(box_buf[(left_div_x, 4)].symbol(), "┴");
+
+        // Double-line horizontal + single-line vertical connects via ╤ / ╧,
+        // and VerticalBorderSpanScope post-pass connects horizontal borders drawn later
+        // WITHOUT touching unrelated `"A | B"` or `"A │ B"` text above horizontal borders.
+        let mut dbl_styles = styles.clone();
+        dbl_styles.borders.border_horizontal_top = "═".to_string();
+        dbl_styles.borders.border_horizontal_bottom = "═".to_string();
+        let mut dbl_buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 10, 4));
+        dbl_buf.set_string(0, 0, "══════════", ratatui::style::Style::default());
+        let scope = crate::layout::VerticalBorderSpanScope::begin();
+        crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 1, 4, 2),
+            SectionBorder::Right,
+            &dbl_styles,
+            &mut dbl_buf,
+        );
+        assert_eq!(dbl_buf[(3, 0)].symbol(), "╤");
+        // Text containing pipes directly above the bottom border must NOT create tees
+        dbl_buf.set_string(5, 2, "A|B│C", ratatui::style::Style::default());
+        dbl_buf.set_string(0, 3, "══════════", ratatui::style::Style::default());
+        scope.finish(&mut dbl_buf, &dbl_styles.borders);
+        assert_eq!(dbl_buf[(3, 3)].symbol(), "╧");
+        assert_eq!(dbl_buf[(6, 3)].symbol(), "═");
+        assert_eq!(dbl_buf[(8, 3)].symbol(), "═");
+
+        // Empty vert_glyph (e.g. BorderSpec::None) must not punch holes in horizontal borders
+        crate::layout::connect_vertical_border_tees(
+            &mut dbl_buf,
+            5,
+            1,
+            2,
+            " ",
+            &dbl_styles.borders,
+        );
+        assert_eq!(dbl_buf[(5, 0)].symbol(), "═");
+        assert_eq!(dbl_buf[(5, 3)].symbol(), "═");
+
+        // Out-of-bounds y_start == buf.area.bottom() must not stamp orphaned tee
+        crate::layout::connect_vertical_border_tees(
+            &mut dbl_buf,
+            6,
+            4,
+            1,
+            "│",
+            &dbl_styles.borders,
+        );
+        assert_eq!(dbl_buf[(6, 3)].symbol(), "═");
     }
 }
