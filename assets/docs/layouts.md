@@ -44,9 +44,15 @@ the wrong screen.
      `<tbody id="plugins">` (`plugin_row`), `<tbody id="gutter">` (`help`,
      `status`), or separate `<tbody id="status">` and `<tbody id="help">`.
    - **Built-in presets:** `menu.html`, `menu-centered.html`, `menu-clock.html`,
-     `menu-compact.html`, `menu-minimal.html`, `menu-rtl.html`,
-     `menu-split.html`, `menu-tag-below.html`, `menu-top-status.html`,
-     `menu-carousel-v-centered.html`, and `menu-carousel-h-centered.html`.
+     `menu-compact.html`, `menu-dashboard.html`, `menu-minimal.html`,
+     `menu-rtl.html`, `menu-split.html`, `menu-tag-below.html`,
+     `menu-top-status.html`, `menu-carousel-v-centered.html`, and
+     `menu-carousel-h-centered.html`. `menu-dashboard.html` provides a
+     multi-pane dashboard with a `thin` clock, system/`vitals`/`weather`
+     header, status grid (`watchdog`, `peers`, `git-pulse`, `skippy-insult`),
+     context bar, bottom-left scrolling menu (`min-height="7"`), and
+     bottom-right 2×2 telemetry grid (`storage`, `top-procs`, `notes-digest`,
+     `sys-alerts`).
 2. **`bashmenu-notes` (`note-layout.html`)**
    - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
    - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
@@ -263,6 +269,12 @@ primary signature slot (listed first below):
   consumes any unused vertical space below `#menu` (whether `#menu` uses fixed
   `height`, `N%`, `max-height`, `height="auto"`, or spare space in a
   `flex="1"` layout) while preserving menu priority when space is tight.
+- **`flex` `min-height` reservation & wrapped cell height:** The vertical
+  solver reserves the declared `min-height` of visible `flex` sections (clamped
+  to `max-height` / `expanded-max-height` and viewport height) before
+  allocating rigid sections, guaranteeing a floor for panes such as `#menu`
+  with `min-height="7"` on short terminals. Measuring wrapped text heights
+  inside `flex` cells also accounts for sibling column widths.
 
 ### `<tr>` Attributes
 
@@ -422,30 +434,34 @@ built-in defaults (`24h`, `seconds: true`, `blink: true`, `font: led`,
 | `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
 | `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Banner font style. |
 
-### `<object type="plugin" />` HTML Fragments
+### `<object type="plugin" />` Plugin Bundles
 
-Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
-(without `<tr><td>`), inside `<tr><td>`, or directly in `<body>`:
+Menu layouts can embed self-contained plugin folder bundles directly inside
+`<tbody>` (without `<tr><td>`), inside `<tr><td>`, or directly in `<body>`:
 
 ```html
 <tbody id="plugins" border="theme">
-  <object type="plugin" name="otd.html" />
+  <object type="plugin" name="otd" />
 </tbody>
 ```
 
-- **Fragment resolution:** Accepts `name`, `src`, or `data` and automatically
-  appends `.html` when omitted. Files are resolved from `{config_dir}/plugins/`
-  first, then `defaults/plugins/`. Single filenames only—paths containing `/`,
-  `\`, or `..` are rejected. Missing fragment files are skipped silently.
-  Bundled fragments in `defaults/plugins/` are `otd.html`, `vitals.html`,
-  `weather.html`, `man-roulette.html`, and `skippy-insult.html`.
+- **Bundle resolution:** Accepts a plugin folder name via `name`, `src`, or
+  `data`, resolving `{config_dir}/plugins/<name>/` first, then
+  `defaults/plugins/<name>/`. Inside each folder it loads `<name>.html`,
+  falling back to `index.html` (there is no legacy flat `plugins/<name>.html`
+  fallback). Single folder names only—paths containing `/`, `\`, `..`, `{`, or
+  `}` are rejected. Missing bundles are skipped silently. The 12 bundled
+  plugins in `defaults/plugins/` are `otd`, `vitals`, `weather`,
+  `man-roulette`, `skippy-insult`, `git-pulse`, `watchdog`, `peers`, `storage`,
+  `top-procs`, `notes-digest`, and `sys-alerts`.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
-  defaulting to the filename stem when omitted):
+  defaulting to the folder name when omitted). Use `{plugin_dir}` inside the
+  fragment to reference scripts bundled in the same folder:
 
 ```html
 <div id="otd" height="auto" tint="0%" token="text" refresh="3600">
   <br />
-  <p>{plugin:{scripts}/otd.sh}</p>
+  <p>{plugin:{plugin_dir}/otd.sh}</p>
   <br />
 </div>
 ```
@@ -474,7 +490,7 @@ Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
   1. Theme `widget-plugins.<id>` (`bashmenu.themes`)
   2. Explicit attributes on `<object type="plugin" ... />`
   3. Explicit attributes on an enclosing single-plugin `<tbody>`
-  4. Plugin fragment `<div>` defaults (for example, `otd.html`)
+  4. Plugin fragment `<div>` defaults (for example, `otd/otd.html`)
 - **`themeedit` integration:** Merged layout/style attributes from the `<div>`,
   a collapsed `<tbody>`, and `<object type="plugin" />` (excluding `id`,
   `type`, `name`, `src`, `data`, and `width`) appear in `themeedit` under
@@ -499,11 +515,13 @@ or a static `<td>...</td>` cell inside a `<tbody>` in `<body>`:
 | `{menu.count}` | Total count of selectable items in the current menu. |
 | `{menu.depth}` | Submenu nesting depth (`0` for root menu, `1` for first submenu, etc.). |
 
-Safe BashMenu placeholders (such as `{user}`, `{host}`, `{theme}`, and
-`{version}`) and `{locale.<key>}` also expand inside `<object type="banner"
-text="..." />` and static `<td>...</td>` cells. `{command:...}` / `{cmd:...}`
-shell macros are intentionally blocked in layout banners and cells for safety
-and render performance.
+Safe BashMenu placeholders (such as `{user}`, `{host}`, `{theme}`,
+`{version}`, `{layout}`, `{window_width}`, `{window_height}`,
+`{screen_width}`, and `{use_nerd_fonts}` using live viewport dimensions) and
+`{locale.<key>}` also expand inside `<object type="banner" text="..." />` and
+static `<td>...</td>` cells. `{command:...}` / `{cmd:...}` shell macros are
+intentionally blocked in layout banners and cells for safety and render
+performance.
 
 ```html
 <tbody id="header" height="5">
