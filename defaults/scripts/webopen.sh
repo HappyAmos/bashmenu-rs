@@ -101,6 +101,7 @@ try_launch() {
 # Known Terminal / Console browser candidates in priority order
 KNOWN_TTY_BROWSERS=(
     "$HOME/.local/bin/brow6el"
+    terminal-browser
     brow6el
     links
     links2
