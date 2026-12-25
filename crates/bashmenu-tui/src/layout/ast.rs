@@ -60,6 +60,16 @@ impl Padding {
             _ => None,
         }
     }
+
+    /// Total horizontal padding columns (`left + right`).
+    pub const fn horizontal_overhead(self) -> u16 {
+        self.left.saturating_add(self.right)
+    }
+
+    /// Total vertical padding rows (`top + bottom`).
+    pub const fn vertical_overhead(self) -> u16 {
+        self.top.saturating_add(self.bottom)
+    }
 }
 
 /// Border rendering mode for the root window container.
@@ -96,6 +106,10 @@ pub enum SectionBorder {
     Top,
     /// Single horizontal tee-divider drawn directly below the section (`border="bottom"`).
     Bottom,
+    /// Single vertical line drawn along the left edge (`border="left"`).
+    Left,
+    /// Single vertical line drawn along the right edge (`border="right"`).
+    Right,
 }
 
 /// Ordered logical slot inside a `<tbody id="menu">` item row (`<td data-slot="...">`).
@@ -198,8 +212,10 @@ pub struct CellDef {
     pub token: Option<String>,
     /// Active/selected theme color token (`active-token="highlight"`).
     pub active_token: Option<String>,
-    /// Optional per-cell border style (`border="theme|single|double|rounded|none"`).
+    /// Optional per-cell border style (`border="theme|single|double|rounded|top|bottom|left|right|none"`).
     pub border: SectionBorder,
+    /// Optional inner padding (`padding="top right bottom left"`).
+    pub padding: Padding,
     /// Optional pane title override (`title="..."`).
     pub title: Option<String>,
     /// Optional sub-layout filename reference (`src="menuedit-inspector.html"`).
@@ -249,6 +265,8 @@ pub struct RowTemplate {
     pub tint_color: Option<String>,
     /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
     pub tint_id: Option<String>,
+    /// Optional inner padding (`padding="top right bottom left"`).
+    pub padding: Padding,
     /// Ordered cell definitions (in logical LTR order; mirrored in RTL).
     pub cells: Vec<CellDef>,
 }
@@ -290,8 +308,10 @@ pub struct SectionDef {
     /// Optional number of visible siblings on each side of the centered item
     /// in carousel modes (`visible-siblings="2"` or `siblings="2"`).
     pub visible_siblings: Option<usize>,
-    /// Optional per-section border or tee-divider (`border="theme|single|double|rounded|top|bottom|none"`).
+    /// Optional per-section border or edge divider (`border="theme|single|double|rounded|top|bottom|left|right|none"`).
     pub border: SectionBorder,
+    /// Optional inner padding (`padding="top right bottom left"`).
+    pub padding: Padding,
     /// Optional section-level horizontal alignment (`align="left|center|right|start|end"`).
     pub align: Option<Align>,
     /// Conditional visibility predicate (`data-if="has_plugins"`).
@@ -451,14 +471,16 @@ pub struct TintableRegionMeta {
 /// Metadata for an `<object type="plugin" ... />` fragment discovered in a [`LayoutTemplate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginWidgetMeta {
-    /// Plugin identifier (`<div id="...">` or fallback filename stem, e.g. `"otd"`).
+    /// Plugin identifier (`<div id="...">` or fallback folder name, e.g. `"otd"`).
     pub id: String,
-    /// Fragment filename from `name="..."` / `src="..."` (e.g. `"otd.html"`).
+    /// Plugin folder name from `name="..."` / `src="..."` (e.g. `"otd"`).
     pub name: String,
     /// Ordered attributes declared on the plugin fragment's root `<div>` wrapper (excluding `id`).
     pub attrs: Vec<(String, String)>,
     /// Script commands discovered inside `{plugin:...}` placeholders within the fragment.
     pub scripts: Vec<String>,
+    /// Canonical directory containing the resolved plugin bundle (for safe `{plugin_dir}` expansion).
+    pub plugin_dir: Option<std::path::PathBuf>,
 }
 
 /// Compiled, immutable HTML TUI layout template ready for per-frame binding.
@@ -516,6 +538,7 @@ impl LayoutTemplate {
                     out.push(bashmenu_core::HtmlPluginCommand {
                         script: trimmed.to_string(),
                         refresh_secs,
+                        plugin_dir: pw.plugin_dir.clone(),
                     });
                 }
             }

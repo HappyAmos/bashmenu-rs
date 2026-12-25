@@ -393,6 +393,45 @@ pub fn render_ratatui_buffer_to_slice(
     );
 }
 
+/// Merges `[y0, y1)` into `bands`, maintaining sorted, non-overlapping bands.
+fn merge_dirty_band(bands: &mut Vec<(u32, u32)>, y0: u32, y1: u32) {
+    if y0 >= y1 {
+        return;
+    }
+    if let Some(last) = bands.last() {
+        if y0 > last.1 {
+            bands.push((y0, y1));
+            return;
+        }
+    }
+    let can_fast_merge = match bands.as_slice() {
+        [.., prev, last] => y0 > prev.1 && y0 <= last.1 && y1 >= last.0,
+        [last] => y0 <= last.1 && y1 >= last.0,
+        [] => false,
+    };
+    if can_fast_merge {
+        if let Some(last) = bands.last_mut() {
+            last.0 = last.0.min(y0);
+            last.1 = last.1.max(y1);
+            return;
+        }
+    }
+    bands.push((y0, y1));
+    if bands.len() > 1 {
+        bands.sort_unstable_by_key(|b| b.0);
+        let mut write = 0usize;
+        for read in 1..bands.len() {
+            if bands[read].0 <= bands[write].1 {
+                bands[write].1 = bands[write].1.max(bands[read].1);
+            } else {
+                write += 1;
+                bands[write] = bands[read];
+            }
+        }
+        bands.truncate(write + 1);
+    }
+}
+
 /// Incrementally renders a Ratatui [`Buffer`] into a framebuffer backbuffer
 /// slice, optionally diffing against `prev_buf` and rasterizing glyphs with an
 /// optional [`FbTtfFont`] (with anti-aliased alpha blitting).
@@ -401,6 +440,48 @@ pub fn render_ratatui_buffer_to_slice(
 /// modified in `target`, or `None` if no cells changed.
 #[allow(clippy::too_many_arguments)]
 pub fn render_ratatui_buffer_to_slice_incremental(
+    buf: &Buffer,
+    prev_buf: Option<&Buffer>,
+    default_bg: Color,
+    wallpaper_slice: Option<&[u8]>,
+    ttf_font: Option<&mut FbTtfFont>,
+    target: &mut [u8],
+    width: u32,
+    height: u32,
+    line_length: u32,
+    bpp: u32,
+    red_offset: u32,
+    green_offset: u32,
+    blue_offset: u32,
+) -> Option<(u32, u32)> {
+    let mut bands = Vec::new();
+    render_ratatui_buffer_to_slice_incremental_bands(
+        buf,
+        prev_buf,
+        default_bg,
+        wallpaper_slice,
+        ttf_font,
+        target,
+        width,
+        height,
+        line_length,
+        bpp,
+        red_offset,
+        green_offset,
+        blue_offset,
+        &mut bands,
+    );
+    if bands.is_empty() {
+        None
+    } else {
+        Some((bands[0].0, bands[bands.len() - 1].1))
+    }
+}
+
+/// Renders `buf` incrementally into `target`, appending coalesced dirty pixel
+/// row bands `[y0, y1)` into `out_bands`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_ratatui_buffer_to_slice_incremental_bands(
     buf: &Buffer,
     prev_buf: Option<&Buffer>,
     default_bg: Color,
@@ -414,11 +495,13 @@ pub fn render_ratatui_buffer_to_slice_incremental(
     red_offset: u32,
     green_offset: u32,
     blue_offset: u32,
-) -> Option<(u32, u32)> {
+    out_bands: &mut Vec<(u32, u32)>,
+) {
+    out_bands.clear();
     let cols = buf.area.width as u32;
     let rows = buf.area.height as u32;
     if cols == 0 || rows == 0 || width == 0 || height == 0 {
-        return None;
+        return;
     }
 
     let can_diff = prev_buf.is_some_and(|p| p.area == buf.area);
@@ -436,9 +519,6 @@ pub fn render_ratatui_buffer_to_slice_incremental(
     } else {
         color_to_rgb(default_bg)
     };
-
-    let mut dirty_y_min = u32::MAX;
-    let mut dirty_y_max = 0u32;
 
     for row in 0..rows {
         let y0 = (row * height) / rows;
@@ -462,8 +542,9 @@ pub fn render_ratatui_buffer_to_slice_incremental(
             }
         }
 
-        dirty_y_min = dirty_y_min.min(y0);
-        dirty_y_max = dirty_y_max.max(y1);
+        if can_diff {
+            merge_dirty_band(out_bands, y0, y1);
+        }
 
         let mut skip_next_wide = false;
         for col in 0..cols {
@@ -685,11 +766,8 @@ pub fn render_ratatui_buffer_to_slice_incremental(
     }
 
     if !can_diff {
-        Some((0, height))
-    } else if dirty_y_min < dirty_y_max {
-        Some((dirty_y_min, dirty_y_max))
-    } else {
-        None
+        out_bands.clear();
+        out_bands.push((0, height));
     }
 }
 
@@ -1706,6 +1784,41 @@ impl FramebufferDevice {
         self.prev_buffer = None;
     }
 
+    /// Returns `true` when image-mode framebuffer wallpaper is active.
+    pub fn has_active_wallpaper(&self) -> bool {
+        self.image_mode && self.wallpaper_fb.is_some()
+    }
+
+    /// Pre-builds the tinted framebuffer wallpaper cache for `(cols, rows)` so
+    /// Frame 0 of a transition never pays the tinting cost mid-animation.
+    pub fn prepare_wallpaper_tints(&mut self, cols: u16, rows: u16) {
+        if !self.image_mode || self.wallpaper_tints.is_empty() || cols == 0 || rows == 0 {
+            return;
+        }
+        let grid = (cols, rows);
+        if self.wallpaper_tinted_fb.is_some() && self.wallpaper_tint_grid == grid {
+            return;
+        }
+        if let Some(base) = self.wallpaper_fb.as_ref() {
+            let mut tinted = base.clone();
+            apply_tints_to_fb_slice(
+                &mut tinted,
+                self.width,
+                self.height,
+                self.line_length,
+                self.bpp,
+                self.red_offset,
+                self.green_offset,
+                self.blue_offset,
+                grid.0,
+                grid.1,
+                &self.wallpaper_tints,
+            );
+            self.wallpaper_tinted_fb = Some(tinted);
+            self.wallpaper_tint_grid = grid;
+        }
+    }
+
     /// Updates the active background [`TintRegion`]s for `/dev/fb0` image mode.
     pub fn set_wallpaper_tints(&mut self, tints: &[TintRegion]) {
         if self.wallpaper_tints != tints {
@@ -1861,7 +1974,8 @@ impl FramebufferDevice {
             } else {
                 None
             };
-            let mut dirty = render_ratatui_buffer_to_slice_incremental(
+            let mut dirty_bands = Vec::new();
+            render_ratatui_buffer_to_slice_incremental_bands(
                 buf,
                 self.prev_buffer.as_ref(),
                 default_bg,
@@ -1875,6 +1989,7 @@ impl FramebufferDevice {
                 self.red_offset,
                 self.green_offset,
                 self.blue_offset,
+                &mut dirty_bands,
             );
             self.prev_buffer = Some(buf.clone());
 
@@ -1909,10 +2024,7 @@ impl FramebufferDevice {
                     }
                     let oy0 = ov.dst_y;
                     let oy1 = (ov.dst_y + max_h).min(self.height);
-                    dirty = Some(match dirty {
-                        Some((y0, y1)) => (y0.min(oy0), y1.max(oy1)),
-                        None => (oy0, oy1),
-                    });
+                    merge_dirty_band(&mut dirty_bands, oy0, oy1);
                 }
             }
 
@@ -1953,15 +2065,11 @@ impl FramebufferDevice {
             };
 
             let cursor_changed = prev_cursor_pos != new_cursor_pos;
-            if dirty.is_some() || cursor_changed {
-                let mut flush_range = dirty;
+            if !dirty_bands.is_empty() || cursor_changed {
                 for extra in [old_cursor_y, new_cursor_y].into_iter().flatten() {
-                    flush_range = Some(match flush_range {
-                        Some((y0, y1)) => (y0.min(extra.0), y1.max(extra.1)),
-                        None => extra,
-                    });
+                    merge_dirty_band(&mut dirty_bands, extra.0, extra.1);
                 }
-                if let Some((y0, y1)) = flush_range {
+                for (y0, y1) in dirty_bands {
                     self.flush_backbuffer_rows(y0, y1);
                 }
             }
@@ -2827,5 +2935,20 @@ mod tests {
         apply_tints_to_fb_slice(&mut slice24, 2, 1, 6, 24, 16, 8, 0, 2, 1, &tints16);
         assert_eq!(&slice24[0..3], &[50, 100, 200]);
         assert_eq!(&slice24[3..6], &[25, 50, 100]);
+    }
+
+    #[test]
+    fn test_merge_dirty_band_coalesces_bridging_and_unsorted_intervals() {
+        let mut bands = Vec::new();
+        merge_dirty_band(&mut bands, 10, 20);
+        merge_dirty_band(&mut bands, 50, 60);
+        // Bridging interval overlaps both existing bands
+        merge_dirty_band(&mut bands, 0, 55);
+        assert_eq!(bands, vec![(0, 60)]);
+
+        // Unsorted prepend and adjacent merge
+        merge_dirty_band(&mut bands, 80, 90);
+        merge_dirty_band(&mut bands, 60, 70);
+        assert_eq!(bands, vec![(0, 70), (80, 90)]);
     }
 }

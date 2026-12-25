@@ -165,7 +165,7 @@ stays blank for non-color tokens or category headings.
     Press `Enter`, `Space`, or click to open the Color Picker for `tint-color`,
     cycle presets for `tint`, `tint-opacity`, `tint-borders`, `token`,
     `color-token`, `active-token`, `align`, and `border`, or open an input
-    dialog for other attributes (such as `height` or `refresh`). Press
+    dialog for other attributes (such as `height`, `padding`, or `refresh`). Press
     `Delete` to reset any attribute to its layout default (pruning empty
     `widget-plugins` entries automatically).
 

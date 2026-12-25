@@ -102,7 +102,18 @@ fn parse_border_spec(attr: Option<&str>) -> BorderSpec {
     }
 }
 
-fn parse_section_border(attr: Option<&str>) -> SectionBorder {
+fn parse_padding_attr(attrs: &[(String, String)], tag: &str) -> Result<Padding, LayoutParseError> {
+    if let Some(raw) = html_attr(attrs, "padding") {
+        Padding::parse(raw).ok_or_else(|| {
+            LayoutParseError::new(format!("invalid padding attribute on <{tag}>: '{raw}'"))
+        })
+    } else {
+        Ok(Padding::default())
+    }
+}
+
+/// Parses an HTML `border` attribute value into a [`SectionBorder`].
+pub(crate) fn parse_section_border(attr: Option<&str>) -> SectionBorder {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("theme") | Some("true") | Some("1") | Some("box") => SectionBorder::Theme,
         Some("single") => SectionBorder::Single,
@@ -110,16 +121,25 @@ fn parse_section_border(attr: Option<&str>) -> SectionBorder {
         Some("rounded") | Some("round") => SectionBorder::Rounded,
         Some("top") => SectionBorder::Top,
         Some("bottom") => SectionBorder::Bottom,
+        Some("left") => SectionBorder::Left,
+        Some("right") => SectionBorder::Right,
         _ => SectionBorder::None,
     }
 }
 
-fn parse_overflow(attr: Option<&str>) -> OverflowMode {
+/// Parses an HTML `overflow` attribute into an [`OverflowMode`], returning `None`
+/// when absent or unrecognized. Accepts `"truncate"` or `"nowrap"` as [`OverflowMode::Truncate`].
+fn parse_overflow_opt(attr: Option<&str>) -> Option<OverflowMode> {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("marquee") => OverflowMode::Marquee,
-        Some("wrap") => OverflowMode::Wrap,
-        _ => OverflowMode::Truncate,
+        Some("marquee") => Some(OverflowMode::Marquee),
+        Some("wrap") => Some(OverflowMode::Wrap),
+        Some("truncate") | Some("nowrap") => Some(OverflowMode::Truncate),
+        _ => None,
     }
+}
+
+fn parse_overflow(attr: Option<&str>) -> OverflowMode {
+    parse_overflow_opt(attr).unwrap_or(OverflowMode::Truncate)
 }
 
 fn parse_scroll(attr: Option<&str>) -> ScrollMode {
@@ -210,9 +230,11 @@ pub fn parse_layout_template_with_dirs(
         current_tbody_raw_attrs: Vec<(String, String)>,
         pending_direct_plugins: Vec<PendingDirectPlugin>,
         current_block_tag: Option<String>,
+        block_overflow: Option<OverflowMode>,
         block_text_buf: String,
         current_row: Option<RowTemplate>,
         current_cell: Option<CellDef>,
+        cell_overflow_explicit: bool,
         cell_text_buf: String,
     }
 
@@ -226,7 +248,11 @@ pub fn parse_layout_template_with_dirs(
                     && cell.children.is_empty()
                 {
                     cell.static_text = Some(trimmed.to_string());
+                    if !self.cell_overflow_explicit {
+                        cell.overflow = OverflowMode::Wrap;
+                    }
                 }
+                self.cell_overflow_explicit = false;
                 self.cell_text_buf.clear();
                 if let Some(row) = self.current_row.as_mut() {
                     row.cells.push(cell);
@@ -251,6 +277,7 @@ pub fn parse_layout_template_with_dirs(
             self.flush_row();
             let tbody_raw_attrs = std::mem::take(&mut self.current_tbody_raw_attrs);
             let mut direct_plugins = std::mem::take(&mut self.pending_direct_plugins);
+            let block_overflow = self.block_overflow.take();
             if let Some(mut sec) = self.current_tbody.take() {
                 let trimmed = self.block_text_buf.trim();
                 if !trimmed.is_empty() {
@@ -262,6 +289,7 @@ pub fn parse_layout_template_with_dirs(
                                     colspan: 1,
                                     width: SizeSpec::Flex(1),
                                     align: sec.align.unwrap_or_default(),
+                                    overflow: block_overflow.unwrap_or(OverflowMode::Wrap),
                                     token: sec.token.clone(),
                                     static_text: Some(trimmed.to_string()),
                                     ..CellDef::default()
@@ -414,6 +442,7 @@ pub fn parse_layout_template_with_dirs(
                             .or_else(|| html_attr(&attrs, "siblings"))
                             .and_then(|v| v.trim().parse::<usize>().ok()),
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
@@ -457,6 +486,7 @@ pub fn parse_layout_template_with_dirs(
                         item_width: None,
                         visible_siblings: None,
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
@@ -498,6 +528,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: parse_section_border(html_attr(&attrs, "border")),
+                            padding: parse_padding_attr(&attrs, &tag)?,
                             align: extract_html_align(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
@@ -520,6 +551,7 @@ pub fn parse_layout_template_with_dirs(
                             tint: None,
                             tint_color: None,
                             tint_id: None,
+                            padding: Padding::default(),
                             cells: Vec::new(),
                         });
                     }
@@ -544,6 +576,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: None,
                             data_if: None,
                             token: None,
@@ -565,6 +598,7 @@ pub fn parse_layout_template_with_dirs(
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
+                        padding: parse_padding_attr(&attrs, "tr")?,
                         cells: Vec::new(),
                     };
                     if !self_closing {
@@ -595,6 +629,7 @@ pub fn parse_layout_template_with_dirs(
                         token: non_empty_attr(&attrs, "token"),
                         active_token: non_empty_attr(&attrs, "active-token"),
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         title: non_empty_attr(&attrs, "title"),
                         src: non_empty_attr(&attrs, "src"),
                         object_data: None,
@@ -615,6 +650,8 @@ pub fn parse_layout_template_with_dirs(
                             row.cells.push(cell);
                         }
                     } else {
+                        frame.cell_overflow_explicit =
+                            parse_overflow_opt(html_attr(&attrs, "overflow")).is_some();
                         frame.current_cell = Some(cell);
                         frame.cell_text_buf.clear();
                     }
@@ -633,6 +670,7 @@ pub fn parse_layout_template_with_dirs(
                         let plugin_ref = non_empty_attr(&attrs, "name")
                             .or_else(|| non_empty_attr(&attrs, "src"))
                             .or(obj_data);
+                        let _ = parse_padding_attr(&attrs, "object")?;
                         if let Some(ref_name) = plugin_ref {
                             if let Some((mut sec, mut meta)) = load_and_parse_plugin_fragment(
                                 &ref_name,
@@ -689,6 +727,7 @@ pub fn parse_layout_template_with_dirs(
                         .or_else(|| non_empty_attr(&attrs, "color-token"));
                     let obj_active_token = non_empty_attr(&attrs, "active-token");
                     let obj_border = parse_section_border(html_attr(&attrs, "border"));
+                    let obj_padding = parse_padding_attr(&attrs, "object")?;
                     let obj_title = non_empty_attr(&attrs, "title");
                     let obj_id = non_empty_attr(&attrs, "id");
                     let obj_scrollbar = parse_optional_bool_attr(html_attr(&attrs, "scrollbar"));
@@ -708,7 +747,9 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(cell) = frame.current_cell.as_mut() {
                         let no_tint_or_id_conflict = (obj_id.is_none() || cell.id.is_none())
                             && (obj_tint.is_none() || cell.tint.is_none())
-                            && (obj_tint_color.is_none() || cell.tint_color.is_none());
+                            && (obj_tint_color.is_none() || cell.tint_color.is_none())
+                            && (obj_padding == Padding::default()
+                                || cell.padding == Padding::default());
                         if cell.slot.is_none()
                             && cell.children.is_empty()
                             && frame.cell_text_buf.trim().is_empty()
@@ -752,6 +793,11 @@ pub fn parse_layout_template_with_dirs(
                             {
                                 cell.border = obj_border;
                             }
+                            if cell.padding == Padding::default()
+                                && obj_padding != Padding::default()
+                            {
+                                cell.padding = obj_padding;
+                            }
                             if cell.title.is_none() {
                                 cell.title = obj_title;
                             }
@@ -784,6 +830,7 @@ pub fn parse_layout_template_with_dirs(
                                 token: obj_token.clone(),
                                 active_token: obj_active_token,
                                 border: obj_border,
+                                padding: obj_padding,
                                 title: obj_title,
                                 tint: obj_tint,
                                 tint_color: obj_tint_color.clone(),
@@ -809,6 +856,7 @@ pub fn parse_layout_template_with_dirs(
                                 item_width: None,
                                 visible_siblings: None,
                                 border: SectionBorder::None,
+                                padding: Padding::default(),
                                 align: obj_align,
                                 data_if: obj_data_if,
                                 token: obj_token,
@@ -838,6 +886,7 @@ pub fn parse_layout_template_with_dirs(
                             token: obj_token.clone(),
                             active_token: obj_active_token,
                             border: obj_border,
+                            padding: obj_padding,
                             title: obj_title,
                             tint: None,
                             tint_color: None,
@@ -863,6 +912,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: obj_align,
                             data_if: obj_data_if,
                             token: obj_token,
@@ -908,6 +958,7 @@ pub fn parse_layout_template_with_dirs(
                                 item_width: None,
                                 visible_siblings: None,
                                 border: SectionBorder::None,
+                                padding: Padding::default(),
                                 align: None,
                                 data_if: non_empty_attr(&attrs, "data-if"),
                                 token: tok,
@@ -942,6 +993,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: tok,
@@ -969,6 +1021,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: None,
@@ -1032,6 +1085,7 @@ pub fn parse_layout_template_with_dirs(
                             .or_else(|| html_attr(&attrs, "siblings"))
                             .and_then(|v| v.trim().parse::<usize>().ok()),
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token").or(default_tok),
@@ -1055,6 +1109,7 @@ pub fn parse_layout_template_with_dirs(
                                 is_nested_table: false,
                                 current_tbody: Some(sec),
                                 current_block_tag: Some(other_tag.to_string()),
+                                block_overflow: parse_overflow_opt(html_attr(&attrs, "overflow")),
                                 ..ParseFrame::default()
                             });
                         }
@@ -1065,6 +1120,8 @@ pub fn parse_layout_template_with_dirs(
                         } else {
                             frame.current_tbody = Some(sec);
                             frame.current_block_tag = Some(other_tag.to_string());
+                            frame.block_overflow =
+                                parse_overflow_opt(html_attr(&attrs, "overflow"));
                             frame.block_text_buf.clear();
                         }
                     }
@@ -1239,8 +1296,10 @@ fn extract_plugin_scripts(text: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Resolves `<object type="plugin" name="..." />` from `<user_config_dir>/plugins/`
-/// or `<defaults_dir>/plugins/` and parses its `<div>` wrapper and inner elements.
+/// Resolves `<object type="plugin" name="..." />` from `<user_config_dir>/plugins/<name>/`
+/// or `<defaults_dir>/plugins/<name>/` (`<name>.html`, falling back to `index.html`),
+/// scopes `{plugin_dir}` to `{plugin_dir:<name>}`, stores the canonical plugin directory in
+/// [`super::ast::PluginWidgetMeta::plugin_dir`], and parses its `<div>` wrapper and inner elements.
 fn load_and_parse_plugin_fragment(
     raw_name: &str,
     user_config_dir: Option<&std::path::Path>,
@@ -1251,58 +1310,81 @@ fn load_and_parse_plugin_fragment(
         || trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains("..")
+        || trimmed.contains('{')
+        || trimmed.contains('}')
     {
         return None;
     }
-    let file_name = if trimmed.to_ascii_lowercase().ends_with(".html") {
-        trimmed.to_string()
-    } else {
-        format!("{trimmed}.html")
-    };
-    let mut comps = std::path::Path::new(&file_name).components();
+    let mut comps = std::path::Path::new(trimmed).components();
     match (comps.next(), comps.next()) {
         (Some(std::path::Component::Normal(_)), None) => {}
         _ => return None,
     }
 
-    let mut path_found = None;
+    let primary_file = format!("{trimmed}.html");
+    let mut path_found: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
     for dir in [user_config_dir, defaults_dir].into_iter().flatten() {
         let plugins_dir = dir.join("plugins");
-        let candidate = plugins_dir.join(&file_name);
-        if candidate.is_file() {
-            if let (Ok(canon_dir), Ok(canon_cand)) =
-                (plugins_dir.canonicalize(), candidate.canonicalize())
-            {
-                if canon_cand.starts_with(&canon_dir) {
-                    path_found = Some(canon_cand);
-                    break;
+        let plugin_folder = plugins_dir.join(trimmed);
+        if !plugin_folder.is_dir() {
+            continue;
+        }
+        let Ok(canon_plugins_dir) = plugins_dir.canonicalize() else {
+            continue;
+        };
+        for file_name in [primary_file.as_str(), "index.html"] {
+            let candidate = plugin_folder.join(file_name);
+            if candidate.is_file() {
+                if let (Ok(canon_folder), Ok(canon_cand)) =
+                    (plugin_folder.canonicalize(), candidate.canonicalize())
+                {
+                    if canon_folder.starts_with(&canon_plugins_dir)
+                        && canon_cand.starts_with(&canon_folder)
+                    {
+                        path_found = Some((canon_folder, canon_cand));
+                        break;
+                    }
                 }
             }
         }
+        if path_found.is_some() {
+            break;
+        }
     }
-    let path = path_found?;
+    let (plugin_dir, path) = path_found?;
     let html = std::fs::read_to_string(&path).ok()?;
-    Some(parse_plugin_fragment(&file_name, &html))
+    let scoped_token = format!("{{plugin_dir:{trimmed}}}");
+    let scoped_html = html.replace("{plugin_dir}", &scoped_token);
+    let (sec, mut meta) = parse_plugin_fragment(trimmed, &scoped_html);
+    meta.plugin_dir = Some(plugin_dir);
+    Some((sec, meta))
 }
 
 /// Parses an HTML plugin fragment (typically `<div id="..." ...>...</div>`) into a
 /// [`SectionDef`] and [`super::ast::PluginWidgetMeta`].
 pub fn parse_plugin_fragment(
-    file_name: &str,
+    plugin_name: &str,
     fragment_html: &str,
 ) -> (SectionDef, super::ast::PluginWidgetMeta) {
     let tokens = tokenize_html(fragment_html);
-    let stem = std::path::Path::new(file_name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("plugin")
+    let trimmed_name = plugin_name.trim();
+    let stem = trimmed_name
+        .strip_suffix(".html")
+        .or_else(|| trimmed_name.strip_suffix(".HTML"))
+        .unwrap_or(trimmed_name)
         .trim()
         .to_ascii_lowercase();
+    let stem = if stem.is_empty() {
+        "plugin".to_string()
+    } else {
+        stem
+    };
 
     let mut plugin_id = stem.clone();
     let mut div_attrs: Vec<(String, String)> = Vec::new();
     let mut raw_attr_pairs: Vec<(String, String)> = Vec::new();
     let mut saw_div = false;
+    let mut div_overflow: Option<OverflowMode> = None;
 
     let mut rows: Vec<RowTemplate> = Vec::new();
     let mut scripts: Vec<String> = Vec::new();
@@ -1310,9 +1392,13 @@ pub fn parse_plugin_fragment(
     let mut p_buf = String::new();
     let mut p_token: Option<String> = None;
     let mut p_align: Option<bashmenu_core::Align> = None;
+    let mut p_overflow: Option<OverflowMode> = None;
     let mut loose_buf = String::new();
 
-    let flush_loose = |buf: &mut String, rows: &mut Vec<RowTemplate>, scripts: &mut Vec<String>| {
+    let flush_loose = |buf: &mut String,
+                       rows: &mut Vec<RowTemplate>,
+                       scripts: &mut Vec<String>,
+                       default_ov: OverflowMode| {
         let trimmed = buf.trim();
         if !trimmed.is_empty() {
             extract_plugin_scripts(trimmed, scripts);
@@ -1320,6 +1406,7 @@ pub fn parse_plugin_fragment(
                 cells: vec![CellDef {
                     static_text: Some(trimmed.to_string()),
                     width: SizeSpec::Flex(1),
+                    overflow: default_ov,
                     ..CellDef::default()
                 }],
                 ..RowTemplate::default()
@@ -1337,6 +1424,7 @@ pub fn parse_plugin_fragment(
             } => match name.as_str() {
                 "div" if !saw_div => {
                     saw_div = true;
+                    div_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
                     if let Some(id_val) = non_empty_attr(&attrs, "id") {
                         plugin_id = id_val.to_ascii_lowercase();
                     }
@@ -1351,7 +1439,12 @@ pub fn parse_plugin_fragment(
                     if in_p {
                         p_buf.push('\n');
                     } else {
-                        flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                        flush_loose(
+                            &mut loose_buf,
+                            &mut rows,
+                            &mut scripts,
+                            div_overflow.unwrap_or(OverflowMode::Wrap),
+                        );
                         rows.push(RowTemplate {
                             cells: vec![CellDef {
                                 static_text: Some(String::new()),
@@ -1363,7 +1456,12 @@ pub fn parse_plugin_fragment(
                     }
                 }
                 "hr" => {
-                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    flush_loose(
+                        &mut loose_buf,
+                        &mut rows,
+                        &mut scripts,
+                        div_overflow.unwrap_or(OverflowMode::Wrap),
+                    );
                     rows.push(RowTemplate {
                         cells: vec![CellDef {
                             hr: Some(HrDef {
@@ -1377,13 +1475,19 @@ pub fn parse_plugin_fragment(
                     });
                 }
                 "p" => {
-                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    flush_loose(
+                        &mut loose_buf,
+                        &mut rows,
+                        &mut scripts,
+                        div_overflow.unwrap_or(OverflowMode::Wrap),
+                    );
                     if !self_closing {
                         in_p = true;
                         p_buf.clear();
                         p_token = non_empty_attr(&attrs, "token")
                             .or_else(|| non_empty_attr(&attrs, "color-token"));
                         p_align = extract_html_align(&attrs);
+                        p_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
                     }
                 }
                 _ => {}
@@ -1400,10 +1504,18 @@ pub fn parse_plugin_fragment(
                                 width: SizeSpec::Flex(1),
                                 token: p_token.take(),
                                 align: p_align.take().unwrap_or_default(),
+                                overflow: p_overflow
+                                    .take()
+                                    .or(div_overflow)
+                                    .unwrap_or(OverflowMode::Wrap),
                                 ..CellDef::default()
                             }],
                             ..RowTemplate::default()
                         });
+                    } else {
+                        p_token = None;
+                        p_align = None;
+                        p_overflow = None;
                     }
                     p_buf.clear();
                 }
@@ -1419,14 +1531,27 @@ pub fn parse_plugin_fragment(
                                     width: SizeSpec::Flex(1),
                                     token: p_token.take(),
                                     align: p_align.take().unwrap_or_default(),
+                                    overflow: p_overflow
+                                        .take()
+                                        .or(div_overflow)
+                                        .unwrap_or(OverflowMode::Wrap),
                                     ..CellDef::default()
                                 }],
                                 ..RowTemplate::default()
                             });
+                        } else {
+                            p_token = None;
+                            p_align = None;
+                            p_overflow = None;
                         }
                         p_buf.clear();
                     }
-                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    flush_loose(
+                        &mut loose_buf,
+                        &mut rows,
+                        &mut scripts,
+                        div_overflow.unwrap_or(OverflowMode::Wrap),
+                    );
                 }
                 _ => {}
             },
@@ -1440,7 +1565,12 @@ pub fn parse_plugin_fragment(
             HtmlToken::Comment(_) => {}
         }
     }
-    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+    flush_loose(
+        &mut loose_buf,
+        &mut rows,
+        &mut scripts,
+        div_overflow.unwrap_or(OverflowMode::Wrap),
+    );
 
     let height = parse_size_spec(
         html_attr(&raw_attr_pairs, "height"),
@@ -1471,6 +1601,7 @@ pub fn parse_plugin_fragment(
         item_width: None,
         visible_siblings: None,
         border,
+        padding: parse_padding_attr(&raw_attr_pairs, "plugin").unwrap_or_default(),
         align,
         data_if,
         token,
@@ -1482,9 +1613,10 @@ pub fn parse_plugin_fragment(
 
     let meta = super::ast::PluginWidgetMeta {
         id: plugin_id,
-        name: file_name.to_string(),
+        name: plugin_name.to_string(),
         attrs: div_attrs,
         scripts,
+        plugin_dir: None,
     };
 
     (sec, meta)
@@ -1495,6 +1627,11 @@ pub fn parse_plugin_fragment(
 fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)]) {
     if let Some(raw) = html_attr(attrs, "border") {
         sec.border = parse_section_border(Some(raw));
+    }
+    if let Some(raw) = html_attr(attrs, "padding") {
+        if let Some(p) = Padding::parse(raw) {
+            sec.padding = p;
+        }
     }
     if html_attr(attrs, "height").is_some() || html_attr(attrs, "flex").is_some() {
         sec.height = parse_size_spec(html_attr(attrs, "height"), html_attr(attrs, "flex"));
@@ -1525,6 +1662,15 @@ fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)])
     }
     if let Some(v) = non_empty_attr(attrs, "tint-color") {
         sec.tint_color = Some(v);
+    }
+    if let Some(ov) = parse_overflow_opt(html_attr(attrs, "overflow")) {
+        if let SectionKind::TableBody(rows) = &mut sec.kind {
+            for row in rows.iter_mut() {
+                for cell in row.cells.iter_mut() {
+                    cell.overflow = ov;
+                }
+            }
+        }
     }
 }
 
@@ -2159,10 +2305,10 @@ pub fn load_themeedit_layout_with_fallback(
 mod tests {
     use super::*;
 
-    fn write_temp_plugin(dir: &std::path::Path, file_name: &str, html: &str) {
-        let plugins_dir = dir.join("plugins");
-        std::fs::create_dir_all(&plugins_dir).unwrap();
-        std::fs::write(plugins_dir.join(file_name), html).unwrap();
+    fn write_temp_plugin(dir: &std::path::Path, plugin_name: &str, file_name: &str, html: &str) {
+        let plugin_dir = dir.join("plugins").join(plugin_name);
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(plugin_dir.join(file_name), html).unwrap();
     }
 
     #[test]
@@ -2174,11 +2320,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         write_temp_plugin(
             &tmp,
+            "otd",
             "otd.html",
             r#"<div id="otd" height="3" tint="0%" token="text"><p>Hello</p></div>"#,
         );
         write_temp_plugin(
             &tmp,
+            "sys",
             "sys.html",
             r#"<div id="sys" height="auto"><p>Sys</p></div>"#,
         );
@@ -2189,7 +2337,7 @@ mod tests {
         let html_single = r#"
         <html><body><table>
           <tbody id="plugins" width="auto" border="theme">
-            <object type="plugin" name="otd.html" />
+            <object type="plugin" name="otd" />
           </tbody>
         </table></body></html>"#;
         let tpl = parse_layout_template_with_dirs("test", html_single, Some(&tmp), None).unwrap();
@@ -2211,7 +2359,7 @@ mod tests {
         let html_override = r#"
         <html><body><table>
           <tbody id="plugins" height="auto" border="theme">
-            <object type="plugin" name="otd.html" border="none" tint="25%" />
+            <object type="plugin" name="otd" border="none" tint="25%" />
           </tbody>
         </table></body></html>"#;
         let tpl2 =
@@ -2232,8 +2380,8 @@ mod tests {
         let html_multi = r#"
         <html><body><table>
           <tbody id="plugins" border="theme">
-            <object type="plugin" name="otd.html" />
-            <object type="plugin" name="sys.html" />
+            <object type="plugin" name="otd" />
+            <object type="plugin" name="sys" />
           </tbody>
         </table></body></html>"#;
         let tpl3 = parse_layout_template_with_dirs("test3", html_multi, Some(&tmp), None).unwrap();
@@ -2246,5 +2394,342 @@ mod tests {
         assert!(!meta_otd3.attrs.iter().any(|(k, _)| k == "border"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn plugin_folder_resolution_index_fallback_no_flat_and_plugin_dir() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bashmenu_parser_plugin_folder_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("plugins")).unwrap();
+
+        // Legacy flat file MUST NOT load.
+        std::fs::write(
+            tmp.join("plugins").join("legacy.html"),
+            r#"<div id="legacy" height="1"><p>Old</p></div>"#,
+        )
+        .unwrap();
+
+        // Folder with index.html fallback + {plugin_dir} placeholder.
+        write_temp_plugin(
+            &tmp,
+            "weather",
+            "index.html",
+            r#"<div height="auto" refresh="60"><p>{plugin:{plugin_dir}/weather.sh}</p></div>"#,
+        );
+
+        let html = r#"
+        <html><body><table>
+          <object type="plugin" name="legacy" />
+          <object type="plugin" name="legacy.html" />
+          <object type="plugin" name="weather" />
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("folder_test", html, Some(&tmp), None).unwrap();
+
+        // Only `weather` should have resolved; legacy flat plugin must be ignored.
+        assert_eq!(tpl.plugin_widgets.len(), 1);
+        let pw = &tpl.plugin_widgets[0];
+        assert_eq!(pw.id, "weather");
+        assert_eq!(pw.name, "weather");
+        let canon_weather_dir = tmp.join("plugins").join("weather").canonicalize().unwrap();
+        assert_eq!(pw.plugin_dir.as_deref(), Some(canon_weather_dir.as_path()));
+        let expected_script = "{plugin_dir:weather}/weather.sh".to_string();
+        assert_eq!(pw.scripts, vec![expected_script.clone()]);
+
+        // Verify {plugin_dir} was scoped identically in the rendered cell text so cache lookup matches.
+        let sec = tpl.section_by_id("weather").unwrap();
+        let SectionKind::TableBody(rows) = &sec.kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(
+            rows[0].cells[0].static_text.as_deref(),
+            Some(format!("{{plugin:{expected_script}}}").as_str())
+        );
+
+        // Traversal names, slashes, dot, and defaults_dir fallback
+        let defaults_tmp = std::env::temp_dir().join(format!(
+            "bashmenu_parser_plugin_defaults_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&defaults_tmp);
+        write_temp_plugin(
+            &defaults_tmp,
+            "fallback",
+            "fallback.html",
+            r#"<div id="fallback" height="1"><p>{plugin:{plugin_dir}/run.sh}</p></div>"#,
+        );
+        let html_sec = r#"
+        <html><body><table>
+          <object type="plugin" name="../escape" />
+          <object type="plugin" name="a/b" />
+          <object type="plugin" name="." />
+          <object type="plugin" name="fallback" />
+        </table></body></html>"#;
+        let tpl_sec =
+            parse_layout_template_with_dirs("sec_test", html_sec, Some(&tmp), Some(&defaults_tmp))
+                .unwrap();
+        assert_eq!(tpl_sec.plugin_widgets.len(), 1);
+        assert_eq!(tpl_sec.plugin_widgets[0].id, "fallback");
+
+        #[cfg(unix)]
+        {
+            let outside_file = defaults_tmp.join("outside.html");
+            std::fs::write(&outside_file, r#"<div id="evil"><p>Nope</p></div>"#).unwrap();
+            let evil_dir = tmp.join("plugins").join("evil");
+            std::fs::create_dir_all(&evil_dir).unwrap();
+            let _ = std::os::unix::fs::symlink(&outside_file, evil_dir.join("evil.html"));
+            let html_evil = r#"<html><body><table><tbody id="menu" flex="1"></tbody><object type="plugin" name="evil" /></table></body></html>"#;
+            let tpl_evil =
+                parse_layout_template_with_dirs("evil_test", html_evil, Some(&tmp), None).unwrap();
+            assert!(tpl_evil.plugin_widgets.is_empty());
+        }
+
+        let _ = std::fs::remove_dir_all(&defaults_tmp);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parse_and_render_left_right_cell_borders() {
+        let html = r#"
+        <html><body><table>
+          <tbody>
+            <tr>
+              <td width="50%" border="right">Left</td>
+              <td width="50%" border="left">Right</td>
+            </tr>
+          </tbody>
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("lr_test", html, None, None).unwrap();
+        let SectionKind::TableBody(rows) = &tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(rows[0].cells[0].border, SectionBorder::Right);
+        assert_eq!(rows[0].cells[1].border, SectionBorder::Left);
+
+        let styles = crate::ResolvedThemeStyles::default();
+        let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 10, 3));
+        let inner_r = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 0, 5, 3),
+            SectionBorder::Right,
+            &styles,
+            &mut buf,
+        );
+        assert_eq!(inner_r, ratatui::layout::Rect::new(0, 0, 4, 3));
+        assert_eq!(buf[(4, 0)].symbol(), styles.borders.border_vertical_right);
+        assert_eq!(buf[(4, 2)].symbol(), styles.borders.border_vertical_right);
+
+        let inner_l = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(5, 0, 5, 3),
+            SectionBorder::Left,
+            &styles,
+            &mut buf,
+        );
+        assert_eq!(inner_l, ratatui::layout::Rect::new(6, 0, 4, 3));
+        assert_eq!(buf[(5, 0)].symbol(), styles.borders.border_vertical_left);
+        assert_eq!(buf[(5, 2)].symbol(), styles.borders.border_vertical_left);
+
+        // Surrounding Theme box connects to Left/Right vertical divider via top/bottom T-junctions
+        let mut box_buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 12, 5));
+        let box_inner = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 0, 12, 5),
+            SectionBorder::Theme,
+            &styles,
+            &mut box_buf,
+        );
+        crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(box_inner.x, box_inner.y, 5, box_inner.height),
+            SectionBorder::Right,
+            &styles,
+            &mut box_buf,
+        );
+        let div_x = box_inner.x + 4;
+        assert_eq!(box_buf[(div_x, 0)].symbol(), "┬");
+        assert_eq!(box_buf[(div_x, 4)].symbol(), "┴");
+
+        // Left border inside surrounding Theme box also connects via ┬ / ┴
+        crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(box_inner.x + 5, box_inner.y, 5, box_inner.height),
+            SectionBorder::Left,
+            &styles,
+            &mut box_buf,
+        );
+        let left_div_x = box_inner.x + 5;
+        assert_eq!(box_buf[(left_div_x, 0)].symbol(), "┬");
+        assert_eq!(box_buf[(left_div_x, 4)].symbol(), "┴");
+
+        // Double-line horizontal + single-line vertical connects via ╤ / ╧,
+        // and VerticalBorderSpanScope post-pass connects horizontal borders drawn later
+        // WITHOUT touching unrelated `"A | B"` or `"A │ B"` text above horizontal borders.
+        let mut dbl_styles = styles.clone();
+        dbl_styles.borders.border_horizontal_top = "═".to_string();
+        dbl_styles.borders.border_horizontal_bottom = "═".to_string();
+        let mut dbl_buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 10, 4));
+        dbl_buf.set_string(0, 0, "══════════", ratatui::style::Style::default());
+        let scope = crate::layout::VerticalBorderSpanScope::begin();
+        crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 1, 4, 2),
+            SectionBorder::Right,
+            &dbl_styles,
+            &mut dbl_buf,
+        );
+        assert_eq!(dbl_buf[(3, 0)].symbol(), "╤");
+        // Text containing pipes directly above the bottom border must NOT create tees
+        dbl_buf.set_string(5, 2, "A|B│C", ratatui::style::Style::default());
+        dbl_buf.set_string(0, 3, "══════════", ratatui::style::Style::default());
+        scope.finish(&mut dbl_buf, &dbl_styles.borders);
+        assert_eq!(dbl_buf[(3, 3)].symbol(), "╧");
+        assert_eq!(dbl_buf[(6, 3)].symbol(), "═");
+        assert_eq!(dbl_buf[(8, 3)].symbol(), "═");
+
+        // Empty vert_glyph (e.g. BorderSpec::None) must not punch holes in horizontal borders
+        crate::layout::connect_vertical_border_tees(
+            &mut dbl_buf,
+            5,
+            1,
+            2,
+            " ",
+            &dbl_styles.borders,
+        );
+        assert_eq!(dbl_buf[(5, 0)].symbol(), "═");
+        assert_eq!(dbl_buf[(5, 3)].symbol(), "═");
+
+        // Out-of-bounds y_start == buf.area.bottom() must not stamp orphaned tee
+        crate::layout::connect_vertical_border_tees(
+            &mut dbl_buf,
+            6,
+            4,
+            1,
+            "│",
+            &dbl_styles.borders,
+        );
+        assert_eq!(dbl_buf[(6, 3)].symbol(), "═");
+    }
+
+    #[test]
+    fn parse_and_render_padding_on_tbody_tr_td() {
+        let html = r#"
+        <html><body><table>
+          <tbody padding="1 0">
+            <tr padding="0 1">
+              <td width="50%" border="right" padding="1 2">Hi</td>
+              <td width="50%" padding="1 2">Yo</td>
+            </tr>
+          </tbody>
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("pad_test", html, None, None).unwrap();
+        let sec = &tpl.body.sections[0];
+        assert_eq!(
+            sec.padding,
+            Padding {
+                top: 1,
+                right: 0,
+                bottom: 1,
+                left: 0
+            }
+        );
+        let SectionKind::TableBody(rows) = &sec.kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(
+            rows[0].padding,
+            Padding {
+                top: 0,
+                right: 1,
+                bottom: 0,
+                left: 1
+            }
+        );
+        assert_eq!(
+            rows[0].cells[0].padding,
+            Padding {
+                top: 1,
+                right: 2,
+                bottom: 1,
+                left: 2
+            }
+        );
+
+        let bad_html = r#"<html><body><table><tbody><tr><td padding="bad">X</td></tr></tbody></table></body></html>"#;
+        assert!(parse_layout_template_with_dirs("bad_pad", bad_html, None, None).is_err());
+
+        // Render into a 20x6 buffer and check that:
+        // - tbody top padding leaves y=0 empty
+        // - tr left padding starts td[0] at x=1 (with border="right" at x=9)
+        // - td[0] padding="1 2" puts "Hi" at (1+2, 1+1) = (3, 2)
+        let styles = crate::ResolvedThemeStyles::default();
+        let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 20, 6));
+        crate::layout::render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 20, 6),
+            sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf,
+        );
+        assert_eq!(buf[(9, 1)].symbol(), styles.borders.border_vertical_right);
+        assert_eq!(buf[(3, 2)].symbol(), "H");
+        assert_eq!(buf[(4, 2)].symbol(), "i");
+        assert_eq!(buf[(12, 2)].symbol(), "Y");
+        assert_eq!(buf[(13, 2)].symbol(), "o");
+
+        // <row padding="1 2"> must apply padding once (not twice), and <object padding="0 2">
+        // merges into empty <td> cleanly.
+        let row_html = r#"
+        <html><body><table>
+          <row padding="1 2">
+            <td width="auto" padding="0 1">A</td>
+            <td flex="1"><object type="clock" padding="0 2" /></td>
+          </row>
+        </table></body></html>"#;
+        let row_tpl = parse_layout_template_with_dirs("row_pad", row_html, None, None).unwrap();
+        assert_eq!(
+            row_tpl.body.sections[0].padding,
+            Padding {
+                top: 1,
+                right: 2,
+                bottom: 1,
+                left: 2
+            }
+        );
+        let SectionKind::TableBody(r_rows) = &row_tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(r_rows[0].padding, Padding::default());
+        assert_eq!(
+            r_rows[0].cells[1].padding,
+            Padding {
+                top: 0,
+                right: 2,
+                bottom: 0,
+                left: 2
+            }
+        );
+
+        // Multi-row <tbody> with cell border + padding renders both rows without clipping
+        let multi_html = r#"
+        <html><body><table>
+          <tbody>
+            <tr><td border="theme" padding="0 1">R1</td></tr>
+            <tr><td padding="1 1">R2</td></tr>
+          </tbody>
+        </table></body></html>"#;
+        let multi_tpl =
+            parse_layout_template_with_dirs("multi_pad", multi_html, None, None).unwrap();
+        let mut multi_buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 12, 8));
+        crate::layout::render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 12, 8),
+            &multi_tpl.body.sections[0],
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut multi_buf,
+        );
+        assert_eq!(multi_buf[(2, 1)].symbol(), "R");
+        assert_eq!(multi_buf[(3, 1)].symbol(), "1");
+        // R1 takes rows 0..=2 (top border, content, bottom border), R2 starts at y=3 with top pad 1 -> y=4
+        assert_eq!(multi_buf[(1, 4)].symbol(), "R");
+        assert_eq!(multi_buf[(2, 4)].symbol(), "2");
     }
 }

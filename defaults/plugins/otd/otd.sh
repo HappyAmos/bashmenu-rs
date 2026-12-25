@@ -61,6 +61,9 @@ elif command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
             fi
         fi
     fi
+else
+    echo "[dim]Requires python3 (or curl + jq)[/dim]"
+    exit 0
 fi
 echo "On This Day courtesy of https://today.zenquotes.io/"
 
