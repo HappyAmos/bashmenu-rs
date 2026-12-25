@@ -60,6 +60,16 @@ impl Padding {
             _ => None,
         }
     }
+
+    /// Total horizontal padding columns (`left + right`).
+    pub const fn horizontal_overhead(self) -> u16 {
+        self.left.saturating_add(self.right)
+    }
+
+    /// Total vertical padding rows (`top + bottom`).
+    pub const fn vertical_overhead(self) -> u16 {
+        self.top.saturating_add(self.bottom)
+    }
 }
 
 /// Border rendering mode for the root window container.
@@ -204,6 +214,8 @@ pub struct CellDef {
     pub active_token: Option<String>,
     /// Optional per-cell border style (`border="theme|single|double|rounded|top|bottom|left|right|none"`).
     pub border: SectionBorder,
+    /// Optional inner padding (`padding="top right bottom left"`).
+    pub padding: Padding,
     /// Optional pane title override (`title="..."`).
     pub title: Option<String>,
     /// Optional sub-layout filename reference (`src="menuedit-inspector.html"`).
@@ -253,6 +265,8 @@ pub struct RowTemplate {
     pub tint_color: Option<String>,
     /// Resolved tint identifier (`id="..."` or fallback `"tint_N"`) when tint attributes are present.
     pub tint_id: Option<String>,
+    /// Optional inner padding (`padding="top right bottom left"`).
+    pub padding: Padding,
     /// Ordered cell definitions (in logical LTR order; mirrored in RTL).
     pub cells: Vec<CellDef>,
 }
@@ -296,6 +310,8 @@ pub struct SectionDef {
     pub visible_siblings: Option<usize>,
     /// Optional per-section border or edge divider (`border="theme|single|double|rounded|top|bottom|left|right|none"`).
     pub border: SectionBorder,
+    /// Optional inner padding (`padding="top right bottom left"`).
+    pub padding: Padding,
     /// Optional section-level horizontal alignment (`align="left|center|right|start|end"`).
     pub align: Option<Align>,
     /// Conditional visibility predicate (`data-if="has_plugins"`).

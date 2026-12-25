@@ -2396,6 +2396,7 @@ impl MenuView {
                 item_width: None,
                 visible_siblings: None,
                 border: SectionBorder::None,
+                padding: crate::layout::Padding::default(),
                 align: None,
                 data_if: None,
                 token: None,
@@ -2481,12 +2482,12 @@ impl MenuView {
                 }
                 "menu" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: menu_intrinsic_rows,
+                    content_height: menu_intrinsic_rows.saturating_add(sec.padding.vertical_overhead()),
                     expanded: false,
                 },
                 "active_tag" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: 1,
+                    content_height: 1u16.saturating_add(sec.padding.vertical_overhead()),
                     expanded: false,
                 },
                 _ => {
@@ -2525,14 +2526,12 @@ impl MenuView {
                 _ => None,
             })
             .unwrap_or(0);
-        let menu_border_extra = self
-            .layout
-            .section_by_id("menu")
-            .map_or(0, |s| border_extra(s.border));
-        let plugins_border_extra = self
-            .layout
-            .section_by_id("plugins")
-            .map_or(0, |s| border_extra(s.border));
+        let menu_border_extra = self.layout.section_by_id("menu").map_or(0, |s| {
+            border_extra(s.border).saturating_add(s.padding.vertical_overhead() as usize)
+        });
+        let plugins_border_extra = self.layout.section_by_id("plugins").map_or(0, |s| {
+            border_extra(s.border).saturating_add(s.padding.vertical_overhead() as usize)
+        });
 
         // Calculate scroll offset (used in standard vertical scroll mode)
         let selected = level.selected_idx;
@@ -2645,18 +2644,19 @@ impl MenuView {
                 "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
                     crate::layout::SectionEval {
                         visible: plugins_band_h > 0,
-                        content_height: active_plugin_rows as u16,
+                        content_height: (active_plugin_rows as u16)
+                            .saturating_add(sec.padding.vertical_overhead()),
                         expanded: false,
                     }
                 }
                 "menu" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: menu_intrinsic_rows,
+                    content_height: menu_intrinsic_rows.saturating_add(sec.padding.vertical_overhead()),
                     expanded: false,
                 },
                 "active_tag" => crate::layout::SectionEval {
                     visible: true,
-                    content_height: 1,
+                    content_height: 1u16.saturating_add(sec.padding.vertical_overhead()),
                     expanded: false,
                 },
                 _ => {
@@ -2907,6 +2907,12 @@ impl MenuView {
                         border_style,
                         buf,
                     );
+                    let padded = crate::layout::inset_by_padding(
+                        Rect::new(sec_x, sec_y, sec_w as u16, sec_h),
+                        sec.padding,
+                    );
+                    let (sec_x, sec_y, sec_w, sec_h) =
+                        (padded.x, padded.y, padded.width as usize, padded.height);
                     let menu_start_y = sec_y;
                     let menu_display_h = sec_h as usize;
                     let render_ctx = MenuRenderContext {
@@ -3284,6 +3290,15 @@ impl MenuView {
                         buf,
                     );
                     if sec_h > 0 {
+                        let padded = crate::layout::inset_by_padding(
+                            Rect::new(sec_x, sec_y, sec_w as u16, sec_h),
+                            sec.padding,
+                        );
+                        let (sec_x, sec_y, sec_w, sec_h) =
+                            (padded.x, padded.y, padded.width as usize, padded.height);
+                        if sec_h == 0 || sec_w == 0 {
+                            continue;
+                        }
                         let tag_ctx = MenuRenderContext {
                             win,
                             inner_x: sec_x,
@@ -3330,6 +3345,12 @@ impl MenuView {
                         border_style,
                         buf,
                     );
+                    let padded = crate::layout::inset_by_padding(
+                        Rect::new(sec_x, sec_y, sec_w as u16, sec_h),
+                        sec.padding,
+                    );
+                    let (sec_x, sec_y, sec_w, sec_h) =
+                        (padded.x, padded.y, padded.width as usize, padded.height);
                     let rows_to_draw = active_plugin_rows.min(sec_h as usize);
                     for (p_idx, prow) in self.plugin_rows.iter().take(rows_to_draw).enumerate() {
                         let py = sec_y + p_idx as u16;

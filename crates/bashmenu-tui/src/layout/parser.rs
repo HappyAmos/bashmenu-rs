@@ -102,6 +102,19 @@ fn parse_border_spec(attr: Option<&str>) -> BorderSpec {
     }
 }
 
+fn parse_padding_attr(
+    attrs: &[(String, String)],
+    tag: &str,
+) -> Result<Padding, LayoutParseError> {
+    if let Some(raw) = html_attr(attrs, "padding") {
+        Padding::parse(raw).ok_or_else(|| {
+            LayoutParseError::new(format!("invalid padding attribute on <{tag}>: '{raw}'"))
+        })
+    } else {
+        Ok(Padding::default())
+    }
+}
+
 /// Parses an HTML `border` attribute value into a [`SectionBorder`].
 pub(crate) fn parse_section_border(attr: Option<&str>) -> SectionBorder {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
@@ -432,6 +445,7 @@ pub fn parse_layout_template_with_dirs(
                             .or_else(|| html_attr(&attrs, "siblings"))
                             .and_then(|v| v.trim().parse::<usize>().ok()),
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
@@ -475,6 +489,7 @@ pub fn parse_layout_template_with_dirs(
                         item_width: None,
                         visible_siblings: None,
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
@@ -516,6 +531,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: parse_section_border(html_attr(&attrs, "border")),
+                            padding: parse_padding_attr(&attrs, &tag)?,
                             align: extract_html_align(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
@@ -538,6 +554,7 @@ pub fn parse_layout_template_with_dirs(
                             tint: None,
                             tint_color: None,
                             tint_id: None,
+                            padding: Padding::default(),
                             cells: Vec::new(),
                         });
                     }
@@ -562,6 +579,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: None,
                             data_if: None,
                             token: None,
@@ -583,6 +601,7 @@ pub fn parse_layout_template_with_dirs(
                         ),
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
+                        padding: parse_padding_attr(&attrs, "tr")?,
                         cells: Vec::new(),
                     };
                     if !self_closing {
@@ -613,6 +632,7 @@ pub fn parse_layout_template_with_dirs(
                         token: non_empty_attr(&attrs, "token"),
                         active_token: non_empty_attr(&attrs, "active-token"),
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         title: non_empty_attr(&attrs, "title"),
                         src: non_empty_attr(&attrs, "src"),
                         object_data: None,
@@ -653,6 +673,7 @@ pub fn parse_layout_template_with_dirs(
                         let plugin_ref = non_empty_attr(&attrs, "name")
                             .or_else(|| non_empty_attr(&attrs, "src"))
                             .or(obj_data);
+                        let _ = parse_padding_attr(&attrs, "object")?;
                         if let Some(ref_name) = plugin_ref {
                             if let Some((mut sec, mut meta)) = load_and_parse_plugin_fragment(
                                 &ref_name,
@@ -709,6 +730,7 @@ pub fn parse_layout_template_with_dirs(
                         .or_else(|| non_empty_attr(&attrs, "color-token"));
                     let obj_active_token = non_empty_attr(&attrs, "active-token");
                     let obj_border = parse_section_border(html_attr(&attrs, "border"));
+                    let obj_padding = parse_padding_attr(&attrs, "object")?;
                     let obj_title = non_empty_attr(&attrs, "title");
                     let obj_id = non_empty_attr(&attrs, "id");
                     let obj_scrollbar = parse_optional_bool_attr(html_attr(&attrs, "scrollbar"));
@@ -728,7 +750,8 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(cell) = frame.current_cell.as_mut() {
                         let no_tint_or_id_conflict = (obj_id.is_none() || cell.id.is_none())
                             && (obj_tint.is_none() || cell.tint.is_none())
-                            && (obj_tint_color.is_none() || cell.tint_color.is_none());
+                            && (obj_tint_color.is_none() || cell.tint_color.is_none())
+                            && (obj_padding == Padding::default() || cell.padding == Padding::default());
                         if cell.slot.is_none()
                             && cell.children.is_empty()
                             && frame.cell_text_buf.trim().is_empty()
@@ -772,6 +795,11 @@ pub fn parse_layout_template_with_dirs(
                             {
                                 cell.border = obj_border;
                             }
+                            if cell.padding == Padding::default()
+                                && obj_padding != Padding::default()
+                            {
+                                cell.padding = obj_padding;
+                            }
                             if cell.title.is_none() {
                                 cell.title = obj_title;
                             }
@@ -804,6 +832,7 @@ pub fn parse_layout_template_with_dirs(
                                 token: obj_token.clone(),
                                 active_token: obj_active_token,
                                 border: obj_border,
+                                padding: obj_padding,
                                 title: obj_title,
                                 tint: obj_tint,
                                 tint_color: obj_tint_color.clone(),
@@ -829,6 +858,7 @@ pub fn parse_layout_template_with_dirs(
                                 item_width: None,
                                 visible_siblings: None,
                                 border: SectionBorder::None,
+                                padding: Padding::default(),
                                 align: obj_align,
                                 data_if: obj_data_if,
                                 token: obj_token,
@@ -858,6 +888,7 @@ pub fn parse_layout_template_with_dirs(
                             token: obj_token.clone(),
                             active_token: obj_active_token,
                             border: obj_border,
+                            padding: obj_padding,
                             title: obj_title,
                             tint: None,
                             tint_color: None,
@@ -883,6 +914,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: obj_align,
                             data_if: obj_data_if,
                             token: obj_token,
@@ -928,6 +960,7 @@ pub fn parse_layout_template_with_dirs(
                                 item_width: None,
                                 visible_siblings: None,
                                 border: SectionBorder::None,
+                                padding: Padding::default(),
                                 align: None,
                                 data_if: non_empty_attr(&attrs, "data-if"),
                                 token: tok,
@@ -962,6 +995,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: tok,
@@ -989,6 +1023,7 @@ pub fn parse_layout_template_with_dirs(
                             item_width: None,
                             visible_siblings: None,
                             border: SectionBorder::None,
+                            padding: Padding::default(),
                             align: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: None,
@@ -1052,6 +1087,7 @@ pub fn parse_layout_template_with_dirs(
                             .or_else(|| html_attr(&attrs, "siblings"))
                             .and_then(|v| v.trim().parse::<usize>().ok()),
                         border: parse_section_border(html_attr(&attrs, "border")),
+                        padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token").or(default_tok),
@@ -1542,6 +1578,7 @@ pub fn parse_plugin_fragment(
         item_width: None,
         visible_siblings: None,
         border,
+        padding: parse_padding_attr(&raw_attr_pairs, "plugin").unwrap_or_default(),
         align,
         data_if,
         token,
@@ -1566,6 +1603,11 @@ pub fn parse_plugin_fragment(
 fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)]) {
     if let Some(raw) = html_attr(attrs, "border") {
         sec.border = parse_section_border(Some(raw));
+    }
+    if let Some(raw) = html_attr(attrs, "padding") {
+        if let Some(p) = Padding::parse(raw) {
+            sec.padding = p;
+        }
     }
     if html_attr(attrs, "height").is_some() || html_attr(attrs, "flex").is_some() {
         sec.height = parse_size_spec(html_attr(attrs, "height"), html_attr(attrs, "flex"));
@@ -2443,5 +2485,131 @@ mod tests {
             &dbl_styles.borders,
         );
         assert_eq!(dbl_buf[(6, 3)].symbol(), "═");
+    }
+
+    #[test]
+    fn parse_and_render_padding_on_tbody_tr_td() {
+        let html = r#"
+        <html><body><table>
+          <tbody padding="1 0">
+            <tr padding="0 1">
+              <td width="50%" border="right" padding="1 2">Hi</td>
+              <td width="50%" padding="1 2">Yo</td>
+            </tr>
+          </tbody>
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("pad_test", html, None, None).unwrap();
+        let sec = &tpl.body.sections[0];
+        assert_eq!(
+            sec.padding,
+            Padding {
+                top: 1,
+                right: 0,
+                bottom: 1,
+                left: 0
+            }
+        );
+        let SectionKind::TableBody(rows) = &sec.kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(
+            rows[0].padding,
+            Padding {
+                top: 0,
+                right: 1,
+                bottom: 0,
+                left: 1
+            }
+        );
+        assert_eq!(
+            rows[0].cells[0].padding,
+            Padding {
+                top: 1,
+                right: 2,
+                bottom: 1,
+                left: 2
+            }
+        );
+
+        let bad_html = r#"<html><body><table><tbody><tr><td padding="bad">X</td></tr></tbody></table></body></html>"#;
+        assert!(parse_layout_template_with_dirs("bad_pad", bad_html, None, None).is_err());
+
+        // Render into a 20x6 buffer and check that:
+        // - tbody top padding leaves y=0 empty
+        // - tr left padding starts td[0] at x=1 (with border="right" at x=9)
+        // - td[0] padding="1 2" puts "Hi" at (1+2, 1+1) = (3, 2)
+        let styles = crate::ResolvedThemeStyles::default();
+        let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 20, 6));
+        crate::layout::render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 20, 6),
+            sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf,
+        );
+        assert_eq!(buf[(9, 1)].symbol(), styles.borders.border_vertical_right);
+        assert_eq!(buf[(3, 2)].symbol(), "H");
+        assert_eq!(buf[(4, 2)].symbol(), "i");
+        assert_eq!(buf[(12, 2)].symbol(), "Y");
+        assert_eq!(buf[(13, 2)].symbol(), "o");
+
+        // <row padding="1 2"> must apply padding once (not twice), and <object padding="0 2">
+        // merges into empty <td> cleanly.
+        let row_html = r#"
+        <html><body><table>
+          <row padding="1 2">
+            <td width="auto" padding="0 1">A</td>
+            <td flex="1"><object type="clock" padding="0 2" /></td>
+          </row>
+        </table></body></html>"#;
+        let row_tpl = parse_layout_template_with_dirs("row_pad", row_html, None, None).unwrap();
+        assert_eq!(
+            row_tpl.body.sections[0].padding,
+            Padding {
+                top: 1,
+                right: 2,
+                bottom: 1,
+                left: 2
+            }
+        );
+        let SectionKind::TableBody(r_rows) = &row_tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(r_rows[0].padding, Padding::default());
+        assert_eq!(
+            r_rows[0].cells[1].padding,
+            Padding {
+                top: 0,
+                right: 2,
+                bottom: 0,
+                left: 2
+            }
+        );
+
+        // Multi-row <tbody> with cell border + padding renders both rows without clipping
+        let multi_html = r#"
+        <html><body><table>
+          <tbody>
+            <tr><td border="theme" padding="0 1">R1</td></tr>
+            <tr><td padding="1 1">R2</td></tr>
+          </tbody>
+        </table></body></html>"#;
+        let multi_tpl =
+            parse_layout_template_with_dirs("multi_pad", multi_html, None, None).unwrap();
+        let mut multi_buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 12, 8));
+        crate::layout::render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 12, 8),
+            &multi_tpl.body.sections[0],
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut multi_buf,
+        );
+        assert_eq!(multi_buf[(2, 1)].symbol(), "R");
+        assert_eq!(multi_buf[(3, 1)].symbol(), "1");
+        // R1 takes rows 0..=2 (top border, content, bottom border), R2 starts at y=3 with top pad 1 -> y=4
+        assert_eq!(multi_buf[(1, 4)].symbol(), "R");
+        assert_eq!(multi_buf[(2, 4)].symbol(), "2");
     }
 }

@@ -32,6 +32,7 @@ pub use ast::{
     SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
+pub use solver::inset_by_padding;
 pub use parser::{
     load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
     load_default_menuedit_inspector_layout, load_default_menuedit_layout, load_default_note_layout,
@@ -757,6 +758,7 @@ fn render_generic_leaf_cell_in_window(
         | SectionBorder::Left
         | SectionBorder::Right => render_section_border_box(rect, cell.border, styles, buf),
     };
+    let inner = inset_by_padding(inner, cell.padding);
 
     if inner.width == 0 || inner.height == 0 {
         return;
@@ -1269,8 +1271,11 @@ pub fn natural_section_content_height_for_width(
         text_ctx: Option<&LayoutTextContext<'_>>,
         avail_width: Option<u16>,
     ) -> u16 {
-        let border_h = section_border_rows(cell.border);
-        let inner_w = avail_width.map(|w| w.saturating_sub(section_border_cols(cell.border)));
+        let border_h = section_border_rows(cell.border).saturating_add(cell.padding.vertical_overhead());
+        let inner_w = avail_width.map(|w| {
+            w.saturating_sub(section_border_cols(cell.border))
+                .saturating_sub(cell.padding.horizontal_overhead())
+        });
         if !cell.children.is_empty() {
             let children_h: u16 = cell
                 .children
@@ -1322,27 +1327,37 @@ pub fn natural_section_content_height_for_width(
     }
 
     match &sec.kind {
-        SectionKind::TableBody(rows) if !rows.is_empty() => rows.iter().fold(0u16, |acc, row| {
-            let row_w = avail_width.map(|w| w.saturating_sub(section_border_cols(sec.border)));
-            let row_h = row
-                .cells
-                .iter()
-                .map(|c| {
-                    let cw = match (row_w, c.width) {
-                        (Some(rw), SizeSpec::Fixed(fw)) => Some(fw.min(rw)),
-                        (Some(rw), SizeSpec::Percent(p)) => {
-                            Some(((rw as u32 * p as u32) / 100) as u16)
-                        }
-                        (Some(rw), _) => Some(rw),
-                        (None, _) => None,
-                    };
-                    cell_height(c, styles, text_ctx, cw)
-                })
-                .max()
-                .unwrap_or(0);
-            acc.saturating_add(row_h)
-        }),
-        SectionKind::TableBody(_) | SectionKind::Widget { .. } => 1,
+        SectionKind::TableBody(rows) if !rows.is_empty() => rows
+            .iter()
+            .fold(0u16, |acc, row| {
+                let row_w = avail_width.map(|w| {
+                    w.saturating_sub(section_border_cols(sec.border))
+                        .saturating_sub(sec.padding.horizontal_overhead())
+                        .saturating_sub(row.padding.horizontal_overhead())
+                });
+                let row_h = row
+                    .cells
+                    .iter()
+                    .map(|c| {
+                        let cw = match (row_w, c.width) {
+                            (Some(rw), SizeSpec::Fixed(fw)) => Some(fw.min(rw)),
+                            (Some(rw), SizeSpec::Percent(p)) => {
+                                Some(((rw as u32 * p as u32) / 100) as u16)
+                            }
+                            (Some(rw), _) => Some(rw),
+                            (None, _) => None,
+                        };
+                        cell_height(c, styles, text_ctx, cw)
+                    })
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(row.padding.vertical_overhead());
+                acc.saturating_add(row_h)
+            })
+            .saturating_add(sec.padding.vertical_overhead()),
+        SectionKind::TableBody(_) | SectionKind::Widget { .. } => {
+            1u16.saturating_add(sec.padding.vertical_overhead())
+        }
     }
 }
 
@@ -1385,7 +1400,7 @@ pub fn natural_cell_content_width_with_styles(
 ) -> Option<u16> {
     use unicode_width::UnicodeWidthStr;
 
-    let border_w = section_border_cols(cell.border);
+    let border_w = section_border_cols(cell.border).saturating_add(cell.padding.horizontal_overhead());
 
     if !cell.children.is_empty() {
         let mut max_child_w: u16 = 0;
@@ -1417,9 +1432,11 @@ pub fn natural_cell_content_width_with_styles(
                     };
                     row_w = row_w.saturating_add(cw);
                 }
-                sec_w = sec_w.max(row_w);
+                sec_w = sec_w.max(row_w.saturating_add(row.padding.horizontal_overhead()));
             }
-            let total_sec_w = sec_w.saturating_add(section_border_cols(child.border));
+            let total_sec_w = sec_w
+                .saturating_add(section_border_cols(child.border))
+                .saturating_add(child.padding.horizontal_overhead());
             max_child_w = max_child_w.max(total_sec_w);
         }
         return if max_child_w > 0 {
@@ -1778,6 +1795,7 @@ fn render_generic_layout_section_in_window(
         | SectionBorder::Left
         | SectionBorder::Right => render_section_border_box(rect, effective_border, styles, buf),
     };
+    let inner = inset_by_padding(inner, sec.padding);
 
     if inner.width == 0 || inner.height == 0 {
         return;
@@ -1802,11 +1820,66 @@ fn render_generic_layout_section_in_window(
             break;
         }
         let avail_h = max_y - cursor_y;
-        let row_h = if single_row_big_obj { avail_h } else { 1 };
+        let row_h = if single_row_big_obj || rows.len() == 1 {
+            avail_h
+        } else {
+            let mut max_cell_h: u16 = 1;
+            let row_w = inner
+                .width
+                .saturating_sub(row.padding.horizontal_overhead());
+            for c in &row.cells {
+                let cw = match c.width {
+                    SizeSpec::Fixed(fw) => fw.min(row_w),
+                    SizeSpec::Percent(p) => ((row_w as u32 * p as u32) / 100) as u16,
+                    _ => row_w,
+                };
+                let c_inner_w = cw
+                    .saturating_sub(section_border_cols(c.border))
+                    .saturating_sub(c.padding.horizontal_overhead());
+                let c_content_h = if let Some(txt) = c.static_text.as_deref() {
+                    if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+                        expanded
+                            .iter()
+                            .map(|l| measure_static_cell_rows(l, c.overflow, Some(c_inner_w), text_ctx))
+                            .fold(0u16, u16::saturating_add)
+                    } else {
+                        measure_static_cell_rows(txt, c.overflow, Some(c_inner_w), text_ctx)
+                    }
+                } else if c.slot.as_deref() == Some("clock") {
+                    let clock = resolve_clock_settings(Some(styles), c, None);
+                    (clock.font.row_height() as u16).saturating_add(u16::from(clock.show_date))
+                } else if c.slot.as_deref() == Some("banner") {
+                    let font_attr = c
+                        .object_attrs
+                        .get("font")
+                        .or_else(|| c.object_attrs.get("style"))
+                        .map(String::as_str);
+                    crate::big_font::BigFontStyle::parse_or_default(
+                        font_attr,
+                        crate::big_font::BigFontStyle::Block,
+                    )
+                    .row_height() as u16
+                } else {
+                    1
+                };
+                let ch = c_content_h
+                    .saturating_add(section_border_rows(c.border))
+                    .saturating_add(c.padding.vertical_overhead());
+                max_cell_h = max_cell_h.max(ch);
+            }
+            max_cell_h
+                .saturating_add(row.padding.vertical_overhead())
+                .min(avail_h)
+        };
         let row_rect = ratatui::layout::Rect::new(inner.x, cursor_y, inner.width, row_h);
-        let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
+        let row_inner = inset_by_padding(row_rect, row.padding);
+        if row_inner.width == 0 || row_inner.height == 0 {
+            cursor_y = cursor_y.saturating_add(row_h);
+            continue;
+        }
+        let solved_cells = solve_row_cells(row_inner, &row.cells, dir, |cell| {
             let cw = natural_cell_content_width_with_styles(cell, text_ctx, Some(styles))
-                .unwrap_or(row_rect.width);
+                .unwrap_or(row_inner.width);
             CellEval {
                 visible: true,
                 content_width: cw,
@@ -1814,11 +1887,30 @@ fn render_generic_layout_section_in_window(
         });
         let mut consumed_rows: u16 = 0;
         let mut has_non_plugin_cell = false;
-        for (c_idx, c_rect) in solved_cells {
-            if c_rect.width == 0 {
+        for (c_idx, raw_c_rect) in solved_cells {
+            if raw_c_rect.width == 0 {
                 continue;
             }
             let cell = &row.cells[c_idx];
+            let border_inner = if cell.border != SectionBorder::None {
+                render_section_border_box(raw_c_rect, cell.border, styles, buf)
+            } else {
+                raw_c_rect
+            };
+            let c_rect = inset_by_padding(border_inner, cell.padding);
+            if c_rect.width == 0 || c_rect.height == 0 {
+                continue;
+            }
+            let cell_bot_overhead = u16::from(matches!(
+                cell.border,
+                SectionBorder::Bottom
+                    | SectionBorder::Theme
+                    | SectionBorder::Single
+                    | SectionBorder::Double
+                    | SectionBorder::Rounded
+            ))
+            .saturating_add(cell.padding.bottom)
+            .saturating_add(row.padding.bottom);
             if let Some(hits) = out_cell_hits.as_deref_mut() {
                 if cell.slot.as_deref() == Some("clock") {
                     let cid = cell
@@ -1850,6 +1942,13 @@ fn render_generic_layout_section_in_window(
                     .or(row.token.as_deref())
                     .or(effective_sec_token);
                 render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
+                consumed_rows = consumed_rows.max(
+                    c_rect
+                        .y
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(1)
+                        .saturating_add(cell_bot_overhead),
+                );
             } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
                 has_non_plugin_cell = true;
                 let tok = cell
@@ -1858,6 +1957,12 @@ fn render_generic_layout_section_in_window(
                     .or(row.token.as_deref())
                     .or(effective_sec_token);
                 render_big_object_cell(c_rect, cell, tok, dir, styles, text_ctx, buf);
+                consumed_rows = consumed_rows.max(
+                    c_rect
+                        .bottom()
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(cell_bot_overhead),
+                );
             } else if let Some(ref txt) = cell.static_text {
                 let st = resolve_layout_token(
                     styles,
@@ -1868,12 +1973,13 @@ fn render_generic_layout_section_in_window(
                 );
                 let align = effective_sec_align.unwrap_or(cell.align);
                 if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
-                    let mut cur_y = cursor_y;
+                    let mut cur_y = c_rect.y;
+                    let cell_max_y = c_rect.bottom().min(max_y);
                     for line in expanded {
-                        if cur_y >= max_y {
+                        if cur_y >= cell_max_y {
                             break;
                         }
-                        let rem_h = max_y - cur_y;
+                        let rem_h = cell_max_y - cur_y;
                         let line_rect = ratatui::layout::Rect::new(
                             c_rect.x,
                             cur_y,
@@ -1896,7 +2002,9 @@ fn render_generic_layout_section_in_window(
                         );
                         cur_y = cur_y.saturating_add(used.max(1));
                     }
-                    let total_used = cur_y.saturating_sub(cursor_y);
+                    let total_used = cur_y
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(cell_bot_overhead);
                     if total_used > 0 {
                         consumed_rows = consumed_rows.max(total_used);
                     }
@@ -1904,10 +2012,10 @@ fn render_generic_layout_section_in_window(
                     has_non_plugin_cell = true;
                     let text_rect = ratatui::layout::Rect::new(
                         c_rect.x,
-                        cursor_y,
+                        c_rect.y,
                         c_rect.width,
                         if cell.overflow == OverflowMode::Wrap {
-                            avail_h
+                            c_rect.bottom().min(max_y).saturating_sub(c_rect.y)
                         } else {
                             c_rect.height
                         },
@@ -1922,7 +2030,12 @@ fn render_generic_layout_section_in_window(
                         text_ctx,
                         buf,
                     );
-                    consumed_rows = consumed_rows.max(used);
+                    let total_used = c_rect
+                        .y
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(used)
+                        .saturating_add(cell_bot_overhead);
+                    consumed_rows = consumed_rows.max(total_used);
                 }
             }
         }
