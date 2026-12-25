@@ -1333,23 +1333,37 @@ pub fn natural_section_content_height_for_width(
                         .saturating_sub(sec.padding.horizontal_overhead())
                         .saturating_sub(row.padding.horizontal_overhead())
                 });
-                let row_h = row
-                    .cells
-                    .iter()
-                    .map(|c| {
-                        let cw = match (row_w, c.width) {
-                            (Some(rw), SizeSpec::Fixed(fw)) => Some(fw.min(rw)),
-                            (Some(rw), SizeSpec::Percent(p)) => {
-                                Some(((rw as u32 * p as u32) / 100) as u16)
-                            }
-                            (Some(rw), _) => Some(rw),
-                            (None, _) => None,
-                        };
-                        cell_height(c, styles, text_ctx, cw)
-                    })
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(row.padding.vertical_overhead());
+                let row_h = match row_w {
+                    Some(rw) if rw > 0 => {
+                        let solved = solver::solve_row_cells_2d_with_ctx(
+                            ratatui::layout::Rect::new(0, 0, rw, 1),
+                            &row.cells,
+                            bashmenu_core::TextDir::Ltr,
+                            styles,
+                            text_ctx,
+                        );
+                        solved
+                            .into_iter()
+                            .map(|(idx, rect)| {
+                                cell_height(&row.cells[idx], styles, text_ctx, Some(rect.width))
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    }
+                    Some(_) => row
+                        .cells
+                        .iter()
+                        .map(|c| cell_height(c, styles, text_ctx, Some(0)))
+                        .max()
+                        .unwrap_or(0),
+                    None => row
+                        .cells
+                        .iter()
+                        .map(|c| cell_height(c, styles, text_ctx, None))
+                        .max()
+                        .unwrap_or(0),
+                }
+                .saturating_add(row.padding.vertical_overhead());
                 acc.saturating_add(row_h)
             })
             .saturating_add(sec.padding.vertical_overhead()),

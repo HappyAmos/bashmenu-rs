@@ -1662,3 +1662,180 @@ fn test_modal_body_scrollbar_html_attribute() {
     assert!(geom_def.slot_scrollbar("modal-body", true));
     assert!(!geom_def.slot_scrollbar("modal-body", false));
 }
+
+#[test]
+fn test_solve_vertical_sections_reserves_flex_min_height_over_rigid_sections() {
+    let html = r#"<!DOCTYPE html>
+    <html>
+      <body>
+        <table width="100%" height="100%">
+          <tbody id="header" height="8"><tr><td>Header</td></tr></tbody>
+          <tbody id="status" height="10"><tr><td>Status</td></tr></tbody>
+          <tbody id="menu" flex="1" min-height="7" scroll="vertical" border="theme">
+            <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+    let tpl = parse_layout_template("flex-min-reserve", html).expect("parse");
+
+    // On a 20-row inner viewport, rigid sections want 18 rows total, which would
+    // leave only 2 rows unless #menu's min-height="7" is reserved first.
+    let solved =
+        solve_vertical_sections(Rect::new(0, 0, 80, 20), &tpl.body.sections, |_| SectionEval {
+            visible: true,
+            content_height: 1,
+            expanded: false,
+        });
+    let menu_h = solved
+        .iter()
+        .find(|(idx, _)| tpl.body.sections[*idx].id.as_deref() == Some("menu"))
+        .map(|(_, r)| r.height)
+        .expect("menu rect");
+    assert_eq!(
+        menu_h, 7,
+        "flex #menu must keep its declared min-height=7 even when rigid sections want 18 of 20 rows"
+    );
+
+    // Sibling flex section without min-height must not steal from a floored flex section.
+    let html_two_flex = r#"<!DOCTYPE html>
+    <html>
+      <body>
+        <table width="100%" height="100%">
+          <tbody id="spacer" flex="1"><tr><td></td></tr></tbody>
+          <tbody id="menu" flex="1" min-height="7" scroll="vertical" border="theme">
+            <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+    let tpl2 = parse_layout_template("two-flex-floor", html_two_flex).expect("parse");
+    let solved2 =
+        solve_vertical_sections(Rect::new(0, 0, 80, 10), &tpl2.body.sections, |_| SectionEval {
+            visible: true,
+            content_height: 1,
+            expanded: false,
+        });
+    let spacer_h = solved2
+        .iter()
+        .find(|(idx, _)| tpl2.body.sections[*idx].id.as_deref() == Some("spacer"))
+        .map(|(_, r)| r.height)
+        .expect("spacer rect");
+    let menu_h2 = solved2
+        .iter()
+        .find(|(idx, _)| tpl2.body.sections[*idx].id.as_deref() == Some("menu"))
+        .map(|(_, r)| r.height)
+        .expect("menu rect");
+    assert!(
+        menu_h2 >= 7,
+        "floored flex #menu must get >= 7 rows (got {menu_h2}, spacer={spacer_h})"
+    );
+    assert_eq!(spacer_h + menu_h2, 10);
+}
+
+#[test]
+fn test_natural_section_height_subtracts_sibling_auto_width_for_flex_wrap() {
+    use bashmenu_tui::layout::natural_section_content_height_for_width;
+
+    // Clock column (thin font + date + border="right" + padding="0 2 0 2") claims ~34 cols.
+    // Right flex="1" column has a 55-char paragraph that fits on 1 line at 80 cols,
+    // but MUST wrap to 2 lines once the 34-col clock sibling is subtracted (46 cols -> 42 inner).
+    let html = r#"<!DOCTYPE html>
+    <html>
+      <body>
+        <table width="100%" height="100%">
+          <tbody id="header" height="auto" border="theme">
+            <tr>
+              <td id="clock-col" width="auto" border="right" padding="0 2 0 2">
+                <object type="clock" font="thin" format="24h" seconds="true" date="true" />
+              </td>
+              <td id="info-col" flex="1" padding="0 2 0 2">
+                <p>Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India</p>
+                <p>Line two</p>
+                <p>Line three</p>
+                <p>Line four</p>
+              </td>
+            </tr>
+          </tbody>
+          <tbody id="menu" flex="1">
+            <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+    let tpl = parse_layout_template("sibling-wrap", html).expect("parse");
+    let header = &tpl.body.sections[0];
+    // At 80 cols total (78 inner after border="theme"):
+    // clock takes ~34 cols, info gets ~44 cols (40 inner after padding="0 2 0 2").
+    // The 55-char paragraph wraps to 2 rows + 3 other lines = 5 rows (> 4-row clock).
+    let h_narrow = natural_section_content_height_for_width(header, None, None, Some(80));
+    assert!(
+        h_narrow >= 5,
+        "expected wrapped info column to expand header content height to >= 5 rows at 80 cols, got {h_narrow}"
+    );
+    // At 120 cols total, info has plenty of room so all 4 lines stay single-line (4 rows).
+    let h_wide = natural_section_content_height_for_width(header, None, None, Some(120));
+    assert_eq!(
+        h_wide, 4,
+        "expected 4-row header content height at 120 cols, got {h_wide}"
+    );
+}
+
+#[test]
+fn test_generic_html_layout_cells_receive_live_window_dimensions() {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema};
+    use bashmenu_tui::{MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    let html = r#"<!DOCTYPE html>
+    <html>
+      <body border="theme">
+        <table width="100%" height="100%">
+          <tbody id="dims" height="auto">
+            <tr><td>DIM={window_width}x{window_height}</td></tr>
+          </tbody>
+          <tbody id="menu" flex="1">
+            <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+    let tpl = parse_layout_template("live-dims", html).expect("parse");
+
+    let mut view = MenuView::new(
+        MenuSchema {
+            title: "Dims Test".to_string(),
+            items: vec![MenuItem {
+                label: "Item 1".to_string(),
+                r#type: MenuItemType::Command,
+                command: Some("echo hi".to_string()),
+                ..MenuItem::default()
+            }],
+            ..MenuSchema::default()
+        },
+        ResolvedThemeStyles::default(),
+        false,
+        String::new(),
+    )
+    .with_layout(tpl);
+
+    let area = Rect::new(0, 0, 114, 38);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    let mut rendered = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            rendered.push_str(buf[(x, y)].symbol());
+        }
+        rendered.push('\n');
+    }
+    assert!(
+        !rendered.contains("DIM=80x24"),
+        "HTML layout cell must not render hardcoded 80x24 dimensions:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("DIM=114x38") || rendered.contains("DIM=112x36"),
+        "HTML layout cell must render live window dimensions (got buffer without 114x38/112x36):\n{rendered}"
+    );
+}
