@@ -47,10 +47,12 @@ pub use parser::{
     BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
     BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
+pub use solver::inset_by_padding;
 pub use solver::{
     inset_by_section_border, section_border_horizontal_overhead, section_border_vertical_overhead,
     solve_inner_rect, solve_row_cells, solve_section_tree, solve_section_tree_with_styles,
-    solve_vertical_sections, solve_window_rect, CellEval, SectionEval, SolvedTreeNode,
+    solve_section_tree_with_width, solve_vertical_sections, solve_window_rect, CellEval,
+    SectionEval, SolvedTreeNode,
 };
 
 use crate::style::ResolvedThemeStyles;
@@ -241,6 +243,153 @@ pub enum ExtraLayoutItem {
     },
 }
 
+/// Returns `true` when `sym` is a horizontal border/divider stroke that can
+/// connect to a vertical cell border via a T-junction.
+/// Recorded vertical border span `(x, y_start, height, vert_glyph)` used by
+/// [`VerticalBorderSpanScope`] to connect bottom T-junctions after all
+/// horizontal borders (gutter/window/dividers) have been drawn.
+#[derive(Debug, Clone)]
+struct VerticalBorderSpan {
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: String,
+}
+
+thread_local! {
+    static ACTIVE_VERTICAL_SPANS: std::cell::RefCell<Option<Vec<VerticalBorderSpan>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// RAII scope guard that records `Left`/`Right` vertical border spans during a
+/// render pass and connects their T-junctions in [`Self::finish`].
+pub(crate) struct VerticalBorderSpanScope;
+
+impl VerticalBorderSpanScope {
+    /// Begins recording vertical border spans on the current thread.
+    pub(crate) fn begin() -> Self {
+        ACTIVE_VERTICAL_SPANS.with(|cell| {
+            *cell.borrow_mut() = Some(Vec::new());
+        });
+        Self
+    }
+
+    /// Connects all recorded vertical border spans against `buf` using `borders`
+    /// and clears the thread-local recorder.
+    pub(crate) fn finish(
+        self,
+        buf: &mut ratatui::buffer::Buffer,
+        borders: &crate::borders::ResolvedWindowBorders,
+    ) {
+        let spans = ACTIVE_VERTICAL_SPANS.with(|cell| cell.borrow_mut().take());
+        if let Some(spans) = spans {
+            for span in spans {
+                connect_vertical_border_tees(
+                    buf,
+                    span.x,
+                    span.y_start,
+                    span.height,
+                    &span.vert_glyph,
+                    borders,
+                );
+            }
+        }
+    }
+}
+
+impl Drop for VerticalBorderSpanScope {
+    fn drop(&mut self) {
+        ACTIVE_VERTICAL_SPANS.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+/// Records a vertical border span if a [`VerticalBorderSpanScope`] is active on
+/// this thread, and immediately connects any already-drawn horizontal borders.
+pub(crate) fn record_and_connect_vertical_border_tees(
+    buf: &mut ratatui::buffer::Buffer,
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+) {
+    connect_vertical_border_tees(buf, x, y_start, height, vert_glyph, borders);
+    if !vert_glyph.trim().is_empty() && height > 0 {
+        ACTIVE_VERTICAL_SPANS.with(|cell| {
+            if let Some(ref mut spans) = *cell.borrow_mut() {
+                spans.push(VerticalBorderSpan {
+                    x,
+                    y_start,
+                    height,
+                    vert_glyph: vert_glyph.to_string(),
+                });
+            }
+        });
+    }
+}
+
+fn is_horizontal_border_glyph(sym: &str, borders: &crate::borders::ResolvedWindowBorders) -> bool {
+    let s = sym.trim();
+    matches!(s, "─" | "═" | "━" | "-")
+        || (!s.is_empty()
+            && (s == borders.border_horizontal_top.trim()
+                || s == borders.border_horizontal_bottom.trim()
+                || s == borders.gutter_border.trim()))
+}
+
+/// Connects a vertical border at column `x` spanning `y_start..y_start+height`
+/// to any horizontal border glyph immediately above (`y_start - 1`) or below
+/// (`y_start + height`) using the matching themed T-junction.
+///
+/// Preserves each existing horizontal cell's `Style` so outer window/gutter
+/// colors remain intact.
+pub(crate) fn connect_vertical_border_tees(
+    buf: &mut ratatui::buffer::Buffer,
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+) {
+    if vert_glyph.trim().is_empty() || x < buf.area.x || x >= buf.area.right() || height == 0 {
+        return;
+    }
+    // Only connect when `y_start` itself is inside `buf.area` so a touching vertical cell exists.
+    if y_start > buf.area.y && y_start < buf.area.bottom() {
+        let above_y = y_start - 1;
+        let above_sym = buf[(x, above_y)].symbol().to_string();
+        if is_horizontal_border_glyph(&above_sym, borders) {
+            let tee = crate::borders::ResolvedWindowBorders::resolve_top_tee(
+                &above_sym,
+                vert_glyph,
+                &borders.top_tee,
+            );
+            if !tee.trim().is_empty() {
+                let st = buf[(x, above_y)].style();
+                buf.set_string(x, above_y, tee, st);
+            }
+        }
+    }
+    if let Some(bot_y) = y_start.checked_add(height) {
+        if y_start < buf.area.bottom() && bot_y > buf.area.y && bot_y < buf.area.bottom() {
+            let below_sym = buf[(x, bot_y)].symbol().to_string();
+            if is_horizontal_border_glyph(&below_sym, borders) {
+                let tee = crate::borders::ResolvedWindowBorders::resolve_bottom_tee(
+                    &below_sym,
+                    vert_glyph,
+                    &borders.bottom_tee,
+                );
+                if !tee.trim().is_empty() {
+                    let st = buf[(x, bot_y)].style();
+                    buf.set_string(x, bot_y, tee, st);
+                }
+            }
+        }
+    }
+}
+
 /// Renders a [`SectionBorder`] box around `rect` (using actual `styles.borders`
 /// characters when `border == SectionBorder::Theme`) and returns the inner rect.
 pub fn render_section_border_box(
@@ -286,6 +435,42 @@ pub fn render_section_border_box(
                 Style::default().fg(styles.inner_border),
             );
             ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
+        }
+        SectionBorder::Left => {
+            let st = Style::default().fg(styles.inner_border);
+            for y in rect.y..rect.y.saturating_add(rect.height) {
+                buf.set_string(rect.x, y, &styles.borders.border_vertical_left, st);
+            }
+            record_and_connect_vertical_border_tees(
+                buf,
+                rect.x,
+                rect.y,
+                rect.height,
+                &styles.borders.border_vertical_left,
+                &styles.borders,
+            );
+            ratatui::layout::Rect::new(
+                rect.x.saturating_add(1),
+                rect.y,
+                rect.width.saturating_sub(1),
+                rect.height,
+            )
+        }
+        SectionBorder::Right => {
+            let st = Style::default().fg(styles.inner_border);
+            let right_x = rect.x + rect.width.saturating_sub(1);
+            for y in rect.y..rect.y.saturating_add(rect.height) {
+                buf.set_string(right_x, y, &styles.borders.border_vertical_right, st);
+            }
+            record_and_connect_vertical_border_tees(
+                buf,
+                right_x,
+                rect.y,
+                rect.height,
+                &styles.borders.border_vertical_right,
+                &styles.borders,
+            );
+            ratatui::layout::Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
         }
         SectionBorder::Theme => {
             let border_st = Style::default()
@@ -569,8 +754,11 @@ fn render_generic_leaf_cell_in_window(
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
-        | SectionBorder::Rounded => render_section_border_box(rect, cell.border, styles, buf),
+        | SectionBorder::Rounded
+        | SectionBorder::Left
+        | SectionBorder::Right => render_section_border_box(rect, cell.border, styles, buf),
     };
+    let inner = inset_by_padding(inner, cell.padding);
 
     if inner.width == 0 || inner.height == 0 {
         return;
@@ -587,42 +775,230 @@ fn render_generic_leaf_cell_in_window(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
-        render_styled_static_text(inner, txt, cell.align, dir, st, text_ctx, buf);
+        render_styled_static_text(
+            inner,
+            txt,
+            cell.align,
+            cell.overflow,
+            dir,
+            st,
+            text_ctx,
+            buf,
+        );
     }
 }
 
-/// Renders static layout text with BBCode (and translated inline HTML) styling,
-/// respecting horizontal alignment based on visible (tag-stripped) width.
-fn render_styled_static_text(
-    area: ratatui::layout::Rect,
-    txt: &str,
+/// Trims trailing whitespace from the end of a styled span line, popping spans
+/// that become empty so center/right alignment measures visible content only.
+fn trim_trailing_ws(line: &mut Vec<ratatui::text::Span<'static>>) {
+    while let Some(last) = line.last_mut() {
+        let trimmed_len = last.content.trim_end().len();
+        if trimmed_len == 0 {
+            line.pop();
+        } else {
+            if trimmed_len < last.content.len() {
+                last.content.to_mut().truncate(trimmed_len);
+            }
+            break;
+        }
+    }
+}
+
+/// Appends `(text, style)` to `line`, merging with the previous span if styles match.
+fn push_styled_span(
+    line: &mut Vec<ratatui::text::Span<'static>>,
+    text: String,
+    style: ratatui::style::Style,
+) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = line.last_mut() {
+        if last.style == style {
+            last.content.to_mut().push_str(&text);
+            return;
+        }
+    }
+    line.push(ratatui::text::Span::styled(text, style));
+}
+
+/// Word-wraps a single line of styled spans to `max_width` terminal columns,
+/// preserving styles across wrapped lines and hard-breaking oversized tokens.
+fn wrap_styled_spans(
+    spans: Vec<ratatui::text::Span<'static>>,
+    max_width: u16,
+) -> Vec<Vec<ratatui::text::Span<'static>>> {
+    use unicode_width::UnicodeWidthChar;
+
+    let max_w = max_width as usize;
+    if max_w == 0 {
+        return vec![Vec::new()];
+    }
+
+    // Split spans into alternating whitespace / non-whitespace styled tokens.
+    #[derive(Clone)]
+    struct StyledChunk {
+        text: String,
+        style: ratatui::style::Style,
+    }
+    struct Token {
+        is_ws: bool,
+        width: usize,
+        chunks: Vec<StyledChunk>,
+    }
+
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut cur_ws: Option<bool> = None;
+    let mut cur_chunks: Vec<StyledChunk> = Vec::new();
+    let mut cur_tok_w: usize = 0;
+
+    for sp in spans {
+        let style = sp.style;
+        let mut buf = String::new();
+        let mut buf_w = 0usize;
+        for ch in sp.content.chars() {
+            let is_ws = ch.is_whitespace();
+            let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+            match cur_ws {
+                Some(prev_ws) if prev_ws == is_ws => {
+                    buf.push(ch);
+                    buf_w += cw;
+                }
+                Some(prev_ws) => {
+                    if !buf.is_empty() {
+                        cur_chunks.push(StyledChunk {
+                            text: std::mem::take(&mut buf),
+                            style,
+                        });
+                        cur_tok_w += buf_w;
+                    }
+                    tokens.push(Token {
+                        is_ws: prev_ws,
+                        width: cur_tok_w,
+                        chunks: std::mem::take(&mut cur_chunks),
+                    });
+                    cur_tok_w = 0;
+                    cur_ws = Some(is_ws);
+                    buf.push(ch);
+                    buf_w = cw;
+                }
+                None => {
+                    cur_ws = Some(is_ws);
+                    buf.push(ch);
+                    buf_w = cw;
+                }
+            }
+        }
+        if !buf.is_empty() {
+            cur_chunks.push(StyledChunk { text: buf, style });
+            cur_tok_w += buf_w;
+        }
+    }
+    if let Some(is_ws) = cur_ws {
+        tokens.push(Token {
+            is_ws,
+            width: cur_tok_w,
+            chunks: cur_chunks,
+        });
+    }
+
+    if tokens.is_empty() {
+        return vec![Vec::new()];
+    }
+
+    let mut lines: Vec<Vec<ratatui::text::Span<'static>>> = Vec::new();
+    let mut cur_line: Vec<ratatui::text::Span<'static>> = Vec::new();
+    let mut cur_w: usize = 0;
+
+    for tok in tokens {
+        if tok.is_ws {
+            if cur_w == 0 {
+                continue;
+            }
+            if cur_w + tok.width <= max_w {
+                for ch in tok.chunks {
+                    push_styled_span(&mut cur_line, ch.text, ch.style);
+                }
+                cur_w += tok.width;
+            } else {
+                lines.push(std::mem::take(&mut cur_line));
+                cur_w = 0;
+            }
+            continue;
+        }
+
+        if tok.width <= max_w {
+            if cur_w > 0 && cur_w + tok.width > max_w {
+                trim_trailing_ws(&mut cur_line);
+                lines.push(std::mem::take(&mut cur_line));
+                cur_w = 0;
+            }
+            for ch in tok.chunks {
+                push_styled_span(&mut cur_line, ch.text, ch.style);
+            }
+            cur_w += tok.width;
+        } else {
+            // Oversized token: start on a fresh line if needed, then break char-by-char.
+            if cur_w > 0 {
+                trim_trailing_ws(&mut cur_line);
+                lines.push(std::mem::take(&mut cur_line));
+                cur_w = 0;
+            }
+            for chunk in tok.chunks {
+                let mut part = String::new();
+                let mut part_w = 0usize;
+                for c in chunk.text.chars() {
+                    let cw = UnicodeWidthChar::width(c).unwrap_or(0);
+                    if cur_w + part_w + cw > max_w && (cur_w + part_w) > 0 {
+                        push_styled_span(&mut cur_line, std::mem::take(&mut part), chunk.style);
+                        lines.push(std::mem::take(&mut cur_line));
+                        cur_w = 0;
+                        part_w = 0;
+                    }
+                    part.push(c);
+                    part_w += cw;
+                }
+                if !part.is_empty() {
+                    push_styled_span(&mut cur_line, part, chunk.style);
+                    cur_w += part_w;
+                }
+            }
+        }
+    }
+
+    if !cur_line.is_empty() || lines.is_empty() {
+        lines.push(cur_line);
+    }
+    lines
+}
+
+/// Renders one clipped line of styled spans at `(area.x..area.x+area.width, y)`.
+fn render_styled_span_line(
+    area_x: u16,
+    area_width: u16,
+    y: u16,
+    spans: &[ratatui::text::Span<'_>],
     align: bashmenu_core::Align,
     dir: bashmenu_core::TextDir,
-    base_style: ratatui::style::Style,
-    text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
     use unicode_width::UnicodeWidthStr;
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let resolved = resolve_layout_text(txt, text_ctx);
-    let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
+
     let total_vis: u16 = spans
         .iter()
         .map(|sp| UnicodeWidthStr::width(sp.content.as_ref()) as u16)
         .sum();
-    let shown_vis = total_vis.min(area.width);
+    let shown_vis = total_vis.min(area_width);
     let mut x = match bashmenu_core::resolve_align(align, dir) {
-        bashmenu_core::ResolvedAlign::Left => area.x,
-        bashmenu_core::ResolvedAlign::Center => area
-            .x
-            .saturating_add(area.width.saturating_sub(shown_vis) / 2),
+        bashmenu_core::ResolvedAlign::Left => area_x,
+        bashmenu_core::ResolvedAlign::Center => {
+            area_x.saturating_add(area_width.saturating_sub(shown_vis) / 2)
+        }
         bashmenu_core::ResolvedAlign::Right => {
-            area.x.saturating_add(area.width.saturating_sub(shown_vis))
+            area_x.saturating_add(area_width.saturating_sub(shown_vis))
         }
     };
-    let max_x = area.x.saturating_add(area.width);
+    let max_x = area_x.saturating_add(area_width);
     for sp in spans {
         if x >= max_x {
             break;
@@ -639,10 +1015,57 @@ fn render_styled_static_text(
             used += cw;
         }
         if !clipped.is_empty() {
-            buf.set_string(x, area.y, &clipped, sp.style);
+            buf.set_string(x, y, &clipped, sp.style);
             x = x.saturating_add(used as u16);
         }
     }
+}
+
+/// Renders static layout text with BBCode (and translated inline HTML) styling,
+/// respecting horizontal alignment and `overflow` (`Wrap` vs single-line clip).
+/// Returns the number of terminal rows rendered.
+#[allow(clippy::too_many_arguments)]
+fn render_styled_static_text(
+    area: ratatui::layout::Rect,
+    txt: &str,
+    align: bashmenu_core::Align,
+    overflow: OverflowMode,
+    dir: bashmenu_core::TextDir,
+    base_style: ratatui::style::Style,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) -> u16 {
+    if area.width == 0 || area.height == 0 {
+        return 0;
+    }
+    let resolved = resolve_layout_text(txt, text_ctx);
+    if overflow == OverflowMode::Wrap {
+        let mut wrapped_lines: Vec<Vec<ratatui::text::Span<'static>>> = Vec::new();
+        for raw_line in resolved.split('\n') {
+            let spans = crate::bbcode::parse_bbcode_spans(raw_line, base_style)
+                .into_iter()
+                .map(|sp| ratatui::text::Span::styled(sp.content.into_owned(), sp.style))
+                .collect();
+            wrapped_lines.extend(wrap_styled_spans(spans, area.width));
+        }
+        let count = wrapped_lines.len().min(area.height as usize);
+        for (idx, line_spans) in wrapped_lines.into_iter().take(count).enumerate() {
+            render_styled_span_line(
+                area.x,
+                area.width,
+                area.y.saturating_add(idx as u16),
+                &line_spans,
+                align,
+                dir,
+                buf,
+            );
+        }
+        return count as u16;
+    }
+
+    let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
+    render_styled_span_line(area.x, area.width, area.y, &spans, align, dir, buf);
+    1
 }
 
 /// Returns the vertical border overhead (top/bottom rows) for a [`SectionBorder`].
@@ -653,7 +1076,7 @@ const fn section_border_rows(border: SectionBorder) -> u16 {
         | SectionBorder::Double
         | SectionBorder::Rounded => 2,
         SectionBorder::Top | SectionBorder::Bottom => 1,
-        SectionBorder::None => 0,
+        SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
     }
 }
 
@@ -772,6 +1195,54 @@ pub fn natural_section_content_height_with_styles(
     natural_section_content_height_with_context(sec, styles, None)
 }
 
+/// Measures the number of terminal rows a static/plugin text cell needs at `max_width`.
+fn measure_static_cell_rows(
+    txt: &str,
+    overflow: OverflowMode,
+    max_width: Option<u16>,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+) -> u16 {
+    let base = ratatui::style::Style::default();
+    let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
+    if let Some(lines) = expand_plugin_lines(txt, plugin_outputs) {
+        if overflow != OverflowMode::Wrap {
+            return lines.len() as u16;
+        }
+        let Some(w) = max_width.filter(|&w| w > 0) else {
+            return lines.len() as u16;
+        };
+        let mut total: u16 = 0;
+        for line in lines {
+            let resolved = resolve_layout_text(&line, text_ctx);
+            for raw_line in resolved.split('\n') {
+                let spans = crate::bbcode::parse_bbcode_spans(raw_line, base)
+                    .into_iter()
+                    .map(|sp| ratatui::text::Span::styled(sp.content.into_owned(), sp.style))
+                    .collect();
+                total = total.saturating_add(wrap_styled_spans(spans, w).len() as u16);
+            }
+        }
+        return total;
+    }
+
+    if overflow != OverflowMode::Wrap {
+        return 1;
+    }
+    let Some(w) = max_width.filter(|&w| w > 0) else {
+        return 1;
+    };
+    let resolved = resolve_layout_text(txt, text_ctx);
+    let mut total: u16 = 0;
+    for raw_line in resolved.split('\n') {
+        let spans = crate::bbcode::parse_bbcode_spans(raw_line, base)
+            .into_iter()
+            .map(|sp| ratatui::text::Span::styled(sp.content.into_owned(), sp.style))
+            .collect();
+        total = total.saturating_add(wrap_styled_spans(spans, w).len() as u16);
+    }
+    total.max(1)
+}
+
 /// Like [`natural_section_content_height_with_styles`], but also expands `{plugin:...}`
 /// placeholders using `plugin_outputs` when measuring `height="auto"` plugin sections.
 pub fn natural_section_content_height_with_context(
@@ -779,12 +1250,33 @@ pub fn natural_section_content_height_with_context(
     styles: Option<&ResolvedThemeStyles>,
     plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
 ) -> u16 {
+    let ctx = plugin_outputs.map(|po| LayoutTextContext {
+        plugin_outputs: Some(po),
+        ..LayoutTextContext::default()
+    });
+    natural_section_content_height_for_width(sec, styles, ctx.as_ref(), None)
+}
+
+/// Like [`natural_section_content_height_with_context`], and when `avail_width` is
+/// `Some(w)`, measures wrapped row counts for `OverflowMode::Wrap` static/plugin cells.
+pub fn natural_section_content_height_for_width(
+    sec: &SectionDef,
+    styles: Option<&ResolvedThemeStyles>,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    avail_width: Option<u16>,
+) -> u16 {
     fn cell_height(
         cell: &CellDef,
         styles: Option<&ResolvedThemeStyles>,
-        plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+        text_ctx: Option<&LayoutTextContext<'_>>,
+        avail_width: Option<u16>,
     ) -> u16 {
-        let border_h = section_border_rows(cell.border);
+        let border_h =
+            section_border_rows(cell.border).saturating_add(cell.padding.vertical_overhead());
+        let inner_w = avail_width.map(|w| {
+            w.saturating_sub(section_border_cols(cell.border))
+                .saturating_sub(cell.padding.horizontal_overhead())
+        });
         if !cell.children.is_empty() {
             let children_h: u16 = cell
                 .children
@@ -792,10 +1284,8 @@ pub fn natural_section_content_height_with_context(
                 .fold(0u16, |acc, child| {
                     let child_h = match child.height {
                         SizeSpec::Fixed(n) => n.saturating_add(section_border_rows(child.border)),
-                        _ => natural_section_content_height_with_context(
-                            child,
-                            styles,
-                            plugin_outputs,
+                        _ => natural_section_content_height_for_width(
+                            child, styles, text_ctx, inner_w,
                         )
                         .saturating_add(section_border_rows(child.border)),
                     };
@@ -825,9 +1315,8 @@ pub fn natural_section_content_height_with_context(
             }
             _ => {
                 if let Some(txt) = cell.static_text.as_deref() {
-                    if let Some(lines) = expand_plugin_lines(txt, plugin_outputs) {
-                        return (lines.len() as u16).saturating_add(border_h);
-                    }
+                    return measure_static_cell_rows(txt, cell.overflow, inner_w, text_ctx)
+                        .saturating_add(border_h);
                 }
                 1
             }
@@ -836,16 +1325,51 @@ pub fn natural_section_content_height_with_context(
     }
 
     match &sec.kind {
-        SectionKind::TableBody(rows) if !rows.is_empty() => rows.iter().fold(0u16, |acc, row| {
-            let row_h = row
-                .cells
-                .iter()
-                .map(|c| cell_height(c, styles, plugin_outputs))
-                .max()
-                .unwrap_or(0);
-            acc.saturating_add(row_h)
-        }),
-        SectionKind::TableBody(_) | SectionKind::Widget { .. } => 1,
+        SectionKind::TableBody(rows) if !rows.is_empty() => rows
+            .iter()
+            .fold(0u16, |acc, row| {
+                let row_w = avail_width.map(|w| {
+                    w.saturating_sub(section_border_cols(sec.border))
+                        .saturating_sub(sec.padding.horizontal_overhead())
+                        .saturating_sub(row.padding.horizontal_overhead())
+                });
+                let row_h = match row_w {
+                    Some(rw) if rw > 0 => {
+                        let solved = solver::solve_row_cells_2d_with_ctx(
+                            ratatui::layout::Rect::new(0, 0, rw, 1),
+                            &row.cells,
+                            bashmenu_core::TextDir::Ltr,
+                            styles,
+                            text_ctx,
+                        );
+                        solved
+                            .into_iter()
+                            .map(|(idx, rect)| {
+                                cell_height(&row.cells[idx], styles, text_ctx, Some(rect.width))
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    }
+                    Some(_) => row
+                        .cells
+                        .iter()
+                        .map(|c| cell_height(c, styles, text_ctx, Some(0)))
+                        .max()
+                        .unwrap_or(0),
+                    None => row
+                        .cells
+                        .iter()
+                        .map(|c| cell_height(c, styles, text_ctx, None))
+                        .max()
+                        .unwrap_or(0),
+                }
+                .saturating_add(row.padding.vertical_overhead());
+                acc.saturating_add(row_h)
+            })
+            .saturating_add(sec.padding.vertical_overhead()),
+        SectionKind::TableBody(_) | SectionKind::Widget { .. } => {
+            1u16.saturating_add(sec.padding.vertical_overhead())
+        }
     }
 }
 
@@ -856,6 +1380,7 @@ const fn section_border_cols(border: SectionBorder) -> u16 {
         | SectionBorder::Single
         | SectionBorder::Double
         | SectionBorder::Rounded => 2,
+        SectionBorder::Left | SectionBorder::Right => 1,
         SectionBorder::Top | SectionBorder::Bottom | SectionBorder::None => 0,
     }
 }
@@ -887,7 +1412,8 @@ pub fn natural_cell_content_width_with_styles(
 ) -> Option<u16> {
     use unicode_width::UnicodeWidthStr;
 
-    let border_w = section_border_cols(cell.border);
+    let border_w =
+        section_border_cols(cell.border).saturating_add(cell.padding.horizontal_overhead());
 
     if !cell.children.is_empty() {
         let mut max_child_w: u16 = 0;
@@ -919,9 +1445,11 @@ pub fn natural_cell_content_width_with_styles(
                     };
                     row_w = row_w.saturating_add(cw);
                 }
-                sec_w = sec_w.max(row_w);
+                sec_w = sec_w.max(row_w.saturating_add(row.padding.horizontal_overhead()));
             }
-            let total_sec_w = sec_w.saturating_add(section_border_cols(child.border));
+            let total_sec_w = sec_w
+                .saturating_add(section_border_cols(child.border))
+                .saturating_add(child.padding.horizontal_overhead());
             max_child_w = max_child_w.max(total_sec_w);
         }
         return if max_child_w > 0 {
@@ -1232,15 +1760,7 @@ fn render_generic_layout_section_in_window(
         });
     let effective_border = plugin_id
         .and_then(|pid| styles.plugin_widget_attr(pid, "border"))
-        .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
-            "theme" | "true" => SectionBorder::Theme,
-            "single" => SectionBorder::Single,
-            "double" => SectionBorder::Double,
-            "rounded" => SectionBorder::Rounded,
-            "top" => SectionBorder::Top,
-            "bottom" => SectionBorder::Bottom,
-            _ => SectionBorder::None,
-        })
+        .map(|raw| parser::parse_section_border(Some(raw)))
         .unwrap_or(sec.border);
 
     if let Some(hr) = sec.standalone_hr() {
@@ -1284,8 +1804,11 @@ fn render_generic_layout_section_in_window(
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
-        | SectionBorder::Rounded => render_section_border_box(rect, effective_border, styles, buf),
+        | SectionBorder::Rounded
+        | SectionBorder::Left
+        | SectionBorder::Right => render_section_border_box(rect, effective_border, styles, buf),
     };
+    let inner = inset_by_padding(inner, sec.padding);
 
     if inner.width == 0 || inner.height == 0 {
         return;
@@ -1310,22 +1833,99 @@ fn render_generic_layout_section_in_window(
             break;
         }
         let avail_h = max_y - cursor_y;
-        let row_h = if single_row_big_obj { avail_h } else { 1 };
+        let row_h = if single_row_big_obj || rows.len() == 1 {
+            avail_h
+        } else {
+            let mut max_cell_h: u16 = 1;
+            let row_w = inner
+                .width
+                .saturating_sub(row.padding.horizontal_overhead());
+            for c in &row.cells {
+                let cw = match c.width {
+                    SizeSpec::Fixed(fw) => fw.min(row_w),
+                    SizeSpec::Percent(p) => ((row_w as u32 * p as u32) / 100) as u16,
+                    _ => row_w,
+                };
+                let c_inner_w = cw
+                    .saturating_sub(section_border_cols(c.border))
+                    .saturating_sub(c.padding.horizontal_overhead());
+                let c_content_h = if let Some(txt) = c.static_text.as_deref() {
+                    if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+                        expanded
+                            .iter()
+                            .map(|l| {
+                                measure_static_cell_rows(l, c.overflow, Some(c_inner_w), text_ctx)
+                            })
+                            .fold(0u16, u16::saturating_add)
+                    } else {
+                        measure_static_cell_rows(txt, c.overflow, Some(c_inner_w), text_ctx)
+                    }
+                } else if c.slot.as_deref() == Some("clock") {
+                    let clock = resolve_clock_settings(Some(styles), c, None);
+                    (clock.font.row_height() as u16).saturating_add(u16::from(clock.show_date))
+                } else if c.slot.as_deref() == Some("banner") {
+                    let font_attr = c
+                        .object_attrs
+                        .get("font")
+                        .or_else(|| c.object_attrs.get("style"))
+                        .map(String::as_str);
+                    crate::big_font::BigFontStyle::parse_or_default(
+                        font_attr,
+                        crate::big_font::BigFontStyle::Block,
+                    )
+                    .row_height() as u16
+                } else {
+                    1
+                };
+                let ch = c_content_h
+                    .saturating_add(section_border_rows(c.border))
+                    .saturating_add(c.padding.vertical_overhead());
+                max_cell_h = max_cell_h.max(ch);
+            }
+            max_cell_h
+                .saturating_add(row.padding.vertical_overhead())
+                .min(avail_h)
+        };
         let row_rect = ratatui::layout::Rect::new(inner.x, cursor_y, inner.width, row_h);
-        let solved_cells = solve_row_cells(row_rect, &row.cells, dir, |cell| {
+        let row_inner = inset_by_padding(row_rect, row.padding);
+        if row_inner.width == 0 || row_inner.height == 0 {
+            cursor_y = cursor_y.saturating_add(row_h);
+            continue;
+        }
+        let solved_cells = solve_row_cells(row_inner, &row.cells, dir, |cell| {
             let cw = natural_cell_content_width_with_styles(cell, text_ctx, Some(styles))
-                .unwrap_or(row_rect.width);
+                .unwrap_or(row_inner.width);
             CellEval {
                 visible: true,
                 content_width: cw,
             }
         });
-        let mut consumed_rows: u16 = 1;
-        for (c_idx, c_rect) in solved_cells {
-            if c_rect.width == 0 {
+        let mut consumed_rows: u16 = 0;
+        let mut has_non_plugin_cell = false;
+        for (c_idx, raw_c_rect) in solved_cells {
+            if raw_c_rect.width == 0 {
                 continue;
             }
             let cell = &row.cells[c_idx];
+            let border_inner = if cell.border != SectionBorder::None {
+                render_section_border_box(raw_c_rect, cell.border, styles, buf)
+            } else {
+                raw_c_rect
+            };
+            let c_rect = inset_by_padding(border_inner, cell.padding);
+            if c_rect.width == 0 || c_rect.height == 0 {
+                continue;
+            }
+            let cell_bot_overhead = u16::from(matches!(
+                cell.border,
+                SectionBorder::Bottom
+                    | SectionBorder::Theme
+                    | SectionBorder::Single
+                    | SectionBorder::Double
+                    | SectionBorder::Rounded
+            ))
+            .saturating_add(cell.padding.bottom)
+            .saturating_add(row.padding.bottom);
             if let Some(hits) = out_cell_hits.as_deref_mut() {
                 if cell.slot.as_deref() == Some("clock") {
                     let cid = cell
@@ -1350,19 +1950,34 @@ fn render_generic_layout_section_in_window(
                 }
             }
             if let Some(ref hr) = cell.hr {
+                has_non_plugin_cell = true;
                 let tok = cell
                     .token
                     .as_deref()
                     .or(row.token.as_deref())
                     .or(effective_sec_token);
                 render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
+                consumed_rows = consumed_rows.max(
+                    c_rect
+                        .y
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(1)
+                        .saturating_add(cell_bot_overhead),
+                );
             } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
+                has_non_plugin_cell = true;
                 let tok = cell
                     .token
                     .as_deref()
                     .or(row.token.as_deref())
                     .or(effective_sec_token);
                 render_big_object_cell(c_rect, cell, tok, dir, styles, text_ctx, buf);
+                consumed_rows = consumed_rows.max(
+                    c_rect
+                        .bottom()
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(cell_bot_overhead),
+                );
             } else if let Some(ref txt) = cell.static_text {
                 let st = resolve_layout_token(
                     styles,
@@ -1373,24 +1988,74 @@ fn render_generic_layout_section_in_window(
                 );
                 let align = effective_sec_align.unwrap_or(cell.align);
                 if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
-                    let count = expanded.len().min(avail_h as usize);
-                    for (idx, line) in expanded.into_iter().take(count).enumerate() {
+                    let mut cur_y = c_rect.y;
+                    let cell_max_y = c_rect.bottom().min(max_y);
+                    for line in expanded {
+                        if cur_y >= cell_max_y {
+                            break;
+                        }
+                        let rem_h = cell_max_y - cur_y;
                         let line_rect = ratatui::layout::Rect::new(
                             c_rect.x,
-                            cursor_y + idx as u16,
+                            cur_y,
                             c_rect.width,
-                            1,
+                            if cell.overflow == OverflowMode::Wrap {
+                                rem_h
+                            } else {
+                                1
+                            },
                         );
-                        render_styled_static_text(line_rect, &line, align, dir, st, text_ctx, buf);
+                        let used = render_styled_static_text(
+                            line_rect,
+                            &line,
+                            align,
+                            cell.overflow,
+                            dir,
+                            st,
+                            text_ctx,
+                            buf,
+                        );
+                        cur_y = cur_y.saturating_add(used.max(1));
                     }
-                    consumed_rows = consumed_rows.max(count as u16);
-                    if count == 0 {
-                        consumed_rows = 0;
+                    let total_used = cur_y
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(cell_bot_overhead);
+                    if total_used > 0 {
+                        consumed_rows = consumed_rows.max(total_used);
                     }
                 } else {
-                    render_styled_static_text(c_rect, txt, align, dir, st, text_ctx, buf);
+                    has_non_plugin_cell = true;
+                    let text_rect = ratatui::layout::Rect::new(
+                        c_rect.x,
+                        c_rect.y,
+                        c_rect.width,
+                        if cell.overflow == OverflowMode::Wrap {
+                            c_rect.bottom().min(max_y).saturating_sub(c_rect.y)
+                        } else {
+                            c_rect.height
+                        },
+                    );
+                    let used = render_styled_static_text(
+                        text_rect,
+                        txt,
+                        align,
+                        cell.overflow,
+                        dir,
+                        st,
+                        text_ctx,
+                        buf,
+                    );
+                    let total_used = c_rect
+                        .y
+                        .saturating_sub(row_rect.y)
+                        .saturating_add(used)
+                        .saturating_add(cell_bot_overhead);
+                    consumed_rows = consumed_rows.max(total_used);
                 }
             }
+        }
+        if consumed_rows == 0 && has_non_plugin_cell {
+            consumed_rows = 1;
         }
         cursor_y = cursor_y.saturating_add(consumed_rows);
     }
@@ -2926,7 +3591,7 @@ pub fn solve_shortcutedit_layout(
                 | SectionBorder::Single
                 | SectionBorder::Double
                 | SectionBorder::Rounded => 2,
-                SectionBorder::None => 0,
+                SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
             };
             if border_extra > 0 {
                 if let Some(SizeSpec::Fixed(n)) = sec.max_height {
@@ -4289,6 +4954,7 @@ mod note_layout_tests {
             Rect::new(0, 0, 20, 1),
             &line_text(0),
             bashmenu_core::Align::Start,
+            OverflowMode::Wrap,
             bashmenu_core::TextDir::Ltr,
             base,
             None,
@@ -4310,6 +4976,7 @@ mod note_layout_tests {
             Rect::new(0, 1, 20, 1),
             &line_text(1),
             bashmenu_core::Align::Start,
+            OverflowMode::Wrap,
             bashmenu_core::TextDir::Ltr,
             base,
             None,
@@ -4326,6 +4993,7 @@ mod note_layout_tests {
             Rect::new(0, 2, 20, 1),
             &line_text(2),
             bashmenu_core::Align::Start,
+            OverflowMode::Wrap,
             bashmenu_core::TextDir::Ltr,
             base,
             None,
@@ -4337,6 +5005,67 @@ mod note_layout_tests {
         assert!(!buf[(5, 2)]
             .modifier
             .contains(ratatui::style::Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn test_static_and_plugin_text_wrap_by_default() {
+        // Default <p> wraps across multiple rows; overflow="truncate" stays on 1 row.
+        let html = r#"
+            <html><body><table><tbody><tr>
+              <td width="30">
+                <p><b>Vitals:</b> CPU 50% | RAM 2.5/15.5G | Disk 19% | Temp 133°F</p>
+                <p overflow="truncate"><b>Clip:</b> This text should stay on one line</p>
+              </td>
+            </tr></tbody></table></body></html>
+        "#;
+        let tpl = parse_layout_template("wrap-test", html).expect("parse");
+        let SectionKind::TableBody(rows) = &tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        let children = &rows[0].cells[0].children;
+        let SectionKind::TableBody(r0) = &children[0].kind else {
+            panic!("expected p0");
+        };
+        let SectionKind::TableBody(r1) = &children[1].kind else {
+            panic!("expected p1");
+        };
+        assert_eq!(r0[0].cells[0].overflow, OverflowMode::Wrap);
+        assert_eq!(r1[0].cells[0].overflow, OverflowMode::Truncate);
+
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 30, 5));
+        let base = ratatui::style::Style::default();
+        let used_wrap = render_styled_static_text(
+            Rect::new(0, 0, 30, 4),
+            r0[0].cells[0].static_text.as_deref().unwrap(),
+            bashmenu_core::Align::Start,
+            r0[0].cells[0].overflow,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert!(
+            used_wrap >= 2,
+            "expected wrapped output >= 2 rows, got {used_wrap}"
+        );
+        let used_trunc = render_styled_static_text(
+            Rect::new(0, 4, 30, 1),
+            r1[0].cells[0].static_text.as_deref().unwrap(),
+            bashmenu_core::Align::Start,
+            r1[0].cells[0].overflow,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert_eq!(used_trunc, 1);
+
+        // Verify width-aware height measurement allocates >= 2 rows for wrapped <p>
+        assert!(natural_section_content_height_for_width(&children[0], None, None, Some(30)) >= 2);
+        assert_eq!(
+            natural_section_content_height_for_width(&children[1], None, None, Some(30)),
+            1
+        );
     }
 
     #[test]
@@ -4638,14 +5367,14 @@ mod note_layout_tests {
     #[test]
     fn plugin_object_fragment_injection_and_overrides() {
         let tmp = std::env::temp_dir().join("bashmenu_plugin_fragment_test");
-        let plugins_dir = tmp.join("plugins");
+        let plugin_dir = tmp.join("plugins").join("otd");
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&plugins_dir).expect("create plugins dir");
+        std::fs::create_dir_all(&plugin_dir).expect("create plugin dir");
         std::fs::write(
-            plugins_dir.join("otd.html"),
+            plugin_dir.join("otd.html"),
             r#"<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
   <br/>
-  <p>{plugin:{scripts}/otd.sh}</p>
+  <p>{plugin:{plugin_dir}/otd.sh}</p>
   <br/>
 </div>"#,
         )
@@ -4654,7 +5383,7 @@ mod note_layout_tests {
         let layout_html = r##"<!DOCTYPE html>
 <html><body><table>
   <tbody id="menu" flex="1"></tbody>
-  <object type="plugin" name="otd.html"/>
+  <object type="plugin" name="otd"/>
 </table></body></html>"##;
         let tpl = parse_layout_template_with_dirs("plugin-test", layout_html, Some(&tmp), None)
             .expect("parse layout with plugin");
@@ -4663,7 +5392,7 @@ mod note_layout_tests {
         assert_eq!(tpl.plugin_widgets().len(), 1);
         let pw = &tpl.plugin_widgets()[0];
         assert_eq!(pw.id, "otd");
-        assert_eq!(pw.name, "otd.html");
+        assert_eq!(pw.name, "otd");
         assert_eq!(
             pw.attrs,
             vec![
@@ -4673,7 +5402,10 @@ mod note_layout_tests {
                 ("refresh".to_string(), "3600".to_string()),
             ]
         );
-        assert_eq!(pw.scripts, vec!["{scripts}/otd.sh".to_string()]);
+        let canon_dir = plugin_dir.canonicalize().expect("canonicalize plugin dir");
+        assert_eq!(pw.plugin_dir.as_deref(), Some(canon_dir.as_path()));
+        let expected_script = "{plugin_dir:otd}/otd.sh".to_string();
+        assert_eq!(pw.scripts, vec![expected_script.clone()]);
 
         // Plugin sections are excluded from Colors -> Tinted (kept separated under Widgets:)
         assert!(tpl.tintable_regions().is_empty());
@@ -4682,7 +5414,7 @@ mod note_layout_tests {
         let otd_sec = tpl.section_by_id("otd").expect("otd section");
         let mut outputs = std::collections::HashMap::new();
         outputs.insert(
-            "{scripts}/otd.sh".to_string(),
+            expected_script.clone(),
             vec![
                 "Line 1".to_string(),
                 "Line 2".to_string(),
@@ -4704,7 +5436,8 @@ mod note_layout_tests {
         );
         let cmds = tpl.plugin_commands(Some(&wp_map));
         assert_eq!(cmds.len(), 1);
-        assert_eq!(cmds[0].script, "{scripts}/otd.sh");
+        assert_eq!(cmds[0].script, expected_script);
+        assert_eq!(cmds[0].plugin_dir.as_deref(), Some(canon_dir.as_path()));
         assert_eq!(cmds[0].refresh_secs, 900);
 
         let _ = std::fs::remove_dir_all(&tmp);

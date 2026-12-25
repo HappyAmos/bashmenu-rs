@@ -257,6 +257,11 @@ impl ShortcutDispatcher {
         ShortcutDispatchResult::PassThrough
     }
 
+    /// Returns `true` when Leader Pending mode is active and the popup hint is enabled.
+    pub fn is_leader_popup_visible(&self) -> bool {
+        self.is_leader_pending() && self.config.show_leader_hint
+    }
+
     /// Computes the bounding box `(box_w, box_h)` for the compact *which-key* leader popup overlay.
     fn popup_dimensions(&self, area: Rect) -> (u16, u16) {
         let entries = self.active_leader_entries();
@@ -268,15 +273,17 @@ impl ShortcutDispatcher {
         (max_w, desired_h.min(max_h))
     }
 
-    /// Handles mouse clicks while the compact *which-key* leader popup overlay is visible.
-    pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> ShortcutDispatchResult {
-        if !self.is_leader_pending() {
-            return ShortcutDispatchResult::PassThrough;
-        }
-        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
-            return ShortcutDispatchResult::PassThrough;
-        }
-
+    /// Returns the shared layout spec `(box_w, box_h, footer, layout, flags)` for the leader popup.
+    fn leader_popup_spec(
+        &self,
+        area: Rect,
+    ) -> (
+        u16,
+        u16,
+        &'static str,
+        crate::LayoutTemplate,
+        crate::ModalEvalFlags,
+    ) {
         let (box_w, box_h) = self.popup_dimensions(area);
         let footer = "Press key to launch  |  Click item  |  [ESC] Cancel";
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
@@ -284,7 +291,37 @@ impl ShortcutDispatcher {
             .with_flag("has_divider", true)
             .with_flag("has_footer", true)
             .with_wrapped_text("footer", footer);
-        let geom = crate::modals::solve_modal_in_area(area, box_w, box_h, &layout, &flags);
+        (box_w, box_h, footer, layout, flags)
+    }
+
+    /// Evaluates the shared `Universal` modal geometry for the leader popup.
+    fn leader_popup_geometry(&self, area: Rect) -> crate::ModalLayoutGeometry {
+        let (box_w, box_h, _footer, layout, flags) = self.leader_popup_spec(area);
+        crate::modals::solve_modal_in_area(area, box_w, box_h, &layout, &flags)
+    }
+
+    /// Returns the outer window rectangle of the leader popup when visible.
+    pub fn leader_popup_rect(&self, area: Rect) -> Option<Rect> {
+        if !self.is_leader_popup_visible() {
+            return None;
+        }
+        Some(self.leader_popup_geometry(area).window_rect)
+    }
+
+    /// Handles mouse clicks while the compact *which-key* leader popup overlay is visible.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> ShortcutDispatchResult {
+        if !self.is_leader_popup_visible() {
+            if self.is_leader_pending() && mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                self.leader_pending_since = None;
+                return ShortcutDispatchResult::LeaderCancelled;
+            }
+            return ShortcutDispatchResult::PassThrough;
+        }
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+            return ShortcutDispatchResult::PassThrough;
+        }
+
+        let geom = self.leader_popup_geometry(area);
         if crate::modals::is_window_close_button_clicked(geom.window_rect, mouse.row, mouse.column)
         {
             self.leader_pending_since = None;
@@ -315,18 +352,12 @@ impl ShortcutDispatcher {
 
     /// Renders the compact *which-key* popup overlay when in Leader Pending mode.
     pub fn render_leader_popup(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
-        if !self.is_leader_pending() || !self.config.show_leader_hint {
+        if !self.is_leader_popup_visible() {
             return;
         }
 
-        let (box_w, box_h) = self.popup_dimensions(area);
+        let (box_w, box_h, footer, layout, flags) = self.leader_popup_spec(area);
         let title = format!("Leader ({}) — Press Key", self.config.leader_key);
-        let footer = "Press key to launch  |  Click item  |  [ESC] Cancel";
-        let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
-        let flags = crate::ModalEvalFlags::default()
-            .with_flag("has_divider", true)
-            .with_flag("has_footer", true)
-            .with_wrapped_text("footer", footer);
         let geom = crate::modals::render_modal_with_layout(
             area, box_w, box_h, &title, styles, buf, &layout, &flags,
         );

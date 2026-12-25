@@ -71,6 +71,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-menu` | — | With `--update`: replace `bashmenu.mnu` (`.bak` saved). |
 | `--update-scripts` | — | With `--update`: install updated scripts (`.bak` if modified). |
 | `--update-layouts` | — | With `--update`: install updated layouts (`.bak` if modified). |
+| `--update-plugins` | — | With `--update`: install updated plugins (`.bak` if modified). |
 | `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
@@ -124,7 +125,9 @@ You can customize animations in `bashmenu.yml` or **Options & Settings**:
 - **Modal animations (`settings.modal_animation`):** `zoom` (default),
   `explode` (implodes from screen edges on open, explodes outward on close),
   `crt`, `drop`, `vortex`, `glitch`, and `none`. All animated effects move and
-  draw real modal content.
+  draw real modal content on both open and close, and also animate the
+  `<leader>` key chord popup (including `Esc`/click cancel, chord match,
+  timeout, and opening another modal).
 - **Screen transitions (`settings.transition`):** `fade`, `curtain`,
   `dissolve`, `matrix`, `slide_left`, `slide_right`, `blinds`, `iris`,
   `wipedown`, `shatter`, `vortex`, `crt`, `glitch`, `instant`, and `none`.
@@ -342,16 +345,17 @@ locales, and the manual page without touching your personal configuration files
   switching from a git-clone install.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu, script, layout & template updates:** Pass `--merge` (or
+- **Menu, script, layout, plugin & template updates:** Pass `--merge` (or
   `--merge-menu`) to interactively merge new default menu entries into
   `bashmenu.mnu`, or `--update-menu` to replace `bashmenu.mnu` with the latest
   template (saving a `.bak` backup first). Pass `--update-scripts`,
-  `--update-layouts`, or `--update-templates` to install staged upstream
-  updates into `~/.config/bashmenu/{scripts,layouts,templates}/` (saving a
-  `.bak` backup if a local copy was modified or untracked; otherwise pending
-  changes are staged under `.updates/` via `.upstream-hashes` without
-  overwriting your files, including during `--binaries-only`). Add `-y` /
-  `--yes` to skip confirmation prompts.
+  `--update-layouts`, `--update-plugins`, or `--update-templates` to install
+  staged upstream updates into
+  `~/.config/bashmenu/{scripts,layouts,plugins,templates}/` (saving a `.bak`
+  backup if a local copy was modified or untracked, setting `+x` on `*.sh`
+  inside `plugins/`; otherwise pending changes are staged under `.updates/`
+  via `.upstream-hashes` without overwriting your files, including during
+  `--binaries-only`). Add `-y` / `--yes` to skip confirmation prompts.
 
 `bashmenu` automatically detects how it was installed so it does not clobber
 local checkouts or fight system package managers:
@@ -369,9 +373,10 @@ local checkouts or fight system package managers:
 
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
 `install.sh --update-scripts`, `install.sh --update-layouts`,
-`install.sh --update-templates`, and `get.sh --weekly` / `--stable`,
-`--nightly`, `--testing`, `--binaries-only`, `--update-scripts`,
-`--update-layouts`, and `--update-templates` expose the same update behavior.
+`install.sh --update-plugins`, `install.sh --update-templates`, and
+`get.sh --weekly` / `--stable`, `--nightly`, `--testing`, `--binaries-only`,
+`--update-scripts`, `--update-layouts`, `--update-plugins`, and
+`--update-templates` expose the same update behavior.
 `get.sh` automatically retries transient network or CDN failures (`curl --retry
 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 

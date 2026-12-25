@@ -13,9 +13,11 @@ use crate::wallpaper::{
     scale_image, TintRegion,
 };
 use bashmenu_core::WallpaperConfig;
-use image::{ImageFormat, Rgb, RgbImage};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage};
 use ratatui::style::Color;
-use std::io::{self, Cursor, Write};
+use std::collections::VecDeque;
+use std::io::{self, Write};
 
 /// Fixed Kitty Graphics Protocol image/placement ID reserved for the wallpaper.
 pub const KITTY_WALLPAPER_IMAGE_ID: u32 = 1;
@@ -28,6 +30,10 @@ pub const KITTY_WALLPAPER_Z_INDEX: i32 = -1_073_741_825;
 
 /// Maximum base64 payload bytes per Kitty Graphics Protocol chunk (spec limit: 4096).
 const KITTY_CHUNK_SIZE: usize = 4096;
+
+/// Maximum number of pre-encoded Kitty Graphics APC wallpaper payloads cached
+/// in memory across differing tint layouts (e.g. Main Menu vs shorter submenus).
+const KITTY_WALLPAPER_SEQ_CACHE_CAP: usize = 8;
 
 /// Pure helper evaluating whether the terminal environment supports the
 /// Kitty Graphics Protocol without mutating global state.
@@ -224,16 +230,23 @@ fn query_terminal_pixel_size(cols: u16, rows: u16) -> (u32, u32) {
 /// Cache-key representation of a [`TintRegion`]: `(x, y, width, height, rgb, opacity)`.
 type TintCacheKey = (u16, u16, u16, u16, (u8, u8, u8), u8);
 
+/// Cache key for the scaled + opacity-blended base wallpaper image (independent
+/// of per-frame tint regions so menu height changes never re-decode or rescale).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct KittyWallpaperCacheKey {
+struct KittyWallpaperBaseKey {
     image_path: String,
-    cols: u16,
-    rows: u16,
     pixel_w: u32,
     pixel_h: u32,
     theme_bg_rgb: (u8, u8, u8),
     opacity_milli: u32,
     scaling: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KittyWallpaperCacheKey {
+    base: KittyWallpaperBaseKey,
+    cols: u16,
+    rows: u16,
     tints: Vec<TintCacheKey>,
 }
 
@@ -278,11 +291,18 @@ pub struct KittyWallpaperState {
     tints: Vec<TintRegion>,
     /// Cache key of the last successfully uploaded Kitty wallpaper.
     uploaded_key: Option<KittyWallpaperCacheKey>,
-    /// Pre-encoded Kitty Graphics APC sequence for `cached_seq.0`, preserved
-    /// across `clear()` so suspend/resume re-uploads without re-encoding PNG.
-    cached_seq: Option<(KittyWallpaperCacheKey, Vec<u8>)>,
+    /// Cached scaled + global-opacity-blended wallpaper image (before tints),
+    /// so submenu height/tint changes never re-read or rescale from disk.
+    base_image: Option<(KittyWallpaperBaseKey, RgbImage)>,
+    /// LRU cache of pre-encoded Kitty Graphics APC sequences (most-recent at
+    /// front), preserved across `clear()` so suspend/resume and submenu switches
+    /// between different tint layouts avoid re-encoding PNGs.
+    cached_seqs: VecDeque<(KittyWallpaperCacheKey, Vec<u8>)>,
     /// Whether an image is currently placed on the terminal screen.
     is_displayed: bool,
+    /// `(cols, rows, pixel_w, pixel_h)` of the last successful sync when
+    /// `config`, `theme_bg`, and `tints` have not changed since.
+    last_sync_dims: Option<(u16, u16, u32, u32)>,
 }
 
 impl KittyWallpaperState {
@@ -298,26 +318,37 @@ impl KittyWallpaperState {
             .is_some_and(|c| c.enabled && c.image.is_some())
     }
 
+    /// Returns `true` if a Kitty wallpaper is currently displayed on screen.
+    pub fn has_active_wallpaper(&self) -> bool {
+        self.is_displayed && self.is_enabled()
+    }
+
     /// Updates the desired wallpaper configuration and theme background color.
     /// Does not write to stdout until [`Self::sync_to_writer`] is called.
     pub fn set_config(&mut self, config: Option<WallpaperConfig>, theme_bg: Color) {
         self.config = config;
         self.theme_bg = theme_bg;
+        self.last_sync_dims = None;
     }
 
     /// Updates the active background [`TintRegion`]s baked into the uploaded
     /// Kitty wallpaper PNG on the next [`Self::sync_to_writer`] call.
     pub fn set_tints(&mut self, tints: &[TintRegion]) {
-        self.tints.clear();
-        self.tints.extend_from_slice(tints);
+        if self.tints.as_slice() != tints {
+            self.tints.clear();
+            self.tints.extend_from_slice(tints);
+            self.last_sync_dims = None;
+        }
     }
 
     /// Marks the uploaded image as needing re-upload (e.g. after terminal
     /// suspend/resume).
     pub fn invalidate(&mut self) {
         self.uploaded_key = None;
-        self.cached_seq = None;
+        self.base_image = None;
+        self.cached_seqs.clear();
         self.is_displayed = false;
+        self.last_sync_dims = None;
     }
 
     /// Deletes any displayed Kitty wallpaper image from `writer`.
@@ -327,12 +358,17 @@ impl KittyWallpaperState {
             self.is_displayed = false;
             self.uploaded_key = None;
         }
+        self.last_sync_dims = None;
     }
 
     /// Ensures the terminal's `z=-1` Kitty wallpaper matches the current
     /// configuration and `(cols, rows)` dimensions, uploading only on change.
     pub fn sync_to_writer<W: Write>(&mut self, writer: &mut W, cols: u16, rows: u16) {
         if cols == 0 || rows == 0 {
+            return;
+        }
+        let (pixel_w, pixel_h) = query_terminal_pixel_size(cols, rows);
+        if self.is_displayed && self.last_sync_dims == Some((cols, rows, pixel_w, pixel_h)) {
             return;
         }
 
@@ -352,8 +388,6 @@ impl KittyWallpaperState {
             self.clear(writer);
             return;
         };
-
-        let (pixel_w, pixel_h) = query_terminal_pixel_size(cols, rows);
         let theme_bg_rgb = if self.theme_bg == Color::Reset {
             (0, 0, 0)
         } else {
@@ -379,68 +413,93 @@ impl KittyWallpaperState {
             })
             .collect();
 
-        let key = KittyWallpaperCacheKey {
+        let base_key = KittyWallpaperBaseKey {
             image_path: resolved_path.to_string_lossy().to_string(),
-            cols,
-            rows,
             pixel_w,
             pixel_h,
             theme_bg_rgb,
             opacity_milli: op_milli,
             scaling: scaling.clone(),
+        };
+
+        let key = KittyWallpaperCacheKey {
+            base: base_key.clone(),
+            cols,
+            rows,
             tints: tint_key,
         };
 
         if self.is_displayed && self.uploaded_key.as_ref() == Some(&key) {
+            self.last_sync_dims = Some((cols, rows, pixel_w, pixel_h));
             return;
         }
 
-        if let Some((ref cached_key, ref seq)) = self.cached_seq {
-            if cached_key == &key {
-                let _ = writer.write_all(seq);
+        if let Some(hit_idx) = self.cached_seqs.iter().position(|(k, _)| k == &key) {
+            if let Some((cached_key, seq)) = self.cached_seqs.remove(hit_idx) {
+                let _ = writer.write_all(&seq);
                 let _ = writer.flush();
+                self.cached_seqs.push_front((cached_key, seq));
                 self.uploaded_key = Some(key);
                 self.is_displayed = true;
+                self.last_sync_dims = Some((cols, rows, pixel_w, pixel_h));
                 return;
             }
         }
 
-        let Ok(dyn_img) = image::open(&resolved_path) else {
-            self.clear(writer);
-            return;
-        };
-        let raw_rgb = dyn_img.to_rgb8();
-        let mut scaled = scale_image(&raw_rgb, pixel_w, pixel_h, &scaling, theme_bg_rgb);
+        let mut scaled = match self.base_image.as_ref() {
+            Some((cached_base_key, img)) if cached_base_key == &base_key => img.clone(),
+            _ => {
+                let Ok(dyn_img) = image::open(&resolved_path) else {
+                    self.clear(writer);
+                    return;
+                };
+                let raw_rgb = dyn_img.to_rgb8();
+                let mut img = scale_image(&raw_rgb, pixel_w, pixel_h, &scaling, theme_bg_rgb);
 
-        if op_milli < 1000 {
-            let inv_op = 1.0 - op;
-            let (bg_r, bg_g, bg_b) = (
-                theme_bg_rgb.0 as f32,
-                theme_bg_rgb.1 as f32,
-                theme_bg_rgb.2 as f32,
-            );
-            for y in 0..scaled.height() {
-                for x in 0..scaled.width() {
-                    let p = scaled.get_pixel(x, y);
-                    let r = ((p[0] as f32) * op + bg_r * inv_op)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let g = ((p[1] as f32) * op + bg_g * inv_op)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let b = ((p[2] as f32) * op + bg_b * inv_op)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    scaled.put_pixel(x, y, Rgb([r, g, b]));
+                if op_milli < 1000 {
+                    let inv_op = 1.0 - op;
+                    let (bg_r, bg_g, bg_b) = (
+                        theme_bg_rgb.0 as f32,
+                        theme_bg_rgb.1 as f32,
+                        theme_bg_rgb.2 as f32,
+                    );
+                    for y in 0..img.height() {
+                        for x in 0..img.width() {
+                            let p = img.get_pixel(x, y);
+                            let r = ((p[0] as f32) * op + bg_r * inv_op)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            let g = ((p[1] as f32) * op + bg_g * inv_op)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            let b = ((p[2] as f32) * op + bg_b * inv_op)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            img.put_pixel(x, y, Rgb([r, g, b]));
+                        }
+                    }
                 }
+
+                self.base_image = Some((base_key, img.clone()));
+                img
             }
-        }
+        };
 
         apply_tints_to_rgb_image(&mut scaled, cols, rows, &self.tints);
 
         let mut png_bytes = Vec::new();
-        if image::DynamicImage::ImageRgb8(scaled)
-            .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+        let encoder = PngEncoder::new_with_quality(
+            &mut png_bytes,
+            CompressionType::Fast,
+            FilterType::NoFilter,
+        );
+        if encoder
+            .write_image(
+                scaled.as_raw(),
+                scaled.width(),
+                scaled.height(),
+                ExtendedColorType::Rgb8,
+            )
             .is_err()
         {
             return;
@@ -449,9 +508,13 @@ impl KittyWallpaperState {
         let seq = encode_kitty_wallpaper_sequence(&png_bytes, cols, rows);
         let _ = writer.write_all(&seq);
         let _ = writer.flush();
-        self.cached_seq = Some((key.clone(), seq));
+        self.cached_seqs.push_front((key.clone(), seq));
+        while self.cached_seqs.len() > KITTY_WALLPAPER_SEQ_CACHE_CAP {
+            self.cached_seqs.pop_back();
+        }
         self.uploaded_key = Some(key);
         self.is_displayed = true;
+        self.last_sync_dims = Some((cols, rows, pixel_w, pixel_h));
     }
 }
 
@@ -665,6 +728,32 @@ mod tests {
         assert_eq!(
             out_reused, out_tinted,
             "sync_to_writer() after clear() must re-emit cached Kitty sequence"
+        );
+
+        // Switching to a brand-new tint layout while the disk file is corrupted
+        // must reuse the cached scaled base_image without re-opening from disk.
+        let tints_short = [TintRegion {
+            rect: ratatui::layout::Rect::new(0, 0, 5, 4),
+            color: Color::Rgb(0, 0, 0),
+            opacity: 20,
+        }];
+        state.set_tints(&tints_short);
+        let mut out_short = Vec::new();
+        state.sync_to_writer(&mut out_short, 10, 10);
+        assert!(
+            !out_short.is_empty(),
+            "new tint layout must synthesize from cached base_image without disk decode"
+        );
+        assert_ne!(out_short, out_tinted);
+
+        // Switching back to the previous tint layout must hit the multi-entry
+        // LRU cache and emit the exact same pre-encoded Kitty sequence.
+        state.set_tints(&tints);
+        let mut out_back = Vec::new();
+        state.sync_to_writer(&mut out_back, 10, 10);
+        assert_eq!(
+            out_back, out_tinted,
+            "returning to a previously visited tint layout must hit cached_seqs LRU"
         );
 
         let _ = std::fs::remove_file(&tmp);

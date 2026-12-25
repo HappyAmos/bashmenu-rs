@@ -56,8 +56,10 @@ shortcutedit
   `leader_key` (default `ctrl+space`), such as `<leader> t` or `<leader> g`.
 
 You can capture keystrokes interactively, configure `leader_key`,
-`leader_timeout_ms`, and `show_leader_hint`, and toggle whether each entry
-appears in the `bashmenu` help gutter (`show_in_gutter`). Newly created
+`leader_timeout_ms`, and `show_leader_hint` (which animates open and closed
+using `settings.modal_animation` and `settings.modal_animation_speed`), and
+toggle whether each entry appears in the `bashmenu` help gutter
+(`show_in_gutter`). Newly created
 entries in `shortcutedit` default to `show_in_gutter: false`; toggling
 `[x] Show in Gutter` (or setting `show_in_gutter: true` in `shortcuts.yml`)
 opts `<leader>` chords into the help gutter, where they render as

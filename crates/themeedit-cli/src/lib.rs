@@ -219,6 +219,18 @@ impl TokenItem {
             TokenKind::TintOpacity(_) | TokenKind::TintColor(_) | TokenKind::TintBordersFor(_)
         )
     }
+
+    /// Returns `true` if this token edits a percentage tint opacity (`Colors -> Tinted` or `Widgets -> tint`).
+    pub fn is_tint_opacity_stepper(&self) -> bool {
+        match &self.kind {
+            TokenKind::TintOpacity(_) => true,
+            TokenKind::WidgetPluginAttr { attr, .. } => {
+                let norm = attr.trim();
+                norm.eq_ignore_ascii_case("tint") || norm.eq_ignore_ascii_case("tint-opacity")
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Active preview mode displaying different BashMenu screens.
@@ -2362,9 +2374,8 @@ impl ThemeEditorState {
         next
     }
 
-    /// Cycles per-ID tint opacity through common presets (`0 -> 15 -> 25 -> 35 -> 50 -> 65 -> 80 -> 100 -> 0`).
+    /// Cycles per-ID tint opacity in 5% increments (`0 -> 5 -> ... -> 100 -> 0`).
     pub fn cycle_tint_opacity(&mut self, id: &str) -> u8 {
-        const PRESETS: [u8; 8] = [0, 15, 25, 35, 50, 65, 80, 100];
         let key = id.to_ascii_lowercase();
         let cur = self
             .current_theme
@@ -2374,7 +2385,7 @@ impl ThemeEditorState {
             .and_then(|c| c.opacity)
             .or_else(|| self.tint_layout_defaults.get(&key).map(|(op, _)| *op))
             .unwrap_or(0);
-        let next = PRESETS.iter().copied().find(|&p| p > cur).unwrap_or(0);
+        let next = if cur >= 100 { 0 } else { (cur + 5).min(100) };
         let map = self.current_theme.tints.get_or_insert_with(HashMap::new);
         map.entry(key.clone()).or_default().opacity = Some(next);
         self.is_modified = true;
@@ -2558,13 +2569,14 @@ impl ThemeEditorState {
                 } else {
                     merged_plugins.push(bashmenu_tui::PluginWidgetMeta {
                         id: norm.clone(),
-                        name: format!("{norm}.html"),
+                        name: norm.clone(),
                         attrs: cfg
                             .attrs
                             .iter()
                             .map(|(k, v)| (k.clone(), v.clone()))
                             .collect(),
                         scripts: Vec::new(),
+                        plugin_dir: None,
                     });
                 }
             }
@@ -2776,6 +2788,31 @@ impl ThemeEditorState {
         self.is_modified = true;
     }
 
+    /// Resolves the effective percentage (`0..=100`) for a plugin `tint` / `tint-opacity` attribute.
+    fn effective_widget_plugin_tint_pct(&self, plugin_id: &str, attr: &str) -> u8 {
+        self.widget_plugin_override(plugin_id, attr)
+            .or_else(|| self.widget_plugin_layout_default(plugin_id, attr))
+            .and_then(|s| {
+                s.trim()
+                    .strip_suffix('%')
+                    .unwrap_or(s.trim())
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+            })
+            .unwrap_or(0)
+            .min(100) as u8
+    }
+
+    /// Adjusts a plugin `tint` / `tint-opacity` attribute by `delta` percentage points (clamped `0..=100`).
+    pub fn adjust_widget_plugin_tint(&mut self, plugin_id: &str, attr: &str, delta: i16) -> u8 {
+        let cur = self.effective_widget_plugin_tint_pct(plugin_id, attr) as i16;
+        let next = (cur + delta).clamp(0, 100) as u8;
+        self.set_widget_plugin_attr(plugin_id, attr, Some(format!("{next}%")));
+        self.status_message = format!("Plugin '{plugin_id}' {attr} set to {next}%");
+        next
+    }
+
     /// Cycles cyclable plugin `<div>` attributes (`tint`, `tint-borders`, `token`, `align`, `border`).
     pub fn cycle_widget_plugin_attr(&mut self, plugin_id: &str, attr: &str) {
         let norm = attr.trim().to_ascii_lowercase();
@@ -2784,20 +2821,14 @@ impl ThemeEditorState {
             .map(str::to_string);
         match norm.as_str() {
             "tint" | "tint-opacity" => {
-                let cur_pct = cur.as_deref().and_then(|s| {
-                    s.trim()
-                        .strip_suffix('%')
-                        .unwrap_or(s)
-                        .trim()
-                        .parse::<u8>()
-                        .ok()
-                });
-                let next = match cur_pct {
-                    None => Some("0%".to_string()),
-                    Some(v) if v < 100 => Some(format!("{}%", (v + 10).min(100))),
-                    _ => None,
+                let cur_pct = self.effective_widget_plugin_tint_pct(plugin_id, attr);
+                let next = if cur_pct >= 100 {
+                    0
+                } else {
+                    (cur_pct + 5).min(100)
                 };
-                self.set_widget_plugin_attr(plugin_id, attr, next);
+                self.set_widget_plugin_attr(plugin_id, attr, Some(format!("{next}%")));
+                self.status_message = format!("Plugin '{plugin_id}' {attr} set to {next}%");
             }
             "tint-borders" => {
                 let next = match cur.as_deref().map(str::to_ascii_lowercase).as_deref() {
@@ -5878,14 +5909,15 @@ mod tint_ui_tests {
             ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
         let plugin_meta = bashmenu_tui::PluginWidgetMeta {
             id: "otd".to_string(),
-            name: "otd.html".to_string(),
+            name: "otd".to_string(),
             attrs: vec![
                 ("height".to_string(), "auto".to_string()),
                 ("tint".to_string(), "0%".to_string()),
                 ("token".to_string(), "text".to_string()),
                 ("refresh".to_string(), "3600".to_string()),
             ],
-            scripts: vec!["{scripts}/otd.sh".to_string()],
+            scripts: vec!["{plugin_dir:otd}/otd.sh".to_string()],
+            plugin_dir: None,
         };
         state.sync_widget_tokens(&[], &[plugin_meta]);
         assert!(state.has_widget_tokens());
@@ -5905,11 +5937,21 @@ mod tint_ui_tests {
             "3600 (layout)"
         );
 
-        // Cycle tint and token, set refresh, then reset
+        // Cycle tint (5% steps from layout default 0%) and +/- adjust
         state.cycle_widget_plugin_attr("otd", "tint");
-        assert_eq!(state.widget_plugin_override("otd", "tint"), Some("0%"));
+        assert_eq!(state.widget_plugin_override("otd", "tint"), Some("5%"));
         state.cycle_widget_plugin_attr("otd", "tint");
         assert_eq!(state.widget_plugin_override("otd", "tint"), Some("10%"));
+        assert_eq!(state.adjust_widget_plugin_tint("otd", "tint", -5), 5);
+        assert_eq!(state.adjust_widget_plugin_tint("otd", "tint", -10), 0);
+        assert_eq!(state.adjust_widget_plugin_tint("otd", "tint", 105), 100);
+        state.cycle_widget_plugin_attr("otd", "tint");
+        assert_eq!(state.widget_plugin_override("otd", "tint"), Some("0%"));
+
+        // Verify Colors -> Tinted cycle matches 5% step & 100% -> 0% wrap
+        assert_eq!(state.cycle_tint_opacity("clock"), 5);
+        assert_eq!(state.adjust_tint_opacity("clock", 95), 100);
+        assert_eq!(state.cycle_tint_opacity("clock"), 0);
 
         state.set_widget_plugin_attr("otd", "refresh", Some("600".to_string()));
         assert_eq!(state.widget_plugin_override("otd", "refresh"), Some("600"));

@@ -315,6 +315,10 @@ struct Cli {
     #[arg(long = "update-layouts")]
     update_layouts: bool,
 
+    /// With --update: install updated upstream plugins into ~/.config/bashmenu/plugins (saves .bak for modified copies)
+    #[arg(long = "update-plugins")]
+    update_plugins: bool,
+
     /// With --update: install updated upstream templates into ~/.config/bashmenu/templates (saves .bak for modified copies)
     #[arg(long = "update-templates")]
     update_templates: bool,
@@ -381,6 +385,7 @@ fn build_get_sh_args(
     update_menu: bool,
     update_scripts: bool,
     update_layouts: bool,
+    update_plugins: bool,
     update_templates: bool,
     yes: bool,
 ) -> Vec<String> {
@@ -407,6 +412,9 @@ fn build_get_sh_args(
     }
     if update_layouts {
         args.push("--update-layouts".to_string());
+    }
+    if update_plugins {
+        args.push("--update-plugins".to_string());
     }
     if update_templates {
         args.push("--update-templates".to_string());
@@ -496,6 +504,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             if cli.update_layouts {
                 install_args.push("--update-layouts");
             }
+            if cli.update_plugins {
+                install_args.push("--update-plugins");
+            }
             if cli.update_templates {
                 install_args.push("--update-templates");
             }
@@ -567,6 +578,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_menu,
         cli.update_scripts,
         cli.update_layouts,
+        cli.update_plugins,
         cli.update_templates,
         cli.yes,
     );
@@ -2009,7 +2021,22 @@ fn main() -> Result<()> {
         }
 
         // Periodic check to expire leader-key pending timeout
+        let prev_leader_rect = if modal_anim_enabled && matches!(active_modal, ActiveModal::None) {
+            shortcut_dispatcher.leader_popup_rect(area)
+        } else {
+            None
+        };
         if shortcut_dispatcher.poll_timeout() {
+            if let Some(source_rect) = prev_leader_rect {
+                let _ = guard.animate_modal_close(
+                    modal_anim,
+                    modal_anchor,
+                    source_rect,
+                    &modal_styles,
+                    modal_speed,
+                    |f| menu_view.render(f.area(), f.buffer_mut()),
+                );
+            }
             need_redraw = true;
         }
 
@@ -2107,7 +2134,9 @@ fn main() -> Result<()> {
             };
 
             let modal_grow_rect = if pending_modal_grow && modal_anim_enabled {
-                active_modal.dialog_rect(area)
+                active_modal
+                    .dialog_rect(area)
+                    .or_else(|| shortcut_dispatcher.leader_popup_rect(area))
             } else {
                 None
             };
@@ -2162,6 +2191,7 @@ fn main() -> Result<()> {
 
             if transition_effect != TransitionEffect::None {
                 guard.draw_with_transition(transition_effect, trans_speed, render_fn)?;
+                last_marquee_tick = Instant::now();
             } else {
                 guard.draw(render_fn)?;
             }
@@ -2324,9 +2354,13 @@ fn main() -> Result<()> {
             let prev_levels = menu_view.menu_level_titles();
             let prev_scroll = menu_view.current_scroll_offset();
             let prev_in_modal = !matches!(active_modal, ActiveModal::None);
-            let prev_modal_rect = active_modal.dialog_rect(area);
+            let prev_leader_popup = !prev_in_modal && shortcut_dispatcher.is_leader_popup_visible();
+            let prev_modal_rect = active_modal
+                .dialog_rect(area)
+                .or_else(|| shortcut_dispatcher.leader_popup_rect(area));
+            let mut leader_closed_animated = false;
 
-            if !prev_in_modal {
+            if !prev_in_modal && !prev_leader_popup {
                 match ev {
                     Event::Key(key) => {
                         if key.code == KeyCode::F(1) || key.code == KeyCode::F(2) {
@@ -2395,6 +2429,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -2538,6 +2576,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -4494,26 +4536,59 @@ fn main() -> Result<()> {
                     }
                 }
                 ActiveModal::None => {
+                    macro_rules! close_leader_popup_if_needed {
+                        () => {
+                            if prev_leader_popup
+                                && !leader_closed_animated
+                                && !shortcut_dispatcher.is_leader_popup_visible()
+                            {
+                                if let Some(source_rect) = prev_modal_rect {
+                                    if modal_anim_enabled {
+                                        let _ = guard.animate_modal_close(
+                                            modal_anim,
+                                            modal_anchor,
+                                            source_rect,
+                                            &modal_styles,
+                                            modal_speed,
+                                            |f| menu_view.render(f.area(), f.buffer_mut()),
+                                        );
+                                    }
+                                }
+                                leader_closed_animated = true;
+                                need_redraw = true;
+                            }
+                        };
+                    }
+
                     let action = if let Some(act) = pending_action.take() {
                         act
                     } else {
                         match ev {
                             Event::Key(key) => match shortcut_dispatcher.handle_key(key) {
                                 ShortcutDispatchResult::PassThrough => {
+                                    let swallowed_by_select = key.code == KeyCode::Enter
+                                        && !menu_view.is_current_notebook()
+                                        && shortcut_dispatcher.has_active_builtin("{select}");
+                                    let swallowed_by_back =
+                                        matches!(key.code, KeyCode::Esc | KeyCode::Backspace)
+                                            && !menu_view.is_current_notebook()
+                                            && shortcut_dispatcher.has_active_builtin("{back}");
                                     let will_transition = match key.code {
                                         KeyCode::Enter => {
-                                            if let Some(item) = menu_view.selected_item() {
-                                                item.r#type == MenuItemType::Submenu
-                                                    || item.submenu.is_some()
-                                                    || item.r#type == MenuItemType::Notebook
-                                            } else {
-                                                false
-                                            }
+                                            !swallowed_by_select
+                                                && menu_view
+                                                    .selected_item()
+                                                    .is_some_and(|item| item.submenu.is_some())
                                         }
-                                        KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => {
-                                            menu_view.stack_depth() > 1
+                                        KeyCode::Esc | KeyCode::Backspace => {
+                                            !swallowed_by_back && menu_view.stack_depth() > 1
                                         }
-                                        KeyCode::PageUp | KeyCode::PageDown => true,
+                                        KeyCode::Char('q') => {
+                                            !key.modifiers.intersects(
+                                                crossterm::event::KeyModifiers::ALT
+                                                    | crossterm::event::KeyModifiers::CONTROL,
+                                            ) && menu_view.stack_depth() > 1
+                                        }
                                         _ => false,
                                     };
                                     if will_transition {
@@ -4538,15 +4613,7 @@ fn main() -> Result<()> {
                                             .contains(crossterm::event::KeyModifiers::CONTROL)
                                     {
                                         MenuAction::Exit
-                                    } else if !menu_view.is_current_notebook()
-                                        && ((key.code == KeyCode::Enter
-                                            && shortcut_dispatcher.has_active_builtin("{select}"))
-                                            || (matches!(
-                                                key.code,
-                                                KeyCode::Esc | KeyCode::Backspace
-                                            ) && shortcut_dispatcher
-                                                .has_active_builtin("{back}")))
-                                    {
+                                    } else if swallowed_by_select || swallowed_by_back {
                                         MenuAction::None
                                     } else {
                                         menu_view.handle_key_with_modifiers(key.code, key.modifiers)
@@ -4564,13 +4631,12 @@ fn main() -> Result<()> {
                                     MenuAction::None
                                 }
                                 ShortcutDispatchResult::Matched(entry) => {
+                                    close_leader_popup_if_needed!();
                                     if let Some(m) = entry.builtin_macro() {
                                         let will_transition = match m {
                                             "{select}" => {
                                                 if let Some(item) = menu_view.selected_item() {
-                                                    item.r#type == MenuItemType::Submenu
-                                                        || item.submenu.is_some()
-                                                        || item.r#type == MenuItemType::Notebook
+                                                    item.submenu.is_some()
                                                 } else {
                                                     false
                                                 }
@@ -4624,6 +4690,7 @@ fn main() -> Result<()> {
                                 if shortcut_dispatcher.is_leader_pending() {
                                     match shortcut_dispatcher.handle_mouse(mouse, area) {
                                         ShortcutDispatchResult::Matched(entry) => {
+                                            close_leader_popup_if_needed!();
                                             if let Some(m) = entry.builtin_macro() {
                                                 menu_view
                                                     .action_for_builtin_macro(m)
@@ -4658,22 +4725,23 @@ fn main() -> Result<()> {
                                     }
                                 } else {
                                     let prev_levels = menu_view.menu_level_titles();
+                                    let prev_snapshot = guard.last_drawn_buffer_clone();
                                     let act = menu_view.handle_mouse(mouse, area);
                                     let curr_levels = menu_view.menu_level_titles();
                                     if prev_levels != curr_levels {
-                                        let eff = TransitionEffect::parse(
-                                            config.settings.transition.as_deref(),
-                                        );
-                                        if eff != TransitionEffect::None
-                                            && eff != TransitionEffect::Instant
-                                        {
-                                            let _ = guard.draw_with_transition_out(
-                                                eff,
-                                                trans_speed,
-                                                |f| {
-                                                    menu_view.render(f.area(), f.buffer_mut());
-                                                },
+                                        if let Some(snap) = prev_snapshot {
+                                            let eff = TransitionEffect::parse(
+                                                config.settings.transition.as_deref(),
                                             );
+                                            if eff != TransitionEffect::None
+                                                && eff != TransitionEffect::Instant
+                                            {
+                                                let _ = guard.draw_snapshot_with_transition_out(
+                                                    eff,
+                                                    trans_speed,
+                                                    snap,
+                                                );
+                                            }
                                         }
                                     }
                                     act
@@ -4683,6 +4751,8 @@ fn main() -> Result<()> {
                             _ => MenuAction::None,
                         }
                     };
+
+                    close_leader_popup_if_needed!();
 
                     match action {
                         MenuAction::Help => {
@@ -4957,6 +5027,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -5196,13 +5270,6 @@ fn main() -> Result<()> {
                             }
                         }
                         MenuAction::OpenNotebook(item) => {
-                            let eff =
-                                TransitionEffect::parse(config.settings.transition.as_deref());
-                            if eff != TransitionEffect::None && eff != TransitionEffect::Instant {
-                                let _ = guard.draw_with_transition_out(eff, trans_speed, |f| {
-                                    menu_view.render(f.area(), f.buffer_mut());
-                                });
-                            }
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -5211,6 +5278,17 @@ fn main() -> Result<()> {
                             let resolved = resolve_notebook_path(raw_path, &ctx);
                             match load_notebook(&resolved) {
                                 Ok(nb) => {
+                                    let eff = TransitionEffect::parse(
+                                        config.settings.transition.as_deref(),
+                                    );
+                                    if eff != TransitionEffect::None
+                                        && eff != TransitionEffect::Instant
+                                    {
+                                        let _ =
+                                            guard.draw_with_transition_out(eff, trans_speed, |f| {
+                                                menu_view.render(f.area(), f.buffer_mut());
+                                            });
+                                    }
                                     let sub =
                                         build_notebook_submenu(&resolved.to_string_lossy(), &nb);
                                     menu_view.push_notebook(
@@ -6169,6 +6247,9 @@ fn main() -> Result<()> {
             let curr_levels = menu_view.menu_level_titles();
             let curr_scroll = menu_view.current_scroll_offset();
             let curr_in_modal = !matches!(active_modal, ActiveModal::None);
+            let curr_leader_popup = !curr_in_modal && shortcut_dispatcher.is_leader_popup_visible();
+            let prev_overlay = prev_in_modal || prev_leader_popup;
+            let curr_overlay = curr_in_modal || curr_leader_popup;
 
             let page_changed = prev_levels != curr_levels
                 || (curr_scroll as isize - prev_scroll as isize).abs() > 1;
@@ -6176,9 +6257,10 @@ fn main() -> Result<()> {
             if page_changed {
                 pending_transition = true;
                 need_redraw = true;
+                last_marquee_tick = Instant::now();
             }
 
-            if prev_in_modal && !curr_in_modal {
+            if !leader_closed_animated && prev_overlay && !curr_overlay {
                 if let Some(source_rect) = prev_modal_rect {
                     if modal_anim_enabled {
                         let _ = guard.animate_modal_close(
@@ -6194,7 +6276,7 @@ fn main() -> Result<()> {
                 need_redraw = true;
             }
 
-            if !prev_in_modal && curr_in_modal {
+            if (!prev_overlay && curr_overlay) || (prev_leader_popup && curr_in_modal) {
                 pending_modal_grow = true;
                 need_redraw = true;
             }
@@ -6446,19 +6528,19 @@ mod tests {
         assert_eq!(parse_install_meta(""), InstallSource::Binary);
 
         assert_eq!(
-            build_get_sh_args(true, false, None, false, false, false, false, false, false),
+            build_get_sh_args(true, false, None, false, false, false, false, false, false, false),
             vec!["--testing", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(false, true, None, false, false, false, false, false, false),
+            build_get_sh_args(false, true, None, false, false, false, false, false, false, false),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(false, true, None, true, false, false, false, false, true),
+            build_get_sh_args(false, true, None, true, false, false, false, false, false, true),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
-            build_get_sh_args(false, false, None, false, true, false, false, false, false),
+            build_get_sh_args(false, false, None, false, true, false, false, false, false, false),
             vec!["--weekly", "--update-menu"]
         );
         assert_eq!(
@@ -6471,6 +6553,7 @@ mod tests {
                 true,
                 true,
                 true,
+                true,
                 false
             ),
             vec![
@@ -6479,6 +6562,7 @@ mod tests {
                 "--binaries-only",
                 "--update-scripts",
                 "--update-layouts",
+                "--update-plugins",
                 "--update-templates"
             ]
         );
