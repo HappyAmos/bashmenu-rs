@@ -114,12 +114,19 @@ fn parse_section_border(attr: Option<&str>) -> SectionBorder {
     }
 }
 
-fn parse_overflow(attr: Option<&str>) -> OverflowMode {
+/// Parses an HTML `overflow` attribute into an [`OverflowMode`], returning `None`
+/// when absent or unrecognized. Accepts `"truncate"` or `"nowrap"` as [`OverflowMode::Truncate`].
+fn parse_overflow_opt(attr: Option<&str>) -> Option<OverflowMode> {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("marquee") => OverflowMode::Marquee,
-        Some("wrap") => OverflowMode::Wrap,
-        _ => OverflowMode::Truncate,
+        Some("marquee") => Some(OverflowMode::Marquee),
+        Some("wrap") => Some(OverflowMode::Wrap),
+        Some("truncate") | Some("nowrap") => Some(OverflowMode::Truncate),
+        _ => None,
     }
+}
+
+fn parse_overflow(attr: Option<&str>) -> OverflowMode {
+    parse_overflow_opt(attr).unwrap_or(OverflowMode::Truncate)
 }
 
 fn parse_scroll(attr: Option<&str>) -> ScrollMode {
@@ -210,9 +217,11 @@ pub fn parse_layout_template_with_dirs(
         current_tbody_raw_attrs: Vec<(String, String)>,
         pending_direct_plugins: Vec<PendingDirectPlugin>,
         current_block_tag: Option<String>,
+        block_overflow: Option<OverflowMode>,
         block_text_buf: String,
         current_row: Option<RowTemplate>,
         current_cell: Option<CellDef>,
+        cell_overflow_explicit: bool,
         cell_text_buf: String,
     }
 
@@ -226,7 +235,11 @@ pub fn parse_layout_template_with_dirs(
                     && cell.children.is_empty()
                 {
                     cell.static_text = Some(trimmed.to_string());
+                    if !self.cell_overflow_explicit {
+                        cell.overflow = OverflowMode::Wrap;
+                    }
                 }
+                self.cell_overflow_explicit = false;
                 self.cell_text_buf.clear();
                 if let Some(row) = self.current_row.as_mut() {
                     row.cells.push(cell);
@@ -251,6 +264,7 @@ pub fn parse_layout_template_with_dirs(
             self.flush_row();
             let tbody_raw_attrs = std::mem::take(&mut self.current_tbody_raw_attrs);
             let mut direct_plugins = std::mem::take(&mut self.pending_direct_plugins);
+            let block_overflow = self.block_overflow.take();
             if let Some(mut sec) = self.current_tbody.take() {
                 let trimmed = self.block_text_buf.trim();
                 if !trimmed.is_empty() {
@@ -262,6 +276,7 @@ pub fn parse_layout_template_with_dirs(
                                     colspan: 1,
                                     width: SizeSpec::Flex(1),
                                     align: sec.align.unwrap_or_default(),
+                                    overflow: block_overflow.unwrap_or(OverflowMode::Wrap),
                                     token: sec.token.clone(),
                                     static_text: Some(trimmed.to_string()),
                                     ..CellDef::default()
@@ -615,6 +630,8 @@ pub fn parse_layout_template_with_dirs(
                             row.cells.push(cell);
                         }
                     } else {
+                        frame.cell_overflow_explicit =
+                            parse_overflow_opt(html_attr(&attrs, "overflow")).is_some();
                         frame.current_cell = Some(cell);
                         frame.cell_text_buf.clear();
                     }
@@ -1055,6 +1072,7 @@ pub fn parse_layout_template_with_dirs(
                                 is_nested_table: false,
                                 current_tbody: Some(sec),
                                 current_block_tag: Some(other_tag.to_string()),
+                                block_overflow: parse_overflow_opt(html_attr(&attrs, "overflow")),
                                 ..ParseFrame::default()
                             });
                         }
@@ -1065,6 +1083,7 @@ pub fn parse_layout_template_with_dirs(
                         } else {
                             frame.current_tbody = Some(sec);
                             frame.current_block_tag = Some(other_tag.to_string());
+                            frame.block_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
                             frame.block_text_buf.clear();
                         }
                     }
@@ -1303,6 +1322,7 @@ pub fn parse_plugin_fragment(
     let mut div_attrs: Vec<(String, String)> = Vec::new();
     let mut raw_attr_pairs: Vec<(String, String)> = Vec::new();
     let mut saw_div = false;
+    let mut div_overflow: Option<OverflowMode> = None;
 
     let mut rows: Vec<RowTemplate> = Vec::new();
     let mut scripts: Vec<String> = Vec::new();
@@ -1310,9 +1330,13 @@ pub fn parse_plugin_fragment(
     let mut p_buf = String::new();
     let mut p_token: Option<String> = None;
     let mut p_align: Option<bashmenu_core::Align> = None;
+    let mut p_overflow: Option<OverflowMode> = None;
     let mut loose_buf = String::new();
 
-    let flush_loose = |buf: &mut String, rows: &mut Vec<RowTemplate>, scripts: &mut Vec<String>| {
+    let flush_loose = |buf: &mut String,
+                       rows: &mut Vec<RowTemplate>,
+                       scripts: &mut Vec<String>,
+                       default_ov: OverflowMode| {
         let trimmed = buf.trim();
         if !trimmed.is_empty() {
             extract_plugin_scripts(trimmed, scripts);
@@ -1320,6 +1344,7 @@ pub fn parse_plugin_fragment(
                 cells: vec![CellDef {
                     static_text: Some(trimmed.to_string()),
                     width: SizeSpec::Flex(1),
+                    overflow: default_ov,
                     ..CellDef::default()
                 }],
                 ..RowTemplate::default()
@@ -1337,6 +1362,7 @@ pub fn parse_plugin_fragment(
             } => match name.as_str() {
                 "div" if !saw_div => {
                     saw_div = true;
+                    div_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
                     if let Some(id_val) = non_empty_attr(&attrs, "id") {
                         plugin_id = id_val.to_ascii_lowercase();
                     }
@@ -1351,7 +1377,12 @@ pub fn parse_plugin_fragment(
                     if in_p {
                         p_buf.push('\n');
                     } else {
-                        flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                        flush_loose(
+                            &mut loose_buf,
+                            &mut rows,
+                            &mut scripts,
+                            div_overflow.unwrap_or(OverflowMode::Wrap),
+                        );
                         rows.push(RowTemplate {
                             cells: vec![CellDef {
                                 static_text: Some(String::new()),
@@ -1363,7 +1394,12 @@ pub fn parse_plugin_fragment(
                     }
                 }
                 "hr" => {
-                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    flush_loose(
+                        &mut loose_buf,
+                        &mut rows,
+                        &mut scripts,
+                        div_overflow.unwrap_or(OverflowMode::Wrap),
+                    );
                     rows.push(RowTemplate {
                         cells: vec![CellDef {
                             hr: Some(HrDef {
@@ -1377,13 +1413,19 @@ pub fn parse_plugin_fragment(
                     });
                 }
                 "p" => {
-                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    flush_loose(
+                        &mut loose_buf,
+                        &mut rows,
+                        &mut scripts,
+                        div_overflow.unwrap_or(OverflowMode::Wrap),
+                    );
                     if !self_closing {
                         in_p = true;
                         p_buf.clear();
                         p_token = non_empty_attr(&attrs, "token")
                             .or_else(|| non_empty_attr(&attrs, "color-token"));
                         p_align = extract_html_align(&attrs);
+                        p_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
                     }
                 }
                 _ => {}
@@ -1400,10 +1442,18 @@ pub fn parse_plugin_fragment(
                                 width: SizeSpec::Flex(1),
                                 token: p_token.take(),
                                 align: p_align.take().unwrap_or_default(),
+                                overflow: p_overflow
+                                    .take()
+                                    .or(div_overflow)
+                                    .unwrap_or(OverflowMode::Wrap),
                                 ..CellDef::default()
                             }],
                             ..RowTemplate::default()
                         });
+                    } else {
+                        p_token = None;
+                        p_align = None;
+                        p_overflow = None;
                     }
                     p_buf.clear();
                 }
@@ -1419,14 +1469,27 @@ pub fn parse_plugin_fragment(
                                     width: SizeSpec::Flex(1),
                                     token: p_token.take(),
                                     align: p_align.take().unwrap_or_default(),
+                                    overflow: p_overflow
+                                        .take()
+                                        .or(div_overflow)
+                                        .unwrap_or(OverflowMode::Wrap),
                                     ..CellDef::default()
                                 }],
                                 ..RowTemplate::default()
                             });
+                        } else {
+                            p_token = None;
+                            p_align = None;
+                            p_overflow = None;
                         }
                         p_buf.clear();
                     }
-                    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+                    flush_loose(
+                        &mut loose_buf,
+                        &mut rows,
+                        &mut scripts,
+                        div_overflow.unwrap_or(OverflowMode::Wrap),
+                    );
                 }
                 _ => {}
             },
@@ -1440,7 +1503,12 @@ pub fn parse_plugin_fragment(
             HtmlToken::Comment(_) => {}
         }
     }
-    flush_loose(&mut loose_buf, &mut rows, &mut scripts);
+    flush_loose(
+        &mut loose_buf,
+        &mut rows,
+        &mut scripts,
+        div_overflow.unwrap_or(OverflowMode::Wrap),
+    );
 
     let height = parse_size_spec(
         html_attr(&raw_attr_pairs, "height"),
@@ -1525,6 +1593,15 @@ fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)])
     }
     if let Some(v) = non_empty_attr(attrs, "tint-color") {
         sec.tint_color = Some(v);
+    }
+    if let Some(ov) = parse_overflow_opt(html_attr(attrs, "overflow")) {
+        if let SectionKind::TableBody(rows) = &mut sec.kind {
+            for row in rows.iter_mut() {
+                for cell in row.cells.iter_mut() {
+                    cell.overflow = ov;
+                }
+            }
+        }
     }
 }
 

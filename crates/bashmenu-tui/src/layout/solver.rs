@@ -465,6 +465,22 @@ pub fn solve_section_tree_with_styles<'a, F>(
 where
     F: Fn(&SectionDef) -> SectionEval,
 {
+    solve_section_tree_with_width(area, sections, dir, styles, &|sec, _| eval_sec(sec))
+}
+
+/// Like [`solve_section_tree_with_styles`], passing each section's available
+/// column width (`area.width`) into `eval_sec` so `height="auto"` wrapped text
+/// and plugin blocks can measure their wrapped row height.
+pub fn solve_section_tree_with_width<'a, F>(
+    area: Rect,
+    sections: &'a [SectionDef],
+    dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
+    eval_sec: &F,
+) -> Vec<SolvedTreeNode<'a>>
+where
+    F: Fn(&SectionDef, u16) -> SectionEval,
+{
     let mut out = Vec::new();
     solve_section_tree_into(area, sections, dir, styles, eval_sec, &mut out);
     out
@@ -478,13 +494,13 @@ fn solve_section_tree_into<'a, F>(
     eval_sec: &F,
     out: &mut Vec<SolvedTreeNode<'a>>,
 ) where
-    F: Fn(&SectionDef) -> SectionEval,
+    F: Fn(&SectionDef, u16) -> SectionEval,
 {
     if area.width == 0 || area.height == 0 || sections.is_empty() {
         return;
     }
 
-    let solved = solve_vertical_sections(area, sections, |s| eval_sec(s));
+    let solved = solve_vertical_sections(area, sections, |s| eval_sec(s, area.width));
     for (sec_idx, sec_rect) in solved {
         if sec_rect.width == 0 || sec_rect.height == 0 {
             continue;

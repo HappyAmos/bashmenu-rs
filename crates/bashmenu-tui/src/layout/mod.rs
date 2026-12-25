@@ -50,7 +50,8 @@ pub use parser::{
 pub use solver::{
     inset_by_section_border, section_border_horizontal_overhead, section_border_vertical_overhead,
     solve_inner_rect, solve_row_cells, solve_section_tree, solve_section_tree_with_styles,
-    solve_vertical_sections, solve_window_rect, CellEval, SectionEval, SolvedTreeNode,
+    solve_section_tree_with_width, solve_vertical_sections, solve_window_rect, CellEval,
+    SectionEval, SolvedTreeNode,
 };
 
 use crate::style::ResolvedThemeStyles;
@@ -587,42 +588,230 @@ fn render_generic_leaf_cell_in_window(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
-        render_styled_static_text(inner, txt, cell.align, dir, st, text_ctx, buf);
+        render_styled_static_text(
+            inner,
+            txt,
+            cell.align,
+            cell.overflow,
+            dir,
+            st,
+            text_ctx,
+            buf,
+        );
     }
 }
 
-/// Renders static layout text with BBCode (and translated inline HTML) styling,
-/// respecting horizontal alignment based on visible (tag-stripped) width.
-fn render_styled_static_text(
-    area: ratatui::layout::Rect,
-    txt: &str,
+/// Trims trailing whitespace from the end of a styled span line, popping spans
+/// that become empty so center/right alignment measures visible content only.
+fn trim_trailing_ws(line: &mut Vec<ratatui::text::Span<'static>>) {
+    while let Some(last) = line.last_mut() {
+        let trimmed_len = last.content.trim_end().len();
+        if trimmed_len == 0 {
+            line.pop();
+        } else {
+            if trimmed_len < last.content.len() {
+                last.content.to_mut().truncate(trimmed_len);
+            }
+            break;
+        }
+    }
+}
+
+/// Appends `(text, style)` to `line`, merging with the previous span if styles match.
+fn push_styled_span(
+    line: &mut Vec<ratatui::text::Span<'static>>,
+    text: String,
+    style: ratatui::style::Style,
+) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = line.last_mut() {
+        if last.style == style {
+            last.content.to_mut().push_str(&text);
+            return;
+        }
+    }
+    line.push(ratatui::text::Span::styled(text, style));
+}
+
+/// Word-wraps a single line of styled spans to `max_width` terminal columns,
+/// preserving styles across wrapped lines and hard-breaking oversized tokens.
+fn wrap_styled_spans(
+    spans: Vec<ratatui::text::Span<'static>>,
+    max_width: u16,
+) -> Vec<Vec<ratatui::text::Span<'static>>> {
+    use unicode_width::UnicodeWidthChar;
+
+    let max_w = max_width as usize;
+    if max_w == 0 {
+        return vec![Vec::new()];
+    }
+
+    // Split spans into alternating whitespace / non-whitespace styled tokens.
+    #[derive(Clone)]
+    struct StyledChunk {
+        text: String,
+        style: ratatui::style::Style,
+    }
+    struct Token {
+        is_ws: bool,
+        width: usize,
+        chunks: Vec<StyledChunk>,
+    }
+
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut cur_ws: Option<bool> = None;
+    let mut cur_chunks: Vec<StyledChunk> = Vec::new();
+    let mut cur_tok_w: usize = 0;
+
+    for sp in spans {
+        let style = sp.style;
+        let mut buf = String::new();
+        let mut buf_w = 0usize;
+        for ch in sp.content.chars() {
+            let is_ws = ch.is_whitespace();
+            let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+            match cur_ws {
+                Some(prev_ws) if prev_ws == is_ws => {
+                    buf.push(ch);
+                    buf_w += cw;
+                }
+                Some(prev_ws) => {
+                    if !buf.is_empty() {
+                        cur_chunks.push(StyledChunk {
+                            text: std::mem::take(&mut buf),
+                            style,
+                        });
+                        cur_tok_w += buf_w;
+                    }
+                    tokens.push(Token {
+                        is_ws: prev_ws,
+                        width: cur_tok_w,
+                        chunks: std::mem::take(&mut cur_chunks),
+                    });
+                    cur_tok_w = 0;
+                    cur_ws = Some(is_ws);
+                    buf.push(ch);
+                    buf_w = cw;
+                }
+                None => {
+                    cur_ws = Some(is_ws);
+                    buf.push(ch);
+                    buf_w = cw;
+                }
+            }
+        }
+        if !buf.is_empty() {
+            cur_chunks.push(StyledChunk { text: buf, style });
+            cur_tok_w += buf_w;
+        }
+    }
+    if let Some(is_ws) = cur_ws {
+        tokens.push(Token {
+            is_ws,
+            width: cur_tok_w,
+            chunks: cur_chunks,
+        });
+    }
+
+    if tokens.is_empty() {
+        return vec![Vec::new()];
+    }
+
+    let mut lines: Vec<Vec<ratatui::text::Span<'static>>> = Vec::new();
+    let mut cur_line: Vec<ratatui::text::Span<'static>> = Vec::new();
+    let mut cur_w: usize = 0;
+
+    for tok in tokens {
+        if tok.is_ws {
+            if cur_w == 0 {
+                continue;
+            }
+            if cur_w + tok.width <= max_w {
+                for ch in tok.chunks {
+                    push_styled_span(&mut cur_line, ch.text, ch.style);
+                }
+                cur_w += tok.width;
+            } else {
+                lines.push(std::mem::take(&mut cur_line));
+                cur_w = 0;
+            }
+            continue;
+        }
+
+        if tok.width <= max_w {
+            if cur_w > 0 && cur_w + tok.width > max_w {
+                trim_trailing_ws(&mut cur_line);
+                lines.push(std::mem::take(&mut cur_line));
+                cur_w = 0;
+            }
+            for ch in tok.chunks {
+                push_styled_span(&mut cur_line, ch.text, ch.style);
+            }
+            cur_w += tok.width;
+        } else {
+            // Oversized token: start on a fresh line if needed, then break char-by-char.
+            if cur_w > 0 {
+                trim_trailing_ws(&mut cur_line);
+                lines.push(std::mem::take(&mut cur_line));
+                cur_w = 0;
+            }
+            for chunk in tok.chunks {
+                let mut part = String::new();
+                let mut part_w = 0usize;
+                for c in chunk.text.chars() {
+                    let cw = UnicodeWidthChar::width(c).unwrap_or(0);
+                    if cur_w + part_w + cw > max_w && (cur_w + part_w) > 0 {
+                        push_styled_span(&mut cur_line, std::mem::take(&mut part), chunk.style);
+                        lines.push(std::mem::take(&mut cur_line));
+                        cur_w = 0;
+                        part_w = 0;
+                    }
+                    part.push(c);
+                    part_w += cw;
+                }
+                if !part.is_empty() {
+                    push_styled_span(&mut cur_line, part, chunk.style);
+                    cur_w += part_w;
+                }
+            }
+        }
+    }
+
+    if !cur_line.is_empty() || lines.is_empty() {
+        lines.push(cur_line);
+    }
+    lines
+}
+
+/// Renders one clipped line of styled spans at `(area.x..area.x+area.width, y)`.
+fn render_styled_span_line(
+    area_x: u16,
+    area_width: u16,
+    y: u16,
+    spans: &[ratatui::text::Span<'_>],
     align: bashmenu_core::Align,
     dir: bashmenu_core::TextDir,
-    base_style: ratatui::style::Style,
-    text_ctx: Option<&LayoutTextContext<'_>>,
     buf: &mut ratatui::buffer::Buffer,
 ) {
     use unicode_width::UnicodeWidthStr;
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let resolved = resolve_layout_text(txt, text_ctx);
-    let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
+
     let total_vis: u16 = spans
         .iter()
         .map(|sp| UnicodeWidthStr::width(sp.content.as_ref()) as u16)
         .sum();
-    let shown_vis = total_vis.min(area.width);
+    let shown_vis = total_vis.min(area_width);
     let mut x = match bashmenu_core::resolve_align(align, dir) {
-        bashmenu_core::ResolvedAlign::Left => area.x,
-        bashmenu_core::ResolvedAlign::Center => area
-            .x
-            .saturating_add(area.width.saturating_sub(shown_vis) / 2),
+        bashmenu_core::ResolvedAlign::Left => area_x,
+        bashmenu_core::ResolvedAlign::Center => {
+            area_x.saturating_add(area_width.saturating_sub(shown_vis) / 2)
+        }
         bashmenu_core::ResolvedAlign::Right => {
-            area.x.saturating_add(area.width.saturating_sub(shown_vis))
+            area_x.saturating_add(area_width.saturating_sub(shown_vis))
         }
     };
-    let max_x = area.x.saturating_add(area.width);
+    let max_x = area_x.saturating_add(area_width);
     for sp in spans {
         if x >= max_x {
             break;
@@ -639,10 +828,57 @@ fn render_styled_static_text(
             used += cw;
         }
         if !clipped.is_empty() {
-            buf.set_string(x, area.y, &clipped, sp.style);
+            buf.set_string(x, y, &clipped, sp.style);
             x = x.saturating_add(used as u16);
         }
     }
+}
+
+/// Renders static layout text with BBCode (and translated inline HTML) styling,
+/// respecting horizontal alignment and `overflow` (`Wrap` vs single-line clip).
+/// Returns the number of terminal rows rendered.
+#[allow(clippy::too_many_arguments)]
+fn render_styled_static_text(
+    area: ratatui::layout::Rect,
+    txt: &str,
+    align: bashmenu_core::Align,
+    overflow: OverflowMode,
+    dir: bashmenu_core::TextDir,
+    base_style: ratatui::style::Style,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) -> u16 {
+    if area.width == 0 || area.height == 0 {
+        return 0;
+    }
+    let resolved = resolve_layout_text(txt, text_ctx);
+    if overflow == OverflowMode::Wrap {
+        let mut wrapped_lines: Vec<Vec<ratatui::text::Span<'static>>> = Vec::new();
+        for raw_line in resolved.split('\n') {
+            let spans = crate::bbcode::parse_bbcode_spans(raw_line, base_style)
+                .into_iter()
+                .map(|sp| ratatui::text::Span::styled(sp.content.into_owned(), sp.style))
+                .collect();
+            wrapped_lines.extend(wrap_styled_spans(spans, area.width));
+        }
+        let count = wrapped_lines.len().min(area.height as usize);
+        for (idx, line_spans) in wrapped_lines.into_iter().take(count).enumerate() {
+            render_styled_span_line(
+                area.x,
+                area.width,
+                area.y.saturating_add(idx as u16),
+                &line_spans,
+                align,
+                dir,
+                buf,
+            );
+        }
+        return count as u16;
+    }
+
+    let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
+    render_styled_span_line(area.x, area.width, area.y, &spans, align, dir, buf);
+    1
 }
 
 /// Returns the vertical border overhead (top/bottom rows) for a [`SectionBorder`].
@@ -772,6 +1008,54 @@ pub fn natural_section_content_height_with_styles(
     natural_section_content_height_with_context(sec, styles, None)
 }
 
+/// Measures the number of terminal rows a static/plugin text cell needs at `max_width`.
+fn measure_static_cell_rows(
+    txt: &str,
+    overflow: OverflowMode,
+    max_width: Option<u16>,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+) -> u16 {
+    let base = ratatui::style::Style::default();
+    let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
+    if let Some(lines) = expand_plugin_lines(txt, plugin_outputs) {
+        if overflow != OverflowMode::Wrap {
+            return lines.len() as u16;
+        }
+        let Some(w) = max_width.filter(|&w| w > 0) else {
+            return lines.len() as u16;
+        };
+        let mut total: u16 = 0;
+        for line in lines {
+            let resolved = resolve_layout_text(&line, text_ctx);
+            for raw_line in resolved.split('\n') {
+                let spans = crate::bbcode::parse_bbcode_spans(raw_line, base)
+                    .into_iter()
+                    .map(|sp| ratatui::text::Span::styled(sp.content.into_owned(), sp.style))
+                    .collect();
+                total = total.saturating_add(wrap_styled_spans(spans, w).len() as u16);
+            }
+        }
+        return total;
+    }
+
+    if overflow != OverflowMode::Wrap {
+        return 1;
+    }
+    let Some(w) = max_width.filter(|&w| w > 0) else {
+        return 1;
+    };
+    let resolved = resolve_layout_text(txt, text_ctx);
+    let mut total: u16 = 0;
+    for raw_line in resolved.split('\n') {
+        let spans = crate::bbcode::parse_bbcode_spans(raw_line, base)
+            .into_iter()
+            .map(|sp| ratatui::text::Span::styled(sp.content.into_owned(), sp.style))
+            .collect();
+        total = total.saturating_add(wrap_styled_spans(spans, w).len() as u16);
+    }
+    total.max(1)
+}
+
 /// Like [`natural_section_content_height_with_styles`], but also expands `{plugin:...}`
 /// placeholders using `plugin_outputs` when measuring `height="auto"` plugin sections.
 pub fn natural_section_content_height_with_context(
@@ -779,12 +1063,29 @@ pub fn natural_section_content_height_with_context(
     styles: Option<&ResolvedThemeStyles>,
     plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
 ) -> u16 {
+    let ctx = plugin_outputs.map(|po| LayoutTextContext {
+        plugin_outputs: Some(po),
+        ..LayoutTextContext::default()
+    });
+    natural_section_content_height_for_width(sec, styles, ctx.as_ref(), None)
+}
+
+/// Like [`natural_section_content_height_with_context`], and when `avail_width` is
+/// `Some(w)`, measures wrapped row counts for `OverflowMode::Wrap` static/plugin cells.
+pub fn natural_section_content_height_for_width(
+    sec: &SectionDef,
+    styles: Option<&ResolvedThemeStyles>,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    avail_width: Option<u16>,
+) -> u16 {
     fn cell_height(
         cell: &CellDef,
         styles: Option<&ResolvedThemeStyles>,
-        plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+        text_ctx: Option<&LayoutTextContext<'_>>,
+        avail_width: Option<u16>,
     ) -> u16 {
         let border_h = section_border_rows(cell.border);
+        let inner_w = avail_width.map(|w| w.saturating_sub(section_border_cols(cell.border)));
         if !cell.children.is_empty() {
             let children_h: u16 = cell
                 .children
@@ -792,10 +1093,11 @@ pub fn natural_section_content_height_with_context(
                 .fold(0u16, |acc, child| {
                     let child_h = match child.height {
                         SizeSpec::Fixed(n) => n.saturating_add(section_border_rows(child.border)),
-                        _ => natural_section_content_height_with_context(
+                        _ => natural_section_content_height_for_width(
                             child,
                             styles,
-                            plugin_outputs,
+                            text_ctx,
+                            inner_w,
                         )
                         .saturating_add(section_border_rows(child.border)),
                     };
@@ -825,9 +1127,8 @@ pub fn natural_section_content_height_with_context(
             }
             _ => {
                 if let Some(txt) = cell.static_text.as_deref() {
-                    if let Some(lines) = expand_plugin_lines(txt, plugin_outputs) {
-                        return (lines.len() as u16).saturating_add(border_h);
-                    }
+                    return measure_static_cell_rows(txt, cell.overflow, inner_w, text_ctx)
+                        .saturating_add(border_h);
                 }
                 1
             }
@@ -837,10 +1138,21 @@ pub fn natural_section_content_height_with_context(
 
     match &sec.kind {
         SectionKind::TableBody(rows) if !rows.is_empty() => rows.iter().fold(0u16, |acc, row| {
+            let row_w = avail_width.map(|w| w.saturating_sub(section_border_cols(sec.border)));
             let row_h = row
                 .cells
                 .iter()
-                .map(|c| cell_height(c, styles, plugin_outputs))
+                .map(|c| {
+                    let cw = match (row_w, c.width) {
+                        (Some(rw), SizeSpec::Fixed(fw)) => Some(fw.min(rw)),
+                        (Some(rw), SizeSpec::Percent(p)) => {
+                            Some(((rw as u32 * p as u32) / 100) as u16)
+                        }
+                        (Some(rw), _) => Some(rw),
+                        (None, _) => None,
+                    };
+                    cell_height(c, styles, text_ctx, cw)
+                })
                 .max()
                 .unwrap_or(0);
             acc.saturating_add(row_h)
@@ -1320,7 +1632,8 @@ fn render_generic_layout_section_in_window(
                 content_width: cw,
             }
         });
-        let mut consumed_rows: u16 = 1;
+        let mut consumed_rows: u16 = 0;
+        let mut has_non_plugin_cell = false;
         for (c_idx, c_rect) in solved_cells {
             if c_rect.width == 0 {
                 continue;
@@ -1350,6 +1663,7 @@ fn render_generic_layout_section_in_window(
                 }
             }
             if let Some(ref hr) = cell.hr {
+                has_non_plugin_cell = true;
                 let tok = cell
                     .token
                     .as_deref()
@@ -1357,6 +1671,7 @@ fn render_generic_layout_section_in_window(
                     .or(effective_sec_token);
                 render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
             } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
+                has_non_plugin_cell = true;
                 let tok = cell
                     .token
                     .as_deref()
@@ -1373,24 +1688,66 @@ fn render_generic_layout_section_in_window(
                 );
                 let align = effective_sec_align.unwrap_or(cell.align);
                 if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
-                    let count = expanded.len().min(avail_h as usize);
-                    for (idx, line) in expanded.into_iter().take(count).enumerate() {
+                    let mut cur_y = cursor_y;
+                    for line in expanded {
+                        if cur_y >= max_y {
+                            break;
+                        }
+                        let rem_h = max_y - cur_y;
                         let line_rect = ratatui::layout::Rect::new(
                             c_rect.x,
-                            cursor_y + idx as u16,
+                            cur_y,
                             c_rect.width,
-                            1,
+                            if cell.overflow == OverflowMode::Wrap {
+                                rem_h
+                            } else {
+                                1
+                            },
                         );
-                        render_styled_static_text(line_rect, &line, align, dir, st, text_ctx, buf);
+                        let used = render_styled_static_text(
+                            line_rect,
+                            &line,
+                            align,
+                            cell.overflow,
+                            dir,
+                            st,
+                            text_ctx,
+                            buf,
+                        );
+                        cur_y = cur_y.saturating_add(used.max(1));
                     }
-                    consumed_rows = consumed_rows.max(count as u16);
-                    if count == 0 {
-                        consumed_rows = 0;
+                    let total_used = cur_y.saturating_sub(cursor_y);
+                    if total_used > 0 {
+                        consumed_rows = consumed_rows.max(total_used);
                     }
                 } else {
-                    render_styled_static_text(c_rect, txt, align, dir, st, text_ctx, buf);
+                    has_non_plugin_cell = true;
+                    let text_rect = ratatui::layout::Rect::new(
+                        c_rect.x,
+                        cursor_y,
+                        c_rect.width,
+                        if cell.overflow == OverflowMode::Wrap {
+                            avail_h
+                        } else {
+                            c_rect.height
+                        },
+                    );
+                    let used = render_styled_static_text(
+                        text_rect,
+                        txt,
+                        align,
+                        cell.overflow,
+                        dir,
+                        st,
+                        text_ctx,
+                        buf,
+                    );
+                    consumed_rows = consumed_rows.max(used);
                 }
             }
+        }
+        if consumed_rows == 0 && has_non_plugin_cell {
+            consumed_rows = 1;
         }
         cursor_y = cursor_y.saturating_add(consumed_rows);
     }
@@ -4289,6 +4646,7 @@ mod note_layout_tests {
             Rect::new(0, 0, 20, 1),
             &line_text(0),
             bashmenu_core::Align::Start,
+            OverflowMode::Wrap,
             bashmenu_core::TextDir::Ltr,
             base,
             None,
@@ -4310,6 +4668,7 @@ mod note_layout_tests {
             Rect::new(0, 1, 20, 1),
             &line_text(1),
             bashmenu_core::Align::Start,
+            OverflowMode::Wrap,
             bashmenu_core::TextDir::Ltr,
             base,
             None,
@@ -4326,6 +4685,7 @@ mod note_layout_tests {
             Rect::new(0, 2, 20, 1),
             &line_text(2),
             bashmenu_core::Align::Start,
+            OverflowMode::Wrap,
             bashmenu_core::TextDir::Ltr,
             base,
             None,
@@ -4337,6 +4697,66 @@ mod note_layout_tests {
         assert!(!buf[(5, 2)]
             .modifier
             .contains(ratatui::style::Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn test_static_and_plugin_text_wrap_by_default() {
+        // Default <p> wraps across multiple rows; overflow="truncate" stays on 1 row.
+        let html = r#"
+            <html><body><table><tbody><tr>
+              <td width="30">
+                <p><b>Vitals:</b> CPU 50% | RAM 2.5/15.5G | Disk 19% | Temp 133°F</p>
+                <p overflow="truncate"><b>Clip:</b> This text should stay on one line</p>
+              </td>
+            </tr></tbody></table></body></html>
+        "#;
+        let tpl = parse_layout_template("wrap-test", html).expect("parse");
+        let SectionKind::TableBody(rows) = &tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        let children = &rows[0].cells[0].children;
+        let SectionKind::TableBody(r0) = &children[0].kind else {
+            panic!("expected p0");
+        };
+        let SectionKind::TableBody(r1) = &children[1].kind else {
+            panic!("expected p1");
+        };
+        assert_eq!(r0[0].cells[0].overflow, OverflowMode::Wrap);
+        assert_eq!(r1[0].cells[0].overflow, OverflowMode::Truncate);
+
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 30, 5));
+        let base = ratatui::style::Style::default();
+        let used_wrap = render_styled_static_text(
+            Rect::new(0, 0, 30, 4),
+            r0[0].cells[0].static_text.as_deref().unwrap(),
+            bashmenu_core::Align::Start,
+            r0[0].cells[0].overflow,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert!(used_wrap >= 2, "expected wrapped output >= 2 rows, got {used_wrap}");
+        let used_trunc = render_styled_static_text(
+            Rect::new(0, 4, 30, 1),
+            r1[0].cells[0].static_text.as_deref().unwrap(),
+            bashmenu_core::Align::Start,
+            r1[0].cells[0].overflow,
+            bashmenu_core::TextDir::Ltr,
+            base,
+            None,
+            &mut buf,
+        );
+        assert_eq!(used_trunc, 1);
+
+        // Verify width-aware height measurement allocates >= 2 rows for wrapped <p>
+        assert!(
+            natural_section_content_height_for_width(&children[0], None, None, Some(30)) >= 2
+        );
+        assert_eq!(
+            natural_section_content_height_for_width(&children[1], None, None, Some(30)),
+            1
+        );
     }
 
     #[test]

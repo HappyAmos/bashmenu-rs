@@ -2442,7 +2442,18 @@ impl MenuView {
 
         let styles_for_measure = self.styles.clone();
         let plugin_outputs_for_measure = self.plugin_outputs.clone();
-        let generic_content_h = |sec: &crate::layout::SectionDef| -> u16 {
+        let config_for_measure = self.config.clone();
+        let safe_macro_ctx_for_measure = MacroContext::new(&config_for_measure)
+            .with_home_dir(self.cached_home_dir.clone())
+            .with_dev_dir(self.cached_dev_dir.clone())
+            .with_version(self.cached_version.clone())
+            .with_allow_command_macros(false);
+        let layout_text_ctx_for_measure = crate::layout::LayoutTextContext {
+            macro_ctx: Some(&safe_macro_ctx_for_measure),
+            plugin_outputs: Some(&plugin_outputs_for_measure),
+            ..crate::layout::LayoutTextContext::default()
+        };
+        let generic_content_h = |sec: &crate::layout::SectionDef, avail_w: u16| -> u16 {
             if let Some(pid) = sec.plugin_widget_id.as_deref() {
                 if let Some(h_raw) = styles_for_measure.plugin_widget_attr(pid, "height") {
                     let norm = h_raw.trim().to_ascii_lowercase();
@@ -2451,17 +2462,18 @@ impl MenuView {
                     }
                 }
             }
-            crate::layout::natural_section_content_height_with_context(
+            crate::layout::natural_section_content_height_for_width(
                 sec,
                 Some(&styles_for_measure),
-                Some(&plugin_outputs_for_measure),
+                Some(&layout_text_ctx_for_measure),
+                Some(avail_w),
             )
         };
 
         // Pass 1: recursively solve the full nested HTML layout tree with #plugins
         // deferred so we measure #menu's available height first (preserving menu priority
         // over plugins while honoring EVERY nested <table>, <td>, and <tbody> in order).
-        let eval_pass1 = |sec: &crate::layout::SectionDef| -> crate::layout::SectionEval {
+        let eval_pass1 = |sec: &crate::layout::SectionDef, avail_w: u16| -> crate::layout::SectionEval {
             let id_lower = sec
                 .id
                 .as_deref()
@@ -2489,7 +2501,7 @@ impl MenuView {
                     let ch = if sec.standalone_hr().is_some() {
                         1
                     } else {
-                        generic_content_h(sec)
+                        generic_content_h(sec, avail_w)
                     };
                     crate::layout::SectionEval {
                         visible: true,
@@ -2499,7 +2511,7 @@ impl MenuView {
                 }
             }
         };
-        let solved_pass1 = crate::layout::solve_section_tree_with_styles(
+        let solved_pass1 = crate::layout::solve_section_tree_with_width(
             content_rect,
             &content_sections,
             dir,
@@ -2581,8 +2593,11 @@ impl MenuView {
             matches!(m.height, crate::layout::SizeSpec::Auto)
                 && !matches!(m.scroll, crate::layout::ScrollMode::None)
         });
-        let used_pass1_h: usize =
-            crate::layout::solve_vertical_sections(content_rect, &content_sections, eval_pass1)
+        let used_pass1_h: usize = crate::layout::solve_vertical_sections(
+            content_rect,
+            &content_sections,
+            |s| eval_pass1(s, content_rect.width),
+        )
                 .into_iter()
                 .filter_map(|(idx, rect)| {
                     let sec = &content_sections[idx];
@@ -2628,7 +2643,7 @@ impl MenuView {
             0
         };
 
-        let eval_pass2 = |sec: &crate::layout::SectionDef| -> crate::layout::SectionEval {
+        let eval_pass2 = |sec: &crate::layout::SectionDef, avail_w: u16| -> crate::layout::SectionEval {
             let id_lower = sec
                 .id
                 .as_deref()
@@ -2656,7 +2671,7 @@ impl MenuView {
                     let ch = if sec.standalone_hr().is_some() {
                         1
                     } else {
-                        generic_content_h(sec)
+                        generic_content_h(sec, avail_w)
                     };
                     crate::layout::SectionEval {
                         visible: true,
@@ -2668,7 +2683,7 @@ impl MenuView {
         };
 
         let solved_nodes = if plugins_band_h > 0 {
-            crate::layout::solve_section_tree_with_styles(
+            crate::layout::solve_section_tree_with_width(
                 content_rect,
                 &content_sections,
                 dir,

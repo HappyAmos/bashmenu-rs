@@ -27,6 +27,13 @@ Top-level YAML keys:
 | `user` | map | `{}` | Custom key/value pairs exposed via `{user.<key>}`. |
 | `settings` | map | `{}` | Global application settings (see below). |
 
+### Default `user` Keys (`defaults/bashmenu.yml`)
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `units` | string | `"imperial"` | Universal measurement unit system (`"imperial"` or `"metric"`), configurable in **Options & Settings** -> **Measurement Units [{user.units}]** and honored by `vitals.sh` and `weather.sh` (after CLI flags and `BASHMENU_UNITS`). |
+| `postal_code` | string | `""` | Optional ZIP/postal code or location string read by `weather.sh` and the **Weather** submenu. |
+
 ### `settings` Keys
 
 | Key | Type | Default / Allowed | Description |
@@ -126,6 +133,7 @@ version: "0.0.1"
 theme: dracula
 user:
   postal_code: "10001"
+  units: imperial
 settings:
   use_nerd_fonts: true
   marquee_speed: normal

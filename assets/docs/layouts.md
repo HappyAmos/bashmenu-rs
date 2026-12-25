@@ -122,9 +122,12 @@ primary signature slot (listed first below):
   which default to `token="title"`), static text rows (`<p>`, `<div>`, or
   plain text inside `<td>...</td>`), spacer columns or rows, and bordered
   `<tbody>` wrapper boxes are all solved and drawn alongside your app or modal
-  slots. In `menu*.html` layouts, static `<td>...</td>` cells expand
-  `{menu.*}`, `{locale.<key>}`, and safe BashMenu placeholders (with
-  `{command:...}` / `{cmd:...}` blocked).
+  slots. Static text inside `<td>...</td>`, `<p>`, `<div>`, and headings wraps
+  across lines (`overflow="wrap"`) by default unless `overflow="truncate"`
+  (alias `nowrap`) or `overflow="marquee"` is set, and `height="auto"` measures
+  wrapped line counts against available column width. In `menu*.html` layouts,
+  static `<td>...</td>` cells expand `{menu.*}`, `{locale.<key>}`, and safe
+  BashMenu placeholders (with `{command:...}` / `{cmd:...}` blocked).
 - **Inline HTML & BBCode in static cells:** Static text cells (`<td>...</td>`,
   `<p>...</p>`, `<div>...</div>`, and headings `<h1>`–`<h6>`) support both
   BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, etc.) and inline
@@ -262,7 +265,7 @@ primary signature slot (listed first below):
 | `max-width` | integer cols or `N%` | Maximum width cap. |
 | `flex` | integer weight | Proportional share of remaining horizontal width. |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment inside cell. |
-| `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`truncate` by default). |
+| `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`wrap` by default for static `<td>...</td>`, `<p>`, and block text; `truncate` by default for `data-slot` cells; `nowrap` aliases `truncate`). |
 | `priority` | `high` | Reserves width before lower-priority flex siblings in narrow terminals. |
 | `data-if` | predicate name | Conditional cell visibility (e.g., `has_tag`, `show_line_numbers`). |
 | `token` | theme token name | Color token for cell content. |
@@ -410,7 +413,8 @@ Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
   first, then `defaults/plugins/`. Single filenames only—paths containing `/`,
   `\`, or `..` are rejected. Missing fragment files are skipped silently so
   built-in layouts referencing `otd.html` stay clean until you create a
-  fragment.
+  fragment. Bundled fragments in `defaults/plugins/` include `vitals.html`,
+  `weather.html`, `man-roulette.html`, and `skippy-insult.html`.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
   defaulting to the filename stem when omitted):
 
@@ -423,21 +427,23 @@ Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
 ```
 
 - **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
-  `expanded-max-height`, `flex`, `border`, `align`, `data-if`, `token` /
+  `expanded-max-height`, `flex`, `border`, `align`, `overflow` (`wrap` by
+  default; `truncate`/`nowrap` or `marquee` to opt out), `data-if`, `token` /
   `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`, and
   `refresh` (cache lifetime in seconds, default `300`; `0` refreshes on every
   tick).
 - **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
   `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
-  `color-token` and `align`), plain text, and `{plugin:<script>}` placeholders.
+  `color-token`, `align`, and `overflow`), plain text, and `{plugin:<script>}`
+  placeholders. Both `<p>` and loose plugin text wrap by default.
 - **Overrides & `<tbody>` collapsing:** `<object type="plugin" ... />` (and an
   enclosing single-plugin `<tbody>`) accepts `border`, `height` / `flex`,
-  `min-height`, `max-height`, `expanded-max-height`, `align`, `data-if`,
-  `token` / `color-token`, `tint` / `tint-opacity`, and `tint-color` overrides.
-  When a `<tbody>` wraps a single direct `<object type="plugin" />`, it
-  collapses into that plugin section; if it wraps multiple `<object
-  type="plugin" />` tags or `<tr>` rows, `<tbody>`'s `border` and `tint` stay
-  on the outer wrapper instead.
+  `min-height`, `max-height`, `expanded-max-height`, `align`, `overflow`,
+  `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, and `tint-color`
+  overrides. When a `<tbody>` wraps a single direct `<object type="plugin" />`,
+  it collapses into that plugin section; if it wraps multiple
+  `<object type="plugin" />` tags or `<tr>` rows, `<tbody>`'s `border` and
+  `tint` stay on the outer wrapper instead.
 - **Attribute precedence (highest to lowest):**
   1. Theme `widget-plugins.<id>` (`bashmenu.themes`)
   2. Explicit attributes on `<object type="plugin" ... />`
