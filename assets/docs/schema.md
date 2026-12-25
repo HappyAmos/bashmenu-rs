@@ -118,6 +118,8 @@ Animation aliases accepted in `bashmenu.yml`:
   (`explosion`, `implode`, `shatter`, `blast`), `crt` (`tv`, `beam`), `drop`
   (`bounce`, `gravity`), `vortex` (`swirl`, `spiral`, `blackhole`), `glitch`
   (`static`, `tear`), `none` (`disabled`, `off`, `false`, `0`, `instant`).
+  Applies to both modal open/close transitions and the `<leader>` key popup
+  (including cancellation, chord match, and timeout).
 
 ### `settings.plugins` Keys (Legacy)
 
@@ -308,10 +310,10 @@ Optional per-theme overrides for `<object type="plugin" />` HTML fragments,
 keyed by lowercase plugin ID (for example, `otd`). Each entry is a map of
 scalar attribute overrides (strings, numbers, or booleans) matching attributes
 declared on the plugin fragment's root `<div>` wrapper—such as `height`,
-`min-height`, `max-height`, `border`, `align`, `token` / `color-token`,
-`tint` / `tint-opacity`, `tint-color`, `tint-borders`, `refresh`, or
-`data-if`. Theme values take precedence over the HTML fragment's `<div>`
-defaults at render and execution time.
+`min-height`, `max-height`, `border`, `padding`, `align`, `token` /
+`color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`,
+`refresh`, or `data-if`. Theme values take precedence over the HTML fragment's
+`<div>` defaults at render and execution time.
 
 ### `window` Keys (23 Supported)
 
@@ -465,7 +467,7 @@ my_theme:
 | :--- | :--- | :--- | :--- |
 | `leader_key` | string | `"ctrl+space"` | Prefix key for multi-key chords. |
 | `leader_timeout_ms` | uint | `1500` | Chord timeout in ms (`0` = wait forever). |
-| `show_leader_hint` | bool | `true` | Show which-key popup during leader wait. |
+| `show_leader_hint` | bool | `true` | Show which-key popup during leader wait (animates via `settings.modal_animation`). |
 | `shortcuts` | list | `[]` | Ordered list of `ShortcutEntry` items. |
 
 ### `ShortcutEntry` Keys

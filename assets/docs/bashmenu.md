@@ -124,7 +124,9 @@ You can customize animations in `bashmenu.yml` or **Options & Settings**:
 - **Modal animations (`settings.modal_animation`):** `zoom` (default),
   `explode` (implodes from screen edges on open, explodes outward on close),
   `crt`, `drop`, `vortex`, `glitch`, and `none`. All animated effects move and
-  draw real modal content.
+  draw real modal content on both open and close, and also animate the
+  `<leader>` key chord popup (including `Esc`/click cancel, chord match,
+  timeout, and opening another modal).
 - **Screen transitions (`settings.transition`):** `fade`, `curtain`,
   `dissolve`, `matrix`, `slide_left`, `slide_right`, `blinds`, `iris`,
   `wipedown`, `shatter`, `vortex`, `crt`, `glitch`, `instant`, and `none`.

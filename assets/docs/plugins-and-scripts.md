@@ -46,8 +46,8 @@
 | `temp.sh` | CPU and server temperature reporter (supports `-f` / `--fahrenheit`). |
 | `terminal_radar.sh` | Terminal weather radar viewer. |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
-| `vitals.sh` | Cross-platform CPU load sparkline, RAM, disk, and optional Linux thermal sensor report (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`). |
-| `weather.sh` | Fetches current forecast and daily high/low from Open-Meteo (`lat,lon` -> ZIP/postal -> IP geolocation fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`). |
+| `vitals.sh` | Cross-platform CPU load sparkline, RAM, disk, and optional Linux thermal sensor report (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`; falls back to `metric` if unset). |
+| `weather.sh` | Fetches current forecast and daily high/low from Open-Meteo (`lat,lon` -> ZIP/postal -> IP geolocation fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`; falls back to `imperial` if unset). |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
 
 ### Non-Destructive Updates (Scripts, Templates, and Layouts)
@@ -217,18 +217,19 @@ layouts and displays their cached output without blocking keyboard navigation.
    default to `overflow="wrap"` (measuring wrapped rows when `height="auto"` is
    used); set `overflow="truncate"` or `overflow="marquee"` to opt out.
    Supported `<div>` attributes include `id`, `height`, `min-height`,
-   `max-height`, `flex`, `border`, `align`, `overflow`, `data-if`,
-   `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
+   `max-height`, `flex`, `border`, `padding` (1, 2, or 4 integers; invalid
+   values on the fragment `<div>` default to `0`), `align`, `overflow`,
+   `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
    `tint-borders`, and `refresh`.
 
 3. Embed the fragment in your menu layout (`layouts/*.html`) directly inside
    `<tbody>`, inside `<tr><td>`, or directly in `<body>` using
    `<object type="plugin" />` (accepts `name`, `src`, or `data`; `.html` is
    appended automatically; single filenames only). You can also override layout
-   attributes (`border`, `height`/`flex`, `min-height`, `max-height`,
-   `expanded-max-height`, `align`, `overflow`, `data-if`,
-   `token`/`color-token`, `tint`/`tint-opacity`, `tint-color`) on `<object>` or
-   an enclosing single-plugin `<tbody>`:
+   attributes (`border`, `padding`—invalid values raise a parse error,
+   `height`/`flex`, `min-height`, `max-height`, `expanded-max-height`, `align`,
+   `overflow`, `data-if`, `token`/`color-token`, `tint`/`tint-opacity`,
+   `tint-color`) on `<object>` or an enclosing single-plugin `<tbody>`:
 
    ```html
    <object type="plugin" name="my_plugin.html" />
@@ -238,16 +239,17 @@ layouts and displays their cached output without blocking keyboard navigation.
 
 | Fragment | Script | Refresh | Purpose |
 | :--- | :--- | :--- | :--- |
+| `otd.html` | `otd.sh` | `3600`s | Random "On This Day" historical event from `today.zenquotes.io`. |
 | `vitals.html` | `vitals.sh` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp. |
 | `weather.html` | `weather.sh` | `1800`s | Open-Meteo current conditions and daily high/low. |
 | `man-roulette.html` | `man-roulette.sh` | `3600`s | Random CLI/manpage discovery tip. |
 | `skippy-insult.html` | `skippy-insult.sh` | `1800`s | Rotating Skippy the Magnificent roast. |
 
-> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd.html" />`,
-> which stays hidden unless `{config_dir}/plugins/otd.html` exists, or you can
-> swap in any bundled fragment from `defaults/plugins/`. Legacy
-> `settings.plugins` entries in `bashmenu.yml` are ignored by the runtime engine
-> (tolerated on load so older configs do not fail).
+> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd.html" />`
+> (and `menu-clock.html` / `menu-split.html` also include `weather.html`,
+> `man-roulette.html`, and `vitals.html`). Missing fragment files are skipped
+> silently. Legacy `settings.plugins` entries in `bashmenu.yml` are ignored by
+> the runtime engine (tolerated on load so older configs do not fail).
 
 ---
 
