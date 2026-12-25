@@ -148,6 +148,13 @@ except Exception:
     fi
 }
 
+if ! command -v curl >/dev/null 2>&1 \
+    && ! command -v python3 >/dev/null 2>&1 \
+    && ! command -v wget >/dev/null 2>&1; then
+    echo "[b]Weather:[/b] [dim]Requires curl, wget, or python3[/dim]"
+    exit 0
+fi
+
 # Fallback to env or bashmenu.yml user.postal_code if no arg provided
 if [ -z "$LOC_ARG" ]; then
     if [ -n "${WEATHER_LAT:-}" ] && [ -n "${WEATHER_LON:-}" ]; then
