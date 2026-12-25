@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-25
+
+### Added
+- feat(exp): plugin folder bundles, 7 new plugins, menu-dashboard, webopen.sh & layout engine fixes (#258)
+- feat(exp): plugins, layout border/padding, modal/leader animations, and docs sync (#257)
+
+### Changed
+- chore(sync): sync v0.1.19 release bump and CI fixes to dev (#255)
+
 ## [0.1.19] - 2026-12-24
 
 ### Added
@@ -578,7 +587,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.19...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.20...HEAD
+[0.1.20]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.16...v0.1.17
