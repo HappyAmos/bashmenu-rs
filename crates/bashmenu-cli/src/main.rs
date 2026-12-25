@@ -315,6 +315,10 @@ struct Cli {
     #[arg(long = "update-layouts")]
     update_layouts: bool,
 
+    /// With --update: install updated upstream plugins into ~/.config/bashmenu/plugins (saves .bak for modified copies)
+    #[arg(long = "update-plugins")]
+    update_plugins: bool,
+
     /// With --update: install updated upstream templates into ~/.config/bashmenu/templates (saves .bak for modified copies)
     #[arg(long = "update-templates")]
     update_templates: bool,
@@ -381,6 +385,7 @@ fn build_get_sh_args(
     update_menu: bool,
     update_scripts: bool,
     update_layouts: bool,
+    update_plugins: bool,
     update_templates: bool,
     yes: bool,
 ) -> Vec<String> {
@@ -407,6 +412,9 @@ fn build_get_sh_args(
     }
     if update_layouts {
         args.push("--update-layouts".to_string());
+    }
+    if update_plugins {
+        args.push("--update-plugins".to_string());
     }
     if update_templates {
         args.push("--update-templates".to_string());
@@ -496,6 +504,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             if cli.update_layouts {
                 install_args.push("--update-layouts");
             }
+            if cli.update_plugins {
+                install_args.push("--update-plugins");
+            }
             if cli.update_templates {
                 install_args.push("--update-templates");
             }
@@ -567,6 +578,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_menu,
         cli.update_scripts,
         cli.update_layouts,
+        cli.update_plugins,
         cli.update_templates,
         cli.yes,
     );
@@ -6516,19 +6528,19 @@ mod tests {
         assert_eq!(parse_install_meta(""), InstallSource::Binary);
 
         assert_eq!(
-            build_get_sh_args(true, false, None, false, false, false, false, false, false),
+            build_get_sh_args(true, false, None, false, false, false, false, false, false, false),
             vec!["--testing", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(false, true, None, false, false, false, false, false, false),
+            build_get_sh_args(false, true, None, false, false, false, false, false, false, false),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(false, true, None, true, false, false, false, false, true),
+            build_get_sh_args(false, true, None, true, false, false, false, false, false, true),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
-            build_get_sh_args(false, false, None, false, true, false, false, false, false),
+            build_get_sh_args(false, false, None, false, true, false, false, false, false, false),
             vec!["--weekly", "--update-menu"]
         );
         assert_eq!(
@@ -6541,6 +6553,7 @@ mod tests {
                 true,
                 true,
                 true,
+                true,
                 false
             ),
             vec![
@@ -6549,6 +6562,7 @@ mod tests {
                 "--binaries-only",
                 "--update-scripts",
                 "--update-layouts",
+                "--update-plugins",
                 "--update-templates"
             ]
         );

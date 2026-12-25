@@ -1217,7 +1217,7 @@ fn copy_dir_no_clobber(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Seeds a `--local` directory from `{defaults_dir}` with all default configuration
-/// files and real `scripts/`, `templates/`, and `notebooks/` directories (never
+/// files and real `scripts/`, `templates/`, `plugins/`, and `notebooks/` directories (never
 /// symlinks), preserving any files that already exist in `local_dir`.
 pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
     fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
@@ -1258,6 +1258,17 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
         })?;
     }
 
+    let plugins_src = defaults_dir.join("plugins");
+    let plugins_dst = local_dir.join("plugins");
+    if plugins_src.is_dir() {
+        copy_dir_no_clobber(&plugins_src, &plugins_dst)?;
+    } else {
+        fs::create_dir_all(&plugins_dst).map_err(|e| BashMenuError::Io {
+            path: plugins_dst,
+            source: e,
+        })?;
+    }
+
     let notebooks_dst = local_dir.join("notebooks");
     fs::create_dir_all(&notebooks_dst).map_err(|e| BashMenuError::Io {
         path: notebooks_dst.clone(),
@@ -1280,14 +1291,14 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
 /// - Minimal `bashmenu.mnu` containing the complete `Options & Settings` submenu from
 ///   `{defaults_dir}/bashmenu.mnu`, `Help`, and `Exit Menu`
 /// - Blank `shortcuts.yml`, blank `bashmenu.themes`, blank `cheat.yml`
-/// - Empty real `scripts/`, `templates/`, and `notebooks/` directories
+/// - Empty real `scripts/`, `templates/`, `plugins/`, and `notebooks/` directories
 pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
     fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
         path: local_dir.to_path_buf(),
         source: e,
     })?;
 
-    for sub in ["scripts", "templates", "notebooks"] {
+    for sub in ["scripts", "templates", "plugins", "notebooks"] {
         let sub_dir = local_dir.join(sub);
         fs::create_dir_all(&sub_dir).map_err(|e| BashMenuError::Io {
             path: sub_dir,
@@ -1796,7 +1807,7 @@ mod tests {
 
         seed_local_dir_minimal(&min_dir, &defaults_dir).unwrap();
         assert!(has_any_local_config(&min_dir));
-        for sub in ["scripts", "templates", "notebooks"] {
+        for sub in ["scripts", "templates", "plugins", "notebooks"] {
             assert!(min_dir.join(sub).is_dir() && !min_dir.join(sub).is_symlink());
         }
 

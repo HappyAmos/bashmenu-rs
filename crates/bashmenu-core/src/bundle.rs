@@ -269,6 +269,7 @@ fn is_recognized_bashmenu_entry(rel: &str) -> bool {
         rel,
         "bashmenu.yml" | "bashmenu.themes" | "bashmenu.mnu" | "shortcuts.yml" | "cheat.yml"
     ) || rel.starts_with("layouts/")
+        || rel.starts_with("plugins/")
         || rel.starts_with("scripts/")
         || rel.starts_with("notebooks/")
         || rel.starts_with("wallpapers/")

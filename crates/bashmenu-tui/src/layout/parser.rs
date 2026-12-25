@@ -1296,8 +1296,10 @@ fn extract_plugin_scripts(text: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Resolves `<object type="plugin" name="..." />` from `<user_config_dir>/plugins/`
-/// or `<defaults_dir>/plugins/` and parses its `<div>` wrapper and inner elements.
+/// Resolves `<object type="plugin" name="..." />` from `<user_config_dir>/plugins/<name>/`
+/// or `<defaults_dir>/plugins/<name>/` (`<name>.html`, falling back to `index.html`),
+/// scopes `{plugin_dir}` to `{plugin_dir:<name>}`, stores the canonical plugin directory in
+/// [`super::ast::PluginWidgetMeta::plugin_dir`], and parses its `<div>` wrapper and inner elements.
 fn load_and_parse_plugin_fragment(
     raw_name: &str,
     user_config_dir: Option<&std::path::Path>,
@@ -1308,53 +1310,75 @@ fn load_and_parse_plugin_fragment(
         || trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains("..")
+        || trimmed.contains('{')
+        || trimmed.contains('}')
     {
         return None;
     }
-    let file_name = if trimmed.to_ascii_lowercase().ends_with(".html") {
-        trimmed.to_string()
-    } else {
-        format!("{trimmed}.html")
-    };
-    let mut comps = std::path::Path::new(&file_name).components();
+    let mut comps = std::path::Path::new(trimmed).components();
     match (comps.next(), comps.next()) {
         (Some(std::path::Component::Normal(_)), None) => {}
         _ => return None,
     }
 
-    let mut path_found = None;
+    let primary_file = format!("{trimmed}.html");
+    let mut path_found: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
     for dir in [user_config_dir, defaults_dir].into_iter().flatten() {
         let plugins_dir = dir.join("plugins");
-        let candidate = plugins_dir.join(&file_name);
-        if candidate.is_file() {
-            if let (Ok(canon_dir), Ok(canon_cand)) =
-                (plugins_dir.canonicalize(), candidate.canonicalize())
-            {
-                if canon_cand.starts_with(&canon_dir) {
-                    path_found = Some(canon_cand);
-                    break;
+        let plugin_folder = plugins_dir.join(trimmed);
+        if !plugin_folder.is_dir() {
+            continue;
+        }
+        let Ok(canon_plugins_dir) = plugins_dir.canonicalize() else {
+            continue;
+        };
+        for file_name in [primary_file.as_str(), "index.html"] {
+            let candidate = plugin_folder.join(file_name);
+            if candidate.is_file() {
+                if let (Ok(canon_folder), Ok(canon_cand)) =
+                    (plugin_folder.canonicalize(), candidate.canonicalize())
+                {
+                    if canon_folder.starts_with(&canon_plugins_dir)
+                        && canon_cand.starts_with(&canon_folder)
+                    {
+                        path_found = Some((canon_folder, canon_cand));
+                        break;
+                    }
                 }
             }
         }
+        if path_found.is_some() {
+            break;
+        }
     }
-    let path = path_found?;
+    let (plugin_dir, path) = path_found?;
     let html = std::fs::read_to_string(&path).ok()?;
-    Some(parse_plugin_fragment(&file_name, &html))
+    let scoped_token = format!("{{plugin_dir:{trimmed}}}");
+    let scoped_html = html.replace("{plugin_dir}", &scoped_token);
+    let (sec, mut meta) = parse_plugin_fragment(trimmed, &scoped_html);
+    meta.plugin_dir = Some(plugin_dir);
+    Some((sec, meta))
 }
 
 /// Parses an HTML plugin fragment (typically `<div id="..." ...>...</div>`) into a
 /// [`SectionDef`] and [`super::ast::PluginWidgetMeta`].
 pub fn parse_plugin_fragment(
-    file_name: &str,
+    plugin_name: &str,
     fragment_html: &str,
 ) -> (SectionDef, super::ast::PluginWidgetMeta) {
     let tokens = tokenize_html(fragment_html);
-    let stem = std::path::Path::new(file_name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("plugin")
+    let trimmed_name = plugin_name.trim();
+    let stem = trimmed_name
+        .strip_suffix(".html")
+        .or_else(|| trimmed_name.strip_suffix(".HTML"))
+        .unwrap_or(trimmed_name)
         .trim()
         .to_ascii_lowercase();
+    let stem = if stem.is_empty() {
+        "plugin".to_string()
+    } else {
+        stem
+    };
 
     let mut plugin_id = stem.clone();
     let mut div_attrs: Vec<(String, String)> = Vec::new();
@@ -1589,9 +1613,10 @@ pub fn parse_plugin_fragment(
 
     let meta = super::ast::PluginWidgetMeta {
         id: plugin_id,
-        name: file_name.to_string(),
+        name: plugin_name.to_string(),
         attrs: div_attrs,
         scripts,
+        plugin_dir: None,
     };
 
     (sec, meta)
@@ -2280,10 +2305,10 @@ pub fn load_themeedit_layout_with_fallback(
 mod tests {
     use super::*;
 
-    fn write_temp_plugin(dir: &std::path::Path, file_name: &str, html: &str) {
-        let plugins_dir = dir.join("plugins");
-        std::fs::create_dir_all(&plugins_dir).unwrap();
-        std::fs::write(plugins_dir.join(file_name), html).unwrap();
+    fn write_temp_plugin(dir: &std::path::Path, plugin_name: &str, file_name: &str, html: &str) {
+        let plugin_dir = dir.join("plugins").join(plugin_name);
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(plugin_dir.join(file_name), html).unwrap();
     }
 
     #[test]
@@ -2295,11 +2320,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         write_temp_plugin(
             &tmp,
+            "otd",
             "otd.html",
             r#"<div id="otd" height="3" tint="0%" token="text"><p>Hello</p></div>"#,
         );
         write_temp_plugin(
             &tmp,
+            "sys",
             "sys.html",
             r#"<div id="sys" height="auto"><p>Sys</p></div>"#,
         );
@@ -2310,7 +2337,7 @@ mod tests {
         let html_single = r#"
         <html><body><table>
           <tbody id="plugins" width="auto" border="theme">
-            <object type="plugin" name="otd.html" />
+            <object type="plugin" name="otd" />
           </tbody>
         </table></body></html>"#;
         let tpl = parse_layout_template_with_dirs("test", html_single, Some(&tmp), None).unwrap();
@@ -2332,7 +2359,7 @@ mod tests {
         let html_override = r#"
         <html><body><table>
           <tbody id="plugins" height="auto" border="theme">
-            <object type="plugin" name="otd.html" border="none" tint="25%" />
+            <object type="plugin" name="otd" border="none" tint="25%" />
           </tbody>
         </table></body></html>"#;
         let tpl2 =
@@ -2353,8 +2380,8 @@ mod tests {
         let html_multi = r#"
         <html><body><table>
           <tbody id="plugins" border="theme">
-            <object type="plugin" name="otd.html" />
-            <object type="plugin" name="sys.html" />
+            <object type="plugin" name="otd" />
+            <object type="plugin" name="sys" />
           </tbody>
         </table></body></html>"#;
         let tpl3 = parse_layout_template_with_dirs("test3", html_multi, Some(&tmp), None).unwrap();
@@ -2366,6 +2393,100 @@ mod tests {
         let meta_otd3 = tpl3.plugin_widgets.iter().find(|p| p.id == "otd").unwrap();
         assert!(!meta_otd3.attrs.iter().any(|(k, _)| k == "border"));
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn plugin_folder_resolution_index_fallback_no_flat_and_plugin_dir() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bashmenu_parser_plugin_folder_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("plugins")).unwrap();
+
+        // Legacy flat file MUST NOT load.
+        std::fs::write(
+            tmp.join("plugins").join("legacy.html"),
+            r#"<div id="legacy" height="1"><p>Old</p></div>"#,
+        )
+        .unwrap();
+
+        // Folder with index.html fallback + {plugin_dir} placeholder.
+        write_temp_plugin(
+            &tmp,
+            "weather",
+            "index.html",
+            r#"<div height="auto" refresh="60"><p>{plugin:{plugin_dir}/weather.sh}</p></div>"#,
+        );
+
+        let html = r#"
+        <html><body><table>
+          <object type="plugin" name="legacy" />
+          <object type="plugin" name="legacy.html" />
+          <object type="plugin" name="weather" />
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("folder_test", html, Some(&tmp), None).unwrap();
+
+        // Only `weather` should have resolved; legacy flat plugin must be ignored.
+        assert_eq!(tpl.plugin_widgets.len(), 1);
+        let pw = &tpl.plugin_widgets[0];
+        assert_eq!(pw.id, "weather");
+        assert_eq!(pw.name, "weather");
+        let canon_weather_dir = tmp.join("plugins").join("weather").canonicalize().unwrap();
+        assert_eq!(pw.plugin_dir.as_deref(), Some(canon_weather_dir.as_path()));
+        let expected_script = "{plugin_dir:weather}/weather.sh".to_string();
+        assert_eq!(pw.scripts, vec![expected_script.clone()]);
+
+        // Verify {plugin_dir} was scoped identically in the rendered cell text so cache lookup matches.
+        let sec = tpl.section_by_id("weather").unwrap();
+        let SectionKind::TableBody(rows) = &sec.kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(
+            rows[0].cells[0].static_text.as_deref(),
+            Some(format!("{{plugin:{expected_script}}}").as_str())
+        );
+
+        // Traversal names, slashes, dot, and defaults_dir fallback
+        let defaults_tmp = std::env::temp_dir().join(format!(
+            "bashmenu_parser_plugin_defaults_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&defaults_tmp);
+        write_temp_plugin(
+            &defaults_tmp,
+            "fallback",
+            "fallback.html",
+            r#"<div id="fallback" height="1"><p>{plugin:{plugin_dir}/run.sh}</p></div>"#,
+        );
+        let html_sec = r#"
+        <html><body><table>
+          <object type="plugin" name="../escape" />
+          <object type="plugin" name="a/b" />
+          <object type="plugin" name="." />
+          <object type="plugin" name="fallback" />
+        </table></body></html>"#;
+        let tpl_sec =
+            parse_layout_template_with_dirs("sec_test", html_sec, Some(&tmp), Some(&defaults_tmp))
+                .unwrap();
+        assert_eq!(tpl_sec.plugin_widgets.len(), 1);
+        assert_eq!(tpl_sec.plugin_widgets[0].id, "fallback");
+
+        #[cfg(unix)]
+        {
+            let outside_file = defaults_tmp.join("outside.html");
+            std::fs::write(&outside_file, r#"<div id="evil"><p>Nope</p></div>"#).unwrap();
+            let evil_dir = tmp.join("plugins").join("evil");
+            std::fs::create_dir_all(&evil_dir).unwrap();
+            let _ = std::os::unix::fs::symlink(&outside_file, evil_dir.join("evil.html"));
+            let html_evil = r#"<html><body><table><tbody id="menu" flex="1"></tbody><object type="plugin" name="evil" /></table></body></html>"#;
+            let tpl_evil =
+                parse_layout_template_with_dirs("evil_test", html_evil, Some(&tmp), None).unwrap();
+            assert!(tpl_evil.plugin_widgets.is_empty());
+        }
+
+        let _ = std::fs::remove_dir_all(&defaults_tmp);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

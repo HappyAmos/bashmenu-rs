@@ -2569,13 +2569,14 @@ impl ThemeEditorState {
                 } else {
                     merged_plugins.push(bashmenu_tui::PluginWidgetMeta {
                         id: norm.clone(),
-                        name: format!("{norm}.html"),
+                        name: norm.clone(),
                         attrs: cfg
                             .attrs
                             .iter()
                             .map(|(k, v)| (k.clone(), v.clone()))
                             .collect(),
                         scripts: Vec::new(),
+                        plugin_dir: None,
                     });
                 }
             }
@@ -5908,14 +5909,15 @@ mod tint_ui_tests {
             ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
         let plugin_meta = bashmenu_tui::PluginWidgetMeta {
             id: "otd".to_string(),
-            name: "otd.html".to_string(),
+            name: "otd".to_string(),
             attrs: vec![
                 ("height".to_string(), "auto".to_string()),
                 ("tint".to_string(), "0%".to_string()),
                 ("token".to_string(), "text".to_string()),
                 ("refresh".to_string(), "3600".to_string()),
             ],
-            scripts: vec!["{scripts}/otd.sh".to_string()],
+            scripts: vec!["{plugin_dir:otd}/otd.sh".to_string()],
+            plugin_dir: None,
         };
         state.sync_widget_tokens(&[], &[plugin_meta]);
         assert!(state.has_widget_tokens());

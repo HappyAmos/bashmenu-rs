@@ -11,6 +11,7 @@ set -e
 UPDATE_MENU=false
 UPDATE_SCRIPTS=false
 UPDATE_LAYOUTS=false
+UPDATE_PLUGINS=false
 UPDATE_TEMPLATES=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
@@ -42,6 +43,9 @@ for arg in "$@"; do
         --update-layouts)
             UPDATE_LAYOUTS=true
             ;;
+        --update-plugins)
+            UPDATE_PLUGINS=true
+            ;;
         --update-templates)
             UPDATE_TEMPLATES=true
             ;;
@@ -65,6 +69,7 @@ for arg in "$@"; do
             echo "  --update-menu           Replace existing user menu with vanilla template (creates .bak backup)"
             echo "  --update-scripts        Install updated upstream scripts into ~/.config/bashmenu/scripts (creates .bak for modified copies)"
             echo "  --update-layouts        Install updated upstream layouts into ~/.config/bashmenu/layouts (creates .bak for modified copies)"
+            echo "  --update-plugins        Install updated upstream plugins into ~/.config/bashmenu/plugins (creates .bak for modified copies)"
             echo "  --update-templates      Install updated upstream templates into ~/.config/bashmenu/templates (creates .bak for modified copies)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
             echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
@@ -256,7 +261,7 @@ if [ "$OVERWRITE_CONFIG" = "true" ]; then
     if [ "$ASSUME_YES" != "true" ]; then
         echo ""
         echo "  [!] WARNING: --overwrite will replace ALL configuration files, layouts,"
-        echo "      scripts, templates, and notebooks/notes.yml in $CONFIG_DIR"
+        echo "      plugins, scripts, templates, and notebooks/notes.yml in $CONFIG_DIR"
         echo "      with the installer's current defaults."
         printf "      Continue? [y/N]: "
         read -r reply || reply=""
@@ -438,11 +443,17 @@ sync_tracked_dir() {
         if [ ! -f "$sync_dst_file" ]; then
             mkdir -p "$(dirname "$sync_dst_file")"
             cp -f "$sync_src_file" "$sync_dst_file"
+            case "$sync_rel" in
+                *.sh) chmod +x "$sync_dst_file" ;;
+            esac
             printf '%s %s\n' "$sync_src_hash" "$sync_rel" >> "$sync_tmp_hashes"
             sync_new=$((sync_new + 1))
         else
             sync_dst_hash="$(hash_file "$sync_dst_file")"
             if [ "$sync_src_hash" = "$sync_dst_hash" ]; then
+                case "$sync_rel" in
+                    *.sh) chmod +x "$sync_dst_file" ;;
+                esac
                 printf '%s %s\n' "$sync_src_hash" "$sync_rel" >> "$sync_tmp_hashes"
             elif [ "$sync_apply" = "true" ]; then
                 if [ -z "$sync_prev_hash" ] || [ "$sync_dst_hash" != "$sync_prev_hash" ]; then
@@ -451,6 +462,9 @@ sync_tracked_dir() {
                 fi
                 mkdir -p "$(dirname "$sync_dst_file")"
                 cp -f "$sync_src_file" "$sync_dst_file"
+                case "$sync_rel" in
+                    *.sh) chmod +x "$sync_dst_file" ;;
+                esac
                 printf '%s %s\n' "$sync_src_hash" "$sync_rel" >> "$sync_tmp_hashes"
                 sync_applied=$((sync_applied + 1))
                 echo "  [+] Updated $sync_label_lower file -> $sync_dst_file"
@@ -497,6 +511,7 @@ sync_tracked_dir() {
 sync_tracked_dir "Scripts" "script" "--update-scripts" "$SCRIPT_DIR/defaults/scripts" "$CONFIG_DIR/scripts" "$UPDATE_SCRIPTS"
 sync_tracked_dir "Templates" "template" "--update-templates" "$SCRIPT_DIR/defaults/templates" "$CONFIG_DIR/templates" "$UPDATE_TEMPLATES"
 sync_tracked_dir "Layouts" "layout" "--update-layouts" "$SCRIPT_DIR/defaults/layouts" "$CONFIG_DIR/layouts" "$UPDATE_LAYOUTS"
+sync_tracked_dir "Plugins" "plugin" "--update-plugins" "$SCRIPT_DIR/defaults/plugins" "$CONFIG_DIR/plugins" "$UPDATE_PLUGINS"
 
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then

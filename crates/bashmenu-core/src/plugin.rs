@@ -40,6 +40,8 @@ pub struct HtmlPluginCommand {
     pub script: String,
     /// Refresh interval in seconds (from `refresh="..."` or theme override; defaults to 300).
     pub refresh_secs: u64,
+    /// Canonical directory of the resolved plugin bundle (used to expand `{plugin_dir}` safely).
+    pub plugin_dir: Option<PathBuf>,
 }
 
 /// Definition of an individual plugin.
@@ -371,7 +373,7 @@ impl PluginEngine {
             None
         };
 
-        let mut cmd = if let Some(file) = exec_path {
+        let cmd = if let Some(file) = exec_path {
             let mut c = Command::new(file);
             c.env("COLUMNS", avail_cols.to_string());
             c
@@ -382,6 +384,10 @@ impl PluginEngine {
             c
         };
 
+        Self::run_plugin_command(cmd)
+    }
+
+    fn run_plugin_command(mut cmd: Command) -> Vec<String> {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -405,6 +411,90 @@ impl PluginEngine {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Strips a leading `{plugin_dir}` or `{plugin_dir:<name>}` token if followed by `/`.
+    fn strip_leading_plugin_dir_prefix(s: &str) -> Option<&str> {
+        if let Some(rest) = s.strip_prefix("{plugin_dir}/") {
+            return Some(rest);
+        }
+        if let Some(after_open) = s.strip_prefix("{plugin_dir:") {
+            if let Some(close) = after_open.find('}') {
+                let tail = &after_open[close + 1..];
+                if let Some(rest) = tail.strip_prefix('/') {
+                    return Some(rest);
+                }
+            }
+        }
+        None
+    }
+
+    /// Replaces all `{plugin_dir}` and `{plugin_dir:<name>}` tokens in `input` with `replacement`.
+    fn replace_plugin_dir_tokens(input: &str, replacement: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut rest = input;
+        while let Some(idx) = rest.find("{plugin_dir") {
+            out.push_str(&rest[..idx]);
+            let after = &rest[idx + "{plugin_dir".len()..];
+            if let Some(tail) = after.strip_prefix('}') {
+                out.push_str(replacement);
+                rest = tail;
+            } else if let Some(after_colon) = after.strip_prefix(':') {
+                if let Some(close) = after_colon.find('}') {
+                    out.push_str(replacement);
+                    rest = &after_colon[close + 1..];
+                } else {
+                    out.push_str("{plugin_dir");
+                    rest = after;
+                }
+            } else {
+                out.push_str("{plugin_dir");
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Resolves an HTML `{plugin:...}` command safely against `plugin_dir` and `ctx`
+    /// without exposing raw unquoted `plugin_dir` paths to shell expansion or
+    /// `interpolate_placeholders`.
+    fn resolve_html_plugin_exec(
+        raw_script: &str,
+        plugin_dir: Option<&Path>,
+        ctx: &MacroContext,
+    ) -> (Option<PathBuf>, String) {
+        let trimmed = raw_script.trim();
+        if let Some(dir) = plugin_dir {
+            let quoted_dir = crate::macro_engine::posix_shell_quote(&dir.to_string_lossy());
+            if let Some(after_slash) = Self::strip_leading_plugin_dir_prefix(trimmed) {
+                let (rel_exe, rest_args) = match after_slash.find(char::is_whitespace) {
+                    Some(ws) => (&after_slash[..ws], after_slash[ws..].trim_start()),
+                    None => (after_slash, ""),
+                };
+                if !rel_exe.is_empty() {
+                    let exe_path = dir.join(rel_exe);
+                    if rest_args.is_empty() {
+                        if exe_path.is_file() {
+                            return (Some(exe_path), String::new());
+                        }
+                        let quoted_exe =
+                            crate::macro_engine::posix_shell_quote(&exe_path.to_string_lossy());
+                        return (None, quoted_exe);
+                    }
+                    let interpolated_args = interpolate_placeholders(rest_args, ctx);
+                    let expanded_args =
+                        Self::replace_plugin_dir_tokens(&interpolated_args, &quoted_dir);
+                    let quoted_exe =
+                        crate::macro_engine::posix_shell_quote(&exe_path.to_string_lossy());
+                    return (None, format!("{quoted_exe} {expanded_args}"));
+                }
+            }
+            let interpolated = interpolate_placeholders(trimmed, ctx);
+            let expanded = Self::replace_plugin_dir_tokens(&interpolated, &quoted_dir);
+            return (None, expanded);
+        }
+        (None, interpolate_placeholders(trimmed, ctx))
     }
 
     /// Trigger background update for plugins configured in `BashMenuConfig`.
@@ -531,7 +621,8 @@ impl PluginEngine {
             if key.is_empty() {
                 continue;
             }
-            let script_cmd = interpolate_placeholders(key, ctx);
+            let (direct_file, script_cmd) =
+                Self::resolve_html_plugin_exec(key, cmd.plugin_dir.as_deref(), ctx);
 
             let needs_fetch = if force {
                 true
@@ -571,7 +662,13 @@ impl PluginEngine {
             let sender_clone = self.update_sender.clone();
 
             std::thread::spawn(move || {
-                let lines = Self::fetch_plugin_sync(&script_cmd, Some(&scripts_dir_clone), 120);
+                let lines = if let Some(exe_path) = direct_file {
+                    let mut c = Command::new(exe_path);
+                    c.env("COLUMNS", "120");
+                    Self::run_plugin_command(c)
+                } else {
+                    Self::fetch_plugin_sync(&script_cmd, Some(&scripts_dir_clone), 120)
+                };
 
                 if let Ok(mut c) = engine_cache.write() {
                     c.insert(
@@ -847,5 +944,57 @@ impl PluginEngine {
         }
 
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_html_plugin_exec_handles_spaces_quotes_and_braces_safely() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bashmenu plugin 'dir' {{test}} $(id)_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let script_file = tmp.join("weather.sh");
+        std::fs::write(&script_file, "#!/bin/sh\necho ok\n").unwrap();
+
+        let cfg = BashMenuConfig::default();
+        let ctx = MacroContext::new(&cfg);
+
+        // 1. No-arg direct script -> DirectFile (no shell invocation at all)
+        let (direct, shell_cmd) = PluginEngine::resolve_html_plugin_exec(
+            "{plugin_dir:weather}/weather.sh",
+            Some(&tmp),
+            &ctx,
+        );
+        assert_eq!(direct.as_deref(), Some(script_file.as_path()));
+        assert!(shell_cmd.is_empty());
+
+        // 2. With CLI args -> POSIX-quoted executable path, immune to spaces/quotes/$()/{}
+        let (direct2, shell_cmd2) = PluginEngine::resolve_html_plugin_exec(
+            "{plugin_dir:weather}/weather.sh --celsius",
+            Some(&tmp),
+            &ctx,
+        );
+        assert!(direct2.is_none());
+        let expected_quoted =
+            crate::macro_engine::posix_shell_quote(&script_file.to_string_lossy());
+        assert_eq!(shell_cmd2, format!("{expected_quoted} --celsius"));
+
+        // 3. Embedded {plugin_dir:...} token in command args -> POSIX-quoted directory
+        let (direct3, shell_cmd3) = PluginEngine::resolve_html_plugin_exec(
+            "sh {plugin_dir:weather}/weather.sh",
+            Some(&tmp),
+            &ctx,
+        );
+        assert!(direct3.is_none());
+        let expected_dir_quoted = crate::macro_engine::posix_shell_quote(&tmp.to_string_lossy());
+        assert_eq!(shell_cmd3, format!("sh {expected_dir_quoted}/weather.sh"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
