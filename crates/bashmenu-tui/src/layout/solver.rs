@@ -130,8 +130,8 @@ where
             } else {
                 sec.max_height
             };
-            let max_cap = active_max
-                .map(|max_spec| resolve_non_flex(max_spec, inner.height, inner.height));
+            let max_cap =
+                active_max.map(|max_spec| resolve_non_flex(max_spec, inner.height, inner.height));
             flex_entries.push((idx, weight.max(1), max_cap));
             if let Some(min_h) = sec.min_height {
                 let effective_min = max_cap.map_or(min_h, |cap| min_h.min(cap));

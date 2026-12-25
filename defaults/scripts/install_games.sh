@@ -7,8 +7,6 @@
 # OPTIONS:     None.
 # ==============================================================================
 
-SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
 games=(
     "ninvaders"
     "pacman4console"

@@ -1681,12 +1681,13 @@ fn test_solve_vertical_sections_reserves_flex_min_height_over_rigid_sections() {
 
     // On a 20-row inner viewport, rigid sections want 18 rows total, which would
     // leave only 2 rows unless #menu's min-height="7" is reserved first.
-    let solved =
-        solve_vertical_sections(Rect::new(0, 0, 80, 20), &tpl.body.sections, |_| SectionEval {
+    let solved = solve_vertical_sections(Rect::new(0, 0, 80, 20), &tpl.body.sections, |_| {
+        SectionEval {
             visible: true,
             content_height: 1,
             expanded: false,
-        });
+        }
+    });
     let menu_h = solved
         .iter()
         .find(|(idx, _)| tpl.body.sections[*idx].id.as_deref() == Some("menu"))
@@ -1710,12 +1711,13 @@ fn test_solve_vertical_sections_reserves_flex_min_height_over_rigid_sections() {
       </body>
     </html>"#;
     let tpl2 = parse_layout_template("two-flex-floor", html_two_flex).expect("parse");
-    let solved2 =
-        solve_vertical_sections(Rect::new(0, 0, 80, 10), &tpl2.body.sections, |_| SectionEval {
+    let solved2 = solve_vertical_sections(Rect::new(0, 0, 80, 10), &tpl2.body.sections, |_| {
+        SectionEval {
             visible: true,
             content_height: 1,
             expanded: false,
-        });
+        }
+    });
     let spacer_h = solved2
         .iter()
         .find(|(idx, _)| tpl2.body.sections[*idx].id.as_deref() == Some("spacer"))

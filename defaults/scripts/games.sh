@@ -6,9 +6,6 @@
 # OPTIONS:     None (interactive menu).
 # ==============================================================================
 
-# Get the script directory path for this script
-SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
 # Function to run a game searching across common system paths
 run_game() {
     local name="$1"
