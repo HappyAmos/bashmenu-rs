@@ -10,7 +10,7 @@
     <tbody id="clock" height="auto" tint="0%">
       <tr>
         <td colspan="4">
-          <object type="clock" format="12h" seconds="true" font="led" date="true" align="center" token="title" />
+          <object type="clock" format="24h" seconds="true" font="led" date="true" align="center" token="title" />
         </td>
       </tr>
     </tbody>
@@ -41,6 +41,8 @@
           <p><b>Local IP:</b> {localip}</p>
           <p><b>Host:</b> {host}</p>
           <p><b>Config Dir:</b> {config}</p>
+          <p><object type="plugin" name="weather.html" width="auto" /></p>
+          <p><object type="plugin" name="vitals.html" width="auto" /></p>
         </td>
       </tr>
     </tbody>

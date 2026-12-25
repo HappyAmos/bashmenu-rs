@@ -122,9 +122,12 @@ primary signature slot (listed first below):
   which default to `token="title"`), static text rows (`<p>`, `<div>`, or
   plain text inside `<td>...</td>`), spacer columns or rows, and bordered
   `<tbody>` wrapper boxes are all solved and drawn alongside your app or modal
-  slots. In `menu*.html` layouts, static `<td>...</td>` cells expand
-  `{menu.*}`, `{locale.<key>}`, and safe BashMenu placeholders (with
-  `{command:...}` / `{cmd:...}` blocked).
+  slots. Static text inside `<td>...</td>`, `<p>`, `<div>`, and headings wraps
+  across lines (`overflow="wrap"`) by default unless `overflow="truncate"`
+  (alias `nowrap`) or `overflow="marquee"` is set, and `height="auto"` measures
+  wrapped line counts against available column width. In `menu*.html` layouts,
+  static `<td>...</td>` cells expand `{menu.*}`, `{locale.<key>}`, and safe
+  BashMenu placeholders (with `{command:...}` / `{cmd:...}` blocked).
 - **Inline HTML & BBCode in static cells:** Static text cells (`<td>...</td>`,
   `<p>...</p>`, `<div>...</div>`, and headings `<h1>`–`<h6>`) support both
   BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, etc.) and inline
@@ -152,7 +155,7 @@ primary signature slot (listed first below):
 | :--- | :--- | :--- |
 | `border` | `theme`, `single`, `double`, `rounded`, `none` | Outer window frame (`theme` by default). |
 | `shadow` | `theme`, `true`, `false` | Draw drop shadow behind window (`true` by default). |
-| `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells. |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells (1, 2, or 4 non-negative integers). |
 | `max-width` | integer columns | Maximum outer window width. |
 | `max-height` | integer rows | Maximum outer window height. |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal placement when `max-width` is smaller than screen. |
@@ -171,7 +174,8 @@ primary signature slot (listed first below):
 | `min-height` | integer rows | Minimum row height. |
 | `max-height` | integer rows or `N%` | Maximum row height in normal state. |
 | `expanded-max-height` | integer rows or `N%` | Maximum row height when help gutter is expanded. |
-| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `none` | Per-section box border or 1-row horizontal tee-divider (`none` by default). |
+| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `left`, `right`, `none` | Per-section box border, 1-row horizontal divider, or 1-column vertical divider (`none` by default). |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells (1, 2, or 4 non-negative integers). |
 | `data-if` | predicate name | Conditional visibility flag (prefix with `!` in modals to negate). |
 | `token` | theme token name | Theme color token for the section. |
 | `scroll` | `vertical`, `vertical-carousel`, `horizontal-carousel`, `none` | Scrolling or centered carousel mode. |
@@ -182,6 +186,28 @@ primary signature slot (listed first below):
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this section (alias: `tint-opacity`, clamped to `0..=100`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
+- **Vertical borders & themed T-junctions (`border="left"` / `"right"`):**
+  Draws a 1-column vertical line using the theme's `border_vertical_left` or
+  `border_vertical_right` glyph in `inner_border` color (`+0` vertical rows,
+  `+1` horizontal column). Supported on `<tbody>`, `<thead>`, `<tfoot>`,
+  `<row>`, `<widget>`, `<td>` / `<th>` / `<col>`, `<object>`, and generic block
+  tags (plus `menuedit` pane borders). When touching a horizontal border glyph
+  immediately above or below (`─`, `═`, `━`, `-`, or the theme's
+  `border_horizontal_top`, `border_horizontal_bottom`, or `gutter_border`),
+  BashMenu automatically swaps that junction cell for the matching themed
+  T-junction (`┬`/`╤`/`╥`/`╦`/`┯`/`┳`/`┰` on top; `┴`/`╧`/`╨`/`╩`/`┷`/`┻`/`┸`
+  on bottom; theme `top_tee`/`bottom_tee` fallback) while preserving the
+  horizontal border's style. Only real vertical border spans are tracked, so
+  literal `|` or `│` characters inside text never create false junctions.
+- **Inner padding (`padding`):** Accepts 1, 2, or 4 space-separated
+  non-negative integers (`all`, `vertical horizontal`, or
+  `top right bottom left`). Three values or non-numeric entries fail layout
+  parsing. Supported on `<body>`, `<tbody>` / `<thead>` / `<tfoot>`, standalone
+  `<row>` (applied once to the section), `<widget>`, `<tr>`,
+  `<td>` / `<th>` / `<col>`, `<object>` (including `<object type="plugin" />`),
+  and generic block tags (`<p>`, `<div>`, `<h1>`–`<h6>`, etc.). On a plugin
+  fragment's root `<div>`, invalid `padding` values silently default to `0`
+  instead of raising a parse error.
 - **Background tint (`tint` / `tint-opacity` and `tint-color`):**
   - **Supported elements:** Works on `<body>`, `<tbody>` / `<thead>` / `<tfoot>`,
     `<tr>`, `<td>` / `<th>` / `<col>`, `<widget>`, standalone `<row>`,
@@ -250,6 +276,7 @@ primary signature slot (listed first below):
 | `active-token` | theme token name | Color token applied when this row is selected. |
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this row (alias: `tint-opacity`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding inside the row in terminal cells (1, 2, or 4 non-negative integers). |
 
 ### `<td>` Attributes
 
@@ -262,12 +289,13 @@ primary signature slot (listed first below):
 | `max-width` | integer cols or `N%` | Maximum width cap. |
 | `flex` | integer weight | Proportional share of remaining horizontal width. |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment inside cell. |
-| `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`truncate` by default). |
+| `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`wrap` by default for static `<td>...</td>`, `<p>`, and block text; `truncate` by default for `data-slot` cells; `nowrap` aliases `truncate`). |
 | `priority` | `high` | Reserves width before lower-priority flex siblings in narrow terminals. |
 | `data-if` | predicate name | Conditional cell visibility (e.g., `has_tag`, `show_line_numbers`). |
 | `token` | theme token name | Color token for cell content. |
 | `active-token` | theme token name | Color token when selected. |
-| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `none` | Optional border around this cell/pane. |
+| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `left`, `right`, `none` | Optional border or divider edge around this cell/pane. |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding inside the cell in terminal cells (1, 2, or 4 non-negative integers). |
 | `title` | string | Optional pane title override (used by `menuedit` and `shortcutedit`). |
 | `src` | filename | Sub-layout `.html` file reference (required on `menuedit`'s `inspector` cell). |
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
@@ -294,7 +322,7 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | :--- | :--- | :--- |
 | `type` | slot name | Required modal slot name (also accepts `data-slot`). |
 | `data` | string | Optional payload hint associated with the slot. |
-| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `color-token`, `active-token`, `border`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<td>` / `<tbody>` (`color-token` aliases `token`). |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `color-token`, `active-token`, `border`, `padding`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<td>` / `<tbody>` (`color-token` aliases `token`). |
 
 - **`scrollbar="true|false"`:** Explicitly enables or disables the vertical
   scrollbar for a modal slot on `<td>`, `<th>`, `<col>`, or an `<object>`
@@ -408,9 +436,9 @@ Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
 - **Fragment resolution:** Accepts `name`, `src`, or `data` and automatically
   appends `.html` when omitted. Files are resolved from `{config_dir}/plugins/`
   first, then `defaults/plugins/`. Single filenames only—paths containing `/`,
-  `\`, or `..` are rejected. Missing fragment files are skipped silently so
-  built-in layouts referencing `otd.html` stay clean until you create a
-  fragment.
+  `\`, or `..` are rejected. Missing fragment files are skipped silently.
+  Bundled fragments in `defaults/plugins/` are `otd.html`, `vitals.html`,
+  `weather.html`, `man-roulette.html`, and `skippy-insult.html`.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
   defaulting to the filename stem when omitted):
 
@@ -423,21 +451,25 @@ Menu layouts can embed external HTML plugin fragments directly inside `<tbody>`
 ```
 
 - **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
-  `expanded-max-height`, `flex`, `border`, `align`, `data-if`, `token` /
+  `expanded-max-height`, `flex`, `border`, `padding` (invalid values on the
+  fragment `<div>` silently default to `0`), `align`, `overflow` (`wrap` by
+  default; `truncate`/`nowrap` or `marquee` to opt out), `data-if`, `token` /
   `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`, and
   `refresh` (cache lifetime in seconds, default `300`; `0` refreshes on every
   tick).
 - **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
   `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
-  `color-token` and `align`), plain text, and `{plugin:<script>}` placeholders.
+  `color-token`, `align`, and `overflow`), plain text, and `{plugin:<script>}`
+  placeholders. Both `<p>` and loose plugin text wrap by default.
 - **Overrides & `<tbody>` collapsing:** `<object type="plugin" ... />` (and an
-  enclosing single-plugin `<tbody>`) accepts `border`, `height` / `flex`,
-  `min-height`, `max-height`, `expanded-max-height`, `align`, `data-if`,
-  `token` / `color-token`, `tint` / `tint-opacity`, and `tint-color` overrides.
-  When a `<tbody>` wraps a single direct `<object type="plugin" />`, it
-  collapses into that plugin section; if it wraps multiple `<object
-  type="plugin" />` tags or `<tr>` rows, `<tbody>`'s `border` and `tint` stay
-  on the outer wrapper instead.
+  enclosing single-plugin `<tbody>`) accepts `border`, `padding` (invalid
+  values raise a parse error), `height` / `flex`,
+  `min-height`, `max-height`, `expanded-max-height`, `align`, `overflow`,
+  `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, and `tint-color`
+  overrides. When a `<tbody>` wraps a single direct `<object type="plugin" />`,
+  it collapses into that plugin section; if it wraps multiple
+  `<object type="plugin" />` tags or `<tr>` rows, `<tbody>`'s `border`,
+  `padding`, and `tint` stay on the outer wrapper instead.
 - **Attribute precedence (highest to lowest):**
   1. Theme `widget-plugins.<id>` (`bashmenu.themes`)
   2. Explicit attributes on `<object type="plugin" ... />`
@@ -513,7 +545,8 @@ If that `<tbody>` also sets a `border="..."` attribute (and content height is
 greater than 0), the solver automatically adds only the vertical thickness of
 that border:
 
-- `border="none"`: **+0** rows
+- `border="none"`, `"left"`, or `"right"`: **+0** rows (`left`/`right` add
+  **+1** column)
 - `border="top"` or `border="bottom"`: **+1** row
 - `border="theme"`, `single`, `double`, or `rounded`: **+2** rows
 

@@ -155,6 +155,8 @@ pub struct TerminalGuard {
     keyboard_enhanced: bool,
     /// Runtime window title (`User: ...`, `Local: ...`, or `REPO: ...`) to maintain and restore on drop
     window_title: String,
+    /// Snapshot of the most recently drawn ratatui buffer (since `Terminal::draw` resets `current_buffer_mut` on swap)
+    last_drawn_buffer: Option<Buffer>,
 }
 
 impl TerminalGuard {
@@ -216,6 +218,7 @@ impl TerminalGuard {
             keep_alt_on_drop,
             keyboard_enhanced,
             window_title,
+            last_drawn_buffer: None,
         };
         if keep_alt_on_drop {
             guard.request_clear();
@@ -346,13 +349,20 @@ impl TerminalGuard {
     where
         F: FnOnce(&mut Frame<'_>),
     {
-        self.draw_with_fb_overlays_and_tint_policy(overlays, true, render_callback)
+        self.draw_with_fb_overlays_and_tint_policy(overlays, true, true, render_callback)
     }
 
+    /// Renders a frame with optional `/dev/fb0` overlays, tint-clearing policy,
+    /// and `last_drawn_buffer` snapshot capture.
+    ///
+    /// Animation and transition loops pass `capture_last_buffer = false` so
+    /// intermediate frames and fade-to-black frames never overwrite the last
+    /// real UI snapshot used by modal-close effects.
     fn draw_with_fb_overlays_and_tint_policy<F>(
         &mut self,
         overlays: &[crate::framebuffer::FbInlineOverlay<'_>],
         clear_missing_tints: bool,
+        capture_last_buffer: bool,
         render_callback: F,
     ) -> io::Result<()>
     where
@@ -366,12 +376,18 @@ impl TerminalGuard {
         let kw_opt = self.kitty_wallpaper.as_mut();
         let default_bg = self.default_bg;
         let mut drawn_size: Option<(u16, u16)> = None;
+        let mut captured_buffer: Option<Buffer> = None;
         let res = self
             .terminal
             .draw(|f| {
                 let area = f.area();
                 drawn_size = Some((area.width, area.height));
                 render_callback(f);
+                // Capture before applying software mouse cursor (`Modifier::REVERSED`)
+                // so cursor highlights are never baked into modal-close particles.
+                if capture_last_buffer {
+                    captured_buffer = Some(f.buffer_mut().clone());
+                }
                 let frame_tints = crate::wallpaper::take_frame_tints();
                 if let Some(fb) = fb_opt {
                     if let Some(ref tints) = frame_tints {
@@ -399,6 +415,9 @@ impl TerminalGuard {
                 }
             })
             .map(|_| ());
+        if let Some(buf) = captured_buffer {
+            self.last_drawn_buffer = Some(buf);
+        }
         if !has_fb {
             // Sync Kitty/Ghostty wallpaper AFTER `terminal.draw()` so any
             // `\x1b[2J` emitted by Ratatui's `autoresize()` on window resize
@@ -483,7 +502,7 @@ impl TerminalGuard {
         let mut pacer = TransitionPacer::new(speed.total_duration_in(), steps);
         while let Some((fraction, frame_idx, is_final)) = pacer.next_frame(Instant::now()) {
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 apply_transition_in_frame_cached(
                     effect,
                     tier,
@@ -504,6 +523,7 @@ impl TerminalGuard {
                 std::thread::sleep(sleep_dur);
             }
         }
+        self.last_drawn_buffer = Some(snapshot);
         Ok(())
     }
 
@@ -564,7 +584,7 @@ impl TerminalGuard {
         while let Some((progress, frame_idx, is_final)) = pacer.next_frame(Instant::now()) {
             let visible_fraction = (1.0 - progress).clamp(0.0, 1.0);
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 apply_transition_out_frame_cached(
                     effect,
                     tier,
@@ -585,6 +605,7 @@ impl TerminalGuard {
                 std::thread::sleep(sleep_dur);
             }
         }
+        self.last_drawn_buffer = Some(snapshot);
         Ok(())
     }
 
@@ -757,7 +778,7 @@ impl TerminalGuard {
             }
             let intermediate_rect = interpolate_zoom_rect(anchor, target_rect, factor, viewport);
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 copy_snapshot_to_buffer(&bg_snapshot, f.buffer_mut());
                 render_animated_modal_frame(viewport, intermediate_rect, styles, f.buffer_mut());
             });
@@ -806,7 +827,7 @@ impl TerminalGuard {
             let factor = (1.0 - progress).clamp(0.0, 1.0);
             let intermediate_rect = interpolate_zoom_rect(anchor, source_rect, factor, viewport);
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 copy_snapshot_to_buffer(&bg_snapshot, f.buffer_mut());
                 render_animated_modal_frame(viewport, intermediate_rect, styles, f.buffer_mut());
             });
@@ -889,6 +910,8 @@ impl TerminalGuard {
         }
     }
 
+    /// Executes a non-shatter modal-open effect (`Crt`, `Drop`, `Vortex`, or
+    /// `Glitch`) from an offscreen background and modal snapshot.
     fn animate_modal_effect_in<FBg, FModal>(
         &mut self,
         anim: crate::ModalAnimation,
@@ -912,7 +935,11 @@ impl TerminalGuard {
         let modal_snapshot = capture_snapshot(size.width, size.height, render_modal);
         let _ = crate::wallpaper::take_frame_tints();
         let particles = if anim == crate::ModalAnimation::Vortex {
-            extract_modal_particles(&modal_snapshot, target_rect, viewport)
+            let p = extract_modal_particles(&modal_snapshot, target_rect, viewport);
+            if p.is_empty() {
+                return Ok(());
+            }
+            p
         } else {
             Vec::new()
         };
@@ -923,7 +950,7 @@ impl TerminalGuard {
                 break;
             }
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| match anim {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| match anim {
                 crate::ModalAnimation::Crt => render_modal_crt_frame(
                     &modal_snapshot,
                     target_rect,
@@ -975,6 +1002,8 @@ impl TerminalGuard {
         Ok(())
     }
 
+    /// Executes a non-shatter modal-close effect (`Crt`, `Drop`, `Vortex`, or
+    /// `Glitch`) using the cached `last_drawn_buffer` modal snapshot.
     fn animate_modal_effect_out<FBg>(
         &mut self,
         anim: crate::ModalAnimation,
@@ -992,9 +1021,15 @@ impl TerminalGuard {
         }
 
         let viewport = Rect::new(0, 0, size.width, size.height);
-        let modal_snapshot = self.terminal.current_buffer_mut().clone();
+        let Some(modal_snapshot) = self.last_drawn_buffer.take() else {
+            return Ok(());
+        };
         let particles = if anim == crate::ModalAnimation::Vortex {
-            extract_modal_particles(&modal_snapshot, source_rect, viewport)
+            let p = extract_modal_particles(&modal_snapshot, source_rect, viewport);
+            if p.is_empty() {
+                return Ok(());
+            }
+            p
         } else {
             Vec::new()
         };
@@ -1007,7 +1042,7 @@ impl TerminalGuard {
                 break;
             }
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| match anim {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| match anim {
                 crate::ModalAnimation::Crt => render_modal_crt_frame(
                     &modal_snapshot,
                     source_rect,
@@ -1099,7 +1134,7 @@ impl TerminalGuard {
             let inv = (1.0 - progress).clamp(0.0, 1.0);
             let spread = inv * inv;
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 render_modal_shatter_frame(
                     &particles,
                     viewport,
@@ -1139,8 +1174,10 @@ impl TerminalGuard {
         }
 
         let viewport = Rect::new(0, 0, size.width, size.height);
-        // Grab the live modal frame already drawn on screen before redrawing background
-        let modal_snapshot = self.terminal.current_buffer_mut().clone();
+        // Grab the last drawn modal frame before redrawing the background
+        let Some(modal_snapshot) = self.last_drawn_buffer.take() else {
+            return Ok(());
+        };
         let particles = extract_modal_particles(&modal_snapshot, source_rect, viewport);
         if particles.is_empty() {
             return Ok(());
@@ -1148,7 +1185,7 @@ impl TerminalGuard {
 
         let bg_snapshot = capture_snapshot(size.width, size.height, |f| render_background(f));
         let _ = crate::wallpaper::take_frame_tints();
-        let mut pacer = TransitionPacer::new(speed.total_duration_in(), 8);
+        let mut pacer = TransitionPacer::new(speed.total_duration_out(), 8);
 
         while let Some((progress, _idx, is_final)) = pacer.next_frame(Instant::now()) {
             if is_final {
@@ -1159,7 +1196,7 @@ impl TerminalGuard {
             let inv = (1.0 - progress).clamp(0.0, 1.0);
             let spread = 1.0 - inv * inv;
             let draw_start = Instant::now();
-            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, |f| {
+            let _ = self.draw_with_fb_overlays_and_tint_policy(&[], false, false, |f| {
                 render_modal_shatter_frame(
                     &particles,
                     viewport,
@@ -1417,6 +1454,9 @@ pub(crate) fn render_modal_crt_frame(
             .min(viewport.bottom().saturating_sub(1));
         let x0 = region.x.max(viewport.x);
         let x1 = region.right().min(viewport.right()).min(dst.area.right());
+        if modal_snapshot.area.height == 0 || y1 < y0 {
+            return;
+        }
         let src_h = region.height.max(1) as f32;
         let cur_h = (y1.saturating_sub(y0) + 1).max(1) as f32;
         for y in y0..=y1 {

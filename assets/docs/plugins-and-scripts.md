@@ -36,14 +36,18 @@
 | `install_games.sh` | Cross-platform installer for terminal games. |
 | `install_node.sh` | Installs Node.js via `nvm` or the system package manager. |
 | `ip_info.sh` | Shows active network interface IP addresses and status. |
+| `man-roulette.sh` | Prints a random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
 | `otd.sh` | Fetches an "On This Day" historical event from `today.zenquotes.io`. |
 | `ping.sh` | Cross-platform ping wrapper with unprivileged TCP latency fallback. |
 | `serverup.sh` | Server ping and uptime availability check. |
+| `skippy-insult.sh` | Prints a rotating Skippy the Magnificent roast adapted to the host OS. |
 | `sso-ssh.sh` | Automates Ed25519 SSH key generation and passwordless login setup. |
 | `system_update.sh` | Package update wrapper for `apt`, `dnf`, `pacman`, `pkg`, and `brew`. |
 | `temp.sh` | CPU and server temperature reporter (supports `-f` / `--fahrenheit`). |
 | `terminal_radar.sh` | Terminal weather radar viewer. |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
+| `vitals.sh` | Cross-platform CPU load sparkline, RAM, disk, and optional Linux thermal sensor report (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`; falls back to `metric` if unset). |
+| `weather.sh` | Fetches current forecast and daily high/low from Open-Meteo (`lat,lon` -> ZIP/postal -> IP geolocation fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, and `user.units`; falls back to `imperial` if unset). |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux. |
 
 ### Non-Destructive Updates (Scripts, Templates, and Layouts)
@@ -208,30 +212,44 @@ layouts and displays their cached output without blocking keyboard navigation.
    ```
 
    Supported inner elements include `<br />`, `<hr />`, `<p>...</p>` (with
-   optional `token` / `color-token` and `align`), plain text, and
-   `{plugin:<script>}` placeholders. Supported `<div>` attributes include `id`,
-   `height`, `min-height`, `max-height`, `flex`, `border`, `align`, `data-if`,
-   `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
+   optional `token` / `color-token`, `align`, and `overflow`), plain text, and
+   `{plugin:<script>}` placeholders. Plugin `<p>`, `<div>`, and loose text
+   default to `overflow="wrap"` (measuring wrapped rows when `height="auto"` is
+   used); set `overflow="truncate"` or `overflow="marquee"` to opt out.
+   Supported `<div>` attributes include `id`, `height`, `min-height`,
+   `max-height`, `flex`, `border`, `padding` (1, 2, or 4 integers; invalid
+   values on the fragment `<div>` default to `0`), `align`, `overflow`,
+   `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
    `tint-borders`, and `refresh`.
 
 3. Embed the fragment in your menu layout (`layouts/*.html`) directly inside
    `<tbody>`, inside `<tr><td>`, or directly in `<body>` using
    `<object type="plugin" />` (accepts `name`, `src`, or `data`; `.html` is
    appended automatically; single filenames only). You can also override layout
-   attributes (`border`, `height`/`flex`, `min-height`, `max-height`,
-   `expanded-max-height`, `align`, `data-if`, `token`/`color-token`,
-   `tint`/`tint-opacity`, `tint-color`) on `<object>` or an enclosing
-   single-plugin `<tbody>`:
+   attributes (`border`, `padding`—invalid values raise a parse error,
+   `height`/`flex`, `min-height`, `max-height`, `expanded-max-height`, `align`,
+   `overflow`, `data-if`, `token`/`color-token`, `tint`/`tint-opacity`,
+   `tint-color`) on `<object>` or an enclosing single-plugin `<tbody>`:
 
    ```html
    <object type="plugin" name="my_plugin.html" />
    ```
 
-> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd.html" />`,
-> which stays hidden until `{config_dir}/plugins/otd.html` (or
-> `defaults/plugins/otd.html`) exists. Legacy `settings.plugins` entries in
-> `bashmenu.yml` are ignored by the runtime engine (tolerated on load so older
-> configs do not fail).
+### Bundled Plugin Fragments (`defaults/plugins/`)
+
+| Fragment | Script | Refresh | Purpose |
+| :--- | :--- | :--- | :--- |
+| `otd.html` | `otd.sh` | `3600`s | Random "On This Day" historical event from `today.zenquotes.io`. |
+| `vitals.html` | `vitals.sh` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp. |
+| `weather.html` | `weather.sh` | `1800`s | Open-Meteo current conditions and daily high/low. |
+| `man-roulette.html` | `man-roulette.sh` | `3600`s | Random CLI/manpage discovery tip. |
+| `skippy-insult.html` | `skippy-insult.sh` | `1800`s | Rotating Skippy the Magnificent roast. |
+
+> **Note:** Built-in menu layouts embed `<object type="plugin" name="otd.html" />`
+> (and `menu-clock.html` / `menu-split.html` also include `weather.html`,
+> `man-roulette.html`, and `vitals.html`). Missing fragment files are skipped
+> silently. Legacy `settings.plugins` entries in `bashmenu.yml` are ignored by
+> the runtime engine (tolerated on load so older configs do not fail).
 
 ---
 

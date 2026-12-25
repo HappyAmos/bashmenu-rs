@@ -257,6 +257,9 @@ Installer script for Node.js via nvm or system package manager.
 .I scripts/ip_info.sh
 Displays current network interface IP addresses and connection status.
 .TP
+.I scripts/man-roulette.sh
+Prints a random CLI/manpage tip from \fBapropos\fR, \fBwhatis\fR on \fB$PATH\fR, or a built-in command bank.
+.TP
 .I scripts/otd.sh
 Fetches a random "On This Day" historical quote/event and link from today.zenquotes.io API using curl and jq.
 .TP
@@ -265,6 +268,9 @@ Cross-platform ping wrapper with unprivileged TCP handshake latency fallback.
 .TP
 .I scripts/serverup.sh
 Cross-platform server ping and uptime availability check script.
+.TP
+.I scripts/skippy-insult.sh
+Prints a rotating Skippy the Magnificent roast adapted to the host OS.
 .TP
 .I scripts/sso-ssh.sh
 Automates Ed25519 SSH key generation, authorization, and configuration for passwordless remote server connections.
@@ -280,6 +286,12 @@ Terminal weather radar viewer script.
 .TP
 .I scripts/unicode.sh
 Interactive Unicode Block Explorer script.
+.TP
+.I scripts/vitals.sh
+Cross-platform system vitals with rolling Unicode CPU sparkline, RAM, disk, and optional Linux thermal sensor readout (honors \fB--imperial\fR/\fB-f\fR, \fB--metric\fR/\fB-c\fR, \fBBASHMENU_UNITS\fR, and \fIuser.units\fR).
+.TP
+.I scripts/weather.sh
+Cross-platform Open-Meteo weather widget (location priority: \fIlat,lon\fR -> ZIP/postal code -> IP geolocation fallback; honors \fB--imperial\fR/\fB-f\fR, \fB--metric\fR/\fB-c\fR, \fBBASHMENU_UNITS\fR, and \fIuser.units\fR).
 .TP
 .I scripts/webopen.sh
 Cross-platform web browser launcher wrapper script. Supports --gui for graphical browsers and --tty or tty for console/terminal browsers (such as lynx, links, brow6el).
@@ -765,7 +777,7 @@ Visual screen transition effects are configured via
 Transition animation playback speed is configured via
 .I settings.transition_speed
 (fast, normal, slow, or milliseconds; default: normal).
-Modal dialog animations (animating real modal content) are configured via
+Modal dialog animations (animating real modal content on open and close, as well as the \fB<leader>\fR key chord popup) are configured via
 .I settings.modal_animation
 (zoom, explode, crt, drop, vortex, glitch, none; default: zoom).
 Modal animation playback speed is configured via
@@ -804,7 +816,7 @@ rendered on screen); use \fB<object type="banner" text="{menu.title}" />\fR or
 static \fB<td>...</td>\fR cells inside \fB<tbody>\fR to render dynamic headers
 with \fI{menu.title}\fR, \fI{menu.item}\fR, \fI{menu.data}\fR, \fI{menu.path}\fR,
 \fI{menu.shortcut}\fR, \fI{menu.index}\fR, \fI{menu.count}\fR, \fI{menu.depth}\fR,
-\fI{locale.<key>}\fR, and safe BashMenu placeholders. Static layout cells (\fB<td>...</td>\fR, \fB<p>...</p>\fR) also render BBCode and inline HTML formatting (\fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR), stripping tags for horizontal alignment and \fBwidth="auto"\fR sizing. Using \fBheight="auto"\fR uses two-tier vertical allocation: rigid sections
+\fI{locale.<key>}\fR, and safe BashMenu placeholders. Static layout cells (\fB<td>...</td>\fR, \fB<p>...</p>\fR, \fB<div>...</div>\fR, and headings) also render BBCode and inline HTML formatting (\fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR), stripping tags for horizontal alignment and \fBwidth="auto"\fR sizing, and default to \fBoverflow="wrap"\fR (measuring wrapped line counts when \fBheight="auto"\fR is used; set \fBoverflow="truncate"\fR / \fB"nowrap"\fR or \fBoverflow="marquee"\fR to opt out, while \fBdata-slot\fR cells still default to \fBtruncate\fR). Layout elements (\fB<tbody>\fR, \fB<thead>\fR, \fB<tfoot>\fR, \fB<tr>\fR, \fB<td>\fR, \fB<th>\fR, \fB<col>\fR, \fB<object>\fR, \fB<p>\fR, \fB<div>\fR, etc.) also support \fBpadding\fR (1, 2, or 4 non-negative integers: \fIn\fR, \fIv h\fR, or \fIt r b l\fR) and \fBborder="left"\fR / \fB"right"\fR column dividers (connecting to surrounding horizontal borders via themed T-junctions). Using \fBheight="auto"\fR uses two-tier vertical allocation: rigid sections
 (fixed, percent, and non-scrollable \fBheight="auto"\fR sections such as
 \fB<object type="clock" />\fR and \fB<object type="banner" />\fR at \fB1\fR row for \fBsystem\fR, \fB3\fR rows for \fBmini\fR/\fBthin\fR, \fB4\fR rows for \fBled\fR/\fBled-bold\fR/\fBblock\fR/\fBcompact\fR, or
 \fB7\fR rows for \fBtall\fR, plus \fB+1\fR for \fBclock\fR \fBdate="true"\fR, \fB#plugins\fR,
@@ -882,6 +894,13 @@ in seconds (default: 4.0; setting to 0 disables delay for instant expansion). Wh
 Maximum allowed nesting depth for linked external menus and submenus is configured via
 .I settings.max_menu_depth
 (int, default: 16, minimum: 1).
+.PP
+Default \fBuser.*\fR keys in \fIdefaults/bashmenu.yml\fR include \fIuser.units\fR
+(default \fBimperial\fR, configurable between \fBimperial\fR and \fBmetric\fR
+via Options & Settings -> "Measurement Units [{user.units}]" in
+\fIbashmenu.mnu\fR and honored by \fIvitals.sh\fR and \fIweather.sh\fR after
+CLI flags and \fBBASHMENU_UNITS\fR) and \fIuser.postal_code\fR (used by
+\fIweather.sh\fR and the Weather submenu).
 .SS Debug No-Save Mode (-N / --no-save)
 All 7 suite CLIs (\fBbashmenu\fR, \fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, \fBbmpager\fR, \fBcheat\fR) accept \fB\-N\fR / \fB\-\-no\-save\fR. It loads configured settings normally (user config, \fB\-\-local\fR, or \fB\-\-repo\fR), exports \fBBASHMENU_NO_SAVE=1\fR so every child app launched from \fBbashmenu\fR inherits it, and blocks all disk writes (configs, themes, menus, shortcuts, notebooks, \fBbashedit\fR files/swaps/personal dictionary, \fBcheat.yml\fR, and bundle export/import) with "Saving is disabled (--no-save mode active)." while allowing in-memory testing.
 .SS Configuration Bundle Export & Import (.zip)
@@ -945,7 +964,7 @@ Confirmation options and alert prompts.
 Stored in {config_dir}/shortcuts.yml (default: {defaults_dir}/shortcuts.yml) and validated via ymlcheck -s shortcuts.yml.
 .TP
 .B leader_key, leader_timeout_ms, show_leader_hint
-Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true).
+Global leader key chord prefix (default "ctrl+space"), follow-up key timeout in milliseconds (default 1500; 0 waits indefinitely), and whether to show the which-key popup overlay (default true; animates open and closed via \fIsettings.modal_animation\fR and \fIsettings.modal_animation_speed\fR).
 .TP
 .B shortcuts[]
 Ordered sequence of shortcut entries. Supported fields: key (direct combo like "F10", "ctrl+g", "alt+t" or chord "<leader> t"; F11 is reserved), description, type (builtin, command, script, editor, toast, confirm, notebook, menu, message/popup, info/imarkdown/imh/ihtml, theme_selector, layout_picker, note_layout_picker), action, command, script, file, title, message, prompt, start_dir, execution_mode (console, kitty_console, streaming, interactive), quiet, alt_buffer, window_percent (20..100), tabstop, timeout, enabled (default true), and show_in_gutter (default true in YAML; newly added entries in \fBshortcutedit\fR default to false, and opt-in <leader> chords with show_in_gutter: true render in the help gutter as \fB[<L> <KEY>]\fR).
@@ -1475,7 +1494,7 @@ HA Bash Menu runs background plugin scripts asynchronously via HTML plugin fragm
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to filename stem), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBalign\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR. When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults.
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to filename stem), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled fragments in \fIdefaults/plugins/\fR include \fIvitals.html\fR, \fIweather.html\fR, \fIman-roulette.html\fR, \fIskippy-insult.html\fR, and \fIotd.html\fR.
 .IP \(bu 2
 .B Per-Theme Overrides (widget-plugins):
 Merged layout/style attributes (from \fB<div>\fR, a collapsed \fB<tbody>\fR, and \fB<object>\fR, excluding \fBid\fR, \fBtype\fR, \fBname\fR, \fBsrc\fR, \fBdata\fR, and \fBwidth\fR) appear in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR and can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR. Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).

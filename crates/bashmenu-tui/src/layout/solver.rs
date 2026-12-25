@@ -1,7 +1,8 @@
 //! Pure 2D geometry constraint solver for compiled HTML layout templates.
 
 use super::ast::{
-    BodyDef, BorderSpec, CellDef, ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec,
+    BodyDef, BorderSpec, CellDef, Padding, ScrollMode, SectionBorder, SectionDef, SectionKind,
+    SizeSpec,
 };
 use bashmenu_core::{resolve_align, ResolvedAlign, TextDir};
 use ratatui::layout::Rect;
@@ -393,7 +394,7 @@ pub enum SolvedTreeNode<'a> {
 /// Returns the vertical row overhead required by a [`SectionBorder`].
 pub const fn section_border_vertical_overhead(border: SectionBorder) -> u16 {
     match border {
-        SectionBorder::None => 0,
+        SectionBorder::None | SectionBorder::Left | SectionBorder::Right => 0,
         SectionBorder::Top | SectionBorder::Bottom => 1,
         SectionBorder::Theme
         | SectionBorder::Single
@@ -406,6 +407,7 @@ pub const fn section_border_vertical_overhead(border: SectionBorder) -> u16 {
 pub const fn section_border_horizontal_overhead(border: SectionBorder) -> u16 {
     match border {
         SectionBorder::None | SectionBorder::Top | SectionBorder::Bottom => 0,
+        SectionBorder::Left | SectionBorder::Right => 1,
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
@@ -426,6 +428,15 @@ pub fn inset_by_section_border(rect: Rect, border: SectionBorder) -> Rect {
         SectionBorder::Bottom => {
             Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
         }
+        SectionBorder::Left => Rect::new(
+            rect.x.saturating_add(1),
+            rect.y,
+            rect.width.saturating_sub(1),
+            rect.height,
+        ),
+        SectionBorder::Right => {
+            Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
+        }
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
@@ -436,6 +447,15 @@ pub fn inset_by_section_border(rect: Rect, border: SectionBorder) -> Rect {
             rect.height.saturating_sub(2),
         ),
     }
+}
+
+/// Computes the inner content rectangle after subtracting [`Padding`].
+pub fn inset_by_padding(rect: Rect, padding: Padding) -> Rect {
+    let x = rect.x.saturating_add(padding.left.min(rect.width));
+    let y = rect.y.saturating_add(padding.top.min(rect.height));
+    let w = rect.width.saturating_sub(padding.horizontal_overhead());
+    let h = rect.height.saturating_sub(padding.vertical_overhead());
+    Rect::new(x, y, w, h)
 }
 
 /// Recursively solves a tree of [`SectionDef`]s (including nested
@@ -465,6 +485,22 @@ pub fn solve_section_tree_with_styles<'a, F>(
 where
     F: Fn(&SectionDef) -> SectionEval,
 {
+    solve_section_tree_with_width(area, sections, dir, styles, &|sec, _| eval_sec(sec))
+}
+
+/// Like [`solve_section_tree_with_styles`], passing each section's available
+/// column width (`area.width`) into `eval_sec` so `height="auto"` wrapped text
+/// and plugin blocks can measure their wrapped row height.
+pub fn solve_section_tree_with_width<'a, F>(
+    area: Rect,
+    sections: &'a [SectionDef],
+    dir: TextDir,
+    styles: Option<&crate::ResolvedThemeStyles>,
+    eval_sec: &F,
+) -> Vec<SolvedTreeNode<'a>>
+where
+    F: Fn(&SectionDef, u16) -> SectionEval,
+{
     let mut out = Vec::new();
     solve_section_tree_into(area, sections, dir, styles, eval_sec, &mut out);
     out
@@ -478,13 +514,13 @@ fn solve_section_tree_into<'a, F>(
     eval_sec: &F,
     out: &mut Vec<SolvedTreeNode<'a>>,
 ) where
-    F: Fn(&SectionDef) -> SectionEval,
+    F: Fn(&SectionDef, u16) -> SectionEval,
 {
     if area.width == 0 || area.height == 0 || sections.is_empty() {
         return;
     }
 
-    let solved = solve_vertical_sections(area, sections, |s| eval_sec(s));
+    let solved = solve_vertical_sections(area, sections, |s| eval_sec(s, area.width));
     for (sec_idx, sec_rect) in solved {
         if sec_rect.width == 0 || sec_rect.height == 0 {
             continue;
@@ -506,7 +542,10 @@ fn solve_section_tree_into<'a, F>(
                             .any(|c| c.tint.is_some() || c.tint_color.is_some())
                 });
                 if has_inner_tints {
-                    let inner = inset_by_section_border(sec_rect, sec.border);
+                    let inner = inset_by_padding(
+                        inset_by_section_border(sec_rect, sec.border),
+                        sec.padding,
+                    );
                     if inner.width > 0 && inner.height > 0 && !rows.is_empty() {
                         let has_data_for = rows.iter().any(|r| r.data_for.is_some());
                         let row_count = rows.len() as u16;
@@ -544,8 +583,9 @@ fn solve_section_tree_into<'a, F>(
                                 .iter()
                                 .any(|c| c.tint.is_some() || c.tint_color.is_some())
                             {
+                                let solved_cells_area = inset_by_padding(row_rect, row.padding);
                                 for (c_idx, cell_rect) in
-                                    solve_row_cells_2d(row_rect, &row.cells, dir, styles)
+                                    solve_row_cells_2d(solved_cells_area, &row.cells, dir, styles)
                                 {
                                     if cell_rect.width == 0 || cell_rect.height == 0 {
                                         continue;
@@ -578,7 +618,7 @@ fn solve_section_tree_into<'a, F>(
                 tint_id: sec.tint_id.as_deref(),
             });
         }
-        let inner = inset_by_section_border(sec_rect, sec.border);
+        let inner = inset_by_padding(inset_by_section_border(sec_rect, sec.border), sec.padding);
         if inner.width == 0 || inner.height == 0 {
             continue;
         }
@@ -590,12 +630,27 @@ fn solve_section_tree_into<'a, F>(
         }
 
         let row_count = rows.len() as u16;
-        let base_h = inner.height / row_count;
-        let rem_h = inner.height % row_count;
+        let total_pad_h: u16 = rows
+            .iter()
+            .map(|r| r.padding.vertical_overhead())
+            .fold(0u16, u16::saturating_add);
+        let leftover_h = inner.height.saturating_sub(total_pad_h);
+        let base_h = leftover_h / row_count;
+        let rem_h = leftover_h % row_count;
         let mut cursor_y = inner.y;
+        let max_y = inner.y.saturating_add(inner.height);
 
         for (r_idx, row) in rows.iter().enumerate() {
-            let h = base_h + if (r_idx as u16) < rem_h { 1 } else { 0 };
+            if cursor_y >= max_y {
+                break;
+            }
+            let avail_h = max_y - cursor_y;
+            let desired_h = row
+                .padding
+                .vertical_overhead()
+                .saturating_add(base_h)
+                .saturating_add(if (r_idx as u16) < rem_h { 1 } else { 0 });
+            let h = desired_h.min(avail_h);
             if h == 0 {
                 continue;
             }
@@ -613,7 +668,11 @@ fn solve_section_tree_into<'a, F>(
                 });
             }
 
-            let solved_cells = solve_row_cells_2d(row_rect, &row.cells, dir, styles);
+            let row_inner = inset_by_padding(row_rect, row.padding);
+            if row_inner.width == 0 || row_inner.height == 0 {
+                continue;
+            }
+            let solved_cells = solve_row_cells_2d(row_inner, &row.cells, dir, styles);
 
             for (c_idx, cell_rect) in solved_cells {
                 if cell_rect.width == 0 || cell_rect.height == 0 {
@@ -634,7 +693,10 @@ fn solve_section_tree_into<'a, F>(
                             rect: cell_rect,
                         });
                     }
-                    let child_area = inset_by_section_border(cell_rect, orig_cell.border);
+                    let child_area = inset_by_padding(
+                        inset_by_section_border(cell_rect, orig_cell.border),
+                        orig_cell.padding,
+                    );
                     solve_section_tree_into(
                         child_area,
                         &orig_cell.children,

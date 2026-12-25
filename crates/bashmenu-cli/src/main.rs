@@ -2009,7 +2009,22 @@ fn main() -> Result<()> {
         }
 
         // Periodic check to expire leader-key pending timeout
+        let prev_leader_rect = if modal_anim_enabled && matches!(active_modal, ActiveModal::None) {
+            shortcut_dispatcher.leader_popup_rect(area)
+        } else {
+            None
+        };
         if shortcut_dispatcher.poll_timeout() {
+            if let Some(source_rect) = prev_leader_rect {
+                let _ = guard.animate_modal_close(
+                    modal_anim,
+                    modal_anchor,
+                    source_rect,
+                    &modal_styles,
+                    modal_speed,
+                    |f| menu_view.render(f.area(), f.buffer_mut()),
+                );
+            }
             need_redraw = true;
         }
 
@@ -2107,7 +2122,9 @@ fn main() -> Result<()> {
             };
 
             let modal_grow_rect = if pending_modal_grow && modal_anim_enabled {
-                active_modal.dialog_rect(area)
+                active_modal
+                    .dialog_rect(area)
+                    .or_else(|| shortcut_dispatcher.leader_popup_rect(area))
             } else {
                 None
             };
@@ -2324,9 +2341,13 @@ fn main() -> Result<()> {
             let prev_levels = menu_view.menu_level_titles();
             let prev_scroll = menu_view.current_scroll_offset();
             let prev_in_modal = !matches!(active_modal, ActiveModal::None);
-            let prev_modal_rect = active_modal.dialog_rect(area);
+            let prev_leader_popup = !prev_in_modal && shortcut_dispatcher.is_leader_popup_visible();
+            let prev_modal_rect = active_modal
+                .dialog_rect(area)
+                .or_else(|| shortcut_dispatcher.leader_popup_rect(area));
+            let mut leader_closed_animated = false;
 
-            if !prev_in_modal {
+            if !prev_in_modal && !prev_leader_popup {
                 match ev {
                     Event::Key(key) => {
                         if key.code == KeyCode::F(1) || key.code == KeyCode::F(2) {
@@ -2395,6 +2416,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -2538,6 +2563,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -4494,6 +4523,30 @@ fn main() -> Result<()> {
                     }
                 }
                 ActiveModal::None => {
+                    macro_rules! close_leader_popup_if_needed {
+                        () => {
+                            if prev_leader_popup
+                                && !leader_closed_animated
+                                && !shortcut_dispatcher.is_leader_popup_visible()
+                            {
+                                if let Some(source_rect) = prev_modal_rect {
+                                    if modal_anim_enabled {
+                                        let _ = guard.animate_modal_close(
+                                            modal_anim,
+                                            modal_anchor,
+                                            source_rect,
+                                            &modal_styles,
+                                            modal_speed,
+                                            |f| menu_view.render(f.area(), f.buffer_mut()),
+                                        );
+                                    }
+                                }
+                                leader_closed_animated = true;
+                                need_redraw = true;
+                            }
+                        };
+                    }
+
                     let action = if let Some(act) = pending_action.take() {
                         act
                     } else {
@@ -4564,6 +4617,7 @@ fn main() -> Result<()> {
                                     MenuAction::None
                                 }
                                 ShortcutDispatchResult::Matched(entry) => {
+                                    close_leader_popup_if_needed!();
                                     if let Some(m) = entry.builtin_macro() {
                                         let will_transition = match m {
                                             "{select}" => {
@@ -4624,6 +4678,7 @@ fn main() -> Result<()> {
                                 if shortcut_dispatcher.is_leader_pending() {
                                     match shortcut_dispatcher.handle_mouse(mouse, area) {
                                         ShortcutDispatchResult::Matched(entry) => {
+                                            close_leader_popup_if_needed!();
                                             if let Some(m) = entry.builtin_macro() {
                                                 menu_view
                                                     .action_for_builtin_macro(m)
@@ -4683,6 +4738,8 @@ fn main() -> Result<()> {
                             _ => MenuAction::None,
                         }
                     };
+
+                    close_leader_popup_if_needed!();
 
                     match action {
                         MenuAction::Help => {
@@ -4957,6 +5014,10 @@ fn main() -> Result<()> {
                                 resolve_note_layout(&config, themes.get(&active_theme_name));
                             active_note_layout_name = new_note_layout.name.clone();
                             active_note_layout = new_note_layout;
+                            bashmenu_tui::init_active_modal_layouts(
+                                Some(&config.settings),
+                                themes.get(&active_theme_name),
+                            );
                             plugin_engine.trigger_html_plugins(
                                 &config,
                                 &make_macro_ctx!(&config),
@@ -6169,6 +6230,9 @@ fn main() -> Result<()> {
             let curr_levels = menu_view.menu_level_titles();
             let curr_scroll = menu_view.current_scroll_offset();
             let curr_in_modal = !matches!(active_modal, ActiveModal::None);
+            let curr_leader_popup = !curr_in_modal && shortcut_dispatcher.is_leader_popup_visible();
+            let prev_overlay = prev_in_modal || prev_leader_popup;
+            let curr_overlay = curr_in_modal || curr_leader_popup;
 
             let page_changed = prev_levels != curr_levels
                 || (curr_scroll as isize - prev_scroll as isize).abs() > 1;
@@ -6178,7 +6242,7 @@ fn main() -> Result<()> {
                 need_redraw = true;
             }
 
-            if prev_in_modal && !curr_in_modal {
+            if !leader_closed_animated && prev_overlay && !curr_overlay {
                 if let Some(source_rect) = prev_modal_rect {
                     if modal_anim_enabled {
                         let _ = guard.animate_modal_close(
@@ -6194,7 +6258,7 @@ fn main() -> Result<()> {
                 need_redraw = true;
             }
 
-            if !prev_in_modal && curr_in_modal {
+            if (!prev_overlay && curr_overlay) || (prev_leader_popup && curr_in_modal) {
                 pending_modal_grow = true;
                 need_redraw = true;
             }

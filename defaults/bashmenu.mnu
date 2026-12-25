@@ -749,6 +749,21 @@ items:
           - label: Español (España) [es_ES]
             value: es_ES
           key: settings.locale
+      - "Measurement Units [{user.units}]":
+          type: radio
+          icon: "{nf::#f2c9}"
+          action: user.units
+          prompt: "Select measurement unit system:"
+          interactive: true
+          quiet: false
+          alt_buffer: true
+          key: user.units
+          options:
+          - label: Imperial (°F, mph)
+            value: imperial
+          - label: Metric (°C, km/h)
+            value: metric
+          title: Measurement Units [{user.units}]
       - "Linux Framebuffer Support [{settings.framebuffer}]":
           type: radio
           icon: "{nf::#f2db}"
