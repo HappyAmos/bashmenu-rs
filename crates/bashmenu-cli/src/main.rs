@@ -2179,6 +2179,7 @@ fn main() -> Result<()> {
 
             if transition_effect != TransitionEffect::None {
                 guard.draw_with_transition(transition_effect, trans_speed, render_fn)?;
+                last_marquee_tick = Instant::now();
             } else {
                 guard.draw(render_fn)?;
             }
@@ -4553,20 +4554,29 @@ fn main() -> Result<()> {
                         match ev {
                             Event::Key(key) => match shortcut_dispatcher.handle_key(key) {
                                 ShortcutDispatchResult::PassThrough => {
+                                    let swallowed_by_select = key.code == KeyCode::Enter
+                                        && !menu_view.is_current_notebook()
+                                        && shortcut_dispatcher.has_active_builtin("{select}");
+                                    let swallowed_by_back =
+                                        matches!(key.code, KeyCode::Esc | KeyCode::Backspace)
+                                            && !menu_view.is_current_notebook()
+                                            && shortcut_dispatcher.has_active_builtin("{back}");
                                     let will_transition = match key.code {
                                         KeyCode::Enter => {
-                                            if let Some(item) = menu_view.selected_item() {
-                                                item.r#type == MenuItemType::Submenu
-                                                    || item.submenu.is_some()
-                                                    || item.r#type == MenuItemType::Notebook
-                                            } else {
-                                                false
-                                            }
+                                            !swallowed_by_select
+                                                && menu_view
+                                                    .selected_item()
+                                                    .is_some_and(|item| item.submenu.is_some())
                                         }
-                                        KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => {
-                                            menu_view.stack_depth() > 1
+                                        KeyCode::Esc | KeyCode::Backspace => {
+                                            !swallowed_by_back && menu_view.stack_depth() > 1
                                         }
-                                        KeyCode::PageUp | KeyCode::PageDown => true,
+                                        KeyCode::Char('q') => {
+                                            !key.modifiers.intersects(
+                                                crossterm::event::KeyModifiers::ALT
+                                                    | crossterm::event::KeyModifiers::CONTROL,
+                                            ) && menu_view.stack_depth() > 1
+                                        }
                                         _ => false,
                                     };
                                     if will_transition {
@@ -4591,15 +4601,7 @@ fn main() -> Result<()> {
                                             .contains(crossterm::event::KeyModifiers::CONTROL)
                                     {
                                         MenuAction::Exit
-                                    } else if !menu_view.is_current_notebook()
-                                        && ((key.code == KeyCode::Enter
-                                            && shortcut_dispatcher.has_active_builtin("{select}"))
-                                            || (matches!(
-                                                key.code,
-                                                KeyCode::Esc | KeyCode::Backspace
-                                            ) && shortcut_dispatcher
-                                                .has_active_builtin("{back}")))
-                                    {
+                                    } else if swallowed_by_select || swallowed_by_back {
                                         MenuAction::None
                                     } else {
                                         menu_view.handle_key_with_modifiers(key.code, key.modifiers)
@@ -4622,9 +4624,7 @@ fn main() -> Result<()> {
                                         let will_transition = match m {
                                             "{select}" => {
                                                 if let Some(item) = menu_view.selected_item() {
-                                                    item.r#type == MenuItemType::Submenu
-                                                        || item.submenu.is_some()
-                                                        || item.r#type == MenuItemType::Notebook
+                                                    item.submenu.is_some()
                                                 } else {
                                                     false
                                                 }
@@ -4713,22 +4713,23 @@ fn main() -> Result<()> {
                                     }
                                 } else {
                                     let prev_levels = menu_view.menu_level_titles();
+                                    let prev_snapshot = guard.last_drawn_buffer_clone();
                                     let act = menu_view.handle_mouse(mouse, area);
                                     let curr_levels = menu_view.menu_level_titles();
                                     if prev_levels != curr_levels {
-                                        let eff = TransitionEffect::parse(
-                                            config.settings.transition.as_deref(),
-                                        );
-                                        if eff != TransitionEffect::None
-                                            && eff != TransitionEffect::Instant
-                                        {
-                                            let _ = guard.draw_with_transition_out(
-                                                eff,
-                                                trans_speed,
-                                                |f| {
-                                                    menu_view.render(f.area(), f.buffer_mut());
-                                                },
+                                        if let Some(snap) = prev_snapshot {
+                                            let eff = TransitionEffect::parse(
+                                                config.settings.transition.as_deref(),
                                             );
+                                            if eff != TransitionEffect::None
+                                                && eff != TransitionEffect::Instant
+                                            {
+                                                let _ = guard.draw_snapshot_with_transition_out(
+                                                    eff,
+                                                    trans_speed,
+                                                    snap,
+                                                );
+                                            }
                                         }
                                     }
                                     act
@@ -5257,13 +5258,6 @@ fn main() -> Result<()> {
                             }
                         }
                         MenuAction::OpenNotebook(item) => {
-                            let eff =
-                                TransitionEffect::parse(config.settings.transition.as_deref());
-                            if eff != TransitionEffect::None && eff != TransitionEffect::Instant {
-                                let _ = guard.draw_with_transition_out(eff, trans_speed, |f| {
-                                    menu_view.render(f.area(), f.buffer_mut());
-                                });
-                            }
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -5272,6 +5266,17 @@ fn main() -> Result<()> {
                             let resolved = resolve_notebook_path(raw_path, &ctx);
                             match load_notebook(&resolved) {
                                 Ok(nb) => {
+                                    let eff = TransitionEffect::parse(
+                                        config.settings.transition.as_deref(),
+                                    );
+                                    if eff != TransitionEffect::None
+                                        && eff != TransitionEffect::Instant
+                                    {
+                                        let _ =
+                                            guard.draw_with_transition_out(eff, trans_speed, |f| {
+                                                menu_view.render(f.area(), f.buffer_mut());
+                                            });
+                                    }
                                     let sub =
                                         build_notebook_submenu(&resolved.to_string_lossy(), &nb);
                                     menu_view.push_notebook(
@@ -6240,6 +6245,7 @@ fn main() -> Result<()> {
             if page_changed {
                 pending_transition = true;
                 need_redraw = true;
+                last_marquee_tick = Instant::now();
             }
 
             if !leader_closed_animated && prev_overlay && !curr_overlay {
