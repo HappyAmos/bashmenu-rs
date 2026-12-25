@@ -102,7 +102,8 @@ fn parse_border_spec(attr: Option<&str>) -> BorderSpec {
     }
 }
 
-fn parse_section_border(attr: Option<&str>) -> SectionBorder {
+/// Parses an HTML `border` attribute value into a [`SectionBorder`].
+pub(crate) fn parse_section_border(attr: Option<&str>) -> SectionBorder {
     match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("theme") | Some("true") | Some("1") | Some("box") => SectionBorder::Theme,
         Some("single") => SectionBorder::Single,
@@ -110,6 +111,8 @@ fn parse_section_border(attr: Option<&str>) -> SectionBorder {
         Some("rounded") | Some("round") => SectionBorder::Rounded,
         Some("top") => SectionBorder::Top,
         Some("bottom") => SectionBorder::Bottom,
+        Some("left") => SectionBorder::Left,
+        Some("right") => SectionBorder::Right,
         _ => SectionBorder::None,
     }
 }
@@ -2323,5 +2326,46 @@ mod tests {
         assert!(!meta_otd3.attrs.iter().any(|(k, _)| k == "border"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parse_and_render_left_right_cell_borders() {
+        let html = r#"
+        <html><body><table>
+          <tbody>
+            <tr>
+              <td width="50%" border="right">Left</td>
+              <td width="50%" border="left">Right</td>
+            </tr>
+          </tbody>
+        </table></body></html>"#;
+        let tpl = parse_layout_template_with_dirs("lr_test", html, None, None).unwrap();
+        let SectionKind::TableBody(rows) = &tpl.body.sections[0].kind else {
+            panic!("expected TableBody");
+        };
+        assert_eq!(rows[0].cells[0].border, SectionBorder::Right);
+        assert_eq!(rows[0].cells[1].border, SectionBorder::Left);
+
+        let styles = crate::ResolvedThemeStyles::default();
+        let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 10, 3));
+        let inner_r = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 0, 5, 3),
+            SectionBorder::Right,
+            &styles,
+            &mut buf,
+        );
+        assert_eq!(inner_r, ratatui::layout::Rect::new(0, 0, 4, 3));
+        assert_eq!(buf[(4, 0)].symbol(), styles.borders.border_vertical_right);
+        assert_eq!(buf[(4, 2)].symbol(), styles.borders.border_vertical_right);
+
+        let inner_l = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(5, 0, 5, 3),
+            SectionBorder::Left,
+            &styles,
+            &mut buf,
+        );
+        assert_eq!(inner_l, ratatui::layout::Rect::new(6, 0, 4, 3));
+        assert_eq!(buf[(5, 0)].symbol(), styles.borders.border_vertical_left);
+        assert_eq!(buf[(5, 2)].symbol(), styles.borders.border_vertical_left);
     }
 }

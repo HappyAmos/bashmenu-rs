@@ -96,6 +96,10 @@ pub enum SectionBorder {
     Top,
     /// Single horizontal tee-divider drawn directly below the section (`border="bottom"`).
     Bottom,
+    /// Single vertical line drawn along the left edge (`border="left"`).
+    Left,
+    /// Single vertical line drawn along the right edge (`border="right"`).
+    Right,
 }
 
 /// Ordered logical slot inside a `<tbody id="menu">` item row (`<td data-slot="...">`).
@@ -198,7 +202,7 @@ pub struct CellDef {
     pub token: Option<String>,
     /// Active/selected theme color token (`active-token="highlight"`).
     pub active_token: Option<String>,
-    /// Optional per-cell border style (`border="theme|single|double|rounded|none"`).
+    /// Optional per-cell border style (`border="theme|single|double|rounded|top|bottom|left|right|none"`).
     pub border: SectionBorder,
     /// Optional pane title override (`title="..."`).
     pub title: Option<String>,
@@ -290,7 +294,7 @@ pub struct SectionDef {
     /// Optional number of visible siblings on each side of the centered item
     /// in carousel modes (`visible-siblings="2"` or `siblings="2"`).
     pub visible_siblings: Option<usize>,
-    /// Optional per-section border or tee-divider (`border="theme|single|double|rounded|top|bottom|none"`).
+    /// Optional per-section border or edge divider (`border="theme|single|double|rounded|top|bottom|left|right|none"`).
     pub border: SectionBorder,
     /// Optional section-level horizontal alignment (`align="left|center|right|start|end"`).
     pub align: Option<Align>,

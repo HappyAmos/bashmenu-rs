@@ -393,7 +393,7 @@ pub enum SolvedTreeNode<'a> {
 /// Returns the vertical row overhead required by a [`SectionBorder`].
 pub const fn section_border_vertical_overhead(border: SectionBorder) -> u16 {
     match border {
-        SectionBorder::None => 0,
+        SectionBorder::None | SectionBorder::Left | SectionBorder::Right => 0,
         SectionBorder::Top | SectionBorder::Bottom => 1,
         SectionBorder::Theme
         | SectionBorder::Single
@@ -406,6 +406,7 @@ pub const fn section_border_vertical_overhead(border: SectionBorder) -> u16 {
 pub const fn section_border_horizontal_overhead(border: SectionBorder) -> u16 {
     match border {
         SectionBorder::None | SectionBorder::Top | SectionBorder::Bottom => 0,
+        SectionBorder::Left | SectionBorder::Right => 1,
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
@@ -425,6 +426,15 @@ pub fn inset_by_section_border(rect: Rect, border: SectionBorder) -> Rect {
         ),
         SectionBorder::Bottom => {
             Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
+        }
+        SectionBorder::Left => Rect::new(
+            rect.x.saturating_add(1),
+            rect.y,
+            rect.width.saturating_sub(1),
+            rect.height,
+        ),
+        SectionBorder::Right => {
+            Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
         }
         SectionBorder::Theme
         | SectionBorder::Single

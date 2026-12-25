@@ -176,6 +176,15 @@ fn pane_inner_rect(rect: Rect, border: SectionBorder) -> Rect {
         SectionBorder::Bottom => {
             Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
         }
+        SectionBorder::Left => Rect::new(
+            rect.x.saturating_add(1),
+            rect.y,
+            rect.width.saturating_sub(1),
+            rect.height,
+        ),
+        SectionBorder::Right => {
+            Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
+        }
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
@@ -217,6 +226,21 @@ fn render_pane_border(
                 "─".repeat(rect.width as usize),
                 Style::default().fg(styles.inner_border),
             );
+            return;
+        }
+        SectionBorder::Left => {
+            let st = Style::default().fg(styles.inner_border);
+            for y in rect.y..rect.y.saturating_add(rect.height) {
+                buf.set_string(rect.x, y, &styles.borders.border_vertical_left, st);
+            }
+            return;
+        }
+        SectionBorder::Right => {
+            let st = Style::default().fg(styles.inner_border);
+            let right_x = rect.x + rect.width.saturating_sub(1);
+            for y in rect.y..rect.y.saturating_add(rect.height) {
+                buf.set_string(right_x, y, &styles.borders.border_vertical_right, st);
+            }
             return;
         }
         SectionBorder::Theme | SectionBorder::Single => BorderType::Plain,

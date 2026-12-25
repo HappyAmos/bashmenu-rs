@@ -288,6 +288,26 @@ pub fn render_section_border_box(
             );
             ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
         }
+        SectionBorder::Left => {
+            let st = Style::default().fg(styles.inner_border);
+            for y in rect.y..rect.y.saturating_add(rect.height) {
+                buf.set_string(rect.x, y, &styles.borders.border_vertical_left, st);
+            }
+            ratatui::layout::Rect::new(
+                rect.x.saturating_add(1),
+                rect.y,
+                rect.width.saturating_sub(1),
+                rect.height,
+            )
+        }
+        SectionBorder::Right => {
+            let st = Style::default().fg(styles.inner_border);
+            let right_x = rect.x + rect.width.saturating_sub(1);
+            for y in rect.y..rect.y.saturating_add(rect.height) {
+                buf.set_string(right_x, y, &styles.borders.border_vertical_right, st);
+            }
+            ratatui::layout::Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
+        }
         SectionBorder::Theme => {
             let border_st = Style::default()
                 .fg(styles.inner_border)
@@ -570,7 +590,9 @@ fn render_generic_leaf_cell_in_window(
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
-        | SectionBorder::Rounded => render_section_border_box(rect, cell.border, styles, buf),
+        | SectionBorder::Rounded
+        | SectionBorder::Left
+        | SectionBorder::Right => render_section_border_box(rect, cell.border, styles, buf),
     };
 
     if inner.width == 0 || inner.height == 0 {
@@ -889,7 +911,7 @@ const fn section_border_rows(border: SectionBorder) -> u16 {
         | SectionBorder::Double
         | SectionBorder::Rounded => 2,
         SectionBorder::Top | SectionBorder::Bottom => 1,
-        SectionBorder::None => 0,
+        SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
     }
 }
 
@@ -1168,6 +1190,7 @@ const fn section_border_cols(border: SectionBorder) -> u16 {
         | SectionBorder::Single
         | SectionBorder::Double
         | SectionBorder::Rounded => 2,
+        SectionBorder::Left | SectionBorder::Right => 1,
         SectionBorder::Top | SectionBorder::Bottom | SectionBorder::None => 0,
     }
 }
@@ -1544,15 +1567,7 @@ fn render_generic_layout_section_in_window(
         });
     let effective_border = plugin_id
         .and_then(|pid| styles.plugin_widget_attr(pid, "border"))
-        .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
-            "theme" | "true" => SectionBorder::Theme,
-            "single" => SectionBorder::Single,
-            "double" => SectionBorder::Double,
-            "rounded" => SectionBorder::Rounded,
-            "top" => SectionBorder::Top,
-            "bottom" => SectionBorder::Bottom,
-            _ => SectionBorder::None,
-        })
+        .map(|raw| parser::parse_section_border(Some(raw)))
         .unwrap_or(sec.border);
 
     if let Some(hr) = sec.standalone_hr() {
@@ -1596,7 +1611,9 @@ fn render_generic_layout_section_in_window(
         SectionBorder::Theme
         | SectionBorder::Single
         | SectionBorder::Double
-        | SectionBorder::Rounded => render_section_border_box(rect, effective_border, styles, buf),
+        | SectionBorder::Rounded
+        | SectionBorder::Left
+        | SectionBorder::Right => render_section_border_box(rect, effective_border, styles, buf),
     };
 
     if inner.width == 0 || inner.height == 0 {
@@ -3283,7 +3300,7 @@ pub fn solve_shortcutedit_layout(
                 | SectionBorder::Single
                 | SectionBorder::Double
                 | SectionBorder::Rounded => 2,
-                SectionBorder::None => 0,
+                SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
             };
             if border_extra > 0 {
                 if let Some(SizeSpec::Fixed(n)) = sec.max_height {

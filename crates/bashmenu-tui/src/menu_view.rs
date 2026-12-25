@@ -2281,7 +2281,7 @@ impl MenuView {
                 | SectionBorder::Double
                 | SectionBorder::Rounded => 2,
                 SectionBorder::Top | SectionBorder::Bottom => 1,
-                SectionBorder::None => 0,
+                SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
             }
         };
 
@@ -2334,15 +2334,7 @@ impl MenuView {
                     }
                 }
                 if let Some(b_raw) = styles.plugin_widget_attr(pid, "border") {
-                    eff.border = match b_raw.trim().to_ascii_lowercase().as_str() {
-                        "theme" | "true" => SectionBorder::Theme,
-                        "single" => SectionBorder::Single,
-                        "double" => SectionBorder::Double,
-                        "rounded" => SectionBorder::Rounded,
-                        "top" => SectionBorder::Top,
-                        "bottom" => SectionBorder::Bottom,
-                        _ => SectionBorder::None,
-                    };
+                    eff.border = crate::layout::parser::parse_section_border(Some(b_raw));
                 }
                 if let Some(di_raw) = styles.plugin_widget_attr(pid, "data-if") {
                     let trimmed = di_raw.trim();
@@ -2869,15 +2861,7 @@ impl MenuView {
                 let effective_border = self
                     .styles
                     .plugin_widget_attr(pid, "border")
-                    .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
-                        "theme" | "true" => SectionBorder::Theme,
-                        "single" => SectionBorder::Single,
-                        "double" => SectionBorder::Double,
-                        "rounded" => SectionBorder::Rounded,
-                        "top" => SectionBorder::Top,
-                        "bottom" => SectionBorder::Bottom,
-                        _ => SectionBorder::None,
-                    })
+                    .map(|raw| crate::layout::parser::parse_section_border(Some(raw)))
                     .unwrap_or(sec.border);
                 let tint_rect = if tint_borders || effective_border == SectionBorder::None {
                     sec_rect
@@ -4423,6 +4407,30 @@ impl MenuView {
                 );
                 buf.set_string(win.x, bot_y, &line, border_style);
                 (inner_x, sec_y, avail_w, sec_h.saturating_sub(1))
+            }
+            SectionBorder::Left => {
+                if avail_w < 2 {
+                    return (inner_x, sec_y, avail_w, sec_h);
+                }
+                for y in sec_y..sec_y.saturating_add(sec_h) {
+                    buf.set_string(inner_x, y, &borders.border_vertical_left, border_style);
+                }
+                (
+                    inner_x + 2,
+                    sec_y,
+                    avail_w.saturating_sub(2),
+                    sec_h,
+                )
+            }
+            SectionBorder::Right => {
+                if avail_w < 2 {
+                    return (inner_x, sec_y, avail_w, sec_h);
+                }
+                let right_x = inner_x + avail_w as u16 - 1;
+                for y in sec_y..sec_y.saturating_add(sec_h) {
+                    buf.set_string(right_x, y, &borders.border_vertical_right, border_style);
+                }
+                (inner_x, sec_y, avail_w.saturating_sub(2), sec_h)
             }
             SectionBorder::Theme
             | SectionBorder::Single
