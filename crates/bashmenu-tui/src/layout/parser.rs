@@ -102,10 +102,7 @@ fn parse_border_spec(attr: Option<&str>) -> BorderSpec {
     }
 }
 
-fn parse_padding_attr(
-    attrs: &[(String, String)],
-    tag: &str,
-) -> Result<Padding, LayoutParseError> {
+fn parse_padding_attr(attrs: &[(String, String)], tag: &str) -> Result<Padding, LayoutParseError> {
     if let Some(raw) = html_attr(attrs, "padding") {
         Padding::parse(raw).ok_or_else(|| {
             LayoutParseError::new(format!("invalid padding attribute on <{tag}>: '{raw}'"))
@@ -751,7 +748,8 @@ pub fn parse_layout_template_with_dirs(
                         let no_tint_or_id_conflict = (obj_id.is_none() || cell.id.is_none())
                             && (obj_tint.is_none() || cell.tint.is_none())
                             && (obj_tint_color.is_none() || cell.tint_color.is_none())
-                            && (obj_padding == Padding::default() || cell.padding == Padding::default());
+                            && (obj_padding == Padding::default()
+                                || cell.padding == Padding::default());
                         if cell.slot.is_none()
                             && cell.children.is_empty()
                             && frame.cell_text_buf.trim().is_empty()
@@ -1122,7 +1120,8 @@ pub fn parse_layout_template_with_dirs(
                         } else {
                             frame.current_tbody = Some(sec);
                             frame.current_block_tag = Some(other_tag.to_string());
-                            frame.block_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
+                            frame.block_overflow =
+                                parse_overflow_opt(html_attr(&attrs, "overflow"));
                             frame.block_text_buf.clear();
                         }
                     }

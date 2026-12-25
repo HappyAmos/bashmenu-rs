@@ -2466,44 +2466,46 @@ impl MenuView {
         // Pass 1: recursively solve the full nested HTML layout tree with #plugins
         // deferred so we measure #menu's available height first (preserving menu priority
         // over plugins while honoring EVERY nested <table>, <td>, and <tbody> in order).
-        let eval_pass1 = |sec: &crate::layout::SectionDef, avail_w: u16| -> crate::layout::SectionEval {
-            let id_lower = sec
-                .id
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            match id_lower.as_str() {
-                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
-                    crate::layout::SectionEval {
-                        visible: false,
-                        content_height: 0,
-                        expanded: false,
+        let eval_pass1 =
+            |sec: &crate::layout::SectionDef, avail_w: u16| -> crate::layout::SectionEval {
+                let id_lower = sec
+                    .id
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                match id_lower.as_str() {
+                    "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
+                        crate::layout::SectionEval {
+                            visible: false,
+                            content_height: 0,
+                            expanded: false,
+                        }
                     }
-                }
-                "menu" => crate::layout::SectionEval {
-                    visible: true,
-                    content_height: menu_intrinsic_rows.saturating_add(sec.padding.vertical_overhead()),
-                    expanded: false,
-                },
-                "active_tag" => crate::layout::SectionEval {
-                    visible: true,
-                    content_height: 1u16.saturating_add(sec.padding.vertical_overhead()),
-                    expanded: false,
-                },
-                _ => {
-                    let ch = if sec.standalone_hr().is_some() {
-                        1
-                    } else {
-                        generic_content_h(sec, avail_w)
-                    };
-                    crate::layout::SectionEval {
+                    "menu" => crate::layout::SectionEval {
                         visible: true,
-                        content_height: ch,
+                        content_height: menu_intrinsic_rows
+                            .saturating_add(sec.padding.vertical_overhead()),
                         expanded: false,
+                    },
+                    "active_tag" => crate::layout::SectionEval {
+                        visible: true,
+                        content_height: 1u16.saturating_add(sec.padding.vertical_overhead()),
+                        expanded: false,
+                    },
+                    _ => {
+                        let ch = if sec.standalone_hr().is_some() {
+                            1
+                        } else {
+                            generic_content_h(sec, avail_w)
+                        };
+                        crate::layout::SectionEval {
+                            visible: true,
+                            content_height: ch,
+                            expanded: false,
+                        }
                     }
                 }
-            }
-        };
+            };
         let solved_pass1 = crate::layout::solve_section_tree_with_width(
             content_rect,
             &content_sections,
@@ -2584,27 +2586,26 @@ impl MenuView {
             matches!(m.height, crate::layout::SizeSpec::Auto)
                 && !matches!(m.scroll, crate::layout::ScrollMode::None)
         });
-        let used_pass1_h: usize = crate::layout::solve_vertical_sections(
-            content_rect,
-            &content_sections,
-            |s| eval_pass1(s, content_rect.width),
-        )
-                .into_iter()
-                .filter_map(|(idx, rect)| {
-                    let sec = &content_sections[idx];
-                    if matches!(sec.height, crate::layout::SizeSpec::Flex(_))
-                        && !sec
-                            .id
-                            .as_deref()
-                            .is_some_and(|id| id.eq_ignore_ascii_case("menu"))
-                        && sec.find_by_id("menu").is_none()
-                    {
-                        None
-                    } else {
-                        Some(rect.height as usize)
-                    }
-                })
-                .sum();
+        let used_pass1_h: usize =
+            crate::layout::solve_vertical_sections(content_rect, &content_sections, |s| {
+                eval_pass1(s, content_rect.width)
+            })
+            .into_iter()
+            .filter_map(|(idx, rect)| {
+                let sec = &content_sections[idx];
+                if matches!(sec.height, crate::layout::SizeSpec::Flex(_))
+                    && !sec
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case("menu"))
+                    && sec.find_by_id("menu").is_none()
+                {
+                    None
+                } else {
+                    Some(rect.height as usize)
+                }
+            })
+            .sum();
         let unallocated_h = content_avail_h.saturating_sub(used_pass1_h);
         let menu_spare_h = if menu_is_flex {
             menu_plus_plugins_h.saturating_sub(menu_needed_total)
@@ -2634,45 +2635,47 @@ impl MenuView {
             0
         };
 
-        let eval_pass2 = |sec: &crate::layout::SectionDef, avail_w: u16| -> crate::layout::SectionEval {
-            let id_lower = sec
-                .id
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            match id_lower.as_str() {
-                "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
-                    crate::layout::SectionEval {
-                        visible: plugins_band_h > 0,
-                        content_height: (active_plugin_rows as u16)
+        let eval_pass2 =
+            |sec: &crate::layout::SectionDef, avail_w: u16| -> crate::layout::SectionEval {
+                let id_lower = sec
+                    .id
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                match id_lower.as_str() {
+                    "plugins" if !sec.has_nested_children() && sec.plugin_widget_id.is_none() => {
+                        crate::layout::SectionEval {
+                            visible: plugins_band_h > 0,
+                            content_height: (active_plugin_rows as u16)
+                                .saturating_add(sec.padding.vertical_overhead()),
+                            expanded: false,
+                        }
+                    }
+                    "menu" => crate::layout::SectionEval {
+                        visible: true,
+                        content_height: menu_intrinsic_rows
                             .saturating_add(sec.padding.vertical_overhead()),
                         expanded: false,
-                    }
-                }
-                "menu" => crate::layout::SectionEval {
-                    visible: true,
-                    content_height: menu_intrinsic_rows.saturating_add(sec.padding.vertical_overhead()),
-                    expanded: false,
-                },
-                "active_tag" => crate::layout::SectionEval {
-                    visible: true,
-                    content_height: 1u16.saturating_add(sec.padding.vertical_overhead()),
-                    expanded: false,
-                },
-                _ => {
-                    let ch = if sec.standalone_hr().is_some() {
-                        1
-                    } else {
-                        generic_content_h(sec, avail_w)
-                    };
-                    crate::layout::SectionEval {
+                    },
+                    "active_tag" => crate::layout::SectionEval {
                         visible: true,
-                        content_height: ch,
+                        content_height: 1u16.saturating_add(sec.padding.vertical_overhead()),
                         expanded: false,
+                    },
+                    _ => {
+                        let ch = if sec.standalone_hr().is_some() {
+                            1
+                        } else {
+                            generic_content_h(sec, avail_w)
+                        };
+                        crate::layout::SectionEval {
+                            visible: true,
+                            content_height: ch,
+                            expanded: false,
+                        }
                     }
                 }
-            }
-        };
+            };
 
         let solved_nodes = if plugins_band_h > 0 {
             crate::layout::solve_section_tree_with_width(
@@ -4446,20 +4449,10 @@ impl MenuView {
                     buf.set_string(inner_x, y, vl, border_style);
                 }
                 crate::layout::record_and_connect_vertical_border_tees(
-                    buf,
-                    inner_x,
-                    sec_y,
-                    sec_h,
-                    vl,
-                    borders,
+                    buf, inner_x, sec_y, sec_h, vl, borders,
                 );
                 // Leave a 1-column breathing-room gap inside the vertical border.
-                (
-                    inner_x + 2,
-                    sec_y,
-                    avail_w.saturating_sub(2),
-                    sec_h,
-                )
+                (inner_x + 2, sec_y, avail_w.saturating_sub(2), sec_h)
             }
             SectionBorder::Right => {
                 if avail_w < 2 {
@@ -4475,12 +4468,7 @@ impl MenuView {
                     buf.set_string(right_x, y, vr, border_style);
                 }
                 crate::layout::record_and_connect_vertical_border_tees(
-                    buf,
-                    right_x,
-                    sec_y,
-                    sec_h,
-                    vr,
-                    borders,
+                    buf, right_x, sec_y, sec_h, vr, borders,
                 );
                 (inner_x, sec_y, avail_w.saturating_sub(2), sec_h)
             }

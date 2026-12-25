@@ -542,8 +542,10 @@ fn solve_section_tree_into<'a, F>(
                             .any(|c| c.tint.is_some() || c.tint_color.is_some())
                 });
                 if has_inner_tints {
-                    let inner =
-                        inset_by_padding(inset_by_section_border(sec_rect, sec.border), sec.padding);
+                    let inner = inset_by_padding(
+                        inset_by_section_border(sec_rect, sec.border),
+                        sec.padding,
+                    );
                     if inner.width > 0 && inner.height > 0 && !rows.is_empty() {
                         let has_data_for = rows.iter().any(|r| r.data_for.is_some());
                         let row_count = rows.len() as u16;
@@ -582,12 +584,9 @@ fn solve_section_tree_into<'a, F>(
                                 .any(|c| c.tint.is_some() || c.tint_color.is_some())
                             {
                                 let solved_cells_area = inset_by_padding(row_rect, row.padding);
-                                for (c_idx, cell_rect) in solve_row_cells_2d(
-                                    solved_cells_area,
-                                    &row.cells,
-                                    dir,
-                                    styles,
-                                ) {
+                                for (c_idx, cell_rect) in
+                                    solve_row_cells_2d(solved_cells_area, &row.cells, dir, styles)
+                                {
                                     if cell_rect.width == 0 || cell_rect.height == 0 {
                                         continue;
                                     }

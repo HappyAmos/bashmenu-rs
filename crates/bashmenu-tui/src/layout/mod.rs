@@ -32,7 +32,6 @@ pub use ast::{
     SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
-pub use solver::inset_by_padding;
 pub use parser::{
     load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
     load_default_menuedit_inspector_layout, load_default_menuedit_layout, load_default_note_layout,
@@ -48,6 +47,7 @@ pub use parser::{
     BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
     BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
+pub use solver::inset_by_padding;
 pub use solver::{
     inset_by_section_border, section_border_horizontal_overhead, section_border_vertical_overhead,
     solve_inner_rect, solve_row_cells, solve_section_tree, solve_section_tree_with_styles,
@@ -1271,7 +1271,8 @@ pub fn natural_section_content_height_for_width(
         text_ctx: Option<&LayoutTextContext<'_>>,
         avail_width: Option<u16>,
     ) -> u16 {
-        let border_h = section_border_rows(cell.border).saturating_add(cell.padding.vertical_overhead());
+        let border_h =
+            section_border_rows(cell.border).saturating_add(cell.padding.vertical_overhead());
         let inner_w = avail_width.map(|w| {
             w.saturating_sub(section_border_cols(cell.border))
                 .saturating_sub(cell.padding.horizontal_overhead())
@@ -1284,10 +1285,7 @@ pub fn natural_section_content_height_for_width(
                     let child_h = match child.height {
                         SizeSpec::Fixed(n) => n.saturating_add(section_border_rows(child.border)),
                         _ => natural_section_content_height_for_width(
-                            child,
-                            styles,
-                            text_ctx,
-                            inner_w,
+                            child, styles, text_ctx, inner_w,
                         )
                         .saturating_add(section_border_rows(child.border)),
                     };
@@ -1400,7 +1398,8 @@ pub fn natural_cell_content_width_with_styles(
 ) -> Option<u16> {
     use unicode_width::UnicodeWidthStr;
 
-    let border_w = section_border_cols(cell.border).saturating_add(cell.padding.horizontal_overhead());
+    let border_w =
+        section_border_cols(cell.border).saturating_add(cell.padding.horizontal_overhead());
 
     if !cell.children.is_empty() {
         let mut max_child_w: u16 = 0;
@@ -1840,7 +1839,9 @@ fn render_generic_layout_section_in_window(
                     if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
                         expanded
                             .iter()
-                            .map(|l| measure_static_cell_rows(l, c.overflow, Some(c_inner_w), text_ctx))
+                            .map(|l| {
+                                measure_static_cell_rows(l, c.overflow, Some(c_inner_w), text_ctx)
+                            })
                             .fold(0u16, u16::saturating_add)
                     } else {
                         measure_static_cell_rows(txt, c.overflow, Some(c_inner_w), text_ctx)
@@ -5029,7 +5030,10 @@ mod note_layout_tests {
             None,
             &mut buf,
         );
-        assert!(used_wrap >= 2, "expected wrapped output >= 2 rows, got {used_wrap}");
+        assert!(
+            used_wrap >= 2,
+            "expected wrapped output >= 2 rows, got {used_wrap}"
+        );
         let used_trunc = render_styled_static_text(
             Rect::new(0, 4, 30, 1),
             r1[0].cells[0].static_text.as_deref().unwrap(),
@@ -5043,9 +5047,7 @@ mod note_layout_tests {
         assert_eq!(used_trunc, 1);
 
         // Verify width-aware height measurement allocates >= 2 rows for wrapped <p>
-        assert!(
-            natural_section_content_height_for_width(&children[0], None, None, Some(30)) >= 2
-        );
+        assert!(natural_section_content_height_for_width(&children[0], None, None, Some(30)) >= 2);
         assert_eq!(
             natural_section_content_height_for_width(&children[1], None, None, Some(30)),
             1

@@ -77,7 +77,7 @@ cleanup() {
     fi
     if (( TTY_INIT == 1 )); then
         if [[ "$RENDER_FORMAT" == "kitty" ]]; then
-            printf '\033_Ga=d,d=A,q=2\033\\'
+            printf '\033_Ga=d,d=A,q=2\033\134'
         fi
         printf "\033[?25h\033[0m"
         if [[ -n "$SAVED_STTY" ]]; then
@@ -513,10 +513,10 @@ load_frames_from_dir() {
         local esc=$'\033'
         for (( i=0; i<FRAME_COUNT; i++ )); do
             # Strip chafa's leading cursor-reservation escapes (IND/CUU) before APC
-            if [[ "${FRAMES[$i]}" == *"${esc}_G"* ]]; then
-                FRAMES[$i]="${esc}_G${FRAMES[$i]#*"${esc}_G"}"
+            if [[ "${FRAMES[i]}" == *"${esc}_G"* ]]; then
+                FRAMES[i]="${esc}_G${FRAMES[i]#*"${esc}_G"}"
             fi
-            FRAMES[$i]="${FRAMES[$i]/a=T,/a=T,C=1,q=2,}"
+            FRAMES[i]="${FRAMES[i]/a=T,/a=T,C=1,q=2,}"
         done
     fi
     (( FRAME_COUNT > 0 ))
