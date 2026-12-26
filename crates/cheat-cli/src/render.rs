@@ -91,12 +91,25 @@ pub fn build_cheat_sh_url(query: Option<&str>) -> String {
     format!("https://cheat.sh/{encoded}")
 }
 
+const WEB_CONNECT_TIMEOUT_SECS: &str = "5";
+const WEB_MAX_TIME_SECS: &str = "15";
+
 /// Fetches a cheatsheet from `https://cheat.sh` via `curl` and displays it
 /// through `bmpager` (when attached to a TTY and `force_tty` is `false`) or
 /// writes directly to stdout.
 pub fn fetch_and_display_web_cheatsheet(query: Option<&str>, force_tty: bool) {
     let url = build_cheat_sh_url(query);
-    let output = match Command::new("curl").args(["-fsSL", &url]).output() {
+    let output = match Command::new("curl")
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            WEB_CONNECT_TIMEOUT_SECS,
+            "--max-time",
+            WEB_MAX_TIME_SECS,
+            &url,
+        ])
+        .output()
+    {
         Ok(out) => out,
         Err(err) => {
             let err_str = err.to_string();

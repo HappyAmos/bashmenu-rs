@@ -243,7 +243,7 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | `vitals` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `metric`). |
 | `weather` | `1800`s | Open-Meteo current conditions and daily high/low (`lat,lon` -> ZIP/postal -> IP fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `imperial`). |
 | `man-roulette` | `3600`s | Random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
-| `skippy-insult` | `1800`s | Rotating Skippy the Magnificent roast adapted to the host OS. |
+| `sys-info` | `3600`s | Zero-dep cross-platform OS/distro, kernel + architecture, shell, editor (`$VISUAL`/`$EDITOR`), and `$TERM` summary. |
 | `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`user.git_dirs`, default `~/github`; `--dirs`, `--max` default `6`). |
 | `watchdog` | `15`s | Local TCP port and systemd/process health pills (`user.watchdog_targets` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`, or `BASHMENU_WATCHDOG_TARGETS`; `--targets`). |
 | `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`user.peers_hosts`; `--hosts`, `--max-ts` default `6`). |

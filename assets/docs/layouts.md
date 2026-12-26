@@ -49,7 +49,7 @@ the wrong screen.
      `menu-top-status.html`, `menu-carousel-v-centered.html`, and
      `menu-carousel-h-centered.html`. `menu-dashboard.html` provides a
      multi-pane dashboard with a `thin` clock, system/`vitals`/`weather`
-     header, status grid (`watchdog`, `peers`, `git-pulse`, `skippy-insult`),
+     header, status grid (`watchdog`, `peers`, `git-pulse`, `sys-info`),
      context bar, bottom-left scrolling menu (`min-height="7"`), and
      bottom-right 2×2 telemetry grid (`storage`, `top-procs`, `notes-digest`,
      `sys-alerts`).
@@ -452,7 +452,7 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
   fallback). Single folder names only—paths containing `/`, `\`, `..`, `{`, or
   `}` are rejected. Missing bundles are skipped silently. The 12 bundled
   plugins in `defaults/plugins/` are `otd`, `vitals`, `weather`,
-  `man-roulette`, `skippy-insult`, `git-pulse`, `watchdog`, `peers`, `storage`,
+  `man-roulette`, `sys-info`, `git-pulse`, `watchdog`, `peers`, `storage`,
   `top-procs`, `notes-digest`, and `sys-alerts`.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
   defaulting to the folder name when omitted). Use `{plugin_dir}` inside the

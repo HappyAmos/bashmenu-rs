@@ -243,11 +243,9 @@ pub enum ExtraLayoutItem {
     },
 }
 
-/// Returns `true` when `sym` is a horizontal border/divider stroke that can
-/// connect to a vertical cell border via a T-junction.
 /// Recorded vertical border span `(x, y_start, height, vert_glyph)` used by
-/// [`VerticalBorderSpanScope`] to connect bottom T-junctions after all
-/// horizontal borders (gutter/window/dividers) have been drawn.
+/// [`VerticalBorderSpanScope`] to connect T-junctions and 4-way crosses after
+/// all borders (gutter/window/dividers) have been drawn.
 #[derive(Debug, Clone)]
 struct VerticalBorderSpan {
     x: u16,
@@ -256,33 +254,51 @@ struct VerticalBorderSpan {
     vert_glyph: String,
 }
 
+/// Recorded horizontal border span `(x_start, y, width, horiz_glyph)` used by
+/// [`VerticalBorderSpanScope`] to connect left/right T-junctions and 4-way
+/// crosses after all vertical borders have been drawn.
+#[derive(Debug, Clone)]
+struct HorizontalBorderSpan {
+    x_start: u16,
+    y: u16,
+    width: u16,
+    horiz_glyph: String,
+}
+
 thread_local! {
     static ACTIVE_VERTICAL_SPANS: std::cell::RefCell<Option<Vec<VerticalBorderSpan>>> =
         const { std::cell::RefCell::new(None) };
+    static ACTIVE_HORIZONTAL_SPANS: std::cell::RefCell<Option<Vec<HorizontalBorderSpan>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// RAII scope guard that records `Left`/`Right` vertical border spans during a
-/// render pass and connects their T-junctions in [`Self::finish`].
+/// RAII scope guard that records `Left`/`Right` vertical border spans and
+/// `Top`/`Bottom` horizontal border spans during a render pass and connects
+/// their T-junctions and 4-way crosses in [`Self::finish`].
 pub(crate) struct VerticalBorderSpanScope;
 
 impl VerticalBorderSpanScope {
-    /// Begins recording vertical border spans on the current thread.
+    /// Begins recording border spans on the current thread.
     pub(crate) fn begin() -> Self {
         ACTIVE_VERTICAL_SPANS.with(|cell| {
+            *cell.borrow_mut() = Some(Vec::new());
+        });
+        ACTIVE_HORIZONTAL_SPANS.with(|cell| {
             *cell.borrow_mut() = Some(Vec::new());
         });
         Self
     }
 
-    /// Connects all recorded vertical border spans against `buf` using `borders`
-    /// and clears the thread-local recorder.
+    /// Connects all recorded vertical and horizontal border spans against `buf`
+    /// using `borders` and clears the thread-local recorders.
     pub(crate) fn finish(
         self,
         buf: &mut ratatui::buffer::Buffer,
         borders: &crate::borders::ResolvedWindowBorders,
     ) {
-        let spans = ACTIVE_VERTICAL_SPANS.with(|cell| cell.borrow_mut().take());
-        if let Some(spans) = spans {
+        let v_spans = ACTIVE_VERTICAL_SPANS.with(|cell| cell.borrow_mut().take());
+        let h_spans = ACTIVE_HORIZONTAL_SPANS.with(|cell| cell.borrow_mut().take());
+        if let Some(spans) = v_spans {
             for span in spans {
                 connect_vertical_border_tees(
                     buf,
@@ -294,12 +310,27 @@ impl VerticalBorderSpanScope {
                 );
             }
         }
+        if let Some(spans) = h_spans {
+            for span in spans {
+                connect_horizontal_border_tees(
+                    buf,
+                    span.x_start,
+                    span.y,
+                    span.width,
+                    &span.horiz_glyph,
+                    borders,
+                );
+            }
+        }
     }
 }
 
 impl Drop for VerticalBorderSpanScope {
     fn drop(&mut self) {
         ACTIVE_VERTICAL_SPANS.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+        ACTIVE_HORIZONTAL_SPANS.with(|cell| {
             *cell.borrow_mut() = None;
         });
     }
@@ -330,6 +361,31 @@ pub(crate) fn record_and_connect_vertical_border_tees(
     }
 }
 
+/// Records a horizontal border span if a [`VerticalBorderSpanScope`] is active
+/// on this thread, and immediately connects any already-drawn vertical borders.
+pub(crate) fn record_and_connect_horizontal_border_tees(
+    buf: &mut ratatui::buffer::Buffer,
+    x_start: u16,
+    y: u16,
+    width: u16,
+    horiz_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+) {
+    connect_horizontal_border_tees(buf, x_start, y, width, horiz_glyph, borders);
+    if !horiz_glyph.trim().is_empty() && width > 0 {
+        ACTIVE_HORIZONTAL_SPANS.with(|cell| {
+            if let Some(ref mut spans) = *cell.borrow_mut() {
+                spans.push(HorizontalBorderSpan {
+                    x_start,
+                    y,
+                    width,
+                    horiz_glyph: horiz_glyph.to_string(),
+                });
+            }
+        });
+    }
+}
+
 fn is_horizontal_border_glyph(sym: &str, borders: &crate::borders::ResolvedWindowBorders) -> bool {
     let s = sym.trim();
     matches!(s, "─" | "═" | "━" | "-")
@@ -339,9 +395,82 @@ fn is_horizontal_border_glyph(sym: &str, borders: &crate::borders::ResolvedWindo
                 || s == borders.gutter_border.trim()))
 }
 
+fn is_vertical_border_glyph(sym: &str, borders: &crate::borders::ResolvedWindowBorders) -> bool {
+    let s = sym.trim();
+    matches!(s, "│" | "║" | "┃" | "|")
+        || (!s.is_empty()
+            && (s == borders.border_vertical_left.trim()
+                || s == borders.border_vertical_right.trim()))
+}
+
+fn bottom_tee_horiz_stroke<'a>(
+    sym: &str,
+    borders: &'a crate::borders::ResolvedWindowBorders,
+) -> Option<&'a str> {
+    let s = sym.trim();
+    match s {
+        "┴" | "╨" | "┸" => Some("─"),
+        "╧" | "╩" => Some("═"),
+        "┷" | "┻" => Some("━"),
+        _ if !s.is_empty() && s == borders.bottom_tee.trim() => {
+            Some(borders.border_horizontal_bottom.trim())
+        }
+        _ => None,
+    }
+}
+
+fn top_tee_horiz_stroke<'a>(
+    sym: &str,
+    borders: &'a crate::borders::ResolvedWindowBorders,
+) -> Option<&'a str> {
+    let s = sym.trim();
+    match s {
+        "┬" | "╥" | "┰" => Some("─"),
+        "╤" | "╦" => Some("═"),
+        "┯" | "┳" => Some("━"),
+        _ if !s.is_empty() && s == borders.top_tee.trim() => {
+            Some(borders.border_horizontal_top.trim())
+        }
+        _ => None,
+    }
+}
+
+fn right_tee_vert_stroke<'a>(
+    sym: &str,
+    borders: &'a crate::borders::ResolvedWindowBorders,
+) -> Option<&'a str> {
+    let s = sym.trim();
+    match s {
+        "┤" | "╡" | "┥" => Some("│"),
+        "╢" | "╣" => Some("║"),
+        "┫" | "┨" => Some("┃"),
+        _ if !s.is_empty() && s == borders.right_tee.trim() => {
+            Some(borders.border_vertical_left.trim())
+        }
+        _ => None,
+    }
+}
+
+fn left_tee_vert_stroke<'a>(
+    sym: &str,
+    borders: &'a crate::borders::ResolvedWindowBorders,
+) -> Option<&'a str> {
+    let s = sym.trim();
+    match s {
+        "├" | "╞" | "┝" => Some("│"),
+        "╟" | "╠" => Some("║"),
+        "┣" | "┠" => Some("┃"),
+        _ if !s.is_empty() && s == borders.left_tee.trim() => {
+            Some(borders.border_vertical_right.trim())
+        }
+        _ => None,
+    }
+}
+
 /// Connects a vertical border at column `x` spanning `y_start..y_start+height`
 /// to any horizontal border glyph immediately above (`y_start - 1`) or below
-/// (`y_start + height`) using the matching themed T-junction.
+/// (`y_start + height`) using the matching themed T-junction, or upgrades an
+/// opposing T-junction (`┴` above / `┬` below) into a 4-way cross (`┼`).
 ///
 /// Preserves each existing horizontal cell's `Style` so outer window/gutter
 /// colors remain intact.
@@ -370,6 +499,13 @@ pub(crate) fn connect_vertical_border_tees(
                 let st = buf[(x, above_y)].style();
                 buf.set_string(x, above_y, tee, st);
             }
+        } else if let Some(horiz) = bottom_tee_horiz_stroke(&above_sym, borders) {
+            let cross =
+                crate::borders::ResolvedWindowBorders::resolve_cross(horiz, vert_glyph, "+");
+            if !cross.trim().is_empty() {
+                let st = buf[(x, above_y)].style();
+                buf.set_string(x, above_y, cross, st);
+            }
         }
     }
     if let Some(bot_y) = y_start.checked_add(height) {
@@ -384,6 +520,79 @@ pub(crate) fn connect_vertical_border_tees(
                 if !tee.trim().is_empty() {
                     let st = buf[(x, bot_y)].style();
                     buf.set_string(x, bot_y, tee, st);
+                }
+            } else if let Some(horiz) = top_tee_horiz_stroke(&below_sym, borders) {
+                let cross =
+                    crate::borders::ResolvedWindowBorders::resolve_cross(horiz, vert_glyph, "+");
+                if !cross.trim().is_empty() {
+                    let st = buf[(x, bot_y)].style();
+                    buf.set_string(x, bot_y, cross, st);
+                }
+            }
+        }
+    }
+}
+
+/// Connects a horizontal border at row `y` spanning `x_start..x_start+width`
+/// to any vertical border glyph immediately to its left (`x_start - 1`) or
+/// right (`x_start + width`) using the matching themed T-junction (`├` / `┤`),
+/// or upgrades an opposing T-junction (`┤` on left / `├` on right) into a
+/// 4-way cross (`┼`).
+///
+/// Preserves each existing vertical cell's `Style` so outer border colors
+/// remain intact.
+pub(crate) fn connect_horizontal_border_tees(
+    buf: &mut ratatui::buffer::Buffer,
+    x_start: u16,
+    y: u16,
+    width: u16,
+    horiz_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+) {
+    if horiz_glyph.trim().is_empty() || y < buf.area.y || y >= buf.area.bottom() || width == 0 {
+        return;
+    }
+    if x_start > buf.area.x && x_start < buf.area.right() {
+        let left_x = x_start - 1;
+        let left_sym = buf[(left_x, y)].symbol().to_string();
+        if is_vertical_border_glyph(&left_sym, borders) {
+            let tee = crate::borders::ResolvedWindowBorders::resolve_left_tee(
+                &left_sym,
+                horiz_glyph,
+                &borders.left_tee,
+            );
+            if !tee.trim().is_empty() {
+                let st = buf[(left_x, y)].style();
+                buf.set_string(left_x, y, tee, st);
+            }
+        } else if let Some(vert) = right_tee_vert_stroke(&left_sym, borders) {
+            let cross =
+                crate::borders::ResolvedWindowBorders::resolve_cross(horiz_glyph, vert, "+");
+            if !cross.trim().is_empty() {
+                let st = buf[(left_x, y)].style();
+                buf.set_string(left_x, y, cross, st);
+            }
+        }
+    }
+    if let Some(right_x) = x_start.checked_add(width) {
+        if x_start < buf.area.right() && right_x > buf.area.x && right_x < buf.area.right() {
+            let right_sym = buf[(right_x, y)].symbol().to_string();
+            if is_vertical_border_glyph(&right_sym, borders) {
+                let tee = crate::borders::ResolvedWindowBorders::resolve_right_tee(
+                    &right_sym,
+                    horiz_glyph,
+                    &borders.right_tee,
+                );
+                if !tee.trim().is_empty() {
+                    let st = buf[(right_x, y)].style();
+                    buf.set_string(right_x, y, tee, st);
+                }
+            } else if let Some(vert) = left_tee_vert_stroke(&right_sym, borders) {
+                let cross =
+                    crate::borders::ResolvedWindowBorders::resolve_cross(horiz_glyph, vert, "+");
+                if !cross.trim().is_empty() {
+                    let st = buf[(right_x, y)].style();
+                    buf.set_string(right_x, y, cross, st);
                 }
             }
         }
@@ -408,14 +617,24 @@ pub fn render_section_border_box(
     match border {
         SectionBorder::None => rect,
         SectionBorder::Top => {
+            let horiz = if styles.borders.border_horizontal_top.trim().is_empty() {
+                "─"
+            } else {
+                styles.borders.border_horizontal_top.as_str()
+            };
             buf.set_string(
                 rect.x,
                 rect.y,
-                styles
-                    .borders
-                    .border_horizontal_top
-                    .repeat(rect.width as usize),
+                horiz.repeat(rect.width as usize),
                 Style::default().fg(styles.inner_border),
+            );
+            record_and_connect_horizontal_border_tees(
+                buf,
+                rect.x,
+                rect.y,
+                rect.width,
+                horiz,
+                &styles.borders,
             );
             ratatui::layout::Rect::new(
                 rect.x,
@@ -425,14 +644,25 @@ pub fn render_section_border_box(
             )
         }
         SectionBorder::Bottom => {
+            let horiz = if styles.borders.border_horizontal_bottom.trim().is_empty() {
+                "─"
+            } else {
+                styles.borders.border_horizontal_bottom.as_str()
+            };
+            let bot_y = rect.y + rect.height.saturating_sub(1);
             buf.set_string(
                 rect.x,
-                rect.y + rect.height.saturating_sub(1),
-                styles
-                    .borders
-                    .border_horizontal_bottom
-                    .repeat(rect.width as usize),
+                bot_y,
+                horiz.repeat(rect.width as usize),
                 Style::default().fg(styles.inner_border),
+            );
+            record_and_connect_horizontal_border_tees(
+                buf,
+                rect.x,
+                bot_y,
+                rect.width,
+                horiz,
+                &styles.borders,
             );
             ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
         }
@@ -728,35 +958,7 @@ fn render_generic_leaf_cell_in_window(
 
     let inner = match cell.border {
         SectionBorder::None => rect,
-        SectionBorder::Top => {
-            buf.set_string(
-                rect.x,
-                rect.y,
-                "─".repeat(rect.width as usize),
-                Style::default().fg(styles.inner_border),
-            );
-            ratatui::layout::Rect::new(
-                rect.x,
-                rect.y.saturating_add(1),
-                rect.width,
-                rect.height.saturating_sub(1),
-            )
-        }
-        SectionBorder::Bottom => {
-            buf.set_string(
-                rect.x,
-                rect.y + rect.height.saturating_sub(1),
-                "─".repeat(rect.width as usize),
-                Style::default().fg(styles.inner_border),
-            );
-            ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
-        }
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded
-        | SectionBorder::Left
-        | SectionBorder::Right => render_section_border_box(rect, cell.border, styles, buf),
+        _ => render_section_border_box(rect, cell.border, styles, buf),
     };
     let inner = inset_by_padding(inner, cell.padding);
 
@@ -1778,35 +1980,7 @@ fn render_generic_layout_section_in_window(
 
     let inner = match effective_border {
         SectionBorder::None => rect,
-        SectionBorder::Top => {
-            buf.set_string(
-                rect.x,
-                rect.y,
-                "─".repeat(rect.width as usize),
-                Style::default().fg(styles.inner_border),
-            );
-            ratatui::layout::Rect::new(
-                rect.x,
-                rect.y.saturating_add(1),
-                rect.width,
-                rect.height.saturating_sub(1),
-            )
-        }
-        SectionBorder::Bottom => {
-            buf.set_string(
-                rect.x,
-                rect.y + rect.height.saturating_sub(1),
-                "─".repeat(rect.width as usize),
-                Style::default().fg(styles.inner_border),
-            );
-            ratatui::layout::Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
-        }
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded
-        | SectionBorder::Left
-        | SectionBorder::Right => render_section_border_box(rect, effective_border, styles, buf),
+        _ => render_section_border_box(rect, effective_border, styles, buf),
     };
     let inner = inset_by_padding(inner, sec.padding);
 
