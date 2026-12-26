@@ -1841,3 +1841,137 @@ fn test_generic_html_layout_cells_receive_live_window_dimensions() {
         "HTML layout cell must render live window dimensions (got buffer without 114x38/112x36):\n{rendered}"
     );
 }
+
+#[test]
+fn test_four_square_nested_table_connects_left_right_tees_and_center_cross() {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema};
+    use bashmenu_tui::{MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    let html = r#"<!DOCTYPE html>
+    <html>
+      <body border="theme">
+        <table width="100%" height="100%">
+          <tbody id="bottom-panel" flex="1" border="theme">
+            <tr>
+              <td width="30%" border="right">
+                <table>
+                  <tbody id="menu" flex="1" scroll="vertical">
+                    <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+                  </tbody>
+                </table>
+              </td>
+              <td id="panel-telemetry" flex="1">
+                <table>
+                  <tbody id="panel-resources" height="auto" border="bottom">
+                    <tr>
+                      <td id="panel-storage" width="50%" border="right"><p>Storage</p></td>
+                      <td id="panel-procs" flex="1"><p>Procs</p></td>
+                    </tr>
+                  </tbody>
+                  <tbody id="panel-activity" flex="1">
+                    <tr>
+                      <td id="panel-notes" width="50%" border="right"><p>Notes</p></td>
+                      <td id="panel-alerts" flex="1"><p>Alerts</p></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+
+    let tpl = parse_layout_template("four-square", html).expect("parse");
+    let mut view = MenuView::new(
+        MenuSchema {
+            title: "Four Square".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "Item 1".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo 1".to_string()),
+                    ..MenuItem::default()
+                },
+                MenuItem {
+                    label: "Item 2".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo 2".to_string()),
+                    ..MenuItem::default()
+                },
+            ],
+            ..MenuSchema::default()
+        },
+        ResolvedThemeStyles::default(),
+        false,
+        String::new(),
+    )
+    .with_layout(tpl);
+
+    let area = Rect::new(0, 0, 80, 14);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    let rows: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect();
+    let full = rows.join("\n");
+
+    // Locate the middle horizontal divider row inside the 2x2 four-square panel.
+    let mid_row = rows
+        .iter()
+        .find(|r| r.contains('├') && r.contains('┼') && r.contains('┤'))
+        .unwrap_or_else(|| {
+            panic!("expected middle 2x2 divider row with ├, ┼, and ┤, got:\n{full}")
+        });
+    assert!(
+        !mid_row.contains('┴'),
+        "center 4-way junction must be ┼, not ┴:\n{full}"
+    );
+
+    // Outer top border of #bottom-panel must have 2 top tees (menu divider + 2x2 divider).
+    let top_panel_row = rows
+        .iter()
+        .find(|r| r.contains('┌') && r.contains('┬') && r.contains('┐'))
+        .unwrap_or_else(|| panic!("expected #bottom-panel top border with ┬:\n{full}"));
+    assert_eq!(
+        top_panel_row.chars().filter(|&c| c == '┬').count(),
+        2,
+        "expected 2 top tees (menu divider + 2x2 divider):\n{full}"
+    );
+
+    // Outer bottom border of #bottom-panel must have 2 bottom tees (menu divider + 2x2 divider).
+    let bot_panel_row = rows
+        .iter()
+        .find(|r| r.contains('└') && r.contains('┴') && r.contains('┘'))
+        .unwrap_or_else(|| panic!("expected #bottom-panel bottom border with ┴:\n{full}"));
+    assert_eq!(
+        bot_panel_row.chars().filter(|&c| c == '┴').count(),
+        2,
+        "expected 2 bottom tees (menu divider + 2x2 divider):\n{full}"
+    );
+}
+
+#[test]
+fn test_resolve_cross_and_heavy_tees() {
+    use bashmenu_tui::borders::ResolvedWindowBorders;
+
+    assert_eq!(ResolvedWindowBorders::resolve_cross("─", "│", "+"), "┼");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("═", "│", "+"), "╪");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("─", "║", "+"), "╫");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("═", "║", "+"), "╬");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("━", "│", "+"), "┿");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("━", "┃", "+"), "╋");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("─", "┃", "+"), "╂");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("-", "|", "+"), "+");
+
+    assert_eq!(ResolvedWindowBorders::resolve_left_tee("┃", "━", "+"), "┣");
+    assert_eq!(ResolvedWindowBorders::resolve_right_tee("┃", "━", "+"), "┫");
+    assert_eq!(ResolvedWindowBorders::resolve_left_tee("│", "━", "+"), "┝");
+    assert_eq!(ResolvedWindowBorders::resolve_right_tee("│", "━", "+"), "┥");
+}

@@ -151,8 +151,8 @@ impl ResolvedWindowBorders {
         }
     }
 
-    /// Resolves the exact Unicode left T-junction (`├`, `╟`, `╞`, `╠`) where a
-    /// vertical outer left border (`│`/`║`) meets a horizontal stroke (`─`/`═`).
+    /// Resolves the exact Unicode left T-junction (`├`, `╟`, `╞`, `╠`, `┝`, `┣`, `┠`) where a
+    /// vertical outer left border (`│`/`║`/`┃`) meets a horizontal stroke (`─`/`═`/`━`).
     /// Falls back to `fallback` for non-standard or ASCII strokes.
     pub fn resolve_left_tee<'a>(vert_left: &str, horiz: &str, fallback: &'a str) -> &'a str {
         match (vert_left.trim(), horiz.trim()) {
@@ -160,12 +160,15 @@ impl ResolvedWindowBorders {
             ("║", "─") => "╟",
             ("│", "═") => "╞",
             ("║", "═") => "╠",
+            ("│", "━") => "┝",
+            ("┃", "━") => "┣",
+            ("┃", "─") => "┠",
             _ => fallback,
         }
     }
 
-    /// Resolves the exact Unicode right T-junction (`┤`, `╢`, `╡`, `╣`) where a
-    /// vertical outer right border (`│`/`║`) meets a horizontal stroke (`─`/`═`).
+    /// Resolves the exact Unicode right T-junction (`┤`, `╢`, `╡`, `╣`, `┥`, `┫`, `┨`) where a
+    /// vertical outer right border (`│`/`║`/`┃`) meets a horizontal stroke (`─`/`═`/`━`).
     /// Falls back to `fallback` for non-standard or ASCII strokes.
     pub fn resolve_right_tee<'a>(vert_right: &str, horiz: &str, fallback: &'a str) -> &'a str {
         match (vert_right.trim(), horiz.trim()) {
@@ -173,6 +176,9 @@ impl ResolvedWindowBorders {
             ("║", "─") => "╢",
             ("│", "═") => "╡",
             ("║", "═") => "╣",
+            ("│", "━") => "┥",
+            ("┃", "━") => "┫",
+            ("┃", "─") => "┨",
             _ => fallback,
         }
     }
@@ -205,6 +211,22 @@ impl ResolvedWindowBorders {
             ("━", "│") => "┷",
             ("━", "┃") => "┻",
             ("─", "┃") => "┸",
+            _ => fallback,
+        }
+    }
+
+    /// Resolves the exact Unicode 4-way cross junction (`┼`, `╪`, `╫`, `╬`, `┿`, `╋`, `╂`)
+    /// where a horizontal stroke (`─`/`═`/`━`) crosses a vertical stroke (`│`/`║`/`┃`).
+    /// Falls back to `fallback` for non-standard or ASCII strokes.
+    pub fn resolve_cross<'a>(horiz: &str, vert: &str, fallback: &'a str) -> &'a str {
+        match (horiz.trim(), vert.trim()) {
+            ("─", "│") => "┼",
+            ("═", "│") => "╪",
+            ("─", "║") => "╫",
+            ("═", "║") => "╬",
+            ("━", "│") => "┿",
+            ("━", "┃") => "╋",
+            ("─", "┃") => "╂",
             _ => fallback,
         }
     }
