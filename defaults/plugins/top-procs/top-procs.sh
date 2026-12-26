@@ -87,7 +87,7 @@ OUT="$(LC_NUMERIC=C ps -eo pid=,pcpu=,pmem=,comm= 2>/dev/null | LC_NUMERIC=C awk
         for (i = 5; i <= NF; i++) cmd = cmd " " $i
         sub(/^.*\//, "", cmd)
         if (pid == self || cmd == "ps" || cmd == "") next
-        printf "%06.1f\t%5.1f\t%4.1f\t%s\n", cpu, cpu, mem, cmd
+        printf "%06.1f\t%05.1f\t%04.1f\t%s\n", cpu, cpu, mem, cmd
     }
 ' | LC_NUMERIC=C sort -t$'\t' -k1,1rn | head -n "$LIMIT" | LC_NUMERIC=C awk -F'\t' '
     function escape_bb(s, out, i) {
@@ -108,7 +108,7 @@ OUT="$(LC_NUMERIC=C ps -eo pid=,pcpu=,pmem=,comm= 2>/dev/null | LC_NUMERIC=C awk
         color = "green"
         if (cpu_num >= 70) color = "red"
         else if (cpu_num >= 25) color = "yellow"
-        printf "[color=%s]%s%%[/color] [dim]MEM %s%%[/dim]  %s\n", color, cpu_s, mem_s, cmd
+        printf "[color=%s]%s%%[/color]  [dim]%s%%[/dim]  %s\n", color, cpu_s, mem_s, cmd
     }
 ')"
 
@@ -116,5 +116,6 @@ if [ -z "$OUT" ]; then
     echo "[b]Top Procs:[/b] [dim](unavailable)[/dim]"
 else
     echo "[b]Top Procs:[/b]"
+    echo "[dim]CPU     MEM    PROCESS[/dim]"
     printf '%s\n' "$OUT"
 fi
