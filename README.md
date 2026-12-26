@@ -233,7 +233,9 @@ cd bashmenu-rs
 ```
 
 The installer builds all workspace binaries in release mode and installs them
-to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). It also scans
+to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). When creating a
+fresh `bashmenu.yml` (or with `--overwrite`), it infers `user.units` from the
+system locale (`US`/`LR`/`MM` -> `imperial`; otherwise `metric`). It also scans
 `# DEPENDENCIES:` headers across bundled scripts and plugins, prints a `[+]` /
 `[!]` summary, and prompts individually (`[y/N]`) to install any missing
 runtime tools via your system package manager. Pass

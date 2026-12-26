@@ -31,8 +31,12 @@ Top-level YAML keys:
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `units` | string | `"imperial"` | Universal measurement unit system (`"imperial"` or `"metric"`), configurable in **Options & Settings** -> **Measurement Units [{user.units}]** and honored by `vitals` and `weather` plugins (after CLI flags and `BASHMENU_UNITS`). |
+| `units` | string | `"metric"` | Universal measurement unit system (`"metric"` or `"imperial"`), configurable in **Options & Settings** -> **Measurement Units [{user.units}]** and honored by `vitals`, `weather`, and `gpu` plugins. Precedence: CLI flag > `BASHMENU_UNITS` > `user.units` > POSIX locale inference (`LC_ALL`/`LC_MEASUREMENT`/`LANG` territory `US`/`LR`/`MM` -> `imperial`) > `metric`. |
 | `postal_code` | string | `""` | Optional ZIP/postal code or location string read by the `weather` plugin and the **Weather** submenu. |
+
+`install.sh` infers `user.units` from the system locale when creating a fresh
+`bashmenu.yml` (or during `--overwrite`), and `BashMenuConfig::sanitize()`
+backfills missing, `null`, or blank `user.units` values using the same rule.
 
 Optional `user` keys read by bundled plugins (not populated in
 `defaults/bashmenu.yml`):
@@ -151,7 +155,7 @@ version: "0.0.1"
 theme: dracula
 user:
   postal_code: "10001"
-  units: imperial
+  units: metric
 settings:
   use_nerd_fonts: true
   marquee_speed: normal

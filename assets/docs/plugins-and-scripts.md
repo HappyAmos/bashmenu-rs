@@ -270,7 +270,7 @@ legacy flat `plugins/<name>.html` fallback).
    <object type="plugin" name="my_plugin" />
    ```
 
-### Bundled Plugin Bundles (`defaults/plugins/`, 12 total)
+### Bundled Plugin Bundles (`defaults/plugins/`, 14 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 `<name>.sh`:
@@ -278,15 +278,17 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | Bundle | Refresh | Config / Notes |
 | :--- | :--- | :--- |
 | `otd` | `3600`s | Random "On This Day" historical event from `today.zenquotes.io`. |
-| `vitals` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `metric`). |
-| `weather` | `1800`s | Open-Meteo current conditions and daily high/low (`lat,lon` -> ZIP/postal -> IP fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `imperial`). |
+| `vitals` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp (CLI flag > `BASHMENU_UNITS` > `user.units` > locale `US`/`LR`/`MM` -> `imperial` > `metric`). |
+| `weather` | `1800`s | Open-Meteo current conditions and daily high/low (`lat,lon` -> ZIP/postal -> IP fallback; CLI flag > `BASHMENU_UNITS` > `user.units` > locale `US`/`LR`/`MM` -> `imperial` > `metric`). |
+| `memory` | `5`s | Zero-dep cross-platform RAM, page cache, and swap usage bars (8-cell green/yellow/red RAM & Swap bars + cyan Cache bar; Linux `/proc/meminfo`, macOS `sysctl`/`vm_stat`, `free -m` fallback). |
+| `gpu` | `5`s | Zero-required-dep GPU utilization, VRAM, and temperature monitor (NVIDIA `nvidia-smi`, AMD/Intel Linux `/sys/class/drm` sysfs with optional `lspci`, macOS `ioreg`, headless fallback; honors unified `user.units` / locale precedence for `°C`/`°F`). |
 | `man-roulette` | `3600`s | Random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
 | `sys-info` | `3600`s | Zero-dep cross-platform OS/distro, kernel + architecture, shell, editor (`$VISUAL`/`$EDITOR`), and `$TERM` summary. |
 | `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`user.git_dirs`, default `~/github`; `--dirs`, `--max` default `6`). |
 | `watchdog` | `15`s | Local TCP port and systemd/process health pills (`user.watchdog_targets` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`, or `BASHMENU_WATCHDOG_TARGETS`; `--targets`). |
 | `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`user.peers_hosts`; `--hosts`, `--max-ts` default `6`). |
 | `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`user.storage_limit`, default `5`; `--limit`). |
-| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`user.top_procs_limit`, default `4`; `--limit`). |
+| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot with dimmed `CPU     MEM    PROCESS` header and zero-padded `%05.1f%%` CPU / `%04.1f%%` MEM alignment (`user.top_procs_limit`, default `4`; `--limit`). |
 | `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`user.notes_digest_file`, `user.notes_digest_note` default `Testing Checklist`, `user.notes_digest_limit` default `4`; `--file`, `--note`, `--limit`). |
 | `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `user.sys_alerts_limit`, default `3`; `--limit`). |
 

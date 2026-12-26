@@ -33,7 +33,7 @@ specification, or feature guide.
 | [layouts.md](layouts.md) | HTML Layouts Reference | All 19 app and modal layout types, valid tags, attributes (`border="left\|right"`, `padding`, default text wrapping), `<object type="clock" />` / `<object type="banner" />`, `<hr length="window" />`, and `height="auto"`. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
 | [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
-| [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and 12 plugin folder bundles. |
+| [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and 14 plugin folder bundles. |
 
 ---
 
