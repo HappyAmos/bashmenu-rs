@@ -2761,6 +2761,71 @@ impl MenuView {
             self.layout.body.tint_color.as_deref(),
         );
 
+        let layout_marquee_overflow = std::cell::Cell::new(false);
+        let safe_macro_ctx = macro_ctx.clone().with_allow_command_macros(false);
+        let sel_item_for_ctx = level
+            .items
+            .get(level.selected_idx)
+            .filter(|it| !it.is_divider());
+        let (ctx_menu_item, ctx_menu_data) = if let Some(it) = sel_item_for_ctx {
+            let expanded = interpolate_placeholders(&it.label, &macro_ctx);
+            let (left, right_bracket) = split_label_brackets(&expanded);
+            let clean_item = crate::bbcode::strip_bbcode(left).trim().to_string();
+            let clean_data = crate::bbcode::strip_bbcode(Self::strip_outer_brackets(right_bracket))
+                .trim()
+                .to_string();
+            (clean_item, clean_data)
+        } else {
+            (String::new(), String::new())
+        };
+        let ctx_menu_title =
+            crate::bbcode::strip_bbcode(&interpolate_placeholders(&level.title, &macro_ctx))
+                .trim()
+                .to_string();
+        let ctx_menu_path = self
+            .stack
+            .iter()
+            .map(|lvl| {
+                crate::bbcode::strip_bbcode(&interpolate_placeholders(&lvl.title, &macro_ctx))
+                    .trim()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(" > ");
+        let ctx_selectable_count = level.items.iter().filter(|it| !it.is_divider()).count();
+        let ctx_selected_ordinal = if sel_item_for_ctx.is_some() {
+            level
+                .items
+                .iter()
+                .take(level.selected_idx + 1)
+                .filter(|it| !it.is_divider())
+                .count()
+        } else {
+            0
+        };
+        let ctx_menu_shortcut = if ctx_selected_ordinal > 0 {
+            self.format_shortcut_key(Some(ctx_selected_ordinal), true)
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let layout_text_ctx = crate::layout::LayoutTextContext {
+            menu_title: Some(ctx_menu_title),
+            menu_item: Some(ctx_menu_item),
+            menu_data: Some(ctx_menu_data),
+            menu_path: Some(ctx_menu_path),
+            menu_shortcut: Some(ctx_menu_shortcut),
+            menu_index: Some(ctx_selected_ordinal),
+            menu_count: Some(ctx_selectable_count),
+            menu_depth: Some(self.stack.len().saturating_sub(1)),
+            macro_ctx: Some(&safe_macro_ctx),
+            plugin_outputs: Some(&self.plugin_outputs),
+            marquee_offset: self.marquee_tracker.offset,
+            marquee_char: Some(&self.styles.marquee_char),
+            marquee_gap: Some(self.styles.marquee_gap),
+            marquee_overflow: Some(&layout_marquee_overflow),
+        };
+
         for node in solved_nodes {
             let (sec, node_rect) = match node {
                 crate::layout::SolvedTreeNode::LeafCell {
@@ -2769,13 +2834,14 @@ impl MenuView {
                     section_token,
                     rect,
                 } => {
-                    crate::layout::render_generic_leaf_cell(
+                    crate::layout::render_generic_leaf_cell_with_context(
                         rect,
                         cell,
                         row_token,
                         section_token,
                         dir,
                         &self.styles,
+                        Some(&layout_text_ctx),
                         buf,
                     );
                     push_tint_region(
@@ -3508,71 +3574,6 @@ impl MenuView {
                     } else {
                         let sec_rect =
                             Rect::new(sec_inner_x, cur_y, sec_avail_w as u16, clamped_h as u16);
-                        let sel_item = level
-                            .items
-                            .get(level.selected_idx)
-                            .filter(|it| !it.is_divider());
-                        let (menu_item_text, menu_data_text) = if let Some(it) = sel_item {
-                            let expanded = interpolate_placeholders(&it.label, &macro_ctx);
-                            let (left, right_bracket) = split_label_brackets(&expanded);
-                            let clean_item = crate::bbcode::strip_bbcode(left).trim().to_string();
-                            let clean_data = crate::bbcode::strip_bbcode(
-                                Self::strip_outer_brackets(right_bracket),
-                            )
-                            .trim()
-                            .to_string();
-                            (clean_item, clean_data)
-                        } else {
-                            (String::new(), String::new())
-                        };
-                        let menu_title_text = crate::bbcode::strip_bbcode(
-                            &interpolate_placeholders(&level.title, &macro_ctx),
-                        )
-                        .trim()
-                        .to_string();
-                        let menu_path_text = self
-                            .stack
-                            .iter()
-                            .map(|lvl| {
-                                crate::bbcode::strip_bbcode(&interpolate_placeholders(
-                                    &lvl.title, &macro_ctx,
-                                ))
-                                .trim()
-                                .to_string()
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" > ");
-                        let selectable_count =
-                            level.items.iter().filter(|it| !it.is_divider()).count();
-                        let selected_ordinal = if sel_item.is_some() {
-                            level
-                                .items
-                                .iter()
-                                .take(level.selected_idx + 1)
-                                .filter(|it| !it.is_divider())
-                                .count()
-                        } else {
-                            0
-                        };
-                        let menu_shortcut_text = if selected_ordinal > 0 {
-                            self.format_shortcut_key(Some(selected_ordinal), true)
-                                .unwrap_or_default()
-                        } else {
-                            String::new()
-                        };
-                        let safe_macro_ctx = macro_ctx.clone().with_allow_command_macros(false);
-                        let layout_text_ctx = crate::layout::LayoutTextContext {
-                            menu_title: Some(menu_title_text),
-                            menu_item: Some(menu_item_text),
-                            menu_data: Some(menu_data_text),
-                            menu_path: Some(menu_path_text),
-                            menu_shortcut: Some(menu_shortcut_text),
-                            menu_index: Some(selected_ordinal),
-                            menu_count: Some(selectable_count),
-                            menu_depth: Some(self.stack.len().saturating_sub(1)),
-                            macro_ctx: Some(&safe_macro_ctx),
-                            plugin_outputs: Some(&self.plugin_outputs),
-                        };
                         let mut cell_hits = Vec::new();
                         crate::layout::render_generic_layout_section_with_hits(
                             sec_rect,
@@ -3660,6 +3661,9 @@ impl MenuView {
             self.hit_map.push(rect, HitTarget::MenuItem(idx));
         }
 
+        if layout_marquee_overflow.get() {
+            marquee_overflow = true;
+        }
         self.has_marquee_overflow = marquee_overflow;
 
         // Record gutter hit regions
