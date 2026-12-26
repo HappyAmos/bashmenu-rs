@@ -888,11 +888,15 @@ Maximum allowed nesting depth for linked external menus and submenus is configur
 (int, default: 16, minimum: 1).
 .PP
 Default \fBuser.*\fR keys in \fIdefaults/bashmenu.yml\fR include \fIuser.units\fR
-(default \fBimperial\fR, configurable between \fBimperial\fR and \fBmetric\fR
+(default \fBmetric\fR, configurable between \fBmetric\fR and \fBimperial\fR
 via Options & Settings -> "Measurement Units [{user.units}]" in
-\fIbashmenu.mnu\fR and honored by \fIvitals.sh\fR and \fIweather.sh\fR after
-CLI flags and \fBBASHMENU_UNITS\fR) and \fIuser.postal_code\fR (used by
-\fIweather.sh\fR and the Weather submenu).
+\fIbashmenu.mnu\fR and honored by \fIvitals\fR, \fIweather\fR, and \fIgpu\fR
+plugins with precedence: CLI flag > \fBBASHMENU_UNITS\fR > \fIuser.units\fR >
+POSIX locale inference (\fILC_ALL\fR/\fILC_MEASUREMENT\fR/\fILANG\fR territory
+\fBUS\fR/\fBLR\fR/\fBMM\fR -> \fBimperial\fR) > \fBmetric\fR; seeded by
+\fIinstall.sh\fR on fresh config/\fB\-\-overwrite\fR and backfilled by
+\fIBashMenuConfig::sanitize()\fR when missing or blank) and
+\fIuser.postal_code\fR (used by \fIweather\fR and the Weather submenu).
 .SS Debug No-Save Mode (-N / --no-save)
 All 7 suite CLIs (\fBbashmenu\fR, \fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, \fBbmpager\fR, \fBcheat\fR) accept \fB\-N\fR / \fB\-\-no\-save\fR. It loads configured settings normally (user config, \fB\-\-local\fR, or \fB\-\-repo\fR), exports \fBBASHMENU_NO_SAVE=1\fR so every child app launched from \fBbashmenu\fR inherits it, and blocks all disk writes (configs, themes, menus, shortcuts, notebooks, \fBbashedit\fR files/swaps/personal dictionary, \fBcheat.yml\fR, and bundle export/import) with "Saving is disabled (--no-save mode active)." while allowing in-memory testing.
 .SS Configuration Bundle Export & Import (.zip)
@@ -1486,7 +1490,7 @@ HA Bash Menu runs background plugin scripts asynchronously via self-contained pl
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, and \fIsys-alerts\fR.
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, and \fIsys-alerts\fR.
 .IP \(bu 2
 .B Per-Theme Overrides (widget-plugins):
 Merged layout/style attributes (from \fB<div>\fR, a collapsed \fB<tbody>\fR, and \fB<object>\fR, excluding \fBid\fR, \fBtype\fR, \fBname\fR, \fBsrc\fR, \fBdata\fR, and \fBwidth\fR) appear in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR and can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR. Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).

@@ -50,7 +50,8 @@ for arg in "$@"; do
     esac
 done
 
-# Unit priority: 1) CLI flag  2) BASHMENU_UNITS  3) bashmenu.yml user.units  4) imperial
+# Unit priority: 1) CLI flag  2) BASHMENU_UNITS  3) bashmenu.yml user.units
+#                4) system locale (US/LR/MM -> imperial)  5) metric
 if [ -z "$UNIT" ] && [ -n "${BASHMENU_UNITS:-}" ]; then
     case "$(printf '%s' "$BASHMENU_UNITS" | tr '[:upper:]' '[:lower:]')" in
         metric|celsius|c) UNIT="celsius"; UNIT_SYM="°C" ;;
@@ -82,8 +83,17 @@ if [ -z "$UNIT" ]; then
         esac
     fi
 fi
-: "${UNIT:=fahrenheit}"
-: "${UNIT_SYM:=°F}"
+if [ -z "$UNIT" ]; then
+    _loc="${LC_ALL:-${LC_MEASUREMENT:-${LANG:-}}}"
+    _loc="${_loc%%.*}"
+    _loc="${_loc%%@*}"
+    case "$_loc" in
+        *_[uU][sS]|*-[uU][sS]|*_[lL][rR]|*-[lL][rR]|*_[mM][mM]|*-[mM][mM])
+            UNIT="fahrenheit"; UNIT_SYM="°F" ;;
+        *)
+            UNIT="celsius"; UNIT_SYM="°C" ;;
+    esac
+fi
 
 atomic_write() {
     local target="$1" content="$2" tmp

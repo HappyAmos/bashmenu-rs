@@ -450,10 +450,10 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
   `defaults/plugins/<name>/`. Inside each folder it loads `<name>.html`,
   falling back to `index.html` (there is no legacy flat `plugins/<name>.html`
   fallback). Single folder names only—paths containing `/`, `\`, `..`, `{`, or
-  `}` are rejected. Missing bundles are skipped silently. The 12 bundled
-  plugins in `defaults/plugins/` are `otd`, `vitals`, `weather`,
-  `man-roulette`, `sys-info`, `git-pulse`, `watchdog`, `peers`, `storage`,
-  `top-procs`, `notes-digest`, and `sys-alerts`.
+  `}` are rejected. Missing bundles are skipped silently. The 14 bundled
+  plugins in `defaults/plugins/` are `otd`, `vitals`, `weather`, `memory`,
+  `gpu`, `man-roulette`, `sys-info`, `git-pulse`, `watchdog`, `peers`,
+  `storage`, `top-procs`, `notes-digest`, and `sys-alerts`.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
   defaulting to the folder name when omitted). Use `{plugin_dir}` inside the
   fragment to reference scripts bundled in the same folder:

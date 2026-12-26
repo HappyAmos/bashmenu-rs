@@ -319,7 +319,10 @@ cd bashmenu-rs
 ```
 
 `./install.sh` builds all nine workspace binaries in release mode and
-installs them to `~/.local/bin` (or `/usr/local/bin` as root). Afterward, it
+installs them to `~/.local/bin` (or `/usr/local/bin` as root). When creating a
+fresh `bashmenu.yml` (or during `--overwrite`), it infers `user.units` from the
+system locale (`LC_ALL`/`LC_MEASUREMENT`/`LANG` territory `US`/`LR`/`MM` ->
+`imperial`; otherwise `metric`). Afterward, it
 scans `# DEPENDENCIES:` headers across `defaults/scripts/*.sh` and
 `defaults/plugins/*/*.sh`, displays a `[+]` / `[!]` summary (with "used by"
 attribution), and prompts individually (`[y/N]`) to install missing tools
