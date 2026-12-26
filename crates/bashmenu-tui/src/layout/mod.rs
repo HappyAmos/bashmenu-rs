@@ -27,9 +27,9 @@ pub use modal_layouts::{
 };
 
 pub use ast::{
-    ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta, GutterLayoutMode, HrDef,
-    LayoutTemplate, MenuSlotKind, OverflowMode, Padding, PluginWidgetMeta, RowTemplate, ScrollMode,
-    SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
+    is_plugin_var_valid_attr, ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta,
+    GutterLayoutMode, HrDef, LayoutTemplate, MenuSlotKind, OverflowMode, Padding, PluginWidgetMeta,
+    RowTemplate, ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{

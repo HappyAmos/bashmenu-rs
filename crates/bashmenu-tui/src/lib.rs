@@ -89,6 +89,7 @@ pub use layout::{
     HitMap, HitTarget, HrDef, LayoutParseError, LayoutTemplate, LayoutTextContext,
     MenuEditInspectorGeometry, MenuEditLayoutGeometry, ModalEvalFlags, ModalLayoutGeometry,
     ModalLayoutKind, NoteLayoutGeometry, OverflowMode, Padding, PluginWidgetMeta, RowTemplate,
+    is_plugin_var_valid_attr,
     ScrollMode, SectionBorder, SectionDef, SectionEval, SectionKind, ShortcutEditLayoutGeometry,
     SizeSpec, SolvedTreeNode, ThemeEditLayoutGeometry, TintableRegionMeta,
     BUILTIN_DEFAULT_BASHEDIT_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT,

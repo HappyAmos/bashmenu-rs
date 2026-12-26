@@ -468,6 +468,18 @@ pub struct TintableRegionMeta {
     pub default_color: Option<String>,
 }
 
+/// Returns `true` when `attr` is a plugin variable validation metadata attribute
+/// (`data-<name>-valid`, case-insensitive, with a non-empty `<name>`).
+pub fn is_plugin_var_valid_attr(attr: &str) -> bool {
+    let lower = attr.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("data-") {
+        if let Some(name) = rest.strip_suffix("-valid") {
+            return !name.is_empty();
+        }
+    }
+    false
+}
+
 /// Metadata for an `<object type="plugin" ... />` fragment discovered in a [`LayoutTemplate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginWidgetMeta {
@@ -536,7 +548,7 @@ impl LayoutTemplate {
             let mut vars = std::collections::BTreeMap::new();
             for (k, v) in &pw.attrs {
                 let lower = k.trim().to_ascii_lowercase();
-                if lower == "data-if" {
+                if lower == "data-if" || is_plugin_var_valid_attr(&lower) {
                     continue;
                 }
                 if let Some(var_name) = lower.strip_prefix("data-") {
@@ -548,7 +560,7 @@ impl LayoutTemplate {
             if let Some(cfg) = theme_cfg {
                 for (k, v) in &cfg.attrs {
                     let lower = k.trim().to_ascii_lowercase();
-                    if lower == "data-if" {
+                    if lower == "data-if" || is_plugin_var_valid_attr(&lower) {
                         continue;
                     }
                     if let Some(var_name) = lower.strip_prefix("data-") {
@@ -1046,7 +1058,9 @@ mod tests {
                 attrs: vec![
                     ("refresh".to_string(), "10".to_string()),
                     ("data-limit".to_string(), "4".to_string()),
+                    ("data-limit-valid".to_string(), "1..20".to_string()),
                     ("data-sort".to_string(), "cpu".to_string()),
+                    ("data-sort-valid".to_string(), "cpu,mem".to_string()),
                     ("data-if".to_string(), "always".to_string()),
                 ],
                 scripts: vec![
@@ -1074,5 +1088,7 @@ mod tests {
         assert_eq!(cmds[0].vars.get("limit").map(String::as_str), Some("8"));
         assert_eq!(cmds[0].vars.get("sort").map(String::as_str), Some("cpu"));
         assert!(!cmds[0].vars.contains_key("if"));
+        assert!(!cmds[0].vars.contains_key("limit-valid"));
+        assert!(!cmds[0].vars.contains_key("sort-valid"));
     }
 }
