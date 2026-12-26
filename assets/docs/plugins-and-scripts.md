@@ -270,6 +270,40 @@ legacy flat `plugins/<name>.html` fallback).
    <object type="plugin" name="my_plugin" />
    ```
 
+<a id="plugin-variables"></a>
+### Plugin Variables (`data-*` & `data-*-valid`)
+
+Declare configurable plugin parameters as HTML5 `data-<name>="..."` attributes
+on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
+
+```html
+<div id="top-procs" height="auto" token="text" refresh="10"
+     data-limit="4" data-limit-valid="1..20"
+     data-sort="cpu" data-sort-valid="cpu,mem">
+  <p>{plugin:{plugin_dir}/top-procs.sh --limit {var:limit} --sort {var:sort}}</p>
+</div>
+```
+
+- **How values reach your script:** BashMenu resolves each variable using
+  `widget-plugins.<id>` (theme) > `<object type="plugin" ... />` (layout) >
+  fragment `<div>` default, invalidating the plugin cache immediately on
+  change. Values are delivered in two ways:
+  1. `{var:<name>}` inside `{plugin:...}` (POSIX single-quote escaped; defaults
+     to `''` when unset).
+  2. `BASHMENU_PLUGIN_<UPPER_SNAKE>` environment variables (lowercase variable
+     name without `data-`, hyphens converted to `_`, uppercased).
+- **Optional `data-<name>-valid` constraints:** Add a sibling
+  `data-<name>-valid="..."` attribute to constrain editing in `themeedit`.
+  These metadata attributes are hidden from the `themeedit` sidebar, the `(N)`
+  badge count, and the runtime environment:
+  - **Choice list (`"cpu,mem"` or `"cpu:CPU %,mem:Memory %"`):** Opens
+    `RadioModal` on `Enter` and supports inline `[-]` / `[+]` cycling.
+  - **Integer range (`"1..20"`, `"0..100:5"`, `"-10..10:2"`):** Inline `[-]` /
+    `[+]` stepping plus a range-validated `InputModal` (default step `1`).
+  - **Float range (`"0.0..1.0"`, `"0.0..1.0:0.25"`):** Inline `[-]` / `[+]`
+    stepping plus a range-validated `InputModal` (default step inferred from
+    decimal precision).
+
 ### Bundled Plugin Bundles (`defaults/plugins/`, 14 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
@@ -284,13 +318,13 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | `gpu` | `5`s | Zero-required-dep GPU utilization, VRAM, and temperature monitor (NVIDIA `nvidia-smi`, AMD/Intel Linux `/sys/class/drm` sysfs with optional `lspci`, macOS `ioreg`, headless fallback; honors unified `user.units` / locale precedence for `°C`/`°F`). |
 | `man-roulette` | `3600`s | Random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
 | `sys-info` | `3600`s | Zero-dep cross-platform OS/distro, kernel + architecture, shell, editor (`$VISUAL`/`$EDITOR`), and `$TERM` summary. |
-| `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`user.git_dirs`, default `~/github`; `--dirs`, `--max` default `6`). |
-| `watchdog` | `15`s | Local TCP port and systemd/process health pills (`user.watchdog_targets` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`, or `BASHMENU_WATCHDOG_TARGETS`; `--targets`). |
-| `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`user.peers_hosts`; `--hosts`, `--max-ts` default `6`). |
-| `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`user.storage_limit`, default `5`; `--limit`). |
-| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot with dimmed `CPU     MEM    PROCESS` header and zero-padded `%05.1f%%` CPU / `%04.1f%%` MEM alignment (`user.top_procs_limit`, default `4`; `--limit`). |
-| `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`user.notes_digest_file`, `user.notes_digest_note` default `Testing Checklist`, `user.notes_digest_limit` default `4`; `--file`, `--note`, `--limit`). |
-| `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `user.sys_alerts_limit`, default `3`; `--limit`). |
+| `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`data-dirs="~/github"`, `data-max="6"`, `data-max-valid="1..20"`). |
+| `watchdog` | `15`s | Local TCP port and systemd/process health pills (`data-targets="ssh:22,docker:svc,tailscaled:svc"` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`). |
+| `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`data-hosts=""`, `data-max-ts="6"`, `data-max-ts-valid="1..20"`). |
+| `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`data-limit="5"`, `data-limit-valid="1..20"`). |
+| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`--sort cpu\|mem`, with `memory`/`ram`/`rss` sorting by exact integer RSS KiB; dimmed `CPU     MEM      RAM  PROCESS` header, zero-padded `%05.1f%%`/`%04.1f%%` and fixed-width `K`/`M`/`G`/`T` RSS columns; `data-limit="4"`, `data-limit-valid="1..20"`, `data-sort="cpu"`, `data-sort-valid="cpu,mem"`). |
+| `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
+| `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `data-limit="3"`, `data-limit-valid="1..15"`). |
 
 > **Note:** Built-in menu layouts embed `<object type="plugin" name="otd" />`
 > (and `menu-clock.html`, `menu-split.html`, and `menu-dashboard.html` embed

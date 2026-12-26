@@ -83,6 +83,11 @@ support, localization, and layout flexibility:
   modal layout families (7 app + 12 modal in `defaults/layouts/*.html`),
   refine `data-slot` and `<object>` ergonomics, and strengthen `ymlcheck -H`
   authoring feedback. See [HTML Layouts Reference](assets/docs/layouts.md).
+- **`{var:<name>}` parameters in Interactive Markdown & HTML (`[IMH]`) SPAs:**
+  Extend `{var:<name>}` (page-level read-only/default parameters declared via
+  YAML frontmatter, `<body data-*>`, or caller/menu-item arguments) to `[IMH]`
+  single-page apps, complementing the existing mutable `{id:<name>}`
+  form-widget namespace.
 
 ---
 

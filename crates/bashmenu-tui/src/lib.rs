@@ -63,9 +63,9 @@ pub use layout::{
     build_themeedit_layout_picker_modal, canonical_layout_token_key,
     discover_valid_bashedit_layouts, discover_valid_menu_layouts, discover_valid_menuedit_layouts,
     discover_valid_modal_layouts, discover_valid_note_layouts, discover_valid_shortcutedit_layouts,
-    discover_valid_themeedit_layouts, init_active_modal_layouts, layout_tokens_for_color_key,
-    load_bashedit_layout_with_fallback, load_default_bashedit_layout, load_default_menu_layout,
-    load_default_menuedit_inspector_layout, load_default_menuedit_layout,
+    discover_valid_themeedit_layouts, init_active_modal_layouts, is_plugin_var_valid_attr,
+    layout_tokens_for_color_key, load_bashedit_layout_with_fallback, load_default_bashedit_layout,
+    load_default_menu_layout, load_default_menuedit_inspector_layout, load_default_menuedit_layout,
     load_default_modal_layout_kind, load_default_note_layout, load_default_shortcutedit_layout,
     load_default_themeedit_layout, load_layout_with_fallback,
     load_menuedit_inspector_layout_with_fallback, load_menuedit_layout_with_fallback,
@@ -74,8 +74,10 @@ pub use layout::{
     load_named_note_layout, load_named_shortcutedit_layout, load_named_themeedit_layout,
     load_note_layout_with_fallback, load_shortcutedit_layout_with_fallback,
     load_themeedit_layout_with_fallback, measure_wrapped_text_rows, parse_layout_template,
-    render_extra_layout_items, render_extra_layout_items_in_window, render_generic_layout_section,
-    render_generic_layout_section_with_context, render_hr_divider, resolve_layout_text,
+    render_extra_layout_items, render_extra_layout_items_in_window,
+    render_extra_layout_items_in_window_with_context, render_generic_layout_section,
+    render_generic_layout_section_with_context, render_generic_leaf_cell,
+    render_generic_leaf_cell_with_context, render_hr_divider, resolve_layout_text,
     resolve_layout_token, resolve_tint_color, section_border_horizontal_overhead,
     section_border_vertical_overhead, set_active_modal_layout, solve_bashedit_layout,
     solve_inner_rect, solve_menuedit_inspector_layout, solve_menuedit_layout,
@@ -116,8 +118,8 @@ pub use modals::{
     InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
     MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
     NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
-    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS,
-    MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
+    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal,
+    FALLBACK_MODE_OPTIONS, MODE_OPTIONS, MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{
@@ -141,9 +143,10 @@ pub use wallpaper::{
     apply_buffer_tints, color_to_rgb, composite_buffer, composite_buffer_with_tints,
     derive_palette_from_image, derive_palette_from_main_menu, downsample_color_value_to_16,
     downsample_color_value_to_8, downsample_palette_to_16, downsample_palette_to_8,
-    extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name, rgb_to_ansi8_name,
-    rgb_to_xterm256, supports_quadrant_blocks, theme_has_main_menu_colors, TintRegion,
-    WallpaperCell, WallpaperCompositor, WallpaperGrid, ANSI16_NAMES, ANSI8_NAMES,
+    extract_image_swatches, gradient_cache_key, render_gradient_image, resolve_wallpaper_path,
+    rgb_to_ansi16_name, rgb_to_ansi8_name, rgb_to_xterm256, supports_quadrant_blocks,
+    theme_has_main_menu_colors, TintRegion, WallpaperCell, WallpaperCompositor, WallpaperGrid,
+    ANSI16_NAMES, ANSI8_NAMES,
 };
 
 use std::io::Write;

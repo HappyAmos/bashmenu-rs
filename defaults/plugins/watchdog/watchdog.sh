@@ -3,7 +3,6 @@
 # SCRIPT: watchdog.sh
 # DESCRIPTION: Cross-platform local port & service health status pills.
 # USAGE:       watchdog.sh [--targets "ssh:22,docker:svc,tailscaled:svc"]
-# CONFIG:      bashmenu.yml -> user.watchdog_targets (comma-separated label:spec)
 #              spec: <port> | svc | svc:<unit_or_proc>
 # DEPENDENCIES: none
 # OPTIONAL:    ss, lsof, netstat, nc, systemctl
@@ -42,31 +41,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-RAW_TARGETS="$CLI_TARGETS"
-if [ -z "$RAW_TARGETS" ] && [ -n "${BASHMENU_WATCHDOG_TARGETS:-}" ]; then
-    RAW_TARGETS="$BASHMENU_WATCHDOG_TARGETS"
-fi
-if [ -z "$RAW_TARGETS" ]; then
-    CFG_FILE="${BASHMENU_CONFIG:-$HOME/.config/bashmenu/bashmenu.yml}"
-    if [ -r "$CFG_FILE" ]; then
-        RAW_TARGETS=$(awk '
-            /^[[:space:]]*#/ {next}
-            /^user:/ {in_user=1; next}
-            /^[a-zA-Z0-9_-]+:/ {in_user=0}
-            in_user && /^[[:space:]]+watchdog_targets:[[:space:]]*/ {
-                sub(/^[[:space:]]+watchdog_targets:[[:space:]]*/, "");
-                sub(/[[:space:]]+#.*/, "");
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "");
-                sq = sprintf("%c", 39);
-                if (length($0) >= 2 &&
-                    ((substr($0,1,1) == "\"" && substr($0,length($0),1) == "\"") ||
-                     (substr($0,1,1) == sq && substr($0,length($0),1) == sq))) {
-                    $0 = substr($0, 2, length($0) - 2);
-                }
-                print; exit
-            }' "$CFG_FILE" 2>/dev/null || true)
-    fi
-fi
+RAW_TARGETS="${CLI_TARGETS:-${BASHMENU_PLUGIN_TARGETS:-${BASHMENU_WATCHDOG_TARGETS:-}}}"
 
 : "${RAW_TARGETS:=ssh:22,docker:svc,tailscaled:svc}"
 

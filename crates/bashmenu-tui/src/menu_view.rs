@@ -2761,6 +2761,71 @@ impl MenuView {
             self.layout.body.tint_color.as_deref(),
         );
 
+        let layout_marquee_overflow = std::cell::Cell::new(false);
+        let safe_macro_ctx = macro_ctx.clone().with_allow_command_macros(false);
+        let sel_item_for_ctx = level
+            .items
+            .get(level.selected_idx)
+            .filter(|it| !it.is_divider());
+        let (ctx_menu_item, ctx_menu_data) = if let Some(it) = sel_item_for_ctx {
+            let expanded = interpolate_placeholders(&it.label, &macro_ctx);
+            let (left, right_bracket) = split_label_brackets(&expanded);
+            let clean_item = crate::bbcode::strip_bbcode(left).trim().to_string();
+            let clean_data = crate::bbcode::strip_bbcode(Self::strip_outer_brackets(right_bracket))
+                .trim()
+                .to_string();
+            (clean_item, clean_data)
+        } else {
+            (String::new(), String::new())
+        };
+        let ctx_menu_title =
+            crate::bbcode::strip_bbcode(&interpolate_placeholders(&level.title, &macro_ctx))
+                .trim()
+                .to_string();
+        let ctx_menu_path = self
+            .stack
+            .iter()
+            .map(|lvl| {
+                crate::bbcode::strip_bbcode(&interpolate_placeholders(&lvl.title, &macro_ctx))
+                    .trim()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(" > ");
+        let ctx_selectable_count = level.items.iter().filter(|it| !it.is_divider()).count();
+        let ctx_selected_ordinal = if sel_item_for_ctx.is_some() {
+            level
+                .items
+                .iter()
+                .take(level.selected_idx + 1)
+                .filter(|it| !it.is_divider())
+                .count()
+        } else {
+            0
+        };
+        let ctx_menu_shortcut = if ctx_selected_ordinal > 0 {
+            self.format_shortcut_key(Some(ctx_selected_ordinal), true)
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let layout_text_ctx = crate::layout::LayoutTextContext {
+            menu_title: Some(ctx_menu_title),
+            menu_item: Some(ctx_menu_item),
+            menu_data: Some(ctx_menu_data),
+            menu_path: Some(ctx_menu_path),
+            menu_shortcut: Some(ctx_menu_shortcut),
+            menu_index: Some(ctx_selected_ordinal),
+            menu_count: Some(ctx_selectable_count),
+            menu_depth: Some(self.stack.len().saturating_sub(1)),
+            macro_ctx: Some(&safe_macro_ctx),
+            plugin_outputs: Some(&self.plugin_outputs),
+            marquee_offset: self.marquee_tracker.offset,
+            marquee_char: Some(&self.styles.marquee_char),
+            marquee_gap: Some(self.styles.marquee_gap),
+            marquee_overflow: Some(&layout_marquee_overflow),
+        };
+
         for node in solved_nodes {
             let (sec, node_rect) = match node {
                 crate::layout::SolvedTreeNode::LeafCell {
@@ -2769,13 +2834,14 @@ impl MenuView {
                     section_token,
                     rect,
                 } => {
-                    crate::layout::render_generic_leaf_cell(
+                    crate::layout::render_generic_leaf_cell_with_context(
                         rect,
                         cell,
                         row_token,
                         section_token,
                         dir,
                         &self.styles,
+                        Some(&layout_text_ctx),
                         buf,
                     );
                     push_tint_region(
@@ -3508,71 +3574,6 @@ impl MenuView {
                     } else {
                         let sec_rect =
                             Rect::new(sec_inner_x, cur_y, sec_avail_w as u16, clamped_h as u16);
-                        let sel_item = level
-                            .items
-                            .get(level.selected_idx)
-                            .filter(|it| !it.is_divider());
-                        let (menu_item_text, menu_data_text) = if let Some(it) = sel_item {
-                            let expanded = interpolate_placeholders(&it.label, &macro_ctx);
-                            let (left, right_bracket) = split_label_brackets(&expanded);
-                            let clean_item = crate::bbcode::strip_bbcode(left).trim().to_string();
-                            let clean_data = crate::bbcode::strip_bbcode(
-                                Self::strip_outer_brackets(right_bracket),
-                            )
-                            .trim()
-                            .to_string();
-                            (clean_item, clean_data)
-                        } else {
-                            (String::new(), String::new())
-                        };
-                        let menu_title_text = crate::bbcode::strip_bbcode(
-                            &interpolate_placeholders(&level.title, &macro_ctx),
-                        )
-                        .trim()
-                        .to_string();
-                        let menu_path_text = self
-                            .stack
-                            .iter()
-                            .map(|lvl| {
-                                crate::bbcode::strip_bbcode(&interpolate_placeholders(
-                                    &lvl.title, &macro_ctx,
-                                ))
-                                .trim()
-                                .to_string()
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" > ");
-                        let selectable_count =
-                            level.items.iter().filter(|it| !it.is_divider()).count();
-                        let selected_ordinal = if sel_item.is_some() {
-                            level
-                                .items
-                                .iter()
-                                .take(level.selected_idx + 1)
-                                .filter(|it| !it.is_divider())
-                                .count()
-                        } else {
-                            0
-                        };
-                        let menu_shortcut_text = if selected_ordinal > 0 {
-                            self.format_shortcut_key(Some(selected_ordinal), true)
-                                .unwrap_or_default()
-                        } else {
-                            String::new()
-                        };
-                        let safe_macro_ctx = macro_ctx.clone().with_allow_command_macros(false);
-                        let layout_text_ctx = crate::layout::LayoutTextContext {
-                            menu_title: Some(menu_title_text),
-                            menu_item: Some(menu_item_text),
-                            menu_data: Some(menu_data_text),
-                            menu_path: Some(menu_path_text),
-                            menu_shortcut: Some(menu_shortcut_text),
-                            menu_index: Some(selected_ordinal),
-                            menu_count: Some(selectable_count),
-                            menu_depth: Some(self.stack.len().saturating_sub(1)),
-                            macro_ctx: Some(&safe_macro_ctx),
-                            plugin_outputs: Some(&self.plugin_outputs),
-                        };
                         let mut cell_hits = Vec::new();
                         crate::layout::render_generic_layout_section_with_hits(
                             sec_rect,
@@ -3660,6 +3661,9 @@ impl MenuView {
             self.hit_map.push(rect, HitTarget::MenuItem(idx));
         }
 
+        if layout_marquee_overflow.get() {
+            marquee_overflow = true;
+        }
         self.has_marquee_overflow = marquee_overflow;
 
         // Record gutter hit regions
@@ -4124,23 +4128,30 @@ impl MenuView {
                 } else {
                     normal_gutter_border_y
                 };
+                let gutter_rows = if !split_bottom && has_help {
+                    help_rows as u16
+                } else {
+                    normal_rows as u16
+                };
+                let full_gutter_with_border = Rect::new(
+                    win.x + 1,
+                    gt_y,
+                    win.width.saturating_sub(2),
+                    gutter_rows.saturating_add(1),
+                );
                 let full_gutter_rect = Rect::new(
                     win.x + 1,
                     gt_y + 1,
                     win.width.saturating_sub(2),
-                    if !split_bottom && has_help {
-                        help_rows as u16
-                    } else {
-                        normal_rows as u16
-                    },
+                    gutter_rows,
                 );
                 if let Some(gs) = gutter_sec {
                     if gs.tint_id.is_some() {
                         push_tint_region(
                             &mut tint_regions,
                             &mut tint_hit_regions,
-                            full_gutter_rect,
-                            crate::layout::SectionBorder::None,
+                            full_gutter_with_border,
+                            crate::layout::SectionBorder::Top,
                             gs.tint_id.as_deref(),
                             gs.tint,
                             gs.tint_color.as_deref(),
@@ -4302,7 +4313,12 @@ impl MenuView {
             let wp_active = self
                 .wallpaper
                 .as_ref()
-                .map(|w| w.config.enabled && w.config.image.is_some())
+                .map(|w| {
+                    !matches!(
+                        w.config.effective_pixel_mode_source(),
+                        bashmenu_core::BackgroundSource::None
+                    )
+                })
                 .unwrap_or(false);
             if wp_active {
                 for y in area.top()..area.bottom() {
@@ -7376,6 +7392,131 @@ mod tests {
                 .iter()
                 .any(|(_, id)| id == "gutter-status"),
             "Expected gutter-status in tint_hit_regions"
+        );
+    }
+
+    #[test]
+    fn test_gutter_tint_borders_includes_or_excludes_top_separator() {
+        let html = r#"<!DOCTYPE html>
+<html><body>
+  <table>
+    <tbody id="menu" flex="1" scroll="vertical">
+      <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+    </tbody>
+    <tbody id="gutter" height="auto" min-height="1" max-height="2" tint="0%">
+      <tr>
+        <td id="gutter-help" data-slot="help" flex="1" max-width="50%"></td>
+        <td id="gutter-status" data-slot="status" width="auto" max-width="50%" align="end"></td>
+      </tr>
+    </tbody>
+  </table>
+</body></html>"#;
+        let layout = crate::layout::parse_layout_template("menu-gutter-border-tint", html)
+            .expect("parse gutter tint layout");
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![MenuItem {
+                label: "Item".to_string(),
+                command: Some("echo 1".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 80, 12);
+
+        let render_with_tint_borders = |tb: bool| -> Rect {
+            let mut theme = bashmenu_core::Theme::default();
+            let mut tints = std::collections::HashMap::new();
+            tints.insert(
+                "gutter".to_string(),
+                bashmenu_core::TintConfig {
+                    opacity: Some(30),
+                    color: None,
+                    tint_borders: Some(tb),
+                },
+            );
+            theme.tints = Some(tints);
+            let styles = ResolvedThemeStyles::from_theme_with_tier(
+                &theme,
+                true,
+                crate::style::ColorTier::TrueColor,
+            );
+            let mut view = MenuView::new(schema.clone(), styles, false, "| Status |".to_string())
+                .with_layout(layout.clone());
+            let mut buf = Buffer::empty(area);
+            view.render(area, &mut buf);
+            view.tint_regions()
+                .iter()
+                .find(|r| r.opacity == 30)
+                .expect("Expected gutter TintRegion (opacity 30)")
+                .rect
+        };
+
+        let rect_with_border = render_with_tint_borders(true);
+        let rect_without_border = render_with_tint_borders(false);
+        assert_eq!(
+            rect_with_border.y + 1,
+            rect_without_border.y,
+            "tint_borders: true must include the gutter top separator row"
+        );
+        assert_eq!(
+            rect_with_border.height,
+            rect_without_border.height + 1,
+            "tint_borders: true must be 1 row taller than tint_borders: false"
+        );
+    }
+
+    #[test]
+    fn test_pixel_mode_gradient_and_solid_wallpaper_transparency() {
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![MenuItem {
+                label: "Item".to_string(),
+                command: Some("echo 1".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let styles = ResolvedThemeStyles {
+            background: Color::Rgb(15, 20, 30),
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 60, 16);
+
+        // 1. Primary Gradient (image: None) in pixel mode -> background cells become Color::Reset
+        let grad_cfg = bashmenu_core::WallpaperConfig {
+            enabled: true,
+            background_type: Some("gradient".to_string()),
+            gradient: Some(bashmenu_core::GradientConfig::default()),
+            ..Default::default()
+        };
+        let mut view_grad = MenuView::new(schema.clone(), styles.clone(), false, String::new());
+        view_grad.set_framebuffer_image_mode(true);
+        view_grad.set_wallpaper(Some(grad_cfg));
+        let mut buf_grad = Buffer::empty(area);
+        view_grad.render(area, &mut buf_grad);
+        assert_eq!(
+            buf_grad[(0, 0)].bg,
+            Color::Reset,
+            "pixel-mode primary Gradient must expose wallpaper via Color::Reset"
+        );
+
+        // 2. Non-destructive Solid (type: solid with preserved image) in pixel mode -> stays opaque
+        let solid_cfg = bashmenu_core::WallpaperConfig {
+            enabled: true,
+            background_type: Some("solid".to_string()),
+            image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
+            ..Default::default()
+        };
+        let mut view_solid = MenuView::new(schema, styles.clone(), false, String::new());
+        view_solid.set_framebuffer_image_mode(true);
+        view_solid.set_wallpaper(Some(solid_cfg));
+        let mut buf_solid = Buffer::empty(area);
+        view_solid.render(area, &mut buf_solid);
+        assert_eq!(
+            buf_solid[(0, 0)].bg,
+            styles.background,
+            "pixel-mode Solid must NOT leave Color::Reset holes even when image is preserved"
         );
     }
 

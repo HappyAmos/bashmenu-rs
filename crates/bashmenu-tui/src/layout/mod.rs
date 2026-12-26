@@ -27,9 +27,9 @@ pub use modal_layouts::{
 };
 
 pub use ast::{
-    ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta, GutterLayoutMode, HrDef,
-    LayoutTemplate, MenuSlotKind, OverflowMode, Padding, PluginWidgetMeta, RowTemplate, ScrollMode,
-    SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
+    is_plugin_var_valid_attr, ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta,
+    GutterLayoutMode, HrDef, LayoutTemplate, MenuSlotKind, OverflowMode, Padding, PluginWidgetMeta,
+    RowTemplate, ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
@@ -873,6 +873,31 @@ pub fn render_extra_layout_items_in_window(
     styles: &ResolvedThemeStyles,
     buf: &mut ratatui::buffer::Buffer,
 ) {
+    render_extra_layout_items_in_window_with_context(
+        items,
+        dir,
+        window_rect,
+        body_border,
+        styles,
+        None,
+        buf,
+    );
+}
+
+/// Like [`render_extra_layout_items_in_window`], threading an optional
+/// [`LayoutTextContext`] into every nested section and leaf cell so `{menu.*}`,
+/// `{version}`, `{build}`, `{plugin:...}`, and `overflow="marquee"` work
+/// identically inside nested layout trees.
+#[allow(clippy::too_many_arguments)]
+pub fn render_extra_layout_items_in_window_with_context(
+    items: &[ExtraLayoutItem],
+    dir: bashmenu_core::TextDir,
+    window_rect: Option<ratatui::layout::Rect>,
+    body_border: BorderSpec,
+    styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
     for item in items {
         match item {
             ExtraLayoutItem::Section { section, rect } => {
@@ -883,7 +908,7 @@ pub fn render_extra_layout_items_in_window(
                     window_rect,
                     body_border,
                     styles,
-                    None,
+                    text_ctx,
                     None,
                     buf,
                 );
@@ -903,7 +928,7 @@ pub fn render_extra_layout_items_in_window(
                     window_rect,
                     body_border,
                     styles,
-                    None,
+                    text_ctx,
                     buf,
                 );
             }
@@ -925,6 +950,31 @@ pub fn render_generic_leaf_cell(
     styles: &ResolvedThemeStyles,
     buf: &mut ratatui::buffer::Buffer,
 ) {
+    render_generic_leaf_cell_with_context(
+        rect,
+        cell,
+        row_token,
+        section_token,
+        dir,
+        styles,
+        None,
+        buf,
+    );
+}
+
+/// Like [`render_generic_leaf_cell`], with dynamic `{menu.*}`, `{locale.*}`,
+/// `{plugin:...}`, safe BashMenu placeholder expansion, and marquee support.
+#[allow(clippy::too_many_arguments)]
+pub fn render_generic_leaf_cell_with_context(
+    rect: ratatui::layout::Rect,
+    cell: &CellDef,
+    row_token: Option<&str>,
+    section_token: Option<&str>,
+    dir: bashmenu_core::TextDir,
+    styles: &ResolvedThemeStyles,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) {
     render_generic_leaf_cell_in_window(
         rect,
         cell,
@@ -934,7 +984,7 @@ pub fn render_generic_leaf_cell(
         None,
         BorderSpec::None,
         styles,
-        None,
+        text_ctx,
         buf,
     );
 }
@@ -977,16 +1027,49 @@ fn render_generic_leaf_cell_in_window(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
-        render_styled_static_text(
-            inner,
-            txt,
-            cell.align,
-            cell.overflow,
-            dir,
-            st,
-            text_ctx,
-            buf,
-        );
+        let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
+        if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+            let mut cur_y = inner.y;
+            let cell_max_y = inner.bottom();
+            for line in expanded {
+                if cur_y >= cell_max_y {
+                    break;
+                }
+                let rem_h = cell_max_y - cur_y;
+                let line_rect = ratatui::layout::Rect::new(
+                    inner.x,
+                    cur_y,
+                    inner.width,
+                    if cell.overflow == OverflowMode::Wrap {
+                        rem_h
+                    } else {
+                        1
+                    },
+                );
+                let used = render_styled_static_text(
+                    line_rect,
+                    &line,
+                    cell.align,
+                    cell.overflow,
+                    dir,
+                    st,
+                    text_ctx,
+                    buf,
+                );
+                cur_y = cur_y.saturating_add(used.max(1));
+            }
+        } else {
+            render_styled_static_text(
+                inner,
+                txt,
+                cell.align,
+                cell.overflow,
+                dir,
+                st,
+                text_ctx,
+                buf,
+            );
+        }
     }
 }
 
@@ -1224,8 +1307,8 @@ fn render_styled_span_line(
 }
 
 /// Renders static layout text with BBCode (and translated inline HTML) styling,
-/// respecting horizontal alignment and `overflow` (`Wrap` vs single-line clip).
-/// Returns the number of terminal rows rendered.
+/// respecting horizontal alignment and `overflow` (`Wrap`, `Marquee`, or
+/// single-line clip). Returns the number of terminal rows rendered.
 #[allow(clippy::too_many_arguments)]
 fn render_styled_static_text(
     area: ratatui::layout::Rect,
@@ -1263,6 +1346,32 @@ fn render_styled_static_text(
             );
         }
         return count as u16;
+    }
+
+    if overflow == OverflowMode::Marquee {
+        let single_line = resolved.replace(['\r', '\n'], " ");
+        let stripped = crate::bbcode::strip_bbcode(&single_line);
+        let vis_w = unicode_width::UnicodeWidthStr::width(stripped.as_str());
+        if vis_w > area.width as usize {
+            if let Some(ctx) = text_ctx {
+                if let Some(flag) = ctx.marquee_overflow {
+                    flag.set(true);
+                }
+            }
+            let offset = text_ctx.map(|c| c.marquee_offset).unwrap_or(0);
+            let mq_char = text_ctx.and_then(|c| c.marquee_char).unwrap_or(" ");
+            let mq_gap = text_ctx.and_then(|c| c.marquee_gap).unwrap_or(3);
+            let sliced = crate::marquee::get_marquee_slice(
+                &stripped,
+                area.width as usize,
+                offset,
+                mq_char,
+                mq_gap,
+            );
+            let spans = vec![ratatui::text::Span::styled(sliced, base_style)];
+            render_styled_span_line(area.x, area.width, area.y, &spans, align, dir, buf);
+            return 1;
+        }
     }
 
     let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
@@ -1752,6 +1861,15 @@ pub struct LayoutTextContext<'a> {
     pub macro_ctx: Option<&'a bashmenu_core::MacroContext<'a>>,
     /// Cached output lines for `{plugin:<script>}` placeholders.
     pub plugin_outputs: Option<&'a std::collections::HashMap<String, Vec<String>>>,
+    /// Current marquee column scroll offset (used by `overflow="marquee"` cells).
+    pub marquee_offset: usize,
+    /// Spacer character used between marquee cycles (defaults to `" "` when `None`).
+    pub marquee_char: Option<&'a str>,
+    /// Spacer repetition count between marquee cycles (defaults to `3` when `None`).
+    pub marquee_gap: Option<usize>,
+    /// Optional flag set to `true` when an `overflow="marquee"` cell overflows
+    /// its available width, signaling the caller to keep ticking the marquee timer.
+    pub marquee_overflow: Option<&'a std::cell::Cell<bool>>,
 }
 
 /// Expands `{plugin:<script>}` placeholders in `raw` using cached plugin output lines.

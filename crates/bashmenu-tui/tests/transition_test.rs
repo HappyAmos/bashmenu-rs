@@ -266,6 +266,7 @@ fn test_framebuffer_default_character_and_image_mode_rendering() {
         clustering: 0,
         quantization: 1,
         mode: Some("halfblock".to_string()),
+        ..Default::default()
     };
 
     let area = Rect::new(0, 0, 80, 24);

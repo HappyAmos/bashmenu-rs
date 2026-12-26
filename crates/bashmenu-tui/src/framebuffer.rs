@@ -7,8 +7,8 @@
 
 use crate::fb_font::{draw_bitmap_glyph, draw_procedural_glyph, CellPixelRect, FbTtfFont};
 use crate::wallpaper::{
-    blend_rgb_towards, cell_rect_to_pixel_bounds, color_to_rgb, resolve_wallpaper_path,
-    scale_image, TintRegion,
+    blend_rgb_towards, cell_rect_to_pixel_bounds, color_to_rgb, gradient_cache_key,
+    render_gradient_image, resolve_wallpaper_path, scale_image, TintRegion,
 };
 use bashmenu_core::WallpaperConfig;
 use image::{imageops, Rgb, RgbImage};
@@ -1699,70 +1699,92 @@ impl FramebufferDevice {
             return;
         }
 
-        let Some(ref img_str) = cfg.image else {
-            self.clear_wallpaper_cache();
-            return;
-        };
-
-        let Some(resolved_path) = resolve_wallpaper_path(img_str) else {
-            self.clear_wallpaper_cache();
-            return;
-        };
-
-        let path_str = resolved_path.to_string_lossy().to_string();
         let theme_bg_rgb = if theme_bg == Color::Reset {
             (0, 0, 0)
         } else {
             color_to_rgb(theme_bg)
         };
-        let op = cfg.opacity.clamp(0.0, 1.0);
-        let op_milli = (op * 1000.0).round() as u32;
-        let scaling = cfg.scaling.to_ascii_lowercase();
 
-        let key = FbWallpaperCacheKey {
-            image_path: path_str,
-            width: self.width,
-            height: self.height,
-            theme_bg_rgb,
-            opacity_milli: op_milli,
-            scaling: scaling.clone(),
-        };
-
-        if self.wallpaper_key.as_ref() == Some(&key) && self.wallpaper_fb.is_some() {
-            return;
-        }
-
-        let Ok(dyn_img) = image::open(&resolved_path) else {
-            self.clear_wallpaper_cache();
-            return;
-        };
-
-        let raw_rgb = dyn_img.to_rgb8();
-        let mut scaled = scale_image(&raw_rgb, self.width, self.height, &scaling, theme_bg_rgb);
-
-        if op_milli < 1000 {
-            let inv_op = 1.0 - op;
-            let (bg_r, bg_g, bg_b) = (
-                theme_bg_rgb.0 as f32,
-                theme_bg_rgb.1 as f32,
-                theme_bg_rgb.2 as f32,
-            );
-            for y in 0..scaled.height() {
-                for x in 0..scaled.width() {
-                    let p = scaled.get_pixel(x, y);
-                    let r = ((p[0] as f32) * op + bg_r * inv_op)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let g = ((p[1] as f32) * op + bg_g * inv_op)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let b = ((p[2] as f32) * op + bg_b * inv_op)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    scaled.put_pixel(x, y, Rgb([r, g, b]));
-                }
+        let scaled = match cfg.effective_pixel_mode_source() {
+            bashmenu_core::BackgroundSource::None => {
+                self.clear_wallpaper_cache();
+                return;
             }
-        }
+            bashmenu_core::BackgroundSource::Gradient(grad) => {
+                let key = FbWallpaperCacheKey {
+                    image_path: gradient_cache_key(&grad),
+                    width: self.width,
+                    height: self.height,
+                    theme_bg_rgb,
+                    opacity_milli: 1000,
+                    scaling: "gradient".to_string(),
+                };
+                if self.wallpaper_key.as_ref() == Some(&key) && self.wallpaper_fb.is_some() {
+                    return;
+                }
+                let img = render_gradient_image(self.width, self.height, &grad);
+                self.wallpaper_key = Some(key);
+                img
+            }
+            bashmenu_core::BackgroundSource::Image(img_str) => {
+                let Some(resolved_path) = resolve_wallpaper_path(img_str) else {
+                    self.clear_wallpaper_cache();
+                    return;
+                };
+                let path_str = resolved_path.to_string_lossy().to_string();
+                let op = cfg.opacity.clamp(0.0, 1.0);
+                let op_milli = (op * 1000.0).round() as u32;
+                let scaling = cfg.scaling.to_ascii_lowercase();
+
+                let key = FbWallpaperCacheKey {
+                    image_path: path_str,
+                    width: self.width,
+                    height: self.height,
+                    theme_bg_rgb,
+                    opacity_milli: op_milli,
+                    scaling: scaling.clone(),
+                };
+
+                if self.wallpaper_key.as_ref() == Some(&key) && self.wallpaper_fb.is_some() {
+                    return;
+                }
+
+                let Ok(dyn_img) = image::open(&resolved_path) else {
+                    self.clear_wallpaper_cache();
+                    return;
+                };
+
+                let raw_rgb = dyn_img.to_rgb8();
+                let mut img =
+                    scale_image(&raw_rgb, self.width, self.height, &scaling, theme_bg_rgb);
+
+                if op_milli < 1000 {
+                    let inv_op = 1.0 - op;
+                    let (bg_r, bg_g, bg_b) = (
+                        theme_bg_rgb.0 as f32,
+                        theme_bg_rgb.1 as f32,
+                        theme_bg_rgb.2 as f32,
+                    );
+                    for y in 0..img.height() {
+                        for x in 0..img.width() {
+                            let p = img.get_pixel(x, y);
+                            let r = ((p[0] as f32) * op + bg_r * inv_op)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            let g = ((p[1] as f32) * op + bg_g * inv_op)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            let b = ((p[2] as f32) * op + bg_b * inv_op)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            img.put_pixel(x, y, Rgb([r, g, b]));
+                        }
+                    }
+                }
+                self.wallpaper_key = Some(key);
+                img
+            }
+        };
 
         let buf_len = self.backbuffer.len();
         let mut wp_bytes = vec![0u8; buf_len];
@@ -1780,7 +1802,6 @@ impl FramebufferDevice {
 
         self.wallpaper_fb = Some(wp_bytes);
         self.wallpaper_tinted_fb = None;
-        self.wallpaper_key = Some(key);
         self.prev_buffer = None;
     }
 

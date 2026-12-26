@@ -3,7 +3,6 @@
 # SCRIPT: peers.sh
 # DESCRIPTION: Cross-platform active SSH sessions, Tailscale peers, & LAN hosts.
 # USAGE:       peers.sh [--hosts "nas,192.168.1.10"] [--max-ts <N>]
-# CONFIG:      bashmenu.yml -> user.peers_hosts (comma-separated LAN hosts/IPs)
 # DEPENDENCIES: none
 # OPTIONAL:    tailscale, ss, ping
 # ==============================================================================
@@ -11,7 +10,10 @@
 set -u
 
 CLI_HOSTS=""
-MAX_TS=6
+MAX_TS="${BASHMENU_PLUGIN_MAX_TS:-6}"
+if ! [[ "$MAX_TS" =~ ^[0-9]+$ ]] || [ "$MAX_TS" -lt 1 ]; then
+    MAX_TS=6
+fi
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -55,31 +57,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-RAW_HOSTS="$CLI_HOSTS"
-if [ -z "$RAW_HOSTS" ] && [ -n "${BASHMENU_PEERS_HOSTS:-}" ]; then
-    RAW_HOSTS="$BASHMENU_PEERS_HOSTS"
-fi
-if [ -z "$RAW_HOSTS" ]; then
-    CFG_FILE="${BASHMENU_CONFIG:-$HOME/.config/bashmenu/bashmenu.yml}"
-    if [ -r "$CFG_FILE" ]; then
-        RAW_HOSTS=$(awk '
-            /^[[:space:]]*#/ {next}
-            /^user:/ {in_user=1; next}
-            /^[a-zA-Z0-9_-]+:/ {in_user=0}
-            in_user && /^[[:space:]]+peers_hosts:[[:space:]]*/ {
-                sub(/^[[:space:]]+peers_hosts:[[:space:]]*/, "");
-                sub(/[[:space:]]+#.*/, "");
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "");
-                sq = sprintf("%c", 39);
-                if (length($0) >= 2 &&
-                    ((substr($0,1,1) == "\"" && substr($0,length($0),1) == "\"") ||
-                     (substr($0,1,1) == sq && substr($0,length($0),1) == sq))) {
-                    $0 = substr($0, 2, length($0) - 2);
-                }
-                print; exit
-            }' "$CFG_FILE" 2>/dev/null || true)
-    fi
-fi
+RAW_HOSTS="${CLI_HOSTS:-${BASHMENU_PLUGIN_HOSTS:-${BASHMENU_PEERS_HOSTS:-}}}"
 
 OS_TYPE="$(uname -s 2>/dev/null || echo Unknown)"
 LINES=()

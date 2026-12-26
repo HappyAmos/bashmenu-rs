@@ -14,8 +14,9 @@ pub use preview::{
 
 use anyhow::Result;
 use bashmenu_core::{
-    default_activity_overrides_map, is_scalar_color_token, load_themes, save_themes, DividerConfig,
-    MarqueeConfig, Theme, ThemeCollection, ToastStyle, WallpaperSetting, WindowBorders,
+    default_activity_overrides_map, is_scalar_color_token, load_themes, save_themes,
+    BackgroundType, DividerConfig, GradientConfig, MarqueeConfig, Theme, ThemeCollection,
+    ToastStyle, WallpaperSetting, WindowBorders,
 };
 use bashmenu_tui::{is_inherited_color_value, ResolvedThemeStyles, TextInput, ThemeActivity};
 use ratatui::buffer::Buffer;
@@ -148,6 +149,8 @@ pub enum TokenKind {
     ToastStyle,
     /// Toast notification vertical indicator glyph
     ToastChar,
+    /// Primary background type ("Solid", "Image", or "Gradient")
+    BackgroundType,
     /// Background wallpaper image path
     WallpaperImage,
     /// Background wallpaper opacity factor
@@ -160,6 +163,16 @@ pub enum TokenKind {
     WallpaperClustering,
     /// Background wallpaper palette color quantization step
     WallpaperQuantization,
+    /// Text-mode fallback for non-Kitty / non-framebuffer terminals
+    WallpaperFallback,
+    /// Two-color gradient start color
+    GradientStart,
+    /// Two-color gradient end color
+    GradientEnd,
+    /// Two-color gradient direction (vertical, horizontal, diagonal, radial)
+    GradientDirection,
+    /// Two-color gradient style (smooth, dither, halftone, scanlines)
+    GradientStyle,
 }
 
 /// An individual editable theme token entry in the sidebar.
@@ -190,12 +203,18 @@ impl TokenItem {
             | TokenKind::BashEditLayout
             | TokenKind::ThemeEditLayout
             | TokenKind::ModalLayout(_) => TokenCategory::Layouts,
-            TokenKind::WallpaperImage
+            TokenKind::BackgroundType
+            | TokenKind::WallpaperImage
             | TokenKind::WallpaperOpacity
             | TokenKind::WallpaperScaling
             | TokenKind::WallpaperMode
             | TokenKind::WallpaperClustering
             | TokenKind::WallpaperQuantization
+            | TokenKind::WallpaperFallback
+            | TokenKind::GradientStart
+            | TokenKind::GradientEnd
+            | TokenKind::GradientDirection
+            | TokenKind::GradientStyle
             | TokenKind::Indicator
             | TokenKind::DefaultIcon
             | TokenKind::DisplayIndicators
@@ -231,6 +250,272 @@ impl TokenItem {
             _ => false,
         }
     }
+}
+
+/// Validation and UI-control constraint parsed from a `data-<name>-valid="..."` attribute.
+///
+/// Supported formats:
+/// - **Choice list** (Radio modal): `"cpu,mem"` or `"cpu:CPU %,mem:Memory %"`
+/// - **Integer range** (stepper + validated input): `"1..20"` or `"5..60:5"`
+/// - **Float range** (stepper + validated input): `"0.0..1.0"` or `"0.0..1.0:0.25"`
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginVarConstraint {
+    /// Enumerated radio choices as `(value, display_label)` pairs.
+    Choices(Vec<(String, String)>),
+    /// Inclusive integer range with step size (`step >= 1`).
+    IntRange {
+        /// Inclusive lower bound
+        min: i64,
+        /// Inclusive upper bound
+        max: i64,
+        /// Step increment for `[-]` / `[+]` controls
+        step: i64,
+    },
+    /// Inclusive floating-point range with step size and display precision.
+    FloatRange {
+        /// Inclusive lower bound
+        min: f64,
+        /// Inclusive upper bound
+        max: f64,
+        /// Step increment for `[-]` / `[+]` controls
+        step: f64,
+        /// Fractional digits to display when formatting stepped/validated values
+        decimals: usize,
+    },
+}
+
+impl PluginVarConstraint {
+    /// Parses a `data-<name>-valid` specification string into a [`PluginVarConstraint`].
+    /// Returns `None` if the specification is empty or malformed.
+    pub fn parse(spec: &str) -> Option<Self> {
+        let trimmed = spec.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        if let Some((min_raw, rest_raw)) = trimmed.split_once("..") {
+            let min_s = min_raw.trim();
+            let (max_s, step_opt) = match rest_raw.split_once(':') {
+                Some((m, s)) => (m.trim(), Some(s.trim())),
+                None => (rest_raw.trim(), None),
+            };
+            if min_s.is_empty() || max_s.is_empty() {
+                return None;
+            }
+            let is_float = min_s.contains('.')
+                || max_s.contains('.')
+                || step_opt.is_some_and(|s| s.contains('.'));
+            if is_float {
+                let min: f64 = min_s.parse().ok()?;
+                let max: f64 = max_s.parse().ok()?;
+                if !min.is_finite() || !max.is_finite() || min > max {
+                    return None;
+                }
+                let frac_len = |s: &str| s.split_once('.').map(|(_, f)| f.len()).unwrap_or(0);
+                let inferred_dec = frac_len(min_s)
+                    .max(frac_len(max_s))
+                    .max(step_opt.map(frac_len).unwrap_or(0))
+                    .clamp(1, 6);
+                let step = match step_opt {
+                    Some(s) => {
+                        let parsed: f64 = s.parse().ok()?;
+                        if !parsed.is_finite() || parsed <= 0.0 {
+                            return None;
+                        }
+                        parsed
+                    }
+                    None => 10f64.powi(-(inferred_dec as i32)),
+                };
+                return Some(Self::FloatRange {
+                    min,
+                    max,
+                    step,
+                    decimals: inferred_dec,
+                });
+            } else {
+                let min: i64 = min_s.parse().ok()?;
+                let max: i64 = max_s.parse().ok()?;
+                if min > max {
+                    return None;
+                }
+                let step = match step_opt {
+                    Some(s) => {
+                        let parsed: i64 = s.parse().ok()?;
+                        if parsed <= 0 {
+                            return None;
+                        }
+                        parsed
+                    }
+                    None => 1,
+                };
+                return Some(Self::IntRange { min, max, step });
+            }
+        }
+
+        let mut choices = Vec::new();
+        for part in trimmed.split(',') {
+            let item = part.trim();
+            if item.is_empty() {
+                continue;
+            }
+            let (val, label) = match item.split_once(':') {
+                Some((v, l)) => {
+                    let v = v.trim();
+                    let l = l.trim();
+                    if v.is_empty() {
+                        continue;
+                    }
+                    (
+                        v.to_string(),
+                        if l.is_empty() {
+                            v.to_string()
+                        } else {
+                            l.to_string()
+                        },
+                    )
+                }
+                None => (item.to_string(), item.to_string()),
+            };
+            if !choices
+                .iter()
+                .any(|(existing, _): &(String, String)| existing == &val)
+            {
+                choices.push((val, label));
+            }
+        }
+        if choices.is_empty() {
+            None
+        } else {
+            Some(Self::Choices(choices))
+        }
+    }
+
+    /// Validates a user-entered string against this constraint, returning the canonical
+    /// formatted value on success or a human-readable error message on failure.
+    pub fn validate(&self, input: &str) -> Result<String, String> {
+        let trimmed = input.trim();
+        match self {
+            Self::Choices(opts) => {
+                if let Some((canonical, _)) =
+                    opts.iter().find(|(v, _)| v.eq_ignore_ascii_case(trimmed))
+                {
+                    Ok(canonical.clone())
+                } else {
+                    let list = opts
+                        .iter()
+                        .map(|(v, _)| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Err(format!("Must be one of: {list}"))
+                }
+            }
+            Self::IntRange { min, max, .. } => match trimmed.parse::<i64>() {
+                Ok(v) if (*min..=*max).contains(&v) => Ok(v.to_string()),
+                _ => Err(format!("Must be an integer between {min} and {max}")),
+            },
+            Self::FloatRange {
+                min, max, decimals, ..
+            } => match trimmed.parse::<f64>() {
+                Ok(v) if v.is_finite() && v >= *min - 1e-9 && v <= *max + 1e-9 => {
+                    let mut clamped = v.clamp(*min, *max);
+                    if clamped == 0.0 {
+                        clamped = 0.0; // avoid "-0.0"
+                    }
+                    Ok(format!("{clamped:.decimals$}"))
+                }
+                _ => Err(format!(
+                    "Must be a number between {min:.decimals$} and {max:.decimals$}"
+                )),
+            },
+        }
+    }
+
+    /// Steps `current` by one increment (`direction > 0` up, `direction < 0` down).
+    pub fn step_value(&self, current: &str, direction: i8) -> String {
+        let trimmed = current.trim();
+        match self {
+            Self::Choices(opts) => {
+                if opts.is_empty() {
+                    return trimmed.to_string();
+                }
+                let cur_idx = opts
+                    .iter()
+                    .position(|(v, _)| v.eq_ignore_ascii_case(trimmed))
+                    .unwrap_or(0);
+                let next_idx = if direction >= 0 {
+                    (cur_idx + 1) % opts.len()
+                } else {
+                    (cur_idx + opts.len() - 1) % opts.len()
+                };
+                opts[next_idx].0.clone()
+            }
+            Self::IntRange { min, max, step } => {
+                let cur = trimmed.parse::<i64>().unwrap_or(*min);
+                let next = if direction >= 0 {
+                    cur.saturating_add(*step)
+                } else {
+                    cur.saturating_sub(*step)
+                };
+                next.clamp(*min, *max).to_string()
+            }
+            Self::FloatRange {
+                min,
+                max,
+                step,
+                decimals,
+            } => {
+                let cur = trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(*min);
+                let delta = if direction >= 0 { *step } else { -*step };
+                let mut next = (cur + delta).clamp(*min, *max);
+                if next.abs() < 1e-12 {
+                    next = 0.0;
+                }
+                format!("{next:.decimals$}")
+            }
+        }
+    }
+
+    /// Short human-readable range or choice hint for modal prompts.
+    pub fn hint(&self) -> String {
+        match self {
+            Self::Choices(opts) => opts
+                .iter()
+                .map(|(v, _)| v.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            Self::IntRange { min, max, .. } => format!("{min}..{max}"),
+            Self::FloatRange {
+                min, max, decimals, ..
+            } => format!("{min:.decimals$}..{max:.decimals$}"),
+        }
+    }
+}
+
+/// Returns a user-facing label for a `<div ...>` plugin attribute in ThemeEdit.
+///
+/// Strips the `data-` prefix from custom plugin variable attributes (e.g. `data-limit` -> `limit`),
+/// while preserving `data-if` and standard layout/style attributes verbatim.
+pub fn plugin_attr_display_label(attr: &str) -> String {
+    let trimmed = attr.trim();
+    if trimmed.eq_ignore_ascii_case("data-if") {
+        return trimmed.to_string();
+    }
+    if trimmed.len() > 5
+        && trimmed
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("data-"))
+    {
+        if let Some(rest) = trimmed.get(5..) {
+            if !rest.is_empty() {
+                return rest.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
 }
 
 /// Active preview mode displaying different BashMenu screens.
@@ -618,6 +903,10 @@ impl ThemeEditorState {
                 kind: TokenKind::TintBorders,
             },
             TokenItem {
+                label: "Background Type".to_string(),
+                kind: TokenKind::BackgroundType,
+            },
+            TokenItem {
                 label: "Wallpaper Image".to_string(),
                 kind: TokenKind::WallpaperImage,
             },
@@ -640,6 +929,26 @@ impl ThemeEditorState {
             TokenItem {
                 label: "Wallpaper Quantization".to_string(),
                 kind: TokenKind::WallpaperQuantization,
+            },
+            TokenItem {
+                label: "Text-Mode Fallback".to_string(),
+                kind: TokenKind::WallpaperFallback,
+            },
+            TokenItem {
+                label: "Gradient Color 1".to_string(),
+                kind: TokenKind::GradientStart,
+            },
+            TokenItem {
+                label: "Gradient Color 2".to_string(),
+                kind: TokenKind::GradientEnd,
+            },
+            TokenItem {
+                label: "Gradient Direction".to_string(),
+                kind: TokenKind::GradientDirection,
+            },
+            TokenItem {
+                label: "Gradient Style".to_string(),
+                kind: TokenKind::GradientStyle,
             },
             // Divider
             TokenItem {
@@ -1237,6 +1546,11 @@ impl ThemeEditorState {
                 let parsed = bashmenu_core::parse_ascii_val(&c);
                 format!("'{}'", if parsed.is_empty() { c } else { parsed })
             }
+            TokenKind::BackgroundType => match self.effective_background_type() {
+                BackgroundType::Solid => "Solid".to_string(),
+                BackgroundType::Image => "Image".to_string(),
+                BackgroundType::Gradient => "Gradient".to_string(),
+            },
             TokenKind::WallpaperImage => {
                 if let Some(wp) = self.current_theme.wallpaper_config() {
                     if let Some(img) = &wp.image {
@@ -1287,6 +1601,46 @@ impl ThemeEditorState {
                     "1".to_string()
                 }
             }
+            TokenKind::WallpaperFallback => {
+                let fb = self
+                    .current_theme
+                    .wallpaper_config()
+                    .and_then(|wp| wp.fallback_image);
+                match fb.as_deref().map(str::trim) {
+                    None | Some("") => "Same Image".to_string(),
+                    Some(s) if s.eq_ignore_ascii_case("none") => "None (Solid BG)".to_string(),
+                    Some(s) if s.eq_ignore_ascii_case("gradient") => "Gradient".to_string(),
+                    Some(path) => std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(path)
+                        .to_string(),
+                }
+            }
+            TokenKind::GradientStart => self
+                .current_theme
+                .wallpaper_config()
+                .and_then(|wp| wp.gradient)
+                .map(|g| g.start)
+                .unwrap_or_else(|| GradientConfig::default().start),
+            TokenKind::GradientEnd => self
+                .current_theme
+                .wallpaper_config()
+                .and_then(|wp| wp.gradient)
+                .map(|g| g.end)
+                .unwrap_or_else(|| GradientConfig::default().end),
+            TokenKind::GradientDirection => self
+                .current_theme
+                .wallpaper_config()
+                .and_then(|wp| wp.gradient)
+                .map(|g| g.direction)
+                .unwrap_or_else(|| GradientConfig::default().direction),
+            TokenKind::GradientStyle => self
+                .current_theme
+                .wallpaper_config()
+                .and_then(|wp| wp.gradient)
+                .map(|g| g.style)
+                .unwrap_or_else(|| GradientConfig::default().style),
         }
     }
 
@@ -1295,6 +1649,12 @@ impl ThemeEditorState {
     pub fn get_token_swatch_color(&self, token: &TokenItem) -> Option<Color> {
         if let TokenKind::TintColor(id) = &token.kind {
             return Some(self.get_tint_color_for(id));
+        }
+        if matches!(token.kind, TokenKind::GradientStart) {
+            return Some(self.get_gradient_color(true));
+        }
+        if matches!(token.kind, TokenKind::GradientEnd) {
+            return Some(self.get_gradient_color(false));
         }
         let color_key_owned;
         let key: &str = match &token.kind {
@@ -1475,14 +1835,20 @@ impl ThemeEditorState {
                     Some(format!("Reset '{}' to monochrome default", token.label))
                 }
             }
-            TokenKind::WallpaperImage
+            TokenKind::BackgroundType
+            | TokenKind::WallpaperImage
             | TokenKind::WallpaperOpacity
             | TokenKind::WallpaperScaling
             | TokenKind::WallpaperMode
             | TokenKind::WallpaperClustering
-            | TokenKind::WallpaperQuantization => {
+            | TokenKind::WallpaperQuantization
+            | TokenKind::WallpaperFallback
+            | TokenKind::GradientStart
+            | TokenKind::GradientEnd
+            | TokenKind::GradientDirection
+            | TokenKind::GradientStyle => {
                 self.set_wallpaper_config(None);
-                Some("Wallpaper removed".to_string())
+                Some("Background reset to Solid".to_string())
             }
             TokenKind::Layout => {
                 self.set_layout(None);
@@ -1822,16 +2188,162 @@ impl ThemeEditorState {
         resolve_activity_color(&self.current_theme, self.active_activity(), key)
     }
 
+    /// Returns the effective primary background type for the active theme.
+    pub fn effective_background_type(&self) -> BackgroundType {
+        self.current_theme
+            .wallpaper_config()
+            .map(|wp| wp.effective_type())
+            .unwrap_or(BackgroundType::Solid)
+    }
+
+    /// Returns whether the active theme uses a gradient either as primary background
+    /// or as text-mode fallback for an image wallpaper.
+    pub fn uses_gradient_background(&self) -> bool {
+        match self.effective_background_type() {
+            BackgroundType::Gradient => true,
+            BackgroundType::Image => self
+                .current_theme
+                .wallpaper_config()
+                .and_then(|wp| wp.fallback_image)
+                .is_some_and(|fb| fb.trim().eq_ignore_ascii_case("gradient")),
+            BackgroundType::Solid => false,
+        }
+    }
+
+    /// Cycles the active theme's primary background type (`Solid` -> `Image` -> `Gradient`).
+    /// Non-destructive: preserves configured image/gradient settings across cycles so
+    /// switching through `Solid` does not wipe existing wallpaper or gradient fields.
+    pub fn cycle_background_type(&mut self) {
+        let next = match self.effective_background_type() {
+            BackgroundType::Solid => BackgroundType::Image,
+            BackgroundType::Image => BackgroundType::Gradient,
+            BackgroundType::Gradient => BackgroundType::Solid,
+        };
+        match next {
+            BackgroundType::Solid => {
+                if let Some(mut cfg) = self.current_theme.wallpaper_config() {
+                    cfg.background_type = Some("solid".to_string());
+                    self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+                    self.is_modified = true;
+                }
+                self.status_message = "Background Type: Solid".to_string();
+            }
+            BackgroundType::Image => {
+                let mut cfg = self.current_theme.wallpaper_config().unwrap_or_default();
+                cfg.enabled = true;
+                cfg.background_type = Some("image".to_string());
+                self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+                self.is_modified = true;
+                self.status_message = "Background Type: Image".to_string();
+            }
+            BackgroundType::Gradient => {
+                let mut cfg = self.current_theme.wallpaper_config().unwrap_or_default();
+                cfg.enabled = true;
+                cfg.background_type = Some("gradient".to_string());
+                if cfg.gradient.is_none() {
+                    cfg.gradient = Some(GradientConfig::default());
+                }
+                self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+                self.is_modified = true;
+                self.status_message = "Background Type: Gradient".to_string();
+            }
+        }
+    }
+
+    /// Returns the resolved `ratatui::style::Color` for gradient start (`is_start == true`)
+    /// or end (`is_start == false`).
+    pub fn get_gradient_color(&self, is_start: bool) -> Color {
+        let grad = self
+            .current_theme
+            .wallpaper_config()
+            .and_then(|wp| wp.gradient)
+            .unwrap_or_default();
+        let spec = if is_start { &grad.start } else { &grad.end };
+        bashmenu_tui::bbcode::parse_color(spec).unwrap_or(if is_start {
+            Color::Rgb(30, 41, 59)
+        } else {
+            Color::Rgb(15, 23, 42)
+        })
+    }
+
+    /// Sets the gradient start or end color on the active theme.
+    pub fn set_gradient_color(&mut self, is_start: bool, color: String) {
+        let mut cfg = self.current_theme.wallpaper_config().unwrap_or_default();
+        cfg.enabled = true;
+        if cfg.background_type.is_none() && cfg.image.is_none() {
+            cfg.background_type = Some("gradient".to_string());
+        }
+        let mut grad = cfg.gradient.unwrap_or_default();
+        if is_start {
+            grad.start = color.clone();
+            self.status_message = format!("Gradient Color 1: {}", color);
+        } else {
+            grad.end = color.clone();
+            self.status_message = format!("Gradient Color 2: {}", color);
+        }
+        cfg.gradient = Some(grad);
+        self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+        self.is_modified = true;
+    }
+
+    /// Cycles the gradient direction (`vertical` -> `horizontal` -> `diagonal` -> `radial`).
+    pub fn cycle_gradient_direction(&mut self) {
+        const DIRS: [&str; 4] = ["vertical", "horizontal", "diagonal", "radial"];
+        let mut cfg = self.current_theme.wallpaper_config().unwrap_or_default();
+        cfg.enabled = true;
+        if cfg.background_type.is_none() && cfg.image.is_none() {
+            cfg.background_type = Some("gradient".to_string());
+        }
+        let mut grad = cfg.gradient.unwrap_or_default();
+        let cur = grad.direction.trim().to_ascii_lowercase();
+        let idx = DIRS.iter().position(|&d| d == cur).unwrap_or(0);
+        let next = DIRS[(idx + 1) % DIRS.len()];
+        grad.direction = next.to_string();
+        cfg.gradient = Some(grad);
+        self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+        self.is_modified = true;
+        self.status_message = format!("Gradient Direction: {}", next);
+    }
+
+    /// Cycles the gradient style (`smooth` -> `dither` -> `halftone` -> `scanlines`).
+    pub fn cycle_gradient_style(&mut self) {
+        const STYLES: [&str; 4] = ["smooth", "dither", "halftone", "scanlines"];
+        let mut cfg = self.current_theme.wallpaper_config().unwrap_or_default();
+        cfg.enabled = true;
+        if cfg.background_type.is_none() && cfg.image.is_none() {
+            cfg.background_type = Some("gradient".to_string());
+        }
+        let mut grad = cfg.gradient.unwrap_or_default();
+        let cur = grad.style.trim().to_ascii_lowercase();
+        let idx = STYLES.iter().position(|&s| s == cur).unwrap_or(0);
+        let next = STYLES[(idx + 1) % STYLES.len()];
+        grad.style = next.to_string();
+        cfg.gradient = Some(grad);
+        self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+        self.is_modified = true;
+        self.status_message = format!("Gradient Style: {}", next);
+    }
+
     /// Applies or clears full background wallpaper configuration.
     pub fn set_wallpaper_config(&mut self, config: Option<bashmenu_core::WallpaperConfig>) {
         match config {
             Some(mut cfg) => {
+                let eff = cfg.effective_type();
                 let has_img = cfg
                     .image
                     .as_deref()
                     .map(|s| !s.trim().is_empty())
                     .unwrap_or(false);
-                if has_img {
+                if eff == BackgroundType::Gradient {
+                    cfg.enabled = true;
+                    cfg.background_type = Some("gradient".to_string());
+                    if cfg.gradient.is_none() {
+                        cfg.gradient = Some(GradientConfig::default());
+                    }
+                    self.current_theme.background = Some(WallpaperSetting::Config(cfg));
+                    self.is_modified = true;
+                    self.status_message = "Configured gradient background".to_string();
+                } else if has_img {
                     cfg.enabled = true;
                     let display_name = cfg
                         .image
@@ -2618,8 +3130,11 @@ impl ThemeEditorState {
 
         for pw in &self.plugin_widgets {
             for (attr_name, _) in &pw.attrs {
+                if bashmenu_tui::is_plugin_var_valid_attr(attr_name) {
+                    continue;
+                }
                 self.tokens.push(TokenItem {
-                    label: attr_name.clone(),
+                    label: plugin_attr_display_label(attr_name),
                     kind: TokenKind::WidgetPluginAttr {
                         plugin_id: pw.id.clone(),
                         attr: attr_name.clone(),
@@ -2746,6 +3261,56 @@ impl ThemeEditorState {
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(attr))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// Returns the parsed [`PluginVarConstraint`] from a sibling `data-<name>-valid`
+    /// attribute on `<plugin_id>`, if declared.
+    pub fn widget_plugin_var_constraint(
+        &self,
+        plugin_id: &str,
+        attr: &str,
+    ) -> Option<PluginVarConstraint> {
+        let lower = attr.trim().to_ascii_lowercase();
+        if lower == "data-if"
+            || !lower.starts_with("data-")
+            || lower.len() <= 5
+            || bashmenu_tui::is_plugin_var_valid_attr(&lower)
+        {
+            return None;
+        }
+        let valid_attr = format!("{lower}-valid");
+        let spec = self.widget_plugin_layout_default(plugin_id, &valid_attr)?;
+        PluginVarConstraint::parse(spec)
+    }
+
+    /// Returns `true` when `token` supports inline `[-]` / `[+]` stepping in the sidebar.
+    pub fn is_stepper_token(&self, token: &TokenItem) -> bool {
+        if token.is_tint_opacity_stepper() {
+            return true;
+        }
+        if let TokenKind::WidgetPluginAttr { plugin_id, attr } = &token.kind {
+            return self.widget_plugin_var_constraint(plugin_id, attr).is_some();
+        }
+        false
+    }
+
+    /// Steps a constrained `data-*` plugin variable up (`direction > 0`) or down (`direction < 0`).
+    pub fn step_widget_plugin_constrained_attr(
+        &mut self,
+        plugin_id: &str,
+        attr: &str,
+        direction: i8,
+    ) -> bool {
+        let Some(constraint) = self.widget_plugin_var_constraint(plugin_id, attr) else {
+            return false;
+        };
+        let current = self
+            .widget_plugin_override(plugin_id, attr)
+            .or_else(|| self.widget_plugin_layout_default(plugin_id, attr))
+            .unwrap_or("");
+        let next = constraint.step_value(current, direction);
+        self.set_widget_plugin_attr(plugin_id, attr, Some(next));
+        true
     }
 
     /// Sets or clears (`None`) `widget-plugins.<plugin_id>.<attr>`, pruning empty maps.
@@ -3129,6 +3694,8 @@ impl ThemeEditorState {
                         }
                     }
                 }
+                let bg_type = self.effective_background_type();
+                let show_grad = self.uses_gradient_background();
                 for (idx, token) in self.tokens.iter().enumerate() {
                     if token.category() == cat
                         && !token.is_tinted_group()
@@ -3137,7 +3704,26 @@ impl ThemeEditorState {
                             TokenKind::WidgetClockAttr { .. } | TokenKind::WidgetPluginAttr { .. }
                         )
                     {
-                        rows.push(TreeRow::Token(idx));
+                        let visible = match token.kind {
+                            TokenKind::WallpaperImage
+                            | TokenKind::WallpaperOpacity
+                            | TokenKind::WallpaperScaling
+                            | TokenKind::WallpaperClustering
+                            | TokenKind::WallpaperQuantization
+                            | TokenKind::WallpaperFallback => bg_type == BackgroundType::Image,
+                            TokenKind::WallpaperMode => {
+                                bg_type == BackgroundType::Image
+                                    || bg_type == BackgroundType::Gradient
+                            }
+                            TokenKind::GradientStart
+                            | TokenKind::GradientEnd
+                            | TokenKind::GradientDirection
+                            | TokenKind::GradientStyle => show_grad,
+                            _ => true,
+                        };
+                        if visible {
+                            rows.push(TreeRow::Token(idx));
+                        }
                     }
                 }
                 if cat == TokenCategory::Widgets {
@@ -3748,6 +4334,7 @@ impl ThemeEditorState {
                 TokenKind::MarqueeGap => key == "marquee_gap",
                 TokenKind::ToastStyle => key == "toast_style",
                 TokenKind::ToastChar => key == "toast_char",
+                TokenKind::BackgroundType => key == "background_type" || key == "bg_type",
                 TokenKind::WallpaperImage => key == "wallpaper" || key == "wallpaper_image",
                 TokenKind::WallpaperOpacity => key == "wallpaper_opacity" || key == "opacity",
                 TokenKind::WallpaperScaling => key == "wallpaper_scaling" || key == "scaling",
@@ -3758,6 +4345,13 @@ impl ThemeEditorState {
                 TokenKind::WallpaperQuantization => {
                     key == "wallpaper_quantization" || key == "quantization"
                 }
+                TokenKind::WallpaperFallback => {
+                    key == "wallpaper_fallback" || key == "fallback_image"
+                }
+                TokenKind::GradientStart => key == "gradient_start",
+                TokenKind::GradientEnd => key == "gradient_end",
+                TokenKind::GradientDirection => key == "gradient_direction",
+                TokenKind::GradientStyle => key == "gradient_style",
                 TokenKind::WidgetPluginAttr { .. } => false,
             })
             .or_else(|| {
@@ -4426,12 +5020,18 @@ pub fn get_token_preview_spans(
                 }
             }
         }
-        TokenKind::WallpaperImage
+        TokenKind::BackgroundType
+        | TokenKind::WallpaperImage
         | TokenKind::WallpaperOpacity
         | TokenKind::WallpaperScaling
         | TokenKind::WallpaperMode
         | TokenKind::WallpaperClustering
-        | TokenKind::WallpaperQuantization => {
+        | TokenKind::WallpaperQuantization
+        | TokenKind::WallpaperFallback
+        | TokenKind::GradientStart
+        | TokenKind::GradientEnd
+        | TokenKind::GradientDirection
+        | TokenKind::GradientStyle => {
             for y in (right_area.y + 1)..bot_y {
                 spans.push((
                     y,
@@ -5959,5 +6559,161 @@ mod tint_ui_tests {
         state.set_widget_plugin_attr("otd", "tint", None);
         state.set_widget_plugin_attr("otd", "refresh", None);
         assert!(state.current_theme.widget_plugins.is_none());
+    }
+
+    #[test]
+    fn plugin_attr_display_label_strips_data_prefix_except_data_if() {
+        assert_eq!(plugin_attr_display_label("data-limit"), "limit");
+        assert_eq!(plugin_attr_display_label("DATA-max-ts"), "max-ts");
+        assert_eq!(plugin_attr_display_label("data-if"), "data-if");
+        assert_eq!(plugin_attr_display_label("refresh"), "refresh");
+        assert_eq!(plugin_attr_display_label("data-"), "data-");
+        assert_eq!(plugin_attr_display_label("ééé"), "ééé");
+    }
+
+    #[test]
+    fn plugin_var_constraint_parsing_validation_and_stepping() {
+        // 1. Choices (plain and value:Label)
+        let choices = PluginVarConstraint::parse("cpu, mem").unwrap();
+        assert_eq!(
+            choices,
+            PluginVarConstraint::Choices(vec![
+                ("cpu".to_string(), "cpu".to_string()),
+                ("mem".to_string(), "mem".to_string()),
+            ])
+        );
+        assert_eq!(choices.validate("MEM"), Ok("mem".to_string()));
+        assert!(choices.validate("disk").is_err());
+        assert_eq!(choices.step_value("cpu", 1), "mem");
+        assert_eq!(choices.step_value("mem", 1), "cpu");
+        assert_eq!(choices.step_value("cpu", -1), "mem");
+
+        let labeled = PluginVarConstraint::parse("cpu:CPU %, mem:Memory %").unwrap();
+        assert_eq!(
+            labeled,
+            PluginVarConstraint::Choices(vec![
+                ("cpu".to_string(), "CPU %".to_string()),
+                ("mem".to_string(), "Memory %".to_string()),
+            ])
+        );
+
+        // 2. Integer range (default step 1 and explicit step)
+        let int_range = PluginVarConstraint::parse("1..20").unwrap();
+        assert_eq!(
+            int_range,
+            PluginVarConstraint::IntRange {
+                min: 1,
+                max: 20,
+                step: 1
+            }
+        );
+        assert_eq!(int_range.validate("12"), Ok("12".to_string()));
+        assert!(int_range.validate("0").is_err());
+        assert!(int_range.validate("21").is_err());
+        assert!(int_range.validate("abc").is_err());
+        assert_eq!(int_range.step_value("20", 1), "20");
+        assert_eq!(int_range.step_value("1", -1), "1");
+        assert_eq!(int_range.step_value("4", 1), "5");
+
+        let int_step = PluginVarConstraint::parse("0..100:5").unwrap();
+        assert_eq!(int_step.step_value("10", 1), "15");
+        assert_eq!(int_step.step_value("0", -1), "0");
+
+        // 3. Float range (inferred decimals & explicit step)
+        let float_range = PluginVarConstraint::parse("0.0..1.0").unwrap();
+        assert_eq!(
+            float_range,
+            PluginVarConstraint::FloatRange {
+                min: 0.0,
+                max: 1.0,
+                step: 0.1,
+                decimals: 1
+            }
+        );
+        assert_eq!(float_range.validate("0.5"), Ok("0.5".to_string()));
+        assert!(float_range.validate("1.5").is_err());
+        assert_eq!(float_range.step_value("0.0", 1), "0.1");
+        assert_eq!(float_range.step_value("1.0", 1), "1.0");
+        assert_eq!(float_range.step_value("0.0", -1), "0.0");
+
+        let float_step = PluginVarConstraint::parse("0.0..1.0:0.25").unwrap();
+        assert_eq!(float_step.step_value("0.00", 1), "0.25");
+        assert_eq!(float_step.step_value("0.25", 1), "0.50");
+
+        // 4. Negative ranges & non-finite / malformed inputs
+        let neg_int = PluginVarConstraint::parse("-10..10:2").unwrap();
+        assert_eq!(neg_int.validate("-4"), Ok("-4".to_string()));
+        assert_eq!(neg_int.step_value("-10", -1), "-10");
+        assert_eq!(neg_int.step_value("-2", 1), "0");
+
+        let neg_float = PluginVarConstraint::parse("-1.0..1.0:0.5").unwrap();
+        assert_eq!(neg_float.step_value("-0.5", 1), "0.0");
+        assert!(neg_float.validate("NaN").is_err());
+        assert!(neg_float.validate("inf").is_err());
+        assert!(neg_float.validate("-inf").is_err());
+
+        // 5. Malformed ranges return None
+        assert!(PluginVarConstraint::parse("").is_none());
+        assert!(PluginVarConstraint::parse("foo..bar").is_none());
+        assert!(PluginVarConstraint::parse("20..1").is_none());
+        assert!(PluginVarConstraint::parse("1..20:0").is_none());
+        assert!(PluginVarConstraint::parse("1.0..0.0").is_none());
+        assert!(PluginVarConstraint::parse("0.0..1.0:-0.1").is_none());
+    }
+
+    #[test]
+    fn themeedit_hides_data_valid_attrs_and_steps_constrained_plugin_vars() {
+        let mut state =
+            ThemeEditorState::new(PathBuf::from("/tmp/bashmenu-nonexistent-themes.yml"), None);
+        let plugin_meta = bashmenu_tui::PluginWidgetMeta {
+            id: "top-procs".to_string(),
+            name: "top-procs".to_string(),
+            attrs: vec![
+                ("data-limit".to_string(), "4".to_string()),
+                ("data-limit-valid".to_string(), "1..20".to_string()),
+                ("data-sort".to_string(), "cpu".to_string()),
+                ("data-sort-valid".to_string(), "cpu,mem".to_string()),
+            ],
+            scripts: vec![],
+            plugin_dir: None,
+        };
+        state.sync_widget_tokens(&[], &[plugin_meta]);
+
+        let plugin_attrs: Vec<&str> = state
+            .tokens
+            .iter()
+            .filter_map(|t| match &t.kind {
+                TokenKind::WidgetPluginAttr { attr, .. } => Some(attr.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(plugin_attrs, vec!["data-limit", "data-sort"]);
+
+        // Both constrained tokens advertise inline steppers
+        let limit_tok = state
+            .tokens
+            .iter()
+            .find(|t| t.label == "limit")
+            .unwrap()
+            .clone();
+        let sort_tok = state
+            .tokens
+            .iter()
+            .find(|t| t.label == "sort")
+            .unwrap()
+            .clone();
+        assert!(state.is_stepper_token(&limit_tok));
+        assert!(state.is_stepper_token(&sort_tok));
+
+        assert!(state.step_widget_plugin_constrained_attr("top-procs", "data-limit", 1));
+        assert_eq!(
+            state.widget_plugin_override("top-procs", "data-limit"),
+            Some("5")
+        );
+        assert!(state.step_widget_plugin_constrained_attr("top-procs", "data-sort", 1));
+        assert_eq!(
+            state.widget_plugin_override("top-procs", "data-sort"),
+            Some("mem")
+        );
     }
 }

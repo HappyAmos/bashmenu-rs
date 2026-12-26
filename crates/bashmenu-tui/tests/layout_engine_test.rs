@@ -1975,3 +1975,212 @@ fn test_resolve_cross_and_heavy_tees() {
     assert_eq!(ResolvedWindowBorders::resolve_left_tee("│", "━", "+"), "┝");
     assert_eq!(ResolvedWindowBorders::resolve_right_tee("│", "━", "+"), "┥");
 }
+
+#[test]
+fn test_nested_p_inside_td_preserves_context_placeholder_expansion() {
+    use bashmenu_tui::{
+        parse_layout_template, render_generic_layout_section_with_context,
+        render_generic_leaf_cell_with_context, solve_section_tree, LayoutTextContext,
+        ResolvedThemeStyles, SectionEval, SolvedTreeNode,
+    };
+
+    let html = r#"<!DOCTYPE html>
+<html>
+<body>
+  <table width="100%" height="100%">
+    <tbody id="context-bar" height="1">
+      <tr>
+        <td id="ctx-path" flex="1" overflow="truncate" token="accent"><b>{menu.path}</b></td>
+        <td id="ctx-data" width="16" align="center" token="text">
+          <p overflow="marquee">{menu.data}</p>
+        </td>
+        <td id="ctx-meta" width="14" align="end" token="gutter">[{menu.index}/{menu.count}]</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+    let tpl = parse_layout_template("nested-ctx", html).expect("template should parse");
+    let area = Rect::new(0, 0, 60, 1);
+    let solved = solve_section_tree(area, &tpl.body.sections, TextDir::Ltr, &|_| SectionEval {
+        visible: true,
+        content_height: 1,
+        expanded: false,
+    });
+
+    let overflow_flag = std::cell::Cell::new(false);
+    let text_ctx = LayoutTextContext {
+        menu_path: Some("Main > Tools".to_string()),
+        menu_data: Some("curl -s https://example.invalid | pv -q -L 2000".to_string()),
+        menu_index: Some(2),
+        menu_count: Some(9),
+        marquee_offset: 0,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&overflow_flag),
+        ..LayoutTextContext::default()
+    };
+
+    let styles = ResolvedThemeStyles::default();
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    for node in solved {
+        match node {
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                render_generic_leaf_cell_with_context(
+                    rect,
+                    cell,
+                    row_token,
+                    section_token,
+                    TextDir::Ltr,
+                    &styles,
+                    Some(&text_ctx),
+                    &mut buf,
+                );
+            }
+            SolvedTreeNode::Section { section, rect } => {
+                render_generic_layout_section_with_context(
+                    rect,
+                    section,
+                    TextDir::Ltr,
+                    &styles,
+                    Some(&text_ctx),
+                    &mut buf,
+                );
+            }
+            SolvedTreeNode::BorderBox { .. } => {}
+        }
+    }
+
+    let line: String = (0..area.width)
+        .map(|x| buf[(x, 0)].symbol())
+        .collect::<String>();
+    assert!(
+        line.contains("Main > Tools"),
+        "sibling LeafCell must expand {{menu.path}}, got: {line:?}"
+    );
+    assert!(
+        line.contains("[2/9]"),
+        "sibling LeafCell must expand {{menu.index}}/{{menu.count}}, got: {line:?}"
+    );
+    assert!(
+        line.contains("curl -s"),
+        "nested <p> must expand {{menu.data}}, got: {line:?}"
+    );
+    assert!(
+        !line.contains("{menu."),
+        "no unexpanded placeholders should remain, got: {line:?}"
+    );
+    assert!(
+        overflow_flag.get(),
+        "overflowing <p overflow=\"marquee\"> should set marquee_overflow flag"
+    );
+}
+
+#[test]
+fn test_layout_static_text_overflow_marquee_scrolls_and_flags_overflow() {
+    use bashmenu_tui::{
+        parse_layout_template, render_generic_layout_section_with_context, LayoutTextContext,
+        ResolvedThemeStyles,
+    };
+
+    let html = r#"<!DOCTYPE html>
+<html>
+<body>
+  <table width="100%" height="100%">
+    <tbody id="bar" height="1">
+      <tr>
+        <td id="mq" width="12" overflow="marquee" token="text">{menu.data}</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+    let tpl = parse_layout_template("marquee-td", html).expect("template should parse");
+    let sec = &tpl.body.sections[0];
+    let styles = ResolvedThemeStyles::default();
+    let area = Rect::new(0, 0, 12, 1);
+
+    // 1. Short text: fits without scrolling and must NOT set marquee_overflow.
+    let short_flag = std::cell::Cell::new(false);
+    let short_ctx = LayoutTextContext {
+        menu_data: Some("ShortTag".to_string()),
+        marquee_offset: 3,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&short_flag),
+        ..LayoutTextContext::default()
+    };
+    let mut short_buf = ratatui::buffer::Buffer::empty(area);
+    render_generic_layout_section_with_context(
+        area,
+        sec,
+        TextDir::Ltr,
+        &styles,
+        Some(&short_ctx),
+        &mut short_buf,
+    );
+    let short_line: String = (0..area.width)
+        .map(|x| short_buf[(x, 0)].symbol())
+        .collect::<String>();
+    assert_eq!(short_line.trim_end(), "ShortTag");
+    assert!(
+        !short_flag.get(),
+        "short text must not trigger marquee_overflow"
+    );
+
+    // 2. Long text: sets marquee_overflow and shifts slice as marquee_offset advances.
+    let long_flag_0 = std::cell::Cell::new(false);
+    let ctx_0 = LayoutTextContext {
+        menu_data: Some("ABCDEFGHIJKLMNOPQRST".to_string()),
+        marquee_offset: 0,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&long_flag_0),
+        ..LayoutTextContext::default()
+    };
+    let mut buf_0 = ratatui::buffer::Buffer::empty(area);
+    render_generic_layout_section_with_context(
+        area,
+        sec,
+        TextDir::Ltr,
+        &styles,
+        Some(&ctx_0),
+        &mut buf_0,
+    );
+    let line_0: String = (0..area.width)
+        .map(|x| buf_0[(x, 0)].symbol())
+        .collect::<String>();
+    assert_eq!(line_0, "ABCDEFGHIJKL");
+    assert!(long_flag_0.get());
+
+    let long_flag_4 = std::cell::Cell::new(false);
+    let ctx_4 = LayoutTextContext {
+        menu_data: Some("ABCDEFGHIJKLMNOPQRST".to_string()),
+        marquee_offset: 4,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&long_flag_4),
+        ..LayoutTextContext::default()
+    };
+    let mut buf_4 = ratatui::buffer::Buffer::empty(area);
+    render_generic_layout_section_with_context(
+        area,
+        sec,
+        TextDir::Ltr,
+        &styles,
+        Some(&ctx_4),
+        &mut buf_4,
+    );
+    let line_4: String = (0..area.width)
+        .map(|x| buf_4[(x, 0)].symbol())
+        .collect::<String>();
+    assert_eq!(line_4, "EFGHIJKLMNOP");
+    assert!(long_flag_4.get());
+}
