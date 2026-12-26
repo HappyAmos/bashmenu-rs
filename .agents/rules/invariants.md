@@ -177,8 +177,8 @@
 - **Pre-Commit Suite:** `cargo fmt --all --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc
   --workspace --no-deps`, `cargo test --workspace`, `cargo audit`,
-  `shellcheck *.sh defaults/scripts/*.sh`, `wc -c .agents/rules/invariants.md`
-  (<=24,000 bytes).
+  `shellcheck *.sh defaults/scripts/*.sh defaults/plugins/*/*.sh`,
+  `wc -c .agents/rules/invariants.md` (<=24,000 bytes).
 - **Hard Bans:** Never bind `<F11>`; no naked `.unwrap()`/`.expect()` in
   runtime loops; no inescapable loops (`Esc`/`q`/`Ctrl+C`); no hardcoded paths
   or secrets; no hardcoded user-facing strings (use `t!(...)`); no hardcoded
@@ -191,9 +191,14 @@
 - **Docs & Scripts:** `///` doc comments <80 cols (`<https://...>`, backtick
   `[tokens]`). Keep 6 doc tiers in sync (`bashmenu-tui`, `menuedit-cli`,
   `bashedit-cli`, `bmpager-cli`, `assets/docs/*`, `assets/bashmenu.1`). Shell
-  scripts start with `#!/usr/bin/env bash` + `# SCRIPT:`/`# DESCRIPTION:`;
-  install user tools to `$HOME/.local/bin`. Wrap Markdown prose to <=80 cols
-  and leave blank lines around `---` horizontal rules.
+  scripts start with `#!/usr/bin/env bash` (or `#!/bin/sh` for POSIX entrypoints)
+  and a `# ====` doc header containing `# SCRIPT:`, `# DESCRIPTION:`, `# USAGE:`,
+  and **`# DEPENDENCIES:`** (`none` or comma-separated `tool[:min_version]` on
+  the same or indented `#   ` continuation lines; optional integrations belong in
+  `# OPTIONAL:`). `install.sh` dynamically parses `# DEPENDENCIES:` across
+  `defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` to drive its interactive
+  dependency wizard. Install user tools to `$HOME/.local/bin`. Wrap Markdown
+  prose to <=80 cols and leave blank lines around `---` horizontal rules.
 
 ## 5. Issues & Install/Uninstall
 - **GitHub Issues:** `gh issue` is authoritative (`Closes #<n>` in PR).
@@ -203,7 +208,8 @@
   (`bashmenu`, `bm-kitty`, `ymlcheck`, `menuedit`, `shortcutedit`,
   `themeedit`, `bashedit`, `bmpager`, `cheat`) + `bm` symlink + `bashmenu.1`;
   non-destructive config seed; `--merge` (`menuedit --merge` + `.bak` +
-  `ymlcheck -m` rollback); `--update-menu` (`.bak`); `--notify` (best-effort
-  `notify-send` on finish); summary banner lists `cheat`.
+  `ymlcheck -m` rollback); `--update-menu` (`.bak`); dynamic `# DEPENDENCIES:`
+  scanner & per-dependency interactive wizard (`--no-deps` to skip); `--notify`
+  (best-effort `notify-send` on finish); summary banner lists `cheat`.
 - **`uninstall.sh`:** Remove all 9 binaries + `bm` + `bashmenu.1`; prompt keep
   `~/.config/bashmenu` (`[Y/n]`); support `-k`/`--keep-*`, `--remove-*`, `-y`.

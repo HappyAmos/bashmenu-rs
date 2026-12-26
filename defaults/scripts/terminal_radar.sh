@@ -3,6 +3,9 @@
 # SCRIPT: terminal_radar.sh
 # DESCRIPTION: Pure Bash interactive animated NWS weather radar viewer using
 #              curl and chafa (zero Python or external image-library deps).
+# USAGE:       terminal_radar.sh [STATION] [-f|--format MODE] [-s|--symbols MODE]
+# DEPENDENCIES:
+#   curl, chafa
 # ==============================================================================
 
 set -euo pipefail

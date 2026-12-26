@@ -4,6 +4,7 @@
 # DESCRIPTION: Cross-platform top CPU/memory processes snapshot (zero external deps).
 # USAGE:       top-procs.sh [--limit N]
 # CONFIG:      bashmenu.yml -> user.top_procs_limit (default: 4)
+# DEPENDENCIES: none
 # ==============================================================================
 
 set -u

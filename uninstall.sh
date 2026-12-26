@@ -4,6 +4,7 @@
 # DESCRIPTION: Uninstalls BashMenu-RS binaries, shortcuts, manual pages,
 #              and configuration.
 # USAGE:       ./uninstall.sh [-y|--yes] [--keep-settings|--keep-config]
+# DEPENDENCIES: none
 # ==============================================================================
 
 set -e

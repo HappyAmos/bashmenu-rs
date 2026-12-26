@@ -4,6 +4,7 @@
 # DESCRIPTION: Cross-platform OS, kernel, architecture, and shell environment
 #              summary (zero external dependencies).
 # USAGE:       sys-info.sh
+# DEPENDENCIES: none
 # ==============================================================================
 
 set -u

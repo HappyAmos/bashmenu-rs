@@ -4,6 +4,8 @@
 # DESCRIPTION: Cross-platform active SSH sessions, Tailscale peers, & LAN hosts.
 # USAGE:       peers.sh [--hosts "nas,192.168.1.10"] [--max-ts <N>]
 # CONFIG:      bashmenu.yml -> user.peers_hosts (comma-separated LAN hosts/IPs)
+# DEPENDENCIES: none
+# OPTIONAL:    tailscale, ss, ping
 # ==============================================================================
 
 set -u

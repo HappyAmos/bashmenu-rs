@@ -5,6 +5,9 @@
 #              interface addresses and routing details.
 # USAGE:       ip_info.sh
 # OPTIONS:     None.
+# DEPENDENCIES:
+#   curl
+# OPTIONAL:    wget, python3, ip
 # ==============================================================================
 
 echo "=========================================="

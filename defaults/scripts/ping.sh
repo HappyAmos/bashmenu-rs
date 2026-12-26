@@ -6,6 +6,8 @@
 # USAGE:       ping.sh [target] [count]
 # OPTIONS:     target     Host or IP address to ping (default: 1.1.1.1).
 #              count      Number of ping packets to send (default: 4).
+# DEPENDENCIES: none
+# OPTIONAL:    python3
 # ==============================================================================
 
 TARGET="${1:-1.1.1.1}"

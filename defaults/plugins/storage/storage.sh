@@ -4,6 +4,7 @@
 # DESCRIPTION: Cross-platform mounted filesystem usage bars (zero external deps).
 # USAGE:       storage.sh [--limit N]
 # CONFIG:      bashmenu.yml -> user.storage_limit (default: 5)
+# DEPENDENCIES: none
 # ==============================================================================
 
 set -u
