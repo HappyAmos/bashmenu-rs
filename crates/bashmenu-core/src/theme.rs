@@ -737,6 +737,7 @@ pub struct TintConfig {
 }
 
 /// Wallpaper configuration setting representation in YAML (string path or full config map)
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum WallpaperSetting {

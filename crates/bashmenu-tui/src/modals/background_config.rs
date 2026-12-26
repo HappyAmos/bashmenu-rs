@@ -80,6 +80,7 @@ impl BackgroundFocus {
 }
 
 /// Resulting user action produced by the background configuration dialog.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackgroundConfigAction {
     /// Dialog remains open without external action

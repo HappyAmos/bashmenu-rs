@@ -149,6 +149,7 @@ fn resolve_preview_layouts(
 }
 
 /// Active popup modal dialog in the theme editor.
+#[allow(clippy::large_enum_variant)]
 enum ActiveModal {
     /// No modal active; tree editor and preview pane interactions enabled.
     None,
