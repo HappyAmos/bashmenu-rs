@@ -952,8 +952,7 @@ fn main() -> Result<()> {
                                     .iter()
                                     .filter(|(k, _)| !bashmenu_tui::is_plugin_var_valid_attr(k))
                                     .count();
-                                let label_text =
-                                    format!("   {}{} ({}):", icon, pw.id, visible_cnt);
+                                let label_text = format!("   {}{} ({}):", icon, pw.id, visible_cnt);
                                 buf.set_line(
                                     left_area.x,
                                     row_y,
@@ -1249,7 +1248,10 @@ fn main() -> Result<()> {
                         if let Some(res) = modal.handle_key(k.code) {
                             if let Some(color) = res {
                                 let (r, g, b) = bashmenu_tui::color_to_rgb(color);
-                                state.set_gradient_color(*is_start, format!("#{r:02x}{g:02x}{b:02x}"));
+                                state.set_gradient_color(
+                                    *is_start,
+                                    format!("#{r:02x}{g:02x}{b:02x}"),
+                                );
                             }
                             active_modal = ActiveModal::None;
                         }
@@ -1258,7 +1260,10 @@ fn main() -> Result<()> {
                         if let Some(res) = modal.handle_mouse(m, area) {
                             if let Some(color) = res {
                                 let (r, g, b) = bashmenu_tui::color_to_rgb(color);
-                                state.set_gradient_color(*is_start, format!("#{r:02x}{g:02x}{b:02x}"));
+                                state.set_gradient_color(
+                                    *is_start,
+                                    format!("#{r:02x}{g:02x}{b:02x}"),
+                                );
                             }
                             active_modal = ActiveModal::None;
                         }
@@ -3410,13 +3415,8 @@ fn adjust_tint_stepper_token(
             state.adjust_widget_plugin_tint(plugin_id, attr, delta);
             true
         }
-        TokenKind::WidgetPluginAttr { plugin_id, attr } => {
-            state.step_widget_plugin_constrained_attr(
-                plugin_id,
-                attr,
-                if delta >= 0 { 1 } else { -1 },
-            )
-        }
+        TokenKind::WidgetPluginAttr { plugin_id, attr } => state
+            .step_widget_plugin_constrained_attr(plugin_id, attr, if delta >= 0 { 1 } else { -1 }),
         _ => false,
     }
 }

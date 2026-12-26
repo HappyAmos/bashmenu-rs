@@ -1111,10 +1111,7 @@ mod tests {
         };
         engine.trigger_html_plugins(&cfg, &ctx, &[cmd1], false);
         let _ = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!(
-            engine.get_cached(&script),
-            Some(vec!["4|6".to_string()])
-        );
+        assert_eq!(engine.get_cached(&script), Some(vec!["4|6".to_string()]));
 
         // Changing a var must invalidate the 3600s cache immediately (force=false)
         let mut vars2 = BTreeMap::new();
@@ -1128,9 +1125,6 @@ mod tests {
         };
         engine.trigger_html_plugins(&cfg, &ctx, &[cmd2], false);
         let _ = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!(
-            engine.get_cached(&script),
-            Some(vec!["9|12".to_string()])
-        );
+        assert_eq!(engine.get_cached(&script), Some(vec!["9|12".to_string()]));
     }
 }

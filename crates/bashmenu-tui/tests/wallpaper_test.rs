@@ -786,11 +786,23 @@ fn test_gradient_directions_and_styles() {
                 if dir == "radial" {
                     // Radial starts at center and ends at corners
                     let center = img.get_pixel(16, 8);
-                    assert!(center[0] > center[2], "radial center must favor start color");
-                    assert!(bot_right[2] > bot_right[0], "radial corner must favor end color");
+                    assert!(
+                        center[0] > center[2],
+                        "radial center must favor start color"
+                    );
+                    assert!(
+                        bot_right[2] > bot_right[0],
+                        "radial corner must favor end color"
+                    );
                 } else {
-                    assert!(top_left[0] > top_left[2], "{dir} smooth start must favor red");
-                    assert!(bot_right[2] > bot_right[0], "{dir} smooth end must favor blue");
+                    assert!(
+                        top_left[0] > top_left[2],
+                        "{dir} smooth start must favor red"
+                    );
+                    assert!(
+                        bot_right[2] > bot_right[0],
+                        "{dir} smooth end must favor blue"
+                    );
                 }
             }
         }
@@ -828,7 +840,10 @@ fn test_wallpaper_text_mode_fallback_modes() {
         cfg_none.effective_pixel_mode_source(),
         BackgroundSource::Image("assets/wallpapers/alaska-mountain.png")
     ));
-    assert_eq!(cfg_none.effective_text_mode_source(), BackgroundSource::None);
+    assert_eq!(
+        cfg_none.effective_text_mode_source(),
+        BackgroundSource::None
+    );
     let mut comp_none = WallpaperCompositor::new(cfg_none);
     assert!(
         comp_none.get_grid(20, 10, Color::Black).is_none(),

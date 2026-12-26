@@ -567,11 +567,7 @@ impl WallpaperConfig {
             Some("gradient") => BackgroundType::Gradient,
             Some("image") => BackgroundType::Image,
             _ => {
-                if self
-                    .image
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty())
-                {
+                if self.image.as_deref().is_some_and(|s| !s.trim().is_empty()) {
                     BackgroundType::Image
                 } else if self.gradient.is_some() {
                     BackgroundType::Gradient

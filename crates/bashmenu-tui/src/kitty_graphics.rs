@@ -501,13 +501,16 @@ impl KittyWallpaperState {
                                     let p = img.get_pixel(x, y);
                                     let r = ((p[0] as f32) * op + bg_r * inv_op)
                                         .round()
-                                        .clamp(0.0, 255.0) as u8;
+                                        .clamp(0.0, 255.0)
+                                        as u8;
                                     let g = ((p[1] as f32) * op + bg_g * inv_op)
                                         .round()
-                                        .clamp(0.0, 255.0) as u8;
+                                        .clamp(0.0, 255.0)
+                                        as u8;
                                     let b = ((p[2] as f32) * op + bg_b * inv_op)
                                         .round()
-                                        .clamp(0.0, 255.0) as u8;
+                                        .clamp(0.0, 255.0)
+                                        as u8;
                                     img.put_pixel(x, y, Rgb([r, g, b]));
                                 }
                             }
@@ -815,7 +818,10 @@ mod tests {
         assert!(state.is_enabled());
         let mut out = Vec::new();
         state.sync_to_writer(&mut out, 40, 20);
-        assert!(!out.is_empty(), "gradient mode must emit Kitty APC sequence");
+        assert!(
+            !out.is_empty(),
+            "gradient mode must emit Kitty APC sequence"
+        );
         assert!(state.has_active_wallpaper());
 
         // Switching to Solid must clear the displayed Kitty wallpaper

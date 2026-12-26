@@ -311,11 +311,7 @@ impl PluginVarConstraint {
                 if !min.is_finite() || !max.is_finite() || min > max {
                     return None;
                 }
-                let frac_len = |s: &str| {
-                    s.split_once('.')
-                        .map(|(_, f)| f.len())
-                        .unwrap_or(0)
-                };
+                let frac_len = |s: &str| s.split_once('.').map(|(_, f)| f.len()).unwrap_or(0);
                 let inferred_dec = frac_len(min_s)
                     .max(frac_len(max_s))
                     .max(step_opt.map(frac_len).unwrap_or(0))
@@ -369,11 +365,21 @@ impl PluginVarConstraint {
                     if v.is_empty() {
                         continue;
                     }
-                    (v.to_string(), if l.is_empty() { v.to_string() } else { l.to_string() })
+                    (
+                        v.to_string(),
+                        if l.is_empty() {
+                            v.to_string()
+                        } else {
+                            l.to_string()
+                        },
+                    )
                 }
                 None => (item.to_string(), item.to_string()),
             };
-            if !choices.iter().any(|(existing, _): &(String, String)| existing == &val) {
+            if !choices
+                .iter()
+                .any(|(existing, _): &(String, String)| existing == &val)
+            {
                 choices.push((val, label));
             }
         }
@@ -408,10 +414,7 @@ impl PluginVarConstraint {
                 _ => Err(format!("Must be an integer between {min} and {max}")),
             },
             Self::FloatRange {
-                min,
-                max,
-                decimals,
-                ..
+                min, max, decimals, ..
             } => match trimmed.parse::<f64>() {
                 Ok(v) if v.is_finite() && v >= *min - 1e-9 && v <= *max + 1e-9 => {
                     let mut clamped = v.clamp(*min, *max);
@@ -486,10 +489,7 @@ impl PluginVarConstraint {
                 .join(", "),
             Self::IntRange { min, max, .. } => format!("{min}..{max}"),
             Self::FloatRange {
-                min,
-                max,
-                decimals,
-                ..
+                min, max, decimals, ..
             } => format!("{min:.decimals$}..{max:.decimals$}"),
         }
     }

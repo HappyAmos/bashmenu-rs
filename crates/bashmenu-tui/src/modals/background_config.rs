@@ -766,7 +766,8 @@ impl BackgroundConfigModal {
 
         // 1. Wallpaper Image Path + Browse Button
         if img_rect.y < max_content_y {
-            let label = truncate_to_display_width(&t!("themeedit.bg_image_file"), img_rect.width as usize);
+            let label =
+                truncate_to_display_width(&t!("themeedit.bg_image_file"), img_rect.width as usize);
             buf.set_string(img_rect.x, img_rect.y, &label, label_style);
         }
         if img_rect.y + 1 < max_content_y {
