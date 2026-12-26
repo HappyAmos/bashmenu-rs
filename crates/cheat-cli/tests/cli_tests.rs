@@ -163,15 +163,15 @@ fn test_cheat_web_flag_invokes_curl_with_cheat_sh_url() {
 
     let dir = tempdir().expect("tempdir");
     let fake_curl = dir.path().join("curl");
-    // Mock curl prints the final URL argument so we can verify exact cheat.sh requests offline
-    fs::write(&fake_curl, "#!/bin/sh\necho \"MOCK_CURL:$2\"\n").expect("write mock curl");
+    // Mock curl prints all arguments so we can verify timeout flags and exact cheat.sh requests offline
+    fs::write(&fake_curl, "#!/bin/sh\necho \"MOCK_CURL:$*\"\n").expect("write mock curl");
     let mut perms = fs::metadata(&fake_curl).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&fake_curl, perms).unwrap();
 
     let bin_path = env!("CARGO_BIN_EXE_cheat");
 
-    // 1. `cheat --web curl` -> https://cheat.sh/curl
+    // 1. `cheat --web curl` -> https://cheat.sh/curl with explicit timeouts
     let out_query = Command::new(bin_path)
         .env("PATH", dir.path())
         .args(["--web", "curl"])
@@ -180,7 +180,11 @@ fn test_cheat_web_flag_invokes_curl_with_cheat_sh_url() {
     assert!(out_query.status.success());
     let stdout_query = String::from_utf8_lossy(&out_query.stdout);
     assert!(
-        stdout_query.contains("https://cheat.sh/curl"),
+        stdout_query.contains("--connect-timeout 5") && stdout_query.contains("--max-time 15"),
+        "Expected --connect-timeout 5 and --max-time 15, got: {stdout_query}"
+    );
+    assert!(
+        stdout_query.trim().ends_with("https://cheat.sh/curl"),
         "Expected https://cheat.sh/curl, got: {stdout_query}"
     );
 
@@ -192,6 +196,10 @@ fn test_cheat_web_flag_invokes_curl_with_cheat_sh_url() {
         .expect("run cheat -w");
     assert!(out_bare.status.success());
     let stdout_bare = String::from_utf8_lossy(&out_bare.stdout);
+    assert!(
+        stdout_bare.contains("--connect-timeout 5") && stdout_bare.contains("--max-time 15"),
+        "Expected --connect-timeout 5 and --max-time 15, got: {stdout_bare}"
+    );
     assert!(
         stdout_bare.trim().ends_with("https://cheat.sh/"),
         "Expected https://cheat.sh/ for bare -w, got: {stdout_bare}"
