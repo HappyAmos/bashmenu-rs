@@ -5,6 +5,7 @@
 #              FQDN/domain, kernel, architecture, OS distribution, and container.
 # USAGE:       hostname.sh
 # OPTIONS:     None.
+# DEPENDENCIES: none
 # ==============================================================================
 
 echo "=========================================="

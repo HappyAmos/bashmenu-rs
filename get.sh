@@ -6,6 +6,8 @@
 # USAGE:       curl --proto '=https' --tlsv1.2 -fsSL \
 #                https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
 #              sh get.sh [--version vX.Y.Z] [--target TRIPLE] [--merge] [--overwrite] [-y]
+# DEPENDENCIES: curl
+# OPTIONAL:    wget, sha256sum, shasum
 # ==============================================================================
 
 set -eu

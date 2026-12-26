@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# --------------------------------------------------------------------
+# ==============================================================================
 # SCRIPT: temp.sh
-# DESCRIPTION: Native server temperature and conditional status script
-# --------------------------------------------------------------------
+# DESCRIPTION: Native server temperature and conditional status script.
+# USAGE:       temp.sh [--fahrenheit|-f] [--labels]
+# DEPENDENCIES: none
+# ==============================================================================
 
 MODE="C"
 SHOW_LABELS="false"

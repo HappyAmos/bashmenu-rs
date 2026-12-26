@@ -4,6 +4,8 @@
 # DESCRIPTION: Cross-platform Git repo radar showing dirty/ahead/behind repos.
 # USAGE:       git-pulse.sh [--dirs <dir1,dir2>] [--max <N>] [dir ...]
 # CONFIG:      bashmenu.yml -> user.git_dirs (comma/colon-separated, default ~/github)
+# DEPENDENCIES:
+#   git
 # ==============================================================================
 
 set -u

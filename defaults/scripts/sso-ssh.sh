@@ -13,6 +13,8 @@
 #              sso-ssh.sh myserver.local
 # ARGUMENTS:   <[user@]server>  Remote target host with optional username.
 #              [port]           SSH port on target host (defaults to 22).
+# DEPENDENCIES: none
+# OPTIONAL:    ssh, scp, ssh-keygen
 # ==============================================================================
 set -euo pipefail
 

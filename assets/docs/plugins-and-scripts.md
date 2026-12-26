@@ -61,6 +61,43 @@ copy is backed up to `<file>.bak` before replacement. Passing `--overwrite` to
 `install.sh` or `get.sh` replaces all config files after saving a `.zip` backup
 first.
 
+### Script Dependency Headers (`# DEPENDENCIES:`)
+
+All `.sh` scripts in the repository (`defaults/scripts/*.sh`,
+`defaults/plugins/*/*.sh`, and root `*.sh`) declare runtime tool requirements
+using a `# DEPENDENCIES:` header in their leading comment block, plus an
+optional `# OPTIONAL:` header for nice-to-have integrations:
+
+```bash
+#!/usr/bin/env bash
+# ==============================================================================
+# SCRIPT: my_tool.sh
+# DESCRIPTION: Short summary of what the script does.
+# DEPENDENCIES:
+#   curl, jq
+# OPTIONAL:    python3
+# ==============================================================================
+```
+
+Use `none` or comma-separated `tool[:min_version]` entries on the same line or
+on `#   ` continuation lines directly beneath `# DEPENDENCIES:`. Scanning stops
+at the next `# KEY:` line (such as `# OPTIONAL:`), a `# ===...` divider line,
+or the first non-comment, non-blank line. Tool names must match
+`[A-Za-z0-9][A-Za-z0-9._+-]*`.
+
+At the end of `./install.sh`, the installer parses `# DEPENDENCIES:` across
+`defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` (currently discovering
+`chafa`, `curl`, `git`, and `jq` with "used by" attribution) and checks each
+tool with `command -v`. Missing tools display `[!]` (along with any declared
+minimum version hint, without enforcing version comparisons) and trigger an
+individual `[y/N]` prompt using the detected package manager (`termux-pkg`,
+`apt-get`, `dnf`, `pacman`, `zypper`, `apk`, `brew`, `freebsd-pkg`,
+`pkg_add`, or `xbps-install`, using root, `sudo`, or `doas` when needed, and
+running `apt-get update` once on Debian/Ubuntu). `# OPTIONAL:` entries are
+informational only and are not prompted. Pass `--no-deps` to skip this check
+and wizard (`--binaries-only` skips it automatically; non-interactive runs
+print a manual install command without prompting).
+
 ---
 
 <a id="templates"></a>
@@ -191,6 +228,7 @@ legacy flat `plugins/<name>.html` fallback).
 
    ```bash
    #!/usr/bin/env bash
+   # DEPENDENCIES: none
    UPTIME=$(uptime -p | sed 's/up //')
    echo "[b]System Uptime:[/b] [color=cyan]${UPTIME}[/color]"
    ```

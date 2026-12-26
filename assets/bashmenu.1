@@ -74,6 +74,8 @@ binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-binaries\-only\fR, recursively tracking \fIplugins/\fR and setting
 \fB+x\fR on \fI*.sh\fR\(emcreating \fI.bak\fR backups for modified or untracked
 local copies), \fB\-\-overwrite\fR,
+\fB\-\-no\-deps\fR (skip the post-install runtime dependency check and
+wizard; also skipped with \fB\-\-binaries\-only\fR),
 \fB\-\-nothin\fR/\fB\-\-no\-lto\fR (disable thin LTO for faster local release
 builds), and \fB\-d\fR/\fB\-\-debug\fR.
 .TP
@@ -157,8 +159,17 @@ MSVC C++ Build Tools (via Visual Studio Build Tools)
 .PP
 Clone the repository and run \fB./install.sh\fR to compile all nine workspace
 binaries in release mode and install them into \fI~/.local/bin/\fR (or
-\fI/usr/local/bin/\fR as root). Pass \fB\-\-binaries\-only\fR to refresh
-binaries, assets, locales, and the man page without modifying user configs, or
+\fI/usr/local/bin/\fR as root). The installer also scans
+\fB# DEPENDENCIES:\fR headers across \fIdefaults/scripts/*.sh\fR and
+\fIdefaults/plugins/*/*.sh\fR (currently \fBchafa\fR, \fBcurl\fR, \fBgit\fR,
+and \fBjq\fR), prints a \fB[+]\fR/\fB[!]\fR summary with "used by"
+attribution, and prompts individually (\fB[y/N]\fR) via the detected package
+manager (\fBtermux\-pkg\fR, \fBapt\-get\fR, \fBdnf\fR, \fBpacman\fR,
+\fBzypper\fR, \fBapk\fR, \fBbrew\fR, \fBfreebsd\-pkg\fR, \fBpkg_add\fR, or
+\fBxbps\-install\fR; non-interactive sessions print a manual install command
+without prompting). Pass \fB\-\-no\-deps\fR to skip this check and wizard,
+\fB\-\-binaries\-only\fR to refresh binaries, assets, locales, and the man
+page without modifying user configs (also skips the dependency wizard), or
 \fB\-\-nothin\fR (\fB\-\-no\-lto\fR) to disable thin LTO for faster local
 builds.
 .SH IN-PLACE SELF-UPDATER (bm --update)

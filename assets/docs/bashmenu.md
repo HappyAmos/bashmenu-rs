@@ -319,7 +319,16 @@ cd bashmenu-rs
 ```
 
 `./install.sh` builds all nine workspace binaries in release mode and
-installs them to `~/.local/bin` (or `/usr/local/bin` as root). Pass
+installs them to `~/.local/bin` (or `/usr/local/bin` as root). Afterward, it
+scans `# DEPENDENCIES:` headers across `defaults/scripts/*.sh` and
+`defaults/plugins/*/*.sh`, displays a `[+]` / `[!]` summary (with "used by"
+attribution), and prompts individually (`[y/N]`) to install missing tools
+via the detected package manager (`termux-pkg`, `apt-get`, `dnf`, `pacman`,
+`zypper`, `apk`, `brew`, `freebsd-pkg`, `pkg_add`, or `xbps-install`, using
+root, `sudo`, or `doas` when needed and running `apt-get update` once on
+Debian/Ubuntu). Pass `--no-deps` to skip the runtime dependency check and
+wizard (`--binaries-only` also skips it automatically, and non-interactive
+sessions print a manual install command without prompting). Pass
 `--binaries-only` when updating from source to keep user configs untouched,
 or `--nothin` (`--no-lto`) to disable thin LTO for faster local builds.
 

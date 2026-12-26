@@ -3,6 +3,7 @@
 # SCRIPT: vitals.sh
 # DESCRIPTION: Cross-platform system vitals with rolling Unicode sparkline.
 # USAGE:       vitals.sh [--imperial|-f|--fahrenheit] [--metric|-c|--celsius]
+# DEPENDENCIES: none
 # ==============================================================================
 
 set -u

@@ -7,6 +7,7 @@
 # CONFIG:      bashmenu.yml -> user.notes_digest_file
 #                              user.notes_digest_note  (default: Testing Checklist)
 #                              user.notes_digest_limit (default: 4)
+# DEPENDENCIES: none
 # ==============================================================================
 
 set -u

@@ -5,6 +5,8 @@
 # USAGE:       watchdog.sh [--targets "ssh:22,docker:svc,tailscaled:svc"]
 # CONFIG:      bashmenu.yml -> user.watchdog_targets (comma-separated label:spec)
 #              spec: <port> | svc | svc:<unit_or_proc>
+# DEPENDENCIES: none
+# OPTIONAL:    ss, lsof, netstat, nc, systemctl
 # ==============================================================================
 
 set -u

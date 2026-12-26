@@ -221,8 +221,10 @@ Prerequisites:
     `sudo dnf groupinstall "Development Tools"` / `@development-tools`)
   - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
   - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
-- Many of the provided scripts include their own requirements; most will let
-  you know if something is missing.
+- Many bundled scripts and plugins declare runtime tool requirements via
+  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `git`, and `jq`);
+  `install.sh` checks them automatically and offers to install missing ones
+  individually via your system package manager.
 
 ```bash
 git clone https://github.com/HappyAmos/bashmenu-rs.git
@@ -231,11 +233,17 @@ cd bashmenu-rs
 ```
 
 The installer builds all workspace binaries in release mode and installs them
-to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). Pass
+to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). It also scans
+`# DEPENDENCIES:` headers across bundled scripts and plugins, prints a `[+]` /
+`[!]` summary, and prompts individually (`[y/N]`) to install any missing
+runtime tools via your system package manager. Pass
 `./install.sh --binaries-only` when updating from source to refresh binaries,
-assets, locales, and the man page while leaving user configs untouched. Pass
-`./install.sh --nothin` (alias `--no-lto`) to disable thin LTO for faster
-local release builds.
+assets, locales, and the man page while leaving user configs untouched (this
+also skips the dependency wizard). Pass `./install.sh --no-deps` to skip the
+post-install runtime dependency check and wizard (non-interactive sessions
+print a manual install command without prompting; note that `get.sh` does not
+currently forward `--no-deps`). Pass `./install.sh --nothin` (alias
+`--no-lto`) to disable thin LTO for faster local release builds.
 
 ### Uninstalling
 

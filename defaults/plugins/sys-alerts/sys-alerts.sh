@@ -5,6 +5,8 @@
 #              (zero external dependencies).
 # USAGE:       sys-alerts.sh [--limit N]
 # CONFIG:      bashmenu.yml -> user.sys_alerts_limit (default: 3)
+# DEPENDENCIES: none
+# OPTIONAL:    journalctl
 # ==============================================================================
 
 set -u

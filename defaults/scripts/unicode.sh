@@ -6,6 +6,7 @@
 #              terminal.
 # USAGE:       unicode.sh
 # OPTIONS:     None (interactive menu).
+# DEPENDENCIES: none
 # ==============================================================================
 
 # Simple bash script to print unicode characters to the screen.

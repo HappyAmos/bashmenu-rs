@@ -5,6 +5,9 @@
 #              Location priority: 1) lat,lon  2) ZIP/postal code  3) IP fallback.
 #              Note: Bare 5-digit postal codes resolve via zippopotam.us/us/.
 # USAGE:       weather.sh [lat,lon | postal_code] [--celsius|-c] [--fahrenheit|-f]
+# DEPENDENCIES:
+#   curl
+# OPTIONAL:    python3, wget
 # ==============================================================================
 
 set -u
