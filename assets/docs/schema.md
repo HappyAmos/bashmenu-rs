@@ -38,20 +38,14 @@ Top-level YAML keys:
 `bashmenu.yml` (or during `--overwrite`), and `BashMenuConfig::sanitize()`
 backfills missing, `null`, or blank `user.units` values using the same rule.
 
-Optional `user` keys read by bundled plugins (not populated in
-`defaults/bashmenu.yml`):
-
-| Key | Plugin | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `git_dirs` | `git-pulse` | `~/github` | Comma/colon-separated directories scanned for Git repos. |
-| `watchdog_targets` | `watchdog` | — | Comma-separated `label:spec` checks (`<port> \| svc \| svc:<unit_or_proc>`). |
-| `peers_hosts` | `peers` | — | Comma-separated LAN hosts/IPs to probe in parallel. |
-| `storage_limit` | `storage` | `5` | Maximum mounted filesystems displayed. |
-| `top_procs_limit` | `top-procs` | `4` | Maximum top CPU/memory processes displayed. |
-| `notes_digest_file` | `notes-digest` | — | Path to `notes.yml` file to digest. |
-| `notes_digest_note` | `notes-digest` | `"Testing Checklist"` | Target note name inside `notes.yml`. |
-| `notes_digest_limit` | `notes-digest` | `4` | Maximum pending checklist items displayed. |
-| `sys_alerts_limit` | `sys-alerts` | `3` | Maximum recent `journalctl -p warning` alerts shown. |
+The 7 configurable bundled plugins (`top-procs`, `storage`, `sys-alerts`,
+`notes-digest`, `git-pulse`, `peers`, and `watchdog`) now declare their options
+as HTML5 `data-*` attributes on their root `<div>` (overridable via
+`widget-plugins.<id>` in `bashmenu.themes` or in `themeedit`) rather than
+reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
+(`vitals`, `weather`, `gpu`) and `user.postal_code` (`weather`) remain in
+`bashmenu.yml`. See
+[plugins-and-scripts.md](plugins-and-scripts.md#plugin-variables).
 
 ### `settings` Keys
 
@@ -332,8 +326,11 @@ scalar attribute overrides (strings, numbers, or booleans) matching attributes
 declared on the plugin fragment's root `<div>` wrapper—such as `height`,
 `min-height`, `max-height`, `border`, `padding`, `align`, `token` /
 `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`,
-`refresh`, or `data-if`. Theme values take precedence over the HTML fragment's
-`<div>` defaults at render and execution time.
+`refresh`, `data-if`, or `data-<name>` plugin variables (delivered via
+`{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars). Sibling
+`data-<name>-valid` metadata attributes declare `themeedit` UI constraints and
+are ignored at runtime. Theme values take precedence over `<object>` overrides
+and the HTML fragment's `<div>` defaults at render and execution time.
 
 ### `window` Keys (23 Supported)
 
@@ -350,12 +347,24 @@ declared on the plugin fragment's root `<div>` wrapper—such as `height`,
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `enabled` | bool | `true` | Enable wallpaper compositing. |
+| `type` | string | Inferred | Primary background type: `"solid"` (alias `"none"`), `"image"`, or `"gradient"`. Inferred from `image`, `gradient`, and `enabled` when omitted. |
 | `image` | string | — | Image path (supports macros). |
+| `fallback_image` | string | Same image | Text-mode fallback when `type` is `"image"` on non-Kitty/non-`/dev/fb0` terminals: empty/`"same"` (render `image` in block mode), `"none"` (solid background), `"gradient"` (render `gradient`), or custom file path. |
+| `gradient` | map | — | Two-color `GradientConfig` map used when `type` is `"gradient"` or `fallback_image` is `"gradient"`. |
 | `opacity` | float | `0.35` | Blend factor (`0.0` to `1.0`). |
 | `scaling` | string | `"cover"` | `cover`, `stretch`, `fit`, `center`, `tile`. |
 | `clustering` | uint | `0` | Horizontal delta threshold (`0..128`). |
 | `quantization` | uint | `1` | Color channel quantization (`>= 1`). |
 | `mode` | string | `"halfblock"` | `"halfblock"`, `"quarterblock"` (alias `"quadrant"`), or `"auto"`. |
+
+#### `gradient` (`GradientConfig`) Keys
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `start` | string | `"#1e293b"` | Starting color (`#RRGGBB` hex or named color). |
+| `end` | string | `"#0f172a"` | Ending color (`#RRGGBB` hex or named color). |
+| `direction` | string | `"vertical"` | `"vertical"`, `"horizontal"`, `"diagonal"`, or `"radial"`. |
+| `style` | string | `"smooth"` | `"smooth"`, `"dither"` (Floyd-Steinberg), `"halftone"` (ordered), or `"scanlines"`. |
 
 ### Color Value Formats by Palette Tier
 

@@ -50,9 +50,9 @@ the wrong screen.
      `menu-carousel-h-centered.html`. `menu-dashboard.html` provides a
      multi-pane dashboard with a `thin` clock, system/`vitals`/`weather`
      header, status grid (`watchdog`, `peers`, `git-pulse`, `sys-info`),
-     context bar, bottom-left scrolling menu (`min-height="7"`), and
+     context bar, bottom-left scrolling menu (`min-height="7"`),
      bottom-right 2×2 telemetry grid (`storage`, `top-procs`, `notes-digest`,
-     `sys-alerts`).
+     `sys-alerts`), and a 1-row collapsed `#gutter` (`max-height="1"`).
 2. **`bashmenu-notes` (`note-layout.html`)**
    - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
    - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
@@ -96,7 +96,7 @@ primary signature slot (listed first below):
 | Template File | Modal Family | Required `<object type="..." />` Slots |
 | :--- | :--- | :--- |
 | `modal.html` | Universal modal | `modal-body` (optional: `modal-header`, `modal-buttons`, `modal-footer`) |
-| `modal-background.html` | Wallpaper config | `bg-image`, `bg-opacity`, `bg-scaling`, `bg-mode`, `bg-clustering`, `bg-quantization` (optional: `modal-buttons`) |
+| `modal-background.html` | Wallpaper config | `bg-image`, `bg-opacity`, `bg-scaling`, `bg-mode`, `bg-clustering`, `bg-quantization` (optional: `bg-fallback-mode`, `bg-fallback-image`, `modal-buttons`) |
 | `modal-calculator.html` | Calculator modal | `calc-mode`, `calc-tape`, `calc-display`, `calc-keypad` (optional: `modal-footer`) |
 | `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`) |
 | `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
@@ -470,9 +470,13 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
   `expanded-max-height`, `flex`, `border`, `padding` (invalid values on the
   fragment `<div>` silently default to `0`), `align`, `overflow` (`wrap` by
   default; `truncate`/`nowrap` or `marquee` to opt out), `data-if`, `token` /
-  `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`, and
-  `refresh` (cache lifetime in seconds, default `300`; `0` refreshes on every
-  tick).
+  `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`,
+  `data-<name>` plugin variables (delivered via POSIX-quoted `{var:<name>}`
+  and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars, excluding `data-if` and
+  `data-<name>-valid`), optional sibling `data-<name>-valid="..."` constraint
+  metadata (hidden from the `themeedit` sidebar, `(N)` badge count, and
+  runtime env), and `refresh` (cache lifetime in seconds, default `300`; `0`
+  refreshes on every tick).
 - **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
   `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
   `color-token`, `align`, and `overflow`), plain text, and `{plugin:<script>}`
@@ -493,8 +497,10 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
   4. Plugin fragment `<div>` defaults (for example, `otd/otd.html`)
 - **`themeedit` integration:** Merged layout/style attributes from the `<div>`,
   a collapsed `<tbody>`, and `<object type="plugin" />` (excluding `id`,
-  `type`, `name`, `src`, `data`, and `width`) appear in `themeedit` under
-  `Widgets:` -> `<plugin-id>`.
+  `type`, `name`, `src`, `data`, `width`, and `data-*-valid`) appear in
+  `themeedit` under `Widgets:` -> `<plugin-id>`. See
+  [plugins-and-scripts.md](plugins-and-scripts.md#plugin-variables) for
+  `data-*` and `data-*-valid` constraint rules.
 
 <a id="layout-placeholders"></a>
 ### Dynamic `{menu.*}` & Safe Placeholders (`menu*.html`)

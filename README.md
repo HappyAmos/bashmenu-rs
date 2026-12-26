@@ -25,9 +25,10 @@ A desktop without a GUI!
 BashMenu is an endlessly customizable bash program/script launcher. It
 uses HTML layout files to render its views, HTML/Markdown to implement forms,
 and YAML files to store customizations. It renders full-resolution wallpapers
-via the Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) or `/dev/fb0`, and
-falls back to Unicode half/quarter-block glyphs in TrueColor or 256/16/8
-color modes.
+(or procedural 2-color gradients) via the Kitty Graphics Protocol (Kitty,
+Ghostty, WezTerm) or `/dev/fb0`, and falls back to Unicode half/quarter-block
+glyphs (or a configurable text-mode fallback) in TrueColor or 256/16/8 color
+modes.
 
 In addition to being a script launcher, it's also a built-in text editor, a
 visual theme editor, a keyboard shortcuts editor (defaulting to a

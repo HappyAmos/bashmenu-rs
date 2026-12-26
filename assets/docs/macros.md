@@ -105,6 +105,7 @@ plugins, modals, and `[IMH]` documents.
 | `{templates_dir}` / `{templates}` | `{config_dir}/templates`. |
 | `{scripts_dir}` / `{scripts}` | `{config_dir}/scripts`. |
 | `{plugin_dir}` | Inside plugin HTML fragments (`plugins/<name>/`): resolves safely to that plugin bundle's canonical directory (e.g., `{plugin:{plugin_dir}/weather.sh}`). |
+| `{var:<name>}` | Inside HTML plugin `{plugin:...}` commands: resolves a `data-<name>` plugin variable with POSIX single-quote escaping (`''` if unset; precedence `widget-plugins.<id>` > `<object>` > `<div>`; also exported as `BASHMENU_PLUGIN_<UPPER_SNAKE>`). |
 | `{cache_dir}` / `{cache}` | Cache folder (`settings.cache_dir`, `$XDG_CACHE_HOME/bashmenu`, or `~/.cache/bashmenu`; also sets `$CACHE_DIR`). |
 | `{notebooks_dir}` / `{notebooks}` | Notebooks folder (`{config_dir}/notebooks`, or `{config_dir}` with `--repo`). |
 | `{fonts_dir}` / `{fonts}` | Smartest existing user or system font directory (`$XDG_DATA_HOME/fonts` → `~/.local/share/fonts` → `~/.fonts` → `/usr/local/share/fonts` → `/usr/share/fonts` on Linux; `~/Library/Fonts` → `/Library/Fonts` on macOS; `%LOCALAPPDATA%\Microsoft\Windows\Fonts` → `%WINDIR%\Fonts` on Windows). Default starting folder for the custom font picker in `Linux Framebuffer Nerd Font`. |
