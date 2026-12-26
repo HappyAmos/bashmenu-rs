@@ -610,6 +610,20 @@ impl BashMenuConfig {
             }
         }
         self.extra.retain(|k, _| !is_typed_root_field(k));
+
+        // Ensure user.units is always populated, inferring from system locale
+        // (US/LR/MM -> imperial; everything else -> metric) when absent.
+        let needs_units = match self.user.get("units") {
+            None | Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::String(s)) => s.trim().is_empty(),
+            _ => false,
+        };
+        if needs_units {
+            self.user.insert(
+                "units".to_string(),
+                serde_json::Value::String(infer_default_units().to_string()),
+            );
+        }
     }
 
     /// Retrieve value from nested configuration using dot-notation string.
@@ -1421,6 +1435,45 @@ pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<(
     Ok(())
 }
 
+/// Infers the default measurement system (`"imperial"` or `"metric"`) from a
+/// POSIX or BCP-47 locale identifier.
+///
+/// Only territories `US`, `LR`, and `MM` default to `"imperial"`; all other
+/// locales (including `C`, `POSIX`, `en_GB`, `en_CA`, and empty strings)
+/// default to `"metric"`.
+pub fn infer_units_from_locale(locale: &str) -> &'static str {
+    let base = locale
+        .trim()
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .split('@')
+        .next()
+        .unwrap_or("");
+    let territory = base.split(['_', '-']).nth(1).unwrap_or("");
+    if territory.eq_ignore_ascii_case("US")
+        || territory.eq_ignore_ascii_case("LR")
+        || territory.eq_ignore_ascii_case("MM")
+    {
+        "imperial"
+    } else {
+        "metric"
+    }
+}
+
+/// Infers the default measurement system from `LC_ALL`, `LC_MEASUREMENT`, or
+/// `LANG` in POSIX priority order, falling back to `"metric"`.
+pub fn infer_default_units() -> &'static str {
+    for var in ["LC_ALL", "LC_MEASUREMENT", "LANG"] {
+        if let Ok(val) = std::env::var(var) {
+            if !val.trim().is_empty() {
+                return infer_units_from_locale(&val);
+            }
+        }
+    }
+    "metric"
+}
+
 /// Loads and parses `bashmenu.yml` from the specified path.
 pub fn load_config<P: AsRef<Path>>(path: P) -> Result<BashMenuConfig> {
     let p = path.as_ref();
@@ -2010,5 +2063,41 @@ settings:
         );
 
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_infer_units_from_locale() {
+        assert_eq!(infer_units_from_locale("en_US.UTF-8"), "imperial");
+        assert_eq!(infer_units_from_locale("en-US"), "imperial");
+        assert_eq!(infer_units_from_locale("en_US@euro"), "imperial");
+        assert_eq!(infer_units_from_locale("en_LR.UTF-8"), "imperial");
+        assert_eq!(infer_units_from_locale("my_MM.UTF-8"), "imperial");
+        assert_eq!(infer_units_from_locale("en_GB.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("en_CA.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("es_ES.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("ar_SA.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("C"), "metric");
+        assert_eq!(infer_units_from_locale("POSIX"), "metric");
+        assert_eq!(infer_units_from_locale(""), "metric");
+    }
+
+    #[test]
+    fn test_sanitize_populates_missing_user_units_and_preserves_explicit() {
+        let mut cfg = BashMenuConfig::default();
+        assert!(!cfg.user.contains_key("units"));
+        cfg.sanitize();
+        let inferred = cfg.get_value("user.units").expect("user.units populated");
+        assert!(
+            inferred == "metric" || inferred == "imperial",
+            "Expected metric or imperial, got {inferred}"
+        );
+
+        let mut explicit = BashMenuConfig::default();
+        explicit.user.insert(
+            "units".to_string(),
+            serde_json::Value::String("metric".to_string()),
+        );
+        explicit.sanitize();
+        assert_eq!(explicit.get_value("user.units").as_deref(), Some("metric"));
     }
 }

@@ -29,7 +29,8 @@ for arg in "$@"; do
     esac
 done
 
-# Unit priority: 1) CLI flag  2) BASHMENU_UNITS  3) bashmenu.yml user.units  4) metric
+# Unit priority: 1) CLI flag  2) BASHMENU_UNITS  3) bashmenu.yml user.units
+#                4) system locale (US/LR/MM -> imperial)  5) metric
 if [ -z "$UNIT_MODE" ] && [ -n "${BASHMENU_UNITS:-}" ]; then
     case "$(printf '%s' "$BASHMENU_UNITS" | tr '[:upper:]' '[:lower:]')" in
         imperial|fahrenheit|f) UNIT_MODE="imperial" ;;
@@ -61,7 +62,17 @@ if [ -z "$UNIT_MODE" ]; then
         esac
     fi
 fi
-: "${UNIT_MODE:=metric}"
+if [ -z "$UNIT_MODE" ]; then
+    _loc="${LC_ALL:-${LC_MEASUREMENT:-${LANG:-}}}"
+    _loc="${_loc%%.*}"
+    _loc="${_loc%%@*}"
+    case "$_loc" in
+        *_[uU][sS]|*-[uU][sS]|*_[lL][rR]|*-[lL][rR]|*_[mM][mM]|*-[mM][mM])
+            UNIT_MODE="imperial" ;;
+        *)
+            UNIT_MODE="metric" ;;
+    esac
+fi
 
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/bashmenu"
 mkdir -p "$CACHE_DIR" 2>/dev/null || true

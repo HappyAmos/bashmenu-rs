@@ -305,6 +305,53 @@ else
     printf 'mode=source\n' > "$CONFIG_DIR/.install-meta"
 fi
 
+SYNC_TMP_FILES=""
+cleanup_sync_tmps() {
+    for f in $SYNC_TMP_FILES; do
+        rm -f "$f"
+    done
+}
+trap cleanup_sync_tmps EXIT INT TERM
+
+infer_default_units() {
+    _loc="${LC_ALL:-${LC_MEASUREMENT:-${LANG:-}}}"
+    _loc="${_loc%%.*}"
+    _loc="${_loc%%@*}"
+    case "$_loc" in
+        *_[uU][sS]|*-[uU][sS]|*_[lL][rR]|*-[lL][rR]|*_[mM][mM]|*-[mM][mM])
+            printf '%s\n' "imperial"
+            ;;
+        *)
+            printf '%s\n' "metric"
+            ;;
+    esac
+}
+
+apply_inferred_units() {
+    _aiu_dest="$1"
+    [ -f "$_aiu_dest" ] || return 0
+    _aiu_units="$(infer_default_units)"
+    if [ "$_aiu_units" != "metric" ]; then
+        _aiu_tmp="$(mktemp "${TMPDIR:-/tmp}/bashmenu-units.XXXXXX")"
+        SYNC_TMP_FILES="$_aiu_tmp"
+        if awk -v u="$_aiu_units" '
+            /^user:[[:space:]]*(#.*)?$/ { in_user = 1; print; next }
+            /^[^[:space:]]/ { in_user = 0 }
+            in_user && /^[[:space:]]+units:[[:space:]]*/ {
+                sub(/:[[:space:]]*.*$/, ": " u)
+                in_user = 0
+            }
+            { print }
+        ' "$_aiu_dest" > "$_aiu_tmp" && mv -f "$_aiu_tmp" "$_aiu_dest"; then
+            SYNC_TMP_FILES=""
+            echo "  [+] Inferred user.units=$_aiu_units from system locale"
+        else
+            rm -f "$_aiu_tmp"
+            SYNC_TMP_FILES=""
+        fi
+    fi
+}
+
 if [ "$BINARIES_ONLY" != "true" ]; then
 for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     src="$SCRIPT_DIR/defaults/$cfg"
@@ -315,6 +362,9 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     if [ "$OVERWRITE_CONFIG" = "true" ] && [ -f "$src" ]; then
         cp -f "$src" "$dest"
         echo "  [+] Overwrote user config: $dest"
+        if [ "$cfg" = "bashmenu.yml" ]; then
+            apply_inferred_units "$dest"
+        fi
     elif [ "$cfg" = "bashmenu.mnu" ] && [ "$MERGE_MENU" = "true" ] && [ -f "$src" ]; then
         if [ -f "$dest" ]; then
             MENUEDIT_BIN="$(resolve_tool_bin menuedit)"
@@ -353,6 +403,9 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     elif [ ! -f "$dest" ] && [ -f "$src" ]; then
         cp "$src" "$dest"
         echo "  [+] Initialized user config: $dest"
+        if [ "$cfg" = "bashmenu.yml" ]; then
+            apply_inferred_units "$dest"
+        fi
     elif [ "$cfg" = "bashmenu.mnu" ] && [ -f "$dest" ]; then
         echo "  [*] Preserving existing user menu: $dest"
         echo "      (Run './install.sh --merge' to interactively merge latest upstream features)"
@@ -394,14 +447,6 @@ hash_file() {
         cksum "$1" | awk '{print $1 ":" $2}'
     fi
 }
-
-SYNC_TMP_FILES=""
-cleanup_sync_tmps() {
-    for f in $SYNC_TMP_FILES; do
-        rm -f "$f"
-    done
-}
-trap cleanup_sync_tmps EXIT INT TERM
 
 # Sync a defaults subdirectory into $CONFIG_DIR without silently overwriting user files.
 # Tracks upstream file hashes in .upstream-hashes and stages pending updates in .updates/.

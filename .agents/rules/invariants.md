@@ -199,6 +199,12 @@
   `defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` to drive its interactive
   dependency wizard. Install user tools to `$HOME/.local/bin`. Wrap Markdown
   prose to <=80 cols and leave blank lines around `---` horizontal rules.
+- **Units Standard:** All weights, measurements, and temperatures default to
+  **`metric`** (`°C`, `km/h`, etc.), resolving in order:
+  `CLI flag > BASHMENU_UNITS > bashmenu.yml user.units > locale inference (LC_ALL/LC_MEASUREMENT/LANG territory US/LR/MM -> imperial) > metric`.
+  `defaults/bashmenu.yml` ships `user.units: metric`; `install.sh` infers
+  `user.units` when seeding a fresh config, and `bashmenu-core` infers it if
+  absent from `bashmenu.yml`.
 
 ## 5. Issues & Install/Uninstall
 - **GitHub Issues:** `gh issue` is authoritative (`Closes #<n>` in PR).
