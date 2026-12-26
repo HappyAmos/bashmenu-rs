@@ -4,9 +4,6 @@
 # DESCRIPTION: Displays pending checklist items from BashMenu's notes.yml
 #              using pure POSIX awk (zero external dependencies).
 # USAGE:       notes-digest.sh [--file PATH] [--note NAME] [--limit N]
-# CONFIG:      bashmenu.yml -> user.notes_digest_file
-#                              user.notes_digest_note  (default: Testing Checklist)
-#                              user.notes_digest_limit (default: 4)
 # DEPENDENCIES: none
 # ==============================================================================
 
@@ -45,40 +42,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-read_user_setting() {
-    local key="$1"
-    local cfg="${BASHMENU_CONFIG:-$HOME/.config/bashmenu/bashmenu.yml}"
-    [ -r "$cfg" ] || return 0
-    awk -v k="$key" '
-        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-        /^user:[[:space:]]*(#.*)?$/ { in_user = 1; child_indent = -1; next }
-        /^[^[:space:]]/ { in_user = 0; child_indent = -1; next }
-        in_user {
-            match($0, /^[[:space:]]*/)
-            ind = RLENGTH
-            if (child_indent < 0) child_indent = ind
-            if (ind != child_indent) next
-            rest = substr($0, ind + 1)
-            if (index(rest, k ":") != 1) next
-            val = substr(rest, length(k) + 2)
-            sub(/^[[:space:]]+/, "", val)
-            if (substr(val, 1, 1) == "\"") {
-                val = substr(val, 2)
-                if (match(val, /"/)) val = substr(val, 1, RSTART - 1)
-            } else if (substr(val, 1, 1) == sprintf("%c", 39)) {
-                val = substr(val, 2)
-                if (match(val, sprintf("%c", 39))) val = substr(val, 1, RSTART - 1)
-            } else {
-                sub(/[[:space:]]+#.*/, "", val)
-                sub(/[[:space:]]+$/, "", val)
-            }
-            if (val != "" && val != "null" && val != "~") print val
-            exit
-        }
-    ' "$cfg" 2>/dev/null || true
-}
-
-NOTES_FILE="${CLI_FILE:-${BASHMENU_NOTES_DIGEST_FILE:-$(read_user_setting notes_digest_file)}}"
+NOTES_FILE="${CLI_FILE:-${BASHMENU_PLUGIN_FILE:-${BASHMENU_NOTES_DIGEST_FILE:-}}}"
 if [ -z "$NOTES_FILE" ]; then
     NOTES_FILE="$HOME/.config/bashmenu/notebooks/notes.yml"
 fi
@@ -87,10 +51,10 @@ case "$NOTES_FILE" in
     "~/"*) NOTES_FILE="$HOME/${NOTES_FILE#~/}" ;;
 esac
 
-NOTE_NAME="${CLI_NOTE:-${BASHMENU_NOTES_DIGEST_NOTE:-$(read_user_setting notes_digest_note)}}"
+NOTE_NAME="${CLI_NOTE:-${BASHMENU_PLUGIN_NOTE:-${BASHMENU_NOTES_DIGEST_NOTE:-Testing Checklist}}}"
 : "${NOTE_NAME:=Testing Checklist}"
 
-LIMIT="${CLI_LIMIT:-${BASHMENU_NOTES_DIGEST_LIMIT:-$(read_user_setting notes_digest_limit)}}"
+LIMIT="${CLI_LIMIT:-${BASHMENU_PLUGIN_LIMIT:-${BASHMENU_NOTES_DIGEST_LIMIT:-4}}}"
 if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || [ "$LIMIT" -lt 1 ]; then
     LIMIT=4
 fi

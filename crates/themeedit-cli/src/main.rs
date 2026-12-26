@@ -3723,12 +3723,15 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                     .widget_plugin_override(&plugin_id, &attr)
                     .or_else(|| state.widget_plugin_layout_default(&plugin_id, &attr))
                     .unwrap_or("");
+                let display_name = themeedit_cli::plugin_attr_display_label(&attr);
                 *active_modal = ActiveModal::WidgetPluginInput(
                     plugin_id.clone(),
                     attr.clone(),
                     InputModal::new(
-                        format!("Plugin '{}' — {}", plugin_id, attr),
-                        format!("Value for '{attr}' (leave blank to reset to layout default):"),
+                        format!("Plugin '{}' — {}", plugin_id, display_name),
+                        format!(
+                            "Value for '{display_name}' (leave blank to reset to layout default):"
+                        ),
                         current_val,
                     ),
                 );

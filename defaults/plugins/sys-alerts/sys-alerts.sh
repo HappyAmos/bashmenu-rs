@@ -4,7 +4,6 @@
 # DESCRIPTION: Uptime, load averages, and recent system warnings/errors
 #              (zero external dependencies).
 # USAGE:       sys-alerts.sh [--limit N]
-# CONFIG:      bashmenu.yml -> user.sys_alerts_limit (default: 3)
 # DEPENDENCIES: none
 # OPTIONAL:    journalctl
 # ==============================================================================
@@ -35,40 +34,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-read_user_setting() {
-    local key="$1"
-    local cfg="${BASHMENU_CONFIG:-$HOME/.config/bashmenu/bashmenu.yml}"
-    [ -r "$cfg" ] || return 0
-    awk -v k="$key" '
-        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-        /^user:[[:space:]]*(#.*)?$/ { in_user = 1; child_indent = -1; next }
-        /^[^[:space:]]/ { in_user = 0; child_indent = -1; next }
-        in_user {
-            match($0, /^[[:space:]]*/)
-            ind = RLENGTH
-            if (child_indent < 0) child_indent = ind
-            if (ind != child_indent) next
-            rest = substr($0, ind + 1)
-            if (index(rest, k ":") != 1) next
-            val = substr(rest, length(k) + 2)
-            sub(/^[[:space:]]+/, "", val)
-            if (substr(val, 1, 1) == "\"") {
-                val = substr(val, 2)
-                if (match(val, /"/)) val = substr(val, 1, RSTART - 1)
-            } else if (substr(val, 1, 1) == sprintf("%c", 39)) {
-                val = substr(val, 2)
-                if (match(val, sprintf("%c", 39))) val = substr(val, 1, RSTART - 1)
-            } else {
-                sub(/[[:space:]]+#.*/, "", val)
-                sub(/[[:space:]]+$/, "", val)
-            }
-            if (val != "" && val != "null" && val != "~") print val
-            exit
-        }
-    ' "$cfg" 2>/dev/null || true
-}
-
-LIMIT="${CLI_LIMIT:-${BASHMENU_SYS_ALERTS_LIMIT:-$(read_user_setting sys_alerts_limit)}}"
+LIMIT="${CLI_LIMIT:-${BASHMENU_PLUGIN_LIMIT:-${BASHMENU_SYS_ALERTS_LIMIT:-3}}}"
 if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || [ "$LIMIT" -lt 1 ]; then
     LIMIT=3
 fi

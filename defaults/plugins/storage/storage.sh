@@ -3,7 +3,6 @@
 # SCRIPT: storage.sh
 # DESCRIPTION: Cross-platform mounted filesystem usage bars (zero external deps).
 # USAGE:       storage.sh [--limit N]
-# CONFIG:      bashmenu.yml -> user.storage_limit (default: 5)
 # DEPENDENCIES: none
 # ==============================================================================
 
@@ -33,40 +32,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-read_user_setting() {
-    local key="$1"
-    local cfg="${BASHMENU_CONFIG:-$HOME/.config/bashmenu/bashmenu.yml}"
-    [ -r "$cfg" ] || return 0
-    awk -v k="$key" '
-        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-        /^user:[[:space:]]*(#.*)?$/ { in_user = 1; child_indent = -1; next }
-        /^[^[:space:]]/ { in_user = 0; child_indent = -1; next }
-        in_user {
-            match($0, /^[[:space:]]*/)
-            ind = RLENGTH
-            if (child_indent < 0) child_indent = ind
-            if (ind != child_indent) next
-            rest = substr($0, ind + 1)
-            if (index(rest, k ":") != 1) next
-            val = substr(rest, length(k) + 2)
-            sub(/^[[:space:]]+/, "", val)
-            if (substr(val, 1, 1) == "\"") {
-                val = substr(val, 2)
-                if (match(val, /"/)) val = substr(val, 1, RSTART - 1)
-            } else if (substr(val, 1, 1) == sprintf("%c", 39)) {
-                val = substr(val, 2)
-                if (match(val, sprintf("%c", 39))) val = substr(val, 1, RSTART - 1)
-            } else {
-                sub(/[[:space:]]+#.*/, "", val)
-                sub(/[[:space:]]+$/, "", val)
-            }
-            if (val != "" && val != "null" && val != "~") print val
-            exit
-        }
-    ' "$cfg" 2>/dev/null || true
-}
-
-LIMIT="${CLI_LIMIT:-${BASHMENU_STORAGE_LIMIT:-$(read_user_setting storage_limit)}}"
+LIMIT="${CLI_LIMIT:-${BASHMENU_PLUGIN_LIMIT:-${BASHMENU_STORAGE_LIMIT:-5}}}"
 if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || [ "$LIMIT" -lt 1 ]; then
     LIMIT=5
 fi

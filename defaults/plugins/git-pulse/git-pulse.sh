@@ -3,14 +3,16 @@
 # SCRIPT: git-pulse.sh
 # DESCRIPTION: Cross-platform Git repo radar showing dirty/ahead/behind repos.
 # USAGE:       git-pulse.sh [--dirs <dir1,dir2>] [--max <N>] [dir ...]
-# CONFIG:      bashmenu.yml -> user.git_dirs (comma/colon-separated, default ~/github)
 # DEPENDENCIES:
 #   git
 # ==============================================================================
 
 set -u
 
-MAX_SHOW=6
+MAX_SHOW="${BASHMENU_PLUGIN_MAX:-6}"
+if ! [[ "$MAX_SHOW" =~ ^[0-9]+$ ]] || [ "$MAX_SHOW" -lt 1 ]; then
+    MAX_SHOW=6
+fi
 CLI_DIRS=""
 
 while [ "$#" -gt 0 ]; do
@@ -60,32 +62,7 @@ if ! command -v git >/dev/null 2>&1; then
     exit 0
 fi
 
-# Read user.git_dirs from bashmenu.yml if not provided via CLI or env
-RAW_DIRS="$CLI_DIRS"
-if [ -z "$RAW_DIRS" ] && [ -n "${BASHMENU_GIT_DIRS:-}" ]; then
-    RAW_DIRS="$BASHMENU_GIT_DIRS"
-fi
-if [ -z "$RAW_DIRS" ]; then
-    CFG_FILE="${BASHMENU_CONFIG:-$HOME/.config/bashmenu/bashmenu.yml}"
-    if [ -r "$CFG_FILE" ]; then
-        RAW_DIRS=$(awk '
-            /^[[:space:]]*#/ {next}
-            /^user:/ {in_user=1; next}
-            /^[a-zA-Z0-9_-]+:/ {in_user=0}
-            in_user && /^[[:space:]]+git_dirs:[[:space:]]*/ {
-                sub(/^[[:space:]]+git_dirs:[[:space:]]*/, "");
-                sub(/[[:space:]]+#.*/, "");
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "");
-                sq = sprintf("%c", 39);
-                if (length($0) >= 2 &&
-                    ((substr($0,1,1) == "\"" && substr($0,length($0),1) == "\"") ||
-                     (substr($0,1,1) == sq && substr($0,length($0),1) == sq))) {
-                    $0 = substr($0, 2, length($0) - 2);
-                }
-                print; exit
-            }' "$CFG_FILE" 2>/dev/null || true)
-    fi
-fi
+RAW_DIRS="${CLI_DIRS:-${BASHMENU_PLUGIN_DIRS:-${BASHMENU_GIT_DIRS:-}}}"
 
 # Fallback search roots when unconfigured
 ROOT_DIRS=()

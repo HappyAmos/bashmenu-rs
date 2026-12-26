@@ -20,7 +20,7 @@
 use crate::config::BashMenuConfig;
 use crate::macro_engine::{interpolate_placeholders, MacroContext};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -42,6 +42,9 @@ pub struct HtmlPluginCommand {
     pub refresh_secs: u64,
     /// Canonical directory of the resolved plugin bundle (used to expand `{plugin_dir}` safely).
     pub plugin_dir: Option<PathBuf>,
+    /// Resolved `data-*` plugin variables (`theme override > <object> > <div>`),
+    /// keyed by lowercase variable name without the `data-` prefix (e.g. `"limit"` -> `"4"`).
+    pub vars: BTreeMap<String, String>,
 }
 
 /// Definition of an individual plugin.
@@ -132,6 +135,8 @@ pub struct PluginCacheEntry {
     pub fetched_at: Instant,
     /// Sanitized stdout lines returned by the plugin script
     pub lines: Vec<String>,
+    /// Resolved `data-*` variables used when this entry was fetched (for immediate invalidation on change)
+    pub vars: BTreeMap<String, String>,
 }
 
 /// A formatted display row ready for TUI rendering.
@@ -197,6 +202,7 @@ impl PluginEngine {
                 PluginCacheEntry {
                     fetched_at: Instant::now(),
                     lines,
+                    vars: BTreeMap::new(),
                 },
             );
         }
@@ -353,6 +359,40 @@ impl PluginEngine {
         scripts_dir: Option<&Path>,
         avail_cols: usize,
     ) -> Vec<String> {
+        Self::fetch_plugin_sync_with_vars(script_cmd, scripts_dir, avail_cols, &BTreeMap::new())
+    }
+
+    /// Exports resolved `data-*` plugin variables as `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars.
+    fn apply_plugin_var_envs(cmd: &mut Command, vars: &BTreeMap<String, String>) {
+        for (raw_key, val) in vars {
+            let env_suffix: String = raw_key
+                .trim()
+                .chars()
+                .map(|c| {
+                    if c == '-' {
+                        '_'
+                    } else {
+                        c.to_ascii_uppercase()
+                    }
+                })
+                .collect();
+            if !env_suffix.is_empty()
+                && env_suffix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                cmd.env(format!("BASHMENU_PLUGIN_{env_suffix}"), val);
+            }
+        }
+    }
+
+    /// Synchronously execute a script with optional `BASHMENU_PLUGIN_*` environment variables.
+    fn fetch_plugin_sync_with_vars(
+        script_cmd: &str,
+        scripts_dir: Option<&Path>,
+        avail_cols: usize,
+        vars: &BTreeMap<String, String>,
+    ) -> Vec<String> {
         let trimmed = script_cmd.trim();
         if trimmed.is_empty() {
             return Vec::new();
@@ -373,7 +413,7 @@ impl PluginEngine {
             None
         };
 
-        let cmd = if let Some(file) = exec_path {
+        let mut cmd = if let Some(file) = exec_path {
             let mut c = Command::new(file);
             c.env("COLUMNS", avail_cols.to_string());
             c
@@ -383,6 +423,7 @@ impl PluginEngine {
             c.env("COLUMNS", avail_cols.to_string());
             c
         };
+        Self::apply_plugin_var_envs(&mut cmd, vars);
 
         Self::run_plugin_command(cmd)
     }
@@ -456,13 +497,35 @@ impl PluginEngine {
         out
     }
 
-    /// Resolves an HTML `{plugin:...}` command safely against `plugin_dir` and `ctx`
-    /// without exposing raw unquoted `plugin_dir` paths to shell expansion or
-    /// `interpolate_placeholders`.
+    /// Replaces `{var:<name>}` placeholders in `input` with POSIX shell-quoted values
+    /// from `vars` (defaulting to `''` when unset), preventing shell injection.
+    fn replace_var_tokens(input: &str, vars: &BTreeMap<String, String>) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut rest = input;
+        while let Some(idx) = rest.find("{var:") {
+            out.push_str(&rest[..idx]);
+            let after = &rest[idx + "{var:".len()..];
+            if let Some(close) = after.find('}') {
+                let key = after[..close].trim().to_ascii_lowercase();
+                let val = vars.get(&key).map(String::as_str).unwrap_or("");
+                out.push_str(&crate::macro_engine::posix_shell_quote(val));
+                rest = &after[close + 1..];
+            } else {
+                out.push_str("{var:");
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Resolves an HTML `{plugin:...}` command safely against `plugin_dir`, `ctx`, and `vars`
+    /// without exposing raw unquoted `plugin_dir` paths or variable values to shell expansion.
     fn resolve_html_plugin_exec(
         raw_script: &str,
         plugin_dir: Option<&Path>,
         ctx: &MacroContext,
+        vars: &BTreeMap<String, String>,
     ) -> (Option<PathBuf>, String) {
         let trimmed = raw_script.trim();
         if let Some(dir) = plugin_dir {
@@ -485,16 +548,18 @@ impl PluginEngine {
                     let interpolated_args = interpolate_placeholders(rest_args, ctx);
                     let expanded_args =
                         Self::replace_plugin_dir_tokens(&interpolated_args, &quoted_dir);
+                    let var_expanded_args = Self::replace_var_tokens(&expanded_args, vars);
                     let quoted_exe =
                         crate::macro_engine::posix_shell_quote(&exe_path.to_string_lossy());
-                    return (None, format!("{quoted_exe} {expanded_args}"));
+                    return (None, format!("{quoted_exe} {var_expanded_args}"));
                 }
             }
             let interpolated = interpolate_placeholders(trimmed, ctx);
             let expanded = Self::replace_plugin_dir_tokens(&interpolated, &quoted_dir);
-            return (None, expanded);
+            return (None, Self::replace_var_tokens(&expanded, vars));
         }
-        (None, interpolate_placeholders(trimmed, ctx))
+        let interpolated = interpolate_placeholders(trimmed, ctx);
+        (None, Self::replace_var_tokens(&interpolated, vars))
     }
 
     /// Trigger background update for plugins configured in `BashMenuConfig`.
@@ -581,6 +646,7 @@ impl PluginEngine {
                         PluginCacheEntry {
                             fetched_at: Instant::now(),
                             lines,
+                            vars: BTreeMap::new(),
                         },
                     );
                 }
@@ -622,13 +688,13 @@ impl PluginEngine {
                 continue;
             }
             let (direct_file, script_cmd) =
-                Self::resolve_html_plugin_exec(key, cmd.plugin_dir.as_deref(), ctx);
+                Self::resolve_html_plugin_exec(key, cmd.plugin_dir.as_deref(), ctx, &cmd.vars);
 
             let needs_fetch = if force {
                 true
             } else if let Ok(c) = self.cache.read() {
                 if let Some(entry) = c.get(key) {
-                    if cmd.refresh_secs == 0 {
+                    if entry.vars != cmd.vars || cmd.refresh_secs == 0 {
                         true
                     } else {
                         now.duration_since(entry.fetched_at).as_secs() >= cmd.refresh_secs
@@ -660,14 +726,21 @@ impl PluginEngine {
             let key_clone = key.to_string();
             let scripts_dir_clone = scripts_dir.clone();
             let sender_clone = self.update_sender.clone();
+            let vars_clone = cmd.vars.clone();
 
             std::thread::spawn(move || {
                 let lines = if let Some(exe_path) = direct_file {
                     let mut c = Command::new(exe_path);
                     c.env("COLUMNS", "120");
+                    Self::apply_plugin_var_envs(&mut c, &vars_clone);
                     Self::run_plugin_command(c)
                 } else {
-                    Self::fetch_plugin_sync(&script_cmd, Some(&scripts_dir_clone), 120)
+                    Self::fetch_plugin_sync_with_vars(
+                        &script_cmd,
+                        Some(&scripts_dir_clone),
+                        120,
+                        &vars_clone,
+                    )
                 };
 
                 if let Ok(mut c) = engine_cache.write() {
@@ -676,6 +749,7 @@ impl PluginEngine {
                         PluginCacheEntry {
                             fetched_at: Instant::now(),
                             lines,
+                            vars: vars_clone,
                         },
                     );
                 }
@@ -964,12 +1038,14 @@ mod tests {
 
         let cfg = BashMenuConfig::default();
         let ctx = MacroContext::new(&cfg);
+        let empty_vars = BTreeMap::new();
 
         // 1. No-arg direct script -> DirectFile (no shell invocation at all)
         let (direct, shell_cmd) = PluginEngine::resolve_html_plugin_exec(
             "{plugin_dir:weather}/weather.sh",
             Some(&tmp),
             &ctx,
+            &empty_vars,
         );
         assert_eq!(direct.as_deref(), Some(script_file.as_path()));
         assert!(shell_cmd.is_empty());
@@ -979,6 +1055,7 @@ mod tests {
             "{plugin_dir:weather}/weather.sh --celsius",
             Some(&tmp),
             &ctx,
+            &empty_vars,
         );
         assert!(direct2.is_none());
         let expected_quoted =
@@ -990,11 +1067,70 @@ mod tests {
             "sh {plugin_dir:weather}/weather.sh",
             Some(&tmp),
             &ctx,
+            &empty_vars,
         );
         assert!(direct3.is_none());
         let expected_dir_quoted = crate::macro_engine::posix_shell_quote(&tmp.to_string_lossy());
         assert_eq!(shell_cmd3, format!("sh {expected_dir_quoted}/weather.sh"));
 
+        // 4. {var:...} tokens are POSIX shell-quoted to prevent injection, and missing vars expand to ''
+        let mut vars = BTreeMap::new();
+        vars.insert("limit".to_string(), "4; echo pwned".to_string());
+        let (direct4, shell_cmd4) = PluginEngine::resolve_html_plugin_exec(
+            "{plugin_dir:weather}/weather.sh --limit {var:limit} --sort {var:sort}",
+            Some(&tmp),
+            &ctx,
+            &vars,
+        );
+        assert!(direct4.is_none());
+        assert_eq!(
+            shell_cmd4,
+            format!("{expected_quoted} --limit '4; echo pwned' --sort ''")
+        );
+
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn trigger_html_plugins_passes_vars_via_placeholder_and_env_and_invalidates_cache() {
+        let (tx, rx) = mpsc::channel();
+        let engine = PluginEngine::new().with_sender(tx);
+        let cfg = BashMenuConfig::default();
+        let ctx = MacroContext::new(&cfg);
+
+        let script = "printf '%s|%s' {var:limit} \"$BASHMENU_PLUGIN_MAX_TS\"".to_string();
+        let mut vars1 = BTreeMap::new();
+        vars1.insert("limit".to_string(), "4".to_string());
+        vars1.insert("max-ts".to_string(), "6".to_string());
+
+        let cmd1 = HtmlPluginCommand {
+            script: script.clone(),
+            refresh_secs: 3600,
+            plugin_dir: None,
+            vars: vars1,
+        };
+        engine.trigger_html_plugins(&cfg, &ctx, &[cmd1], false);
+        let _ = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            engine.get_cached(&script),
+            Some(vec!["4|6".to_string()])
+        );
+
+        // Changing a var must invalidate the 3600s cache immediately (force=false)
+        let mut vars2 = BTreeMap::new();
+        vars2.insert("limit".to_string(), "9".to_string());
+        vars2.insert("max-ts".to_string(), "12".to_string());
+        let cmd2 = HtmlPluginCommand {
+            script: script.clone(),
+            refresh_secs: 3600,
+            plugin_dir: None,
+            vars: vars2,
+        };
+        engine.trigger_html_plugins(&cfg, &ctx, &[cmd2], false);
+        let _ = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            engine.get_cached(&script),
+            Some(vec!["9|12".to_string()])
+        );
     }
 }

@@ -252,6 +252,29 @@ impl TokenItem {
     }
 }
 
+/// Returns a user-facing label for a `<div ...>` plugin attribute in ThemeEdit.
+///
+/// Strips the `data-` prefix from custom plugin variable attributes (e.g. `data-limit` -> `limit`),
+/// while preserving `data-if` and standard layout/style attributes verbatim.
+pub fn plugin_attr_display_label(attr: &str) -> String {
+    let trimmed = attr.trim();
+    if trimmed.eq_ignore_ascii_case("data-if") {
+        return trimmed.to_string();
+    }
+    if trimmed.len() > 5
+        && trimmed
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("data-"))
+    {
+        if let Some(rest) = trimmed.get(5..) {
+            if !rest.is_empty() {
+                return rest.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
 /// Active preview mode displaying different BashMenu screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PreviewMode {
@@ -2865,7 +2888,7 @@ impl ThemeEditorState {
         for pw in &self.plugin_widgets {
             for (attr_name, _) in &pw.attrs {
                 self.tokens.push(TokenItem {
-                    label: attr_name.clone(),
+                    label: plugin_attr_display_label(attr_name),
                     kind: TokenKind::WidgetPluginAttr {
                         plugin_id: pw.id.clone(),
                         attr: attr_name.clone(),
@@ -6240,5 +6263,15 @@ mod tint_ui_tests {
         state.set_widget_plugin_attr("otd", "tint", None);
         state.set_widget_plugin_attr("otd", "refresh", None);
         assert!(state.current_theme.widget_plugins.is_none());
+    }
+
+    #[test]
+    fn plugin_attr_display_label_strips_data_prefix_except_data_if() {
+        assert_eq!(plugin_attr_display_label("data-limit"), "limit");
+        assert_eq!(plugin_attr_display_label("DATA-max-ts"), "max-ts");
+        assert_eq!(plugin_attr_display_label("data-if"), "data-if");
+        assert_eq!(plugin_attr_display_label("refresh"), "refresh");
+        assert_eq!(plugin_attr_display_label("data-"), "data-");
+        assert_eq!(plugin_attr_display_label("ééé"), "ééé");
     }
 }

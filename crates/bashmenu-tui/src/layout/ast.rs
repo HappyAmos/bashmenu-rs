@@ -508,7 +508,8 @@ impl LayoutTemplate {
 
     /// Collects `{plugin:...}` commands from all plugin fragments in this layout,
     /// resolving each plugin's `refresh` interval from `widget-plugins.<id>.refresh`
-    /// -> `<div>` `refresh` attribute -> default `300` seconds.
+    /// -> `<div>` `refresh` attribute -> default `300` seconds, and collecting any
+    /// `data-*` plugin variables (`theme override > <object> > <div>`, excluding `data-if`).
     pub fn plugin_commands(
         &self,
         theme_plugins: Option<
@@ -523,15 +524,41 @@ impl LayoutTemplate {
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case("refresh"))
                 .and_then(|(_, v)| v.trim().parse::<u64>().ok());
-            let theme_refresh = theme_plugins
-                .and_then(|m| m.get(&pw.id.to_ascii_lowercase()))
-                .and_then(|cfg| {
-                    cfg.attrs
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case("refresh"))
-                        .and_then(|(_, v)| v.trim().parse::<u64>().ok())
-                });
+            let theme_cfg = theme_plugins.and_then(|m| m.get(&pw.id.to_ascii_lowercase()));
+            let theme_refresh = theme_cfg.and_then(|cfg| {
+                cfg.attrs
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("refresh"))
+                    .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+            });
             let refresh_secs = theme_refresh.or(html_refresh).unwrap_or(300);
+
+            let mut vars = std::collections::BTreeMap::new();
+            for (k, v) in &pw.attrs {
+                let lower = k.trim().to_ascii_lowercase();
+                if lower == "data-if" {
+                    continue;
+                }
+                if let Some(var_name) = lower.strip_prefix("data-") {
+                    if !var_name.is_empty() {
+                        vars.insert(var_name.to_string(), v.clone());
+                    }
+                }
+            }
+            if let Some(cfg) = theme_cfg {
+                for (k, v) in &cfg.attrs {
+                    let lower = k.trim().to_ascii_lowercase();
+                    if lower == "data-if" {
+                        continue;
+                    }
+                    if let Some(var_name) = lower.strip_prefix("data-") {
+                        if !var_name.is_empty() {
+                            vars.insert(var_name.to_string(), v.clone());
+                        }
+                    }
+                }
+            }
+
             for script in &pw.scripts {
                 let trimmed = script.trim();
                 if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
@@ -539,6 +566,7 @@ impl LayoutTemplate {
                         script: trimmed.to_string(),
                         refresh_secs,
                         plugin_dir: pw.plugin_dir.clone(),
+                        vars: vars.clone(),
                     });
                 }
             }
@@ -997,5 +1025,54 @@ impl LayoutTemplate {
             sec.token.as_deref().or(Some("accent")),
             sec.align.unwrap_or(Align::Center),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_commands_collects_data_vars_with_theme_override_and_skips_data_if() {
+        let tpl = LayoutTemplate {
+            name: "test".to_string(),
+            lang: None,
+            dir: None,
+            title: None,
+            body: BodyDef::default(),
+            plugin_widgets: vec![PluginWidgetMeta {
+                id: "top-procs".to_string(),
+                name: "top-procs".to_string(),
+                attrs: vec![
+                    ("refresh".to_string(), "10".to_string()),
+                    ("data-limit".to_string(), "4".to_string()),
+                    ("data-sort".to_string(), "cpu".to_string()),
+                    ("data-if".to_string(), "always".to_string()),
+                ],
+                scripts: vec![
+                    "{plugin_dir:top-procs}/top-procs.sh --limit {var:limit} --sort {var:sort}"
+                        .to_string(),
+                ],
+                plugin_dir: None,
+            }],
+        };
+
+        let mut theme_plugins = std::collections::BTreeMap::new();
+        let mut override_attrs = std::collections::BTreeMap::new();
+        override_attrs.insert("data-limit".to_string(), "8".to_string());
+        override_attrs.insert("data-if".to_string(), "ignored".to_string());
+        theme_plugins.insert(
+            "top-procs".to_string(),
+            bashmenu_core::WidgetPluginConfig {
+                attrs: override_attrs,
+            },
+        );
+
+        let cmds = tpl.plugin_commands(Some(&theme_plugins));
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].refresh_secs, 10);
+        assert_eq!(cmds[0].vars.get("limit").map(String::as_str), Some("8"));
+        assert_eq!(cmds[0].vars.get("sort").map(String::as_str), Some("cpu"));
+        assert!(!cmds[0].vars.contains_key("if"));
     }
 }
