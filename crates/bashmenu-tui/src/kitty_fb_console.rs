@@ -1485,7 +1485,7 @@ fn spawn_kitty_pty(
         c
     };
 
-    cmd.env("TERM", "xterm-kitty")
+    cmd.env("TERM", resolve_pty_term())
         .env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "bm-kitty")
         .stdin(Stdio::from(slave_stdin))
@@ -1502,6 +1502,68 @@ fn spawn_kitty_pty(
 
     let child = cmd.spawn()?;
     Ok((child, master_file))
+}
+
+/// Checks whether a terminfo entry named `term` exists in any of `dirs`
+/// (supporting both standard single-char `<c>/<term>` and hex `<xx>/<term>` layouts).
+#[cfg(any(target_os = "linux", test))]
+fn terminfo_exists_in_dirs(term: &str, dirs: &[std::path::PathBuf]) -> bool {
+    let Some(first) = term.as_bytes().first().copied() else {
+        return false;
+    };
+    let sub_char = (first as char).to_string();
+    let sub_hex = format!("{first:02x}");
+    dirs.iter().any(|dir| {
+        dir.join(&sub_char).join(term).is_file() || dir.join(&sub_hex).join(term).is_file()
+    })
+}
+
+/// Resolves the best `$TERM` value for a `bm-kitty` child PTY from `dirs`:
+/// prefers `xterm-kitty` when installed, falling back to `xterm-256color`
+/// (shipped in `ncurses-base` on bare Linux consoles), then `xterm`.
+#[cfg(any(target_os = "linux", test))]
+fn resolve_pty_term_in_dirs(dirs: &[std::path::PathBuf]) -> &'static str {
+    for candidate in ["xterm-kitty", "xterm-256color", "xterm"] {
+        if terminfo_exists_in_dirs(candidate, dirs) {
+            return candidate;
+        }
+    }
+    "xterm"
+}
+
+/// Resolves the `$TERM` value for a `bm-kitty` child PTY against standard
+/// system and user terminfo search paths so `ncurses`/`tput`/`clear` never
+/// fail with `'xterm-kitty': unknown terminal type` on bare Linux TTYs
+/// without `kitty-terminfo` installed.
+#[cfg(target_os = "linux")]
+fn resolve_pty_term() -> &'static str {
+    let mut dirs = Vec::new();
+    if let Some(ti) = std::env::var_os("TERMINFO") {
+        if !ti.is_empty() {
+            dirs.push(std::path::PathBuf::from(ti));
+        }
+    }
+    if let Some(ti_dirs) = std::env::var_os("TERMINFO_DIRS") {
+        for part in std::env::split_paths(&ti_dirs) {
+            if !part.as_os_str().is_empty() {
+                dirs.push(part);
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        if !home.is_empty() {
+            dirs.push(std::path::PathBuf::from(home).join(".terminfo"));
+        }
+    }
+    for sys in [
+        "/etc/terminfo",
+        "/lib/terminfo",
+        "/usr/share/terminfo",
+        "/usr/local/share/terminfo",
+    ] {
+        dirs.push(std::path::PathBuf::from(sys));
+    }
+    resolve_pty_term_in_dirs(&dirs)
 }
 
 #[cfg(test)]
@@ -1615,5 +1677,41 @@ mod tests {
             Some(b"\x1b_Gi=4207;ENOENT:missing\x1b\\".to_vec())
         );
         assert_eq!(format_kitty_reply(4207, 0, "ENOENT:missing", 2), None);
+    }
+
+    #[test]
+    fn test_resolve_pty_term_in_dirs_fallback_chain() {
+        let base = std::env::temp_dir().join(format!(
+            "bm_kitty_terminfo_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let x_dir = base.join("x");
+        std::fs::create_dir_all(&x_dir).expect("create temp terminfo dir");
+
+        // 1. Empty terminfo dir -> falls back to "xterm"
+        assert_eq!(
+            resolve_pty_term_in_dirs(std::slice::from_ref(&base)),
+            "xterm"
+        );
+
+        // 2. Only xterm-256color present (bare Debian ncurses-base) -> "xterm-256color"
+        std::fs::write(x_dir.join("xterm-256color"), b"stub").expect("write xterm-256color");
+        assert_eq!(
+            resolve_pty_term_in_dirs(std::slice::from_ref(&base)),
+            "xterm-256color"
+        );
+
+        // 3. xterm-kitty installed -> prefers "xterm-kitty"
+        std::fs::write(x_dir.join("xterm-kitty"), b"stub").expect("write xterm-kitty");
+        assert_eq!(
+            resolve_pty_term_in_dirs(std::slice::from_ref(&base)),
+            "xterm-kitty"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

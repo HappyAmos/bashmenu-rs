@@ -338,9 +338,16 @@ resolve_station() {
 # --- Determine Target Render Dimensions ---
 # Computes WxH reserving 4 rows for header/footer and using ~2:1 terminal cell aspect ratio.
 compute_target_size() {
-    local cols rows max_h max_w
-    cols=$(tput cols 2>/dev/null || echo 80)
-    rows=$(tput lines 2>/dev/null || echo 36)
+    local cols="" rows="" max_h max_w stty_out
+    if stty_out=$(stty size 2>/dev/null); then
+        read -r rows cols <<< "$stty_out" || true
+    fi
+    if ! [[ "$cols" =~ ^[1-9][0-9]*$ ]]; then
+        cols=$(tput cols 2>/dev/null || echo 80)
+    fi
+    if ! [[ "$rows" =~ ^[1-9][0-9]*$ ]]; then
+        rows=$(tput lines 2>/dev/null || echo 36)
+    fi
     if [[ -n "$SIZE" ]]; then
         TARGET_SIZE="$SIZE"
         max_h=${SIZE#*x}
@@ -594,7 +601,7 @@ paused=0
 status_note=""
 refresh_dir="$TMP_DIR/refresh"
 
-clear
+printf '\033[H\033[2J'
 
 while true; do
     # Reap completed background refresh without blocking playback
@@ -606,7 +613,7 @@ while true; do
             if (( idx >= FRAME_COUNT )); then
                 idx=0
             fi
-            clear
+            printf '\033[H\033[2J'
             status_note="[Refreshed $(date +%H:%M:%S)]"
         else
             status_note="[Refresh failed]"
