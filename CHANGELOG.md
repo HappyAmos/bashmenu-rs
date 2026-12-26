@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat(themes): unified `Background Type` (`Solid` | `Image` | `Gradient`), procedural 2-color gradients (`start`, `end`, `direction`, `style`), text-mode wallpaper fallback (`fallback_image`), and updated `modal-background.html` slots (`bg-fallback-mode`, `bg-fallback-image`)
 - feat(plugins): HTML5 `data-*` plugin variables (`{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars) with instant cache invalidation; migrated `top-procs` (adding `--sort cpu|mem`), `storage`, `sys-alerts`, `notes-digest`, `git-pulse`, `peers`, and `watchdog` off `bashmenu.yml` `user.*`
 - feat(themeedit): `data-<name>-valid` plugin variable constraints (choice-list `RadioModal` + inline `[-]`/`[+]` cycling; int/float range steppers + range-validated `InputModal`)
+- feat(plugins): add fixed-width human-readable `RAM` (RSS, `K`/`M`/`G`/`T`) column to `top-procs` (`CPU     MEM      RAM  PROCESS`) and sort `--sort mem` (`memory`/`ram`/`rss`) by exact integer RSS KiB
 
 ### Fixed
+- fix(layout): thread `LayoutTextContext` into `LeafCell` and `ExtraLayoutItem` so nested `<p>`/`<table>` inside `<td>` no longer break `{menu.*}`, `{version}`, `{build}`, or `{plugin:...}` expansion in sibling cells; implement `overflow="marquee"` for static `<td>`/`<p>` cells driven by `MenuView`'s marquee timer; set `#ctx-data` to `overflow="marquee"` and `padding="0 1 0 1"` in `menu-dashboard.html`
 - fix(layouts): fix `#gutter` border tint (`tint_borders`) and trim collapsed `#gutter` to `max-height="1"` in `menu-dashboard.html`
 
 ## [0.1.20] - 2026-12-25

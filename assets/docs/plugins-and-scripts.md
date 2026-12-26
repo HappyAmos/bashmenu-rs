@@ -322,7 +322,7 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | `watchdog` | `15`s | Local TCP port and systemd/process health pills (`data-targets="ssh:22,docker:svc,tailscaled:svc"` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`). |
 | `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`data-hosts=""`, `data-max-ts="6"`, `data-max-ts-valid="1..20"`). |
 | `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`data-limit="5"`, `data-limit-valid="1..20"`). |
-| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`--sort cpu\|mem`, dimmed `CPU     MEM    PROCESS` header, zero-padded `%05.1f%%`/`%04.1f%%` alignment; `data-limit="4"`, `data-limit-valid="1..20"`, `data-sort="cpu"`, `data-sort-valid="cpu,mem"`). |
+| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`--sort cpu\|mem`, with `memory`/`ram`/`rss` sorting by exact integer RSS KiB; dimmed `CPU     MEM      RAM  PROCESS` header, zero-padded `%05.1f%%`/`%04.1f%%` and fixed-width `K`/`M`/`G`/`T` RSS columns; `data-limit="4"`, `data-limit-valid="1..20"`, `data-sort="cpu"`, `data-sort-valid="cpu,mem"`). |
 | `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
 | `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `data-limit="3"`, `data-limit-valid="1..15"`). |
 

@@ -130,10 +130,12 @@ primary signature slot (listed first below):
   `<tbody>` wrapper boxes are all solved and drawn alongside your app or modal
   slots. Static text inside `<td>...</td>`, `<p>`, `<div>`, and headings wraps
   across lines (`overflow="wrap"`) by default unless `overflow="truncate"`
-  (alias `nowrap`) or `overflow="marquee"` is set, and `height="auto"` measures
+  (alias `nowrap`) or `overflow="marquee"` (horizontally scrolled via
+  `MenuView`'s marquee timer) is set, and `height="auto"` measures
   wrapped line counts against available column width. In `menu*.html` layouts,
   static `<td>...</td>` cells expand `{menu.*}`, `{locale.<key>}`, and safe
-  BashMenu placeholders (with `{command:...}` / `{cmd:...}` blocked).
+  BashMenu placeholders (with `{command:...}` / `{cmd:...}` blocked), including
+  in sibling cells alongside a `<td>` containing nested `<p>` or `<table>`.
 - **Inline HTML & BBCode in static cells:** Static text cells (`<td>...</td>`,
   `<p>...</p>`, `<div>...</div>`, and headings `<h1>`–`<h6>`) support both
   BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, etc.) and inline
@@ -301,7 +303,7 @@ primary signature slot (listed first below):
 | `max-width` | integer cols or `N%` | Maximum width cap. |
 | `flex` | integer weight | Proportional share of remaining horizontal width. |
 | `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment inside cell. |
-| `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`wrap` by default for static `<td>...</td>`, `<p>`, and block text; `truncate` by default for `data-slot` cells; `nowrap` aliases `truncate`). |
+| `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`wrap` by default for static `<td>...</td>`, `<p>`, and block text; `truncate` by default for `data-slot` cells; `nowrap` aliases `truncate`; `marquee` scrolls static `<td>`/`<p>` text horizontally via `MenuView`'s marquee timer). |
 | `priority` | `high` | Reserves width before lower-priority flex siblings in narrow terminals. |
 | `data-if` | predicate name | Conditional cell visibility (e.g., `has_tag`, `show_line_numbers`). |
 | `token` | theme token name | Color token for cell content. |
