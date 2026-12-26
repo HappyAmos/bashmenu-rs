@@ -448,7 +448,10 @@ impl BashMenuConfig {
                 }
                 Some(WallpaperConfig {
                     enabled: user.enabled,
+                    background_type: user.background_type.or(theme.background_type),
                     image: user.image.or(theme.image),
+                    fallback_image: user.fallback_image.or(theme.fallback_image),
+                    gradient: user.gradient.or(theme.gradient),
                     opacity: if (user.opacity - 0.35).abs() > f32::EPSILON {
                         user.opacity
                     } else {

@@ -67,6 +67,7 @@ fn test_wallpaper_compositor_get_grid_and_caching() {
         clustering: 0,
         quantization: 1,
         mode: Some("halfblock".to_string()),
+        ..Default::default()
     };
 
     let mut compositor = WallpaperCompositor::new(config);
@@ -260,6 +261,7 @@ fn test_wallpaper_scaling_modes() {
             clustering: 0,
             quantization: 1,
             mode: Some("halfblock".to_string()),
+            ..Default::default()
         };
 
         let mut comp = WallpaperCompositor::new(config);
@@ -385,6 +387,7 @@ fn test_wallpaper_compositor_quarterblock_mode() {
         clustering: 0,
         quantization: 1,
         mode: Some("quarterblock".to_string()),
+        ..Default::default()
     };
 
     let mut compositor = WallpaperCompositor::new(config);
@@ -432,6 +435,7 @@ fn test_wallpaper_compositor_console_fallback_to_halfblock() {
         clustering: 0,
         quantization: 1,
         mode: Some("quarterblock".to_string()),
+        ..Default::default()
     };
 
     let mut compositor = WallpaperCompositor::new(config);
@@ -465,6 +469,7 @@ fn test_wallpaper_compositor_color_tier_downsampling() {
         clustering: 0,
         quantization: 1,
         mode: Some("halfblock".to_string()),
+        ..Default::default()
     };
 
     // Test Color8 downsampling
@@ -542,6 +547,7 @@ fn test_wallpaper_compositor_clustering() {
         clustering: 0,
         quantization: 1,
         mode: Some("halfblock".to_string()),
+        ..Default::default()
     };
     let mut comp_unclustered = WallpaperCompositor::new(unclustered_cfg);
 
@@ -553,6 +559,7 @@ fn test_wallpaper_compositor_clustering() {
         clustering: 60,
         quantization: 1,
         mode: Some("halfblock".to_string()),
+        ..Default::default()
     };
     let mut comp_clustered = WallpaperCompositor::new(clustered_cfg);
 
@@ -753,4 +760,159 @@ fn test_derive_palette_from_image_uses_only_image_colors_and_covers_syntax() {
             }
         }
     }
+}
+
+#[test]
+fn test_gradient_directions_and_styles() {
+    use bashmenu_core::GradientConfig;
+    use bashmenu_tui::render_gradient_image;
+
+    let dirs = ["vertical", "horizontal", "diagonal", "radial"];
+    let styles = ["smooth", "dither", "halftone", "scanlines"];
+
+    for dir in dirs {
+        for style in styles {
+            let grad = GradientConfig {
+                start: "#ff0000".to_string(),
+                end: "#0000ff".to_string(),
+                direction: dir.to_string(),
+                style: style.to_string(),
+            };
+            let img = render_gradient_image(32, 16, &grad);
+            assert_eq!(img.dimensions(), (32, 16));
+            if style == "smooth" {
+                let top_left = img.get_pixel(0, 0);
+                let bot_right = img.get_pixel(31, 15);
+                if dir == "radial" {
+                    // Radial starts at center and ends at corners
+                    let center = img.get_pixel(16, 8);
+                    assert!(center[0] > center[2], "radial center must favor start color");
+                    assert!(bot_right[2] > bot_right[0], "radial corner must favor end color");
+                } else {
+                    assert!(top_left[0] > top_left[2], "{dir} smooth start must favor red");
+                    assert!(bot_right[2] > bot_right[0], "{dir} smooth end must favor blue");
+                }
+            }
+        }
+    }
+
+    // Verify scanlines dims odd rows relative to even rows
+    let scan = GradientConfig {
+        start: "#646464".to_string(),
+        end: "#646464".to_string(),
+        direction: "vertical".to_string(),
+        style: "scanlines".to_string(),
+    };
+    let scan_img = render_gradient_image(8, 6, &scan);
+    assert!(
+        scan_img.get_pixel(0, 1)[0] < scan_img.get_pixel(0, 0)[0],
+        "scanlines style must dim odd rows"
+    );
+}
+
+#[test]
+fn test_wallpaper_text_mode_fallback_modes() {
+    use bashmenu_core::{BackgroundSource, BackgroundType, GradientConfig};
+    let (_guard, _repo_root) = RepoModeGuard::enter();
+
+    // 1. fallback_image: "none" -> pixel mode still sees image, text mode sees None
+    let cfg_none = WallpaperConfig {
+        enabled: true,
+        background_type: Some("image".to_string()),
+        image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
+        fallback_image: Some("none".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(cfg_none.effective_type(), BackgroundType::Image);
+    assert!(matches!(
+        cfg_none.effective_pixel_mode_source(),
+        BackgroundSource::Image("assets/wallpapers/alaska-mountain.png")
+    ));
+    assert_eq!(cfg_none.effective_text_mode_source(), BackgroundSource::None);
+    let mut comp_none = WallpaperCompositor::new(cfg_none);
+    assert!(
+        comp_none.get_grid(20, 10, Color::Black).is_none(),
+        "fallback_image: none must suppress text-mode wallpaper grid"
+    );
+
+    // 2. fallback_image: "gradient" -> text mode renders gradient at full color (ignoring 0.35 opacity)
+    let grad = GradientConfig {
+        start: "#ff0000".to_string(),
+        end: "#0000ff".to_string(),
+        direction: "vertical".to_string(),
+        style: "smooth".to_string(),
+    };
+    let cfg_grad = WallpaperConfig {
+        enabled: true,
+        background_type: Some("image".to_string()),
+        image: Some("assets/wallpapers/nonexistent-kitty-only.png".to_string()),
+        fallback_image: Some("gradient".to_string()),
+        gradient: Some(grad.clone()),
+        opacity: 0.35,
+        ..Default::default()
+    };
+    assert_eq!(
+        cfg_grad.effective_text_mode_source(),
+        BackgroundSource::Gradient(grad)
+    );
+    let mut comp_grad = WallpaperCompositor::new(cfg_grad);
+    comp_grad.color_tier = Some(bashmenu_tui::ColorTier::TrueColor);
+    let grid = comp_grad
+        .get_grid(20, 10, Color::Rgb(0, 0, 0))
+        .expect("gradient fallback must produce a text-mode grid");
+    assert_eq!(grid.width, 20);
+    assert_eq!(grid.height, 10);
+    assert_eq!(
+        grid.get(0, 0).unwrap().upper,
+        Color::Rgb(255, 0, 0),
+        "fallback gradient must render at full strength without image 0.35 opacity washout"
+    );
+
+    // 2b. Explicit fallback_image: "same" overrides theme fallback back to primary image
+    let cfg_same = WallpaperConfig {
+        enabled: true,
+        background_type: Some("image".to_string()),
+        image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
+        fallback_image: Some("same".to_string()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        cfg_same.effective_text_mode_source(),
+        BackgroundSource::Image("assets/wallpapers/alaska-mountain.png")
+    ));
+
+    // 3. fallback_image: custom image path
+    let cfg_custom = WallpaperConfig {
+        enabled: true,
+        background_type: Some("image".to_string()),
+        image: Some("assets/wallpapers/nonexistent-kitty-only.png".to_string()),
+        fallback_image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        cfg_custom.effective_text_mode_source(),
+        BackgroundSource::Image("assets/wallpapers/alaska-mountain.png")
+    ));
+    let mut comp_custom = WallpaperCompositor::new(cfg_custom);
+    assert!(
+        comp_custom.get_grid(20, 10, Color::Black).is_some(),
+        "custom fallback image must render in text mode"
+    );
+
+    // 4. Primary background_type: "gradient" -> both pixel and text modes see Gradient
+    let cfg_primary_grad = WallpaperConfig {
+        enabled: true,
+        background_type: Some("gradient".to_string()),
+        gradient: Some(GradientConfig::default()),
+        ..Default::default()
+    };
+    assert_eq!(cfg_primary_grad.effective_type(), BackgroundType::Gradient);
+    assert!(matches!(
+        cfg_primary_grad.effective_pixel_mode_source(),
+        BackgroundSource::Gradient(_)
+    ));
+    assert!(matches!(
+        cfg_primary_grad.effective_text_mode_source(),
+        BackgroundSource::Gradient(_)
+    ));
 }

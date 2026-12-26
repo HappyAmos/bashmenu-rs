@@ -9,10 +9,10 @@
 
 use crate::clipboard::base64_encode;
 use crate::wallpaper::{
-    blend_rgb_towards, cell_rect_to_pixel_bounds, color_to_rgb, resolve_wallpaper_path,
-    scale_image, TintRegion,
+    blend_rgb_towards, cell_rect_to_pixel_bounds, color_to_rgb, gradient_cache_key,
+    render_gradient_image, resolve_wallpaper_path, scale_image, TintRegion,
 };
-use bashmenu_core::WallpaperConfig;
+use bashmenu_core::{BackgroundSource, WallpaperConfig};
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage};
 use ratatui::style::Color;
@@ -315,7 +315,7 @@ impl KittyWallpaperState {
     pub fn is_enabled(&self) -> bool {
         self.config
             .as_ref()
-            .is_some_and(|c| c.enabled && c.image.is_some())
+            .is_some_and(|c| !matches!(c.effective_pixel_mode_source(), BackgroundSource::None))
     }
 
     /// Returns `true` if a Kitty wallpaper is currently displayed on screen.
@@ -380,22 +380,49 @@ impl KittyWallpaperState {
             self.clear(writer);
             return;
         }
-        let Some(ref img_str) = cfg.image else {
-            self.clear(writer);
-            return;
-        };
-        let Some(resolved_path) = resolve_wallpaper_path(img_str) else {
-            self.clear(writer);
-            return;
-        };
         let theme_bg_rgb = if self.theme_bg == Color::Reset {
             (0, 0, 0)
         } else {
             color_to_rgb(self.theme_bg)
         };
-        let op = cfg.opacity.clamp(0.0, 1.0);
-        let op_milli = (op * 1000.0).round() as u32;
-        let scaling = cfg.scaling.to_ascii_lowercase();
+
+        enum ResolvedKittySource {
+            Image(String),
+            Gradient(bashmenu_core::GradientConfig),
+        }
+
+        let source_kind = match cfg.effective_pixel_mode_source() {
+            BackgroundSource::None => {
+                self.clear(writer);
+                return;
+            }
+            BackgroundSource::Gradient(grad) => ResolvedKittySource::Gradient(grad),
+            BackgroundSource::Image(img_str) => {
+                let Some(resolved_path) = resolve_wallpaper_path(img_str) else {
+                    self.clear(writer);
+                    return;
+                };
+                ResolvedKittySource::Image(resolved_path.to_string_lossy().to_string())
+            }
+        };
+
+        let (op, op_milli, scaling, image_path_key) = match &source_kind {
+            ResolvedKittySource::Gradient(grad) => (
+                1.0_f32,
+                1000_u32,
+                "gradient".to_string(),
+                gradient_cache_key(grad),
+            ),
+            ResolvedKittySource::Image(path_str) => {
+                let op = cfg.opacity.clamp(0.0, 1.0);
+                (
+                    op,
+                    (op * 1000.0).round() as u32,
+                    cfg.scaling.to_ascii_lowercase(),
+                    path_str.clone(),
+                )
+            }
+        };
 
         let tint_key: Vec<TintCacheKey> = self
             .tints
@@ -414,7 +441,7 @@ impl KittyWallpaperState {
             .collect();
 
         let base_key = KittyWallpaperBaseKey {
-            image_path: resolved_path.to_string_lossy().to_string(),
+            image_path: image_path_key,
             pixel_w,
             pixel_h,
             theme_bg_rgb,
@@ -449,36 +476,45 @@ impl KittyWallpaperState {
         let mut scaled = match self.base_image.as_ref() {
             Some((cached_base_key, img)) if cached_base_key == &base_key => img.clone(),
             _ => {
-                let Ok(dyn_img) = image::open(&resolved_path) else {
-                    self.clear(writer);
-                    return;
-                };
-                let raw_rgb = dyn_img.to_rgb8();
-                let mut img = scale_image(&raw_rgb, pixel_w, pixel_h, &scaling, theme_bg_rgb);
-
-                if op_milli < 1000 {
-                    let inv_op = 1.0 - op;
-                    let (bg_r, bg_g, bg_b) = (
-                        theme_bg_rgb.0 as f32,
-                        theme_bg_rgb.1 as f32,
-                        theme_bg_rgb.2 as f32,
-                    );
-                    for y in 0..img.height() {
-                        for x in 0..img.width() {
-                            let p = img.get_pixel(x, y);
-                            let r = ((p[0] as f32) * op + bg_r * inv_op)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            let g = ((p[1] as f32) * op + bg_g * inv_op)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            let b = ((p[2] as f32) * op + bg_b * inv_op)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            img.put_pixel(x, y, Rgb([r, g, b]));
-                        }
+                let img = match &source_kind {
+                    ResolvedKittySource::Gradient(grad) => {
+                        render_gradient_image(pixel_w, pixel_h, grad)
                     }
-                }
+                    ResolvedKittySource::Image(path_str) => {
+                        let Ok(dyn_img) = image::open(path_str) else {
+                            self.clear(writer);
+                            return;
+                        };
+                        let raw_rgb = dyn_img.to_rgb8();
+                        let mut img =
+                            scale_image(&raw_rgb, pixel_w, pixel_h, &scaling, theme_bg_rgb);
+
+                        if op_milli < 1000 {
+                            let inv_op = 1.0 - op;
+                            let (bg_r, bg_g, bg_b) = (
+                                theme_bg_rgb.0 as f32,
+                                theme_bg_rgb.1 as f32,
+                                theme_bg_rgb.2 as f32,
+                            );
+                            for y in 0..img.height() {
+                                for x in 0..img.width() {
+                                    let p = img.get_pixel(x, y);
+                                    let r = ((p[0] as f32) * op + bg_r * inv_op)
+                                        .round()
+                                        .clamp(0.0, 255.0) as u8;
+                                    let g = ((p[1] as f32) * op + bg_g * inv_op)
+                                        .round()
+                                        .clamp(0.0, 255.0) as u8;
+                                    let b = ((p[2] as f32) * op + bg_b * inv_op)
+                                        .round()
+                                        .clamp(0.0, 255.0) as u8;
+                                    img.put_pixel(x, y, Rgb([r, g, b]));
+                                }
+                            }
+                        }
+                        img
+                    }
+                };
 
                 self.base_image = Some((base_key, img.clone()));
                 img
@@ -757,5 +793,47 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_kitty_wallpaper_gradient_and_solid_clear() {
+        let mut state = KittyWallpaperState::new();
+        state.set_config(
+            Some(WallpaperConfig {
+                enabled: true,
+                background_type: Some("gradient".to_string()),
+                gradient: Some(bashmenu_core::GradientConfig {
+                    start: "#112233".to_string(),
+                    end: "#445566".to_string(),
+                    direction: "diagonal".to_string(),
+                    style: "scanlines".to_string(),
+                }),
+                ..Default::default()
+            }),
+            Color::Black,
+        );
+        assert!(state.is_enabled());
+        let mut out = Vec::new();
+        state.sync_to_writer(&mut out, 40, 20);
+        assert!(!out.is_empty(), "gradient mode must emit Kitty APC sequence");
+        assert!(state.has_active_wallpaper());
+
+        // Switching to Solid must clear the displayed Kitty wallpaper
+        state.set_config(
+            Some(WallpaperConfig {
+                enabled: true,
+                background_type: Some("solid".to_string()),
+                ..Default::default()
+            }),
+            Color::Black,
+        );
+        assert!(!state.is_enabled());
+        let mut clear_out = Vec::new();
+        state.sync_to_writer(&mut clear_out, 40, 20);
+        assert!(
+            !clear_out.is_empty(),
+            "solid mode must emit Kitty delete sequence"
+        );
+        assert!(!state.has_active_wallpaper());
     }
 }

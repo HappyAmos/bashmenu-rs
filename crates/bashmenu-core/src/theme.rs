@@ -409,6 +409,79 @@ fn default_quantization() -> usize {
     1
 }
 
+/// Default gradient start color (`"#1e293b"`).
+fn default_gradient_start() -> String {
+    "#1e293b".to_string()
+}
+
+/// Default gradient end color (`"#0f172a"`).
+fn default_gradient_end() -> String {
+    "#0f172a".to_string()
+}
+
+/// Default gradient direction (`"vertical"`).
+fn default_gradient_direction() -> String {
+    "vertical".to_string()
+}
+
+/// Default gradient rendering style (`"smooth"`).
+fn default_gradient_style() -> String {
+    "smooth".to_string()
+}
+
+/// Effective primary background type resolved from [`WallpaperConfig`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundType {
+    /// Solid theme background color (no image or gradient).
+    Solid,
+    /// Image wallpaper file (with optional text-mode fallback).
+    Image,
+    /// Procedurally generated two-color gradient.
+    Gradient,
+}
+
+/// Resolved background source for either pixel-mode or text-mode rendering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackgroundSource<'a> {
+    /// Render no wallpaper (solid theme background).
+    None,
+    /// Render the specified image file path.
+    Image(&'a str),
+    /// Render a procedurally generated two-color gradient.
+    Gradient(GradientConfig),
+}
+
+/// Configuration for a procedurally generated two-color gradient background.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GradientConfig {
+    /// Starting color (hex `#RRGGBB` or named color)
+    #[serde(default = "default_gradient_start")]
+    pub start: String,
+
+    /// Ending color (hex `#RRGGBB` or named color)
+    #[serde(default = "default_gradient_end")]
+    pub end: String,
+
+    /// Gradient direction: `"vertical"`, `"horizontal"`, `"diagonal"`, or `"radial"`
+    #[serde(default = "default_gradient_direction")]
+    pub direction: String,
+
+    /// Gradient style: `"smooth"`, `"dither"` (Floyd-Steinberg), `"halftone"` (ordered), or `"scanlines"`
+    #[serde(default = "default_gradient_style")]
+    pub style: String,
+}
+
+impl Default for GradientConfig {
+    fn default() -> Self {
+        Self {
+            start: default_gradient_start(),
+            end: default_gradient_end(),
+            direction: default_gradient_direction(),
+            style: default_gradient_style(),
+        }
+    }
+}
+
 /// Configuration for background wallpapers (theme or user settings)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WallpaperConfig {
@@ -416,9 +489,28 @@ pub struct WallpaperConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
+    /// Explicit primary background type: `"solid"`, `"image"`, or `"gradient"`.
+    /// When omitted, inferred from `image` / `gradient` / `enabled`.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub background_type: Option<String>,
+
     /// Image path (e.g. assets/wallpapers/alaska-mountain.png or {config_dir}/...)
     #[serde(default)]
     pub image: Option<String>,
+
+    /// Text-mode fallback when primary type is `"image"` and the terminal does
+    /// not support Kitty Graphics or `/dev/fb0` pixel mode:
+    /// - `None` (or empty): render the same `image` in halfblock/quarterblock mode
+    /// - `Some("none")`: solid background (no wallpaper in text-cell terminals)
+    /// - `Some("gradient")`: render `gradient` in text-cell terminals
+    /// - `Some("<path>")`: render a custom fallback image file
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_image: Option<String>,
+
+    /// Two-color gradient parameters (used when `type` is `"gradient"` or
+    /// `fallback_image` is `"gradient"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<GradientConfig>,
 
     /// Opacity factor between 0.0 and 1.0 (blends wallpaper with theme background)
     #[serde(default = "default_opacity")]
@@ -446,12 +538,89 @@ impl Default for WallpaperConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            background_type: None,
             image: None,
+            fallback_image: None,
+            gradient: None,
             opacity: 0.35,
             scaling: "cover".to_string(),
             clustering: 0,
             quantization: 1,
             mode: Some("halfblock".to_string()),
+        }
+    }
+}
+
+impl WallpaperConfig {
+    /// Resolves the effective primary background type (`Solid`, `Image`, or `Gradient`).
+    pub fn effective_type(&self) -> BackgroundType {
+        if !self.enabled {
+            return BackgroundType::Solid;
+        }
+        match self
+            .background_type
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("solid") | Some("none") => BackgroundType::Solid,
+            Some("gradient") => BackgroundType::Gradient,
+            Some("image") => BackgroundType::Image,
+            _ => {
+                if self
+                    .image
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty())
+                {
+                    BackgroundType::Image
+                } else if self.gradient.is_some() {
+                    BackgroundType::Gradient
+                } else {
+                    BackgroundType::Solid
+                }
+            }
+        }
+    }
+
+    /// Resolves the background source for full-pixel backends (Kitty Graphics / `/dev/fb0 -i`).
+    pub fn effective_pixel_mode_source(&self) -> BackgroundSource<'_> {
+        match self.effective_type() {
+            BackgroundType::Solid => BackgroundSource::None,
+            BackgroundType::Gradient => {
+                BackgroundSource::Gradient(self.gradient.clone().unwrap_or_default())
+            }
+            BackgroundType::Image => match self.image.as_deref().map(str::trim) {
+                Some(path) if !path.is_empty() => BackgroundSource::Image(path),
+                _ => BackgroundSource::None,
+            },
+        }
+    }
+
+    /// Resolves the background source for non-pixel (character-cell) terminals,
+    /// applying `fallback_image` when primary type is `Image`.
+    pub fn effective_text_mode_source(&self) -> BackgroundSource<'_> {
+        match self.effective_type() {
+            BackgroundType::Solid => BackgroundSource::None,
+            BackgroundType::Gradient => {
+                BackgroundSource::Gradient(self.gradient.clone().unwrap_or_default())
+            }
+            BackgroundType::Image => match self.fallback_image.as_deref().map(str::trim) {
+                None | Some("") => match self.image.as_deref().map(str::trim) {
+                    Some(path) if !path.is_empty() => BackgroundSource::Image(path),
+                    _ => BackgroundSource::None,
+                },
+                Some(fb) if fb.eq_ignore_ascii_case("same") => {
+                    match self.image.as_deref().map(str::trim) {
+                        Some(path) if !path.is_empty() => BackgroundSource::Image(path),
+                        _ => BackgroundSource::None,
+                    }
+                }
+                Some(fb) if fb.eq_ignore_ascii_case("none") => BackgroundSource::None,
+                Some(fb) if fb.eq_ignore_ascii_case("gradient") => {
+                    BackgroundSource::Gradient(self.gradient.clone().unwrap_or_default())
+                }
+                Some(custom_path) => BackgroundSource::Image(custom_path),
+            },
         }
     }
 }

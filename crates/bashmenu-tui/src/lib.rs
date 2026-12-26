@@ -116,8 +116,8 @@ pub use modals::{
     InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
     MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
     NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
-    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal, MODE_OPTIONS,
-    MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
+    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal,
+    FALLBACK_MODE_OPTIONS, MODE_OPTIONS, MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{
@@ -141,9 +141,10 @@ pub use wallpaper::{
     apply_buffer_tints, color_to_rgb, composite_buffer, composite_buffer_with_tints,
     derive_palette_from_image, derive_palette_from_main_menu, downsample_color_value_to_16,
     downsample_color_value_to_8, downsample_palette_to_16, downsample_palette_to_8,
-    extract_image_swatches, resolve_wallpaper_path, rgb_to_ansi16_name, rgb_to_ansi8_name,
-    rgb_to_xterm256, supports_quadrant_blocks, theme_has_main_menu_colors, TintRegion,
-    WallpaperCell, WallpaperCompositor, WallpaperGrid, ANSI16_NAMES, ANSI8_NAMES,
+    extract_image_swatches, gradient_cache_key, render_gradient_image, resolve_wallpaper_path,
+    rgb_to_ansi16_name, rgb_to_ansi8_name, rgb_to_xterm256, supports_quadrant_blocks,
+    theme_has_main_menu_colors, TintRegion, WallpaperCell, WallpaperCompositor, WallpaperGrid,
+    ANSI16_NAMES, ANSI8_NAMES,
 };
 
 use std::io::Write;

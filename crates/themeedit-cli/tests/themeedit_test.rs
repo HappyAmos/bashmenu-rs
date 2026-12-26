@@ -684,6 +684,7 @@ fn test_themeedit_background_color_and_wallpaper_tokens() {
         clustering: 32,
         quantization: 16,
         mode: Some("quarterblock".to_string()),
+        ..Default::default()
     }));
 
     assert_eq!(state.get_token_value_display(&wp_token), "twilight.png");
@@ -816,6 +817,7 @@ fn test_modals_and_toast_preview_wallpaper_compositing() {
         clustering: 0,
         quantization: 1,
         mode: Some("halfblock".to_string()),
+        ..Default::default()
     };
 
     // 1. Verify PreviewMode::Modals composites wallpaper behind modal
@@ -5060,4 +5062,106 @@ fn test_themeedit_collapse_from_bottom_keeps_all_headings_visible() {
             TreeRow::Category(TokenCategory::Borders),
         ]
     );
+}
+
+#[test]
+fn test_themeedit_background_type_and_gradient_controls() {
+    use bashmenu_core::BackgroundType;
+    use themeedit_cli::{TokenCategory, TokenKind, TreeRow};
+    let fixture_path = get_fixture_path("bashmenu.themes");
+    let mut state = ThemeEditorState::new(fixture_path, Some("dracula".to_string()));
+    state.set_wallpaper_config(None);
+    state.expand_category(TokenCategory::Theme);
+
+    // 1. Solid: hides image and gradient tokens
+    assert_eq!(state.effective_background_type(), BackgroundType::Solid);
+    let solid_kinds: Vec<TokenKind> = state
+        .visible_rows()
+        .into_iter()
+        .filter_map(|r| match r {
+            TreeRow::Token(idx) => Some(state.tokens[idx].kind.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(solid_kinds.contains(&TokenKind::BackgroundType));
+    assert!(!solid_kinds.contains(&TokenKind::WallpaperImage));
+    assert!(!solid_kinds.contains(&TokenKind::GradientStart));
+
+    // 2. Cycle Solid -> Image: shows wallpaper tokens including Text-Mode Fallback
+    state.cycle_background_type();
+    assert_eq!(state.effective_background_type(), BackgroundType::Image);
+    let img_kinds: Vec<TokenKind> = state
+        .visible_rows()
+        .into_iter()
+        .filter_map(|r| match r {
+            TreeRow::Token(idx) => Some(state.tokens[idx].kind.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(img_kinds.contains(&TokenKind::WallpaperImage));
+    assert!(img_kinds.contains(&TokenKind::WallpaperFallback));
+    assert!(!img_kinds.contains(&TokenKind::GradientStart));
+
+    // 3. Cycle Image -> Gradient: shows Gradient controls + Mode, hides WallpaperImage
+    state.cycle_background_type();
+    assert_eq!(state.effective_background_type(), BackgroundType::Gradient);
+    let grad_kinds: Vec<TokenKind> = state
+        .visible_rows()
+        .into_iter()
+        .filter_map(|r| match r {
+            TreeRow::Token(idx) => Some(state.tokens[idx].kind.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(grad_kinds.contains(&TokenKind::GradientStart));
+    assert!(grad_kinds.contains(&TokenKind::GradientEnd));
+    assert!(grad_kinds.contains(&TokenKind::GradientDirection));
+    assert!(grad_kinds.contains(&TokenKind::GradientStyle));
+    assert!(grad_kinds.contains(&TokenKind::WallpaperMode));
+    assert!(!grad_kinds.contains(&TokenKind::WallpaperImage));
+
+    // 4. Test gradient color/direction/style mutations
+    state.set_gradient_color(true, "#123456".to_string());
+    state.set_gradient_color(false, "#abcdef".to_string());
+    state.cycle_gradient_direction(); // vertical -> horizontal
+    state.cycle_gradient_style(); // smooth -> dither
+    let wp = state
+        .current_theme
+        .wallpaper_config()
+        .expect("gradient wallpaper config");
+    let grad = wp.gradient.expect("gradient config");
+    assert_eq!(grad.start, "#123456");
+    assert_eq!(grad.end, "#abcdef");
+    assert_eq!(grad.direction, "horizontal");
+    assert_eq!(grad.style, "dither");
+
+    // 5. Cycling Gradient -> Solid -> Image is non-destructive (preserves gradient config)
+    state.cycle_background_type(); // -> Solid
+    assert_eq!(state.effective_background_type(), BackgroundType::Solid);
+    state.cycle_background_type(); // -> Image
+    assert_eq!(state.effective_background_type(), BackgroundType::Image);
+    let preserved = state
+        .current_theme
+        .wallpaper_config()
+        .and_then(|w| w.gradient)
+        .expect("cycling through Solid must preserve gradient config");
+    assert_eq!(preserved.start, "#123456");
+
+    // 6. Image + fallback_image: "gradient" shows BOTH image and gradient rows
+    let mut wp = state.current_theme.wallpaper_config().unwrap();
+    wp.image = Some("assets/wallpapers/thatch-8.png".to_string());
+    wp.fallback_image = Some("gradient".to_string());
+    state.set_wallpaper_config(Some(wp));
+    let both_kinds: Vec<TokenKind> = state
+        .visible_rows()
+        .into_iter()
+        .filter_map(|r| match r {
+            TreeRow::Token(idx) => Some(state.tokens[idx].kind.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(both_kinds.contains(&TokenKind::WallpaperImage));
+    assert!(both_kinds.contains(&TokenKind::WallpaperFallback));
+    assert!(both_kinds.contains(&TokenKind::GradientStart));
+    assert!(both_kinds.contains(&TokenKind::GradientStyle));
 }

@@ -156,6 +156,8 @@ enum ActiveModal {
     ColorPicker(String, ColorPickerModal),
     /// Color picker dialog for a per-ID HTML tint (`Colors -> Tinted -> <id> Color`).
     TintColorPicker(String, ColorPickerModal),
+    /// Color picker dialog for gradient start (`true`) or end (`false`) color.
+    GradientColorPicker(bool, ColorPickerModal),
     /// Color picker dialog for a plugin widget `tint-color` (`Widgets -> <id> -> tint-color`).
     WidgetPluginTintColorPicker(String, String, ColorPickerModal),
     /// Text input dialog for a plugin widget `<div>` attribute (`Widgets -> <id> -> <attr>`).
@@ -196,6 +198,8 @@ enum ActiveModal {
     BackgroundConfig(BackgroundConfigModal),
     /// Wallpaper file browser launched from background configuration modal.
     BackgroundBrowse(Box<BackgroundConfigModal>, FilePickerModal),
+    /// Fallback wallpaper file browser launched from background configuration modal.
+    BackgroundBrowseFallback(Box<BackgroundConfigModal>, FilePickerModal),
     /// Search modal for glyphs / nerd fonts.
     GlyphSearch(InputModal),
     /// Interactive theme selector modal dialog (`F2`).
@@ -1109,6 +1113,7 @@ fn main() -> Result<()> {
                 match &mut active_modal {
                     ActiveModal::ColorPicker(_, modal)
                     | ActiveModal::TintColorPicker(_, modal)
+                    | ActiveModal::GradientColorPicker(_, modal)
                     | ActiveModal::WidgetPluginTintColorPicker(_, _, modal) => {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
@@ -1152,7 +1157,8 @@ fn main() -> Result<()> {
                     ActiveModal::BackgroundConfig(modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
-                    ActiveModal::BackgroundBrowse(_, modal) => {
+                    ActiveModal::BackgroundBrowse(_, modal)
+                    | ActiveModal::BackgroundBrowseFallback(_, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::GlyphSearch(modal) => {
@@ -1230,6 +1236,27 @@ fn main() -> Result<()> {
 
             // Modal interaction handles events first
             match &mut active_modal {
+                ActiveModal::GradientColorPicker(is_start, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(color) = res {
+                                let (r, g, b) = bashmenu_tui::color_to_rgb(color);
+                                state.set_gradient_color(*is_start, format!("#{r:02x}{g:02x}{b:02x}"));
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(color) = res {
+                                let (r, g, b) = bashmenu_tui::color_to_rgb(color);
+                                state.set_gradient_color(*is_start, format!("#{r:02x}{g:02x}{b:02x}"));
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
                 ActiveModal::TintColorPicker(id, modal) => match ev {
                     Event::Key(k) => {
                         if let Some(res) = modal.handle_key(k.code) {
@@ -2052,6 +2079,31 @@ fn main() -> Result<()> {
                             active_modal =
                                 ActiveModal::BackgroundBrowse(Box::new(modal.clone()), file_picker);
                         }
+                        BackgroundConfigAction::BrowseFallback => {
+                            let cur_img = modal.fallback_image_input.as_string();
+                            let start_dir = if !cur_img.trim().is_empty() {
+                                if let Some(res) = bashmenu_tui::resolve_wallpaper_path(&cur_img) {
+                                    if let Some(parent) = res.parent() {
+                                        parent.to_path_buf()
+                                    } else {
+                                        default_wallpaper_dir()
+                                    }
+                                } else {
+                                    default_wallpaper_dir()
+                                }
+                            } else {
+                                default_wallpaper_dir()
+                            };
+                            let file_picker = FilePickerModal::new(
+                                "Choose Fallback Wallpaper Image",
+                                &start_dir,
+                                false,
+                            );
+                            active_modal = ActiveModal::BackgroundBrowseFallback(
+                                Box::new(modal.clone()),
+                                file_picker,
+                            );
+                        }
                         BackgroundConfigAction::Apply(cfg) => {
                             state.set_wallpaper_config(Some(cfg));
                             toast_rack.add(ToastNotification {
@@ -2088,6 +2140,22 @@ fn main() -> Result<()> {
                             if path.is_file() {
                                 let rel_path = relativize_wallpaper_path(&path);
                                 bg_modal.set_image_path(&rel_path);
+                            }
+                        }
+                        active_modal = ActiveModal::BackgroundConfig(*bg_modal.clone());
+                    }
+                }
+                ActiveModal::BackgroundBrowseFallback(ref mut bg_modal, ref mut file_picker) => {
+                    let picked = match ev {
+                        Event::Key(k) => file_picker.handle_key_with_modifiers(k.code, k.modifiers),
+                        Event::Mouse(m) => file_picker.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = picked {
+                        if let Some(path) = res {
+                            if path.is_file() {
+                                let rel_path = relativize_wallpaper_path(&path);
+                                bg_modal.set_fallback_image_path(&rel_path);
                             }
                         }
                         active_modal = ActiveModal::BackgroundConfig(*bg_modal.clone());
@@ -2645,6 +2713,25 @@ fn main() -> Result<()> {
                                                 severity: ToastSeverity::Information,
                                                 timeout_secs: 1.5,
                                             });
+                                        } else if matches!(
+                                            tok.kind,
+                                            TokenKind::GradientStart | TokenKind::GradientEnd
+                                        ) {
+                                            let (r, g, b) =
+                                                bashmenu_tui::color_to_rgb(sampled_color);
+                                            state.set_gradient_color(
+                                                matches!(tok.kind, TokenKind::GradientStart),
+                                                format!("#{r:02x}{g:02x}{b:02x}"),
+                                            );
+                                            toast_rack.add(ToastNotification {
+                                                title: Some("Color Dropper".to_string()),
+                                                message: format!(
+                                                    "Sampled: {}\nAssigned to: {}",
+                                                    color_str, tok.label
+                                                ),
+                                                severity: ToastSeverity::Information,
+                                                timeout_secs: 1.5,
+                                            });
                                         } else {
                                             toast_rack.add(ToastNotification {
                                                 title: Some("Color Dropper".to_string()),
@@ -3122,6 +3209,9 @@ fn main() -> Result<()> {
                                             TokenKind::WallpaperQuantization => {
                                                 BackgroundFocus::Quantization
                                             }
+                                            TokenKind::WallpaperFallback => {
+                                                BackgroundFocus::FallbackMode
+                                            }
                                             _ => BackgroundFocus::Image,
                                         })
                                         .unwrap_or(BackgroundFocus::Image);
@@ -3141,15 +3231,23 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::Backspace => {
-                                    if matches!(
-                                        state.tokens[state.selected_idx].kind,
-                                        TokenKind::WallpaperImage
-                                            | TokenKind::WallpaperOpacity
-                                            | TokenKind::WallpaperScaling
-                                            | TokenKind::WallpaperMode
-                                            | TokenKind::WallpaperClustering
-                                            | TokenKind::WallpaperQuantization
-                                    ) {
+                                    if state.current_selected_token().is_some_and(|tok| {
+                                        matches!(
+                                            tok.kind,
+                                            TokenKind::BackgroundType
+                                                | TokenKind::WallpaperImage
+                                                | TokenKind::WallpaperOpacity
+                                                | TokenKind::WallpaperScaling
+                                                | TokenKind::WallpaperMode
+                                                | TokenKind::WallpaperClustering
+                                                | TokenKind::WallpaperQuantization
+                                                | TokenKind::WallpaperFallback
+                                                | TokenKind::GradientStart
+                                                | TokenKind::GradientEnd
+                                                | TokenKind::GradientDirection
+                                                | TokenKind::GradientStyle
+                                        )
+                                    }) {
                                         state.set_wallpaper_config(None);
                                         toast_rack.add(ToastNotification {
                                             title: Some("Theme Editor".to_string()),
@@ -3358,12 +3456,16 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             }
             *active_modal = ActiveModal::ColorPicker(key, picker);
         }
+        TokenKind::BackgroundType => {
+            state.cycle_background_type();
+        }
         TokenKind::WallpaperImage
         | TokenKind::WallpaperOpacity
         | TokenKind::WallpaperScaling
         | TokenKind::WallpaperMode
         | TokenKind::WallpaperClustering
-        | TokenKind::WallpaperQuantization => {
+        | TokenKind::WallpaperQuantization
+        | TokenKind::WallpaperFallback => {
             let wp_cfg = state.current_theme.wallpaper_config();
             let focus = match token.kind {
                 TokenKind::WallpaperImage => BackgroundFocus::Image,
@@ -3372,11 +3474,30 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 TokenKind::WallpaperMode => BackgroundFocus::Mode,
                 TokenKind::WallpaperClustering => BackgroundFocus::Clustering,
                 TokenKind::WallpaperQuantization => BackgroundFocus::Quantization,
+                TokenKind::WallpaperFallback => BackgroundFocus::FallbackMode,
                 _ => BackgroundFocus::Image,
             };
             *active_modal = ActiveModal::BackgroundConfig(
                 BackgroundConfigModal::new(wp_cfg.as_ref()).with_focus(focus),
             );
+        }
+        TokenKind::GradientStart => {
+            let initial_color = state.get_gradient_color(true);
+            let picker = ColorPickerModal::new("Pick Gradient Color 1", initial_color)
+                .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            *active_modal = ActiveModal::GradientColorPicker(true, picker);
+        }
+        TokenKind::GradientEnd => {
+            let initial_color = state.get_gradient_color(false);
+            let picker = ColorPickerModal::new("Pick Gradient Color 2", initial_color)
+                .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            *active_modal = ActiveModal::GradientColorPicker(false, picker);
+        }
+        TokenKind::GradientDirection => {
+            state.cycle_gradient_direction();
+        }
+        TokenKind::GradientStyle => {
+            state.cycle_gradient_style();
         }
         TokenKind::Border(key) => {
             *active_modal = ActiveModal::AsciiPicker(

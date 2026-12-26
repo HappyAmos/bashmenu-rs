@@ -3602,7 +3602,7 @@ fn test_color_picker_background_and_help_modal_mouse_hit_testing() {
     // 2. BackgroundConfigModal: buttons on solved modal-buttons slot & out-of-bounds clicks ignored
     let mut bg = BackgroundConfigModal::new(None);
     let bg_layout = active_modal_layout(ModalLayoutKind::Background);
-    let bg_geom = solve_modal_in_area(area, 68, 16, &bg_layout, &ModalEvalFlags::default());
+    let bg_geom = solve_modal_in_area(area, 68, 18, &bg_layout, &ModalEvalFlags::default());
     let img_rect = bg_geom.slot("bg-image").expect("bg-image");
     // Out-of-bounds click on scaling row (row y_start + 3, col 0) must not mutate scaling
     assert_eq!(
