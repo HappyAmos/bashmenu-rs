@@ -727,6 +727,8 @@ pub struct ChildInputModes {
     pub mouse_sgr_pixels: bool,
     /// `?2004h` bracketed paste mode.
     pub bracketed_paste: bool,
+    /// `?2026h` synchronized output mode (defer `/dev/fb0` flushes until `?2026l`).
+    pub synchronized_output: bool,
 }
 
 impl ChildInputModes {
@@ -745,6 +747,7 @@ impl ChildInputModes {
                 "1006" => self.mouse_sgr = enable,
                 "1016" => self.mouse_sgr_pixels = enable,
                 "2004" => self.bracketed_paste = enable,
+                "2026" => self.synchronized_output = enable,
                 _ => {}
             }
         }
@@ -1206,7 +1209,7 @@ fn run_linux_kitty_fb_loop(
     use std::io::{Read, Write};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use crossterm::event::Event;
     use ratatui::buffer::Buffer;
@@ -1268,8 +1271,10 @@ fn run_linux_kitty_fb_loop(
     let mut stream = KittyStreamProcessor::new();
     let mut store = KittyImageStore::new();
     let mut modes = ChildInputModes::default();
+    let mut sync_started: Option<Instant> = None;
     let mut need_redraw = true;
     let mut exit_code: Option<i32> = None;
+    const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(250);
 
     fb.clear(0, 0, 0);
 
@@ -1280,6 +1285,11 @@ fn run_linux_kitty_fb_loop(
                 PtyMsg::Bytes(bytes) => {
                     let cur = parser.screen().cursor_position();
                     let items = stream.process(&bytes, metrics, |_| cur, &mut modes);
+                    if modes.synchronized_output {
+                        sync_started.get_or_insert_with(Instant::now);
+                    } else {
+                        sync_started = None;
+                    }
                     for item in items {
                         match item {
                             StreamItem::VtBytes(vt) => {
@@ -1321,8 +1331,19 @@ fn run_linux_kitty_fb_loop(
             break;
         }
 
-        // 2. Render composite frame to /dev/fb0 if dirty
-        if need_redraw {
+        // Safety valve: if a child sends `?2026h` and never sends `?2026l`,
+        // release synchronized output after SYNC_OUTPUT_TIMEOUT so the screen
+        // cannot stay frozen indefinitely.
+        if modes.synchronized_output
+            && sync_started.is_some_and(|t| t.elapsed() >= SYNC_OUTPUT_TIMEOUT)
+        {
+            modes.synchronized_output = false;
+            sync_started = None;
+        }
+
+        // 2. Render composite frame to /dev/fb0 if dirty (deferred during `?2026h`
+        //    synchronized output so delete + retransmit swaps atomically with no flash).
+        if need_redraw && !modes.synchronized_output {
             let area = Rect::new(0, 0, cols, rows);
             let mut buf = Buffer::empty(area);
             let screen = parser.screen();
@@ -1364,8 +1385,14 @@ fn run_linux_kitty_fb_loop(
             need_redraw = false;
         }
 
-        // 3. Poll keyboard + evdev mouse events with a short 8ms slice
-        if crate::tty_mouse::poll_event(Duration::from_millis(8))? {
+        // 3. Poll keyboard + evdev mouse events (tight 1ms slice while draining a
+        //    synchronized frame so multi-chunk Kitty images flush immediately).
+        let poll_slice = if modes.synchronized_output {
+            Duration::from_millis(1)
+        } else {
+            Duration::from_millis(8)
+        };
+        if crate::tty_mouse::poll_event(poll_slice)? {
             for _ in 0..16 {
                 let ev = crate::tty_mouse::read_event()?;
                 match ev {
@@ -1713,5 +1740,37 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_synchronized_output_mode_2026_toggles_across_chunks() {
+        let mut proc = KittyStreamProcessor::new();
+        let mut modes = ChildInputModes::default();
+        let metrics = ConsoleMetrics {
+            cols: 80,
+            rows: 24,
+            width_px: 640,
+            height_px: 384,
+            cell_w: 8,
+            cell_h: 16,
+        };
+
+        assert!(!modes.synchronized_output);
+
+        // Chunk 1: begin synchronized output + delete old image + first image chunk
+        let chunk1 = b"\x1b[?2026h\x1b[HHeader\x1b_Ga=d,d=A,q=2\x1b\\\x1b_Ga=T,m=1;AAAA\x1b\\";
+        let _ = proc.process(chunk1, metrics, |_| (0, 0), &mut modes);
+        assert!(
+            modes.synchronized_output,
+            "synchronized_output must stay active between ?2026h and ?2026l"
+        );
+
+        // Chunk 2: final image chunk + end synchronized output
+        let chunk2 = b"\x1b_Gm=0;BBBB\x1b\\\x1b[?2026l";
+        let _ = proc.process(chunk2, metrics, |_| (0, 0), &mut modes);
+        assert!(
+            !modes.synchronized_output,
+            "synchronized_output must clear once ?2026l arrives"
+        );
     }
 }
