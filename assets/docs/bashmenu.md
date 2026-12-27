@@ -103,7 +103,12 @@ Menu items run in one of four modes:
 - **bm-kitty Console (`kitty_console`):** Passes through natively with zero
   overhead on **Kitty**, **Ghostty**, and **WezTerm**, or automatically wraps
   execution in the `/dev/fb0` Kitty Graphics Protocol terminal engine on bare
-  Linux TTYs. Also available standalone as `bm-kitty [--font <FONT>]
+  Linux TTYs. On `/dev/fb0`, `bm-kitty` resolves the child PTY `$TERM` against
+  installed terminfo (`xterm-kitty` -> `xterm-256color` -> `xterm`) while
+  keeping `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and active Kitty APC
+  replies. It also honors DEC Private Mode `?2026` synchronized output (with a
+  `250ms` safety timeout) so animated frames swap atomically without black
+  flashes. Also available standalone as `bm-kitty [--font <FONT>]
   [-c <CONFIG>] <COMMAND>...`.
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
@@ -426,8 +431,13 @@ On a Linux virtual console (TTY), pass `-i` / `--image` (or set
 `settings.framebuffer` in `bashmenu.yml`) to render full-resolution
 TrueColor wallpapers directly to `/dev/fb0`. When switching away from and
 back to the Linux virtual console (for example, `tty1` → `tty7` → `tty1`),
-`bashmenu` automatically detects the VT return and repaints `/dev/fb0`
-without requiring `F5`. Set `settings.framebuffer_font`
+`bashmenu` automatically detects the VT return—as well as system suspend/resume
+(`CLOCK_BOOTTIME - CLOCK_MONOTONIC` jump >= `1000ms`), ACPI lid open
+(`/proc/acpi/button/lid/*/state`), DRM DPMS `On` transitions
+(`/sys/class/drm/*/dpms`), and framebuffer power state recovery
+(`/sys/class/graphics/<fb>/state`), polled every `250ms` while active on the
+VT—and repaints `/dev/fb0` without requiring `F5`. Set
+`settings.framebuffer_font`
 (or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
 `/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
 (without disabling TTY mouse support).

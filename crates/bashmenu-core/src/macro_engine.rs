@@ -753,6 +753,34 @@ pub struct MarkdownFrontmatter {
     pub height: Option<u16>,
     /// When true, `bashmenu-<lang>` fenced code blocks execute interactively
     pub interactive: bool,
+    /// Optional auto-refresh interval in seconds (`refresh:` in frontmatter, >= 1)
+    pub refresh: Option<u64>,
+    /// Optional script block ID to execute on each auto-refresh tick
+    /// (`refresh_action:` in frontmatter; defaults to the document's `{run:...}` block)
+    pub refresh_action: Option<String>,
+}
+
+/// Parses a positive refresh interval in seconds (`5`, `"5"`, `"5s"`).
+/// Returns `None` for `0`, negative numbers, `false`, or invalid strings.
+fn parse_refresh_seconds(val: &serde_json::Value) -> Option<u64> {
+    if let Some(n) = val.as_u64() {
+        return (n > 0).then_some(n);
+    }
+    if let Some(n) = val.as_i64() {
+        return (n > 0).then_some(n as u64);
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        let cleaned = trimmed
+            .strip_suffix('s')
+            .or_else(|| trimmed.strip_suffix('S'))
+            .unwrap_or(trimmed)
+            .trim();
+        if let Ok(n) = cleaned.parse::<u64>() {
+            return (n > 0).then_some(n);
+        }
+    }
+    None
 }
 
 /// Parses a percentage value (`80`, `"80"`, `"80%"`) from a YAML value, clamped to `1..=100`.
@@ -814,6 +842,12 @@ pub fn parse_markdown_frontmatter_full(raw: &str) -> (MarkdownFrontmatter, &str)
                     .get("interactive")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                fm.refresh = val.get("refresh").and_then(parse_refresh_seconds);
+                fm.refresh_action = val
+                    .get("refresh_action")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().trim_start_matches('#').to_string())
+                    .filter(|s| !s.is_empty());
             }
             return (fm, body.trim_start_matches(['\r', '\n']));
         }
@@ -4486,5 +4520,28 @@ Body text
         );
         let c_plus = utc_secs_to_clock(0, 5 * 3600 + 30 * 60);
         assert_eq!((c_plus.hour, c_plus.minute), (5, 30));
+    }
+
+    #[test]
+    fn frontmatter_parses_refresh_and_refresh_action() {
+        let (fm1, body1) = parse_markdown_frontmatter_full(
+            "#!/usr/bin/env -S bashmenu --imh\n---\ntitle: Dash\ninteractive: true\nrefresh: 5\nrefresh_action: \"#refresh_all\"\n---\nBody\n",
+        );
+        assert_eq!(fm1.refresh, Some(5));
+        assert_eq!(fm1.refresh_action.as_deref(), Some("refresh_all"));
+        assert_eq!(body1, "Body\n");
+
+        let (fm2, _) = parse_markdown_frontmatter_full("---\nrefresh: \"10s\"\n---\nBody\n");
+        assert_eq!(fm2.refresh, Some(10));
+        assert_eq!(fm2.refresh_action, None);
+
+        let (fm3, _) = parse_markdown_frontmatter_full("---\nrefresh: 0\n---\nBody\n");
+        assert_eq!(fm3.refresh, None);
+
+        let (fm4, _) = parse_markdown_frontmatter_full("---\nrefresh: false\n---\nBody\n");
+        assert_eq!(fm4.refresh, None);
+
+        let (fm5, _) = parse_markdown_frontmatter_full("---\nrefresh: \"5ss\"\n---\nBody\n");
+        assert_eq!(fm5.refresh, None);
     }
 }

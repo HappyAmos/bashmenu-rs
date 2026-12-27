@@ -9,12 +9,16 @@
 [Development Documentation](https://happyamos.github.io/bashmenu-rs)
 
 > Fast terminal menu system, cheatsheet and Markdown pager, and interactive
-> Markdown engine built in **Rust** and **Bash** using **Ratatui** and
+> Markdown/HTML engine built in **Rust** and **Bash** using **Ratatui** and
 > **Crossterm**.
 
 ---
 
 ![Bashmenu Preview](assets/images/bashmenu-alaska-train-full-resolution.png)
+Layout: menu.html
+
+![Dashboard Preview](assets/images/menu-dashboard.png)
+Layout: menu-dashboard.html
 
 ---
 
@@ -35,9 +39,14 @@ visual theme editor, a keyboard shortcuts editor (defaulting to a
 `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu
 editor, a custom pager that renders basic Markdown and HTML in a terminal, a
 cheatsheet management tool (list, search, etc.) that uses the built-in pager to
-display Markdown, an interactive Markdown/HTML engine for easily creating forms
-(using almost any scripting language), and a collection of small utility
-scripts.
+display Markdown/HTML, an interactive Markdown/HTML engine for easily creating 
+forms (using almost any scripting language), dashboards, and a 
+collection of small utility scripts.
+
+BashMenu is like a desktop for your terminal, without an actual desktop running
+in the background. BashMenu uses about 26mb of RAM when running. It loads fast,
+it transitions fast, and paired with applications like terminal-browser, you
+might not even miss the desktop!
 
 BashMenu (`bm`) uses curly braces (`{}`) to include environment variables,
 custom scripts, macros, dynamic data, and more. All `{}` placeholders/macros
@@ -90,7 +99,8 @@ translations, provide feedback, etc.
 Install the latest stable release on Linux or macOS with `get.sh`:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL 
+https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
 ```
 
 **Nightly / Development (rolling pre-release):**
@@ -103,9 +113,9 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 
 This installs the rolling `nightly` pre-release (Linux
 `x86_64-unknown-linux-musl`, built automatically on pushes to `dev` and
-dispatchable manually via `.github/workflows/nightly-release.yml`). It is marked
-as a GitHub pre-release so default `get.sh` installs stay on the latest stable
-release.
+dispatchable manually via `.github/workflows/nightly-release.yml`). It is 
+marked as a GitHub pre-release so default `get.sh` installs stay on the latest 
+stable release.
 
 **Testing (gated rolling pre-release):**
 
@@ -159,7 +169,8 @@ configurations (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`,
 `shortcuts.yml`, `cheat.yml`, or notebooks):
 
 ```bash
-# Update to the latest weekly/stable release (binaries, assets, locales, man page)
+# Update to the latest weekly/stable release (binaries, assets, locales, man 
+page)
 bm --update
 # Equivalent explicit channel flags:
 bm --update --weekly
@@ -193,7 +204,8 @@ How `bm --update` detects your install source:
 
 - **`.deb` / `apt` installs:** On Linux, if the binary lives under `/usr/bin`
   and `dpkg -S` owns it, `bm --update` exits cleanly and reminds you to
-  upgrade via `apt` / a newer `.deb` package instead of clobbering system files.
+  upgrade via `apt` / a newer `.deb` package instead of clobbering system 
+  files.
 - **Git-clone vs. binary installs:** `install.sh` records provenance in
   `~/.config/bashmenu/.install-meta` (`mode=binary`, `mode=git` + `repo_dir`,
   or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in

@@ -1188,7 +1188,7 @@ items:
           stream: false
           masked: false
           refresh: true
-          exec_mode: console
+          exec_mode: kitty_console
       - "{divider}": null
       - Back to Main Menu:
           type: back

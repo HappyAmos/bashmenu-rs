@@ -8,12 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- feat(imh): add YAML frontmatter `refresh: <seconds>` (e.g. `5`, `"10s"`) and optional `refresh_action: <name>` for non-blocking background auto-refresh (passes `--auto-refresh`, allows `SetVar`/`SetContent`/`Toast`/`Placeholder`, rejects `Param`/`Message`/`ClipboardCopy`/`GotoPage` with `cancelled: true`, and cancels in-flight refreshes cleanly on exit or user action)
+- feat(imh): add three full-screen experimental system dashboards in `assets/` (`dashboard_classic.html`, `dashboard_tabs.html`, and `dashboard_compact.md`)
 - feat(themes): unified `Background Type` (`Solid` | `Image` | `Gradient`), procedural 2-color gradients (`start`, `end`, `direction`, `style`), text-mode wallpaper fallback (`fallback_image`), and updated `modal-background.html` slots (`bg-fallback-mode`, `bg-fallback-image`)
 - feat(plugins): HTML5 `data-*` plugin variables (`{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars) with instant cache invalidation; migrated `top-procs` (adding `--sort cpu|mem`), `storage`, `sys-alerts`, `notes-digest`, `git-pulse`, `peers`, and `watchdog` off `bashmenu.yml` `user.*`
 - feat(themeedit): `data-<name>-valid` plugin variable constraints (choice-list `RadioModal` + inline `[-]`/`[+]` cycling; int/float range steppers + range-validated `InputModal`)
 - feat(plugins): add fixed-width human-readable `RAM` (RSS, `K`/`M`/`G`/`T`) column to `top-procs` (`CPU     MEM      RAM  PROCESS`) and sort `--sort mem` (`memory`/`ram`/`rss`) by exact integer RSS KiB
 
 ### Fixed
+- fix(imh): coalesce consecutive `pulldown-cmark` `Event::Text` fragments for intact BBCode rendering, escape `[bbcode](` safely outside code blocks/spans (when a matching closing tag is on the same line, preserving real Markdown links), and preserve NBSP (`\u{00A0}`) for columnar alignment in `markdown.rs`
+- fix(imh): make `{radio:...}` `Up`/`Down`/`k`/`j` keys scroll the modal on horizontal radios and past the top/bottom edges of vertical radios (while `Left`/`Right`/`h`/`l` cycle with wrap-around)
+- fix(fb0): add `DisplayWakeTracker` to auto-repaint `/dev/fb0` without `F5` on system suspend/resume (`CLOCK_BOOTTIME - CLOCK_MONOTONIC` >= `1000ms`), ACPI lid open (`/proc/acpi/button/lid/*/state`), DRM DPMS `On` count increase (`/sys/class/drm/*/dpms`), and framebuffer power-state recovery (`/sys/class/graphics/<fb>/state`)
+- fix(bm-kitty): honor DEC Private Mode `?2026` synchronized output (`\x1b[?2026h` / `\x1b[?2026l`) with a `250ms` safety timeout for tear-free atomic frame swaps on `/dev/fb0`
+- fix(bm-kitty): fall back child PTY `$TERM` via installed terminfo (`xterm-kitty` -> `xterm-256color` -> `xterm`) while keeping `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and Kitty APC replies; remove terminfo dependencies in `terminal_radar.sh` (`\033[H\033[2J` + `stty size`); switch `Weather Radar [weather.gov]` in `defaults/bashmenu.mnu` to `exec_mode: kitty_console`
 - fix(layout): thread `LayoutTextContext` into `LeafCell` and `ExtraLayoutItem` so nested `<p>`/`<table>` inside `<td>` no longer break `{menu.*}`, `{version}`, `{build}`, or `{plugin:...}` expansion in sibling cells; implement `overflow="marquee"` for static `<td>`/`<p>` cells driven by `MenuView`'s marquee timer; set `#ctx-data` to `overflow="marquee"` and `padding="0 1 0 1"` in `menu-dashboard.html`
 - fix(layouts): fix `#gutter` border tint (`tint_borders`) and trim collapsed `#gutter` to `max-height="1"` in `menu-dashboard.html`
 

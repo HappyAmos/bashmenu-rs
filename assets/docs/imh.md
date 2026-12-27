@@ -91,6 +91,19 @@ interactive: true
 | `title` | `string` | Filename | Modal header title (supports static placeholders). |
 | `width` | `int` or `N%` | `80%` | Window width in columns or terminal percentage (`1..=100`). |
 | `height` | `int` or `N%` | `75%` | Window height in rows or terminal percentage (`1..=100`). |
+| `refresh` | `int` or `"Ns"` | — | Positive auto-refresh interval in seconds (`0`, negative, `false`, or invalid disables). |
+| `refresh_action` | `string` | First `{run:...}` | Reserved script block ID run on each auto-refresh tick (leading `#` trimmed). |
+
+When `refresh` is set (positive seconds such as `5` or `"10s"`; `0`, negative
+values, `false`, or invalid strings disable auto-refresh), BashMenu runs
+`refresh_action`—or the first `{run:...}` directive on the current page,
+falling back to page `0`—in the background without blocking the modal,
+appending `--auto-refresh` to its arguments. Background refreshes allow
+`--ui-rpc-set-var`, `--ui-rpc-set-content`, `--ui-rpc-toast`, and
+`--ui-rpc-placeholder`, reject disruptive calls (`--ui-rpc-param`,
+`--ui-rpc-message`, `--ui-rpc-clipboard-copy`, `--ui-rpc-goto`) with
+`ok: false, cancelled: true`, and cancel in-flight child processes cleanly
+if you close the modal or trigger a user action.
 
 ---
 
@@ -121,6 +134,10 @@ Notes:
 
 - **Attributes:** `id`, `default` (defaults to first option), `layout`
   (`"vertical"` or `"horizontal"`), and quoted option labels.
+- **Keyboard navigation:** `Left`/`Right`/`h`/`l` cycle options with
+  wrap-around. `Up`/`Down`/`k`/`j` move between options in vertical groups
+  without wrapping, and scroll the modal on horizontal groups or past the
+  top/bottom edges of vertical groups.
 
 ### Checkbox (`{checkbox:...}`)
 
@@ -182,6 +199,17 @@ the repository) with semantic layout and form elements:
   on-demand handlers.
 - Form submissions export both individual widget environment variables and a
   JSON summary in `BASHMENU_FORM_JSON`.
+- **BBCode & spacing:** Consecutive CommonMark text fragments are coalesced so
+  BBCode tags (such as `[green]...[/green]`) render intact, including inside
+  plain headings and table cells. Outside fenced code blocks and inline code
+  spans, BBCode tags followed by `(` (such as `[dim](local)[/dim]`) with a
+  matching closing tag on the same line are protected from link parsing while
+  real Markdown links (such as `[red](https://example.com)`) stay intact.
+  Non-breaking spaces (`\u{00A0}`) are preserved as non-breakable characters
+  for columnar alignment.
+- Full-screen experimental dashboards in `assets/`: `dashboard_classic.html`
+  (single-page command center), `dashboard_tabs.html` (4-tab console), and
+  `dashboard_compact.md` (single-page Markdown snapshot).
 
 ---
 
@@ -229,6 +257,13 @@ Any script block can drive the live BashMenu UI by invoking `$BASHMENU_BIN`:
 | `--ui-rpc-clipboard-copy` | `<text>` | Copies `<text>` to the clipboard and shows a toast. Exit `0`. |
 | `--ui-rpc-goto` | `<page_id>` | Jumps the live `[IMH]` document to `<page_id>`. Exit `0`. |
 | `--ui-rpc-set-content` | `<target_id> <content>` | Updates a dynamic content region in the live `[IMH]` view. Exit `0`. |
+
+During background `refresh:` ticks (`--auto-refresh`), only
+`--ui-rpc-set-var`, `--ui-rpc-set-content`, `--ui-rpc-toast`, and
+`--ui-rpc-placeholder` are permitted; `--ui-rpc-param`, `--ui-rpc-message`,
+`--ui-rpc-clipboard-copy`, and `--ui-rpc-goto` return
+`ok: false, cancelled: true` and are skipped. In-flight background refreshes
+are cancelled cleanly if you close the modal or trigger a user action.
 
 ---
 

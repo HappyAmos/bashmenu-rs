@@ -839,8 +839,10 @@ When a Nerd Font .ttf/.otf is loaded,
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
 RGB color, including over full-resolution pixel wallpapers. When switching away
 from and back to a Linux virtual console (for example, \fItty1\fR to \fItty7\fR
-and back), \fBbashmenu\fR automatically detects the VT return and repaints
-\fI/dev/fb0\fR without requiring \fBF5\fR.
+and back), as well as system suspend/resume, ACPI lid open, DRM DPMS unblank,
+and framebuffer power-state recovery (polled every 250ms while active on the
+VT), \fBbashmenu\fR automatically repaints \fI/dev/fb0\fR without requiring
+\fBF5\fR.
 .PP
 .B Linux Virtual Console (True TTY) Mouse & Touchpad Support:
 On bare Linux virtual consoles (/dev/tty1\-/dev/tty6), \fBbashmenu\fR,
