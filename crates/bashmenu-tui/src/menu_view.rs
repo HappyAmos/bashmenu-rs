@@ -4133,12 +4133,26 @@ impl MenuView {
                 } else {
                     normal_rows as u16
                 };
-                let full_gutter_with_border = Rect::new(
-                    win.x + 1,
-                    gt_y,
-                    win.width.saturating_sub(2),
-                    gutter_rows.saturating_add(1),
-                );
+                let has_body_border = self.layout.body.border != crate::layout::BorderSpec::None;
+                let bottom_edge = win.y.saturating_add(win.height);
+                let full_gutter_with_border = if has_body_border {
+                    let outer_h = gutter_rows
+                        .saturating_add(2)
+                        .min(bottom_edge.saturating_sub(gt_y));
+                    Rect::new(win.x, gt_y, win.width, outer_h)
+                } else {
+                    Rect::new(
+                        win.x + 1,
+                        gt_y,
+                        win.width.saturating_sub(2),
+                        gutter_rows.saturating_add(1),
+                    )
+                };
+                let full_gutter_border = if has_body_border {
+                    crate::layout::SectionBorder::Theme
+                } else {
+                    crate::layout::SectionBorder::Top
+                };
                 let full_gutter_rect = Rect::new(
                     win.x + 1,
                     gt_y + 1,
@@ -4151,7 +4165,7 @@ impl MenuView {
                             &mut tint_regions,
                             &mut tint_hit_regions,
                             full_gutter_with_border,
-                            crate::layout::SectionBorder::Top,
+                            full_gutter_border,
                             gs.tint_id.as_deref(),
                             gs.tint,
                             gs.tint_color.as_deref(),
@@ -4190,30 +4204,39 @@ impl MenuView {
                     None
                 };
                 if let Some(hr) = help_rect {
-                    if let Some(hc) = help_cell {
-                        if hc.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                hr,
-                                crate::layout::SectionBorder::None,
-                                hc.tint_id.as_deref(),
-                                hc.tint,
-                                hc.tint_color.as_deref(),
-                            );
-                        }
+                    let (tid, tint_opt, color_opt) = if let Some(hc) = help_cell {
+                        (hc.tint_id.as_deref(), hc.tint, hc.tint_color.as_deref())
                     } else if let Some(hs) = help_sec {
-                        if hs.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                hr,
-                                crate::layout::SectionBorder::None,
-                                hs.tint_id.as_deref(),
-                                hs.tint,
-                                hs.tint_color.as_deref(),
-                            );
-                        }
+                        (hs.tint_id.as_deref(), hs.tint, hs.tint_color.as_deref())
+                    } else {
+                        (None, None, None)
+                    };
+                    if tid.is_some() {
+                        let (_, _, tb) = self.styles.resolve_tint_for_id(tid, tint_opt, color_opt);
+                        let eff_hr = if tb && has_body_border {
+                            let y0 = help_border_y;
+                            let h0 = help_rows
+                                .saturating_add(2)
+                                .min(bottom_edge.saturating_sub(y0) as usize)
+                                as u16;
+                            let w0 = if split_bottom {
+                                sep_x as u16
+                            } else {
+                                win.width
+                            };
+                            Rect::new(win.x, y0, w0, h0)
+                        } else {
+                            hr
+                        };
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            eff_hr,
+                            crate::layout::SectionBorder::None,
+                            tid,
+                            tint_opt,
+                            color_opt,
+                        );
                     }
                 }
 
@@ -4235,30 +4258,39 @@ impl MenuView {
                     None
                 };
                 if let Some(sr) = bottom_status_rect {
-                    if let Some(sc) = status_cell {
-                        if sc.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                sr,
-                                crate::layout::SectionBorder::None,
-                                sc.tint_id.as_deref(),
-                                sc.tint,
-                                sc.tint_color.as_deref(),
-                            );
-                        }
+                    let (tid, tint_opt, color_opt) = if let Some(sc) = status_cell {
+                        (sc.tint_id.as_deref(), sc.tint, sc.tint_color.as_deref())
                     } else if let Some(ss) = status_sec {
-                        if ss.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                sr,
-                                crate::layout::SectionBorder::None,
-                                ss.tint_id.as_deref(),
-                                ss.tint,
-                                ss.tint_color.as_deref(),
-                            );
-                        }
+                        (ss.tint_id.as_deref(), ss.tint, ss.tint_color.as_deref())
+                    } else {
+                        (None, None, None)
+                    };
+                    if tid.is_some() {
+                        let (_, _, tb) = self.styles.resolve_tint_for_id(tid, tint_opt, color_opt);
+                        let eff_sr = if tb && has_body_border {
+                            let y0 = gt_y;
+                            let h0 = (normal_rows as u16)
+                                .saturating_add(2)
+                                .min(bottom_edge.saturating_sub(y0));
+                            if split_bottom {
+                                let x0 = win.x + sep_x as u16;
+                                let w0 = win.x.saturating_add(win.width).saturating_sub(x0);
+                                Rect::new(x0, y0, w0, h0)
+                            } else {
+                                Rect::new(win.x, y0, win.width, h0)
+                            }
+                        } else {
+                            sr
+                        };
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            eff_sr,
+                            crate::layout::SectionBorder::None,
+                            tid,
+                            tint_opt,
+                            color_opt,
+                        );
                     }
                 }
             }
@@ -7455,14 +7487,24 @@ mod tests {
         let rect_with_border = render_with_tint_borders(true);
         let rect_without_border = render_with_tint_borders(false);
         assert_eq!(
+            rect_with_border.x + 1,
+            rect_without_border.x,
+            "tint_borders: true must include the left window border"
+        );
+        assert_eq!(
+            rect_with_border.width,
+            rect_without_border.width + 2,
+            "tint_borders: true must include both left and right window borders"
+        );
+        assert_eq!(
             rect_with_border.y + 1,
             rect_without_border.y,
             "tint_borders: true must include the gutter top separator row"
         );
         assert_eq!(
             rect_with_border.height,
-            rect_without_border.height + 1,
-            "tint_borders: true must be 1 row taller than tint_borders: false"
+            rect_without_border.height + 2,
+            "tint_borders: true must include both the top gutter separator and bottom window border"
         );
     }
 

@@ -1224,10 +1224,26 @@ impl InteractiveMarkdownModal {
         }
     }
 
+    /// Returns `true` when this `[IMH]` document requests true full-screen rendering
+    /// (`width: 100%` and `height: 100%`), occupying the entire terminal area with
+    /// borders flush against all four edges and no modal drop shadow.
+    pub fn is_fullscreen(&self) -> bool {
+        self.width_percent == Some(100) && self.height_percent == Some(100)
+    }
+
     /// Handles mouse clicks (field focus, buttons, `[ OK ]`, `[X]`) and wheel scrolling.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<InteractiveFormAction> {
-        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let inner = if self.is_fullscreen() {
+            Rect::new(
+                area.x.saturating_add(1),
+                area.y.saturating_add(1),
+                area.width.saturating_sub(2),
+                area.height.saturating_sub(2),
+            )
+        } else {
+            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+            super::frame::compute_modal_inner(area, dialog_w, dialog_h)
+        };
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
@@ -1364,6 +1380,9 @@ impl InteractiveMarkdownModal {
 
     /// Computes target dialog dimensions for this form modal.
     pub fn dialog_dimensions(&self, area: Rect) -> (u16, u16) {
+        if self.is_fullscreen() {
+            return (area.width, area.height);
+        }
         let max_w = if self.width_percent.is_some() {
             area.width.saturating_sub(4).max(24.min(area.width))
         } else {
@@ -1466,13 +1485,19 @@ impl InteractiveMarkdownModal {
 
     /// Renders the current page of the interactive Markdown form modal.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
-        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let eff_title = self.active_title();
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
         let flags = crate::ModalEvalFlags::default();
-        let geom = super::frame::render_modal_with_layout(
-            area, dialog_w, dialog_h, &eff_title, styles, buf, &layout, &flags,
-        );
+        let geom = if self.is_fullscreen() {
+            super::frame::render_modal_in_rect_with_layout(
+                area, area, &eff_title, styles, buf, &layout, &flags, false,
+            )
+        } else {
+            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+            super::frame::render_modal_with_layout(
+                area, dialog_w, dialog_h, &eff_title, styles, buf, &layout, &flags,
+            )
+        };
         let inner = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
         let has_inline_buttons = !self.buttons.is_empty();
@@ -2994,5 +3019,49 @@ OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
                 vars: modal.committed_vars.clone(),
             })
         );
+    }
+
+    #[test]
+    fn test_imh_fullscreen_uses_full_area_without_shadow_and_handles_close_click() {
+        let doc = bashmenu_core::parse_interactive_markdown_doc("Full screen dashboard body");
+        let mut modal = InteractiveMarkdownModal::from_pages("Dashboard", doc.pages)
+            .with_dimensions(Some(100), Some(100));
+        assert!(modal.is_fullscreen());
+
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(modal.dialog_dimensions(area), (80, 24));
+
+        let styles = ResolvedThemeStyles::default();
+        let mut buf = Buffer::empty(area);
+        modal.render(area, &styles, &mut buf);
+
+        // Corners must sit at the extreme edges of the terminal area.
+        assert_eq!(buf[(0, 0)].symbol(), "┌");
+        assert_eq!(buf[(79, 0)].symbol(), "┐");
+        assert_eq!(buf[(0, 23)].symbol(), "└");
+        assert_eq!(buf[(79, 23)].symbol(), "┘");
+
+        // No modal drop-shadow character anywhere in the buffer.
+        for y in 0..area.height {
+            for x in 0..area.width {
+                assert_ne!(
+                    buf[(x, y)].symbol(),
+                    "░",
+                    "unexpected shadow cell at ({}, {})",
+                    x,
+                    y
+                );
+            }
+        }
+
+        // Clicking `[X]` on row 0 (top-right border at x = width - 3) closes the modal.
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.width - 3,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        let act = modal.handle_mouse(click, area);
+        assert!(matches!(act, Some(InteractiveFormAction::Cancel { .. })));
     }
 }

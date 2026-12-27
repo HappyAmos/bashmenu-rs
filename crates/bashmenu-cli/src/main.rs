@@ -1049,7 +1049,12 @@ impl ActiveModal {
             ActiveModal::Message(m)
             | ActiveModal::ItemMessage(_, m)
             | ActiveModal::RpcMessage(_, m) => m.dialog_dimensions(area),
-            ActiveModal::InteractiveForm { modal: m, .. } => m.dialog_dimensions(area),
+            ActiveModal::InteractiveForm { modal: m, .. } => {
+                if m.is_fullscreen() {
+                    return Some(area);
+                }
+                m.dialog_dimensions(area)
+            }
             ActiveModal::Toggle(_, m) => m.dialog_dimensions(area),
             ActiveModal::Radio(_, m) => m.dialog_dimensions(area),
             ActiveModal::ItemFilePicker(_, _, m)
@@ -2975,7 +2980,12 @@ fn main() -> Result<()> {
                             NoteSwapFile::create(p, &modal.title, &modal.content);
                             active_modal = ActiveModal::NoteEditor(
                                 NoteEditorModal::new(&modal.title, &modal.filepath, &modal.content)
-                                    .with_cursor(modal.selected_line, 0),
+                                    .with_cursor_at_screen_row(
+                                        modal.selected_line,
+                                        0,
+                                        modal.selected_screen_row(),
+                                    )
+                                    .with_show_completed(modal.show_completed),
                             );
                         }
                         NoteViewerAction::FullEdit => {
@@ -3169,21 +3179,29 @@ fn main() -> Result<()> {
                                         Some(modal.title.as_str()),
                                     );
                                 }
-                                active_modal = ActiveModal::NoteViewer(NoteViewerModal::new(
-                                    &modal.title,
-                                    &modal.filepath,
-                                    &saved_content,
-                                ));
+                                active_modal = ActiveModal::NoteViewer(
+                                    NoteViewerModal::new(
+                                        &modal.title,
+                                        &modal.filepath,
+                                        &saved_content,
+                                    )
+                                    .with_show_completed(modal.viewer_show_completed)
+                                    .with_position(modal.cursor_row, modal.cursor_screen_row()),
+                                );
                             }
                         }
                         NoteEditorAction::Cancel => {
                             let p = Path::new(&modal.filepath);
                             NoteSwapFile::remove(p, &modal.title);
-                            active_modal = ActiveModal::NoteViewer(NoteViewerModal::new(
-                                &modal.title,
-                                &modal.filepath,
-                                &modal.lines.join("\n"),
-                            ));
+                            active_modal = ActiveModal::NoteViewer(
+                                NoteViewerModal::new(
+                                    &modal.title,
+                                    &modal.filepath,
+                                    &modal.lines.join("\n"),
+                                )
+                                .with_show_completed(modal.viewer_show_completed)
+                                .with_position(modal.cursor_row, modal.cursor_screen_row()),
+                            );
                         }
                         NoteEditorAction::MarkdownReference => {
                             let editor_snapshot = modal.clone();

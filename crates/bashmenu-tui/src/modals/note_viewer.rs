@@ -42,6 +42,8 @@ pub struct NoteViewerModal {
     pub show_completed: bool,
     /// Vertical scroll offset in lines
     pub scroll_offset: usize,
+    /// Optional one-shot target screen row for `selected_line` on the next render
+    pending_anchor_screen_row: Option<usize>,
     /// Last computed maximum scroll offset from `render()` using exact layout bounds
     last_max_scroll: Option<usize>,
     /// Currently focused selectable line index (for checkboxes/links)
@@ -63,6 +65,7 @@ impl NoteViewerModal {
             content: content.to_string(),
             show_completed: false,
             scroll_offset: 0,
+            pending_anchor_screen_row: None,
             last_max_scroll: None,
             selected_line: 0,
             follow_selection: true,
@@ -75,6 +78,32 @@ impl NoteViewerModal {
     pub fn with_layout(mut self, layout: crate::layout::LayoutTemplate) -> Self {
         self.layout = layout;
         self
+    }
+
+    /// Preserves the `show_completed` toggle state across view/edit roundtrips.
+    pub fn with_show_completed(mut self, show_completed: bool) -> Self {
+        self.show_completed = show_completed;
+        self
+    }
+
+    /// Positions the viewer on `selected_line` and optionally anchors that line at
+    /// `anchor_screen_row` rows below the top of the viewport on the next render.
+    pub fn with_position(mut self, selected_line: usize, anchor_screen_row: Option<usize>) -> Self {
+        let max_line = self.content.lines().count().saturating_sub(1);
+        self.selected_line = selected_line.min(max_line);
+        self.pending_anchor_screen_row = anchor_screen_row;
+        self.follow_selection = true;
+        self
+    }
+
+    /// Returns the current 0-based vertical screen row of `selected_line` within the
+    /// rendered content viewport, if it is visible.
+    pub fn selected_screen_row(&self) -> Option<usize> {
+        let first_vis = self
+            .last_visible_raw_indices
+            .iter()
+            .position(|&raw_idx| raw_idx == self.selected_line)?;
+        first_vis.checked_sub(self.scroll_offset)
     }
 
     /// Toggles the Markdown checkbox on `self.selected_line` if selectable,
@@ -502,6 +531,30 @@ impl NoteViewerModal {
             .map(|(raw_idx, _)| *raw_idx)
             .collect();
 
+        // One-shot viewport anchoring (e.g. returning from Edit mode at the exact
+        // relative vertical row the user was editing).
+        if let Some(anchor_row) = self.pending_anchor_screen_row.take() {
+            let target_vis = visible_entries
+                .iter()
+                .position(|(raw_idx, _)| *raw_idx == self.selected_line)
+                .or_else(|| {
+                    visible_entries
+                        .iter()
+                        .position(|(raw_idx, _)| *raw_idx >= self.selected_line)
+                        .or_else(|| visible_entries.len().checked_sub(1))
+                });
+            if let Some(vis_idx) = target_vis {
+                if let Some((raw_idx, _)) = visible_entries.get(vis_idx) {
+                    self.selected_line = *raw_idx;
+                }
+                if content_h > 0 {
+                    let clamped_anchor = anchor_row.min(content_h.saturating_sub(1));
+                    self.scroll_offset = vis_idx.saturating_sub(clamped_anchor);
+                }
+            }
+            self.follow_selection = false;
+        }
+
         // Follow selection when navigation or toggling occurred
         if self.follow_selection {
             let first_vis = visible_entries
@@ -791,5 +844,36 @@ mod tests {
         assert!(matches!(act, NoteViewerAction::ContentModified(_)));
         assert!(modal.content.starts_with("- [x] Only task"));
         assert_eq!(modal.selected_line, 1);
+    }
+
+    #[test]
+    fn test_note_viewer_and_editor_preserve_line_and_screen_row_roundtrip() {
+        let content: String = (0..140)
+            .map(|i| format!("- Line {:03}: sample note text", i))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 100, 30);
+
+        // Simulate editing at line 100 positioned 6 rows down from the top of the editor viewport.
+        let mut editor = crate::modals::NoteEditorModal::new("Big Note", "notes.yml", &content)
+            .with_cursor_at_screen_row(100, 0, Some(6));
+        let mut buf = Buffer::empty(area);
+        editor.render(area, &styles, &mut buf);
+        assert_eq!(editor.cursor_row, 100);
+        assert_eq!(editor.cursor_screen_row(), Some(6));
+
+        // Switching back to View mode must keep line 100 selected AND 6 rows below viewport top.
+        let mut viewer = NoteViewerModal::new("Big Note", "notes.yml", &content)
+            .with_position(editor.cursor_row, editor.cursor_screen_row());
+        let mut buf2 = Buffer::empty(area);
+        viewer.render(area, &styles, &mut buf2);
+        assert_eq!(viewer.selected_line, 100);
+        assert_eq!(viewer.selected_screen_row(), Some(6));
+        assert!(
+            viewer.scroll_offset >= 90,
+            "expected scroll_offset near line 94, got {}",
+            viewer.scroll_offset
+        );
     }
 }
