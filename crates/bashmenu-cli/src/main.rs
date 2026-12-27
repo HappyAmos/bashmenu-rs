@@ -2108,7 +2108,8 @@ fn main() -> Result<()> {
             need_redraw = true;
         }
 
-        // Detect Linux VT switch return (e.g. tty1 -> tty7 -> tty1) on /dev/fb0
+        // Detect Linux VT switch return (e.g. tty1 -> tty7 -> tty1) or display
+        // wake (lid open, DPMS/console unblank, suspend/resume) on /dev/fb0
         // and force a full repaint so the user does not have to press F5.
         if guard.poll_vt_switch_returned() {
             need_redraw = true;

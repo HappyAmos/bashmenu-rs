@@ -1106,6 +1106,224 @@ impl VtSwitchTracker {
     }
 }
 
+/// Minimum increase in `CLOCK_BOOTTIME - CLOCK_MONOTONIC` (milliseconds) that
+/// indicates the host suspended and resumed between polls.
+const SUSPEND_RESUME_THRESHOLD_MS: i64 = 1_000;
+
+/// Minimum interval between sysfs/procfs display-power polls in the main loop.
+#[cfg(target_os = "linux")]
+const DISPLAY_WAKE_SYSFS_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Snapshot of host display/power state used to detect lid-open, DPMS unblank,
+/// framebuffer wake, or system suspend/resume events on `/dev/fb0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DisplayPowerSample {
+    /// `CLOCK_BOOTTIME - CLOCK_MONOTONIC` in milliseconds (advances while suspended).
+    pub suspend_delta_ms: Option<i64>,
+    /// `Some(true)` if any ACPI lid is closed, `Some(false)` if all are open,
+    /// or `None` if no ACPI lid interface is present.
+    pub lid_closed: Option<bool>,
+    /// Number of DRM connectors currently reporting DPMS `"On"`, or `None` if
+    /// no DRM DPMS sysfs entries are present.
+    pub drm_on_count: Option<usize>,
+    /// Integer value of `/sys/class/graphics/fbN/state` (`0` = active/unblanked,
+    /// non-zero = suspended/blanked).
+    pub fb_state: Option<i32>,
+}
+
+/// Pure state machine tracking display wake/unblank transitions on `/dev/fb0`.
+///
+/// Unlike VT switching (`VtSwitchTracker`), closing a laptop lid, console
+/// screen blanking/DPMS, or suspending the host keeps the active Linux VT
+/// unchanged while the kernel DRM/fbcon driver clears `/dev/fb0` on wake.
+/// Polling this tracker lets callers invalidate the incremental diff cache and
+/// repaint the full framebuffer automatically without requiring `F5`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DisplayWakeTracker {
+    last_suspend_delta_ms: Option<i64>,
+    lid_was_closed: bool,
+    last_drm_on_count: Option<usize>,
+    fb_was_inactive: bool,
+}
+
+impl DisplayWakeTracker {
+    /// Creates a new tracker seeded with an initial host snapshot so startup
+    /// does not trigger a redundant repaint.
+    pub fn new(initial: DisplayPowerSample) -> Self {
+        Self {
+            last_suspend_delta_ms: initial.suspend_delta_ms,
+            lid_was_closed: initial.lid_closed.unwrap_or(false),
+            last_drm_on_count: initial.drm_on_count,
+            fb_was_inactive: initial.fb_state.is_some_and(|s| s != 0),
+        }
+    }
+
+    /// Evaluates a new [`DisplayPowerSample`] and returns `true` if the display
+    /// or host just woke/unblanked and `/dev/fb0` should be repainted in full.
+    pub fn poll(&mut self, sample: DisplayPowerSample) -> bool {
+        let mut woke = false;
+
+        if let Some(delta_ms) = sample.suspend_delta_ms {
+            if let Some(prev_delta_ms) = self.last_suspend_delta_ms {
+                if delta_ms.saturating_sub(prev_delta_ms) >= SUSPEND_RESUME_THRESHOLD_MS {
+                    woke = true;
+                }
+            }
+            self.last_suspend_delta_ms = Some(delta_ms);
+        }
+
+        if let Some(is_closed) = sample.lid_closed {
+            if self.lid_was_closed && !is_closed {
+                woke = true;
+            }
+            self.lid_was_closed = is_closed;
+        }
+
+        if let Some(on_count) = sample.drm_on_count {
+            if let Some(prev_on_count) = self.last_drm_on_count {
+                if on_count > prev_on_count {
+                    woke = true;
+                }
+            }
+            self.last_drm_on_count = Some(on_count);
+        }
+
+        if let Some(fb_state) = sample.fb_state {
+            let is_inactive = fb_state != 0;
+            if self.fb_was_inactive && !is_inactive {
+                woke = true;
+            }
+            self.fb_was_inactive = is_inactive;
+        }
+
+        woke
+    }
+}
+
+/// Parses an ACPI lid state file (`/proc/acpi/button/lid/*/state`) returning
+/// `Some(true)` for `"closed"`, `Some(false)` for `"open"`, or `None`.
+#[cfg(any(target_os = "linux", test))]
+fn parse_lid_state_str(raw: &str) -> Option<bool> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("closed") {
+        Some(true)
+    } else if lower.contains("open") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Parses a DRM DPMS sysfs file (`/sys/class/drm/*/dpms`) returning `true` when
+/// the connector is powered `"On"`.
+#[cfg(any(target_os = "linux", test))]
+fn parse_drm_dpms_is_on(raw: &str) -> bool {
+    raw.trim().eq_ignore_ascii_case("on")
+}
+
+/// Parses `/sys/class/graphics/fbN/state` into an integer state (`0` = active).
+#[cfg(any(target_os = "linux", test))]
+fn parse_fb_state_str(raw: &str) -> Option<i32> {
+    raw.trim().parse::<i32>().ok()
+}
+
+/// Returns `CLOCK_BOOTTIME - CLOCK_MONOTONIC` in milliseconds on Linux.
+#[cfg(target_os = "linux")]
+#[allow(clippy::unnecessary_cast)] // tv_sec/tv_nsec are i32 on 32-bit Linux targets
+fn query_suspend_delta_ms() -> Option<i64> {
+    let mut boot = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let mut mono = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // Safety: both pointers reference initialized stack `timespec` structs.
+    let rc_boot = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut boot) };
+    let rc_mono = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut mono) };
+    if rc_boot == 0 && rc_mono == 0 {
+        let boot_ms = (boot.tv_sec as i64)
+            .saturating_mul(1_000)
+            .saturating_add((boot.tv_nsec as i64) / 1_000_000);
+        let mono_ms = (mono.tv_sec as i64)
+            .saturating_mul(1_000)
+            .saturating_add((mono.tv_nsec as i64) / 1_000_000);
+        Some(boot_ms.saturating_sub(mono_ms))
+    } else {
+        None
+    }
+}
+
+/// Queries ACPI lid state across `/proc/acpi/button/lid/*/state`.
+#[cfg(target_os = "linux")]
+fn query_lid_closed() -> Option<bool> {
+    let entries = std::fs::read_dir("/proc/acpi/button/lid").ok()?;
+    let mut saw_any = false;
+    let mut any_closed = false;
+    for entry in entries.flatten() {
+        let state_path = entry.path().join("state");
+        if let Ok(raw) = std::fs::read_to_string(state_path) {
+            if let Some(closed) = parse_lid_state_str(&raw) {
+                saw_any = true;
+                if closed {
+                    any_closed = true;
+                }
+            }
+        }
+    }
+    saw_any.then_some(any_closed)
+}
+
+/// Counts how many DRM connectors under `/sys/class/drm/*/dpms` currently report `"On"`.
+#[cfg(target_os = "linux")]
+fn query_drm_dpms_on_count() -> Option<usize> {
+    let entries = std::fs::read_dir("/sys/class/drm").ok()?;
+    let mut saw_any = false;
+    let mut on_count = 0usize;
+    for entry in entries.flatten() {
+        let dpms_path = entry.path().join("dpms");
+        if let Ok(raw) = std::fs::read_to_string(dpms_path) {
+            saw_any = true;
+            if parse_drm_dpms_is_on(&raw) {
+                on_count += 1;
+            }
+        }
+    }
+    saw_any.then_some(on_count)
+}
+
+/// Queries `/sys/class/graphics/fbN/state` if available.
+#[cfg(target_os = "linux")]
+fn query_fb_state(state_path: Option<&Path>) -> Option<i32> {
+    let path = state_path?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    parse_fb_state_str(&raw)
+}
+
+/// Samples display power state for `/dev/fb0` wake detection.
+#[cfg(target_os = "linux")]
+fn sample_display_power(fb_state_path: Option<&Path>, include_sysfs: bool) -> DisplayPowerSample {
+    DisplayPowerSample {
+        suspend_delta_ms: query_suspend_delta_ms(),
+        lid_closed: if include_sysfs {
+            query_lid_closed()
+        } else {
+            None
+        },
+        drm_on_count: if include_sysfs {
+            query_drm_dpms_on_count()
+        } else {
+            None
+        },
+        fb_state: if include_sysfs {
+            query_fb_state(fb_state_path)
+        } else {
+            None
+        },
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -1462,6 +1680,16 @@ pub struct FramebufferDevice {
     /// Tracks active Linux VT so switching away/back auto-repaints `/dev/fb0`
     #[allow(dead_code)]
     vt_tracker: VtSwitchTracker,
+    /// Tracks lid-open, DPMS unblank, fbdev power state, and suspend/resume so
+    /// `/dev/fb0` auto-repaints when the display wakes without requiring `F5`
+    #[cfg(target_os = "linux")]
+    wake_tracker: DisplayWakeTracker,
+    /// Sysfs power state path for this framebuffer device (e.g. `/sys/class/graphics/fb0/state`)
+    #[cfg(target_os = "linux")]
+    fb_state_path: Option<std::path::PathBuf>,
+    /// Timestamp of the last throttled sysfs/procfs display-power poll
+    #[cfg(target_os = "linux")]
+    last_wake_sysfs_poll: Option<std::time::Instant>,
     /// Off-screen double buffer in system RAM for tear-free frame compositing
     backbuffer: Vec<u8>,
     /// Pre-scaled, opacity-blended full-resolution wallpaper in device format
@@ -1563,6 +1791,11 @@ impl FramebufferDevice {
                 .and_then(|f| query_active_vt(f.as_raw_fd()))
                 .or_else(|| query_active_vt(libc::STDIN_FILENO))
                 .or_else(|| query_active_vt(libc::STDOUT_FILENO));
+            let fb_state_path = Path::new(&fb_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| Path::new("/sys/class/graphics").join(name).join("state"));
+            let initial_power = sample_display_power(fb_state_path.as_deref(), true);
 
             Some(Self {
                 _file: file,
@@ -1570,6 +1803,9 @@ impl FramebufferDevice {
                 mmap_ptr: mmap_ptr as *mut u8,
                 smem_len,
                 vt_tracker: VtSwitchTracker::new(own_vt),
+                wake_tracker: DisplayWakeTracker::new(initial_power),
+                fb_state_path,
+                last_wake_sysfs_poll: Some(std::time::Instant::now()),
                 backbuffer: vec![0u8; smem_len],
                 wallpaper_fb: None,
                 wallpaper_tinted_fb: None,
@@ -1617,15 +1853,24 @@ impl FramebufferDevice {
         self.cursor_backup = None;
     }
 
-    /// Polls Linux VT state (`VT_GETSTATE`) and returns `true` when the user
-    /// has switched back to this process's VT (e.g. `tty1` -> `tty7` -> `tty1`),
-    /// invalidating the framebuffer diff cache so the next render repaints the
-    /// full screen automatically.
+    /// Polls Linux VT state (`VT_GETSTATE`) and display power/wake state
+    /// (suspend/resume, ACPI lid open, DRM DPMS unblank, and fbdev power state),
+    /// returning `true` when the display has returned or woken so the caller
+    /// repaints the full `/dev/fb0` screen automatically without requiring `F5`.
     pub fn poll_vt_switch_returned(&mut self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            let (_, just_returned) = self.vt_tracker.poll(self.current_active_vt());
-            if just_returned {
+            let (is_active_here, just_returned) = self.vt_tracker.poll(self.current_active_vt());
+            let now = std::time::Instant::now();
+            let poll_sysfs = self.last_wake_sysfs_poll.is_none_or(|prev| {
+                now.saturating_duration_since(prev) >= DISPLAY_WAKE_SYSFS_POLL_INTERVAL
+            });
+            if poll_sysfs {
+                self.last_wake_sysfs_poll = Some(now);
+            }
+            let sample = sample_display_power(self.fb_state_path.as_deref(), poll_sysfs);
+            let display_woke = self.wake_tracker.poll(sample);
+            if just_returned || (is_active_here && display_woke) {
                 self.invalidate_cache();
                 return true;
             }
@@ -2913,6 +3158,97 @@ mod tests {
         let mut unknown = VtSwitchTracker::new(None);
         assert_eq!(unknown.poll(Some(7)), (true, false));
         assert_eq!(unknown.poll(None), (true, false));
+    }
+
+    #[test]
+    fn test_display_wake_tracker_suspend_lid_dpms_and_fb_state() {
+        let initial = DisplayPowerSample {
+            suspend_delta_ms: Some(10_000),
+            lid_closed: Some(false),
+            drm_on_count: Some(1),
+            fb_state: Some(0),
+        };
+        let mut tracker = DisplayWakeTracker::new(initial);
+
+        // Steady state: no repaint
+        assert!(!tracker.poll(initial));
+
+        // 1. Small clock jitter (<1s) does not trigger; >=1s jump (suspend/resume) does
+        assert!(!tracker.poll(DisplayPowerSample {
+            suspend_delta_ms: Some(10_250),
+            ..Default::default()
+        }));
+        assert!(tracker.poll(DisplayPowerSample {
+            suspend_delta_ms: Some(15_250),
+            ..Default::default()
+        }));
+        assert!(!tracker.poll(DisplayPowerSample {
+            suspend_delta_ms: Some(15_250),
+            ..Default::default()
+        }));
+
+        // 2. ACPI lid closed -> open triggers once on open
+        assert!(!tracker.poll(DisplayPowerSample {
+            lid_closed: Some(true),
+            ..Default::default()
+        }));
+        assert!(!tracker.poll(DisplayPowerSample {
+            lid_closed: Some(true),
+            ..Default::default()
+        }));
+        assert!(tracker.poll(DisplayPowerSample {
+            lid_closed: Some(false),
+            ..Default::default()
+        }));
+        assert!(!tracker.poll(DisplayPowerSample {
+            lid_closed: Some(false),
+            ..Default::default()
+        }));
+
+        // 3. DRM DPMS drops 1 -> 0 (screen blank/off), then 0 -> 1 (unblank/on)
+        assert!(!tracker.poll(DisplayPowerSample {
+            drm_on_count: Some(0),
+            ..Default::default()
+        }));
+        assert!(tracker.poll(DisplayPowerSample {
+            drm_on_count: Some(1),
+            ..Default::default()
+        }));
+        assert!(!tracker.poll(DisplayPowerSample {
+            drm_on_count: Some(1),
+            ..Default::default()
+        }));
+
+        // 4. Framebuffer power state 0 -> 1 (blanked) -> 0 (active)
+        assert!(!tracker.poll(DisplayPowerSample {
+            fb_state: Some(1),
+            ..Default::default()
+        }));
+        assert!(tracker.poll(DisplayPowerSample {
+            fb_state: Some(0),
+            ..Default::default()
+        }));
+        assert!(!tracker.poll(DisplayPowerSample {
+            fb_state: Some(0),
+            ..Default::default()
+        }));
+    }
+
+    #[test]
+    fn test_display_power_parsers() {
+        assert_eq!(parse_lid_state_str("state:      closed\n"), Some(true));
+        assert_eq!(parse_lid_state_str("state:      open\n"), Some(false));
+        assert_eq!(parse_lid_state_str("unknown"), None);
+
+        assert!(parse_drm_dpms_is_on("On\n"));
+        assert!(parse_drm_dpms_is_on("on"));
+        assert!(!parse_drm_dpms_is_on("Off\n"));
+        assert!(!parse_drm_dpms_is_on("Standby\n"));
+        assert!(!parse_drm_dpms_is_on("Suspend\n"));
+
+        assert_eq!(parse_fb_state_str("0\n"), Some(0));
+        assert_eq!(parse_fb_state_str("1\n"), Some(1));
+        assert_eq!(parse_fb_state_str(""), None);
     }
 
     #[test]
