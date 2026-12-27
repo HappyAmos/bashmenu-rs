@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat(plugins): add fixed-width human-readable `RAM` (RSS, `K`/`M`/`G`/`T`) column to `top-procs` (`CPU     MEM      RAM  PROCESS`) and sort `--sort mem` (`memory`/`ram`/`rss`) by exact integer RSS KiB
 
 ### Fixed
+- fix(fb0): add `DisplayWakeTracker` to auto-repaint `/dev/fb0` without `F5` on system suspend/resume (`CLOCK_BOOTTIME - CLOCK_MONOTONIC` >= `1000ms`), ACPI lid open (`/proc/acpi/button/lid/*/state`), DRM DPMS `On` count increase (`/sys/class/drm/*/dpms`), and framebuffer power-state recovery (`/sys/class/graphics/<fb>/state`)
+- fix(bm-kitty): honor DEC Private Mode `?2026` synchronized output (`\x1b[?2026h` / `\x1b[?2026l`) with a `250ms` safety timeout for tear-free atomic frame swaps on `/dev/fb0`
+- fix(bm-kitty): fall back child PTY `$TERM` via installed terminfo (`xterm-kitty` -> `xterm-256color` -> `xterm`) while keeping `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and Kitty APC replies; remove terminfo dependencies in `terminal_radar.sh` (`\033[H\033[2J` + `stty size`); switch `Weather Radar [weather.gov]` in `defaults/bashmenu.mnu` to `exec_mode: kitty_console`
 - fix(layout): thread `LayoutTextContext` into `LeafCell` and `ExtraLayoutItem` so nested `<p>`/`<table>` inside `<td>` no longer break `{menu.*}`, `{version}`, `{build}`, or `{plugin:...}` expansion in sibling cells; implement `overflow="marquee"` for static `<td>`/`<p>` cells driven by `MenuView`'s marquee timer; set `#ctx-data` to `overflow="marquee"` and `padding="0 1 0 1"` in `menu-dashboard.html`
 - fix(layouts): fix `#gutter` border tint (`tint_borders`) and trim collapsed `#gutter` to `max-height="1"` in `menu-dashboard.html`
 

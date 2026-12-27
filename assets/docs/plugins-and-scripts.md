@@ -37,7 +37,7 @@
 | `sso-ssh.sh` | Automates Ed25519 SSH key generation and passwordless login setup. |
 | `system_update.sh` | Package update wrapper for `apt`, `dnf`, `pacman`, `pkg`, and `brew`. |
 | `temp.sh` | CPU and server temperature reporter (supports `-f` / `--fahrenheit`). |
-| `terminal_radar.sh` | Terminal weather radar viewer. |
+| `terminal_radar.sh` | Terminal weather radar viewer (no terminfo dependency: uses `\033[H\033[2J` and `stty size`; runs via `exec_mode: kitty_console` in the default menu). |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux (pure POSIX `awk` reads `settings.browser` with no `python3`/`PyYAML`; `--tty` prefers `terminal-browser`, `brow6el`, and `carbonyl` before `www-browser` and text-only browsers). |
 
@@ -156,7 +156,10 @@ Menu items and shortcuts support four subprocess execution modes:
 2. **bm-kitty Console Mode (`execution_mode: kitty_console`, badge `[KTY]`):**
    Passes through natively on Kitty, Ghostty, and WezTerm, or automatically
    runs the `/dev/fb0` Kitty Graphics Protocol terminal wrapper on bare Linux
-   TTYs. Also available standalone via `bm-kitty`.
+   TTYs. On `/dev/fb0`, it resolves child PTY `$TERM` against installed terminfo
+   (`xterm-kitty` -> `xterm-256color` -> `xterm`) and honors DEC `?2026`
+   synchronized output (`250ms` timeout) for tear-free frame swaps. Also
+   available standalone via `bm-kitty`.
 3. **Streaming Mode (`execution_mode: streaming` or `stream: true`):**
    Runs the command in the background and streams stdout/stderr live inside a
    floating `StreamOutputModal` popup.
