@@ -73,6 +73,7 @@ const VALID_BASE_COLOR_TOKENS: &[&str] = &[
     "input_box_unfocused_text",
     "line_numbers",
     "whitespace",
+    "column_ruler",
     "shortcut_key",
     "key_color",
     "help_text",
