@@ -39,6 +39,15 @@ pub struct InteractiveMdSession {
     pub rpc_rx: mpsc::Receiver<PendingUiRpc>,
     /// Final rendered Markdown notification once all segments complete.
     pub done_rx: mpsc::Receiver<InteractiveMdResult>,
+    /// Cancellation flag shared with the runner & socket listener threads.
+    cancel_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for InteractiveMdSession {
+    fn drop(&mut self) {
+        self.cancel_flag
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Handles `--ui-rpc-*` client invocations from inside a running
@@ -403,6 +412,7 @@ pub fn spawn_interactive_markdown_with_args(
     });
 
     // 2. Script execution thread
+    let cancel_for_session = Arc::clone(&stop_flag);
     std::thread::spawn(move || {
         let segments = parse_interactive_markdown(&raw_body);
         let mut combined_md = String::new();
@@ -410,6 +420,9 @@ pub fn spawn_interactive_markdown_with_args(
         let mut combined_stderr = String::new();
 
         for seg in segments {
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
             match seg {
                 MarkdownSegment::Markdown(md) => {
                     combined_md.push_str(&md);
@@ -455,7 +468,48 @@ pub fn spawn_interactive_markdown_with_args(
                                             cmd.env(k, v);
                                         }
                                     }
-                                    let out = cmd.output();
+                                    cmd.stdin(std::process::Stdio::null())
+                                        .stdout(std::process::Stdio::piped())
+                                        .stderr(std::process::Stdio::piped());
+                                    let out = cmd.spawn().and_then(|mut child| {
+                                        let stdout_pipe = child.stdout.take();
+                                        let stderr_pipe = child.stderr.take();
+                                        let stdout_handle = std::thread::spawn(move || {
+                                            let mut buf = Vec::new();
+                                            if let Some(mut r) = stdout_pipe {
+                                                let _ =
+                                                    std::io::Read::read_to_end(&mut r, &mut buf);
+                                            }
+                                            buf
+                                        });
+                                        let stderr_handle = std::thread::spawn(move || {
+                                            let mut buf = Vec::new();
+                                            if let Some(mut r) = stderr_pipe {
+                                                let _ =
+                                                    std::io::Read::read_to_end(&mut r, &mut buf);
+                                            }
+                                            buf
+                                        });
+                                        let status = loop {
+                                            if stop_flag.load(Ordering::Relaxed) {
+                                                let _ = child.kill();
+                                                break child.wait()?;
+                                            }
+                                            if let Some(st) = child.try_wait()? {
+                                                break st;
+                                            }
+                                            std::thread::sleep(std::time::Duration::from_millis(
+                                                25,
+                                            ));
+                                        };
+                                        let stdout = stdout_handle.join().unwrap_or_default();
+                                        let stderr = stderr_handle.join().unwrap_or_default();
+                                        Ok(std::process::Output {
+                                            status,
+                                            stdout,
+                                            stderr,
+                                        })
+                                    });
                                     let _ = std::fs::remove_file(&script_path);
                                     match out {
                                         Ok(output) => {
@@ -527,7 +581,11 @@ pub fn spawn_interactive_markdown_with_args(
         });
     });
 
-    Ok(InteractiveMdSession { rpc_rx, done_rx })
+    Ok(InteractiveMdSession {
+        rpc_rx,
+        done_rx,
+        cancel_flag: cancel_for_session,
+    })
 }
 
 #[cfg(not(unix))]
@@ -548,7 +606,11 @@ pub fn spawn_interactive_markdown_with_args(
         exit_code: 0,
         stderr: String::new(),
     });
-    Ok(InteractiveMdSession { rpc_rx, done_rx })
+    Ok(InteractiveMdSession {
+        rpc_rx,
+        done_rx,
+        cancel_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    })
 }
 
 /// Spawns a background runner for a single named reserved `bashmenu-<lang>:id="..."`

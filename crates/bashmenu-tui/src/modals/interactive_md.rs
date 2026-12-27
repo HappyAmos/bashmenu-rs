@@ -499,6 +499,41 @@ impl InteractiveMarkdownModal {
         pending
     }
 
+    /// Returns the first `{run:...}` directive `(block_id, optional_raw_args)`
+    /// on the current page (or page 0 if the current page has none), used as
+    /// the default target when YAML frontmatter sets `refresh: <seconds>`
+    /// without an explicit `refresh_action:`.
+    pub fn default_refresh_run_block(&self) -> Option<(String, Option<String>)> {
+        fn find_first_run(blocks: &[MarkdownFormBlock]) -> Option<(String, Option<String>)> {
+            for block in blocks {
+                match block {
+                    MarkdownFormBlock::Run { id, args } => {
+                        return Some((id.clone(), args.clone()));
+                    }
+                    MarkdownFormBlock::Fieldset { children, .. } => {
+                        if let Some(found) = find_first_run(children) {
+                            return Some(found);
+                        }
+                    }
+                    MarkdownFormBlock::Row { cols, .. } => {
+                        for col in cols {
+                            if let Some(found) = find_first_run(&col.children) {
+                                return Some(found);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+
+        self.pages
+            .get(self.current_page)
+            .and_then(|blocks| find_first_run(blocks))
+            .or_else(|| self.pages.first().and_then(|blocks| find_first_run(blocks)))
+    }
+
     /// Populates `fields`, `radios`, `checkboxes`, `buttons`, `committed_vars` defaults,
     /// and initial focus for `self.current_page`.
     fn load_current_page(&mut self) {
@@ -1018,16 +1053,15 @@ impl InteractiveMarkdownModal {
                 _ => None,
             },
             FormFocus::Radio(r_idx) => {
-                let len = self
-                    .radios
-                    .get(r_idx)
-                    .map(|r| r.spec.options.len())
-                    .unwrap_or(0);
+                let (len, layout) = {
+                    let r = self.radios.get(r_idx)?;
+                    (r.spec.options.len(), r.spec.layout)
+                };
                 if len == 0 {
                     return None;
                 }
                 match code {
-                    KeyCode::Up | KeyCode::Left | KeyCode::Char('k') | KeyCode::Char('h') => {
+                    KeyCode::Left | KeyCode::Char('h') => {
                         let r = &mut self.radios[r_idx];
                         r.selected = if r.selected == 0 {
                             len - 1
@@ -1037,10 +1071,29 @@ impl InteractiveMarkdownModal {
                         self.soft_refresh();
                         None
                     }
-                    KeyCode::Down | KeyCode::Right | KeyCode::Char('j') | KeyCode::Char('l') => {
+                    KeyCode::Right | KeyCode::Char('l') => {
                         let r = &mut self.radios[r_idx];
                         r.selected = (r.selected + 1) % len;
                         self.soft_refresh();
+                        None
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        if layout == RadioLayout::Vertical && self.radios[r_idx].selected > 0 {
+                            self.radios[r_idx].selected -= 1;
+                            self.soft_refresh();
+                        } else {
+                            self.scroll_modal_by(-1);
+                        }
+                        None
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        if layout == RadioLayout::Vertical && self.radios[r_idx].selected + 1 < len
+                        {
+                            self.radios[r_idx].selected += 1;
+                            self.soft_refresh();
+                        } else {
+                            self.scroll_modal_by(1);
+                        }
                         None
                     }
                     KeyCode::Enter | KeyCode::Char(' ') => {
@@ -2825,5 +2878,56 @@ OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
         assert!(m2.goto_page_by_id("#p1"));
         assert_eq!(m2.current_page, 0);
         assert!(!m2.goto_page_by_id("nonexistent"));
+    }
+
+    #[test]
+    fn test_radio_focus_scrolls_modal_on_horizontal_and_vertical_edges() {
+        let filler: String = (0..30).map(|i| format!("Line {i}\n\n")).collect();
+        let styles = ResolvedThemeStyles::builtin_default();
+        let area = Rect::new(0, 0, 80, 18);
+
+        // 1. Horizontal radio: Left/Right switches option, Up/Down scrolls modal
+        let h_src = format!(
+            "{{radio: id=\"sort\": default=\"CPU\": layout=\"horizontal\": \"CPU\": \"MEM\"}}\n\n{filler}"
+        );
+        let h_doc = bashmenu_core::parse_interactive_markdown_doc(&h_src);
+        let mut h_modal = InteractiveMarkdownModal::from_pages("H", h_doc.pages);
+        let mut buf = Buffer::empty(area);
+        h_modal.render(area, &styles, &mut buf);
+        assert_eq!(h_modal.radios[0].selected, 0);
+        assert_eq!(h_modal.scroll_offset, 0);
+
+        // Down scrolls modal without flipping CPU -> MEM
+        h_modal.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(h_modal.radios[0].selected, 0);
+        assert_eq!(h_modal.scroll_offset, 1);
+
+        // Right switches CPU -> MEM without scrolling
+        h_modal.handle_key_with_modifiers(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(h_modal.radios[0].selected, 1);
+        assert_eq!(h_modal.scroll_offset, 1);
+
+        // Up scrolls modal back to 0 without flipping MEM -> CPU
+        h_modal.handle_key_with_modifiers(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(h_modal.radios[0].selected, 1);
+        assert_eq!(h_modal.scroll_offset, 0);
+
+        // 2. Vertical radio: Down steps to last option, then scrolls modal instead of wrapping
+        let v_src = format!("{{radio: id=\"mode\": \"One\": \"Two\"}}\n\n{filler}");
+        let v_doc = bashmenu_core::parse_interactive_markdown_doc(&v_src);
+        let mut v_modal = InteractiveMarkdownModal::from_pages("V", v_doc.pages);
+        v_modal.render(area, &styles, &mut buf);
+        assert_eq!(v_modal.radios[0].selected, 0);
+        assert_eq!(v_modal.scroll_offset, 0);
+
+        // First Down moves 0 -> 1
+        v_modal.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(v_modal.radios[0].selected, 1);
+        assert_eq!(v_modal.scroll_offset, 0);
+
+        // Second Down at bottom option scrolls modal instead of wrapping to 0
+        v_modal.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(v_modal.radios[0].selected, 1);
+        assert_eq!(v_modal.scroll_offset, 1);
     }
 }

@@ -4,6 +4,7 @@ title: "System Snapshot — {user}@{host}"
 interactive: true
 width: 100%
 height: 100%
+refresh: 5
 ---
 
 ```bashmenu-bash: id="refresh_snapshot"
@@ -118,7 +119,16 @@ else
     "$BASHMENU_BIN" --ui-rpc-set-var devops_section "[dim](hidden — check 'Show Dev & Ops' and click Refresh)[/dim]"
 fi
 
-"$BASHMENU_BIN" --ui-rpc-toast 1.5 "Snapshot updated at $NOW"
+AUTO_REFRESH=0
+for arg in "$@"; do
+    if [ "$arg" = "--auto-refresh" ]; then
+        AUTO_REFRESH=1
+        break
+    fi
+done
+if [ "$AUTO_REFRESH" -eq 0 ]; then
+    "$BASHMENU_BIN" --ui-rpc-toast 1.5 "Snapshot updated at $NOW"
+fi
 ```
 
 {run: refresh_snapshot}

@@ -1534,6 +1534,8 @@ fn main() -> Result<()> {
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
     let mut active_interactive_allow_commands = false;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
+    let mut imh_background_refresh = false;
+    let mut last_imh_auto_refresh: Option<Instant> = None;
     let mut pending_action: Option<MenuAction> = None;
     let mut last_plugin_check = Instant::now();
     let mut last_marquee_tick = Instant::now();
@@ -1661,6 +1663,14 @@ fn main() -> Result<()> {
     let mut modal_anchor: (u16, u16) = (0, 0);
     let mut pending_modal_grow = false;
     loop {
+        if imh_background_refresh
+            && !matches!(active_modal, ActiveModal::InteractiveForm { .. })
+            && suspended_interactive_form.is_none()
+        {
+            active_interactive_md = None;
+            imh_background_refresh = false;
+            last_imh_auto_refresh = None;
+        }
         if standalone_imarkdown
             && matches!(active_modal, ActiveModal::None)
             && active_interactive_md.is_none()
@@ -1695,7 +1705,10 @@ fn main() -> Result<()> {
 
         // Poll active interactive Markdown runner for UI-RPC modal requests or completion
         if let Some(ref session) = active_interactive_md {
-            if matches!(active_modal, ActiveModal::None) {
+            let can_poll_rpc = matches!(active_modal, ActiveModal::None)
+                || (imh_background_refresh
+                    && matches!(active_modal, ActiveModal::InteractiveForm { .. }));
+            if can_poll_rpc {
                 while let Ok(pending) = session.rpc_rx.try_recv() {
                     match pending.request {
                         bashmenu_core::UiRpcRequest::Param {
@@ -1704,6 +1717,14 @@ fn main() -> Result<()> {
                             default_value,
                             masked,
                         } => {
+                            if imh_background_refresh {
+                                let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                    ok: false,
+                                    value: String::new(),
+                                    cancelled: true,
+                                });
+                                continue;
+                            }
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -1731,6 +1752,14 @@ fn main() -> Result<()> {
                             break;
                         }
                         bashmenu_core::UiRpcRequest::Message { title, text } => {
+                            if imh_background_refresh {
+                                let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                    ok: false,
+                                    value: String::new(),
+                                    cancelled: true,
+                                });
+                                continue;
+                            }
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -1782,10 +1811,17 @@ fn main() -> Result<()> {
                             });
                         }
                         bashmenu_core::UiRpcRequest::SetVar { id, value } => {
-                            let ok = bashmenu_core::is_valid_bash_identifier(&id);
-                            if ok {
+                            let mut ok = false;
+                            if bashmenu_core::is_valid_bash_identifier(&id) {
                                 if let Some(ref mut suspended) = suspended_interactive_form {
                                     suspended.modal.set_var(id, value);
+                                    ok = true;
+                                } else if let ActiveModal::InteractiveForm {
+                                    ref mut modal, ..
+                                } = active_modal
+                                {
+                                    modal.set_var(id, value);
+                                    ok = true;
                                 }
                             }
                             let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
@@ -1793,9 +1829,19 @@ fn main() -> Result<()> {
                                 value: String::new(),
                                 cancelled: false,
                             });
-                            need_redraw = true;
+                            if ok {
+                                need_redraw = true;
+                            }
                         }
                         bashmenu_core::UiRpcRequest::ClipboardCopy { text } => {
+                            if imh_background_refresh {
+                                let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                    ok: false,
+                                    value: String::new(),
+                                    cancelled: true,
+                                });
+                                continue;
+                            }
                             bashmenu_tui::set_clipboard_text(&text);
                             toast_rack.add(ToastNotification {
                                 message: "Copied to clipboard".to_string(),
@@ -1811,8 +1857,20 @@ fn main() -> Result<()> {
                             need_redraw = true;
                         }
                         bashmenu_core::UiRpcRequest::GotoPage { page } => {
+                            if imh_background_refresh {
+                                let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
+                                    ok: false,
+                                    value: String::new(),
+                                    cancelled: true,
+                                });
+                                continue;
+                            }
                             let ok = if let Some(ref mut suspended) = suspended_interactive_form {
                                 suspended.modal.goto_page_by_id(&page)
+                            } else if let ActiveModal::InteractiveForm { ref mut modal, .. } =
+                                active_modal
+                            {
+                                modal.goto_page_by_id(&page)
                             } else {
                                 false
                             };
@@ -1821,13 +1879,22 @@ fn main() -> Result<()> {
                                 value: String::new(),
                                 cancelled: false,
                             });
-                            need_redraw = true;
+                            if ok {
+                                need_redraw = true;
+                            }
                         }
                         bashmenu_core::UiRpcRequest::SetContent { id, content } => {
-                            let ok = bashmenu_core::is_valid_bash_identifier(&id);
-                            if ok {
+                            let mut ok = false;
+                            if bashmenu_core::is_valid_bash_identifier(&id) {
                                 if let Some(ref mut suspended) = suspended_interactive_form {
                                     suspended.modal.set_var(id, content);
+                                    ok = true;
+                                } else if let ActiveModal::InteractiveForm {
+                                    ref mut modal, ..
+                                } = active_modal
+                                {
+                                    modal.set_var(id, content);
+                                    ok = true;
                                 }
                             }
                             let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
@@ -1835,7 +1902,9 @@ fn main() -> Result<()> {
                                 value: String::new(),
                                 cancelled: false,
                             });
-                            need_redraw = true;
+                            if ok {
+                                need_redraw = true;
+                            }
                         }
                     }
                 }
@@ -1847,6 +1916,8 @@ fn main() -> Result<()> {
         if let Some(done) = finished_md {
             active_interactive_md = None;
             if let Some(mut suspended) = suspended_interactive_form.take() {
+                imh_background_refresh = false;
+                last_imh_auto_refresh = Some(Instant::now());
                 if done.exit_code != 0 && suspended.is_auto_run {
                     let first_err = done
                         .stderr
@@ -1925,6 +1996,9 @@ fn main() -> Result<()> {
                         );
                     }
                 }
+            } else if imh_background_refresh {
+                imh_background_refresh = false;
+                last_imh_auto_refresh = Some(Instant::now());
             } else {
                 let mut ctx = make_macro_ctx!(&config);
                 ctx.allow_command_macros = active_interactive_allow_commands;
@@ -2090,6 +2164,56 @@ fn main() -> Result<()> {
             if cur_sec != last_clock_second {
                 last_clock_second = cur_sec;
                 need_redraw = true;
+            }
+        }
+
+        // Periodic non-blocking auto-refresh for Interactive Markdown/HTML (`refresh: <seconds>`)
+        if let ActiveModal::InteractiveForm {
+            ref modal,
+            ref reserved_scripts,
+            ref frontmatter,
+            ref fallback_title,
+        } = active_modal
+        {
+            if let Some(refresh_secs) = frontmatter.refresh {
+                let now = Instant::now();
+                let anchor = *last_imh_auto_refresh.get_or_insert(now);
+                if active_interactive_md.is_none()
+                    && suspended_interactive_form.is_none()
+                    && now.saturating_duration_since(anchor) >= Duration::from_secs(refresh_secs)
+                {
+                    let target = frontmatter
+                        .refresh_action
+                        .as_ref()
+                        .map(|id| (id.clone(), None))
+                        .or_else(|| modal.default_refresh_run_block());
+                    if let Some((block_id, raw_args)) = target {
+                        if let Some(script) = reserved_scripts.get(&block_id).cloned() {
+                            let vars = modal.committed_vars.clone();
+                            let mut expanded_args =
+                                bashmenu_core::expand_script_args(raw_args.as_deref(), &vars);
+                            expanded_args.push("--auto-refresh".to_string());
+                            if let Ok(session) = ui_rpc::spawn_reserved_script_block(
+                                script,
+                                frontmatter.clone(),
+                                fallback_title.clone(),
+                                ui_rpc::current_bashmenu_exe(),
+                                vars,
+                                expanded_args,
+                            ) {
+                                active_interactive_md = Some(session);
+                                imh_background_refresh = true;
+                            }
+                        }
+                    }
+                    last_imh_auto_refresh = Some(now);
+                }
+            }
+        } else if suspended_interactive_form.is_none() {
+            last_imh_auto_refresh = None;
+            if imh_background_refresh {
+                active_interactive_md = None;
+                imh_background_refresh = false;
             }
         }
 
@@ -2298,7 +2422,12 @@ fn main() -> Result<()> {
             poll_timeout = poll_timeout.min(Duration::from_millis(15));
         } else if let ActiveModal::Clock(ref m) = active_modal {
             poll_timeout = poll_timeout.min(m.poll_interval());
-        } else if menu_view.has_clock_widget() || clock_runtime.has_active_background_task() {
+        } else if matches!(
+            active_modal,
+            ActiveModal::InteractiveForm { ref frontmatter, .. } if frontmatter.refresh.is_some()
+        ) || menu_view.has_clock_widget()
+            || clock_runtime.has_active_background_task()
+        {
             poll_timeout = poll_timeout.min(Duration::from_millis(250));
         }
         if guard.has_framebuffer() {
@@ -3346,6 +3475,10 @@ fn main() -> Result<()> {
                         _ => None,
                     };
                     if let Some(act) = action {
+                        if imh_background_refresh {
+                            active_interactive_md = None;
+                            imh_background_refresh = false;
+                        }
                         if let ActiveModal::InteractiveForm {
                             mut modal,
                             reserved_scripts,
