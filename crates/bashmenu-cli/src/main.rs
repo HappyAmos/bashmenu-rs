@@ -711,7 +711,7 @@ fn build_interactive_form_modal(
     let form_title = fm
         .title
         .as_deref()
-        .map(&expand_static)
+        .map(expand_static)
         .unwrap_or_else(|| fallback_title.to_string());
     let doc = bashmenu_core::parse_interactive_markdown_doc_with_vars(body, &doc_vars);
     fn interpolate_form_block(
