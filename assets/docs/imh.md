@@ -51,6 +51,8 @@ You can run the exact same `.md` or `.html` file in three ways:
    bashmenu --imarkdown my_app.md
    # opt in to {command:...} / {cmd:...} placeholder execution:
    bashmenu --imh --allow-commands my_app.md
+   # pass read-only {var:<name>} parameter overrides (repeatable):
+   bashmenu --imh --var proc_limit=12 --var proc_sort=mem my_app.md
    ```
    Standalone mode renders the themed window over your terminal's native
    background, restores the terminal cleanly on exit, and returns exit code
@@ -66,7 +68,8 @@ You can run the exact same `.md` or `.html` file in three ways:
    `:allow-commands` (for example,
    `{imarkdown:/path/to/my_app.md:allow-commands}` or
    `{info:/path/to/my_app.md:allow-commands}`) if the document relies on
-   `{command:...}` placeholders (still blocked under `--local`).
+   `{command:...}` placeholders (still blocked under `--local`). Menu items
+   may also pass a `vars:` map to override `{var:<name>}` defaults.
 
 ---
 
@@ -93,6 +96,7 @@ interactive: true
 | `height` | `int` or `N%` | `75%` | Window height in rows or terminal percentage (`1..=100`). |
 | `refresh` | `int` or `"Ns"` | — | Positive auto-refresh interval in seconds (`0`, negative, `false`, or invalid disables). |
 | `refresh_action` | `string` | First `{run:...}` | Reserved script block ID run on each auto-refresh tick (leading `#` trimmed). |
+| `vars` | `map` | `{}` | Read-only scalar parameter defaults exposed as `{var:<name>}` and `BASHMENU_VAR_<UPPER_SNAKE>`. |
 
 When `refresh` is set (positive seconds such as `5` or `"10s"`; `0`, negative
 values, `false`, or invalid strings disable auto-refresh), BashMenu runs
@@ -154,6 +158,33 @@ Notes:
 Displays the current value of widget or variable `<name>` and updates live
 when widgets change or a script calls `--ui-rpc-set-var`. Escape a literal
 placeholder with double braces (`{{id:name}}`).
+
+### Read-Only Parameters (`{var:<name>}`)
+
+Declare reusable, read-only parameters for `[IMH]` single-page apps (SPAs)
+using frontmatter `vars:`, `<body data-*="...">` attributes, or caller
+overrides (lowest to highest precedence):
+
+1. YAML frontmatter `vars:` map (defaults).
+2. `<body data-*="...">` attributes in `.html` documents.
+3. Caller overrides: a `vars:` map on the menu item in `bashmenu.mnu`, or
+   repeatable `--var KEY=VALUE` flags on `bashmenu --imh <file>`.
+
+Hyphens and underscores normalize identically in lowercase (for example,
+`proc-limit` and `proc_limit` refer to the same parameter).
+
+- **Expansion targets:** `{var:<name>}` expands in document prose,
+  `{radio: default="..."}`, `{checkbox: checked="..."}`,
+  `<input checked="...">`, `{button: args="..." data="..."}`, and
+  `{run: args="..."}`. Use `{{var:<name>}}` for literal braces. Fenced code
+  blocks (`` ` `` and `~`) and `<script>` bodies are skipped, and
+  caller-supplied `{command:...}` values are never executed.
+- **Script environment:** Every `bashmenu-<lang>` and `<script>` block
+  receives `BASHMENU_VARS_JSON` (a JSON object of all resolved parameters) and
+  individual `BASHMENU_VAR_<UPPER_SNAKE>` environment variables (NUL-stripped).
+- **Bundled example:** `defaults/imh/dashboard_classic.html` declares
+  `vars: { proc_limit: 8, proc_sort: cpu }` and reads `{var:proc_sort}`,
+  `{var:proc_limit}`, `BASHMENU_VAR_PROC_SORT`, and `BASHMENU_VAR_PROC_LIMIT`.
 
 ### Buttons (`{button:...}`)
 
@@ -332,3 +363,4 @@ Pick a style:
 - [macros.md — Macros, Placeholders & Formatting](macros.md)
 - [schema.md — File Formats & Schemas](schema.md)
 - [bashmenu.md — Main Menu Engine](bashmenu.md)
+- [ymlcheck.md — Validation & IMH Linting](ymlcheck.md)

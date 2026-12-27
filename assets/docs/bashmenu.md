@@ -60,6 +60,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
 | `--imh` | `<FILE>` | Alias for `--imarkdown`. |
 | `--allow-commands` | — | With `--imarkdown`/`--imh`: allow `{command:...}` / `{cmd:...}` execution (blocked under `--local`). |
+| `--var` | `<KEY=VALUE>` | With `--imarkdown`/`--imh`: pass repeatable read-only `{var:<name>}` parameter overrides. |
 | `--calc`, `--calculator` | — | Launch the built-in popup calculator directly. |
 | `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
@@ -291,13 +292,18 @@ from the command line:
 ```bash
 bashmenu --imh ./wizard.md
 bashmenu --imh --allow-commands ./wizard.md
+bashmenu --imh --var proc_limit=12 --var proc_sort=mem ./wizard.md
 ```
 
 `{command:...}` / `{cmd:...}` placeholders inside `[IMH]` and `{info:...}`
 files are blocked by default. Pass `--allow-commands` (or append
 `:allow-commands` on `{info:...}`, `{imh:...}`, or `{imarkdown:...}`) to opt
-in; `--local` mode always blocks `{command:...}`. For the complete tag, form
-widget, and UI-RPC specification, see [schema.md](schema.md#imh-schema).
+in; `--local` mode always blocks `{command:...}`. Pass repeatable
+`--var KEY=VALUE` flags (or a `vars:` map on the menu item) to override
+read-only `{var:<name>}` defaults declared in frontmatter or
+`<body data-*="...">`. Validate `[IMH]` documents and embedded scripts with
+`ymlcheck --imh`. For the complete guide and specification, see
+[imh.md](imh.md) and [schema.md](schema.md#imh-schema).
 
 ---
 

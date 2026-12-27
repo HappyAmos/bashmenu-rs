@@ -21,7 +21,7 @@ specification, or feature guide.
 | [shortcutedit.md](shortcutedit.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
 | [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, clickable links, and inline images. |
 | [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup. |
-| [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, and locales. |
+| [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, `[IMH]` documents (with script linting), and locales. |
 
 ---
 

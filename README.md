@@ -315,12 +315,13 @@ and local speaker chimes when a countdown finishes (mute with `m`).
 
 Launch companion tools directly:
 ```bash
-# Validate configuration, theme, menu, layout, and shortcut files
+# Validate config, theme, menu, layout, shortcut, and [IMH] files
 ymlcheck --config bashmenu.yml
 ymlcheck --themes bashmenu.themes
 ymlcheck --menu bashmenu.mnu
 ymlcheck --shortcuts shortcuts.yml
 ymlcheck --layout menu.html
+ymlcheck --imh defaults/imh/dashboard_classic.html
 
 # Edit menu hierarchy
 menuedit -f bashmenu.mnu
@@ -493,7 +494,8 @@ the included text editor (BashEdit) includes shortcuts to helpful documentation
 you can reference without leaving the program! Interactive Markdown/HTML
 documents can be run through BashMenu by setting the item type to `iMarkdown`
 (Interactive Markdown/HTML), or directly from the command line with
-`bashmenu --imh defaults/imh/imh_demo.html`.
+`bashmenu --imh defaults/imh/imh_demo.html` (passing repeatable
+`--var KEY=VALUE` overrides for `{var:<name>}` parameters).
 
 ---
 ## Take a Tour!
