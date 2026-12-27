@@ -4,15 +4,16 @@
 use super::frame::{is_close_button_clicked, render_modal_scrollbar};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::{
-    expand_script_args, substitute_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec,
-    InputFieldSpec, MarkdownFormBlock, PageMeta, RadioLayout, RadioSpec,
+    expand_script_args_with_doc_vars, substitute_id_placeholders,
+    substitute_var_and_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec, InputFieldSpec,
+    MarkdownFormBlock, PageMeta, RadioLayout, RadioSpec,
 };
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Action emitted by [`InteractiveMarkdownModal`] on user input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -348,6 +349,9 @@ pub struct InteractiveMarkdownModal {
     pub buttons: Vec<ButtonSpec>,
     /// Committed `id -> value` map persisted across pages for `{id:<name>}` interpolation.
     pub committed_vars: HashMap<String, String>,
+    /// Read-only document parameters (`{var:<name>}`) merged from frontmatter `vars:`,
+    /// `<body data-*>`, and caller overrides (menu `vars:` / CLI `--var`).
+    pub doc_vars: BTreeMap<String, String>,
     /// Active focus target on the current page.
     pub focus: FormFocus,
     /// Outer modal vertical scroll offset in rows.
@@ -397,6 +401,7 @@ impl InteractiveMarkdownModal {
             checkboxes: Vec::new(),
             buttons: Vec::new(),
             committed_vars: HashMap::new(),
+            doc_vars: BTreeMap::new(),
             focus: FormFocus::FallbackOk,
             scroll_offset: 0,
             last_max_scroll: Cell::new(None),
@@ -427,6 +432,12 @@ impl InteractiveMarkdownModal {
     pub fn with_page_meta(mut self, mut meta: Vec<PageMeta>) -> Self {
         meta.resize_with(self.pages.len(), PageMeta::default);
         self.page_meta = meta;
+        self
+    }
+
+    /// Attaches resolved read-only `{var:<name>}` document parameters.
+    pub fn with_doc_vars(mut self, doc_vars: BTreeMap<String, String>) -> Self {
+        self.doc_vars = doc_vars;
         self
     }
 
@@ -815,7 +826,11 @@ impl InteractiveMarkdownModal {
     /// Emits the [`InteractiveFormAction`] for activating `spec`.
     fn activate_button(&mut self, spec: &ButtonSpec) -> InteractiveFormAction {
         self.soft_refresh();
-        let args = expand_script_args(spec.args.as_deref(), &self.committed_vars);
+        let args = expand_script_args_with_doc_vars(
+            spec.args.as_deref(),
+            &self.committed_vars,
+            &self.doc_vars,
+        );
         if let Some(ref page_id) = spec.page {
             return InteractiveFormAction::NavigateToPage {
                 page_id: page_id.clone(),
@@ -842,7 +857,11 @@ impl InteractiveMarkdownModal {
             },
             ButtonType::ClipboardCopy => {
                 let raw_data = spec.data.as_deref().unwrap_or("");
-                let data = substitute_id_placeholders(raw_data, &self.committed_vars);
+                let data = substitute_var_and_id_placeholders(
+                    raw_data,
+                    &self.doc_vars,
+                    &self.committed_vars,
+                );
                 InteractiveFormAction::ClipboardCopy {
                     data,
                     action: spec.action.clone(),
@@ -2929,5 +2948,51 @@ OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
         v_modal.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(v_modal.radios[0].selected, 1);
         assert_eq!(v_modal.scroll_offset, 1);
+    }
+
+    #[test]
+    fn test_imh_modal_doc_vars_in_button_args_and_clipboard_copy() {
+        let md = r#"{button: type="action": text="Run": action="go": args="--title {var:title} --sort {var:sort}"} {button: type="clipboard-copy": text="Copy": data="Title={var:title} Sort={var:sort}"}"#;
+        let doc = bashmenu_core::parse_interactive_markdown_doc(md);
+        let mut doc_vars = std::collections::BTreeMap::new();
+        doc_vars.insert("title".to_string(), "My Server".to_string());
+        doc_vars.insert("sort".to_string(), "mem".to_string());
+        let mut modal =
+            InteractiveMarkdownModal::from_pages("Test", doc.pages).with_doc_vars(doc_vars);
+
+        // Focus is on button 0 ("Run")
+        let act = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            act,
+            Some(InteractiveFormAction::RunInPlace {
+                action: Some("go".to_string()),
+                args: vec![
+                    "--title".to_string(),
+                    "My Server".to_string(),
+                    "--sort".to_string(),
+                    "mem".to_string(),
+                ],
+                vars: HashMap::new(),
+            })
+        );
+
+        // Move right to button 1 ("Copy") — verify single-pass expansion keeps `{id:...}` inside `{var:...}` literal
+        modal
+            .doc_vars
+            .insert("title".to_string(), "Host {id:secret}".to_string());
+        modal
+            .committed_vars
+            .insert("secret".to_string(), "LEAKED".to_string());
+        modal.handle_key_with_modifiers(KeyCode::Right, KeyModifiers::NONE);
+        let copy_act = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            copy_act,
+            Some(InteractiveFormAction::ClipboardCopy {
+                data: "Title=Host {id:secret} Sort=mem".to_string(),
+                action: None,
+                args: Vec::new(),
+                vars: modal.committed_vars.clone(),
+            })
+        );
     }
 }

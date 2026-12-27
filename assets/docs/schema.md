@@ -680,6 +680,7 @@ semantic HTML layout tags, and executable `bashmenu-<lang>` script blocks.
 | `{run:<id>}` | `args` | Runs a reserved script block on page load. |
 | `{page:...}` | `id`, `title`, `dir` | Splits document into pages (alias: `{clear}`). |
 | `{id:<name>}` | — | Live-interpolated value of a form field or dynamic content target. |
+| `{var:<name>}` | — | Read-only SPA parameter (`frontmatter vars:` < `<body data-*="...">` < `bashmenu.mnu` `vars:` / `--var KEY=VALUE`; escape with `{{var:<name>}}`). |
 
 ### Semantic HTML Tags Supported in `[IMH]`
 
@@ -703,5 +704,11 @@ When executed, BashMenu exports:
   commands (`--ui-rpc-goto`, `--ui-rpc-set-content`, etc.).
 - `BASHMENU_FORM_JSON`: JSON object containing all current form field
   values (`{"field_id": "value", ...}`).
+- `BASHMENU_VARS_JSON`: JSON object containing all resolved `{var:<name>}`
+  read-only SPA parameters.
+- `BASHMENU_VAR_<UPPER_SNAKE>`: Individual NUL-stripped environment variables
+  for each resolved `{var:<name>}` parameter.
 
-For a complete runnable multi-page `[IMH]` form example, see [imh.md](imh.md).
+Validate `[IMH]` documents and embedded scripts with `ymlcheck --imh` (see
+[ymlcheck.md](ymlcheck.md)). For a complete runnable multi-page `[IMH]` form
+example, see [imh.md](imh.md).

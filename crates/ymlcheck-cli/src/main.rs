@@ -2,6 +2,8 @@
 //!
 //! Validates YAML files for syntax or specific schema rules (themes, config, menu).
 
+mod imh;
+
 use bashmenu_core::{
     activity_override_tokens, get_notes, load_config, load_menu, load_notebook, load_shortcuts,
     load_themes, parse_and_flatten_yaml, validate_key_spec, LocaleCatalog, ACTIVITY_OVERRIDE_KEYS,
@@ -248,6 +250,7 @@ const VALID_WALLPAPER_MODES: &[&str] = &["halfblock", "quarterblock", "quadrant"
             "notebook",
             "cheat",
             "layout",
+            "imh",
             "locale",
             "yaml",
         ])
@@ -284,6 +287,18 @@ struct Cli {
     /// Validate as a menu layout HTML template (layouts/*.html)
     #[arg(short = 'H', long = "layout", alias = "html")]
     layout: bool,
+
+    /// Validate as an Interactive Markdown/HTML document (imh/*.md, imh/*.html)
+    #[arg(short = 'i', long = "imh", aliases = ["imarkdown", "ihtml"])]
+    imh: bool,
+
+    /// Skip external syntax/static linters on embedded IMH script blocks
+    #[arg(long = "no-lint-scripts")]
+    no_lint_scripts: bool,
+
+    /// Allow running `perl -c` on embedded Perl IMH script blocks (executes BEGIN/use blocks)
+    #[arg(long = "allow-perl-check")]
+    allow_perl_check: bool,
 
     /// Validate as a translation locale string table (e.g. locales/es_es.yml)
     #[arg(short = 'l', long = "locale")]
@@ -1425,6 +1440,13 @@ fn build_cli_command() -> clap::Command {
         .mut_arg("notebook", |a| a.help(t!("cli.ymlcheck.notebook")))
         .mut_arg("cheat", |a| a.help(t!("cli.ymlcheck.cheat")))
         .mut_arg("layout", |a| a.help(t!("cli.ymlcheck.layout")))
+        .mut_arg("imh", |a| a.help(t!("cli.ymlcheck.imh")))
+        .mut_arg("no_lint_scripts", |a| {
+            a.help(t!("cli.ymlcheck.no_lint_scripts"))
+        })
+        .mut_arg("allow_perl_check", |a| {
+            a.help(t!("cli.ymlcheck.allow_perl_check"))
+        })
         .mut_arg("locale", |a| a.help(t!("cli.ymlcheck.locale")))
         .mut_arg("yaml", |a| a.help(t!("cli.ymlcheck.yaml")))
         .arg(
@@ -1456,6 +1478,11 @@ fn main() {
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
+    let imh_opts = imh::ImhLintOptions {
+        lint_scripts: !cli.no_lint_scripts,
+        allow_perl_check: cli.allow_perl_check,
+    };
+
     let mut all_passed = true;
     for file in &cli.files {
         if !file.exists() {
@@ -1478,8 +1505,16 @@ fn main() {
             validate_cheat_file(file)
         } else if cli.layout {
             validate_layout_file(file)
+        } else if cli.imh {
+            imh::validate_imh_file(file, imh_opts)
         } else if cli.locale {
             validate_locale_file(file)
+        } else if !cli.yaml
+            && fs::read_to_string(file)
+                .ok()
+                .is_some_and(|content| imh::is_imh_file(file, &content))
+        {
+            imh::validate_imh_file(file, imh_opts)
         } else {
             validate_yaml_syntax(file)
         };

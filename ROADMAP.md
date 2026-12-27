@@ -9,7 +9,8 @@ metadata, `bm --update`, `fontdue` TrueType Nerd Font rasterization via
 `{mouse_settings}`, the 3-mode built-in Calculator, procedural 2-color
 gradients and text-mode wallpaper fallbacks, self-contained plugin bundles
 with `data-*` ThemeEdit controls, `defaults/imh/` with `refresh:`
-auto-refresh, live directory placeholders, and bare-TTY `/dev/fb0` wake
+auto-refresh and `{var:<name>}` parameters, `ymlcheck --imh` polyglot
+validation, live directory placeholders, and bare-TTY `/dev/fb0` wake
 auto-repaint with DEC `?2026` synchronized output), focusing on cleaner
 system integration, easier installs, and ongoing polish.
 
@@ -90,11 +91,12 @@ support, localization, and layout flexibility:
   modal layout families (7 app + 12 modal in `defaults/layouts/*.html`),
   refine `data-slot` and `<object>` ergonomics, and strengthen `ymlcheck -H`
   authoring feedback. See [HTML Layouts Reference](assets/docs/layouts.md).
-- **`{var:<name>}` parameters in Interactive Markdown & HTML (`[IMH]`) SPAs:**
-  Extend `{var:<name>}` (page-level read-only/default parameters declared via
-  YAML frontmatter, `<body data-*>`, or caller/menu-item arguments) to `[IMH]`
-  single-page apps, complementing the existing mutable `{id:<name>}`
-  form-widget namespace.
+- **`{var:<name>}` parameters in Interactive Markdown & HTML (`[IMH]`) SPAs
+  *(Completed)*:** Read-only `{var:<name>}` parameters declared via YAML
+  frontmatter `vars:`, `<body data-*="...">`, `bashmenu.mnu` `vars:`, or CLI
+  `--var KEY=VALUE` now complement the mutable `{id:<name>}` form-widget
+  namespace (exported as `BASHMENU_VARS_JSON` and
+  `BASHMENU_VAR_<UPPER_SNAKE>`).
 
 ---
 
@@ -129,7 +131,12 @@ framebuffer terminal emulator that can host an interactive shell such as
 
 ---
 
-## 5. `ymlcheck --imh` Validator & Polyglot Script Linting
+## 5. `ymlcheck --imh` Validator & Polyglot Script Linting *(Completed)*
+
+> Shipped with `-i`/`--imh`, `--no-lint-scripts`, `--allow-perl-check`,
+> auto-detection, native zero-dependency checks, polyglot script linting, and
+> CI validation in `.github/workflows/rust-app.yml`. Note that Lua currently
+> runs `luac -p -` (without optional `luacheck`).
 
 Extend `ymlcheck` with dedicated validation for Interactive Markdown/HTML
 (`[IMH]`) documents so broken frontmatter, dangling IDs, layout traps, and

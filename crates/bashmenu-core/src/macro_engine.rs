@@ -717,6 +717,16 @@ impl<'a> MacroContext<'a> {
         &self,
         path_expr: &str,
     ) -> Result<(MarkdownFrontmatter, String), String> {
+        self.render_info_file_with_vars(path_expr, &std::collections::BTreeMap::new())
+    }
+
+    /// Reads and renders an `{info:...}` Markdown/HTML file with optional caller
+    /// `{var:<name>}` parameter overrides (merging frontmatter `vars:` < `<body data-*>` < `caller_vars`).
+    pub fn render_info_file_with_vars(
+        &self,
+        path_expr: &str,
+        caller_vars: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(MarkdownFrontmatter, String), String> {
         let (clean_path, macro_allow_commands) = split_info_macro_allow_commands(path_expr);
         let resolved = self.resolve_info_file_path(clean_path);
 
@@ -729,11 +739,17 @@ impl<'a> MacroContext<'a> {
         })?;
 
         let (mut fm, body) = parse_markdown_frontmatter_full(&raw);
+        let body_vars = crate::interactive_md::extract_imh_body_vars(body);
+        let doc_vars = crate::interactive_md::resolve_imh_vars(&fm.vars, &body_vars, caller_vars);
+        fm.vars = doc_vars.clone();
+
         let doc_ctx = self
             .clone()
             .with_allow_command_macros(self.allow_command_macros && macro_allow_commands);
         if let Some(ref t) = fm.title {
-            fm.title = Some(interpolate_placeholders(t, &doc_ctx));
+            fm.title = Some(interpolate_placeholders_with_doc_vars(
+                t, &doc_ctx, &doc_vars,
+            ));
         } else {
             let fallback_title = resolved
                 .file_name()
@@ -742,7 +758,9 @@ impl<'a> MacroContext<'a> {
                 .to_string();
             fm.title = Some(fallback_title);
         }
-        let rendered_body = interpolate_placeholders(body, &doc_ctx);
+        let cleaned_body = crate::interactive_md::strip_imh_body_wrapper_tags(body);
+        let rendered_body =
+            interpolate_placeholders_with_doc_vars(&cleaned_body, &doc_ctx, &doc_vars);
         Ok((fm, rendered_body))
     }
 
@@ -784,6 +802,20 @@ pub struct MarkdownFrontmatter {
     /// Optional script block ID to execute on each auto-refresh tick
     /// (`refresh_action:` in frontmatter; defaults to the document's `{run:...}` block)
     pub refresh_action: Option<String>,
+    /// Optional read-only document parameter defaults (`vars:` mapping in frontmatter)
+    /// exposed via `{var:<name>}`, `BASHMENU_VAR_<UPPER_SNAKE>`, and `BASHMENU_VARS_JSON`.
+    pub vars: std::collections::BTreeMap<String, String>,
+}
+
+/// Converts a scalar YAML/JSON value (string, number, bool, null) to a `String`.
+fn yaml_scalar_to_string(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Null => Some(String::new()),
+        _ => None,
+    }
 }
 
 /// Parses a positive refresh interval in seconds (`5`, `"5"`, `"5s"`).
@@ -874,6 +906,16 @@ pub fn parse_markdown_frontmatter_full(raw: &str) -> (MarkdownFrontmatter, &str)
                     .and_then(|v| v.as_str())
                     .map(|s| s.trim().trim_start_matches('#').to_string())
                     .filter(|s| !s.is_empty());
+                if let Some(vars_obj) = val.get("vars").and_then(|v| v.as_object()) {
+                    for (k, v) in vars_obj {
+                        let key = crate::interactive_md::normalize_var_key(k);
+                        if !key.is_empty() {
+                            if let Some(s) = yaml_scalar_to_string(v) {
+                                fm.vars.insert(key, s);
+                            }
+                        }
+                    }
+                }
             }
             return (fm, body.trim_start_matches(['\r', '\n']));
         }
@@ -3450,6 +3492,27 @@ pub fn interpolate_placeholders(text: &str, ctx: &MacroContext) -> String {
     let masked = mask_escaped_braces(text);
     let resolved = interpolate_internal(&masked, ctx, 0);
     unmask_escaped_braces(&resolved)
+}
+
+/// Interpolates trusted BashMenu placeholders via `ctx` AND expands read-only
+/// `[IMH]` `{var:<name>}` parameters from `doc_vars` in a single brace-escape
+/// lifecycle:
+/// - `{{var:...}}` stays masked during `{var:...}` substitution and unmasks to
+///   literal `{var:...}` at the end.
+/// - Caller-supplied `doc_vars` values are inserted *after* `interpolate_internal`,
+///   so they can never trigger `{command:...}` macro execution.
+pub fn interpolate_placeholders_with_doc_vars(
+    text: &str,
+    ctx: &MacroContext,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> String {
+    if text.is_empty() || (!text.contains('{') && !text.contains('}')) {
+        return text.to_string();
+    }
+    let masked = mask_escaped_braces(text);
+    let resolved = interpolate_internal(&masked, ctx, 0);
+    let with_vars = crate::interactive_md::substitute_var_placeholders(&resolved, doc_vars);
+    unmask_escaped_braces(&with_vars)
 }
 
 /// Parsed trailing `:if-true-text="..."` and `:if-false-text="..."` modifiers

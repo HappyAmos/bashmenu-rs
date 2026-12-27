@@ -14,6 +14,10 @@ pub const UI_RPC_BIN_ENV: &str = "BASHMENU_BIN";
 /// field values (`{"field_id": "value", ...}`) for polyglot script handlers.
 pub const UI_RPC_FORM_JSON_ENV: &str = "BASHMENU_FORM_JSON";
 
+/// Environment variable carrying a JSON object of all resolved read-only
+/// `[IMH]` document parameters (`{"param": "value", ...}`) for polyglot script handlers.
+pub const UI_RPC_VARS_JSON_ENV: &str = "BASHMENU_VARS_JSON";
+
 /// Specification for an embedded `{input:...}` form widget inside an
 /// interactive Markdown document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +264,8 @@ pub struct InteractiveMarkdownDoc {
     pub pages: Vec<Vec<MarkdownFormBlock>>,
     /// Per-page metadata (`id`, `title`) parallel to [`Self::pages`].
     pub page_meta: Vec<PageMeta>,
+    /// Read-only default parameters declared on `<body data-*="...">` wrapper tags.
+    pub body_vars: std::collections::BTreeMap<String, String>,
 }
 
 /// A segment of an interactive Markdown document.
@@ -821,6 +827,398 @@ pub fn split_shell_args(raw: &str) -> Vec<String> {
     args
 }
 
+/// Normalizes an `[IMH]` `{var:<name>}` parameter key to canonical lowercase
+/// underscore form (`proc-limit` and `PROC_LIMIT` both become `proc_limit`).
+pub fn normalize_var_key(name: &str) -> String {
+    name.trim().to_ascii_lowercase().replace('-', "_")
+}
+
+/// Detects a CommonMark §4.5 fenced code block opening line (3+ backticks with
+/// no backtick in the info string, or 3+ tildes), returning `(fence_byte, count)`.
+fn detect_fence_open(line: &str) -> Option<(u8, usize)> {
+    let trimmed = line.trim_start_matches(' ');
+    let first = *trimmed.as_bytes().first()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let count = trimmed.bytes().take_while(|&b| b == first).count();
+    if count < 3 {
+        return None;
+    }
+    let info = &trimmed[count..];
+    if first == b'`' && info.contains('`') {
+        return None;
+    }
+    Some((first, count))
+}
+
+/// Returns true if `line` closes an open CommonMark §4.5 code fence `(fence_byte, open_count)`.
+fn is_fence_close(line: &str, fence_byte: u8, open_count: usize) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() >= open_count && trimmed.bytes().all(|b| b == fence_byte)
+}
+
+/// Looks up a normalized `{var:<name>}` key in `doc_vars`, falling back to
+/// normalizing map keys on the fly if a caller built an unnormalized `BTreeMap`.
+fn lookup_doc_var<'a>(
+    doc_vars: &'a std::collections::BTreeMap<String, String>,
+    raw_name: &str,
+) -> Option<&'a str> {
+    let norm = normalize_var_key(raw_name);
+    if norm.is_empty() {
+        return None;
+    }
+    if let Some(val) = doc_vars.get(&norm) {
+        return Some(val.as_str());
+    }
+    doc_vars
+        .iter()
+        .find(|(k, _)| normalize_var_key(k) == norm)
+        .map(|(_, v)| v.as_str())
+}
+
+/// Replaces `{var:<name>}` read-only parameter placeholders in `text` using
+/// `doc_vars` (case- and hyphen/underscore-insensitive lookup, resolving unknown
+/// keys to `""`), while skipping double-brace escaped `{{var:...}}`, CommonMark
+/// fenced code blocks (` ``` ` / `~~~`), and `<script>...</script>` blocks.
+pub fn substitute_var_placeholders(
+    text: &str,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> String {
+    if !text.contains("{var:") {
+        return text.to_string();
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut in_code_fence: Option<(u8, usize)> = None;
+    let mut in_script = false;
+
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+
+        if let Some((fch, open_count)) = in_code_fence {
+            out.push_str(raw_line);
+            if is_fence_close(line, fch, open_count) {
+                in_code_fence = None;
+            }
+            continue;
+        }
+        if let Some(fence) = detect_fence_open(line) {
+            in_code_fence = Some(fence);
+            out.push_str(raw_line);
+            continue;
+        }
+        if in_script {
+            out.push_str(raw_line);
+            if find_ascii_case_insensitive(line, "</script>").is_some() {
+                in_script = false;
+            }
+            continue;
+        }
+        if let Some((_, _, _, closed_same_line)) = parse_html_script_open(line) {
+            out.push_str(raw_line);
+            if !closed_same_line {
+                in_script = true;
+            }
+            continue;
+        }
+
+        let mut cursor = 0usize;
+        let bytes = raw_line.as_bytes();
+        while let Some(rel) = raw_line[cursor..].find("{var:") {
+            let start = cursor + rel;
+            if start > 0 && bytes[start - 1] == b'{' {
+                out.push_str(&raw_line[cursor..start + 5]);
+                cursor = start + 5;
+                continue;
+            }
+            if let Some(end_rel) = raw_line[start + 5..].find('}') {
+                let end = start + 5 + end_rel + 1;
+                let var_name = &raw_line[start + 5..start + 5 + end_rel];
+                out.push_str(&raw_line[cursor..start]);
+                if let Some(val) = lookup_doc_var(doc_vars, var_name) {
+                    out.push_str(val);
+                }
+                cursor = end;
+            } else {
+                break;
+            }
+        }
+        out.push_str(&raw_line[cursor..]);
+    }
+
+    out
+}
+
+/// Single-pass expansion of `{var:<name>}`, `{id:<name>}`, and `{concat:...}`
+/// placeholders without re-scanning substituted values (preventing a `{var:...}`
+/// value containing `{id:...}` or `{var:...}` from being re-expanded).
+///
+/// Respects double-brace escapes (`{{var:...}}`, `{{id:...}}`), CommonMark fenced
+/// code blocks, and `<script>...</script>` blocks.
+pub fn substitute_var_and_id_placeholders(
+    text: &str,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+    id_vars: &std::collections::HashMap<String, String>,
+) -> String {
+    if !text.contains("{var:") && !text.contains("{id:") && !text.contains("{concat:") {
+        return text.to_string();
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut in_code_fence: Option<(u8, usize)> = None;
+    let mut in_script = false;
+
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+
+        if let Some((fch, open_count)) = in_code_fence {
+            out.push_str(raw_line);
+            if is_fence_close(line, fch, open_count) {
+                in_code_fence = None;
+            }
+            continue;
+        }
+        if let Some(fence) = detect_fence_open(line) {
+            in_code_fence = Some(fence);
+            out.push_str(raw_line);
+            continue;
+        }
+        if in_script {
+            out.push_str(raw_line);
+            if find_ascii_case_insensitive(line, "</script>").is_some() {
+                in_script = false;
+            }
+            continue;
+        }
+        if let Some((_, _, _, closed_same_line)) = parse_html_script_open(line) {
+            out.push_str(raw_line);
+            if !closed_same_line {
+                in_script = true;
+            }
+            continue;
+        }
+
+        let work_owned;
+        let work_line: &str = if raw_line.contains("{concat:") {
+            work_owned = expand_concat_macros(raw_line);
+            work_owned.as_str()
+        } else {
+            raw_line
+        };
+
+        let mut cursor = 0usize;
+        let bytes = work_line.as_bytes();
+        while cursor < work_line.len() {
+            let next_var = work_line[cursor..]
+                .find("{var:")
+                .map(|r| (cursor + r, true));
+            let next_id = work_line[cursor..]
+                .find("{id:")
+                .map(|r| (cursor + r, false));
+            let chosen = match (next_var, next_id) {
+                (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            let Some((start, is_var)) = chosen else {
+                break;
+            };
+            let prefix_len = if is_var { 5 } else { 4 };
+            if start > 0 && bytes[start - 1] == b'{' {
+                out.push_str(&work_line[cursor..start + prefix_len]);
+                cursor = start + prefix_len;
+                continue;
+            }
+            if let Some(end_rel) = work_line[start + prefix_len..].find('}') {
+                let end = start + prefix_len + end_rel + 1;
+                let key = &work_line[start + prefix_len..start + prefix_len + end_rel];
+                out.push_str(&work_line[cursor..start]);
+                if is_var {
+                    if let Some(val) = lookup_doc_var(doc_vars, key) {
+                        out.push_str(val);
+                    }
+                } else if let Some(val) = id_vars.get(key.trim()) {
+                    out.push_str(val);
+                }
+                cursor = end;
+            } else {
+                break;
+            }
+        }
+        out.push_str(&work_line[cursor..]);
+    }
+
+    out
+}
+
+/// Resolves effective read-only `[IMH]` document parameters by merging
+/// frontmatter `vars:` < `<body data-*>` < caller overrides (menu `vars:` / CLI `--var`),
+/// normalizing all keys via [`normalize_var_key`].
+pub fn resolve_imh_vars(
+    frontmatter_vars: &std::collections::BTreeMap<String, String>,
+    body_vars: &std::collections::BTreeMap<String, String>,
+    caller_vars: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    let mut merged = std::collections::BTreeMap::new();
+    for layer in [frontmatter_vars, body_vars, caller_vars] {
+        for (k, v) in layer {
+            let norm = normalize_var_key(k);
+            if !norm.is_empty() {
+                merged.insert(norm, v.clone());
+            }
+        }
+    }
+    merged
+}
+
+/// Converts a `[IMH]` `{var:<name>}` key (e.g. `proc_limit` or `proc-limit`)
+/// into its safe POSIX environment variable name (`BASHMENU_VAR_PROC_LIMIT`).
+pub fn var_name_to_env_key(name: &str) -> Option<String> {
+    let suffix: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if suffix.is_empty() || !suffix.chars().any(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(format!("BASHMENU_VAR_{suffix}"))
+}
+
+/// Parses a standalone `<body ...>` opening line and extracts `data-*` attributes
+/// (skipping `data-*-valid` validation hints) as canonical normalized key-value pairs.
+fn parse_html_body_open(line: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("<body") || !trimmed.ends_with('>') {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag { name, attrs, .. } = &tokens[0] else {
+        return None;
+    };
+    if name != "body" {
+        return None;
+    }
+    let mut vars = std::collections::BTreeMap::new();
+    for (k, v) in attrs {
+        let lower = k.trim().to_ascii_lowercase();
+        if let Some(var_name) = lower.strip_prefix("data-") {
+            if !var_name.is_empty() && !var_name.ends_with("-valid") {
+                let norm = normalize_var_key(var_name);
+                if !norm.is_empty() {
+                    vars.insert(norm, v.clone());
+                }
+            }
+        }
+    }
+    Some(vars)
+}
+
+/// Scans an `[IMH]` document body (skipping CommonMark fenced code blocks and
+/// `<script>` blocks) for `<body data-*="...">` wrapper tags and extracts their
+/// declared default parameters.
+pub fn extract_imh_body_vars(body: &str) -> std::collections::BTreeMap<String, String> {
+    let mut vars = std::collections::BTreeMap::new();
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut in_script = false;
+
+    for raw_line in body.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+
+        if let Some((fch, open_count)) = in_fence {
+            if is_fence_close(line, fch, open_count) {
+                in_fence = None;
+            }
+            continue;
+        }
+        if let Some(fence) = detect_fence_open(line) {
+            in_fence = Some(fence);
+            continue;
+        }
+        if in_script {
+            if find_ascii_case_insensitive(line, "</script>").is_some() {
+                in_script = false;
+            }
+            continue;
+        }
+        if let Some((_, _, _, closed_same_line)) = parse_html_script_open(line) {
+            if !closed_same_line {
+                in_script = true;
+            }
+            continue;
+        }
+        if let Some(body_attrs) = parse_html_body_open(line) {
+            vars.extend(body_attrs);
+        }
+    }
+
+    vars
+}
+
+/// Strips standalone `<body ...>` and `</body>` wrapper lines from a static
+/// Markdown/HTML document body (skipping CommonMark code fences and `<script>`
+/// blocks) so wrapper tags do not leak into rendered text.
+pub fn strip_imh_body_wrapper_tags(body: &str) -> String {
+    if !body.contains("<body")
+        && !body.contains("<BODY")
+        && !body.contains("</body")
+        && !body.contains("</BODY")
+    {
+        return body.to_string();
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut in_script = false;
+
+    for raw_line in body.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+
+        if let Some((fch, open_count)) = in_fence {
+            out.push_str(raw_line);
+            if is_fence_close(line, fch, open_count) {
+                in_fence = None;
+            }
+            continue;
+        }
+        if let Some(fence) = detect_fence_open(line) {
+            in_fence = Some(fence);
+            out.push_str(raw_line);
+            continue;
+        }
+        if in_script {
+            out.push_str(raw_line);
+            if find_ascii_case_insensitive(line, "</script>").is_some() {
+                in_script = false;
+            }
+            continue;
+        }
+        if let Some((_, _, _, closed_same_line)) = parse_html_script_open(line) {
+            out.push_str(raw_line);
+            if !closed_same_line {
+                in_script = true;
+            }
+            continue;
+        }
+        if parse_html_body_open(line).is_some() || line.trim().eq_ignore_ascii_case("</body>") {
+            continue;
+        }
+        out.push_str(raw_line);
+    }
+
+    out
+}
+
 /// Tokenizes an optional `args="..."` string via [`split_shell_args`] and expands
 /// `{id:...}` / `{concat:...}` placeholders per token so spaces inside `{id:...}`
 /// values stay intact as single positional arguments.
@@ -828,12 +1226,24 @@ pub fn expand_script_args(
     raw: Option<&str>,
     vars: &std::collections::HashMap<String, String>,
 ) -> Vec<String> {
+    expand_script_args_with_doc_vars(raw, vars, &std::collections::BTreeMap::new())
+}
+
+/// Tokenizes an optional `args="..."` string via [`split_shell_args`] and expands
+/// `{var:...}`, `{id:...}`, and `{concat:...}` placeholders in a single pass per
+/// token so spaces inside variable values stay intact as single positional
+/// arguments and `{var:...}` values containing `{id:...}` remain literal.
+pub fn expand_script_args_with_doc_vars(
+    raw: Option<&str>,
+    id_vars: &std::collections::HashMap<String, String>,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
     let Some(s) = raw else {
         return Vec::new();
     };
     split_shell_args(s)
         .into_iter()
-        .map(|tok| substitute_id_placeholders(&tok, vars))
+        .map(|tok| substitute_var_and_id_placeholders(&tok, doc_vars, id_vars))
         .collect()
 }
 
@@ -1135,9 +1545,20 @@ pub fn find_run_macro_span(s: &str) -> Option<(usize, usize, String, Option<Stri
 /// `bashmenu-<lang>:id="..."` code blocks and `{page}`/`{clear}`-delimited pages of
 /// [`MarkdownFormBlock`]s (`Text`, `Input`, `Radio`, `Checkbox`, `Buttons`, `Run`).
 pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
+    parse_interactive_markdown_doc_with_vars(body, &std::collections::BTreeMap::new())
+}
+
+/// Parses an interactive Markdown/HTML document while resolving `{var:<name>}`
+/// inside widget default attributes (such as `{radio: default="{var:...}"}` and
+/// `{checkbox: checked="{var:...}"}`) against `doc_vars`.
+pub fn parse_interactive_markdown_doc_with_vars(
+    body: &str,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> InteractiveMarkdownDoc {
     let mut reserved_scripts = std::collections::HashMap::new();
     let mut pages: Vec<Vec<MarkdownFormBlock>> = Vec::new();
     let mut page_meta: Vec<PageMeta> = Vec::new();
+    let mut body_vars = std::collections::BTreeMap::new();
     let mut current_page: Vec<MarkdownFormBlock> = Vec::new();
     let mut current_meta = PageMeta::default();
     let mut text_buf = String::new();
@@ -1250,6 +1671,17 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
             continue;
         }
 
+        // Check for HTML `<body data-*="...">` / `</body>` wrapper tags
+        if let Some(parsed_body_vars) = parse_html_body_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            body_vars.extend(parsed_body_vars);
+            continue;
+        }
+        if line.trim().eq_ignore_ascii_case("</body>") {
+            flush_text(&mut text_buf, &mut current_page);
+            continue;
+        }
+
         // Check for HTML `<section ...>` page break or `</section>` close
         if let Some(sec_meta) = parse_html_section_open(line) {
             flush_text(&mut text_buf, &mut current_page);
@@ -1295,8 +1727,9 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
                 }
                 inner_lines.push_str(inner_line);
             }
-            let sub_doc = parse_interactive_markdown_doc(&inner_lines);
+            let sub_doc = parse_interactive_markdown_doc_with_vars(&inner_lines, doc_vars);
             reserved_scripts.extend(sub_doc.reserved_scripts);
+            body_vars.extend(sub_doc.body_vars);
             let children: Vec<MarkdownFormBlock> = sub_doc.pages.into_iter().flatten().collect();
             current_page.push(MarkdownFormBlock::Fieldset {
                 legend,
@@ -1323,8 +1756,9 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
                     row_depth -= 1;
                     if row_depth == 0 {
                         if let Some(w) = active_col_width.take() {
-                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            let sub = parse_interactive_markdown_doc_with_vars(&col_buf, doc_vars);
                             reserved_scripts.extend(sub.reserved_scripts);
+                            body_vars.extend(sub.body_vars);
                             cols.push(ColumnBlock {
                                 width: w,
                                 children: sub.pages.into_iter().flatten().collect(),
@@ -1336,8 +1770,9 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
                 } else if row_depth == 1 {
                     if let Some(w) = parse_html_col_open(t) {
                         if let Some(prev_w) = active_col_width.take() {
-                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            let sub = parse_interactive_markdown_doc_with_vars(&col_buf, doc_vars);
                             reserved_scripts.extend(sub.reserved_scripts);
+                            body_vars.extend(sub.body_vars);
                             cols.push(ColumnBlock {
                                 width: prev_w,
                                 children: sub.pages.into_iter().flatten().collect(),
@@ -1348,8 +1783,9 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
                         continue;
                     } else if tl == "</col>" {
                         if let Some(w) = active_col_width.take() {
-                            let sub = parse_interactive_markdown_doc(&col_buf);
+                            let sub = parse_interactive_markdown_doc_with_vars(&col_buf, doc_vars);
                             reserved_scripts.extend(sub.reserved_scripts);
+                            body_vars.extend(sub.body_vars);
                             cols.push(ColumnBlock {
                                 width: w,
                                 children: sub.pages.into_iter().flatten().collect(),
@@ -1418,6 +1854,7 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
         if try_parse_html_form_line(
             line,
             active_form_action.as_deref(),
+            doc_vars,
             &mut text_buf,
             &mut current_page,
         ) {
@@ -1472,7 +1909,7 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
         }
 
         // Check for `{radio:...}` widget
-        if let Some((start, end, spec)) = find_radio_macro_span(line) {
+        if let Some((start, end, spec)) = find_radio_macro_span_with_vars(line, doc_vars) {
             flush_text(&mut text_buf, &mut current_page);
             let before = &line[..start];
             let after = &line[end..];
@@ -1488,7 +1925,7 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
         }
 
         // Check for `{checkbox:...}` widget
-        if let Some((start, end, spec)) = find_checkbox_macro_span(line) {
+        if let Some((start, end, spec)) = find_checkbox_macro_span_with_vars(line, doc_vars) {
             flush_text(&mut text_buf, &mut current_page);
             let before = &line[..start];
             let after = &line[end..];
@@ -1543,6 +1980,7 @@ pub fn parse_interactive_markdown_doc(body: &str) -> InteractiveMarkdownDoc {
         reserved_scripts,
         pages,
         page_meta,
+        body_vars,
     }
 }
 
@@ -1714,6 +2152,7 @@ fn parse_html_textarea_open(line: &str) -> Option<(InputFieldSpec, bool)> {
 fn try_parse_html_form_line(
     line: &str,
     active_form_action: Option<&str>,
+    doc_vars: &std::collections::BTreeMap<String, String>,
     text_buf: &mut String,
     current_page: &mut Vec<MarkdownFormBlock>,
 ) -> bool {
@@ -1768,7 +2207,20 @@ fn try_parse_html_form_line(
                 let value = crate::html::html_attr(attrs, "value")
                     .unwrap_or("")
                     .to_string();
-                let checked = attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("checked"));
+                let checked = attrs
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("checked"))
+                    .map(|(_, v)| {
+                        let raw_v = v.trim();
+                        if raw_v.is_empty() {
+                            true
+                        } else {
+                            let expanded = substitute_var_placeholders(raw_v, doc_vars);
+                            let lower = expanded.trim().to_ascii_lowercase();
+                            !matches!(lower.as_str(), "" | "false" | "0" | "no" | "off")
+                        }
+                    })
+                    .unwrap_or(false);
 
                 match input_type.as_str() {
                     "checkbox" => {
@@ -2286,7 +2738,10 @@ fn parse_kv_arg(seg: &str, allowed_keys: &[&str]) -> Option<(String, String)> {
 /// Parses `{radio:...}` inner fields supporting both positional shorthand
 /// (`{radio: rdoValue: "Example 1": "Example 2"}`) and key-value attributes
 /// (`id="..."`, `default="..."`, `layout="vertical"|"horizontal"`).
-fn parse_radio_macro_fields(inner: &str) -> RadioSpec {
+fn parse_radio_macro_fields(
+    inner: &str,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> RadioSpec {
     let mut spec = RadioSpec::default();
     let mut default_val: Option<String> = None;
 
@@ -2295,9 +2750,21 @@ fn parse_radio_macro_fields(inner: &str) -> RadioSpec {
             if let Some((k, v)) = parse_kv_arg(&seg, &["id", "default", "layout"]) {
                 match k.as_str() {
                     "id" => spec.id = v,
-                    "default" => default_val = Some(v),
+                    "default" => {
+                        let resolved = if v.contains("{var:") {
+                            substitute_var_placeholders(&v, doc_vars)
+                        } else {
+                            v
+                        };
+                        default_val = Some(resolved);
+                    }
                     "layout" => {
-                        spec.layout = match v.to_ascii_lowercase().as_str() {
+                        let resolved = if v.contains("{var:") {
+                            substitute_var_placeholders(&v, doc_vars)
+                        } else {
+                            v
+                        };
+                        spec.layout = match resolved.to_ascii_lowercase().as_str() {
                             "horizontal" | "inline" | "row" => RadioLayout::Horizontal,
                             _ => RadioLayout::Vertical,
                         };
@@ -2315,7 +2782,14 @@ fn parse_radio_macro_fields(inner: &str) -> RadioSpec {
     }
 
     if let Some(dv) = default_val {
-        if let Some(idx) = spec.options.iter().position(|o| o == &dv) {
+        if let Some(idx) = spec.options.iter().position(|o| {
+            let opt_resolved = if o.contains("{var:") {
+                substitute_var_placeholders(o, doc_vars)
+            } else {
+                o.clone()
+            };
+            opt_resolved == dv
+        }) {
             spec.default_index = idx;
         }
     }
@@ -2325,6 +2799,13 @@ fn parse_radio_macro_fields(inner: &str) -> RadioSpec {
 
 /// Finds the first unescaped `{radio:...}` macro span in `s` with at least one option.
 pub fn find_radio_macro_span(s: &str) -> Option<(usize, usize, RadioSpec)> {
+    find_radio_macro_span_with_vars(s, &std::collections::BTreeMap::new())
+}
+
+fn find_radio_macro_span_with_vars(
+    s: &str,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> Option<(usize, usize, RadioSpec)> {
     let mut search_from = 0usize;
     while let Some(rel) = s[search_from..].find("{radio:") {
         let start = search_from + rel;
@@ -2334,7 +2815,7 @@ pub fn find_radio_macro_span(s: &str) -> Option<(usize, usize, RadioSpec)> {
         }
         if let Some(end) = scan_balanced_macro_end(s, start) {
             let inner = &s[start + 7..end - 1];
-            let spec = parse_radio_macro_fields(inner);
+            let spec = parse_radio_macro_fields(inner, doc_vars);
             if !spec.options.is_empty() {
                 return Some((start, end, spec));
             }
@@ -2349,7 +2830,10 @@ pub fn find_radio_macro_span(s: &str) -> Option<(usize, usize, RadioSpec)> {
 /// Parses `{checkbox:...}` inner fields supporting both positional shorthand
 /// (`{checkbox: enableLogs: "Enable verbose logging": true}`) and key-value
 /// attributes (`id="..."`, `label="..."`/`text="..."`, `default=true`/`checked=true`).
-fn parse_checkbox_macro_fields(inner: &str) -> CheckboxSpec {
+fn parse_checkbox_macro_fields(
+    inner: &str,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> CheckboxSpec {
     let mut spec = CheckboxSpec::default();
 
     for (seg, quoted) in split_colon_macro_args(inner) {
@@ -2360,8 +2844,15 @@ fn parse_checkbox_macro_fields(inner: &str) -> CheckboxSpec {
                     "id" => spec.id = v,
                     "label" | "text" => spec.label = v,
                     "default" | "checked" => {
-                        spec.default_checked =
-                            matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on");
+                        let resolved = if v.contains("{var:") {
+                            substitute_var_placeholders(&v, doc_vars)
+                        } else {
+                            v
+                        };
+                        spec.default_checked = matches!(
+                            resolved.trim().to_ascii_lowercase().as_str(),
+                            "true" | "1" | "yes" | "on"
+                        );
                     }
                     _ => {}
                 }
@@ -2372,7 +2863,12 @@ fn parse_checkbox_macro_fields(inner: &str) -> CheckboxSpec {
                 continue;
             }
             if !spec.label.is_empty() {
-                let lower = seg.to_ascii_lowercase();
+                let resolved = if seg.contains("{var:") {
+                    substitute_var_placeholders(&seg, doc_vars)
+                } else {
+                    seg.clone()
+                };
+                let lower = resolved.trim().to_ascii_lowercase();
                 if matches!(lower.as_str(), "true" | "1" | "yes" | "on") {
                     spec.default_checked = true;
                     continue;
@@ -2392,6 +2888,13 @@ fn parse_checkbox_macro_fields(inner: &str) -> CheckboxSpec {
 
 /// Finds the first unescaped `{checkbox:...}` macro span in `s`.
 pub fn find_checkbox_macro_span(s: &str) -> Option<(usize, usize, CheckboxSpec)> {
+    find_checkbox_macro_span_with_vars(s, &std::collections::BTreeMap::new())
+}
+
+fn find_checkbox_macro_span_with_vars(
+    s: &str,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> Option<(usize, usize, CheckboxSpec)> {
     let mut search_from = 0usize;
     while let Some(rel) = s[search_from..].find("{checkbox:") {
         let start = search_from + rel;
@@ -2401,7 +2904,7 @@ pub fn find_checkbox_macro_span(s: &str) -> Option<(usize, usize, CheckboxSpec)>
         }
         if let Some(end) = scan_balanced_macro_end(s, start) {
             let inner = &s[start + 10..end - 1];
-            let spec = parse_checkbox_macro_fields(inner);
+            let spec = parse_checkbox_macro_fields(inner, doc_vars);
             if !spec.id.is_empty() || !spec.label.is_empty() {
                 return Some((start, end, spec));
             }
@@ -2900,5 +3403,135 @@ echo "pong"
         assert_eq!(btns[1].action.as_deref(), Some("ping"));
         assert_eq!(btns[2].page.as_deref(), Some("logs"));
         assert_eq!(btns[2].display_label(), "Logs");
+    }
+
+    #[test]
+    fn test_imh_var_frontmatter_body_precedence_and_expansion() {
+        let raw = r#"#!/usr/bin/env -S bashmenu --imh
+---
+title: "Top {var:proc_limit} ({var:proc_sort})"
+interactive: true
+vars:
+  proc_limit: 8
+  proc_sort: cpu
+  label: "Default Label"
+---
+<body data-proc-limit="12" data-extra="from-body" data-proc-limit-valid="1..30">
+<section id="main">
+Count: {var:proc_limit} | Sort: {var:PROC_SORT} | Extra: {var:extra} | Missing: "{var:unknown}"
+Escaped: {{var:proc_limit}}
+```bash
+echo "{var:proc_limit}"
+```
+{radio: id="proc_sort": default="{var:proc_sort}": layout="horizontal": "cpu": "mem"}
+{checkbox: id="verbose": label="Verbose": checked="{var:verbose}"}
+<input type="checkbox" name="tls" checked="{var:tls}" /> TLS
+</section>
+</body>
+"#;
+        let (fm, body) = crate::parse_markdown_frontmatter_full(raw);
+        assert_eq!(fm.vars.get("proc_limit").map(String::as_str), Some("8"));
+        assert_eq!(fm.vars.get("proc_sort").map(String::as_str), Some("cpu"));
+        assert_eq!(
+            fm.vars.get("label").map(String::as_str),
+            Some("Default Label")
+        );
+
+        let body_vars = extract_imh_body_vars(body);
+        assert_eq!(body_vars.get("proc_limit").map(String::as_str), Some("12"));
+        assert_eq!(
+            body_vars.get("extra").map(String::as_str),
+            Some("from-body")
+        );
+        // `data-*-valid` hints are excluded from runtime vars
+        assert!(!body_vars.contains_key("proc_limit_valid"));
+
+        // Precedence: frontmatter (proc_limit=8) < body (data-proc-limit=12) < caller
+        let mut caller = std::collections::BTreeMap::new();
+        caller.insert("proc-sort".to_string(), "mem".to_string());
+        caller.insert("verbose".to_string(), "true".to_string());
+        caller.insert("tls".to_string(), "false".to_string());
+        let resolved = resolve_imh_vars(&fm.vars, &body_vars, &caller);
+        // Body `data-proc-limit="12"` overrides frontmatter `proc_limit: 8` via canonical key
+        assert_eq!(resolved.get("proc_limit").map(String::as_str), Some("12"));
+        assert_eq!(resolved.get("proc_sort").map(String::as_str), Some("mem"));
+        assert_eq!(resolved.get("extra").map(String::as_str), Some("from-body"));
+
+        // Caller `--var proc-limit=20` overrides both frontmatter and body into the single canonical key
+        let mut caller_override = caller.clone();
+        caller_override.insert("proc-limit".to_string(), "20".to_string());
+        let resolved_override = resolve_imh_vars(&fm.vars, &body_vars, &caller_override);
+        assert_eq!(
+            resolved_override.get("proc_limit").map(String::as_str),
+            Some("20")
+        );
+        assert!(!resolved_override.contains_key("proc-limit"));
+
+        // Parse with resolved vars: <body> tags stripped, radio & checkbox defaults resolved
+        let doc = parse_interactive_markdown_doc_with_vars(body, &resolved);
+        assert_eq!(doc.pages.len(), 1);
+        let p0 = &doc.pages[0];
+        assert!(p0.iter().all(|b| match b {
+            MarkdownFormBlock::Text(t) => !t.contains("<body") && !t.contains("</body>"),
+            _ => true,
+        }));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Radio(r) if r.id == "proc_sort" && r.default_index == 1
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Checkbox(c) if c.id == "verbose" && c.default_checked
+        )));
+        assert!(p0.iter().any(|b| matches!(
+            b,
+            MarkdownFormBlock::Checkbox(c) if c.id == "tls" && !c.default_checked
+        )));
+
+        // Substitution skips backtick/tilde fences, <script> blocks, & {{var:...}} escapes,
+        // and does NOT latch on inline triple-backtick code spans.
+        let expanded = substitute_var_placeholders(
+            "A={var:proc-sort} B={{var:proc_sort}} C={var:missing}\n```inline``` {var:proc_limit}\n```bash\n{var:proc_sort}\n```\n~~~\n{var:proc_sort}\n~~~\n<script id=\"s\" lang=\"bash\">\n{var:proc_sort}\n</script>\n",
+            &resolved,
+        );
+        assert_eq!(
+            expanded,
+            "A=mem B={{var:proc_sort}} C=\n```inline``` 12\n```bash\n{var:proc_sort}\n```\n~~~\n{var:proc_sort}\n~~~\n<script id=\"s\" lang=\"bash\">\n{var:proc_sort}\n</script>\n"
+        );
+
+        // Env key normalization
+        assert_eq!(
+            var_name_to_env_key("proc-limit").as_deref(),
+            Some("BASHMENU_VAR_PROC_LIMIT")
+        );
+        assert_eq!(
+            var_name_to_env_key("proc_sort").as_deref(),
+            Some("BASHMENU_VAR_PROC_SORT")
+        );
+        assert_eq!(var_name_to_env_key("---"), None);
+
+        // Single-pass per-token arg expansion preserves spaces AND keeps `{id:...}` inside a `{var:...}` value literal
+        let mut id_vars = std::collections::HashMap::new();
+        id_vars.insert("user".to_string(), "Alice Smith".to_string());
+        let mut literal_vars = resolved.clone();
+        literal_vars.insert("msg".to_string(), "literal {id:user}".to_string());
+        let args = expand_script_args_with_doc_vars(
+            Some("--label {var:label} --user {id:user} --msg {var:msg} --sort {var:proc-sort}"),
+            &id_vars,
+            &literal_vars,
+        );
+        assert_eq!(
+            args,
+            vec![
+                "--label",
+                "Default Label",
+                "--user",
+                "Alice Smith",
+                "--msg",
+                "literal {id:user}",
+                "--sort",
+                "mem"
+            ]
+        );
     }
 }

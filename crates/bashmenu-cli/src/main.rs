@@ -279,6 +279,10 @@ struct Cli {
     #[arg(long = "allow-commands")]
     allow_commands: bool,
 
+    /// With --imarkdown/--imh: pass read-only `{var:<name>}` parameter overrides (`KEY=VALUE`, repeatable)
+    #[arg(long = "var", value_name = "KEY=VALUE", action = clap::ArgAction::Append)]
+    imh_vars: Vec<String>,
+
     /// Update BashMenu-RS in-place (auto-detects binary vs git-clone vs dpkg install)
     #[arg(long = "update")]
     update: bool,
@@ -638,56 +642,114 @@ struct SuspendedInteractiveForm {
     pending_runs: std::collections::VecDeque<(String, Option<String>)>,
 }
 
+/// Parses repeatable `--var KEY=VALUE` CLI flags into a canonically normalized `BTreeMap`.
+fn parse_cli_imh_vars(raw_vars: &[String]) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for entry in raw_vars {
+        if let Some((k, v)) = entry.split_once('=') {
+            let norm = bashmenu_core::normalize_var_key(k);
+            if !norm.is_empty() {
+                out.insert(norm, v.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Extracts optional `vars:` mapping from a `bashmenu.mnu` [`MenuItem`], interpolating
+/// trusted menu-file placeholders in scalar values against `ctx`.
+fn extract_menu_item_vars(
+    item: &MenuItem,
+    ctx: &MacroContext<'_>,
+) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(obj) = item.extra.get("vars").and_then(|v| v.as_object()) {
+        for (k, v) in obj {
+            let norm = bashmenu_core::normalize_var_key(k);
+            if norm.is_empty() {
+                continue;
+            }
+            let raw_val = match v {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                serde_json::Value::Bool(b) => Some(b.to_string()),
+                serde_json::Value::Null => Some(String::new()),
+                _ => None,
+            };
+            if let Some(s) = raw_val {
+                out.insert(norm, interpolate_placeholders(&s, ctx));
+            }
+        }
+    }
+    out
+}
+
 /// Builds an [`bashmenu_tui::InteractiveMarkdownModal`] from an interactive Markdown
-/// body by interpolating static placeholders across pages and page metadata.
+/// body by resolving `{var:<name>}` parameters (`frontmatter.vars < <body data-*> < caller_vars`)
+/// and interpolating static placeholders across pages and page metadata.
+///
+/// Updates `fm.vars` in place with the final resolved parameter map so downstream
+/// script runners export the effective `BASHMENU_VAR_*` and `BASHMENU_VARS_JSON` values.
 fn build_interactive_form_modal(
     body: &str,
-    fm: &bashmenu_core::MarkdownFrontmatter,
+    fm: &mut bashmenu_core::MarkdownFrontmatter,
     fallback_title: &str,
     safe_ctx: &MacroContext,
+    caller_vars: &std::collections::BTreeMap<String, String>,
 ) -> (
     bashmenu_tui::InteractiveMarkdownModal,
     std::collections::HashMap<String, bashmenu_core::ScriptBlock>,
 ) {
+    let body_vars = bashmenu_core::extract_imh_body_vars(body);
+    let doc_vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, caller_vars);
+    fm.vars = doc_vars.clone();
+
+    let expand_static = |raw: &str| -> String {
+        bashmenu_core::interpolate_placeholders_with_doc_vars(raw, safe_ctx, &doc_vars)
+    };
+
     let form_title = fm
         .title
         .as_deref()
-        .map(|t| interpolate_placeholders(t, safe_ctx))
+        .map(expand_static)
         .unwrap_or_else(|| fallback_title.to_string());
-    let doc = bashmenu_core::parse_interactive_markdown_doc(body);
+    let doc = bashmenu_core::parse_interactive_markdown_doc_with_vars(body, &doc_vars);
     fn interpolate_form_block(
         b: bashmenu_core::MarkdownFormBlock,
         safe_ctx: &MacroContext<'_>,
+        doc_vars: &std::collections::BTreeMap<String, String>,
     ) -> bashmenu_core::MarkdownFormBlock {
+        let expand =
+            |s: &str| bashmenu_core::interpolate_placeholders_with_doc_vars(s, safe_ctx, doc_vars);
         match b {
             bashmenu_core::MarkdownFormBlock::Text(t) => {
-                bashmenu_core::MarkdownFormBlock::Text(interpolate_placeholders(&t, safe_ctx))
+                bashmenu_core::MarkdownFormBlock::Text(expand(&t))
             }
             bashmenu_core::MarkdownFormBlock::AlignedText { text, align, dir } => {
                 bashmenu_core::MarkdownFormBlock::AlignedText {
-                    text: interpolate_placeholders(&text, safe_ctx),
+                    text: expand(&text),
                     align,
                     dir,
                 }
             }
             bashmenu_core::MarkdownFormBlock::Input { prefix, mut spec } => {
-                let prefix = prefix.map(|p| interpolate_placeholders(&p, safe_ctx));
+                let prefix = prefix.map(|p| expand(&p));
                 if spec.default_value.contains('{') {
-                    spec.default_value = interpolate_placeholders(&spec.default_value, safe_ctx);
+                    spec.default_value = expand(&spec.default_value);
                 }
                 bashmenu_core::MarkdownFormBlock::Input { prefix, spec }
             }
             bashmenu_core::MarkdownFormBlock::Radio(mut spec) => {
                 for opt in &mut spec.options {
                     if opt.contains('{') {
-                        *opt = interpolate_placeholders(opt, safe_ctx);
+                        *opt = expand(opt);
                     }
                 }
                 bashmenu_core::MarkdownFormBlock::Radio(spec)
             }
             bashmenu_core::MarkdownFormBlock::Checkbox(mut spec) => {
                 if spec.label.contains('{') {
-                    spec.label = interpolate_placeholders(&spec.label, safe_ctx);
+                    spec.label = expand(&spec.label);
                 }
                 bashmenu_core::MarkdownFormBlock::Checkbox(spec)
             }
@@ -695,9 +757,12 @@ fn build_interactive_form_modal(
                 for btn in &mut btns {
                     if let Some(ref mut lbl) = btn.label {
                         if lbl.contains('{') {
-                            *lbl = interpolate_placeholders(lbl, safe_ctx);
+                            *lbl = expand(lbl);
                         }
                     }
+                    // Keep `{var:...}` unexpanded in `args` and `data` so `activate_button`
+                    // expands `{var:...}` and `{id:...}` in a single pass without splitting
+                    // spaces in `args` or double-expanding `data`.
                     if let Some(ref mut raw_args) = btn.args {
                         if raw_args.contains('{') {
                             *raw_args = interpolate_placeholders(raw_args, safe_ctx);
@@ -725,12 +790,12 @@ fn build_interactive_form_modal(
                 dir,
                 children,
             } => bashmenu_core::MarkdownFormBlock::Fieldset {
-                legend: legend.map(|l| interpolate_placeholders(&l, safe_ctx)),
+                legend: legend.map(|l| expand(&l)),
                 align,
                 dir,
                 children: children
                     .into_iter()
-                    .map(|c| interpolate_form_block(c, safe_ctx))
+                    .map(|c| interpolate_form_block(c, safe_ctx, doc_vars))
                     .collect(),
             },
             bashmenu_core::MarkdownFormBlock::Row {
@@ -749,7 +814,7 @@ fn build_interactive_form_modal(
                         children: col
                             .children
                             .into_iter()
-                            .map(|c| interpolate_form_block(c, safe_ctx))
+                            .map(|c| interpolate_form_block(c, safe_ctx, doc_vars))
                             .collect(),
                     })
                     .collect(),
@@ -761,7 +826,7 @@ fn build_interactive_form_modal(
         .into_iter()
         .map(|page| {
             page.into_iter()
-                .map(|b| interpolate_form_block(b, safe_ctx))
+                .map(|b| interpolate_form_block(b, safe_ctx, &doc_vars))
                 .collect()
         })
         .collect();
@@ -771,7 +836,7 @@ fn build_interactive_form_modal(
         .map(|mut m| {
             if let Some(ref title) = m.title {
                 if title.contains('{') {
-                    m.title = Some(interpolate_placeholders(title, safe_ctx));
+                    m.title = Some(expand_static(title));
                 }
             }
             m
@@ -779,6 +844,7 @@ fn build_interactive_form_modal(
         .collect();
     let modal = bashmenu_tui::InteractiveMarkdownModal::from_pages(form_title, interpolated_pages)
         .with_page_meta(interpolated_meta)
+        .with_doc_vars(doc_vars)
         .with_dimensions(fm.width, fm.height);
     (modal, doc.reserved_scripts)
 }
@@ -805,7 +871,11 @@ fn activate_or_run_form_page(
     while let Some((block_id, raw_args)) = pending_runs.pop_front() {
         if let Some(script) = reserved_scripts.get(&block_id).cloned() {
             let vars = modal.committed_vars.clone();
-            let expanded_args = bashmenu_core::expand_script_args(raw_args.as_deref(), &vars);
+            let expanded_args = bashmenu_core::expand_script_args_with_doc_vars(
+                raw_args.as_deref(),
+                &vars,
+                &modal.doc_vars,
+            );
             match ui_rpc::spawn_reserved_script_block(
                 script,
                 frontmatter.clone(),
@@ -1619,14 +1689,20 @@ fn main() -> Result<()> {
             .and_then(|n| n.to_str())
             .unwrap_or("Markdown")
             .to_string();
-        let (fm, body) = bashmenu_core::parse_markdown_frontmatter_full(&raw_content);
+        let (mut fm, body) = bashmenu_core::parse_markdown_frontmatter_full(&raw_content);
         let allow_cmds = cli.allow_commands;
         active_interactive_allow_commands = allow_cmds;
         let safe_ctx = init_ctx.clone().with_allow_command_macros(allow_cmds);
+        let caller_vars = parse_cli_imh_vars(&cli.imh_vars);
 
         if bashmenu_core::has_interactive_markdown_form(body) {
-            let (form_modal, reserved_scripts) =
-                build_interactive_form_modal(body, &fm, &fallback_title, &safe_ctx);
+            let (form_modal, reserved_scripts) = build_interactive_form_modal(
+                body,
+                &mut fm,
+                &fallback_title,
+                &safe_ctx,
+                &caller_vars,
+            );
             activate_or_run_form_page(
                 Box::new(form_modal),
                 reserved_scripts,
@@ -1639,6 +1715,8 @@ fn main() -> Result<()> {
                 &mut toast_rack,
             );
         } else if fm.interactive {
+            let body_vars = bashmenu_core::extract_imh_body_vars(body);
+            fm.vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, &caller_vars);
             match ui_rpc::spawn_interactive_markdown(
                 fm,
                 fallback_title,
@@ -1656,12 +1734,21 @@ fn main() -> Result<()> {
                 }
             }
         } else {
+            let body_vars = bashmenu_core::extract_imh_body_vars(body);
+            let doc_vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, &caller_vars);
             let form_title = fm
                 .title
                 .as_deref()
-                .map(|t| interpolate_placeholders(t, &safe_ctx))
+                .map(|t| {
+                    bashmenu_core::interpolate_placeholders_with_doc_vars(t, &safe_ctx, &doc_vars)
+                })
                 .unwrap_or_else(|| fallback_title.clone());
-            let rendered_body = interpolate_placeholders(body, &safe_ctx);
+            let cleaned_body = bashmenu_core::strip_imh_body_wrapper_tags(body);
+            let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
+                &cleaned_body,
+                &safe_ctx,
+                &doc_vars,
+            );
             active_modal = ActiveModal::Message(
                 MessageModal::new(form_title, rendered_body).with_dimensions(fm.width, fm.height),
             );
@@ -1998,9 +2085,19 @@ fn main() -> Result<()> {
                         .frontmatter
                         .title
                         .as_deref()
-                        .map(|t| interpolate_placeholders(t, &ctx))
+                        .map(|t| {
+                            bashmenu_core::interpolate_placeholders_with_doc_vars(
+                                t,
+                                &ctx,
+                                &done.frontmatter.vars,
+                            )
+                        })
                         .unwrap_or(done.fallback_title);
-                    let rendered_body = interpolate_placeholders(&done.markdown_body, &ctx);
+                    let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
+                        &done.markdown_body,
+                        &ctx,
+                        &done.frontmatter.vars,
+                    );
                     if !rendered_body.trim().is_empty() {
                         active_modal = ActiveModal::Message(
                             MessageModal::new(title, rendered_body)
@@ -2021,9 +2118,19 @@ fn main() -> Result<()> {
                     .frontmatter
                     .title
                     .as_deref()
-                    .map(|t| interpolate_placeholders(t, &ctx))
+                    .map(|t| {
+                        bashmenu_core::interpolate_placeholders_with_doc_vars(
+                            t,
+                            &ctx,
+                            &done.frontmatter.vars,
+                        )
+                    })
                     .unwrap_or(done.fallback_title);
-                let rendered_body = interpolate_placeholders(&done.markdown_body, &ctx);
+                let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
+                    &done.markdown_body,
+                    &ctx,
+                    &done.frontmatter.vars,
+                );
                 if !rendered_body.trim().is_empty() {
                     active_modal = ActiveModal::Message(
                         MessageModal::new(title, rendered_body)
@@ -2202,8 +2309,11 @@ fn main() -> Result<()> {
                     if let Some((block_id, raw_args)) = target {
                         if let Some(script) = reserved_scripts.get(&block_id).cloned() {
                             let vars = modal.committed_vars.clone();
-                            let mut expanded_args =
-                                bashmenu_core::expand_script_args(raw_args.as_deref(), &vars);
+                            let mut expanded_args = bashmenu_core::expand_script_args_with_doc_vars(
+                                raw_args.as_deref(),
+                                &vars,
+                                &modal.doc_vars,
+                            );
                             expanded_args.push("--auto-refresh".to_string());
                             if let Ok(session) = ui_rpc::spawn_reserved_script_block(
                                 script,
@@ -5644,20 +5754,21 @@ fn main() -> Result<()> {
                                 } else {
                                     None
                                 };
-                                if let Some((fm, fallback_title, body)) = interactive_launch {
+                                if let Some((mut fm, fallback_title, body)) = interactive_launch {
                                     let effective_allow_cmds =
                                         ctx.allow_command_macros && macro_allow_commands;
                                     active_interactive_allow_commands = effective_allow_cmds;
+                                    let safe_ctx =
+                                        ctx.clone().with_allow_command_macros(effective_allow_cmds);
+                                    let caller_vars = extract_menu_item_vars(&item, &safe_ctx);
                                     if bashmenu_core::has_interactive_markdown_form(&body) {
-                                        let safe_ctx = ctx
-                                            .clone()
-                                            .with_allow_command_macros(effective_allow_cmds);
                                         let (form_modal, reserved_scripts) =
                                             build_interactive_form_modal(
                                                 &body,
-                                                &fm,
+                                                &mut fm,
                                                 &fallback_title,
                                                 &safe_ctx,
+                                                &caller_vars,
                                             );
                                         activate_or_run_form_page(
                                             Box::new(form_modal),
@@ -5671,6 +5782,12 @@ fn main() -> Result<()> {
                                             &mut toast_rack,
                                         );
                                     } else {
+                                        let body_vars = bashmenu_core::extract_imh_body_vars(&body);
+                                        fm.vars = bashmenu_core::resolve_imh_vars(
+                                            &fm.vars,
+                                            &body_vars,
+                                            &caller_vars,
+                                        );
                                         match ui_rpc::spawn_interactive_markdown(
                                             fm,
                                             fallback_title,
@@ -5691,7 +5808,8 @@ fn main() -> Result<()> {
                                         }
                                     }
                                 } else {
-                                    match ctx.render_info_file(&info_path) {
+                                    let caller_vars = extract_menu_item_vars(&item, &ctx);
+                                    match ctx.render_info_file_with_vars(&info_path, &caller_vars) {
                                         Ok((fm, body)) => {
                                             let title =
                                                 fm.title.unwrap_or_else(|| "Info".to_string());
@@ -6723,5 +6841,67 @@ mod tests {
                 "--update-imh"
             ]
         );
+    }
+
+    #[test]
+    fn test_imh_cli_and_menu_vars_precedence_and_no_macro_injection() {
+        let cli_vars = parse_cli_imh_vars(&[
+            "PROC-SORT=mem".to_string(),
+            "proc-limit=20".to_string(),
+            "title=Hello {command:echo PWNED}".to_string(),
+            "badentry".to_string(),
+            "=ignored".to_string(),
+        ]);
+        assert_eq!(cli_vars.get("proc_sort").map(String::as_str), Some("mem"));
+        assert_eq!(cli_vars.get("proc_limit").map(String::as_str), Some("20"));
+        assert_eq!(
+            cli_vars.get("title").map(String::as_str),
+            Some("Hello {command:echo PWNED}")
+        );
+        assert_eq!(cli_vars.len(), 3);
+
+        let cfg = bashmenu_core::BashMenuConfig::default();
+        let ctx = bashmenu_core::MacroContext::new(&cfg).with_allow_command_macros(true);
+
+        let mut item = MenuItem::default();
+        item.extra.insert(
+            "vars".to_string(),
+            serde_json::json!({
+                "proc-limit": 20,
+                "flag": true,
+                "label": "Mode: {user-mode}"
+            }),
+        );
+        let menu_vars = extract_menu_item_vars(&item, &ctx);
+        assert_eq!(menu_vars.get("proc_limit").map(String::as_str), Some("20"));
+        assert_eq!(menu_vars.get("flag").map(String::as_str), Some("true"));
+        assert!(menu_vars
+            .get("label")
+            .is_some_and(|v| v.starts_with("Mode: ") && !v.contains("{user-mode}")));
+
+        // Caller `--var` must NOT trigger `{command:...}` macro execution, `--var proc-limit=20`
+        // must override frontmatter `proc_limit: 8`, and `{{var:...}}` must stay literal!
+        let raw = r#"---
+title: "Dash: {var:title} ({{var:proc_limit}})"
+interactive: true
+vars:
+  proc_limit: 8
+  proc_sort: cpu
+---
+{radio: id="proc_sort": default="{var:proc_sort}": "cpu": "mem"}
+Rows: {input: id="proc_limit": default="{var:proc_limit}"}
+"#;
+        let (mut fm, body) = bashmenu_core::parse_markdown_frontmatter_full(raw);
+        let (modal, _scripts) =
+            build_interactive_form_modal(body, &mut fm, "Fallback", &ctx, &cli_vars);
+        assert_eq!(
+            modal.active_title(),
+            "Dash: Hello {command:echo PWNED} ({var:proc_limit})"
+        );
+        assert_eq!(modal.radios[0].selected, 1);
+        assert_eq!(modal.fields[0].value(), "20");
+        assert_eq!(fm.vars.get("proc_sort").map(String::as_str), Some("mem"));
+        assert_eq!(fm.vars.get("proc_limit").map(String::as_str), Some("20"));
+        assert!(!fm.vars.contains_key("proc-limit"));
     }
 }

@@ -18,6 +18,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-y\fR|\fB\-\-yes\fR]
 [\fB\-\-imarkdown\fR|\fB\-\-imh\fR \fIfile\fR]
 [\fB\-\-allow\-commands\fR]
+[\fB\-\-var\fR \fIKEY=VALUE\fR]
 [\fB\-\-calc\fR|\fB\-\-calculator\fR]
 [\fB\-\-clock\fR]
 .br
@@ -118,7 +119,7 @@ Interactive full-screen terminal text and Markdown pager (\fBbmpager --markdown\
 Fast CLI Markdown cheatsheet search engine and viewer (\fBcheat -l\fR, \fBcheat -s\fR, \fBcheat -d\fR).
 .TP
 .I ymlcheck
-YAML configuration, menu, shortcuts (\fB--shortcuts\fR), theme, notebook (\fB--notebook\fR), cheat (\fB--cheat\fR), HTML layout (\fB--layout\fR), and locale (\fB--locale\fR) validator tool.
+YAML configuration, menu, shortcuts (\fB--shortcuts\fR), theme, notebook (\fB--notebook\fR), cheat (\fB--cheat\fR), HTML layout (\fB--layout\fR), Interactive Markdown/HTML (\fB--imh\fR, with auto-detection, \fB--no-lint-scripts\fR, and \fB--allow-perl-check\fR), and locale (\fB--locale\fR) validator tool.
 .TP
 .I bashmenu.yml
 Settings configuration database in YAML format.
@@ -1575,9 +1576,12 @@ execution. Launch them either inside BashMenu via \fB{imarkdown:<path>}\fR,
 macros are blocked by default; opt in from the CLI with \fB--allow-commands\fR
 or from a menu/macro caller with the \fB:allow-commands\fR suffix on
 \fB{info:...}\fR, \fB{imh:...}\fR, or \fB{imarkdown:...}\fR (always blocked
-under \fB--local\fR). Scripts receive
-\fBBASHMENU_FORM_JSON\fR and can drive live SPA updates via \fB--ui-rpc-goto\fR
-and \fB--ui-rpc-set-content\fR. Standalone mode
+under \fB--local\fR). Pass read-only \fB{var:<name>}\fR overrides via repeatable
+\fB--var KEY=VALUE\fR CLI flags or a \fBvars:\fR map on \fIbashmenu.mnu\fR items.
+Scripts receive \fBBASHMENU_FORM_JSON\fR, \fBBASHMENU_VARS_JSON\fR, and
+\fBBASHMENU_VAR_<UPPER_SNAKE>\fR and can drive live SPA updates via
+\fB--ui-rpc-goto\fR and \fB--ui-rpc-set-content\fR. Validate \fB[IMH]\fR
+documents and embedded script blocks with \fBymlcheck --imh\fR. Standalone mode
 preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
 \fB1\fR on Cancel/Esc.
