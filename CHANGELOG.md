@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- feat(imh): move all 6 interactive IMH documents (`dashboard_classic.html`, `dashboard_compact.md`, `dashboard_tabs.html`, `imh_demo.html`, `playground.md`, `environment.md`) from `assets/` to `defaults/imh/`, sync them to `~/.config/bashmenu/imh/` via `install.sh`, `get.sh`, and `bm --update --update-imh` (saving `.bak` for modified/untracked copies), seed real `layouts/` and `imh/` directories under `--local`, and recognize `templates/` and `imh/` in `.zip` config bundles
+- feat(macros): add live directory placeholder pairs `{layouts_dir}`/`{layouts}`, `{plugins_dir}`/`{plugins}`, `{imh_dir}`/`{imh}` (under `{config_dir}`), and `{assets_dir}`/`{assets}` (`{dev_dir}/assets` in `--repo`, `{config_dir}/assets` in standard and `--local`); update `defaults/bashmenu.mnu` to use `{imh}/...` and `{assets}/...`, and update `assets/about.md` with `{assets_dir}`, `{imh_dir}`, `{layouts_dir}`, and `{plugins_dir}` (sorted, removing `{layout_file}`)
 - feat(imh): add YAML frontmatter `refresh: <seconds>` (e.g. `5`, `"10s"`) and optional `refresh_action: <name>` for non-blocking background auto-refresh (passes `--auto-refresh`, allows `SetVar`/`SetContent`/`Toast`/`Placeholder`, rejects `Param`/`Message`/`ClipboardCopy`/`GotoPage` with `cancelled: true`, and cancels in-flight refreshes cleanly on exit or user action)
 - feat(imh): add three full-screen experimental system dashboards in `assets/` (`dashboard_classic.html`, `dashboard_tabs.html`, and `dashboard_compact.md`)
 - feat(themes): unified `Background Type` (`Solid` | `Image` | `Gradient`), procedural 2-color gradients (`start`, `end`, `direction`, `style`), text-mode wallpaper fallback (`fallback_image`), and updated `modal-background.html` slots (`bg-fallback-mode`, `bg-fallback-image`)
@@ -16,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat(plugins): add fixed-width human-readable `RAM` (RSS, `K`/`M`/`G`/`T`) column to `top-procs` (`CPU     MEM      RAM  PROCESS`) and sort `--sort mem` (`memory`/`ram`/`rss`) by exact integer RSS KiB
 
 ### Fixed
+- fix(imh): accept missing `.html` paths alongside `.md` in `type: imarkdown | imh | ihtml` menu launch fallback (`crates/bashmenu-cli/src/main.rs`)
 - fix(imh): coalesce consecutive `pulldown-cmark` `Event::Text` fragments for intact BBCode rendering, escape `[bbcode](` safely outside code blocks/spans (when a matching closing tag is on the same line, preserving real Markdown links), and preserve NBSP (`\u{00A0}`) for columnar alignment in `markdown.rs`
 - fix(imh): make `{radio:...}` `Up`/`Down`/`k`/`j` keys scroll the modal on horizontal radios and past the top/bottom edges of vertical radios (while `Left`/`Right`/`h`/`l` cycle with wrap-around)
 - fix(fb0): add `DisplayWakeTracker` to auto-repaint `/dev/fb0` without `F5` on system suspend/resume (`CLOCK_BOOTTIME - CLOCK_MONOTONIC` >= `1000ms`), ACPI lid open (`/proc/acpi/button/lid/*/state`), DRM DPMS `On` count increase (`/sys/class/drm/*/dpms`), and framebuffer power-state recovery (`/sys/class/graphics/<fb>/state`)

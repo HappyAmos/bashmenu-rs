@@ -138,8 +138,8 @@ network or CDN errors), verifies the SHA-256 checksum, and runs
 `--nightly` (rolling `dev` pre-release), `--testing` (gated `exp`/`dev`
 testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
-`--update-layouts`, `--update-plugins`, `--update-templates`, `--overwrite`,
-or `-y` via `sh -s -- ...`:
+`--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+`--overwrite`, or `-y` via `sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -189,12 +189,13 @@ bm --update --update-version v0.1.16
 bm --update --merge
 bm --update --update-menu
 
-# Apply staged upstream script, layout, plugin, or template updates (.bak
+# Apply staged upstream script, layout, plugin, template, or IMH updates (.bak
 # saved for modified or untracked local copies)
 bm --update --update-scripts
 bm --update --update-layouts
 bm --update --update-plugins
 bm --update --update-templates
+bm --update --update-imh
 
 # Force pre-built binaries even when a local git-clone install is detected
 bm --update --force-binary
@@ -211,13 +212,14 @@ How `bm --update` detects your install source:
   or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in
   `repo_dir` and rebuilds with `./install.sh --binaries-only` (or `--merge` /
   `--update-menu` if passed, alongside any `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, or `--update-templates` flags). Pass
-  `--force-binary` to switch to pre-built release binaries instead (for
-  example, `bm --update --testing --force-binary` fetches `get.sh` from `exp`,
-  while `--nightly` fetches from `dev` and `--weekly`/`--stable` fetches from
-  `main`). Note that `scripts/`, `layouts/`, `plugins/`, and `templates/`
-  always sync non-destructively via `.upstream-hashes` and `.updates/` staging
-  even during `--binaries-only`.
+  `--update-layouts`, `--update-plugins`, `--update-templates`, or
+  `--update-imh` flags). Pass `--force-binary` to switch to pre-built release
+  binaries instead (for example, `bm --update --testing --force-binary`
+  fetches `get.sh` from `exp`, while `--nightly` fetches from `dev` and
+  `--weekly`/`--stable` fetches from `main`). Note that `scripts/`,
+  `layouts/`, `plugins/`, `templates/`, and `imh/` always sync
+  non-destructively via `.upstream-hashes` and `.updates/` staging even during
+  `--binaries-only`.
 
 ### Build from Source
 
@@ -491,7 +493,7 @@ the included text editor (BashEdit) includes shortcuts to helpful documentation
 you can reference without leaving the program! Interactive Markdown/HTML
 documents can be run through BashMenu by setting the item type to `iMarkdown`
 (Interactive Markdown/HTML), or directly from the command line with
-`bashmenu --imh imh_demo.html`.
+`bashmenu --imh defaults/imh/imh_demo.html`.
 
 ---
 ## Take a Tour!
@@ -609,14 +611,14 @@ configuration files, with the exception of the Options & Settings submenu,
 Help, and Exit.
 
 You can also export and import your entire active configuration directory
-(configs, themes, menus, shortcuts, layouts, scripts, notebooks, wallpapers,
-and locales) as a standard `.zip` archive using `bashmenu --export backup.zip`
-and `bashmenu --import backup.zip` (or from **Options & Settings**), preserving
-executable `+x` permissions on scripts and allowing you to inspect or edit
-files inside the `.zip` before importing. Pass `-N` / `--no-save` to any of the
-7 suite tools (`bashmenu`, `bashedit`, `menuedit`, `shortcutedit`, `themeedit`,
-`bmpager`, `cheat`) to test settings in memory while blocking all saves to
-disk.
+(configs, themes, menus, shortcuts, layouts, plugins, scripts, templates,
+imh, notebooks, wallpapers, and locales) as a standard `.zip` archive using
+`bashmenu --export backup.zip` and `bashmenu --import backup.zip` (or from
+**Options & Settings**), preserving executable `+x` permissions on scripts and
+allowing you to inspect or edit files inside the `.zip` before importing. Pass
+`-N` / `--no-save` to any of the 7 suite tools (`bashmenu`, `bashedit`,
+`menuedit`, `shortcutedit`, `themeedit`, `bmpager`, `cheat`) to test settings
+in memory while blocking all saves to disk.
 
 ![BMPager](assets/images/bmpager.png)
 

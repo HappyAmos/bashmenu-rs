@@ -271,6 +271,8 @@ fn is_recognized_bashmenu_entry(rel: &str) -> bool {
     ) || rel.starts_with("layouts/")
         || rel.starts_with("plugins/")
         || rel.starts_with("scripts/")
+        || rel.starts_with("templates/")
+        || rel.starts_with("imh/")
         || rel.starts_with("notebooks/")
         || rel.starts_with("wallpapers/")
         || rel.starts_with("locales/")

@@ -30,6 +30,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-update\-layouts\fR]
 [\fB\-\-update\-plugins\fR]
 [\fB\-\-update\-templates\fR]
+[\fB\-\-update\-imh\fR]
 [\fB\-\-force\-binary\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
 .br
@@ -58,7 +59,7 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR, \fB\-\-testing\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
 \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
-\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
+\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
 .TP
 .I install.sh
 Universal POSIX installation script. When pre\-built binaries are not present in
@@ -67,9 +68,10 @@ Rust toolchain and a C compiler/linker toolchain such as \fBbuild\-essential\fR
 on Debian/Ubuntu). Supports \fB\-\-binaries\-only\fR (update
 binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR,
-\fB\-\-update\-layouts\fR, \fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR
+\fB\-\-update\-layouts\fR, \fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR,
+\fB\-\-update\-imh\fR
 (install updated upstream files into
-\fI~/.config/bashmenu/{scripts,layouts,plugins,templates}/\fR using
+\fI~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/\fR using
 \fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging\(emincluding during
 \fB\-\-binaries\-only\fR, recursively tracking \fIplugins/\fR and setting
 \fB+x\fR on \fI*.sh\fR\(emcreating \fI.bak\fR backups for modified or untracked
@@ -217,6 +219,11 @@ saving a \fI.bak\fR backup for modified or untracked local copies).
 .TP
 .B \-\-update\-templates
 Install updated upstream templates into \fI~/.config/bashmenu/templates/\fR
+during the update (saving a \fI.bak\fR backup for modified or untracked local
+copies).
+.TP
+.B \-\-update\-imh
+Install updated upstream IMH documents into \fI~/.config/bashmenu/imh/\fR
 during the update (saving a \fI.bak\fR backup for modified or untracked local
 copies).
 .TP

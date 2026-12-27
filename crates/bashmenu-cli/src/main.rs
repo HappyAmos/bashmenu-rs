@@ -323,6 +323,10 @@ struct Cli {
     #[arg(long = "update-templates")]
     update_templates: bool,
 
+    /// With --update: install updated upstream IMH documents into ~/.config/bashmenu/imh (saves .bak for modified copies)
+    #[arg(long = "update-imh")]
+    update_imh: bool,
+
     /// With --update: force pre-built binary update even if a git-clone install is detected
     #[arg(long = "force-binary")]
     force_binary: bool,
@@ -387,6 +391,7 @@ fn build_get_sh_args(
     update_layouts: bool,
     update_plugins: bool,
     update_templates: bool,
+    update_imh: bool,
     yes: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
@@ -418,6 +423,9 @@ fn build_get_sh_args(
     }
     if update_templates {
         args.push("--update-templates".to_string());
+    }
+    if update_imh {
+        args.push("--update-imh".to_string());
     }
     if yes {
         args.push("-y".to_string());
@@ -510,6 +518,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             if cli.update_templates {
                 install_args.push("--update-templates");
             }
+            if cli.update_imh {
+                install_args.push("--update-imh");
+            }
             if cli.yes {
                 install_args.push("-y");
             }
@@ -580,6 +591,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_layouts,
         cli.update_plugins,
         cli.update_templates,
+        cli.update_imh,
         cli.yes,
     );
     let status = std::process::Command::new("sh")
@@ -5588,6 +5600,7 @@ fn main() -> Result<()> {
                                             .filter(|s| {
                                                 !s.is_empty()
                                                     && (s.ends_with(".md")
+                                                        || s.ends_with(".html")
                                                         || ctx.resolve_info_file_path(s).is_file())
                                             })
                                             .map(String::from)
@@ -6662,19 +6675,27 @@ mod tests {
         assert_eq!(parse_install_meta(""), InstallSource::Binary);
 
         assert_eq!(
-            build_get_sh_args(true, false, None, false, false, false, false, false, false, false),
+            build_get_sh_args(
+                true, false, None, false, false, false, false, false, false, false, false
+            ),
             vec!["--testing", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(false, true, None, false, false, false, false, false, false, false),
+            build_get_sh_args(
+                false, true, None, false, false, false, false, false, false, false, false
+            ),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
-            build_get_sh_args(false, true, None, true, false, false, false, false, false, true),
+            build_get_sh_args(
+                false, true, None, true, false, false, false, false, false, false, true
+            ),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
-            build_get_sh_args(false, false, None, false, true, false, false, false, false, false),
+            build_get_sh_args(
+                false, false, None, false, true, false, false, false, false, false, false
+            ),
             vec!["--weekly", "--update-menu"]
         );
         assert_eq!(
@@ -6688,6 +6709,7 @@ mod tests {
                 true,
                 true,
                 true,
+                true,
                 false
             ),
             vec![
@@ -6697,7 +6719,8 @@ mod tests {
                 "--update-scripts",
                 "--update-layouts",
                 "--update-plugins",
-                "--update-templates"
+                "--update-templates",
+                "--update-imh"
             ]
         );
     }

@@ -104,6 +104,10 @@ plugins, modals, and `[IMH]` documents.
 | `{config_dir}` / `{config}` | Active config folder (`~/.config/bashmenu`, `{defaults_dir}` with `--repo`, or current directory with `--local`). |
 | `{templates_dir}` / `{templates}` | `{config_dir}/templates`. |
 | `{scripts_dir}` / `{scripts}` | `{config_dir}/scripts`. |
+| `{layouts_dir}` / `{layouts}` | `{config_dir}/layouts`. |
+| `{plugins_dir}` / `{plugins}` | `{config_dir}/plugins`. |
+| `{imh_dir}` / `{imh}` | `{config_dir}/imh`. |
+| `{assets_dir}` / `{assets}` | `{dev_dir}/assets` with `--repo`, or `{config_dir}/assets` in standard and `--local` modes. |
 | `{plugin_dir}` | Inside plugin HTML fragments (`plugins/<name>/`): resolves safely to that plugin bundle's canonical directory (e.g., `{plugin:{plugin_dir}/weather.sh}`). |
 | `{var:<name>}` | Inside HTML plugin `{plugin:...}` commands: resolves a `data-<name>` plugin variable with POSIX single-quote escaping (`''` if unset; precedence `widget-plugins.<id>` > `<object>` > `<div>`; also exported as `BASHMENU_PLUGIN_<UPPER_SNAKE>`). |
 | `{cache_dir}` / `{cache}` | Cache folder (`settings.cache_dir`, `$XDG_CACHE_HOME/bashmenu`, or `~/.cache/bashmenu`; also sets `$CACHE_DIR`). |
