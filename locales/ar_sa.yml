@@ -875,6 +875,9 @@ cli:
     notebook: "التحقق كملف دفتر ملاحظات (notes.yml)"
     cheat: "التحقق كملف إعدادات cheat (cheat.yml)"
     layout: "التحقق كقالب HTML لتخطيط القائمة (layouts/*.html)"
+    imh: "التحقق كمستند Markdown/HTML تفاعلي (imh/*.md، imh/*.html)"
+    no_lint_scripts: "تخطي مدققات النصوص الخارجية لكتل السكربت المضمنة في IMH"
+    allow_perl_check: "السماح بتشغيل 'perl -c' على سكربتات Perl المضمنة (ينفذ كتل BEGIN/use)"
     locale: "التحقق كجدول سلاسل لغة وترجمة (مثل locales/ar_sa.yml)"
     yaml: "التحقق من صيغة YAML فقط دون فرض مخطط (الافتراضي)"
   bmpager:

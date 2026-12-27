@@ -5,6 +5,9 @@ interactive: true
 width: 100%
 height: 100%
 refresh: 5
+vars:
+  proc_limit: 8
+  proc_sort: cpu
 ---
 <section id="dashboard" title="Command Center — {user}@{host} ({localip})">
 {run: refresh_all}
@@ -41,9 +44,9 @@ refresh: 5
 <col width="55%">
 <fieldset>
 <legend>Top Processes</legend>
-{radio: id="proc_sort": default="cpu": layout="horizontal": "cpu": "mem"}
+{radio: id="proc_sort": default="{var:proc_sort}": layout="horizontal": "cpu": "mem"}
 <form action="#refresh_procs">
-<label>Rows:</label> <input type="text" name="proc_limit" value="8" width="4" /> <button type="button" action="#refresh_procs">Apply</button>
+<label>Rows:</label> <input type="text" name="proc_limit" value="{var:proc_limit}" width="4" /> <button type="button" action="#refresh_procs">Apply</button>
 </form>
 {id:procs_out}
 </fieldset>
@@ -145,14 +148,14 @@ run_plugin() {
     fi
 }
 
-SORT_VAL="${proc_sort:-cpu}"
+SORT_VAL="${proc_sort:-${BASHMENU_VAR_PROC_SORT:-cpu}}"
 case "$SORT_VAL" in
     cpu|CPU) SORT_VAL="cpu" ;;
     mem|MEM|ram|RAM) SORT_VAL="mem" ;;
     *) SORT_VAL="cpu" ;;
 esac
 
-LIMIT_VAL="${proc_limit:-8}"
+LIMIT_VAL="${proc_limit:-${BASHMENU_VAR_PROC_LIMIT:-8}}"
 if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]] || [ "$LIMIT_VAL" -lt 1 ] || [ "$LIMIT_VAL" -gt 30 ]; then
     LIMIT_VAL=8
 fi
@@ -202,14 +205,14 @@ fi
 set -u
 [ -n "${BASHMENU_BIN:-}" ] || exit 1
 
-SORT_VAL="${proc_sort:-cpu}"
+SORT_VAL="${proc_sort:-${BASHMENU_VAR_PROC_SORT:-cpu}}"
 case "$SORT_VAL" in
     cpu|CPU) SORT_VAL="cpu" ;;
     mem|MEM|ram|RAM) SORT_VAL="mem" ;;
     *) SORT_VAL="cpu" ;;
 esac
 
-LIMIT_VAL="${proc_limit:-8}"
+LIMIT_VAL="${proc_limit:-${BASHMENU_VAR_PROC_LIMIT:-8}}"
 if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]] || [ "$LIMIT_VAL" -lt 1 ] || [ "$LIMIT_VAL" -gt 30 ]; then
     LIMIT_VAL=8
     "$BASHMENU_BIN" --ui-rpc-toast 2 "Rows must be 1..30; reset to 8"

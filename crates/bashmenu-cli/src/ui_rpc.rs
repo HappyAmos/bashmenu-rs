@@ -463,6 +463,21 @@ pub fn spawn_interactive_markdown_with_args(
                                     if let Ok(form_json) = serde_json::to_string(&initial_vars) {
                                         cmd.env(bashmenu_core::UI_RPC_FORM_JSON_ENV, form_json);
                                     }
+                                    if let Ok(vars_json) = serde_json::to_string(&frontmatter.vars)
+                                    {
+                                        cmd.env(bashmenu_core::UI_RPC_VARS_JSON_ENV, vars_json);
+                                    }
+                                    for (k, v) in &frontmatter.vars {
+                                        if let Some(env_key) = bashmenu_core::var_name_to_env_key(k)
+                                        {
+                                            let safe_val = if v.contains('\0') {
+                                                v.replace('\0', "")
+                                            } else {
+                                                v.clone()
+                                            };
+                                            cmd.env(env_key, safe_val);
+                                        }
+                                    }
                                     for (k, v) in &initial_vars {
                                         if is_valid_bash_identifier(k) {
                                             cmd.env(k, v);

@@ -55,6 +55,10 @@ jobs:
           DOCS_ONLY="true"
           while IFS= read -r file; do
             case "$file" in
+              defaults/imh/*)
+                DOCS_ONLY="false"
+                break
+                ;;
               *.md|*.txt|assets/bashmenu.1|assets/images/*|docs/*|assets/docs/*)
                 ;;
               *)
@@ -101,6 +105,10 @@ jobs:
       - name: Run Tests
         if: needs.detect-changes.outputs.docs_only != 'true'
         run: cargo test --workspace --verbose
+
+      - name: Validate Bundled IMH Documents
+        if: needs.detect-changes.outputs.docs_only != 'true'
+        run: cargo run --bin ymlcheck -- --imh defaults/imh/*.md defaults/imh/*.html
 
       - name: Clippy Linter
         if: needs.detect-changes.outputs.docs_only != 'true'
