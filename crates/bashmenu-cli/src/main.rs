@@ -4863,7 +4863,8 @@ fn main() -> Result<()> {
                                                     | crossterm::event::KeyModifiers::CONTROL,
                                             ) && menu_view.stack_depth() > 1
                                         }
-                                        _ => false,
+                                        _ => menu_view
+                                            .arrow_key_will_transition(key.code, key.modifiers),
                                     };
                                     if will_transition {
                                         let eff = TransitionEffect::parse(

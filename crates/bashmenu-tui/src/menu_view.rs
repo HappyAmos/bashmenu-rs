@@ -1204,24 +1204,44 @@ impl MenuView {
         self.gutter_hover.handle_interaction();
         let has_alt = modifiers.contains(KeyModifiers::ALT);
         let has_ctrl = modifiers.contains(KeyModifiers::CONTROL);
-        let is_horizontal_carousel =
-            self.layout.menu_scroll_mode() == ScrollMode::HorizontalCarousel;
+        let is_horizontal_carousel = self.is_horizontal_carousel();
+        let is_rtl = self.is_rtl();
         match code {
             KeyCode::Up if !has_alt && !has_ctrl => {
-                self.move_up();
-                MenuAction::None
+                if is_horizontal_carousel {
+                    self.go_back_submenu_only()
+                } else {
+                    self.move_up();
+                    MenuAction::None
+                }
             }
             KeyCode::Down if !has_alt && !has_ctrl => {
-                self.move_down();
-                MenuAction::None
+                if is_horizontal_carousel {
+                    self.enter_child_menu_only()
+                } else {
+                    self.move_down();
+                    MenuAction::None
+                }
             }
-            KeyCode::Left if is_horizontal_carousel && !has_alt && !has_ctrl => {
-                self.move_up();
-                MenuAction::None
+            KeyCode::Left if !has_alt && !has_ctrl => {
+                if is_horizontal_carousel {
+                    self.move_up();
+                    MenuAction::None
+                } else if is_rtl {
+                    self.enter_child_menu_only()
+                } else {
+                    self.go_back_submenu_only()
+                }
             }
-            KeyCode::Right if is_horizontal_carousel && !has_alt && !has_ctrl => {
-                self.move_down();
-                MenuAction::None
+            KeyCode::Right if !has_alt && !has_ctrl => {
+                if is_horizontal_carousel {
+                    self.move_down();
+                    MenuAction::None
+                } else if is_rtl {
+                    self.go_back_submenu_only()
+                } else {
+                    self.enter_child_menu_only()
+                }
             }
             KeyCode::Home => {
                 let level = self.current_level_mut();
@@ -1899,6 +1919,115 @@ impl MenuView {
                 }
                 MenuAction::Execute(Box::new(item))
             }
+        }
+    }
+
+    /// Returns `true` when the active layout resolves to right-to-left direction.
+    pub fn is_rtl(&self) -> bool {
+        self.layout
+            .effective_dir(bashmenu_core::active_locale_dir())
+            == TextDir::Rtl
+    }
+
+    /// Returns `true` when the active layout uses horizontal carousel scrolling.
+    pub fn is_horizontal_carousel(&self) -> bool {
+        self.layout.menu_scroll_mode() == ScrollMode::HorizontalCarousel
+    }
+
+    /// Returns `true` if the currently selected item descends into a child menu
+    /// (inline submenu, linked external menu, or notebook).
+    pub fn selected_is_child_menu(&self) -> bool {
+        let Some(item) = self.selected_item() else {
+            return false;
+        };
+        if item.r#type == MenuItemType::Submenu || item.submenu.is_some() {
+            return true;
+        }
+        match item.r#type {
+            MenuItemType::Menu | MenuItemType::Notebook => true,
+            MenuItemType::Other(ref s) if s == "menu" || s == "notebook" => true,
+            MenuItemType::Builtin
+            | MenuItemType::NotebookNote
+            | MenuItemType::NotebookEmpty
+            | MenuItemType::Back
+            | MenuItemType::Exit
+            | MenuItemType::ThemeSelector
+            | MenuItemType::LayoutPicker
+            | MenuItemType::NoteLayoutPicker => false,
+            MenuItemType::Other(ref s)
+                if matches!(
+                    s.as_str(),
+                    "notebook_note"
+                        | "notebook_empty"
+                        | "shortcuts_editor"
+                        | "shortcutedit"
+                        | "theme_selector"
+                        | "back"
+                ) =>
+            {
+                false
+            }
+            _ => {
+                item.action
+                    .as_deref()
+                    .and_then(bashmenu_core::extract_menu_macro_path)
+                    .is_some()
+                    || item
+                        .command
+                        .as_deref()
+                        .and_then(bashmenu_core::extract_menu_macro_path)
+                        .is_some()
+            }
+        }
+    }
+
+    /// Returns `true` when an unmodified arrow key will synchronously push or pop
+    /// an inline submenu level (used to trigger the submenu exit transition beforehand).
+    pub fn arrow_key_will_transition(&self, code: KeyCode, modifiers: KeyModifiers) -> bool {
+        if modifiers.intersects(KeyModifiers::ALT | KeyModifiers::CONTROL) {
+            return false;
+        }
+        let has_inline_submenu = self
+            .selected_item()
+            .is_some_and(|item| item.submenu.is_some());
+        let can_pop = self.stack.len() > 1;
+        if self.is_horizontal_carousel() {
+            match code {
+                KeyCode::Up => can_pop,
+                KeyCode::Down => has_inline_submenu,
+                _ => false,
+            }
+        } else if self.is_rtl() {
+            match code {
+                KeyCode::Right => can_pop,
+                KeyCode::Left => has_inline_submenu,
+                _ => false,
+            }
+        } else {
+            match code {
+                KeyCode::Left => can_pop,
+                KeyCode::Right => has_inline_submenu,
+                _ => false,
+            }
+        }
+    }
+
+    /// Pops the active submenu level if nested inside a submenu, or does nothing at the root menu.
+    fn go_back_submenu_only(&mut self) -> MenuAction {
+        if self.stack.len() > 1 {
+            self.stack.pop();
+            self.marquee_tracker.reset();
+        }
+        MenuAction::None
+    }
+
+    /// Activates the selected item only if it descends into a child menu
+    /// (inline submenu, linked external menu, or notebook).
+    fn enter_child_menu_only(&mut self) -> MenuAction {
+        if self.selected_is_child_menu() {
+            self.activate_selected()
+        } else {
+            MenuAction::None
         }
     }
 
@@ -7629,5 +7758,163 @@ mod tests {
             "Expected #plugins to render near the bottom below #spacer, got y={:?}",
             plugin_y
         );
+    }
+
+    #[test]
+    fn test_arrow_key_submenu_navigation_vertical_ltr_rtl_and_horizontal() {
+        let make_schema = || MenuSchema {
+            title: "Root".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "Run Cmd".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo hi".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Child Submenu".to_string(),
+                    r#type: MenuItemType::Submenu,
+                    submenu: Some(bashmenu_core::Submenu {
+                        title: "Child".to_string(),
+                        items: vec![MenuItem {
+                            label: "Leaf".to_string(),
+                            r#type: MenuItemType::Command,
+                            command: Some("echo leaf".to_string()),
+                            ..Default::default()
+                        }],
+                    }),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Linked Menu".to_string(),
+                    r#type: MenuItemType::Menu,
+                    action: Some("other.mnu".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Macro Linked".to_string(),
+                    r#type: MenuItemType::Command,
+                    action: Some("{menu:macro.mnu}".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Notes".to_string(),
+                    r#type: MenuItemType::Notebook,
+                    file: Some("notes.yml".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        // 1. Vertical LTR
+        let mut view = MenuView::new(
+            make_schema(),
+            ResolvedThemeStyles::default(),
+            false,
+            String::new(),
+        );
+        assert_eq!(view.stack_depth(), 1);
+        // Left at root is a no-op (does not emit MenuAction::Back / quit)
+        assert!(!view.arrow_key_will_transition(KeyCode::Left, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Left), MenuAction::None));
+        assert_eq!(view.stack_depth(), 1);
+        // Right on a plain command is a no-op
+        assert!(!view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Right), MenuAction::None));
+        // Move to inline submenu and enter with Right
+        view.handle_key(KeyCode::Down);
+        assert!(view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Right), MenuAction::None));
+        assert_eq!(view.stack_depth(), 2);
+        // Go back with Left
+        assert!(view.arrow_key_will_transition(KeyCode::Left, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Left), MenuAction::None));
+        assert_eq!(view.stack_depth(), 1);
+        // Linked menu (MenuItemType::Menu) opens on Right without inline pre-transition
+        view.handle_key(KeyCode::Down);
+        assert!(!view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(
+            view.handle_key(KeyCode::Right),
+            MenuAction::OpenExternalMenu(_)
+        ));
+        // Linked menu ({menu:...} macro) opens on Right
+        view.handle_key(KeyCode::Down);
+        assert!(matches!(
+            view.handle_key(KeyCode::Right),
+            MenuAction::OpenExternalMenu(_)
+        ));
+        // Notebook opens on Right
+        view.handle_key(KeyCode::Down);
+        assert!(matches!(
+            view.handle_key(KeyCode::Right),
+            MenuAction::OpenNotebook(_)
+        ));
+
+        // 2. Vertical RTL (Left enters, Right goes back)
+        let rtl_html = include_str!("../../../defaults/layouts/menu-split.html")
+            .replace("<body", "<body dir=\"rtl\"");
+        let rtl_layout = crate::layout::validate_menu_layout_html("rtl-test", &rtl_html).unwrap();
+        let mut rtl_view = MenuView::new(
+            make_schema(),
+            ResolvedThemeStyles::default(),
+            false,
+            String::new(),
+        )
+        .with_layout(rtl_layout);
+        assert!(rtl_view.is_rtl());
+        // Right at root is no-op; Left on command is no-op
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Right),
+            MenuAction::None
+        ));
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Left),
+            MenuAction::None
+        ));
+        // Move to submenu -> Left enters, Right pops back
+        rtl_view.handle_key(KeyCode::Down);
+        assert!(rtl_view.arrow_key_will_transition(KeyCode::Left, KeyModifiers::NONE));
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Left),
+            MenuAction::None
+        ));
+        assert_eq!(rtl_view.stack_depth(), 2);
+        assert!(rtl_view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Right),
+            MenuAction::None
+        ));
+        assert_eq!(rtl_view.stack_depth(), 1);
+
+        // 3. Horizontal carousel (Left/Right move, Down enters, Up goes back)
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_layout =
+            crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html).unwrap();
+        let mut h_view = MenuView::new(
+            make_schema(),
+            ResolvedThemeStyles::default(),
+            false,
+            String::new(),
+        )
+        .with_layout(h_layout);
+        // Up at root is no-op; Down on command is no-op
+        assert!(!h_view.arrow_key_will_transition(KeyCode::Up, KeyModifiers::NONE));
+        assert!(matches!(h_view.handle_key(KeyCode::Up), MenuAction::None));
+        assert!(matches!(h_view.handle_key(KeyCode::Down), MenuAction::None));
+        // Right moves to submenu -> Down enters, Up pops back
+        h_view.handle_key(KeyCode::Right);
+        assert!(h_view.arrow_key_will_transition(KeyCode::Down, KeyModifiers::NONE));
+        assert!(matches!(h_view.handle_key(KeyCode::Down), MenuAction::None));
+        assert_eq!(h_view.stack_depth(), 2);
+        assert!(h_view.arrow_key_will_transition(KeyCode::Up, KeyModifiers::NONE));
+        assert!(matches!(h_view.handle_key(KeyCode::Up), MenuAction::None));
+        assert_eq!(h_view.stack_depth(), 1);
+        // Right moves to linked menu -> Down opens external menu
+        h_view.handle_key(KeyCode::Right);
+        assert!(matches!(
+            h_view.handle_key(KeyCode::Down),
+            MenuAction::OpenExternalMenu(_)
+        ));
     }
 }
