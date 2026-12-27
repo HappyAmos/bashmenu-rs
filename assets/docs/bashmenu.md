@@ -73,6 +73,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-layouts` | — | With `--update`: install updated layouts (`.bak` if modified). |
 | `--update-plugins` | — | With `--update`: install updated plugins (`.bak` if modified). |
 | `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
+| `--update-imh` | — | With `--update`: install updated IMH docs (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
@@ -230,7 +231,9 @@ Customize its layout via `defaults/layouts/modal-clock.html`
 paths:
 
 - **Paths & Environment:** `{home}`, `{config_dir}`, `{defaults_dir}`,
-  `{scripts_dir}`, `{dev_dir}`, `{version}`, `{build}`, `{env:VAR}`
+  `{scripts_dir}`, `{templates_dir}`, `{layouts_dir}`, `{plugins_dir}`,
+  `{imh_dir}`, `{assets_dir}`, `{dev_dir}`, `{version}`, `{build}`,
+  `{env:VAR}`
 - **Configuration:** `{theme}`, `{layout}`, `{layout_file}`,
   `{note_layout}`, `{note_layout_file}`, `{app.<key>}`, `{settings.<key>}`,
   `{user.<key>}`
@@ -254,9 +257,9 @@ paths:
 ## Exporting and Importing Configuration
 
 You can back up or transfer your active configuration directory (YAML
-configs, themes, menus, shortcuts, `layouts/`, `scripts/`, `notebooks/`,
-`wallpapers/`, `locales/`, and personal dictionary) as a standard `.zip`
-archive.
+configs, themes, menus, shortcuts, `layouts/`, `plugins/`, `scripts/`,
+`templates/`, `imh/`, `notebooks/`, `wallpapers/`, `locales/`, and personal
+dictionary) as a standard `.zip` archive.
 
 - **From the command line:** Run `bashmenu --export backup.zip` to package
   your active config directory (honors `--local` and `--repo`; incompatible
@@ -362,17 +365,17 @@ locales, and the manual page without touching your personal configuration files
   switching from a git-clone install.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu, script, layout, plugin & template updates:** Pass `--merge` (or
+- **Menu, script, layout, plugin, template & IMH updates:** Pass `--merge` (or
   `--merge-menu`) to interactively merge new default menu entries into
   `bashmenu.mnu`, or `--update-menu` to replace `bashmenu.mnu` with the latest
   template (saving a `.bak` backup first). Pass `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, or `--update-templates` to install
-  staged upstream updates into
-  `~/.config/bashmenu/{scripts,layouts,plugins,templates}/` (saving a `.bak`
-  backup if a local copy was modified or untracked, setting `+x` on `*.sh`
-  inside `plugins/`; otherwise pending changes are staged under `.updates/`
-  via `.upstream-hashes` without overwriting your files, including during
-  `--binaries-only`). Add `-y` / `--yes` to skip confirmation prompts.
+  `--update-layouts`, `--update-plugins`, `--update-templates`, or
+  `--update-imh` to install staged upstream updates into
+  `~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/` (saving a
+  `.bak` backup if a local copy was modified or untracked, setting `+x` on
+  `*.sh` inside `plugins/`; otherwise pending changes are staged under
+  `.updates/` via `.upstream-hashes` without overwriting your files, including
+  during `--binaries-only`). Add `-y` / `--yes` to skip confirmation prompts.
 
 `bashmenu` automatically detects how it was installed so it does not clobber
 local checkouts or fight system package managers:
@@ -390,10 +393,11 @@ local checkouts or fight system package managers:
 
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
 `install.sh --update-scripts`, `install.sh --update-layouts`,
-`install.sh --update-plugins`, `install.sh --update-templates`, and
-`get.sh --weekly` / `--stable`, `--nightly`, `--testing`, `--binaries-only`,
-`--update-scripts`, `--update-layouts`, `--update-plugins`, and
-`--update-templates` expose the same update behavior.
+`install.sh --update-plugins`, `install.sh --update-templates`,
+`install.sh --update-imh`, and `get.sh --weekly` / `--stable`, `--nightly`,
+`--testing`, `--binaries-only`, `--update-scripts`, `--update-layouts`,
+`--update-plugins`, `--update-templates`, and `--update-imh` expose the same
+update behavior.
 `get.sh` automatically retries transient network or CDN failures (`curl --retry
 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 

@@ -149,3 +149,46 @@ and remove cleanly:
   on install. Verify SHA-256 checksums on registry bundles, inspect
   `plugin.yml` and review plugin scripts directly in `bmpager`, and require an
   explicit "Trust & Enable" user confirmation before executing anything.
+
+---
+
+## 6. `ymlcheck --imh` Validator & Polyglot Script Linting
+
+Extend `ymlcheck` with dedicated validation for Interactive Markdown/HTML
+(`[IMH]`) documents so broken frontmatter, dangling IDs, layout traps, and
+script syntax errors are caught before runtime:
+
+- **Auto-detection & CLI flags:** Add `--imh` mode (plus auto-detection for
+  `.md`/`.html` files containing `interactive: true` or
+  `#!/usr/bin/env -S bashmenu --imh`) and `--no-lint-scripts` to skip external
+  linters when only fast schema and structure checks are wanted.
+- **Native pass (always on, zero external dependencies):**
+  - Validate YAML frontmatter syntax, known keys, `width`/`height`/`refresh`
+    values, and verify `refresh_action:` targets a defined script ID.
+  - Detect duplicate script IDs, page/section IDs, and form control IDs
+    (`input`/`radio`/`checkbox`).
+  - Verify cross-references (`{run:}`, `<button action="...">`, and
+    `refresh_action:` target a defined script ID; `<a href="#...">` and
+    `goto=` target a defined page/section ID).
+  - Check HTML/layout tag balance (`<section>`, `<row>`, `<col>`, `<fieldset>`,
+    `<script>`), known parser traps (such as `<a href="#...">` nested inside
+    `<center>`), unclosed or mismatched BBCode tags, and empty script blocks.
+- **Polyglot script linting pass (safe no-exec checks & source line maps):**
+  Use a table-driven dispatcher across IMH's supported script languages,
+  skipping gracefully (non-failing) whenever an optional linter is not
+  installed:
+  - `bash` / `sh` / `shell` / `dash` / `ksh` / `zsh`: `<shell> -n` and
+    `shellcheck -s <dialect> -f json -`, prepending a virtual preamble with
+    `BASHMENU_*` and parsed form control IDs so `SC2154` catches real typos
+    without false positives on IMH runtime variables, then remapping reported
+    line numbers back to the source `.md`/`.html` file.
+  - `python` / `python3` / `py`: pure-AST `ast.parse` (plus optional `ruff`).
+  - `node` / `js` / `javascript`: `node --check`.
+  - `php`: `php -l`.
+  - `lua`: `luac -p` (plus optional `luacheck`).
+  - `ruby` / `rb`: `ruby -c`.
+  - `fish`: `fish --no-execute`.
+  - `perl`: `perlcritic` (pure-AST via PPI); gate `perl -c` behind an explicit
+    opt-in flag because `perl -c` executes `BEGIN` and `use` blocks.
+- **CI integration:** Run `ymlcheck --imh defaults/imh/*` in GitHub Actions so
+  broken bundled IMH documents fail CI automatically.

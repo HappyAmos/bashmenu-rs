@@ -189,8 +189,10 @@ and `text="..."` / `label="..."`.
 <a id="html-frontend"></a>
 ## HTML Form & Layout Frontend
 
-`[IMH]` also accepts native `.html` documents (see `assets/imh_demo.html` in
-the repository) with semantic layout and form elements:
+`[IMH]` also accepts native `.html` documents (see
+`defaults/imh/imh_demo.html` in the repository, synced to
+`~/.config/bashmenu/imh/` / `{imh}` with `--update-imh`) with semantic layout
+and form elements:
 
 - `<section id="..." title="...">` for multi-page navigation.
 - `<form>`, `<fieldset>`, `<row>`, `<col>`, alignment attributes, and
@@ -207,7 +209,8 @@ the repository) with semantic layout and form elements:
   real Markdown links (such as `[red](https://example.com)`) stay intact.
   Non-breaking spaces (`\u{00A0}`) are preserved as non-breakable characters
   for columnar alignment.
-- Full-screen experimental dashboards in `assets/`: `dashboard_classic.html`
+- Full-screen experimental dashboards in `defaults/imh/` (synced to `{imh}` /
+  `~/.config/bashmenu/imh/` via `--update-imh`): `dashboard_classic.html`
   (single-page command center), `dashboard_tabs.html` (4-tab console), and
   `dashboard_compact.md` (single-page Markdown snapshot).
 
