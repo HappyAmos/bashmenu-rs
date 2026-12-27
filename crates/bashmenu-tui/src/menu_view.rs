@@ -1934,12 +1934,12 @@ impl MenuView {
         self.layout.menu_scroll_mode() == ScrollMode::HorizontalCarousel
     }
 
-    /// Returns `true` if the currently selected item descends into a child menu
+    /// Returns `true` if `item` descends into a child menu
     /// (inline submenu, linked external menu, or notebook).
-    pub fn selected_is_child_menu(&self) -> bool {
-        let Some(item) = self.selected_item() else {
+    pub fn is_child_menu_item(item: &MenuItem) -> bool {
+        if item.is_divider() {
             return false;
-        };
+        }
         if item.r#type == MenuItemType::Submenu || item.submenu.is_some() {
             return true;
         }
@@ -1979,6 +1979,12 @@ impl MenuView {
                         .is_some()
             }
         }
+    }
+
+    /// Returns `true` if the currently selected item descends into a child menu
+    /// (inline submenu, linked external menu, or notebook).
+    pub fn selected_is_child_menu(&self) -> bool {
+        self.selected_item().is_some_and(Self::is_child_menu_item)
     }
 
     /// Returns `true` when an unmodified arrow key will synchronously push or pop
@@ -4939,7 +4945,7 @@ impl MenuView {
         let prefix_w = visible_text_len(indicator)
             + visible_text_len(&icon_slot)
             + visible_text_len(&shortcut);
-        let is_submenu = item.r#type == MenuItemType::Submenu || item.submenu.is_some();
+        let is_submenu = Self::is_child_menu_item(item);
         let submenu_w = if is_submenu { 3 } else { 0 };
         let avail_for_content = ctx.avail_w.saturating_sub(prefix_w + submenu_w);
 
@@ -5298,7 +5304,7 @@ impl MenuView {
             String::new()
         };
 
-        let is_submenu = item.r#type == MenuItemType::Submenu || item.submenu.is_some();
+        let is_submenu = Self::is_child_menu_item(item);
         let submenu_str = if is_submenu { " »" } else { "" };
 
         // Reserve 1-cell breathing room on left & right of each pill
@@ -7916,5 +7922,74 @@ mod tests {
             h_view.handle_key(KeyCode::Down),
             MenuAction::OpenExternalMenu(_)
         ));
+    }
+
+    #[test]
+    fn test_child_menu_chevron_renders_for_submenus_linked_menus_and_notebooks() {
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "PlainCmd".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo hi".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "SubNode".to_string(),
+                    r#type: MenuItemType::Submenu,
+                    submenu: Some(bashmenu_core::Submenu {
+                        title: "Sub".to_string(),
+                        items: vec![],
+                    }),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "LinkedNode".to_string(),
+                    r#type: MenuItemType::Menu,
+                    action: Some("other.mnu".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "MacroLink".to_string(),
+                    r#type: MenuItemType::Command,
+                    action: Some("{menu:other.mnu}".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "NotesNode".to_string(),
+                    r#type: MenuItemType::Notebook,
+                    file: Some("notes.yml".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new());
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let lines: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+                    .collect()
+            })
+            .collect();
+
+        let line_for = |label: &str| {
+            lines
+                .iter()
+                .find(|l| l.contains(label))
+                .unwrap_or_else(|| panic!("Expected rendered line containing {label}"))
+        };
+
+        assert!(!line_for("PlainCmd").contains('»'));
+        assert!(line_for("SubNode").contains('»'));
+        assert!(line_for("LinkedNode").contains('»'));
+        assert!(line_for("MacroLink").contains('»'));
+        assert!(line_for("NotesNode").contains('»'));
     }
 }
