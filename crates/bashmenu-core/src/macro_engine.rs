@@ -1544,6 +1544,18 @@ impl LocalClockNow {
             .unwrap_or("");
         format!("{}, {} {:02}, {:04}", dow, mon, self.day, self.year)
     }
+
+    /// Formats a compact date string (`"Dec 27"`) for narrow-pane fallbacks.
+    pub fn format_short_date_line(&self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let mon = MONTHS
+            .get(self.month.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or("");
+        format!("{} {:02}", mon, self.day)
+    }
 }
 
 /// Converts a Unix timestamp (seconds) plus a fixed UTC offset (seconds) into [`LocalClockNow`].
@@ -1732,6 +1744,108 @@ pub fn is_valid_timezone(tz: &str) -> bool {
     read_tzif_bytes(trimmed)
         .and_then(|bytes| parse_tzif_offset_at(&bytes, 0))
         .is_some()
+}
+
+/// Live display metadata for a resolved clock timezone (DST-aware).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimezoneDisplayInfo {
+    /// Current UTC offset in seconds (e.g. `-18000` for `UTC-5`, `19800` for `UTC+5:30`).
+    pub offset_secs: i32,
+    /// Human-readable UTC offset tag (e.g. `"UTC"`, `"UTC-5"`, `"UTC+5:30"`).
+    pub offset_label: String,
+    /// Auto-derived place name (e.g. `"New York"` for `"America/New_York"`,
+    /// `"Local"` for local time, or `""` for fixed offsets like `"UTC"` / `"UTC-5"`).
+    pub place_name: String,
+    /// `true` when an explicit non-local timezone was requested.
+    pub is_explicit_tz: bool,
+}
+
+/// Formats a UTC offset in seconds as `"UTC"`, `"UTC±H"`, or `"UTC±H:MM"`.
+pub fn format_utc_offset(offset_secs: i32) -> String {
+    if offset_secs == 0 {
+        return "UTC".to_string();
+    }
+    let sign = if offset_secs < 0 { '-' } else { '+' };
+    let abs = offset_secs.unsigned_abs();
+    let hours = abs / 3600;
+    let mins = (abs % 3600) / 60;
+    if mins == 0 {
+        format!("UTC{sign}{hours}")
+    } else {
+        format!("UTC{sign}{hours}:{mins:02}")
+    }
+}
+
+/// Returns the system's current local UTC offset in seconds (via `localtime_r`
+/// on Unix, or `0` on non-Unix targets).
+fn current_local_utc_offset_secs() -> i32 {
+    #[cfg(unix)]
+    {
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        let tm_ptr = unsafe { libc::localtime_r(&now, tm.as_mut_ptr()) };
+        if !tm_ptr.is_null() {
+            let tm = unsafe { tm.assume_init() };
+            return tm.tm_gmtoff as i32;
+        }
+    }
+    0
+}
+
+/// Resolves live DST-aware display metadata for a clock timezone specification.
+pub fn resolve_timezone_display_info(tz: Option<&str>) -> TimezoneDisplayInfo {
+    let Some(spec) = tz.map(str::trim).filter(|s| !s.is_empty()) else {
+        let offset_secs = current_local_utc_offset_secs();
+        return TimezoneDisplayInfo {
+            offset_secs,
+            offset_label: format_utc_offset(offset_secs),
+            place_name: "Local".to_string(),
+            is_explicit_tz: false,
+        };
+    };
+    if spec.eq_ignore_ascii_case("auto") || spec.eq_ignore_ascii_case("local") {
+        let offset_secs = current_local_utc_offset_secs();
+        return TimezoneDisplayInfo {
+            offset_secs,
+            offset_label: format_utc_offset(offset_secs),
+            place_name: "Local".to_string(),
+            is_explicit_tz: false,
+        };
+    }
+    if let Some(offset_secs) = parse_fixed_tz_offset_secs(spec) {
+        return TimezoneDisplayInfo {
+            offset_secs,
+            offset_label: format_utc_offset(offset_secs),
+            place_name: String::new(),
+            is_explicit_tz: true,
+        };
+    }
+    let unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if let Some(bytes) = read_tzif_bytes(spec) {
+        if let Some(offset_secs) = parse_tzif_offset_at(&bytes, unix_secs) {
+            let place_name = spec
+                .rsplit('/')
+                .next()
+                .unwrap_or(spec)
+                .replace('_', " ");
+            return TimezoneDisplayInfo {
+                offset_secs,
+                offset_label: format_utc_offset(offset_secs),
+                place_name,
+                is_explicit_tz: true,
+            };
+        }
+    }
+    let offset_secs = current_local_utc_offset_secs();
+    TimezoneDisplayInfo {
+        offset_secs,
+        offset_label: format_utc_offset(offset_secs),
+        place_name: "Local".to_string(),
+        is_explicit_tz: false,
+    }
 }
 
 /// Queries the current date/time in the requested timezone (`None` / `"auto"` / `"local"`

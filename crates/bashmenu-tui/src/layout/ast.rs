@@ -30,12 +30,18 @@ pub struct Padding {
     pub left: u16,
 }
 
+/// Splits a multi-token HTML layout attribute value on ASCII whitespace,
+/// commas, or semicolons, ignoring empty segments.
+pub(crate) fn split_attr_tokens(raw: &str) -> impl Iterator<Item = &str> {
+    raw.split(|c: char| c.is_ascii_whitespace() || c == ',' || c == ';')
+        .filter(|s| !s.is_empty())
+}
+
 impl Padding {
-    /// Parses 1, 2, or 4 space-separated unsigned integers (`top [right
-    /// [bottom left]]`).
+    /// Parses 1, 2, or 4 unsigned integers separated by whitespace, commas, or
+    /// semicolons (`top [right [bottom left]]`).
     pub fn parse(raw: &str) -> Option<Self> {
-        let vals: Vec<u16> = raw
-            .split_whitespace()
+        let vals: Vec<u16> = split_attr_tokens(raw)
             .map(|tok| tok.parse::<u16>().ok())
             .collect::<Option<Vec<_>>>()?;
         match vals.as_slice() {
@@ -88,7 +94,21 @@ pub enum BorderSpec {
     None,
 }
 
-/// Optional border or horizontal separator style for an individual `<tbody>` section.
+/// Line-drawing glyph style for per-section or per-cell borders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SectionBorderStyle {
+    /// Active theme's border glyphs (`border="theme"` or omitted style).
+    #[default]
+    Theme,
+    /// Single-line Unicode glyphs (`┌─┐│└┘`).
+    Single,
+    /// Double-line Unicode glyphs (`╔═╗║╚╝`).
+    Double,
+    /// Rounded single-line Unicode glyphs (`╭─╮│╰╯`).
+    Rounded,
+}
+
+/// Optional border or edge separator style for an individual `<tbody>` section or `<td>` cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SectionBorder {
     /// No per-section border (default).
@@ -110,6 +130,103 @@ pub enum SectionBorder {
     Left,
     /// Single vertical line drawn along the right edge (`border="right"`).
     Right,
+    /// Arbitrary subset of border edges with an explicit or themed line style
+    /// (e.g. `border="top, bottom"`, `border="top bottom right"`, `border="double; top; bottom"`).
+    Edges {
+        style: SectionBorderStyle,
+        top: bool,
+        bottom: bool,
+        left: bool,
+        right: bool,
+    },
+}
+
+impl SectionBorder {
+    /// Returns `(top, bottom, left, right)` edge presence flags.
+    pub const fn edges(self) -> (bool, bool, bool, bool) {
+        match self {
+            Self::None => (false, false, false, false),
+            Self::Theme | Self::Single | Self::Double | Self::Rounded => (true, true, true, true),
+            Self::Top => (true, false, false, false),
+            Self::Bottom => (false, true, false, false),
+            Self::Left => (false, false, true, false),
+            Self::Right => (false, false, false, true),
+            Self::Edges {
+                top,
+                bottom,
+                left,
+                right,
+                ..
+            } => (top, bottom, left, right),
+        }
+    }
+
+    /// Returns the line style to use for this border.
+    pub const fn style(self) -> SectionBorderStyle {
+        match self {
+            Self::Single => SectionBorderStyle::Single,
+            Self::Double => SectionBorderStyle::Double,
+            Self::Rounded => SectionBorderStyle::Rounded,
+            Self::Edges { style, .. } => style,
+            Self::None | Self::Theme | Self::Top | Self::Bottom | Self::Left | Self::Right => {
+                SectionBorderStyle::Theme
+            }
+        }
+    }
+
+    /// Canonicalizes an edge mask and style into the minimal [`SectionBorder`] variant.
+    pub const fn from_edges(
+        style: SectionBorderStyle,
+        top: bool,
+        bottom: bool,
+        left: bool,
+        right: bool,
+    ) -> Self {
+        match (style, top, bottom, left, right) {
+            (_, false, false, false, false) => Self::None,
+            (SectionBorderStyle::Theme, true, true, true, true) => Self::Theme,
+            (SectionBorderStyle::Single, true, true, true, true) => Self::Single,
+            (SectionBorderStyle::Double, true, true, true, true) => Self::Double,
+            (SectionBorderStyle::Rounded, true, true, true, true) => Self::Rounded,
+            (SectionBorderStyle::Theme, true, false, false, false) => Self::Top,
+            (SectionBorderStyle::Theme, false, true, false, false) => Self::Bottom,
+            (SectionBorderStyle::Theme, false, false, true, false) => Self::Left,
+            (SectionBorderStyle::Theme, false, false, false, true) => Self::Right,
+            _ => Self::Edges {
+                style,
+                top,
+                bottom,
+                left,
+                right,
+            },
+        }
+    }
+
+    /// Returns `true` if the top edge is drawn.
+    pub const fn has_top(self) -> bool {
+        self.edges().0
+    }
+
+    /// Returns `true` if the bottom edge is drawn.
+    pub const fn has_bottom(self) -> bool {
+        self.edges().1
+    }
+
+    /// Returns `true` if the left edge is drawn.
+    pub const fn has_left(self) -> bool {
+        self.edges().2
+    }
+
+    /// Returns `true` if the right edge is drawn.
+    pub const fn has_right(self) -> bool {
+        self.edges().3
+    }
+
+    /// Returns `true` if all four edges are drawn.
+    pub const fn is_full_box(self) -> bool {
+        let (t, b, l, r) = self.edges();
+        t && b && l && r
+    }
 }
 
 /// Ordered logical slot inside a `<tbody id="menu">` item row (`<td data-slot="...">`).
@@ -435,6 +552,95 @@ pub struct BodyDef {
 }
 
 /// Metadata for an `<object type="clock" ... />` widget discovered in a [`LayoutTemplate`].
+/// Placement of the optional `<object type="clock" />` label relative to the digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClockLabelPos {
+    /// Combined with the date line (`Sun, Dec 27, 2026 • Eastern (UTC-5)`),
+    /// or alone underneath the digits when `date="false"`.
+    #[default]
+    Inline,
+    /// Dedicated 1-row header above the clock digits.
+    Top,
+    /// Dedicated 1-row footer below the date line (or below the digits if `date="false"`).
+    Bottom,
+    /// Vertically centered to the left of the clock block.
+    Left,
+    /// Vertically centered to the right of the clock block.
+    Right,
+    /// Logical start side (`Left` in LTR, `Right` in RTL).
+    Start,
+    /// Logical end side (`Right` in LTR, `Left` in RTL).
+    End,
+}
+
+impl ClockLabelPos {
+    /// All canonical string values accepted by `label-pos="..."`.
+    pub const ALL_NAMES: [&'static str; 7] = [
+        "inline", "top", "bottom", "left", "right", "start", "end",
+    ];
+
+    /// Parses a `label-pos` attribute value (case-insensitive).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "inline" => Some(Self::Inline),
+            "top" | "above" => Some(Self::Top),
+            "bottom" | "below" => Some(Self::Bottom),
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "start" => Some(Self::Start),
+            "end" => Some(Self::End),
+            _ => None,
+        }
+    }
+
+    /// Returns the canonical lowercase name for this placement.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inline => "inline",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Start => "start",
+            Self::End => "end",
+        }
+    }
+}
+
+/// Controls whether a clock widget appends/derives a live timezone tag (`UTC±H`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClockShowTimezone {
+    /// Automatically show timezone info when an explicit non-local `timezone="..."` is set.
+    #[default]
+    Auto,
+    /// Always show timezone info (including for `local` clocks).
+    True,
+    /// Never append `(UTC±H)` or auto-derive a timezone label.
+    False,
+}
+
+impl ClockShowTimezone {
+    /// Parses a `show-timezone` attribute value (case-insensitive).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "true" | "1" | "yes" => Some(Self::True),
+            "false" | "0" | "no" => Some(Self::False),
+            _ => None,
+        }
+    }
+
+    /// Returns the canonical lowercase string (`"auto"`, `"true"`, `"false"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::True => "true",
+            Self::False => "false",
+        }
+    }
+}
+
+/// Metadata for a `<object type="clock" ... />` widget discovered in a [`LayoutTemplate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClockWidgetMeta {
     /// Resolved clock identifier (`id="..."` lowercased, or `"clock"` / `"clock_N"`).
@@ -455,6 +661,12 @@ pub struct ClockWidgetMeta {
     pub default_color_token: String,
     /// HTML default timezone (`"local"`, `"UTC"`, `"UTC-5"`, `"America/New_York"`, etc.).
     pub default_timezone: Option<String>,
+    /// HTML default custom label (`label="..."`), if specified.
+    pub default_label: Option<String>,
+    /// HTML default `show-timezone` mode (`"auto"`, `"true"`, `"false"`).
+    pub default_show_timezone: String,
+    /// HTML default `label-pos` placement (`"inline"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"start"`, `"end"`).
+    pub default_label_pos: String,
 }
 
 /// Metadata for a tintable HTML region discovered in a [`LayoutTemplate`].
@@ -730,6 +942,26 @@ impl LayoutTemplate {
                                     .map(|s| s.trim())
                                     .filter(|s| !s.is_empty())
                                     .map(str::to_string);
+                                let default_label = cell
+                                    .object_attrs
+                                    .get("label")
+                                    .map(|s| s.trim())
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string);
+                                let default_show_timezone = cell
+                                    .object_attrs
+                                    .get("show-timezone")
+                                    .and_then(|s| ClockShowTimezone::parse(s))
+                                    .unwrap_or_default()
+                                    .as_str()
+                                    .to_string();
+                                let default_label_pos = cell
+                                    .object_attrs
+                                    .get("label-pos")
+                                    .and_then(|s| ClockLabelPos::parse(s))
+                                    .unwrap_or_default()
+                                    .as_str()
+                                    .to_string();
                                 out.push(ClockWidgetMeta {
                                     id,
                                     default_format,
@@ -740,6 +972,9 @@ impl LayoutTemplate {
                                     default_align,
                                     default_color_token,
                                     default_timezone,
+                                    default_label,
+                                    default_show_timezone,
+                                    default_label_pos,
                                 });
                             }
                             collect(&cell.children, out);

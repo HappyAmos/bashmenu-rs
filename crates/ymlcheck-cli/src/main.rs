@@ -640,6 +640,22 @@ fn validate_theme_file(path: &Path) -> bool {
                         ));
                     }
                 }
+                if let Some(stz) = &wc.show_timezone {
+                    if bashmenu_tui::ClockShowTimezone::parse(stz).is_none() {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.show-timezone': Invalid value '{}' (expected 'auto', 'true', or 'false')",
+                            name, clock_id, stz
+                        ));
+                    }
+                }
+                if let Some(lp) = &wc.label_pos {
+                    if bashmenu_tui::ClockLabelPos::parse(lp).is_none() {
+                        errors.push(format!(
+                            "'{}.widget-clocks.{}.label-pos': Invalid value '{}' (expected inline, top, bottom, left, right, start, or end)",
+                            name, clock_id, lp
+                        ));
+                    }
+                }
             }
         }
 

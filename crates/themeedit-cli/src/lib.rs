@@ -3055,6 +3055,9 @@ impl ThemeEditorState {
                         default_align: "left".to_string(),
                         default_color_token: "accent".to_string(),
                         default_timezone: None,
+                        default_label: None,
+                        default_show_timezone: "auto".to_string(),
+                        default_label_pos: "inline".to_string(),
                     });
                 }
             }
@@ -3117,6 +3120,9 @@ impl ThemeEditorState {
                 ("Align", "align"),
                 ("Color Token", "color-token"),
                 ("Timezone", "timezone"),
+                ("Label", "label"),
+                ("Show Timezone", "show-timezone"),
+                ("Label Position", "label-pos"),
             ] {
                 self.tokens.push(TokenItem {
                     label: label.to_string(),
@@ -3510,6 +3516,9 @@ impl ThemeEditorState {
             "align" => wc.align.clone(),
             "color-token" => wc.color_token.clone(),
             "timezone" => wc.timezone.clone(),
+            "label" => wc.label.clone(),
+            "show-timezone" => wc.show_timezone.clone(),
+            "label-pos" => wc.label_pos.clone(),
             _ => None,
         }
     }
@@ -3532,6 +3541,14 @@ impl ThemeEditorState {
                     .unwrap_or("local")
                     .to_string(),
             ),
+            "label" => Some(
+                cw.default_label
+                    .as_deref()
+                    .unwrap_or("(auto)")
+                    .to_string(),
+            ),
+            "show-timezone" => Some(cw.default_show_timezone.clone()),
+            "label-pos" => Some(cw.default_label_pos.clone()),
             _ => None,
         }
     }
@@ -3564,6 +3581,9 @@ impl ThemeEditorState {
                     "align" => entry.align = Some(v.to_string()),
                     "color-token" => entry.color_token = Some(v.to_string()),
                     "timezone" => entry.timezone = Some(v.to_string()),
+                    "label" => entry.label = Some(v.to_string()),
+                    "show-timezone" => entry.show_timezone = Some(v.to_string()),
+                    "label-pos" => entry.label_pos = Some(v.to_string()),
                     _ => {}
                 }
                 if entry.is_empty() {
@@ -3586,6 +3606,9 @@ impl ThemeEditorState {
                             "align" => entry.align = None,
                             "color-token" => entry.color_token = None,
                             "timezone" => entry.timezone = None,
+                            "label" => entry.label = None,
+                            "show-timezone" => entry.show_timezone = None,
+                            "label-pos" => entry.label_pos = None,
                             _ => {}
                         }
                         if entry.is_empty() {
@@ -3664,6 +3687,11 @@ impl ThemeEditorState {
                     "footer",
                 ],
                 "accent",
+            ),
+            "show-timezone" => cycle_list(&["auto", "true", "false"], "auto"),
+            "label-pos" => cycle_list(
+                &["inline", "top", "bottom", "left", "right", "start", "end"],
+                "inline",
             ),
             _ => return,
         };

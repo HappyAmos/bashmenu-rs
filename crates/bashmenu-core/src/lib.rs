@@ -70,6 +70,7 @@ pub use macro_engine::{
     apply_dir_picker_macros, apply_dir_picker_macros_raw, apply_file_picker_macros,
     apply_file_picker_macros_raw, apply_runtime_mode_args, clear_command_cache,
     current_clock_in_timezone, current_local_clock, detect_color_mode, detect_tty_mode,
+    format_utc_offset, resolve_timezone_display_info, TimezoneDisplayInfo,
     evaluate_color_mode, evaluate_tty_mode, expand_concat_macros, extract_first_message_macro,
     extract_info_macro_path, extract_menu_macro_path, extract_picker_spec, extract_toasts,
     find_info_macro_span, find_menu_macro_span, find_message_macro_span, full_file_location,

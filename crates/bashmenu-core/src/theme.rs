@@ -658,6 +658,23 @@ pub struct WidgetClockConfig {
     /// Timezone override (`"local"`, `"UTC"`, `"UTC-5"`, `"America/New_York"`, etc.).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+
+    /// Optional custom label for the clock (e.g., `"Eastern"`, `"Tokyo HQ"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+
+    /// Controls whether the live UTC offset / auto timezone tag is shown (`"auto"`, `"true"`, `"false"`).
+    #[serde(
+        rename = "show-timezone",
+        default,
+        deserialize_with = "deserialize_opt_string_scalar",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub show_timezone: Option<String>,
+
+    /// Placement of the clock label relative to the digits (`"inline"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"start"`, `"end"`).
+    #[serde(rename = "label-pos", skip_serializing_if = "Option::is_none")]
+    pub label_pos: Option<String>,
 }
 
 impl WidgetClockConfig {
@@ -671,6 +688,30 @@ impl WidgetClockConfig {
             && self.align.is_none()
             && self.color_token.is_none()
             && self.timezone.is_none()
+            && self.label.is_none()
+            && self.show_timezone.is_none()
+            && self.label_pos.is_none()
+    }
+}
+
+/// Deserializes an optional YAML/JSON scalar (string, bool, number, or null)
+/// into `Option<String>` so hand-edited unquoted booleans like `show-timezone: true`
+/// parse cleanly alongside `"auto"`.
+fn deserialize_opt_string_scalar<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    match val {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(s)) => Ok(Some(s)),
+        Some(serde_json::Value::Bool(b)) => Ok(Some(b.to_string())),
+        Some(serde_json::Value::Number(n)) => Ok(Some(n.to_string())),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "expected scalar string/bool/number, got {other}"
+        ))),
     }
 }
 

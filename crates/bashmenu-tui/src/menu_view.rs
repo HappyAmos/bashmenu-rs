@@ -2410,14 +2410,7 @@ impl MenuView {
         let slot_order = self.layout.menu_slot_order();
 
         let border_extra = |border: SectionBorder| -> usize {
-            match border {
-                SectionBorder::Theme
-                | SectionBorder::Single
-                | SectionBorder::Double
-                | SectionBorder::Rounded => 2,
-                SectionBorder::Top | SectionBorder::Bottom => 1,
-                SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
-            }
+            crate::layout::section_border_vertical_overhead(border) as usize
         };
 
         // Recursively normalize section heights so nested <td><table><tbody id="menu">...
@@ -4683,6 +4676,188 @@ impl MenuView {
                     sec_y + 1,
                     avail_w.saturating_sub(4),
                     sec_h.saturating_sub(2),
+                )
+            }
+            SectionBorder::Edges {
+                style,
+                top,
+                bottom,
+                left,
+                right,
+            } => {
+                let v_need = (top as u16) + (bottom as u16);
+                let h_need = ((left as usize) + (right as usize)) * 2;
+                if sec_h <= v_need || avail_w <= h_need {
+                    return (inner_x, sec_y, avail_w, sec_h);
+                }
+                let (tl, tr, bl, br, ht, hb, vl, vr) = match style {
+                    crate::layout::SectionBorderStyle::Single => {
+                        ("┌", "┐", "└", "┘", "─", "─", "│", "│")
+                    }
+                    crate::layout::SectionBorderStyle::Double => {
+                        ("╔", "╗", "╚", "╝", "═", "═", "║", "║")
+                    }
+                    crate::layout::SectionBorderStyle::Rounded => {
+                        ("╭", "╮", "╰", "╯", "─", "─", "│", "│")
+                    }
+                    crate::layout::SectionBorderStyle::Theme => (
+                        if borders.border_top_left.trim().is_empty() {
+                            "┌"
+                        } else {
+                            borders.border_top_left.as_str()
+                        },
+                        if borders.border_top_right.trim().is_empty() {
+                            "┐"
+                        } else {
+                            borders.border_top_right.as_str()
+                        },
+                        if borders.border_bottom_left.trim().is_empty() {
+                            "└"
+                        } else {
+                            borders.border_bottom_left.as_str()
+                        },
+                        if borders.border_bottom_right.trim().is_empty() {
+                            "┘"
+                        } else {
+                            borders.border_bottom_right.as_str()
+                        },
+                        if borders.border_horizontal_top.trim().is_empty() {
+                            "─"
+                        } else {
+                            borders.border_horizontal_top.as_str()
+                        },
+                        if borders.border_horizontal_bottom.trim().is_empty() {
+                            "─"
+                        } else {
+                            borders.border_horizontal_bottom.as_str()
+                        },
+                        if borders.border_vertical_left.trim().is_empty() {
+                            "│"
+                        } else {
+                            borders.border_vertical_left.as_str()
+                        },
+                        if borders.border_vertical_right.trim().is_empty() {
+                            "│"
+                        } else {
+                            borders.border_vertical_right.as_str()
+                        },
+                    ),
+                };
+                let right_x = inner_x + avail_w as u16 - 1;
+                let bot_y = sec_y + sec_h - 1;
+                if !left && !right {
+                    // Horizontal-only edges on a top-level section span to the
+                    // outer window frame with matching left/right tees (parity
+                    // with SectionBorder::Top / SectionBorder::Bottom).
+                    let top_g = if style == crate::layout::SectionBorderStyle::Theme {
+                        borders.gutter_border.as_str()
+                    } else {
+                        ht
+                    };
+                    let bot_g = if style == crate::layout::SectionBorderStyle::Theme {
+                        borders.gutter_border.as_str()
+                    } else {
+                        hb
+                    };
+                    if top {
+                        let lt = ResolvedWindowBorders::resolve_left_tee(
+                            &borders.border_vertical_left,
+                            top_g,
+                            &borders.gutter_left_tee,
+                        );
+                        let rt = ResolvedWindowBorders::resolve_right_tee(
+                            &borders.border_vertical_right,
+                            top_g,
+                            &borders.gutter_right_tee,
+                        );
+                        let line = format!(
+                            "{}{}{}",
+                            lt,
+                            top_g.repeat(win.width.saturating_sub(2) as usize),
+                            rt
+                        );
+                        buf.set_string(win.x, sec_y, &line, border_style);
+                    }
+                    if bottom {
+                        let lt = ResolvedWindowBorders::resolve_left_tee(
+                            &borders.border_vertical_left,
+                            bot_g,
+                            &borders.gutter_left_tee,
+                        );
+                        let rt = ResolvedWindowBorders::resolve_right_tee(
+                            &borders.border_vertical_right,
+                            bot_g,
+                            &borders.gutter_right_tee,
+                        );
+                        let line = format!(
+                            "{}{}{}",
+                            lt,
+                            bot_g.repeat(win.width.saturating_sub(2) as usize),
+                            rt
+                        );
+                        buf.set_string(win.x, bot_y, &line, border_style);
+                    }
+                } else {
+                    if top {
+                        buf.set_string(inner_x, sec_y, ht.repeat(avail_w), border_style);
+                        crate::layout::record_and_connect_horizontal_border_tees_ends(
+                            buf,
+                            inner_x,
+                            sec_y,
+                            avail_w as u16,
+                            ht,
+                            borders,
+                            !left,
+                            !right,
+                        );
+                    }
+                    if bottom {
+                        buf.set_string(inner_x, bot_y, hb.repeat(avail_w), border_style);
+                        crate::layout::record_and_connect_horizontal_border_tees_ends(
+                            buf,
+                            inner_x,
+                            bot_y,
+                            avail_w as u16,
+                            hb,
+                            borders,
+                            !left,
+                            !right,
+                        );
+                    }
+                    if left {
+                        for y in sec_y..sec_y.saturating_add(sec_h) {
+                            buf.set_string(inner_x, y, vl, border_style);
+                        }
+                        crate::layout::record_and_connect_vertical_border_tees_ends(
+                            buf, inner_x, sec_y, sec_h, vl, borders, !top, !bottom,
+                        );
+                    }
+                    if right {
+                        for y in sec_y..sec_y.saturating_add(sec_h) {
+                            buf.set_string(right_x, y, vr, border_style);
+                        }
+                        crate::layout::record_and_connect_vertical_border_tees_ends(
+                            buf, right_x, sec_y, sec_h, vr, borders, !top, !bottom,
+                        );
+                    }
+                    if top && left {
+                        buf.set_string(inner_x, sec_y, tl, border_style);
+                    }
+                    if top && right {
+                        buf.set_string(right_x, sec_y, tr, border_style);
+                    }
+                    if bottom && left {
+                        buf.set_string(inner_x, bot_y, bl, border_style);
+                    }
+                    if bottom && right {
+                        buf.set_string(right_x, bot_y, br, border_style);
+                    }
+                }
+                (
+                    inner_x + if left { 2 } else { 0 },
+                    sec_y + if top { 1 } else { 0 },
+                    avail_w.saturating_sub(h_need),
+                    sec_h.saturating_sub(v_need),
                 )
             }
         }

@@ -1662,14 +1662,10 @@ fn main() -> Result<()> {
                         if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
                             if let Some(val) = res {
                                 let trimmed = val.trim().to_string();
-                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                if attr.eq_ignore_ascii_case("timezone")
+                                    && !trimmed.is_empty()
+                                    && !bashmenu_core::is_valid_timezone(&trimmed)
                                 {
-                                    state.set_widget_clock_attr(
-                                        cid,
-                                        attr,
-                                        (!trimmed.is_empty()).then_some(trimmed),
-                                    );
-                                } else {
                                     state.status_message = format!("Invalid timezone '{trimmed}'");
                                     toast_rack.add(ToastNotification {
                                         title: Some("Theme Editor".to_string()),
@@ -1679,6 +1675,12 @@ fn main() -> Result<()> {
                                         severity: ToastSeverity::Warning,
                                         timeout_secs: 3.0,
                                     });
+                                } else {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
                                 }
                             }
                             active_modal = ActiveModal::None;
@@ -1688,14 +1690,10 @@ fn main() -> Result<()> {
                         if let Some(res) = modal.handle_mouse(m, area) {
                             if let Some(val) = res {
                                 let trimmed = val.trim().to_string();
-                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                if attr.eq_ignore_ascii_case("timezone")
+                                    && !trimmed.is_empty()
+                                    && !bashmenu_core::is_valid_timezone(&trimmed)
                                 {
-                                    state.set_widget_clock_attr(
-                                        cid,
-                                        attr,
-                                        (!trimmed.is_empty()).then_some(trimmed),
-                                    );
-                                } else {
                                     state.status_message = format!("Invalid timezone '{trimmed}'");
                                     toast_rack.add(ToastNotification {
                                         title: Some("Theme Editor".to_string()),
@@ -1705,6 +1703,12 @@ fn main() -> Result<()> {
                                         severity: ToastSeverity::Warning,
                                         timeout_secs: 3.0,
                                     });
+                                } else {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
                                 }
                             }
                             active_modal = ActiveModal::None;
@@ -3714,6 +3718,26 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                     InputModal::new(
                         format!("Clock '{clock_id}' Timezone"),
                         "Timezone (local, UTC, UTC-5, America/New_York):",
+                        &current_val,
+                    ),
+                );
+            } else if attr.eq_ignore_ascii_case("label") {
+                let current_val = state
+                    .widget_clock_override(&clock_id, &attr)
+                    .or_else(|| {
+                        state
+                            .clock_widgets
+                            .iter()
+                            .find(|c| c.id == clock_id.trim().to_ascii_lowercase())
+                            .and_then(|c| c.default_label.clone())
+                    })
+                    .unwrap_or_default();
+                *active_modal = ActiveModal::WidgetClockInput(
+                    clock_id.clone(),
+                    attr,
+                    InputModal::new(
+                        format!("Clock '{clock_id}' Label"),
+                        "Custom clock label (blank = layout default / auto):",
                         &current_val,
                     ),
                 );
