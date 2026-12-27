@@ -433,6 +433,32 @@ impl<'a> MacroContext<'a> {
         }
     }
 
+    /// Returns `{layouts_dir}` (`{config_dir}/layouts`).
+    pub fn layouts_dir(&self) -> PathBuf {
+        self.effective_config_dir().join("layouts")
+    }
+
+    /// Returns `{plugins_dir}` (`{config_dir}/plugins`).
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.effective_config_dir().join("plugins")
+    }
+
+    /// Returns `{imh_dir}` (`{config_dir}/imh`).
+    pub fn imh_dir(&self) -> PathBuf {
+        self.effective_config_dir().join("imh")
+    }
+
+    /// Returns `{assets_dir}`:
+    /// - `{dev_dir}/assets` when `--repo` mode is active (assets live at repo root)
+    /// - `{config_dir}/assets` otherwise (standard and `--local`)
+    pub fn assets_dir(&self) -> PathBuf {
+        if self.repo_mode {
+            self.dev_dir.join("assets")
+        } else {
+            self.effective_config_dir().join("assets")
+        }
+    }
+
     /// Returns `{shortcuts_file}` (`{config_dir}/shortcuts.yml`).
     pub fn shortcuts_file(&self) -> PathBuf {
         self.effective_config_dir().join("shortcuts.yml")
@@ -3741,6 +3767,26 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
         direct_map.insert("{templates_dir}", templates_dir.clone());
         direct_map.insert("{templates}", templates_dir);
     }
+    if res.contains("{layouts_dir}") || res.contains("{layouts}") {
+        let layouts_dir = ctx.layouts_dir().to_string_lossy().to_string();
+        direct_map.insert("{layouts_dir}", layouts_dir.clone());
+        direct_map.insert("{layouts}", layouts_dir);
+    }
+    if res.contains("{plugins_dir}") || res.contains("{plugins}") {
+        let plugins_dir = ctx.plugins_dir().to_string_lossy().to_string();
+        direct_map.insert("{plugins_dir}", plugins_dir.clone());
+        direct_map.insert("{plugins}", plugins_dir);
+    }
+    if res.contains("{imh_dir}") || res.contains("{imh}") {
+        let imh_dir = ctx.imh_dir().to_string_lossy().to_string();
+        direct_map.insert("{imh_dir}", imh_dir.clone());
+        direct_map.insert("{imh}", imh_dir);
+    }
+    if res.contains("{assets_dir}") || res.contains("{assets}") {
+        let assets_dir = ctx.assets_dir().to_string_lossy().to_string();
+        direct_map.insert("{assets_dir}", assets_dir.clone());
+        direct_map.insert("{assets}", assets_dir);
+    }
     if res.contains("{cache_dir}") || res.contains("{cache}") {
         let cache_dir = ctx
             .config
@@ -4222,6 +4268,22 @@ mod tests {
             "/home/u/.config/bashmenu/templates|/home/u/.config/bashmenu/templates"
         );
         assert_eq!(
+            interpolate_placeholders("{layouts_dir}|{layouts}", &std_ctx),
+            "/home/u/.config/bashmenu/layouts|/home/u/.config/bashmenu/layouts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{plugins_dir}|{plugins}", &std_ctx),
+            "/home/u/.config/bashmenu/plugins|/home/u/.config/bashmenu/plugins"
+        );
+        assert_eq!(
+            interpolate_placeholders("{imh_dir}|{imh}", &std_ctx),
+            "/home/u/.config/bashmenu/imh|/home/u/.config/bashmenu/imh"
+        );
+        assert_eq!(
+            interpolate_placeholders("{assets_dir}|{assets}", &std_ctx),
+            "/home/u/.config/bashmenu/assets|/home/u/.config/bashmenu/assets"
+        );
+        assert_eq!(
             interpolate_placeholders("{cache_dir}|{cache}", &std_ctx),
             "/home/u/.cache/bashmenu|/home/u/.cache/bashmenu"
         );
@@ -4265,6 +4327,22 @@ mod tests {
             "/repo/bashmenu-rs/defaults/templates"
         );
         assert_eq!(
+            interpolate_placeholders("{layouts_dir}|{layouts}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/layouts|/repo/bashmenu-rs/defaults/layouts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{plugins_dir}|{plugins}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/plugins|/repo/bashmenu-rs/defaults/plugins"
+        );
+        assert_eq!(
+            interpolate_placeholders("{imh_dir}|{imh}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/imh|/repo/bashmenu-rs/defaults/imh"
+        );
+        assert_eq!(
+            interpolate_placeholders("{assets_dir}|{assets}", &repo_ctx),
+            "/repo/bashmenu-rs/assets|/repo/bashmenu-rs/assets"
+        );
+        assert_eq!(
             interpolate_placeholders("{notebooks_dir}", &repo_ctx),
             "/repo/bashmenu-rs/defaults"
         );
@@ -4302,6 +4380,22 @@ mod tests {
         assert_eq!(
             interpolate_placeholders("{templates_dir}", &local_ctx),
             "/home/u/custom/folder/templates"
+        );
+        assert_eq!(
+            interpolate_placeholders("{layouts_dir}|{layouts}", &local_ctx),
+            "/home/u/custom/folder/layouts|/home/u/custom/folder/layouts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{plugins_dir}|{plugins}", &local_ctx),
+            "/home/u/custom/folder/plugins|/home/u/custom/folder/plugins"
+        );
+        assert_eq!(
+            interpolate_placeholders("{imh_dir}|{imh}", &local_ctx),
+            "/home/u/custom/folder/imh|/home/u/custom/folder/imh"
+        );
+        assert_eq!(
+            interpolate_placeholders("{assets_dir}|{assets}", &local_ctx),
+            "/home/u/custom/folder/assets|/home/u/custom/folder/assets"
         );
         assert_eq!(
             interpolate_placeholders("{notebooks_dir}", &local_ctx),

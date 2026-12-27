@@ -15,6 +15,7 @@ UPDATE_SCRIPTS=false
 UPDATE_LAYOUTS=false
 UPDATE_PLUGINS=false
 UPDATE_TEMPLATES=false
+UPDATE_IMH=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
 BINARIES_ONLY=false
@@ -52,6 +53,9 @@ for arg in "$@"; do
         --update-templates)
             UPDATE_TEMPLATES=true
             ;;
+        --update-imh)
+            UPDATE_IMH=true
+            ;;
         --overwrite)
             OVERWRITE_CONFIG=true
             ;;
@@ -77,6 +81,7 @@ for arg in "$@"; do
             echo "  --update-layouts        Install updated upstream layouts into ~/.config/bashmenu/layouts (creates .bak for modified copies)"
             echo "  --update-plugins        Install updated upstream plugins into ~/.config/bashmenu/plugins (creates .bak for modified copies)"
             echo "  --update-templates      Install updated upstream templates into ~/.config/bashmenu/templates (creates .bak for modified copies)"
+            echo "  --update-imh            Install updated upstream IMH documents into ~/.config/bashmenu/imh (creates .bak for modified copies)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
             echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
             echo "  --notify                Send a desktop notification via notify-send when installation completes"
@@ -268,7 +273,7 @@ if [ "$OVERWRITE_CONFIG" = "true" ]; then
     if [ "$ASSUME_YES" != "true" ]; then
         echo ""
         echo "  [!] WARNING: --overwrite will replace ALL configuration files, layouts,"
-        echo "      plugins, scripts, templates, and notebooks/notes.yml in $CONFIG_DIR"
+        echo "      plugins, scripts, templates, imh, and notebooks/notes.yml in $CONFIG_DIR"
         echo "      with the installer's current defaults."
         printf "      Continue? [y/N]: "
         read -r reply || reply=""
@@ -564,6 +569,7 @@ sync_tracked_dir "Scripts" "script" "--update-scripts" "$SCRIPT_DIR/defaults/scr
 sync_tracked_dir "Templates" "template" "--update-templates" "$SCRIPT_DIR/defaults/templates" "$CONFIG_DIR/templates" "$UPDATE_TEMPLATES"
 sync_tracked_dir "Layouts" "layout" "--update-layouts" "$SCRIPT_DIR/defaults/layouts" "$CONFIG_DIR/layouts" "$UPDATE_LAYOUTS"
 sync_tracked_dir "Plugins" "plugin" "--update-plugins" "$SCRIPT_DIR/defaults/plugins" "$CONFIG_DIR/plugins" "$UPDATE_PLUGINS"
+sync_tracked_dir "IMH" "imh" "--update-imh" "$SCRIPT_DIR/defaults/imh" "$CONFIG_DIR/imh" "$UPDATE_IMH"
 
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then

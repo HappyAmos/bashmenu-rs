@@ -1234,8 +1234,9 @@ fn copy_dir_no_clobber(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Seeds a `--local` directory from `{defaults_dir}` with all default configuration
-/// files and real `scripts/`, `templates/`, `plugins/`, and `notebooks/` directories (never
-/// symlinks), preserving any files that already exist in `local_dir`.
+/// files and real `scripts/`, `templates/`, `layouts/`, `plugins/`, `imh/`, and
+/// `notebooks/` directories (never symlinks), preserving any files that already exist
+/// in `local_dir`.
 pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
     fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
         path: local_dir.to_path_buf(),
@@ -1286,6 +1287,28 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
         })?;
     }
 
+    let layouts_src = defaults_dir.join("layouts");
+    let layouts_dst = local_dir.join("layouts");
+    if layouts_src.is_dir() {
+        copy_dir_no_clobber(&layouts_src, &layouts_dst)?;
+    } else {
+        fs::create_dir_all(&layouts_dst).map_err(|e| BashMenuError::Io {
+            path: layouts_dst,
+            source: e,
+        })?;
+    }
+
+    let imh_src = defaults_dir.join("imh");
+    let imh_dst = local_dir.join("imh");
+    if imh_src.is_dir() {
+        copy_dir_no_clobber(&imh_src, &imh_dst)?;
+    } else {
+        fs::create_dir_all(&imh_dst).map_err(|e| BashMenuError::Io {
+            path: imh_dst,
+            source: e,
+        })?;
+    }
+
     let notebooks_dst = local_dir.join("notebooks");
     fs::create_dir_all(&notebooks_dst).map_err(|e| BashMenuError::Io {
         path: notebooks_dst.clone(),
@@ -1308,14 +1331,21 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
 /// - Minimal `bashmenu.mnu` containing the complete `Options & Settings` submenu from
 ///   `{defaults_dir}/bashmenu.mnu`, `Help`, and `Exit Menu`
 /// - Blank `shortcuts.yml`, blank `bashmenu.themes`, blank `cheat.yml`
-/// - Empty real `scripts/`, `templates/`, `plugins/`, and `notebooks/` directories
+/// - Empty real `scripts/`, `templates/`, `layouts/`, `plugins/`, `imh/`, and `notebooks/` directories
 pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
     fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
         path: local_dir.to_path_buf(),
         source: e,
     })?;
 
-    for sub in ["scripts", "templates", "plugins", "notebooks"] {
+    for sub in [
+        "scripts",
+        "templates",
+        "layouts",
+        "plugins",
+        "imh",
+        "notebooks",
+    ] {
         let sub_dir = local_dir.join(sub);
         fs::create_dir_all(&sub_dir).map_err(|e| BashMenuError::Io {
             path: sub_dir,
@@ -1845,6 +1875,14 @@ mod tests {
         for f in LOCAL_CONFIG_FILES {
             assert!(full_dir.join(f).is_file(), "expected {f} to be seeded");
         }
+        assert!(
+            full_dir.join("layouts").is_dir(),
+            "expected layouts dir to be seeded"
+        );
+        assert!(
+            full_dir.join("imh").is_dir(),
+            "expected imh dir to be seeded"
+        );
         assert!(full_dir.join("scripts").is_dir() && !full_dir.join("scripts").is_symlink());
         assert!(full_dir.join("templates").is_dir() && !full_dir.join("templates").is_symlink());
         assert!(
@@ -1863,7 +1901,14 @@ mod tests {
 
         seed_local_dir_minimal(&min_dir, &defaults_dir).unwrap();
         assert!(has_any_local_config(&min_dir));
-        for sub in ["scripts", "templates", "plugins", "notebooks"] {
+        for sub in [
+            "scripts",
+            "templates",
+            "layouts",
+            "plugins",
+            "imh",
+            "notebooks",
+        ] {
             assert!(min_dir.join(sub).is_dir() && !min_dir.join(sub).is_symlink());
         }
 

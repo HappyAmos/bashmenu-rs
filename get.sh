@@ -37,6 +37,7 @@ Options:
       --update-layouts    Pass --update-layouts to install.sh (apply pending layout updates)
       --update-plugins    Pass --update-plugins to install.sh (apply pending plugin updates)
       --update-templates  Pass --update-templates to install.sh (apply pending template updates)
+      --update-imh        Pass --update-imh to install.sh (apply pending IMH document updates)
       --overwrite         Pass --overwrite to install.sh (backs up ~/.config/bashmenu first)
   -y, --yes               Pass --yes to install.sh (non-interactive)
       --notify            Pass --notify to install.sh
@@ -82,7 +83,7 @@ while [ "$#" -gt 0 ]; do
             TARGET_OVERRIDE="${1#*=}"
             shift
             ;;
-        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--update-scripts|--update-layouts|--update-plugins|--update-templates|--overwrite|-y|--yes|--notify)
+        --binaries-only|--merge|--merge-menu|--update-menu|--reset-menu|--update-scripts|--update-layouts|--update-plugins|--update-templates|--update-imh|--overwrite|-y|--yes|--notify)
             INSTALL_ARGS="$INSTALL_ARGS $1"
             shift
             ;;

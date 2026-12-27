@@ -68,8 +68,8 @@ items:
       - "BMPager Image Demo [bmpager -i image_demo.md]":
           type: command
           icon: "{nf:>:#f035c}"
-          command: bmpager -i {dev_dir}/assets/image_demo.md
-          action: bmpager -i {dev_dir}/assets/image_demo.md
+          command: bmpager -i {assets}/image_demo.md
+          action: bmpager -i {assets}/image_demo.md
           interactive: true
           quiet: true
           alt_buffer: true
@@ -81,10 +81,10 @@ items:
           show_whitespace: false
           exec_mode: console
           refresh: false
-      - "Interactive Markdown Demo [{dev_dir}/assets/playground.md]":
+      - "Interactive Markdown Demo [{imh}/playground.md]":
           type: imarkdown
           icon: "{nf:>:#f035c}"
-          action: "{dev_dir}/assets/playground.md"
+          action: "{imh}/playground.md"
           interactive: true
           quiet: false
           alt_buffer: true
@@ -96,11 +96,11 @@ items:
           refresh: false
           exec_mode: console
           masked: false
-      - "Edit Interactive Markdown Demo [{dev_dir}/assets/playground.md]":
+      - "Edit Interactive Markdown Demo [{imh}/playground.md]":
           type: editor
           icon: "{nf:>:#f035c}"
-          action: "{dev_dir}/assets/playground.md"
-          file: "{dev_dir}/assets/playground.md"
+          action: "{imh}/playground.md"
+          file: "{imh}/playground.md"
           interactive: true
           quiet: false
           alt_buffer: true
@@ -112,10 +112,10 @@ items:
           exec_mode: console
           show_whitespace: false
           external: false
-      - "Environment Info (for GitHub Issues) [{dev_dir}/assets/environment.md]":
+      - "Environment Info (for GitHub Issues) [{imh}/environment.md]":
           type: imarkdown
           icon: "{nf:>:#f035c}"
-          action: "{dev_dir}/assets/environment.md"
+          action: "{imh}/environment.md"
           interactive: true
           quiet: false
           alt_buffer: true
@@ -127,11 +127,11 @@ items:
           exec_mode: console
           masked: false
           no_formatting: false
-      - "Edit Environment Info File [{dev_dir}/assets/environment.md]":
+      - "Edit Environment Info File [{imh}/environment.md]":
           type: editor
           icon: "{nf:>:#f035c}"
-          action: "{dev_dir}/assets/environment.md"
-          file: "{dev_dir}/assets/environment.md"
+          action: "{imh}/environment.md"
+          file: "{imh}/environment.md"
           interactive: true
           quiet: false
           alt_buffer: true
@@ -1198,8 +1198,8 @@ items:
 - "[b]Help[/b] [bmpager -i assets/docs/index.md]":
     type: command
     icon: "{nf::#f02d6:}"
-    command: bmpager -i {dev_dir}/assets/docs/index.md
-    action: bmpager -i {dev_dir}/assets/docs/index.md
+    command: bmpager -i {assets}/docs/index.md
+    action: bmpager -i {assets}/docs/index.md
     interactive: true
     quiet: true
     alt_buffer: true
