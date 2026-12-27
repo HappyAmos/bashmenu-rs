@@ -42,7 +42,12 @@ pub fn render_commonmark_lines(
     } else {
         Cow::Borrowed(source)
     };
-    let text = sanitized.as_ref();
+    let prepared: Cow<'_, str> = if opts.allow_bbcode {
+        escape_bbcode_before_paren(sanitized.as_ref())
+    } else {
+        sanitized
+    };
+    let text = prepared.as_ref();
 
     let mut line_starts = vec![0usize];
     for (idx, b) in text.bytes().enumerate() {
@@ -61,6 +66,172 @@ pub fn render_commonmark_lines(
     let parser = Parser::new_ext(text, parser_opts).into_offset_iter();
     renderer.run(parser);
     renderer.finish()
+}
+
+/// Returns `true` when `rest_of_line` contains a matching closing BBCode tag
+/// for opening `tag` (for example `[/dim]` for `dim`, or `[/color]`/`[/]` for
+/// `color=red`), preventing legitimate Markdown links like `[red](https://...)`
+/// from being rewritten.
+fn has_matching_bbcode_close_on_line(tag: &str, rest_of_line: &str) -> bool {
+    let lower_tag = tag.trim().to_ascii_lowercase();
+    if lower_tag.starts_with('/') {
+        return true;
+    }
+    let rest_lower = rest_of_line.to_ascii_lowercase();
+    if rest_lower.contains("[/]") {
+        return true;
+    }
+    if let Some((prefix, _)) = lower_tag.split_once('=') {
+        let p = prefix.trim();
+        let close_prefix = format!("[/{p}]");
+        rest_lower.contains(&close_prefix)
+            || ((p == "fg" || p == "bg" || p == "on") && rest_lower.contains("[/color]"))
+    } else {
+        let close_exact = format!("[/{lower_tag}]");
+        rest_lower.contains(&close_exact) || rest_lower.contains("[/color]")
+    }
+}
+
+/// Prevents CommonMark from misparsing BBCode tags immediately followed by `(`
+/// (for example `[dim](local)[/dim]`) as inline Markdown links `[label](url)`
+/// by escaping the `(` as `\(` outside code blocks/spans. CommonMark unescapes
+/// `\(` back to literal `(` during parsing, preserving line numbers 1-to-1.
+fn escape_bbcode_before_paren(input: &str) -> Cow<'_, str> {
+    if !input.contains("](") {
+        return Cow::Borrowed(input);
+    }
+
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len + 16);
+    let mut i = 0usize;
+    let mut at_line_start = true;
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut inline_code_ticks: Option<usize> = None;
+
+    while i < len {
+        // Track fenced code blocks (``` or ~~~) at line starts per CommonMark §4.5
+        if at_line_start {
+            let line_end = input[i..].find('\n').map(|off| i + off + 1).unwrap_or(len);
+            let line_slice = &input[i..line_end];
+
+            // A blank line ends any unclosed inline code span (paragraph break)
+            if in_fence.is_none() && line_slice.trim().is_empty() {
+                inline_code_ticks = None;
+                out.push_str(line_slice);
+                i = line_end;
+                at_line_start = true;
+                continue;
+            }
+
+            let mut j = i;
+            let mut indent = 0usize;
+            while j < line_end && bytes[j] == b' ' && indent < 3 {
+                j += 1;
+                indent += 1;
+            }
+
+            if j < line_end && (bytes[j] == b'`' || bytes[j] == b'~') {
+                let ch = bytes[j];
+                let mut run_end = j;
+                while run_end < line_end && bytes[run_end] == ch {
+                    run_end += 1;
+                }
+                let run_len = run_end - j;
+                if run_len >= 3 {
+                    let after_fence = &input[run_end..line_end];
+                    let handled_fence = match in_fence {
+                        None => {
+                            // Backtick fence info strings cannot contain backticks
+                            if ch == b'~' || !after_fence.contains('`') {
+                                in_fence = Some((ch, run_len));
+                                inline_code_ticks = None;
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Some((open_ch, open_len)) => {
+                            if ch == open_ch
+                                && run_len >= open_len
+                                && after_fence
+                                    .bytes()
+                                    .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                            {
+                                in_fence = None;
+                            }
+                            true
+                        }
+                    };
+                    if handled_fence {
+                        out.push_str(line_slice);
+                        i = line_end;
+                        at_line_start = true;
+                        continue;
+                    }
+                }
+            }
+            at_line_start = false;
+        }
+
+        if in_fence.is_some() {
+            let line_end = input[i..].find('\n').map(|off| i + off + 1).unwrap_or(len);
+            out.push_str(&input[i..line_end]);
+            i = line_end;
+            at_line_start = true;
+            continue;
+        }
+
+        if bytes[i] == b'\n' {
+            out.push('\n');
+            i += 1;
+            at_line_start = true;
+            continue;
+        }
+
+        // Track multi-backtick inline code spans per CommonMark §6.1
+        if bytes[i] == b'`' {
+            let mut run_end = i;
+            while run_end < len && bytes[run_end] == b'`' {
+                run_end += 1;
+            }
+            let run_len = run_end - i;
+            match inline_code_ticks {
+                None => inline_code_ticks = Some(run_len),
+                Some(open_len) if open_len == run_len => inline_code_ticks = None,
+                Some(_) => {}
+            }
+            out.push_str(&input[i..run_end]);
+            i = run_end;
+            continue;
+        }
+
+        if inline_code_ticks.is_none() && bytes[i] == b'[' {
+            let line_end = input[i..].find('\n').map(|off| i + off).unwrap_or(len);
+            if let Some(rel_close) = input[i + 1..line_end].find(']') {
+                let close = i + 1 + rel_close;
+                if close + 1 < line_end && bytes[close + 1] == b'(' {
+                    let tag = &input[i + 1..close];
+                    let rest_of_line = &input[close + 2..line_end];
+                    if crate::bbcode::is_bbcode_tag(tag)
+                        && has_matching_bbcode_close_on_line(tag, rest_of_line)
+                    {
+                        out.push_str(&input[i..=close]);
+                        out.push_str("\\(");
+                        i = close + 2;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Advance one UTF-8 character safely
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    Cow::Owned(out)
 }
 
 /// Active list nesting state.
@@ -408,13 +579,21 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
         if text.is_empty() {
             return;
         }
-        let starts_ws = text.chars().next().is_some_and(char::is_whitespace);
-        let ends_ws = text.chars().next_back().is_some_and(char::is_whitespace);
+        // Only treat breakable ASCII whitespace as word boundaries so
+        // non-breaking spaces (`\u{00A0}`) preserve intentional spacing and
+        // columnar alignment inside Markdown/IMH paragraphs.
+        let is_breakable_ws = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+        let starts_ws = text.chars().next().is_some_and(is_breakable_ws);
+        let ends_ws = text.chars().next_back().is_some_and(is_breakable_ws);
         if starts_ws && !self.current_spans.is_empty() {
             self.pending_space = true;
         }
         let mut emitted = false;
-        for (idx, word) in text.split_whitespace().enumerate() {
+        for (idx, word) in text
+            .split(is_breakable_ws)
+            .filter(|w| !w.is_empty())
+            .enumerate()
+        {
             if idx > 0 {
                 self.pending_space = true;
             }
@@ -434,7 +613,8 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                 .add_modifier(Modifier::DIM),
         );
 
-        for (event, range) in parser {
+        let mut parser = parser.peekable();
+        while let Some((event, range)) = parser.next() {
             let raw_line = self.offset_to_line(range.start);
 
             // Handle hiding completed task list items cleanly
@@ -607,20 +787,54 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     }
                 }
                 Event::Text(text) => {
+                    // Coalesce consecutive `Event::Text` fragments (pulldown-cmark splits
+                    // plain text on `[` / `]` brackets) so BBCode tags like `[green]...[/green]`
+                    // arrive intact rather than as separate single-character chunks.
+                    let mut combined = text.into_string();
+                    while matches!(parser.peek(), Some((Event::Text(_), _))) {
+                        if let Some((Event::Text(next_text), _)) = parser.next() {
+                            combined.push_str(&next_text);
+                        }
+                    }
                     if self.image_dest.is_some() {
-                        self.image_alt.push_str(&text);
+                        self.image_alt.push_str(&combined);
                     } else if self.heading_level.is_some() {
                         let base = self.heading_base_style();
                         let st = self.active_inline_style(base);
-                        self.heading_spans
-                            .push(Span::styled(text.into_string(), st));
+                        if self.opts.allow_bbcode
+                            && !self.bold
+                            && !self.italic
+                            && !self.strikethrough
+                            && !self.in_link
+                            && crate::bbcode::strip_bbcode(&combined) != combined
+                        {
+                            for sp in crate::bbcode::parse_bbcode_spans(&combined, st) {
+                                self.heading_spans
+                                    .push(Span::styled(sp.content, self.bg_style(sp.style)));
+                            }
+                        } else {
+                            self.heading_spans.push(Span::styled(combined, st));
+                        }
                     } else if self.in_code_block {
-                        self.code_block_text.push_str(&text);
+                        self.code_block_text.push_str(&combined);
                     } else if self.in_table {
                         let st = self.active_inline_style(self.styles.text);
-                        self.current_cell.push(Span::styled(text.into_string(), st));
+                        if self.opts.allow_bbcode
+                            && !self.bold
+                            && !self.italic
+                            && !self.strikethrough
+                            && !self.in_link
+                            && crate::bbcode::strip_bbcode(&combined) != combined
+                        {
+                            for sp in crate::bbcode::parse_bbcode_spans(&combined, st) {
+                                self.current_cell
+                                    .push(Span::styled(sp.content, self.bg_style(sp.style)));
+                            }
+                        } else {
+                            self.current_cell.push(Span::styled(combined, st));
+                        }
                     } else {
-                        self.emit_styled_text(&text, raw_line);
+                        self.emit_styled_text(&combined, raw_line);
                     }
                 }
                 Event::Code(code) => {
@@ -1122,5 +1336,87 @@ One<br>Two
         let hidden_plain = lines_to_plain(&hidden);
         assert!(!hidden_plain.contains("Done item"));
         assert!(hidden_plain.contains("- [ ] Open item"));
+    }
+
+    #[test]
+    fn test_nbsp_preserved_for_columnar_alignment() {
+        let styles = ResolvedThemeStyles::default();
+        let md = "\u{00A0}\u{00A0}CPU \u{00A0}\u{00A0}MEM  \n\u{00A0}01.2% \u{00A0}04.5%";
+        let lines = render_commonmark_lines(
+            md,
+            60,
+            &styles,
+            CommonMarkRenderOptions {
+                hide_completed_tasks: false,
+                allow_bbcode: true,
+                fill_background: true,
+            },
+        );
+        let plain = lines_to_plain(&lines);
+        assert!(
+            plain.contains("\u{00A0}\u{00A0}CPU"),
+            "leading NBSP padding must not be collapsed: {plain:?}"
+        );
+        assert!(
+            plain.contains("CPU \u{00A0}\u{00A0}MEM"),
+            "interior NBSP column spacing must be preserved: {plain:?}"
+        );
+    }
+
+    #[test]
+    fn test_bbcode_tags_render_across_pulldown_cmark_bracket_splits() {
+        let styles = ResolvedThemeStyles::default();
+        let md = "\
+[bold]User:[/bold] [green]andrew[/green] [dim](local)[/dim]
+
+See [red](https://example.com) and ``[dim](code)[/dim]``.
+
+````markdown
+```bash
+[dim](fenced)[/dim]
+```
+````
+
+```inline``` [dim](after-inline)[/dim]
+";
+        let lines = render_commonmark_lines(
+            md,
+            80,
+            &styles,
+            CommonMarkRenderOptions {
+                hide_completed_tasks: false,
+                allow_bbcode: true,
+                fill_background: true,
+            },
+        );
+        let plain = lines_to_plain(&lines);
+        assert!(plain.contains("User: andrew (local)"), "got: {plain:?}");
+        assert!(
+            plain.contains("See red and [dim](code)[/dim]."),
+            "real Markdown link and double-backtick code span must stay intact: {plain:?}"
+        );
+        assert!(
+            plain.contains("[dim](fenced)[/dim]") && !plain.contains("\\(fenced)"),
+            "4-backtick fenced code must not be escaped: {plain:?}"
+        );
+        assert!(
+            plain.contains("inline (after-inline)"),
+            "3-backtick inline code line must not latch fence: {plain:?}"
+        );
+        let has_bold_user = lines
+            .iter()
+            .flat_map(|(_, l)| l.spans.iter())
+            .any(|s| s.content.contains("User:") && s.style.add_modifier.contains(Modifier::BOLD));
+        let has_green_andrew = lines
+            .iter()
+            .flat_map(|(_, l)| l.spans.iter())
+            .any(|s| s.content.contains("andrew") && s.style.fg == Some(Color::Green));
+        let has_dim_local = lines
+            .iter()
+            .flat_map(|(_, l)| l.spans.iter())
+            .any(|s| s.content.contains("(local)") && s.style.add_modifier.contains(Modifier::DIM));
+        assert!(has_bold_user, "expected bold span for 'User:'");
+        assert!(has_green_andrew, "expected green span for 'andrew'");
+        assert!(has_dim_local, "expected dim span for '(local)'");
     }
 }
