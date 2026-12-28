@@ -1600,7 +1600,6 @@ fn test_default_wallpaper_dir_and_path_relativization() {
     );
 
     // Verify key wallpaper images exist in the default directory
-    assert!(wp_dir.join("abstract.png").is_file());
     assert!(wp_dir.join("alaska-mountain.png").is_file());
     assert!(wp_dir.join("twilight.png").is_file());
     assert!(wp_dir.join("lighthouse.jpg").is_file());

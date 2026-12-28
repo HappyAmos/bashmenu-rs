@@ -1200,7 +1200,6 @@ abstract:
   background:
     enabled: true
     type: gradient
-    image: assets/wallpapers/abstract.png
     gradient:
       start: "#070127"
       end: "#000000"
