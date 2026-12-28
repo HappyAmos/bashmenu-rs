@@ -466,6 +466,7 @@ custom `label`, `show-timezone: auto`, `label-pos: inline`).
 | `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
 | `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Banner font style. |
 
+<a id="plugin-objects"></a>
 ### `<object type="plugin" />` Plugin Bundles
 
 Menu layouts can embed self-contained plugin folder bundles directly inside

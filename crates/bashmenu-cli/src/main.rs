@@ -1856,26 +1856,7 @@ fn main() -> Result<()> {
         let safe_ctx = init_ctx.clone().with_allow_command_macros(allow_cmds);
         let caller_vars = parse_cli_imh_vars(&cli.imh_vars);
 
-        if bashmenu_core::has_interactive_markdown_form(body) {
-            let (form_modal, reserved_scripts) = build_interactive_form_modal(
-                body,
-                &mut fm,
-                &fallback_title,
-                &safe_ctx,
-                &caller_vars,
-            );
-            activate_or_run_form_page(
-                Box::new(form_modal),
-                reserved_scripts,
-                fm,
-                fallback_title,
-                std::collections::VecDeque::new(),
-                &mut active_modal,
-                &mut active_interactive_md,
-                &mut suspended_interactive_form,
-                &mut toast_rack,
-            );
-        } else if fm.interactive {
+        if fm.interactive && bashmenu_core::has_unnamed_inline_scripts(body) {
             let _doc_vars =
                 bashmenu_core::resolve_frontmatter_and_vars(&mut fm, body, &caller_vars, &safe_ctx);
             match ui_rpc::spawn_interactive_markdown(
@@ -1895,17 +1876,27 @@ fn main() -> Result<()> {
                 }
             }
         } else {
-            let doc_vars =
-                bashmenu_core::resolve_frontmatter_and_vars(&mut fm, body, &caller_vars, &safe_ctx);
-            let form_title = fm.title.clone().unwrap_or_else(|| fallback_title.clone());
-            let cleaned_body = bashmenu_core::strip_imh_body_wrapper_tags(body);
-            let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
-                &cleaned_body,
+            let (form_modal, mut reserved_scripts) = build_interactive_form_modal(
+                body,
+                &mut fm,
+                &fallback_title,
                 &safe_ctx,
-                &doc_vars,
+                &caller_vars,
             );
-            active_modal = ActiveModal::Message(
-                MessageModal::new(form_title, rendered_body).with_dimensions(fm.width, fm.height),
+            if !fm.interactive {
+                reserved_scripts.clear();
+                fm.refresh = None;
+            }
+            activate_or_run_form_page(
+                Box::new(form_modal),
+                reserved_scripts,
+                fm,
+                fallback_title,
+                std::collections::VecDeque::new(),
+                &mut active_modal,
+                &mut active_interactive_md,
+                &mut suspended_interactive_form,
+                &mut toast_rack,
             );
         }
     }
@@ -6119,27 +6110,7 @@ fn main() -> Result<()> {
                                     let safe_ctx =
                                         ctx.clone().with_allow_command_macros(effective_allow_cmds);
                                     let caller_vars = extract_menu_item_vars(&item, &safe_ctx);
-                                    if bashmenu_core::has_interactive_markdown_form(&body) {
-                                        let (form_modal, reserved_scripts) =
-                                            build_interactive_form_modal(
-                                                &body,
-                                                &mut fm,
-                                                &fallback_title,
-                                                &safe_ctx,
-                                                &caller_vars,
-                                            );
-                                        activate_or_run_form_page(
-                                            Box::new(form_modal),
-                                            reserved_scripts,
-                                            fm,
-                                            fallback_title,
-                                            std::collections::VecDeque::new(),
-                                            &mut active_modal,
-                                            &mut active_interactive_md,
-                                            &mut suspended_interactive_form,
-                                            &mut toast_rack,
-                                        );
-                                    } else {
+                                    if bashmenu_core::has_unnamed_inline_scripts(&body) {
                                         let _doc_vars = bashmenu_core::resolve_frontmatter_and_vars(
                                             &mut fm,
                                             &body,
@@ -6164,6 +6135,26 @@ fn main() -> Result<()> {
                                                     ));
                                             }
                                         }
+                                    } else {
+                                        let (form_modal, reserved_scripts) =
+                                            build_interactive_form_modal(
+                                                &body,
+                                                &mut fm,
+                                                &fallback_title,
+                                                &safe_ctx,
+                                                &caller_vars,
+                                            );
+                                        activate_or_run_form_page(
+                                            Box::new(form_modal),
+                                            reserved_scripts,
+                                            fm,
+                                            fallback_title,
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
                                     }
                                 } else {
                                     let caller_vars = extract_menu_item_vars(&item, &ctx);

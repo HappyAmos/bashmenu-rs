@@ -1618,6 +1618,7 @@ impl InteractiveMarkdownModal {
                                 hide_completed_tasks: false,
                                 allow_bbcode: true,
                                 fill_background: true,
+                                soft_break_as_hard_break: false,
                             },
                         );
                         let resolved_align = bashmenu_core::resolve_align(
@@ -1648,6 +1649,7 @@ impl InteractiveMarkdownModal {
                                 hide_completed_tasks: false,
                                 allow_bbcode: true,
                                 fill_background: true,
+                                soft_break_as_hard_break: false,
                             },
                         );
                         for (_, line) in rendered {

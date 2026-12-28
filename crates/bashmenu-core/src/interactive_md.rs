@@ -2916,9 +2916,64 @@ fn find_checkbox_macro_span_with_vars(
     None
 }
 
-/// Returns true if the Markdown body uses interactive form features (`{input}`,
-/// `{radio}`, `{checkbox}`, `{button}`, `{run}`, `{page}`, `{clear}`, or
-/// reserved `bashmenu-<lang>:id="..."` blocks).
+/// Returns `true` if `body` contains any unnamed inline `bashmenu-<lang>`
+/// fenced script blocks (i.e. without `id="..."`) that require the sequential
+/// top-to-bottom `spawn_interactive_markdown` runner.
+///
+/// Respects CommonMark §4.5 fenced code blocks (`` ``` `` / `~~~`, ignoring
+/// inline triple-backtick spans) and skips HTML `<script>...</script>` blocks.
+pub fn has_unnamed_inline_scripts(body: &str) -> bool {
+    let mut in_std_fence: Option<(u8, usize)> = None;
+    let mut lines = body.split_inclusive('\n');
+    while let Some(raw_line) = lines.next() {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+
+        if let Some((fch, open_count)) = in_std_fence {
+            if is_fence_close(line, fch, open_count) {
+                in_std_fence = None;
+            }
+            continue;
+        }
+
+        // Skip HTML `<script ...>...</script>` blocks
+        if let Some((_, _, _, closed_on_same_line)) = parse_html_script_open(line) {
+            if !closed_on_same_line {
+                for inner_line in lines.by_ref() {
+                    if find_ascii_case_insensitive(inner_line, "</script>").is_some() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
+        if let Some((fch, count)) = detect_fence_open(line) {
+            if fch == b'`' {
+                let lead_spaces = line.bytes().take_while(|&b| b == b' ').count();
+                let after_ticks = &line[lead_spaces + count..];
+                if let Some((_lang, id_opt)) = parse_bashmenu_fence_header(after_ticks) {
+                    if id_opt.is_none() {
+                        return true;
+                    }
+                    for inner_line in lines.by_ref() {
+                        if is_fence_close(inner_line.trim_end_matches(['\r', '\n']), fch, count) {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
+            in_std_fence = Some((fch, count));
+        }
+    }
+    false
+}
+
+/// Returns `true` if the Markdown body contains any embedded interactive form
+/// controls (`{input:...}`, `{radio:...}`, `{checkbox:...}`, `{button:...}`),
+/// `{run:...}` directives, reserved `bashmenu-<lang>:id="..."` script blocks,
+/// IMH layout containers (`<fieldset>`, `<row>`, `<center>`/`<p align="...">`),
+/// or multi-page `{page}`/`{clear}` directives.
 pub fn has_interactive_markdown_form(body: &str) -> bool {
     let doc = parse_interactive_markdown_doc(body);
     !doc.reserved_scripts.is_empty()
@@ -2935,6 +2990,9 @@ pub fn has_interactive_markdown_form(body: &str) -> bool {
                     | MarkdownFormBlock::Checkbox(_)
                     | MarkdownFormBlock::Buttons(_)
                     | MarkdownFormBlock::Run { .. }
+                    | MarkdownFormBlock::Fieldset { .. }
+                    | MarkdownFormBlock::Row { .. }
+                    | MarkdownFormBlock::AlignedText { .. }
             )
         })
 }
@@ -3533,5 +3591,48 @@ echo "{var:proc_limit}"
                 "mem"
             ]
         );
+    }
+
+    #[test]
+    fn test_has_unnamed_inline_scripts_respects_fences_and_scripts() {
+        // Inline triple-backtick span must NOT swallow a following real inline script.
+        let with_inline_ticks = "\
+```inline``` text
+
+```bashmenu-bash
+echo hi
+```
+";
+        assert!(has_unnamed_inline_scripts(with_inline_ticks));
+
+        // Tilde-fenced example must NOT be treated as a real inline script.
+        let inside_tilde = "\
+~~~markdown
+```bashmenu-bash
+echo example
+```
+~~~
+";
+        assert!(!has_unnamed_inline_scripts(inside_tilde));
+
+        // HTML `<script>` block containing a literal bashmenu-bash fence must be ignored.
+        let inside_script = "\
+<script id=\"run\" lang=\"bash\">
+cat <<'EOF'
+```bashmenu-bash
+echo literal
+```
+EOF
+</script>
+";
+        assert!(!has_unnamed_inline_scripts(inside_script));
+
+        // Named reserved fence (`id="..."`) is handled by InteractiveMarkdownModal, not inline runner.
+        let named_only = "\
+```bashmenu-bash:id=\"refresh\"
+echo ok
+```
+";
+        assert!(!has_unnamed_inline_scripts(named_only));
     }
 }

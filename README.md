@@ -72,9 +72,10 @@ translations, provide feedback, etc.
 - **Interactive Companion Tool Suite (9 binaries):**
   - `bashmenu` (`bm`): Main interactive menu system with nested submenus. Also
     acts as the engine for interactive Markdown/HTML.
-  - `bm-kitty`: Standalone Kitty Graphics Protocol terminal wrapper for bare
-    Linux TTYs (`/dev/fb0`), with zero-overhead passthrough in Kitty, Ghostty,
-    and WezTerm.
+  - `bm-kitty`: Standalone `/dev/fb0` framebuffer terminal emulator (defaults
+    to interactive `$SHELL` with scrollback, visible cursor, alt-screen image
+    isolation, and global `shortcuts.yml` leader-key chords) and Kitty Graphics
+    wrapper, with zero-overhead passthrough in Kitty, Ghostty, and WezTerm.
   - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and
     type mutation.
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
@@ -82,11 +83,12 @@ translations, provide feedback, etc.
     CP437 ASCII picker, and split-screen live preview.
   - `bashedit`: Terminal text editor with universal clipboard, limited syntax
     highlighting, and auto-indent.
-  - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing,
-    hyperlinks, inline image support (full-resolution PNGs in Kitty, Ghostty,
-    and WezTerm, plus single-pass `/dev/fb0` pixel PNGs on Linux consoles and
-    Unicode half-block fallback for PNG, JPEG, WebP, animated GIF, SVG/SVGZ,
-    and opt-in `--remote-images`), soft word wrap, and editing shortcuts.
+  - `bmpager`: Terminal pager with Markdown/HTML parsing, 25 Unicode font tags,
+    multi-line `<br/>` table cells, code block framing, hyperlinks, inline
+    image support (full-resolution PNGs in Kitty, Ghostty, and WezTerm, plus
+    single-pass `/dev/fb0` pixel PNGs on Linux consoles and Unicode half-block
+    fallback for PNG, JPEG, WebP, animated GIF, SVG/SVGZ, and opt-in
+    `--remote-images`), soft word wrap, and editing shortcuts.
   - `cheat`: CLI Markdown cheatsheet search engine and viewer.
   - `ymlcheck`: Stand-alone YAML schema validator and configuration linter.
 
@@ -360,8 +362,9 @@ cheat rust
 # Search cheat.sh
 cheat --web tar
 
-# Run a Kitty Graphics app on a bare Linux TTY (or natively in Kitty)
-bm-kitty terminal-browser open https://example.com
+# Launch standalone /dev/fb0 terminal emulator (defaults to $SHELL; scrollback + leader chords)
+bm-kitty
+bm-kitty --scrollback 4000 --no-shortcuts terminal-browser open https://example.com
 ```
 
 ## Localization

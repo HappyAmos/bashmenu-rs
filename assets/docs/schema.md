@@ -197,6 +197,7 @@ items:
 restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 `type: menu` / `{menu: <path>}`.
 
+<a id="menu-types"></a>
 ### Valid `type` Values
 
 `command` (default), `script`, `submenu`, `menu`, `editor`, `config`, `toggle`,
@@ -337,6 +338,7 @@ defaults:
 | `show-timezone` | string | `"auto"` | `"auto"` (live DST-aware `(UTC±H[:MM])` and IANA place name when non-local `timezone` is set), `"true"` (always show), or `"false"` (hide). |
 | `label-pos` | string | `"inline"` | Label placement: `"inline"`, `"top"` (`"above"`), `"bottom"` (`"below"`), `"left"`, `"right"`, `"start"`, or `"end"` (`start`/`end` mirror in RTL). |
 
+<a id="widget-plugins"></a>
 ### `widget-plugins` Keys
 
 Optional per-theme overrides for `<object type="plugin" />` HTML fragments,
@@ -405,6 +407,7 @@ Quote the tier keys so YAML treats them as strings. There is no separate
 - **`"8"` tier:** Accepts `0`..`7`, `-1`, or one of the 8 base constants
   (`COLOR_BLACK` through `COLOR_WHITE`).
 
+<a id="theme-tokens"></a>
 ### Palette Tokens and Activity Overrides
 
 - **Scalar tokens (single value):** `background`, `highlight_text`,

@@ -86,7 +86,9 @@ Title and Icon fields auto-populate from that file's top-level `title:` and
 `icon:`. Pressing `F4` in `bashmenu` while viewing a linked menu opens that
 linked `.mnu` file directly in `menuedit`.
 
-In `ItemEditModal` (`e` or `Enter` on an item), executable types (`command`,
+In `ItemEditModal` (`e` or `Enter` on an item), `[IMH]` item types
+(`imarkdown`, `imh`, `ihtml`) display a `[Browse...]` file selector button
+next to the file path field. Executable types (`command`,
 `script`) let you choose from four execution modes using `Left`/`Right`,
 `Space`, or `1`–`4`: `Streaming` (`1`), `Interactive` (`2`), `Console` (`3`),
 and `bm-kitty Console` (`4`, saved as `exec_mode: kitty_console` and shown in

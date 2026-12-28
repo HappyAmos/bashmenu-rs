@@ -295,7 +295,7 @@ menuedit:
   chk_external: "Ejecución externa (external=true)"
   action_lbl_command: "Comando de shell (command):"
   action_lbl_script: "Ruta del script (script):"
-  action_lbl_file: "Archivo para editar (file):"
+  action_lbl_file: "Ruta del archivo (file):"
   action_lbl_config: "Clave de configuración (key):"
   action_lbl_python: "Expresión / Rutina de Python (python):"
   action_lbl_submenu: "Acción de submenú / Título de submenú:"
@@ -366,7 +366,7 @@ bmpager:
   help_markdown: |-
     # BashMenu Pager — Ayuda y Manual
 
-    Visor interactivo de texto a pantalla completa para salida de terminal y archivos. Compatible con colores ANSI, ajuste de línea, resaltado de sintaxis, renderizado CommonMark, hipervínculos interactivos con historial local e integración con editores externos.
+    Visor interactivo de texto a pantalla completa para salida de terminal y archivos. Compatible con colores ANSI, ajuste de línea, resaltado de sintaxis, renderizado CommonMark (incluidas 25 etiquetas de fuentes Unicode y celdas de tabla multilínea con `<br/>`), hipervínculos interactivos con historial local e integración con editores externos.
 
     ## Uso
 
@@ -409,6 +409,7 @@ bmpager:
     | :--- | :--- |
     | `r`, `R` | Alternar entre vista renderizada (Markdown) y código fuente sin formato |
     | `w`, `W` | Alternar ajuste de línea (texto plano/ANSI/sin formato) |
+    | `p` | Pausar o reanudar la reproducción de GIF animados en Markdown |
     | `e`, `E` | Abrir archivo en el editor (`$EDITOR` o `bashedit`); recarga al guardar |
     | `h`, `?`, `F1` | Abrir / cerrar esta ventana de ayuda |
     | `q`, `Q`, `ESC` | Cerrar ayuda / salir del visor |
@@ -419,7 +420,8 @@ bmpager:
     | :--- | :--- |
     | `-h`, `--help` | Mostrar ayuda CLI y salir |
     | `-V`, `--version` | Mostrar versión del visor |
-    | `-i`, `--imh`, `--markdown`, `--html` | Renderizar entrada con formato Markdown/HTML |
+    | `-i`, `-m`, `--imh`, `--markdown`, `--html` | Renderizar entrada con formato Markdown/HTML (25 fuentes Unicode, celdas `<br/>`) |
+    | `-t`, `--tty` | Imprimir salida formateada/resaltada en stdout y salir |
     | `-w`, `--wrap` | Ajustar líneas de texto plano al ancho de la ventana |
     | `--remote-images` | Descargar y almacenar en caché imágenes remotas `http(s)://` (opcional) |
     | `--base-dir=DIR` | Directorio base para resolver imágenes y enlaces relativos de Markdown |
@@ -436,6 +438,10 @@ bmpager:
     | `--max-lines=N` | Máximo de líneas en memoria (por defecto: 1,000,000) |
     | `--file=RUTA` | Archivo asociado para entrada redirigida |
     | `--reload-cmd=CMD` | Comando para recargar tras editar |
+    | `--local` | Cargar configuraciones y temas desde el directorio actual |
+    | `--repo` | Cargar configuraciones y temas desde `defaults/` del repositorio |
+    | `--no-config` | Desactivar lectura de archivos de configuración y temas en disco |
+    | `-N`, `--no-save` | Cargar configuración normalmente, pero bloquear guardados (`BASHMENU_NO_SAVE=1`) |
     | `-l`, `--locale=LOC` | Establecer código de idioma activo |
   line_indicator: "Línea {line}/{total}"
   pattern_not_found: "patrón no encontrado: {pattern}"
@@ -509,7 +515,7 @@ ymlcheck:
   valid_locale: "La tabla de cadenas de idioma es válida."
   valid_notebook: "El archivo de cuaderno es válido."
   valid_cheat: "La configuración de cheat es válida."
-  valid_layout: "La plantilla HTML de diseño de menú es válida."
+  valid_layout: "La plantilla HTML de diseño es válida."
   error_prefix: "Error de validación:"
 
 help:
@@ -544,6 +550,9 @@ help:
     | {{dir_picker:name}} | Nombre de la carpeta sin ruta padre |
     | {{dir_picker:dir}} | Ruta del directorio padre de la carpeta elegida |
     | {{dir_picker_new}} | Selector de directorios que permite crear carpetas nuevas ('n') |
+    | {{date_picker}} | Selector modular de fecha (AAAA-MM-DD; opcional :mon/:monday, :sun/:sunday, :raw) |
+    | {{time_picker}} | Selector modular de hora (12h hh:mm AM/PM por defecto; opcional :24h/:24, :12h/:12, :seconds/:sec/:s, :raw) |
+    | {{datetime_picker}} | Selector combinado de fecha y hora (opcional :24h/:12h, :seconds/:sec/:s, :mon/:sun, :raw) |
 
     ## Marcadores de sistema y rutas
     | Macro | Descripción | Valor |
@@ -563,6 +572,14 @@ help:
     | {{scripts}} | Alias de {{scripts_dir}} | {scripts} |
     | {{templates_dir}} | Ruta del directorio de plantillas ({{config_dir}}/templates) | {templates_dir} |
     | {{templates}} | Alias de {{templates_dir}} | {templates} |
+    | {{layouts_dir}} | Ruta del directorio de diseños ({{config_dir}}/layouts) | {layouts_dir} |
+    | {{layouts}} | Alias de {{layouts_dir}} | {layouts} |
+    | {{plugins_dir}} | Ruta del directorio de complementos ({{config_dir}}/plugins) | {plugins_dir} |
+    | {{plugins}} | Alias de {{plugins_dir}} | {plugins} |
+    | {{imh_dir}} | Ruta del directorio de documentos IMH ({{config_dir}}/imh) | {imh_dir} |
+    | {{imh}} | Alias de {{imh_dir}} | {imh} |
+    | {{assets_dir}} | Ruta de recursos ({{dev_dir}}/assets con --repo, o {{config_dir}}/assets) | {assets_dir} |
+    | {{assets}} | Alias de {{assets_dir}} | {assets} |
     | {{cache_dir}} | Ruta del directorio de caché ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | Alias de {{cache_dir}} | {cache} |
     | {{notebooks_dir}} | Ruta del directorio de cuadernos ({{config_dir}}/notebooks, o {{config_dir}} con --repo) | {notebooks_dir} |
@@ -636,6 +653,14 @@ help:
     | {{window_height}} | Alto en líneas de la ventana interior |
     | {{screen_width}} | Ancho total en columnas de la terminal |
     | {{divider}} | Barra divisoria horizontal con tema ({{ascii:196}}) |
+    | {{menu.title}} | Título del menú actual en banners/celdas estáticas de `menu*.html` |
+    | {{menu.item}} | Etiqueta del elemento seleccionado (sin `[...]`) en `menu*.html` |
+    | {{menu.data}} | Texto de datos `[...]` del elemento seleccionado en `menu*.html` |
+    | {{menu.path}} | Ruta de migas desde el menú raíz unida con ` > ` en `menu*.html` |
+    | {{menu.shortcut}} | Tecla rápida asignada al elemento seleccionado en `menu*.html` |
+    | {{menu.index}} | Índice 1-based del elemento seleccionado en `menu*.html` |
+    | {{menu.count}} | Total de elementos seleccionables del menú actual en `menu*.html` |
+    | {{menu.depth}} | Profundidad de anidación (`0` = raíz) en `menu*.html` |
 
     ## Codificaciones especiales y macros dinámicas
     | Macro / Marcador | Descripción |
@@ -647,6 +672,8 @@ help:
     | {{<placeholder>:if-true-text="...":if-false-text="..."}} | Convierte valores booleanos (`true`/`false`, `yes`/`no`, `1`/`0`) o el estado de salida de `{{command:...}}`/`{{cmd:...}}` (`0`/distinto de cero si stdout no es booleano) en texto; usa uno o ambos (`""` = vacío) |
     | {{toast:SECONDS:"MESSAGE"}} | Muestra una notificación emergente no bloqueante |
     | {{nf:<char>:<hex>:<emoji>}} | Glifo adaptable Nerd Font / Unicode / Emoji |
+    | {{plugin_dir}} | Dentro de fragmentos HTML de plugin: ruta del directorio del paquete |
+    | {{var:<name>}} | Variable `data-<name>` de plugin o parámetro `[IMH]` de solo lectura (frontmatter `vars:` < `<body data-*>` < `--var`/`vars:` del menú) |
     | {{app.<key.path>}} | Clave de configuración en bashmenu.yml (ej. {{app.theme}}) |
     | {{env:<var_name>}} | Valor de variable de entorno (ej. {{env:USER}}) |
     | {{env}} / {{environment}} | Modal / tabla de inspección de variables de entorno |
@@ -689,6 +716,9 @@ help:
     | width: <1..100>[%] | Ancho en % de la terminal (acepta 80, "80" o "80%") |
     | height: <1..100>[%] | Alto en % de la terminal (acepta 70, "70" o "70%") |
     | interactive: true | Habilita bloques bashmenu-bash, {{input}}, {{radio}}, {{checkbox}}, {{button}}, {{run}}, {{page}}/{{clear}} y {{id:...}} en vivo |
+    | refresh: <N\|"Ns"> | Intervalo positivo de actualización automática en segundos (`0`, `false`, `off`, `none` desactiva) |
+    | refresh_action: <id> | ID del bloque de script reservado ejecutado en cada tick (por defecto el primer {{run:...}}) |
+    | vars: <map> | Valores predeterminados escalares de solo lectura expuestos como {{var:<name>}} y BASHMENU_VAR_<UPPER_SNAKE> (las 6 claves conocidas se exponen automáticamente) |
     | :allow-commands / --allow-commands | Directiva de activación en {{info:<path>:allow-commands}}, {{imh:<path>:allow-commands}} o CLI --imh --allow-commands (Shift+F6 en bashedit) para permitir la ejecución de {{command:...}} |
 
     ### Tipos de botón (type="...")
@@ -696,7 +726,7 @@ help:
     | :--- | :--- | :--- |
     | submit (por defecto) | Submit | Ejecuta action opcional y avanza al siguiente {{page}} / {{clear}} (o cierra, salida 0) |
     | ok | OK | Igual que submit (ejecuta action opcional, avanza o cierra, salida 0) |
-    | action (button / run) | Run | Ejecuta action en el sitio y permanece en la página actual |
+    | action (button / run) | Run | Ejecuta action en el sitio manteniendo el modal visible en vivo (solo suspende para --ui-rpc-param / --ui-rpc-message); reinicia el temporizador de autoactualización |
     | back | Back | Ejecuta action opcional y navega a la página anterior |
     | forward (next) | Next | Ejecuta action opcional y navega a la página siguiente |
     | clipboard-copy | Copy | Copia data="..." al portapapeles y muestra toast "Copied to clipboard" (más action opcional) |
@@ -763,6 +793,12 @@ help:
     Resultado final: **{{id:reply}}**
     {{button: type="back"}}    {{button: type="action": text="Go to page 1": page="page1"}}    {{button: type="ok"}}
     ~~~
+
+    ## Etiquetas BBCode y Fuentes Unicode (25 estilos)
+    Use `[font=<name>]...[/font]` o `[ufont=<name>]...[/ufont]` (HTML: `<font face="<name>">...</font>` o `font="<name>"`); vuelve automáticamente a ASCII plano en TTY Linux sin TTF `/dev/fb0` activo:
+
+    - **Matemáticas (13):** `serif-bold`, `serif-italic`, `serif-bold-italic`, `sans`, `sans-bold`, `sans-italic`, `sans-bold-italic`, `script`, `script-bold`, `fraktur`, `fraktur-bold`, `double`, `mono`
+    - **Estilizadas (12):** `wide`, `smallcaps`, `sup`, `sub`, `circled`, `bubble-dark`, `squared`, `squared-dark`, `paren`, `flip`, `braille`, `runic`
   markdown_reference: |-
     # Referencia de sintaxis Markdown
 
@@ -784,6 +820,8 @@ help:
     | `---` or `***` | Línea divisoria horizontal | [dim]────────────[/dim] |
     | ```` ```bash ```` | Bloque de código delimitado | [color=yellow]echo "hi"[/color] |
     | `\| Col 1 \| Col 2 \|` | Tabla Markdown delimitada por barras | ┌─┬─┐ │A│B│ └─┴─┘ |
+    | `<br>` / `<br/>` / `<br />` | Salto multilínea en celdas de tabla (conserva BBCode/`[font=...]`) | Línea 1 ↵ Línea 2 |
+    | `[font=NAME]...[/font]` | 25 estilos Unicode (`[ufont=...]`, `<font face="NAME">`, fallback ASCII en TTY) | `serif-bold`, `script`, `fraktur`, `wide`, `runic`... |
 
 cli:
   help_template: |-
@@ -891,8 +929,9 @@ cli:
       Opciones:
         -h, --help        Mostrar esta ayuda y salir.
         -V, --version     Mostrar la versión y salir.
-        -i, --imh,        Renderizar la entrada formateada como Markdown/HTML.
-        --markdown, --html
+        -i, --imh, -m,    Renderizar entrada formateada como Markdown/HTML
+        --markdown, --html (25 fuentes Unicode, celdas multilínea <br/>).
+        -t, --tty         Imprimir salida procesada directamente en stdout y salir.
         -w, --wrap        Ajustar líneas de texto plano al ancho de la ventana.
         --remote-images   Descargar y almacenar en caché imágenes Markdown http(s) (opcional).
         --base-dir=DIR    Directorio base para resolver imágenes y enlaces relativos.
@@ -911,6 +950,10 @@ cli:
         --max-lines=N     Almacenar como máximo N líneas (predeterminado 1000000).
         --file=RUTA       Archivo asociado para abrir al editar flujos entubados.
         --reload-cmd=CMD  Comando para recargar tras editar flujos entubados.
+        --local           Cargar configuraciones y temas desde el directorio actual.
+        --repo            Cargar configuraciones y temas desde defaults/ del repo.
+        --no-config       Desactivar lectura de configuración y temas en disco.
+        -N, --no-save     Cargar configuración normalmente, pero bloquear guardados.
         -l, --locale=LOC  Sobrescribir el código de idioma activo.
 
       Teclas:
@@ -921,7 +964,8 @@ cli:
         /                 Buscar adelante      n / N           Coincidencia sig./ant.
         l o               Abrir enlace         e               Abrir en editor
         w W               Alternar ajuste      r R             Alternar texto sin formato
-        h ? F1            Manual de ayuda      q Q Ctrl-C Esc  Salir
+        p                 Pausar/reanudar GIF  h ? F1          Manual de ayuda
+        q Q Ctrl-C Esc    Salir
 
 calculator:
   title: "Calculadora"

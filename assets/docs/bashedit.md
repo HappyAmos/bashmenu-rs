@@ -106,7 +106,11 @@ bashedit path/to/file.txt
   formatting reference (`F8`) and live preview rendered in `bmpager`. `F6`
   expands placeholders in safe mode (`{command:...}` blocked by default),
   while `Shift+F6` (`⇧F6 MD!` in the help gutter, or `F16` / `F18` fallback)
-  enables `{command:...}` evaluation.
+  enables `{command:...}` evaluation. Both preview modes support all **25
+  Unicode font tags** (`[font=<name>]` / `[ufont=<name>]` and
+  `<font face="<name>">` / `font="<name>"`; see
+  [macros.md — Unicode Font Styles](macros.md#unicode-fonts)) and multi-line
+  `<br>` / `<br/>` / `<br />` Markdown table cells.
 - **HTML & Layout Reference (`Shift+F8`):** Opens `assets/docs/layouts.md` in
   `bmpager` (with an inline modal fallback if `bmpager` is unavailable), also
   accessible via `F20` on legacy terminals or `⇧F8 HTML` on row 1 of the help

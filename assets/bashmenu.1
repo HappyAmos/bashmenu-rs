@@ -43,9 +43,11 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 .B bm-kitty
 [\fB\-\-font\fR \fIfont\fR]
 [\fB\-c\fR|\fB\-\-config\fR \fIfile\fR]
+[\fB\-\-shortcuts\fR \fIfile\fR]
+[\fB\-\-no\-shortcuts\fR]
+[\fB\-\-scrollback\fR \fIN\fR]
 [\fB\-V\fR|\fB\-\-version\fR]
-\fIcommand\fR
-[\fIargs...\fR]
+[\fIcommand\fR [\fIargs...\fR]]
 .br
 .B bashmenu.sh
 [\fBoptions\fR]
@@ -101,9 +103,19 @@ workspace binaries (\fBbashmenu\fR, \fBbm-kitty\fR, \fBymlcheck\fR,
 \fI<version> | Weekly|Nightly|Testing|Dev: <sha>\fR.
 .TP
 .I bm-kitty
-Standalone Kitty Graphics Protocol terminal wrapper. Passes through natively in
-Kitty, Ghostty, and WezTerm, and runs an automatic \fI/dev/fb0\fR Kitty
-Graphics terminal wrapper on bare Linux TTYs.
+Standalone Linux \fI/dev/fb0\fR framebuffer terminal emulator and Kitty
+Graphics Protocol wrapper (zero-overhead native passthrough in Kitty, Ghostty,
+and WezTerm). Defaults to an interactive \fB$SHELL\fR (or \fI/bin/bash\fR)
+when no command is given. On \fI/dev/fb0\fR, provides a visible block cursor
+honoring DECTCEM (\fB?25h\fR/\fB?25l\fR), alternate-screen Kitty image
+isolation with normal-screen scroll clipping, configurable scrollback history
+(\fB\-\-scrollback\fR, default \fB2000\fR; \fBShift+PgUp\fR/\fBShift+PgDn\fR
+and mouse wheel with a top-right \fBSCROLL \-N/M\fR badge; normal keystrokes
+snap back to live output), incremental dirty-row repaints, clean job-control
+and \fBDECSTR\fR/\fBRIS\fR/alt-exit resets, \fBTIOCSWINSZ\fR resize
+forwarding, and global \fIshortcuts.yml\fR leader-key chord interception
+(\fB\-\-shortcuts\fR / \fB\-\-no\-shortcuts\fR; default \fBCtrl+Space\fR with
+double-tap passthrough).
 .TP
 .I bashedit
 Built-in terminal text editor engine with swap file management.
@@ -435,6 +447,8 @@ Exit editor (prompts to save if modifications exist).
 .PP
 .B ItemEditModal Dialog Keybindings:
 F2 / CTRL+S (OK / apply item changes), CTRL+T (Change item type), CTRL+A / F3 (ASCII table), CTRL+N / F4 (Glyphs), CTRL+P / F5 (Placeholders), LEFT / RIGHT / h / l / SPACE / 1-4 (Select execution mode), F1 (Item property help), ESC (Cancel).
+\fB[IMH]\fR item types (\fBimarkdown\fR, \fBimh\fR, \fBihtml\fR) include a
+\fB[Browse...]\fR file selector button beside the file path field.
 
 .PP
 .B Menu Focus Synchronization & Property Inspector Previews:
@@ -473,6 +487,9 @@ Show modal with available placeholders and macros.
 .TP
 .B F6
 View Markdown preview via bmpager --markdown --no-file in safe mode ({command:...} blocked). Press \fBShift+F6\fR (clickable as \fB⇧F6 MD!\fR on row 1 of the help gutter, or legacy \fBF16\fR on bare Linux TTYs / \fBF18\fR on xterm) to preview with {command:...} execution allowed.
+Both preview modes support all 25 Unicode font tags (\fB[font=...]\fR /
+\fB[ufont=...]\fR and \fB<font face="...">\fR / \fBfont="..."\fR) and
+multi-line \fB<br>\fR/\fB<br/>\fR/\fB<br />\fR Markdown table cells.
 .TP
 .B F7, Alt+N
 Toggle line numbers gutter display.
@@ -631,6 +648,10 @@ directly to the framebuffer. \fBbmpager\fR intentionally omits background
 wallpapers for maximum text readability and falls back automatically to Unicode
 half-blocks on other terminals, in non-TTY pipes, or when
 \fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR is set.
+Supports all 25 Unicode font tags (\fB[font=...]\fR / \fB[ufont=...]\fR and
+\fB<font face="...">\fR / \fBfont="..."\fR, with automatic plain-ASCII
+fallback on bare Linux TTYs without \fI/dev/fb0\fR TTF) and multi-line
+\fB<br>\fR/\fB<br/>\fR/\fB<br />\fR Markdown table cells.
 .TP
 .B -t, --tty
 Print formatted/highlighted output directly to stdout and exit without opening the interactive pager.
@@ -1669,7 +1690,10 @@ Scripts receive \fBBASHMENU_FORM_JSON\fR, \fBBASHMENU_VARS_JSON\fR, and
 \fBBASHMENU_VAR_<UPPER_SNAKE>\fR and can drive live SPA updates via
 \fB\-\-ui\-rpc\-goto\fR and \fB\-\-ui\-rpc\-set\-content\fR.
 Validate \fB[IMH]\fR
-documents and embedded script blocks with \fBymlcheck --imh\fR. Standalone mode
+documents and embedded script blocks with \fBymlcheck --imh\fR.
+Markdown table cells treat \fB<br>\fR/\fB<br/>\fR/\fB<br />\fR and hard line
+breaks as multi-line breaks while preserving active BBCode and
+\fB[font=...]\fR formatting across breaks. Standalone mode
 preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
 \fB1\fR on Cancel/Esc.

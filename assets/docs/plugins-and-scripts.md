@@ -161,7 +161,9 @@ Menu items and shortcuts support four subprocess execution modes:
    TTYs. On `/dev/fb0`, it resolves child PTY `$TERM` against installed terminfo
    (`xterm-kitty` -> `xterm-256color` -> `xterm`) and honors DEC `?2026`
    synchronized output (`250ms` timeout) for tear-free frame swaps. Also
-   available standalone via `bm-kitty`.
+   available standalone as a `/dev/fb0` framebuffer terminal emulator with
+   interactive `$SHELL`, scrollback, and `shortcuts.yml` leader-key chords
+   (see [bashmenu.md — `bm-kitty`](bashmenu.md#bm-kitty)).
 3. **Streaming Mode (`execution_mode: streaming` or `stream: true`):**
    Runs the command in the background and streams stdout/stderr live inside a
    floating `StreamOutputModal` popup.
@@ -310,6 +312,7 @@ on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
     stepping plus a range-validated `InputModal` (default step inferred from
     decimal precision).
 
+<a id="bundled-plugins"></a>
 ### Bundled Plugin Bundles (`defaults/plugins/`, 16 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and

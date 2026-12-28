@@ -5,7 +5,7 @@ use bashmenu_core::t;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Modifier;
 
 use std::cell::Cell;
 
@@ -321,270 +321,157 @@ impl MessageModal {
 
 use super::frame::{
     is_markdown_table_delimiter as is_table_delimiter, is_markdown_table_row as is_table_row,
-    parse_markdown_table_cells as parse_cells, shrink_table_columns,
+    parse_markdown_table_cells as parse_cells,
 };
 
-/// Wraps cell text chunking long strings without spaces when needed.
-fn wrap_cell_text(text: &str, max_w: usize) -> Vec<String> {
-    if max_w == 0 {
-        return Vec::new();
+/// Normalizes legacy headerless pipe tables (where row 2 is not a `| --- |`
+/// delimiter row, e.g. `{env}` / `about.md` summaries) by inserting a GFM
+/// delimiter row after the first row so `pulldown-cmark` renders them as tables.
+/// Lines inside CommonMark fenced code blocks (`` ``` `` / `~~~`) are passed
+/// through verbatim.
+fn normalize_headerless_pipe_tables(message: &str) -> std::borrow::Cow<'_, str> {
+    if !message.contains('|') {
+        return std::borrow::Cow::Borrowed(message);
     }
-    let stripped = crate::bbcode::strip_bbcode(text);
-    let vis_w = unicode_width::UnicodeWidthStr::width(stripped.as_str());
-    if vis_w <= max_w {
-        return vec![text.to_string()];
-    }
-    if text.contains(' ') {
-        super::input::wrap_prompt_text(text, max_w)
-    } else {
-        let mut chunks = Vec::new();
-        let chars: Vec<char> = text.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            let end = (i + max_w).min(chars.len());
-            chunks.push(chars[i..end].iter().collect());
-            i = end;
+
+    fn detect_fence_open(line: &str) -> Option<(u8, usize)> {
+        let lead_spaces = line.bytes().take_while(|&b| b == b' ').count();
+        if lead_spaces > 3 {
+            return None;
         }
-        chunks
-    }
-}
-
-/// Renders parsed markdown table rows into formatted box-drawing Lines.
-fn render_table(
-    table_rows: &[Vec<String>],
-    avail_w: usize,
-    styles: Option<&ResolvedThemeStyles>,
-    out_lines: &mut Vec<ratatui::text::Line<'static>>,
-) {
-    if table_rows.is_empty() {
-        return;
-    }
-    let cols = table_rows[0].len();
-    if cols == 0 {
-        return;
-    }
-
-    let mut col_widths = vec![0usize; cols];
-    for row in table_rows {
-        for (c, cw) in col_widths.iter_mut().enumerate() {
-            let cell = row.get(c).map(|s| s.as_str()).unwrap_or("");
-            let vis_len =
-                unicode_width::UnicodeWidthStr::width(crate::bbcode::strip_bbcode(cell).as_str());
-            *cw = (*cw).max(vis_len);
+        let rest = &line[lead_spaces..];
+        let first = *rest.as_bytes().first()?;
+        if first != b'`' && first != b'~' {
+            return None;
         }
-    }
-
-    shrink_table_columns(&mut col_widths, avail_w);
-
-    let border_style = styles
-        .map(|s| Style::default().fg(s.border).bg(s.background))
-        .unwrap_or_else(|| Style::default().fg(Color::DarkGray));
-    let header_style = styles
-        .map(|s| s.accent.bg(s.background).add_modifier(Modifier::BOLD))
-        .unwrap_or_else(|| {
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
-        });
-    let col0_style = styles
-        .map(|s| s.accent.bg(s.background).add_modifier(Modifier::BOLD))
-        .unwrap_or_else(|| {
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
-        });
-    let col_text_style = styles.map(|s| s.text.bg(s.background)).unwrap_or_default();
-
-    // 1. Top border: ┌──────┬──────┐
-    let mut top_spans = Vec::new();
-    top_spans.push(ratatui::text::Span::styled("┌", border_style));
-    for (c, &cw) in col_widths.iter().enumerate() {
-        top_spans.push(ratatui::text::Span::styled(
-            "─".repeat(cw + 2),
-            border_style,
-        ));
-        if c + 1 < cols {
-            top_spans.push(ratatui::text::Span::styled("┬", border_style));
+        let count = rest.bytes().take_while(|&b| b == first).count();
+        if count < 3 {
+            return None;
         }
-    }
-    top_spans.push(ratatui::text::Span::styled("┐", border_style));
-    out_lines.push(ratatui::text::Line::from(top_spans));
-
-    // 2. Header row: │ Header 1 │ Header 2 │
-    let mut hdr_spans = Vec::new();
-    hdr_spans.push(ratatui::text::Span::styled("│", border_style));
-    for (c, &cw) in col_widths.iter().enumerate() {
-        let cell_text = table_rows[0].get(c).map(|s| s.as_str()).unwrap_or("");
-        hdr_spans.push(ratatui::text::Span::styled(" ", header_style));
-        let mut spans = crate::bbcode::parse_bbcode_spans(cell_text, header_style);
-        let cell_vis =
-            unicode_width::UnicodeWidthStr::width(crate::bbcode::strip_bbcode(cell_text).as_str());
-        let pad = cw.saturating_sub(cell_vis);
-        spans.push(ratatui::text::Span::styled(
-            " ".repeat(pad + 1),
-            header_style,
-        ));
-        hdr_spans.extend(spans);
-        hdr_spans.push(ratatui::text::Span::styled("│", border_style));
-    }
-    out_lines.push(ratatui::text::Line::from(hdr_spans));
-
-    // 3. Header separator: ├──────┼──────┤
-    let mut mid_spans = Vec::new();
-    mid_spans.push(ratatui::text::Span::styled("├", border_style));
-    for (c, &cw) in col_widths.iter().enumerate() {
-        mid_spans.push(ratatui::text::Span::styled(
-            "─".repeat(cw + 2),
-            border_style,
-        ));
-        if c + 1 < cols {
-            mid_spans.push(ratatui::text::Span::styled("┼", border_style));
+        let info = &rest[count..];
+        if first == b'`' && info.contains('`') {
+            return None;
         }
+        Some((first, count))
     }
-    mid_spans.push(ratatui::text::Span::styled("┤", border_style));
-    out_lines.push(ratatui::text::Line::from(mid_spans));
 
-    // 4. Data rows (with row dividers between entries)
-    let data_count = table_rows.len().saturating_sub(1);
-    for (row_idx, r) in table_rows.iter().skip(1).enumerate() {
-        let cell_lines: Vec<Vec<String>> = (0..cols)
-            .map(|c| {
-                let cell_text = r.get(c).map(|s| s.as_str()).unwrap_or("");
-                wrap_cell_text(cell_text, col_widths[c])
-            })
-            .collect();
-        let row_height = cell_lines.iter().map(|l| l.len()).max().unwrap_or(1);
-        for h in 0..row_height {
-            let mut row_spans = Vec::new();
-            row_spans.push(ratatui::text::Span::styled("│", border_style));
-            for c in 0..cols {
-                let line_text = cell_lines[c].get(h).map(|s| s.as_str()).unwrap_or("");
-                let cell_style = if c == 0 { col0_style } else { col_text_style };
-                row_spans.push(ratatui::text::Span::styled(" ", cell_style));
-                let mut spans = crate::bbcode::parse_bbcode_spans(line_text, cell_style);
-                let cell_vis = unicode_width::UnicodeWidthStr::width(
-                    crate::bbcode::strip_bbcode(line_text).as_str(),
-                );
-                let pad = col_widths[c].saturating_sub(cell_vis);
-                spans.push(ratatui::text::Span::styled(" ".repeat(pad + 1), cell_style));
-                row_spans.extend(spans);
-                row_spans.push(ratatui::text::Span::styled("│", border_style));
+    fn is_fence_close(line: &str, fence_ch: u8, open_count: usize) -> bool {
+        let lead_spaces = line.bytes().take_while(|&b| b == b' ').count();
+        if lead_spaces > 3 {
+            return false;
+        }
+        let trimmed = line[lead_spaces..].trim_end();
+        trimmed.len() >= open_count && trimmed.bytes().all(|b| b == fence_ch)
+    }
+
+    let raw_lines: Vec<&str> = message.lines().collect();
+    let mut out = String::with_capacity(message.len() + 32);
+    let mut modified = false;
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut idx = 0;
+
+    while idx < raw_lines.len() {
+        let line = raw_lines[idx];
+        if let Some((fch, open_count)) = in_fence {
+            out.push_str(line);
+            out.push('\n');
+            if is_fence_close(line, fch, open_count) {
+                in_fence = None;
             }
-            out_lines.push(ratatui::text::Line::from(row_spans));
+            idx += 1;
+            continue;
         }
-        if row_idx + 1 < data_count {
-            let mut div_spans = Vec::new();
-            div_spans.push(ratatui::text::Span::styled("├", border_style));
-            for (c, &cw) in col_widths.iter().enumerate() {
-                div_spans.push(ratatui::text::Span::styled(
-                    "─".repeat(cw + 2),
-                    border_style,
-                ));
-                if c + 1 < cols {
-                    div_spans.push(ratatui::text::Span::styled("┼", border_style));
+        if let Some(fence) = detect_fence_open(line) {
+            in_fence = Some(fence);
+            out.push_str(line);
+            out.push('\n');
+            idx += 1;
+            continue;
+        }
+        if is_table_row(line.trim()) {
+            let start = idx;
+            while idx < raw_lines.len()
+                && detect_fence_open(raw_lines[idx]).is_none()
+                && is_table_row(raw_lines[idx].trim())
+            {
+                idx += 1;
+            }
+            let block = &raw_lines[start..idx];
+            if block.len() >= 2 && !is_table_delimiter(block[1].trim()) {
+                let col_count = parse_cells(block[0].trim()).len().max(1);
+                out.push_str(block[0]);
+                out.push('\n');
+                out.push('|');
+                for _ in 0..col_count {
+                    out.push_str(" --- |");
+                }
+                out.push('\n');
+                for row in &block[1..] {
+                    out.push_str(row);
+                    out.push('\n');
+                }
+                modified = true;
+            } else {
+                for row in block {
+                    out.push_str(row);
+                    out.push('\n');
                 }
             }
-            div_spans.push(ratatui::text::Span::styled("┤", border_style));
-            out_lines.push(ratatui::text::Line::from(div_spans));
+            continue;
         }
+        out.push_str(line);
+        out.push('\n');
+        idx += 1;
     }
 
-    // 5. Bottom border: └──────┴──────┘
-    let mut bot_spans = Vec::new();
-    bot_spans.push(ratatui::text::Span::styled("└", border_style));
-    for (c, &cw) in col_widths.iter().enumerate() {
-        bot_spans.push(ratatui::text::Span::styled(
-            "─".repeat(cw + 2),
-            border_style,
-        ));
-        if c + 1 < cols {
-            bot_spans.push(ratatui::text::Span::styled("┴", border_style));
-        }
+    if modified {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(message)
     }
-    bot_spans.push(ratatui::text::Span::styled("┘", border_style));
-    out_lines.push(ratatui::text::Line::from(bot_spans));
 }
 
-/// Parses message string into styled Lines, rendering headings and tables.
+/// Renders a message body via the shared CommonMark + GFM + BBCode engine
+/// (`crate::markdown::render_commonmark_lines`), preserving single-newline
+/// breaks for plain multi-line alert popups.
 fn parse_markdown_message_lines(
     message: &str,
     avail_w: usize,
     styles: Option<&ResolvedThemeStyles>,
 ) -> Vec<ratatui::text::Line<'static>> {
-    let mut out_lines = Vec::new();
-    let raw_lines: Vec<&str> = message.lines().collect();
-    let mut idx = 0;
-
-    let h1_style = styles
-        .map(|s| s.title.bg(s.background).add_modifier(Modifier::BOLD))
-        .unwrap_or_else(|| {
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
-        });
-    let h2_style = styles
-        .map(|s| s.accent.bg(s.background).add_modifier(Modifier::BOLD))
-        .unwrap_or_else(|| {
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
-        });
-    let h3_style = styles
-        .map(|s| s.text.bg(s.background).add_modifier(Modifier::BOLD))
-        .unwrap_or_else(|| Style::default().add_modifier(Modifier::BOLD));
-    let base_text_style = styles.map(|s| s.text.bg(s.background)).unwrap_or_default();
-
-    while idx < raw_lines.len() {
-        let line = raw_lines[idx];
-        let trimmed = line.trim();
-
-        // 1. Table Detection
-        if is_table_row(trimmed) {
-            let mut table_rows: Vec<Vec<String>> = Vec::new();
-            while idx < raw_lines.len() && is_table_row(raw_lines[idx]) {
-                let row_trimmed = raw_lines[idx].trim();
-                if !is_table_delimiter(row_trimmed) {
-                    table_rows.push(parse_cells(row_trimmed));
-                }
-                idx += 1;
-            }
-            render_table(&table_rows, avail_w, styles, &mut out_lines);
-            continue;
+    let default_styles;
+    let resolved = match styles {
+        Some(s) => s,
+        None => {
+            default_styles = ResolvedThemeStyles::default();
+            &default_styles
         }
-
-        // 2. Headings
-        if trimmed.starts_with("# ") {
-            let spans = crate::bbcode::parse_bbcode_spans(trimmed, h1_style);
-            out_lines.push(ratatui::text::Line::from(spans));
-        } else if trimmed.starts_with("## ") {
-            let spans = crate::bbcode::parse_bbcode_spans(trimmed, h2_style);
-            out_lines.push(ratatui::text::Line::from(spans));
-        } else if trimmed.starts_with("### ") {
-            let spans = crate::bbcode::parse_bbcode_spans(trimmed, h3_style);
-            out_lines.push(ratatui::text::Line::from(spans));
-        } else if trimmed.is_empty() {
-            out_lines.push(ratatui::text::Line::default());
-        } else {
-            let wrapped = super::input::wrap_prompt_text(line, avail_w);
-            for wl in wrapped {
-                let spans = crate::bbcode::parse_bbcode_spans(&wl, base_text_style);
-                out_lines.push(ratatui::text::Line::from(spans));
-            }
-        }
-
-        idx += 1;
-    }
-
-    out_lines
+    };
+    let normalized = normalize_headerless_pipe_tables(message);
+    crate::markdown::render_commonmark_lines(
+        normalized.as_ref(),
+        avail_w.max(1),
+        resolved,
+        crate::markdown::CommonMarkRenderOptions {
+            hide_completed_tasks: false,
+            allow_bbcode: true,
+            fill_background: styles.is_some(),
+            soft_break_as_hard_break: true,
+        },
+    )
+    .into_iter()
+    .map(|(_, line)| line)
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::{Color, Style};
 
     #[test]
     fn test_message_modal_adheres_to_theme_tokens() {
-        let styles = ResolvedThemeStyles {
+        let mut styles = ResolvedThemeStyles {
             background: Color::Indexed(17),
             border: Color::Indexed(51),
             title: Style::default().fg(Color::Indexed(213)),
@@ -595,19 +482,20 @@ mod tests {
             window_close_button: Style::default().fg(Color::Indexed(196)),
             ..Default::default()
         };
+        styles.syntax.heading = Style::default().fg(Color::Indexed(213));
 
-        let modal = MessageModal::new("Notice", "# Heading\nBody text");
+        let modal = MessageModal::new("Notice", "# Heading\n\nBody text");
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let inner = modal.render(area, &styles, &mut buf);
 
-        // 1. Heading (# Heading) uses styles.title fg + styles.background bg
+        // 1. Heading (# Heading) uses syntax.heading fg + styles.background bg
         let h1_cell = &buf[(inner.x + 2, inner.y + 1)];
         assert_eq!(h1_cell.fg, Color::Indexed(213));
         assert_eq!(h1_cell.bg, Color::Indexed(17));
 
-        // 2. Body text uses styles.text fg + styles.background bg
-        let body_cell = &buf[(inner.x + 2, inner.y + 2)];
+        // 2. Body text uses styles.text fg + styles.background bg (below blank line after H1)
+        let body_cell = &buf[(inner.x + 2, inner.y + 3)];
         assert_eq!(body_cell.fg, Color::Indexed(229));
         assert_eq!(body_cell.bg, Color::Indexed(17));
 
@@ -618,5 +506,69 @@ mod tests {
         let ok_cell = &buf[(ok_x + 2, btn_y)];
         assert_eq!(ok_cell.fg, Color::Indexed(46));
         assert_eq!(ok_cell.bg, Color::Indexed(22));
+    }
+
+    #[test]
+    fn test_message_modal_table_br_and_unicode_font() {
+        let _lock = crate::unicode_font::UNICODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        struct OverrideResetGuard;
+        impl Drop for OverrideResetGuard {
+            fn drop(&mut self) {
+                crate::unicode_font::set_unicode_fonts_override(None);
+            }
+        }
+        let _reset = OverrideResetGuard;
+        crate::unicode_font::set_unicode_fonts_override(Some(true));
+
+        let md = "\
+| Canonical Name | Example |
+| :--- | :--- |
+| `serif-bold` | [font=\"serif-bold\"]serif-bold <br/> The quick brown fox[/font] |
+";
+        let styles = ResolvedThemeStyles::default();
+        let lines = parse_markdown_message_lines(md, 80, Some(&styles));
+        let rendered: Vec<String> = lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        let joined = rendered.join("\n");
+        let sb1 = crate::unicode_font::UnicodeFont::SerifBold.transform("serif-bold");
+        let sb2 = crate::unicode_font::UnicodeFont::SerifBold.transform("The quick brown fox");
+        let r1 = rendered.iter().position(|l| l.contains(&sb1));
+        let r2 = rendered.iter().position(|l| l.contains(&sb2));
+        assert!(r1.is_some(), "missing serif-bold line 1:\n{joined}");
+        assert!(r2.is_some(), "missing serif-bold line 2:\n{joined}");
+        assert_ne!(r1, r2, "<br/> must split table cell rows:\n{joined}");
+        assert!(
+            !joined.contains("<br") && !joined.contains("[font="),
+            "raw tags must not leak:\n{joined}"
+        );
+    }
+
+    #[test]
+    fn test_normalize_headerless_pipe_tables_skips_fenced_code_blocks() {
+        let md = "\
+```text
+| col1 | col2 |
+| val1 | val2 |
+```
+
+~~~markdown
+| raw1 | raw2 |
+| raw3 | raw4 |
+~~~
+";
+        let normalized = normalize_headerless_pipe_tables(md);
+        assert!(
+            !normalized.contains("| --- |"),
+            "fenced code blocks must not be mutated with synthetic delimiter rows:\n{normalized}"
+        );
     }
 }

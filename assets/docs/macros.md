@@ -37,6 +37,7 @@ are passed directly without shell quoting.
 | `{time_picker}` | Opens the modular time spinner (default 12h `hh:mm AM/PM`). | `:24h`/`:12h`, `:seconds`/`:sec`/`:s`, `:raw` |
 | `{datetime_picker}` | Opens the combined calendar + time picker (`YYYY-MM-DD <time>`). | `:24h`/`:12h`, `:seconds`/`:sec`/`:s`, `:mon`/`:sun`, `:raw` |
 
+<a id="datetime-picker-modifiers"></a>
 ### Date & Time Picker Modifiers
 
 `{date_picker}`, `{time_picker}`, and `{datetime_picker}` accept optional
@@ -186,6 +187,7 @@ plugins, modals, and `[IMH]` documents.
 | `{concat: "a": "b"}` | Joins two or more colon-separated strings or nested macros. |
 | `{{placeholder}}` | Double-brace escape: renders literal `{placeholder}` without expanding it (e.g., `{{user}}` → `{user}`). |
 
+<a id="conditional-boolean-modifiers"></a>
 ### Conditional Boolean Modifiers
 
 Append `:if-true-text="..."` and/or `:if-false-text="..."` to any placeholder
@@ -302,6 +304,7 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
 | `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (25 styles; see below). |
 | `[/]` | Resets all active styles, colors, and Unicode font. |
 
+<a id="unicode-fonts"></a>
 ### Unicode Font Styles (`[font=<name>]` / `<font face="<name>">`)
 
 BashMenu supports **25 single-codepoint Unicode font styles** (no combining

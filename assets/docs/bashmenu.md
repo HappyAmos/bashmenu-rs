@@ -8,6 +8,7 @@
 - [Command-Line Options](#cli-options)
 - [Navigation and Mouse Controls](#navigation)
 - [Execution Modes and Modals](#execution-modes)
+- [Standalone `bm-kitty` Terminal Emulator](#bm-kitty)
 - [Built-In Calculator (`--calc`)](#calculator)
 - [Built-In Clock & Timer (`--clock`)](#clock)
 - [Built-In Date & Time Pickers](#datetime-pickers)
@@ -127,8 +128,8 @@ Menu items run in one of four modes:
   keeping `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and active Kitty APC
   replies. It also honors DEC Private Mode `?2026` synchronized output (with a
   `250ms` safety timeout) so animated frames swap atomically without black
-  flashes. Also available standalone as `bm-kitty [--font <FONT>]
-  [-c <CONFIG>] <COMMAND>...`.
+  flashes. See [Standalone `bm-kitty` Terminal Emulator](#bm-kitty) for full
+  CLI flags and scrollback controls.
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
 - **Interactive (`interactive`):** Runs inside a floating pseudo-terminal
@@ -163,6 +164,59 @@ editor files, cheatsheet config, and `.zip` export/import) with
 memory.
 
 ![Preview of toasts and a floating modal](../images/toasts-modal.png)
+
+---
+
+<a id="bm-kitty"></a>
+## Standalone `bm-kitty` Terminal Emulator
+
+`bm-kitty` runs either as a single-command Kitty Graphics wrapper or as a
+standalone Linux `/dev/fb0` framebuffer terminal emulator. When already inside
+**Kitty**, **Ghostty**, or **WezTerm**, it passes through natively with zero
+overhead.
+
+```bash
+# Launch interactive $SHELL (or /bin/bash) on /dev/fb0 with global leader chords
+bm-kitty
+
+# Launch a specific program with custom scrollback and shortcuts disabled
+bm-kitty --scrollback 4000 --no-shortcuts terminal-browser https://example.com
+```
+
+### CLI Options
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--font <FONT>` | `bashmenu.yml` | Override `/dev/fb0` TrueType/Nerd Font selection. |
+| `-c`, `--config <FILE>` | `~/.config/bashmenu/bashmenu.yml` | Path to `bashmenu.yml` (font and TTY mouse settings). |
+| `--shortcuts <FILE>` | `~/.config/bashmenu/shortcuts.yml` | Path to `shortcuts.yml` for global leader-key chords. |
+| `--no-shortcuts` | `false` | Disable global leader-key shortcut interception. |
+| `--scrollback <N>` | `2000` | Normal-screen scrollback lines retained (`0` disables). |
+| `[COMMAND] [ARGS...]` | `$SHELL` / `/bin/bash` | Command to run; defaults to an interactive shell. |
+| `-V`, `--version` | — | Print version and build channel and exit. |
+
+### Terminal Emulator Features (`/dev/fb0`)
+
+- **Scrollback history:** Press `Shift+PgUp` / `Shift+PgDn` or use the mouse
+  wheel to scroll normal-screen history. A top-right
+  `SCROLL -N/M` badge shows the offset; pressing a normal key snaps back to the
+  live bottom.
+- **Visible block cursor:** Draws the cursor directly on `/dev/fb0`, honoring
+  DECTCEM (`?25h` / `?25l`), and hides it while scrolled back.
+- **Image isolation & clipping:** Separates Kitty Graphics placements between
+  the normal shell screen and full-screen alternate-screen apps, and clips
+  normal-screen images cleanly as output scrolls.
+- **Fast redraws & clean job control:** Uses incremental dirty-row `/dev/fb0`
+  repaints, resets job-control signals in `pre_exec`, resets input modes on
+  `DECSTR` / `RIS` / alt-screen exit, and forwards `Event::Resize` via
+  `TIOCSWINSZ`.
+- **Global `shortcuts.yml` leader chords:** Intercepts your configured leader
+  key (default `Ctrl+Space`) to launch suite tools (`bashmenu`, `bashedit`,
+  `bmpager`, `menuedit`, `themeedit`, `shortcutedit`, `--calc`, `--clock`, or
+  shell/IMH shortcuts) and returns cleanly to your shell prompt. Double-tap the
+  leader key to pass it straight through to the running app. Interactive
+  BashMenu-only prompt macros (`{param}`, `{file_picker}`, `{dir_picker}`) are
+  skipped.
 
 ---
 

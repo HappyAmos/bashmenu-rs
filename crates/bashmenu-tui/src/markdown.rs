@@ -24,6 +24,10 @@ pub struct CommonMarkRenderOptions {
     pub allow_bbcode: bool,
     /// When `true`, spans with unset/`Reset` background inherit `styles.background`.
     pub fill_background: bool,
+    /// When `true`, single newlines (`Event::SoftBreak`) start a new visual line
+    /// instead of collapsing into a space (used by `MessageModal` so plain
+    /// multi-line alerts preserve explicit `\n` line breaks).
+    pub soft_break_as_hard_break: bool,
 }
 
 /// Renders CommonMark + GFM `source` into wrapped Ratatui lines constrained to
@@ -881,6 +885,8 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                             " ".to_string(),
                             self.bg_style(self.styles.text),
                         ));
+                    } else if self.opts.soft_break_as_hard_break {
+                        self.flush_line();
                     } else if !self.current_spans.is_empty() {
                         self.pending_space = true;
                     }
@@ -1427,6 +1433,7 @@ One<br>Two
                 hide_completed_tasks: false,
                 allow_bbcode: true,
                 fill_background: true,
+                soft_break_as_hard_break: false,
             },
         );
         let plain = lines_to_plain(&lines);
@@ -1464,6 +1471,7 @@ See [red](https://example.com) and ``[dim](code)[/dim]``.
                 hide_completed_tasks: false,
                 allow_bbcode: true,
                 fill_background: true,
+                soft_break_as_hard_break: false,
             },
         );
         let plain = lines_to_plain(&lines);
@@ -1529,6 +1537,7 @@ See [red](https://example.com) and ``[dim](code)[/dim]``.
                 hide_completed_tasks: false,
                 allow_bbcode: true,
                 fill_background: true,
+                soft_break_as_hard_break: false,
             },
         );
         let plain = lines_to_plain(&lines);
