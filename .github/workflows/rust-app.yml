@@ -106,9 +106,9 @@ jobs:
         if: needs.detect-changes.outputs.docs_only != 'true'
         run: cargo test --workspace --verbose
 
-      - name: Validate Bundled IMH Documents
+      - name: Validate Bundled Defaults & Locales (ymlcheck)
         if: needs.detect-changes.outputs.docs_only != 'true'
-        run: cargo run --bin ymlcheck -- --imh defaults/imh/*.md defaults/imh/*.html
+        run: make ymlcheck
 
       - name: Clippy Linter
         if: needs.detect-changes.outputs.docs_only != 'true'

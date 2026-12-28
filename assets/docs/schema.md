@@ -316,7 +316,10 @@ defaults:
 | `date` | bool | `false` | Show date line below clock digits. |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
-| `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`). |
+| `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`, recommended for automatic DST transitions). |
+| `label` | string | none | Optional custom clock label (e.g., `"Eastern"`, `"Tokyo HQ"`). |
+| `show-timezone` | string | `"auto"` | `"auto"` (live DST-aware `(UTC±H[:MM])` and IANA place name when non-local `timezone` is set), `"true"` (always show), or `"false"` (hide). |
+| `label-pos` | string | `"inline"` | Label placement: `"inline"`, `"top"` (`"above"`), `"bottom"` (`"below"`), `"left"`, `"right"`, `"start"`, or `"end"` (`start`/`end` mirror in RTL). |
 
 ### `widget-plugins` Keys
 

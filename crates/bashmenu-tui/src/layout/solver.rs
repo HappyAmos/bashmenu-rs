@@ -438,60 +438,29 @@ pub enum SolvedTreeNode<'a> {
 
 /// Returns the vertical row overhead required by a [`SectionBorder`].
 pub const fn section_border_vertical_overhead(border: SectionBorder) -> u16 {
-    match border {
-        SectionBorder::None | SectionBorder::Left | SectionBorder::Right => 0,
-        SectionBorder::Top | SectionBorder::Bottom => 1,
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded => 2,
-    }
+    let (top, bottom, _, _) = border.edges();
+    (top as u16) + (bottom as u16)
 }
 
 /// Returns the horizontal column overhead required by a [`SectionBorder`].
 pub const fn section_border_horizontal_overhead(border: SectionBorder) -> u16 {
-    match border {
-        SectionBorder::None | SectionBorder::Top | SectionBorder::Bottom => 0,
-        SectionBorder::Left | SectionBorder::Right => 1,
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded => 2,
-    }
+    let (_, _, left, right) = border.edges();
+    (left as u16) + (right as u16)
 }
 
 /// Computes the inner content rectangle after subtracting a [`SectionBorder`].
 pub fn inset_by_section_border(rect: Rect, border: SectionBorder) -> Rect {
-    match border {
-        SectionBorder::None => rect,
-        SectionBorder::Top => Rect::new(
-            rect.x,
-            rect.y.saturating_add(1),
-            rect.width,
-            rect.height.saturating_sub(1),
-        ),
-        SectionBorder::Bottom => {
-            Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
-        }
-        SectionBorder::Left => Rect::new(
-            rect.x.saturating_add(1),
-            rect.y,
-            rect.width.saturating_sub(1),
-            rect.height,
-        ),
-        SectionBorder::Right => {
-            Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
-        }
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded => Rect::new(
-            rect.x.saturating_add(1),
-            rect.y.saturating_add(1),
-            rect.width.saturating_sub(2),
-            rect.height.saturating_sub(2),
-        ),
-    }
+    let (top, bottom, left, right) = border.edges();
+    let dx_left = left as u16;
+    let dx_total = (left as u16) + (right as u16);
+    let dy_top = top as u16;
+    let dy_total = (top as u16) + (bottom as u16);
+    Rect::new(
+        rect.x.saturating_add(dx_left),
+        rect.y.saturating_add(dy_top),
+        rect.width.saturating_sub(dx_total),
+        rect.height.saturating_sub(dy_total),
+    )
 }
 
 /// Computes the inner content rectangle after subtracting [`Padding`].

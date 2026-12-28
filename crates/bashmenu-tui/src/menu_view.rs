@@ -1204,24 +1204,44 @@ impl MenuView {
         self.gutter_hover.handle_interaction();
         let has_alt = modifiers.contains(KeyModifiers::ALT);
         let has_ctrl = modifiers.contains(KeyModifiers::CONTROL);
-        let is_horizontal_carousel =
-            self.layout.menu_scroll_mode() == ScrollMode::HorizontalCarousel;
+        let is_horizontal_carousel = self.is_horizontal_carousel();
+        let is_rtl = self.is_rtl();
         match code {
             KeyCode::Up if !has_alt && !has_ctrl => {
-                self.move_up();
-                MenuAction::None
+                if is_horizontal_carousel {
+                    self.go_back_submenu_only()
+                } else {
+                    self.move_up();
+                    MenuAction::None
+                }
             }
             KeyCode::Down if !has_alt && !has_ctrl => {
-                self.move_down();
-                MenuAction::None
+                if is_horizontal_carousel {
+                    self.enter_child_menu_only()
+                } else {
+                    self.move_down();
+                    MenuAction::None
+                }
             }
-            KeyCode::Left if is_horizontal_carousel && !has_alt && !has_ctrl => {
-                self.move_up();
-                MenuAction::None
+            KeyCode::Left if !has_alt && !has_ctrl => {
+                if is_horizontal_carousel {
+                    self.move_up();
+                    MenuAction::None
+                } else if is_rtl {
+                    self.enter_child_menu_only()
+                } else {
+                    self.go_back_submenu_only()
+                }
             }
-            KeyCode::Right if is_horizontal_carousel && !has_alt && !has_ctrl => {
-                self.move_down();
-                MenuAction::None
+            KeyCode::Right if !has_alt && !has_ctrl => {
+                if is_horizontal_carousel {
+                    self.move_down();
+                    MenuAction::None
+                } else if is_rtl {
+                    self.go_back_submenu_only()
+                } else {
+                    self.enter_child_menu_only()
+                }
             }
             KeyCode::Home => {
                 let level = self.current_level_mut();
@@ -1902,6 +1922,121 @@ impl MenuView {
         }
     }
 
+    /// Returns `true` when the active layout resolves to right-to-left direction.
+    pub fn is_rtl(&self) -> bool {
+        self.layout
+            .effective_dir(bashmenu_core::active_locale_dir())
+            == TextDir::Rtl
+    }
+
+    /// Returns `true` when the active layout uses horizontal carousel scrolling.
+    pub fn is_horizontal_carousel(&self) -> bool {
+        self.layout.menu_scroll_mode() == ScrollMode::HorizontalCarousel
+    }
+
+    /// Returns `true` if `item` descends into a child menu
+    /// (inline submenu, linked external menu, or notebook).
+    pub fn is_child_menu_item(item: &MenuItem) -> bool {
+        if item.is_divider() {
+            return false;
+        }
+        if item.r#type == MenuItemType::Submenu || item.submenu.is_some() {
+            return true;
+        }
+        match item.r#type {
+            MenuItemType::Menu | MenuItemType::Notebook => true,
+            MenuItemType::Other(ref s) if s == "menu" || s == "notebook" => true,
+            MenuItemType::Builtin
+            | MenuItemType::NotebookNote
+            | MenuItemType::NotebookEmpty
+            | MenuItemType::Back
+            | MenuItemType::Exit
+            | MenuItemType::ThemeSelector
+            | MenuItemType::LayoutPicker
+            | MenuItemType::NoteLayoutPicker => false,
+            MenuItemType::Other(ref s)
+                if matches!(
+                    s.as_str(),
+                    "notebook_note"
+                        | "notebook_empty"
+                        | "shortcuts_editor"
+                        | "shortcutedit"
+                        | "theme_selector"
+                        | "back"
+                ) =>
+            {
+                false
+            }
+            _ => {
+                item.action
+                    .as_deref()
+                    .and_then(bashmenu_core::extract_menu_macro_path)
+                    .is_some()
+                    || item
+                        .command
+                        .as_deref()
+                        .and_then(bashmenu_core::extract_menu_macro_path)
+                        .is_some()
+            }
+        }
+    }
+
+    /// Returns `true` if the currently selected item descends into a child menu
+    /// (inline submenu, linked external menu, or notebook).
+    pub fn selected_is_child_menu(&self) -> bool {
+        self.selected_item().is_some_and(Self::is_child_menu_item)
+    }
+
+    /// Returns `true` when an unmodified arrow key will synchronously push or pop
+    /// an inline submenu level (used to trigger the submenu exit transition beforehand).
+    pub fn arrow_key_will_transition(&self, code: KeyCode, modifiers: KeyModifiers) -> bool {
+        if modifiers.intersects(KeyModifiers::ALT | KeyModifiers::CONTROL) {
+            return false;
+        }
+        let has_inline_submenu = self
+            .selected_item()
+            .is_some_and(|item| item.submenu.is_some());
+        let can_pop = self.stack.len() > 1;
+        if self.is_horizontal_carousel() {
+            match code {
+                KeyCode::Up => can_pop,
+                KeyCode::Down => has_inline_submenu,
+                _ => false,
+            }
+        } else if self.is_rtl() {
+            match code {
+                KeyCode::Right => can_pop,
+                KeyCode::Left => has_inline_submenu,
+                _ => false,
+            }
+        } else {
+            match code {
+                KeyCode::Left => can_pop,
+                KeyCode::Right => has_inline_submenu,
+                _ => false,
+            }
+        }
+    }
+
+    /// Pops the active submenu level if nested inside a submenu, or does nothing at the root menu.
+    fn go_back_submenu_only(&mut self) -> MenuAction {
+        if self.stack.len() > 1 {
+            self.stack.pop();
+            self.marquee_tracker.reset();
+        }
+        MenuAction::None
+    }
+
+    /// Activates the selected item only if it descends into a child menu
+    /// (inline submenu, linked external menu, or notebook).
+    fn enter_child_menu_only(&mut self) -> MenuAction {
+        if self.selected_is_child_menu() {
+            self.activate_selected()
+        } else {
+            MenuAction::None
+        }
+    }
+
     /// Pops the active submenu level to return to parent menu, or emits `MenuAction::Back` if at root.
     fn go_back(&mut self) -> MenuAction {
         if self.stack.len() > 1 {
@@ -2275,14 +2410,7 @@ impl MenuView {
         let slot_order = self.layout.menu_slot_order();
 
         let border_extra = |border: SectionBorder| -> usize {
-            match border {
-                SectionBorder::Theme
-                | SectionBorder::Single
-                | SectionBorder::Double
-                | SectionBorder::Rounded => 2,
-                SectionBorder::Top | SectionBorder::Bottom => 1,
-                SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
-            }
+            crate::layout::section_border_vertical_overhead(border) as usize
         };
 
         // Recursively normalize section heights so nested <td><table><tbody id="menu">...
@@ -4133,12 +4261,26 @@ impl MenuView {
                 } else {
                     normal_rows as u16
                 };
-                let full_gutter_with_border = Rect::new(
-                    win.x + 1,
-                    gt_y,
-                    win.width.saturating_sub(2),
-                    gutter_rows.saturating_add(1),
-                );
+                let has_body_border = self.layout.body.border != crate::layout::BorderSpec::None;
+                let bottom_edge = win.y.saturating_add(win.height);
+                let full_gutter_with_border = if has_body_border {
+                    let outer_h = gutter_rows
+                        .saturating_add(2)
+                        .min(bottom_edge.saturating_sub(gt_y));
+                    Rect::new(win.x, gt_y, win.width, outer_h)
+                } else {
+                    Rect::new(
+                        win.x + 1,
+                        gt_y,
+                        win.width.saturating_sub(2),
+                        gutter_rows.saturating_add(1),
+                    )
+                };
+                let full_gutter_border = if has_body_border {
+                    crate::layout::SectionBorder::Theme
+                } else {
+                    crate::layout::SectionBorder::Top
+                };
                 let full_gutter_rect = Rect::new(
                     win.x + 1,
                     gt_y + 1,
@@ -4151,7 +4293,7 @@ impl MenuView {
                             &mut tint_regions,
                             &mut tint_hit_regions,
                             full_gutter_with_border,
-                            crate::layout::SectionBorder::Top,
+                            full_gutter_border,
                             gs.tint_id.as_deref(),
                             gs.tint,
                             gs.tint_color.as_deref(),
@@ -4190,30 +4332,39 @@ impl MenuView {
                     None
                 };
                 if let Some(hr) = help_rect {
-                    if let Some(hc) = help_cell {
-                        if hc.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                hr,
-                                crate::layout::SectionBorder::None,
-                                hc.tint_id.as_deref(),
-                                hc.tint,
-                                hc.tint_color.as_deref(),
-                            );
-                        }
+                    let (tid, tint_opt, color_opt) = if let Some(hc) = help_cell {
+                        (hc.tint_id.as_deref(), hc.tint, hc.tint_color.as_deref())
                     } else if let Some(hs) = help_sec {
-                        if hs.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                hr,
-                                crate::layout::SectionBorder::None,
-                                hs.tint_id.as_deref(),
-                                hs.tint,
-                                hs.tint_color.as_deref(),
-                            );
-                        }
+                        (hs.tint_id.as_deref(), hs.tint, hs.tint_color.as_deref())
+                    } else {
+                        (None, None, None)
+                    };
+                    if tid.is_some() {
+                        let (_, _, tb) = self.styles.resolve_tint_for_id(tid, tint_opt, color_opt);
+                        let eff_hr = if tb && has_body_border {
+                            let y0 = help_border_y;
+                            let h0 = help_rows
+                                .saturating_add(2)
+                                .min(bottom_edge.saturating_sub(y0) as usize)
+                                as u16;
+                            let w0 = if split_bottom {
+                                sep_x as u16
+                            } else {
+                                win.width
+                            };
+                            Rect::new(win.x, y0, w0, h0)
+                        } else {
+                            hr
+                        };
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            eff_hr,
+                            crate::layout::SectionBorder::None,
+                            tid,
+                            tint_opt,
+                            color_opt,
+                        );
                     }
                 }
 
@@ -4235,30 +4386,39 @@ impl MenuView {
                     None
                 };
                 if let Some(sr) = bottom_status_rect {
-                    if let Some(sc) = status_cell {
-                        if sc.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                sr,
-                                crate::layout::SectionBorder::None,
-                                sc.tint_id.as_deref(),
-                                sc.tint,
-                                sc.tint_color.as_deref(),
-                            );
-                        }
+                    let (tid, tint_opt, color_opt) = if let Some(sc) = status_cell {
+                        (sc.tint_id.as_deref(), sc.tint, sc.tint_color.as_deref())
                     } else if let Some(ss) = status_sec {
-                        if ss.tint_id.is_some() {
-                            push_tint_region(
-                                &mut tint_regions,
-                                &mut tint_hit_regions,
-                                sr,
-                                crate::layout::SectionBorder::None,
-                                ss.tint_id.as_deref(),
-                                ss.tint,
-                                ss.tint_color.as_deref(),
-                            );
-                        }
+                        (ss.tint_id.as_deref(), ss.tint, ss.tint_color.as_deref())
+                    } else {
+                        (None, None, None)
+                    };
+                    if tid.is_some() {
+                        let (_, _, tb) = self.styles.resolve_tint_for_id(tid, tint_opt, color_opt);
+                        let eff_sr = if tb && has_body_border {
+                            let y0 = gt_y;
+                            let h0 = (normal_rows as u16)
+                                .saturating_add(2)
+                                .min(bottom_edge.saturating_sub(y0));
+                            if split_bottom {
+                                let x0 = win.x + sep_x as u16;
+                                let w0 = win.x.saturating_add(win.width).saturating_sub(x0);
+                                Rect::new(x0, y0, w0, h0)
+                            } else {
+                                Rect::new(win.x, y0, win.width, h0)
+                            }
+                        } else {
+                            sr
+                        };
+                        push_tint_region(
+                            &mut tint_regions,
+                            &mut tint_hit_regions,
+                            eff_sr,
+                            crate::layout::SectionBorder::None,
+                            tid,
+                            tint_opt,
+                            color_opt,
+                        );
                     }
                 }
             }
@@ -4516,6 +4676,188 @@ impl MenuView {
                     sec_y + 1,
                     avail_w.saturating_sub(4),
                     sec_h.saturating_sub(2),
+                )
+            }
+            SectionBorder::Edges {
+                style,
+                top,
+                bottom,
+                left,
+                right,
+            } => {
+                let v_need = (top as u16) + (bottom as u16);
+                let h_need = ((left as usize) + (right as usize)) * 2;
+                if sec_h <= v_need || avail_w <= h_need {
+                    return (inner_x, sec_y, avail_w, sec_h);
+                }
+                let (tl, tr, bl, br, ht, hb, vl, vr) = match style {
+                    crate::layout::SectionBorderStyle::Single => {
+                        ("┌", "┐", "└", "┘", "─", "─", "│", "│")
+                    }
+                    crate::layout::SectionBorderStyle::Double => {
+                        ("╔", "╗", "╚", "╝", "═", "═", "║", "║")
+                    }
+                    crate::layout::SectionBorderStyle::Rounded => {
+                        ("╭", "╮", "╰", "╯", "─", "─", "│", "│")
+                    }
+                    crate::layout::SectionBorderStyle::Theme => (
+                        if borders.border_top_left.trim().is_empty() {
+                            "┌"
+                        } else {
+                            borders.border_top_left.as_str()
+                        },
+                        if borders.border_top_right.trim().is_empty() {
+                            "┐"
+                        } else {
+                            borders.border_top_right.as_str()
+                        },
+                        if borders.border_bottom_left.trim().is_empty() {
+                            "└"
+                        } else {
+                            borders.border_bottom_left.as_str()
+                        },
+                        if borders.border_bottom_right.trim().is_empty() {
+                            "┘"
+                        } else {
+                            borders.border_bottom_right.as_str()
+                        },
+                        if borders.border_horizontal_top.trim().is_empty() {
+                            "─"
+                        } else {
+                            borders.border_horizontal_top.as_str()
+                        },
+                        if borders.border_horizontal_bottom.trim().is_empty() {
+                            "─"
+                        } else {
+                            borders.border_horizontal_bottom.as_str()
+                        },
+                        if borders.border_vertical_left.trim().is_empty() {
+                            "│"
+                        } else {
+                            borders.border_vertical_left.as_str()
+                        },
+                        if borders.border_vertical_right.trim().is_empty() {
+                            "│"
+                        } else {
+                            borders.border_vertical_right.as_str()
+                        },
+                    ),
+                };
+                let right_x = inner_x + avail_w as u16 - 1;
+                let bot_y = sec_y + sec_h - 1;
+                if !left && !right {
+                    // Horizontal-only edges on a top-level section span to the
+                    // outer window frame with matching left/right tees (parity
+                    // with SectionBorder::Top / SectionBorder::Bottom).
+                    let top_g = if style == crate::layout::SectionBorderStyle::Theme {
+                        borders.gutter_border.as_str()
+                    } else {
+                        ht
+                    };
+                    let bot_g = if style == crate::layout::SectionBorderStyle::Theme {
+                        borders.gutter_border.as_str()
+                    } else {
+                        hb
+                    };
+                    if top {
+                        let lt = ResolvedWindowBorders::resolve_left_tee(
+                            &borders.border_vertical_left,
+                            top_g,
+                            &borders.gutter_left_tee,
+                        );
+                        let rt = ResolvedWindowBorders::resolve_right_tee(
+                            &borders.border_vertical_right,
+                            top_g,
+                            &borders.gutter_right_tee,
+                        );
+                        let line = format!(
+                            "{}{}{}",
+                            lt,
+                            top_g.repeat(win.width.saturating_sub(2) as usize),
+                            rt
+                        );
+                        buf.set_string(win.x, sec_y, &line, border_style);
+                    }
+                    if bottom {
+                        let lt = ResolvedWindowBorders::resolve_left_tee(
+                            &borders.border_vertical_left,
+                            bot_g,
+                            &borders.gutter_left_tee,
+                        );
+                        let rt = ResolvedWindowBorders::resolve_right_tee(
+                            &borders.border_vertical_right,
+                            bot_g,
+                            &borders.gutter_right_tee,
+                        );
+                        let line = format!(
+                            "{}{}{}",
+                            lt,
+                            bot_g.repeat(win.width.saturating_sub(2) as usize),
+                            rt
+                        );
+                        buf.set_string(win.x, bot_y, &line, border_style);
+                    }
+                } else {
+                    if top {
+                        buf.set_string(inner_x, sec_y, ht.repeat(avail_w), border_style);
+                        crate::layout::record_and_connect_horizontal_border_tees_ends(
+                            buf,
+                            inner_x,
+                            sec_y,
+                            avail_w as u16,
+                            ht,
+                            borders,
+                            !left,
+                            !right,
+                        );
+                    }
+                    if bottom {
+                        buf.set_string(inner_x, bot_y, hb.repeat(avail_w), border_style);
+                        crate::layout::record_and_connect_horizontal_border_tees_ends(
+                            buf,
+                            inner_x,
+                            bot_y,
+                            avail_w as u16,
+                            hb,
+                            borders,
+                            !left,
+                            !right,
+                        );
+                    }
+                    if left {
+                        for y in sec_y..sec_y.saturating_add(sec_h) {
+                            buf.set_string(inner_x, y, vl, border_style);
+                        }
+                        crate::layout::record_and_connect_vertical_border_tees_ends(
+                            buf, inner_x, sec_y, sec_h, vl, borders, !top, !bottom,
+                        );
+                    }
+                    if right {
+                        for y in sec_y..sec_y.saturating_add(sec_h) {
+                            buf.set_string(right_x, y, vr, border_style);
+                        }
+                        crate::layout::record_and_connect_vertical_border_tees_ends(
+                            buf, right_x, sec_y, sec_h, vr, borders, !top, !bottom,
+                        );
+                    }
+                    if top && left {
+                        buf.set_string(inner_x, sec_y, tl, border_style);
+                    }
+                    if top && right {
+                        buf.set_string(right_x, sec_y, tr, border_style);
+                    }
+                    if bottom && left {
+                        buf.set_string(inner_x, bot_y, bl, border_style);
+                    }
+                    if bottom && right {
+                        buf.set_string(right_x, bot_y, br, border_style);
+                    }
+                }
+                (
+                    inner_x + if left { 2 } else { 0 },
+                    sec_y + if top { 1 } else { 0 },
+                    avail_w.saturating_sub(h_need),
+                    sec_h.saturating_sub(v_need),
                 )
             }
         }
@@ -4778,7 +5120,7 @@ impl MenuView {
         let prefix_w = visible_text_len(indicator)
             + visible_text_len(&icon_slot)
             + visible_text_len(&shortcut);
-        let is_submenu = item.r#type == MenuItemType::Submenu || item.submenu.is_some();
+        let is_submenu = Self::is_child_menu_item(item);
         let submenu_w = if is_submenu { 3 } else { 0 };
         let avail_for_content = ctx.avail_w.saturating_sub(prefix_w + submenu_w);
 
@@ -5137,7 +5479,7 @@ impl MenuView {
             String::new()
         };
 
-        let is_submenu = item.r#type == MenuItemType::Submenu || item.submenu.is_some();
+        let is_submenu = Self::is_child_menu_item(item);
         let submenu_str = if is_submenu { " »" } else { "" };
 
         // Reserve 1-cell breathing room on left & right of each pill
@@ -7455,14 +7797,24 @@ mod tests {
         let rect_with_border = render_with_tint_borders(true);
         let rect_without_border = render_with_tint_borders(false);
         assert_eq!(
+            rect_with_border.x + 1,
+            rect_without_border.x,
+            "tint_borders: true must include the left window border"
+        );
+        assert_eq!(
+            rect_with_border.width,
+            rect_without_border.width + 2,
+            "tint_borders: true must include both left and right window borders"
+        );
+        assert_eq!(
             rect_with_border.y + 1,
             rect_without_border.y,
             "tint_borders: true must include the gutter top separator row"
         );
         assert_eq!(
             rect_with_border.height,
-            rect_without_border.height + 1,
-            "tint_borders: true must be 1 row taller than tint_borders: false"
+            rect_without_border.height + 2,
+            "tint_borders: true must include both the top gutter separator and bottom window border"
         );
     }
 
@@ -7587,5 +7939,232 @@ mod tests {
             "Expected #plugins to render near the bottom below #spacer, got y={:?}",
             plugin_y
         );
+    }
+
+    #[test]
+    fn test_arrow_key_submenu_navigation_vertical_ltr_rtl_and_horizontal() {
+        let make_schema = || MenuSchema {
+            title: "Root".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "Run Cmd".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo hi".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Child Submenu".to_string(),
+                    r#type: MenuItemType::Submenu,
+                    submenu: Some(bashmenu_core::Submenu {
+                        title: "Child".to_string(),
+                        items: vec![MenuItem {
+                            label: "Leaf".to_string(),
+                            r#type: MenuItemType::Command,
+                            command: Some("echo leaf".to_string()),
+                            ..Default::default()
+                        }],
+                    }),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Linked Menu".to_string(),
+                    r#type: MenuItemType::Menu,
+                    action: Some("other.mnu".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Macro Linked".to_string(),
+                    r#type: MenuItemType::Command,
+                    action: Some("{menu:macro.mnu}".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "Notes".to_string(),
+                    r#type: MenuItemType::Notebook,
+                    file: Some("notes.yml".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        // 1. Vertical LTR
+        let mut view = MenuView::new(
+            make_schema(),
+            ResolvedThemeStyles::default(),
+            false,
+            String::new(),
+        );
+        assert_eq!(view.stack_depth(), 1);
+        // Left at root is a no-op (does not emit MenuAction::Back / quit)
+        assert!(!view.arrow_key_will_transition(KeyCode::Left, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Left), MenuAction::None));
+        assert_eq!(view.stack_depth(), 1);
+        // Right on a plain command is a no-op
+        assert!(!view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Right), MenuAction::None));
+        // Move to inline submenu and enter with Right
+        view.handle_key(KeyCode::Down);
+        assert!(view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Right), MenuAction::None));
+        assert_eq!(view.stack_depth(), 2);
+        // Go back with Left
+        assert!(view.arrow_key_will_transition(KeyCode::Left, KeyModifiers::NONE));
+        assert!(matches!(view.handle_key(KeyCode::Left), MenuAction::None));
+        assert_eq!(view.stack_depth(), 1);
+        // Linked menu (MenuItemType::Menu) opens on Right without inline pre-transition
+        view.handle_key(KeyCode::Down);
+        assert!(!view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(
+            view.handle_key(KeyCode::Right),
+            MenuAction::OpenExternalMenu(_)
+        ));
+        // Linked menu ({menu:...} macro) opens on Right
+        view.handle_key(KeyCode::Down);
+        assert!(matches!(
+            view.handle_key(KeyCode::Right),
+            MenuAction::OpenExternalMenu(_)
+        ));
+        // Notebook opens on Right
+        view.handle_key(KeyCode::Down);
+        assert!(matches!(
+            view.handle_key(KeyCode::Right),
+            MenuAction::OpenNotebook(_)
+        ));
+
+        // 2. Vertical RTL (Left enters, Right goes back)
+        let rtl_html = include_str!("../../../defaults/layouts/menu-split.html")
+            .replace("<body", "<body dir=\"rtl\"");
+        let rtl_layout = crate::layout::validate_menu_layout_html("rtl-test", &rtl_html).unwrap();
+        let mut rtl_view = MenuView::new(
+            make_schema(),
+            ResolvedThemeStyles::default(),
+            false,
+            String::new(),
+        )
+        .with_layout(rtl_layout);
+        assert!(rtl_view.is_rtl());
+        // Right at root is no-op; Left on command is no-op
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Right),
+            MenuAction::None
+        ));
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Left),
+            MenuAction::None
+        ));
+        // Move to submenu -> Left enters, Right pops back
+        rtl_view.handle_key(KeyCode::Down);
+        assert!(rtl_view.arrow_key_will_transition(KeyCode::Left, KeyModifiers::NONE));
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Left),
+            MenuAction::None
+        ));
+        assert_eq!(rtl_view.stack_depth(), 2);
+        assert!(rtl_view.arrow_key_will_transition(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(
+            rtl_view.handle_key(KeyCode::Right),
+            MenuAction::None
+        ));
+        assert_eq!(rtl_view.stack_depth(), 1);
+
+        // 3. Horizontal carousel (Left/Right move, Down enters, Up goes back)
+        let h_html = include_str!("../../../defaults/layouts/menu-carousel-h-centered.html");
+        let h_layout =
+            crate::layout::validate_menu_layout_html("menu-carousel-h-centered", h_html).unwrap();
+        let mut h_view = MenuView::new(
+            make_schema(),
+            ResolvedThemeStyles::default(),
+            false,
+            String::new(),
+        )
+        .with_layout(h_layout);
+        // Up at root is no-op; Down on command is no-op
+        assert!(!h_view.arrow_key_will_transition(KeyCode::Up, KeyModifiers::NONE));
+        assert!(matches!(h_view.handle_key(KeyCode::Up), MenuAction::None));
+        assert!(matches!(h_view.handle_key(KeyCode::Down), MenuAction::None));
+        // Right moves to submenu -> Down enters, Up pops back
+        h_view.handle_key(KeyCode::Right);
+        assert!(h_view.arrow_key_will_transition(KeyCode::Down, KeyModifiers::NONE));
+        assert!(matches!(h_view.handle_key(KeyCode::Down), MenuAction::None));
+        assert_eq!(h_view.stack_depth(), 2);
+        assert!(h_view.arrow_key_will_transition(KeyCode::Up, KeyModifiers::NONE));
+        assert!(matches!(h_view.handle_key(KeyCode::Up), MenuAction::None));
+        assert_eq!(h_view.stack_depth(), 1);
+        // Right moves to linked menu -> Down opens external menu
+        h_view.handle_key(KeyCode::Right);
+        assert!(matches!(
+            h_view.handle_key(KeyCode::Down),
+            MenuAction::OpenExternalMenu(_)
+        ));
+    }
+
+    #[test]
+    fn test_child_menu_chevron_renders_for_submenus_linked_menus_and_notebooks() {
+        let schema = MenuSchema {
+            title: "Root".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "PlainCmd".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo hi".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "SubNode".to_string(),
+                    r#type: MenuItemType::Submenu,
+                    submenu: Some(bashmenu_core::Submenu {
+                        title: "Sub".to_string(),
+                        items: vec![],
+                    }),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "LinkedNode".to_string(),
+                    r#type: MenuItemType::Menu,
+                    action: Some("other.mnu".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "MacroLink".to_string(),
+                    r#type: MenuItemType::Command,
+                    action: Some("{menu:other.mnu}".to_string()),
+                    ..Default::default()
+                },
+                MenuItem {
+                    label: "NotesNode".to_string(),
+                    r#type: MenuItemType::Notebook,
+                    file: Some("notes.yml".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut view = MenuView::new(schema, ResolvedThemeStyles::default(), false, String::new());
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+
+        let lines: Vec<String> = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+                    .collect()
+            })
+            .collect();
+
+        let line_for = |label: &str| {
+            lines
+                .iter()
+                .find(|l| l.contains(label))
+                .unwrap_or_else(|| panic!("Expected rendered line containing {label}"))
+        };
+
+        assert!(!line_for("PlainCmd").contains('»'));
+        assert!(line_for("SubNode").contains('»'));
+        assert!(line_for("LinkedNode").contains('»'));
+        assert!(line_for("MacroLink").contains('»'));
+        assert!(line_for("NotesNode").contains('»'));
     }
 }

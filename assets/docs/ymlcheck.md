@@ -97,10 +97,10 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, `toast.style`, `widget-clocks.<id>` settings
-  (`format`, `font` including `system`, `align`, `color-token`, and
-  `timezone`), and `widget-plugins.<id>` attributes
-  (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`, `tint-borders`,
-  `refresh`, and `align`).
+  (`format`, `font` including `system`, `align`, `color-token`, `timezone`,
+  `label`, `show-timezone`, and `label-pos`), and `widget-plugins.<id>`
+  attributes (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
+  `tint-borders`, `refresh`, and `align`).
 - **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates
   `leader_key` and shortcut key specifications against reserved-key rules,
   requires non-empty `description` on non-`builtin` entries, checks for
@@ -110,12 +110,16 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   non-empty title.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
-- **`-H` / `--layout`:** Checks an HTML template (`layouts/*.html`) against
-  all 19 mutually exclusive layout families: the 7 app layouts (`bashmenu`,
-  `bashmenu-notes`, `menuedit`, `menuedit-inspector`, `bashedit`,
-  `themeedit`, `shortcutedit`) and 12 modal layouts (`modal.html` plus 11
-  specialized modal templates, including `modal-calculator.html` and
-  `modal-clock.html`). See [layouts.md](layouts.md).
+- **`-H` / `--layout`:** Checks an HTML-inspired TUI layout template
+  (`layouts/*.html`, not strict HTML5/CSS) against all 19 mutually exclusive
+  layout families: the 7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
+  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 12 modal
+  layouts (`modal.html` plus 11 specialized modal templates, including
+  `modal-calculator.html` and `modal-clock.html`). Strictly rejects invalid or
+  contradictory `border="..."` attributes (including on
+  `<object type="plugin" ... />`), malformed `padding="..."` values (1, 2, or
+  4 integers separated by whitespace, `,`, or `;`), and invalid clock `label`,
+  `show-timezone`, or `label-pos` settings. See [layouts.md](layouts.md).
 - **`-i` / `--imh` (aliases `--imarkdown`, `--ihtml`):** Validates Interactive
   Markdown/HTML (`[IMH]`) documents in two passes (see [imh.md](imh.md)):
   - **Native zero-dependency pass (always on):** Checks YAML frontmatter syntax

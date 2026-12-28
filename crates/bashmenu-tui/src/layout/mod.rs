@@ -27,9 +27,10 @@ pub use modal_layouts::{
 };
 
 pub use ast::{
-    is_plugin_var_valid_attr, ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockWidgetMeta,
-    GutterLayoutMode, HrDef, LayoutTemplate, MenuSlotKind, OverflowMode, Padding, PluginWidgetMeta,
-    RowTemplate, ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
+    is_plugin_var_valid_attr, ActiveTagPosition, BodyDef, BorderSpec, CellDef, ClockLabelPos,
+    ClockShowTimezone, ClockWidgetMeta, GutterLayoutMode, HrDef, LayoutTemplate, MenuSlotKind,
+    OverflowMode, Padding, PluginWidgetMeta, RowTemplate, ScrollMode, SectionBorder,
+    SectionBorderStyle, SectionDef, SectionKind, SizeSpec, TintableRegionMeta,
 };
 pub use hit_map::{HitMap, HitTarget};
 pub use parser::{
@@ -252,6 +253,8 @@ struct VerticalBorderSpan {
     y_start: u16,
     height: u16,
     vert_glyph: String,
+    connect_top: bool,
+    connect_bottom: bool,
 }
 
 /// Recorded horizontal border span `(x_start, y, width, horiz_glyph)` used by
@@ -263,6 +266,8 @@ struct HorizontalBorderSpan {
     y: u16,
     width: u16,
     horiz_glyph: String,
+    connect_left: bool,
+    connect_right: bool,
 }
 
 thread_local! {
@@ -300,25 +305,29 @@ impl VerticalBorderSpanScope {
         let h_spans = ACTIVE_HORIZONTAL_SPANS.with(|cell| cell.borrow_mut().take());
         if let Some(spans) = v_spans {
             for span in spans {
-                connect_vertical_border_tees(
+                connect_vertical_border_tees_ends(
                     buf,
                     span.x,
                     span.y_start,
                     span.height,
                     &span.vert_glyph,
                     borders,
+                    span.connect_top,
+                    span.connect_bottom,
                 );
             }
         }
         if let Some(spans) = h_spans {
             for span in spans {
-                connect_horizontal_border_tees(
+                connect_horizontal_border_tees_ends(
                     buf,
                     span.x_start,
                     span.y,
                     span.width,
                     &span.horiz_glyph,
                     borders,
+                    span.connect_left,
+                    span.connect_right,
                 );
             }
         }
@@ -346,7 +355,36 @@ pub(crate) fn record_and_connect_vertical_border_tees(
     vert_glyph: &str,
     borders: &crate::borders::ResolvedWindowBorders,
 ) {
-    connect_vertical_border_tees(buf, x, y_start, height, vert_glyph, borders);
+    record_and_connect_vertical_border_tees_ends(
+        buf, x, y_start, height, vert_glyph, borders, true, true,
+    );
+}
+
+/// Endpoint-gated variant of [`record_and_connect_vertical_border_tees`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_and_connect_vertical_border_tees_ends(
+    buf: &mut ratatui::buffer::Buffer,
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+    connect_top: bool,
+    connect_bottom: bool,
+) {
+    if !connect_top && !connect_bottom {
+        return;
+    }
+    connect_vertical_border_tees_ends(
+        buf,
+        x,
+        y_start,
+        height,
+        vert_glyph,
+        borders,
+        connect_top,
+        connect_bottom,
+    );
     if !vert_glyph.trim().is_empty() && height > 0 {
         ACTIVE_VERTICAL_SPANS.with(|cell| {
             if let Some(ref mut spans) = *cell.borrow_mut() {
@@ -355,6 +393,8 @@ pub(crate) fn record_and_connect_vertical_border_tees(
                     y_start,
                     height,
                     vert_glyph: vert_glyph.to_string(),
+                    connect_top,
+                    connect_bottom,
                 });
             }
         });
@@ -371,7 +411,43 @@ pub(crate) fn record_and_connect_horizontal_border_tees(
     horiz_glyph: &str,
     borders: &crate::borders::ResolvedWindowBorders,
 ) {
-    connect_horizontal_border_tees(buf, x_start, y, width, horiz_glyph, borders);
+    record_and_connect_horizontal_border_tees_ends(
+        buf,
+        x_start,
+        y,
+        width,
+        horiz_glyph,
+        borders,
+        true,
+        true,
+    );
+}
+
+/// Endpoint-gated variant of [`record_and_connect_horizontal_border_tees`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_and_connect_horizontal_border_tees_ends(
+    buf: &mut ratatui::buffer::Buffer,
+    x_start: u16,
+    y: u16,
+    width: u16,
+    horiz_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+    connect_left: bool,
+    connect_right: bool,
+) {
+    if !connect_left && !connect_right {
+        return;
+    }
+    connect_horizontal_border_tees_ends(
+        buf,
+        x_start,
+        y,
+        width,
+        horiz_glyph,
+        borders,
+        connect_left,
+        connect_right,
+    );
     if !horiz_glyph.trim().is_empty() && width > 0 {
         ACTIVE_HORIZONTAL_SPANS.with(|cell| {
             if let Some(ref mut spans) = *cell.borrow_mut() {
@@ -380,6 +456,8 @@ pub(crate) fn record_and_connect_horizontal_border_tees(
                     y,
                     width,
                     horiz_glyph: horiz_glyph.to_string(),
+                    connect_left,
+                    connect_right,
                 });
             }
         });
@@ -474,6 +552,7 @@ fn left_tee_vert_stroke<'a>(
 ///
 /// Preserves each existing horizontal cell's `Style` so outer window/gutter
 /// colors remain intact.
+#[cfg(test)]
 pub(crate) fn connect_vertical_border_tees(
     buf: &mut ratatui::buffer::Buffer,
     x: u16,
@@ -482,11 +561,25 @@ pub(crate) fn connect_vertical_border_tees(
     vert_glyph: &str,
     borders: &crate::borders::ResolvedWindowBorders,
 ) {
+    connect_vertical_border_tees_ends(buf, x, y_start, height, vert_glyph, borders, true, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn connect_vertical_border_tees_ends(
+    buf: &mut ratatui::buffer::Buffer,
+    x: u16,
+    y_start: u16,
+    height: u16,
+    vert_glyph: &str,
+    borders: &crate::borders::ResolvedWindowBorders,
+    connect_top: bool,
+    connect_bottom: bool,
+) {
     if vert_glyph.trim().is_empty() || x < buf.area.x || x >= buf.area.right() || height == 0 {
         return;
     }
     // Only connect when `y_start` itself is inside `buf.area` so a touching vertical cell exists.
-    if y_start > buf.area.y && y_start < buf.area.bottom() {
+    if connect_top && y_start > buf.area.y && y_start < buf.area.bottom() {
         let above_y = y_start - 1;
         let above_sym = buf[(x, above_y)].symbol().to_string();
         if is_horizontal_border_glyph(&above_sym, borders) {
@@ -508,25 +601,28 @@ pub(crate) fn connect_vertical_border_tees(
             }
         }
     }
-    if let Some(bot_y) = y_start.checked_add(height) {
-        if y_start < buf.area.bottom() && bot_y > buf.area.y && bot_y < buf.area.bottom() {
-            let below_sym = buf[(x, bot_y)].symbol().to_string();
-            if is_horizontal_border_glyph(&below_sym, borders) {
-                let tee = crate::borders::ResolvedWindowBorders::resolve_bottom_tee(
-                    &below_sym,
-                    vert_glyph,
-                    &borders.bottom_tee,
-                );
-                if !tee.trim().is_empty() {
-                    let st = buf[(x, bot_y)].style();
-                    buf.set_string(x, bot_y, tee, st);
-                }
-            } else if let Some(horiz) = top_tee_horiz_stroke(&below_sym, borders) {
-                let cross =
-                    crate::borders::ResolvedWindowBorders::resolve_cross(horiz, vert_glyph, "+");
-                if !cross.trim().is_empty() {
-                    let st = buf[(x, bot_y)].style();
-                    buf.set_string(x, bot_y, cross, st);
+    if connect_bottom {
+        if let Some(bot_y) = y_start.checked_add(height) {
+            if y_start < buf.area.bottom() && bot_y > buf.area.y && bot_y < buf.area.bottom() {
+                let below_sym = buf[(x, bot_y)].symbol().to_string();
+                if is_horizontal_border_glyph(&below_sym, borders) {
+                    let tee = crate::borders::ResolvedWindowBorders::resolve_bottom_tee(
+                        &below_sym,
+                        vert_glyph,
+                        &borders.bottom_tee,
+                    );
+                    if !tee.trim().is_empty() {
+                        let st = buf[(x, bot_y)].style();
+                        buf.set_string(x, bot_y, tee, st);
+                    }
+                } else if let Some(horiz) = top_tee_horiz_stroke(&below_sym, borders) {
+                    let cross = crate::borders::ResolvedWindowBorders::resolve_cross(
+                        horiz, vert_glyph, "+",
+                    );
+                    if !cross.trim().is_empty() {
+                        let st = buf[(x, bot_y)].style();
+                        buf.set_string(x, bot_y, cross, st);
+                    }
                 }
             }
         }
@@ -541,18 +637,21 @@ pub(crate) fn connect_vertical_border_tees(
 ///
 /// Preserves each existing vertical cell's `Style` so outer border colors
 /// remain intact.
-pub(crate) fn connect_horizontal_border_tees(
+#[allow(clippy::too_many_arguments)]
+fn connect_horizontal_border_tees_ends(
     buf: &mut ratatui::buffer::Buffer,
     x_start: u16,
     y: u16,
     width: u16,
     horiz_glyph: &str,
     borders: &crate::borders::ResolvedWindowBorders,
+    connect_left: bool,
+    connect_right: bool,
 ) {
     if horiz_glyph.trim().is_empty() || y < buf.area.y || y >= buf.area.bottom() || width == 0 {
         return;
     }
-    if x_start > buf.area.x && x_start < buf.area.right() {
+    if connect_left && x_start > buf.area.x && x_start < buf.area.right() {
         let left_x = x_start - 1;
         let left_sym = buf[(left_x, y)].symbol().to_string();
         if is_vertical_border_glyph(&left_sym, borders) {
@@ -574,25 +673,30 @@ pub(crate) fn connect_horizontal_border_tees(
             }
         }
     }
-    if let Some(right_x) = x_start.checked_add(width) {
-        if x_start < buf.area.right() && right_x > buf.area.x && right_x < buf.area.right() {
-            let right_sym = buf[(right_x, y)].symbol().to_string();
-            if is_vertical_border_glyph(&right_sym, borders) {
-                let tee = crate::borders::ResolvedWindowBorders::resolve_right_tee(
-                    &right_sym,
-                    horiz_glyph,
-                    &borders.right_tee,
-                );
-                if !tee.trim().is_empty() {
-                    let st = buf[(right_x, y)].style();
-                    buf.set_string(right_x, y, tee, st);
-                }
-            } else if let Some(vert) = left_tee_vert_stroke(&right_sym, borders) {
-                let cross =
-                    crate::borders::ResolvedWindowBorders::resolve_cross(horiz_glyph, vert, "+");
-                if !cross.trim().is_empty() {
-                    let st = buf[(right_x, y)].style();
-                    buf.set_string(right_x, y, cross, st);
+    if connect_right {
+        if let Some(right_x) = x_start.checked_add(width) {
+            if x_start < buf.area.right() && right_x > buf.area.x && right_x < buf.area.right() {
+                let right_sym = buf[(right_x, y)].symbol().to_string();
+                if is_vertical_border_glyph(&right_sym, borders) {
+                    let tee = crate::borders::ResolvedWindowBorders::resolve_right_tee(
+                        &right_sym,
+                        horiz_glyph,
+                        &borders.right_tee,
+                    );
+                    if !tee.trim().is_empty() {
+                        let st = buf[(right_x, y)].style();
+                        buf.set_string(right_x, y, tee, st);
+                    }
+                } else if let Some(vert) = left_tee_vert_stroke(&right_sym, borders) {
+                    let cross = crate::borders::ResolvedWindowBorders::resolve_cross(
+                        horiz_glyph,
+                        vert,
+                        "+",
+                    );
+                    if !cross.trim().is_empty() {
+                        let st = buf[(right_x, y)].style();
+                        buf.set_string(right_x, y, cross, st);
+                    }
                 }
             }
         }
@@ -759,6 +863,122 @@ pub fn render_section_border_box(
                 rect.width.saturating_sub(2),
                 rect.height.saturating_sub(2),
             )
+        }
+        SectionBorder::Edges {
+            style,
+            top,
+            bottom,
+            left,
+            right,
+        } => {
+            let b = &styles.borders;
+            let (tl, tr, bl, br, ht, hb, vl, vr) = match style {
+                SectionBorderStyle::Single => ("┌", "┐", "└", "┘", "─", "─", "│", "│"),
+                SectionBorderStyle::Double => ("╔", "╗", "╚", "╝", "═", "═", "║", "║"),
+                SectionBorderStyle::Rounded => ("╭", "╮", "╰", "╯", "─", "─", "│", "│"),
+                SectionBorderStyle::Theme => (
+                    if b.border_top_left.trim().is_empty() {
+                        "┌"
+                    } else {
+                        b.border_top_left.as_str()
+                    },
+                    if b.border_top_right.trim().is_empty() {
+                        "┐"
+                    } else {
+                        b.border_top_right.as_str()
+                    },
+                    if b.border_bottom_left.trim().is_empty() {
+                        "└"
+                    } else {
+                        b.border_bottom_left.as_str()
+                    },
+                    if b.border_bottom_right.trim().is_empty() {
+                        "┘"
+                    } else {
+                        b.border_bottom_right.as_str()
+                    },
+                    if b.border_horizontal_top.trim().is_empty() {
+                        "─"
+                    } else {
+                        b.border_horizontal_top.as_str()
+                    },
+                    if b.border_horizontal_bottom.trim().is_empty() {
+                        "─"
+                    } else {
+                        b.border_horizontal_bottom.as_str()
+                    },
+                    if b.border_vertical_left.trim().is_empty() {
+                        "│"
+                    } else {
+                        b.border_vertical_left.as_str()
+                    },
+                    if b.border_vertical_right.trim().is_empty() {
+                        "│"
+                    } else {
+                        b.border_vertical_right.as_str()
+                    },
+                ),
+            };
+            let st = Style::default().fg(styles.inner_border);
+            let right_x = rect.x + rect.width.saturating_sub(1);
+            let bot_y = rect.y + rect.height.saturating_sub(1);
+
+            if top {
+                buf.set_string(rect.x, rect.y, ht.repeat(rect.width as usize), st);
+                record_and_connect_horizontal_border_tees_ends(
+                    buf, rect.x, rect.y, rect.width, ht, b, !left, !right,
+                );
+            }
+            if bottom && (rect.height > 1 || !top) {
+                buf.set_string(rect.x, bot_y, hb.repeat(rect.width as usize), st);
+                record_and_connect_horizontal_border_tees_ends(
+                    buf, rect.x, bot_y, rect.width, hb, b, !left, !right,
+                );
+            }
+            if left {
+                for y in rect.y..rect.y.saturating_add(rect.height) {
+                    buf.set_string(rect.x, y, vl, st);
+                }
+                record_and_connect_vertical_border_tees_ends(
+                    buf,
+                    rect.x,
+                    rect.y,
+                    rect.height,
+                    vl,
+                    b,
+                    !top,
+                    !bottom,
+                );
+            }
+            if right && (rect.width > 1 || !left) {
+                for y in rect.y..rect.y.saturating_add(rect.height) {
+                    buf.set_string(right_x, y, vr, st);
+                }
+                record_and_connect_vertical_border_tees_ends(
+                    buf,
+                    right_x,
+                    rect.y,
+                    rect.height,
+                    vr,
+                    b,
+                    !top,
+                    !bottom,
+                );
+            }
+            if top && left {
+                buf.set_string(rect.x, rect.y, tl, st);
+            }
+            if top && right && (rect.width > 1 || !left) {
+                buf.set_string(right_x, rect.y, tr, st);
+            }
+            if bottom && left && (rect.height > 1 || !top) {
+                buf.set_string(rect.x, bot_y, bl, st);
+            }
+            if bottom && right && (rect.width > 1 || !left) && (rect.height > 1 || !top) {
+                buf.set_string(right_x, bot_y, br, st);
+            }
+
+            inset_by_section_border(rect, border)
         }
     }
 }
@@ -1381,14 +1601,7 @@ fn render_styled_static_text(
 
 /// Returns the vertical border overhead (top/bottom rows) for a [`SectionBorder`].
 const fn section_border_rows(border: SectionBorder) -> u16 {
-    match border {
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded => 2,
-        SectionBorder::Top | SectionBorder::Bottom => 1,
-        SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
-    }
+    section_border_vertical_overhead(border)
 }
 
 /// Computes the intrinsic vertical content height (in terminal rows, excluding
@@ -1406,6 +1619,9 @@ struct ResolvedClockSettings<'a> {
     align: bashmenu_core::Align,
     color_token: Option<&'a str>,
     timezone: Option<&'a str>,
+    label: Option<&'a str>,
+    show_timezone: ClockShowTimezone,
+    label_pos: ClockLabelPos,
 }
 
 fn parse_clock_align_str(s: &str) -> Option<bashmenu_core::Align> {
@@ -1415,6 +1631,53 @@ fn parse_clock_align_str(s: &str) -> Option<bashmenu_core::Align> {
         "right" | "end" => Some(bashmenu_core::Align::Right),
         _ => None,
     }
+}
+
+fn format_clock_label_text(clock: &ResolvedClockSettings<'_>) -> Option<String> {
+    let tz_info = bashmenu_core::resolve_timezone_display_info(clock.timezone);
+    let custom = clock.label.map(str::trim).filter(|s| !s.is_empty());
+    let show_offset = match clock.show_timezone {
+        ClockShowTimezone::Auto => {
+            tz_info.is_explicit_tz
+                && (clock.show_date || custom.is_some() || clock.label_pos != ClockLabelPos::Inline)
+        }
+        ClockShowTimezone::True => true,
+        ClockShowTimezone::False => false,
+    };
+    match (custom, show_offset) {
+        (Some(lbl), true) => {
+            if lbl
+                .to_ascii_uppercase()
+                .contains(&tz_info.offset_label.to_ascii_uppercase())
+            {
+                Some(lbl.to_string())
+            } else {
+                Some(format!("{lbl} ({})", tz_info.offset_label))
+            }
+        }
+        (Some(lbl), false) => Some(lbl.to_string()),
+        (None, true) => {
+            if tz_info.place_name.is_empty() {
+                Some(tz_info.offset_label)
+            } else {
+                Some(format!("{} ({})", tz_info.place_name, tz_info.offset_label))
+            }
+        }
+        (None, false) => None,
+    }
+}
+
+/// Computes the natural row height for a resolved `<object type="clock" />`
+/// including optional date and `top`/`bottom`/`inline` label rows.
+fn clock_natural_height(clock: &ResolvedClockSettings<'_>) -> u16 {
+    let has_label = format_clock_label_text(clock).is_some();
+    let extra_rows = match (clock.show_date, has_label, clock.label_pos) {
+        (true, true, ClockLabelPos::Top | ClockLabelPos::Bottom) => 2u16,
+        (true, _, _) => 1u16,
+        (false, true, ClockLabelPos::Inline | ClockLabelPos::Top | ClockLabelPos::Bottom) => 1u16,
+        _ => 0u16,
+    };
+    (clock.font.row_height() as u16).saturating_add(extra_rows)
 }
 
 fn resolve_clock_settings<'a>(
@@ -1477,6 +1740,35 @@ fn resolve_clock_settings<'a>(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         });
+    let label = wc
+        .and_then(|c| c.label.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            cell.object_attrs
+                .get("label")
+                .map(String::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let show_timezone = wc
+        .and_then(|c| c.show_timezone.as_deref())
+        .and_then(ClockShowTimezone::parse)
+        .or_else(|| {
+            cell.object_attrs
+                .get("show-timezone")
+                .and_then(|s| ClockShowTimezone::parse(s))
+        })
+        .unwrap_or_default();
+    let label_pos = wc
+        .and_then(|c| c.label_pos.as_deref())
+        .and_then(ClockLabelPos::parse)
+        .or_else(|| {
+            cell.object_attrs
+                .get("label-pos")
+                .and_then(|s| ClockLabelPos::parse(s))
+        })
+        .unwrap_or_default();
 
     ResolvedClockSettings {
         use_12h,
@@ -1487,6 +1779,9 @@ fn resolve_clock_settings<'a>(
         align,
         color_token,
         timezone,
+        label,
+        show_timezone,
+        label_pos,
     }
 }
 
@@ -1615,7 +1910,7 @@ pub fn natural_section_content_height_for_width(
         let inner_h = match cell.slot.as_deref() {
             Some("clock") => {
                 let clock = resolve_clock_settings(styles, cell, None);
-                (clock.font.row_height() as u16).saturating_add(u16::from(clock.show_date))
+                clock_natural_height(&clock)
             }
             Some("banner") => {
                 let font = crate::big_font::BigFontStyle::parse_or_default(
@@ -1686,14 +1981,7 @@ pub fn natural_section_content_height_for_width(
 
 /// Returns the horizontal border overhead (left/right columns) for a [`SectionBorder`].
 const fn section_border_cols(border: SectionBorder) -> u16 {
-    match border {
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded => 2,
-        SectionBorder::Left | SectionBorder::Right => 1,
-        SectionBorder::Top | SectionBorder::Bottom | SectionBorder::None => 0,
-    }
+    section_border_horizontal_overhead(border)
 }
 
 /// Computes the intrinsic horizontal display width (in terminal columns,
@@ -1795,14 +2083,39 @@ pub fn natural_cell_content_width_with_styles(
                 .map(|line| UnicodeWidthStr::width(line.as_str()) as u16)
                 .max()
                 .unwrap_or(sample.len() as u16);
+            let label_text = format_clock_label_text(&clock);
+            let label_w = label_text
+                .as_deref()
+                .map(|s| UnicodeWidthStr::width(s) as u16)
+                .unwrap_or(0);
             let date_w = if clock.show_date {
                 let date_line =
                     bashmenu_core::current_clock_in_timezone(clock.timezone).format_date_line();
-                (UnicodeWidthStr::width(date_line.as_str()) as u16).max(24)
+                let base_w = (UnicodeWidthStr::width(date_line.as_str()) as u16).max(24);
+                if label_w > 0 && clock.label_pos == ClockLabelPos::Inline {
+                    base_w.saturating_add(3).saturating_add(label_w)
+                } else {
+                    base_w
+                }
             } else {
                 0
             };
-            Some(clock_w.max(date_w).saturating_add(border_w))
+            let content_w = if label_w > 0
+                && matches!(
+                    clock.label_pos,
+                    ClockLabelPos::Left
+                        | ClockLabelPos::Right
+                        | ClockLabelPos::Start
+                        | ClockLabelPos::End
+                ) {
+                clock_w
+                    .max(date_w)
+                    .saturating_add(2)
+                    .saturating_add(label_w)
+            } else {
+                clock_w.max(date_w).max(label_w)
+            };
+            Some(content_w.saturating_add(border_w))
         }
         Some("banner") => {
             let font = crate::big_font::BigFontStyle::parse_or_default(
@@ -2154,7 +2467,7 @@ fn render_generic_layout_section_in_window(
                     }
                 } else if c.slot.as_deref() == Some("clock") {
                     let clock = resolve_clock_settings(Some(styles), c, None);
-                    (clock.font.row_height() as u16).saturating_add(u16::from(clock.show_date))
+                    clock_natural_height(&clock)
                 } else if c.slot.as_deref() == Some("banner") {
                     let font_attr = c
                         .object_attrs
@@ -2208,16 +2521,9 @@ fn render_generic_layout_section_in_window(
             if c_rect.width == 0 || c_rect.height == 0 {
                 continue;
             }
-            let cell_bot_overhead = u16::from(matches!(
-                cell.border,
-                SectionBorder::Bottom
-                    | SectionBorder::Theme
-                    | SectionBorder::Single
-                    | SectionBorder::Double
-                    | SectionBorder::Rounded
-            ))
-            .saturating_add(cell.padding.bottom)
-            .saturating_add(row.padding.bottom);
+            let cell_bot_overhead = u16::from(cell.border.has_bottom())
+                .saturating_add(cell.padding.bottom)
+                .saturating_add(row.padding.bottom);
             if let Some(hits) = out_cell_hits.as_deref_mut() {
                 if cell.slot.as_deref() == Some("clock") {
                     let cid = cell
@@ -2382,60 +2688,217 @@ fn render_big_object_cell(
             let now = bashmenu_core::current_clock_in_timezone(clock.timezone);
             let time_str = now.format_time(clock.use_12h, clock.show_seconds, false);
             let hide_colons = clock.blink && now.second % 2 == 1;
-            let min_date_container_h = (clock.font.row_height().min(3) as u16).saturating_add(1);
-            let date_rows: u16 = if clock.show_date && rect.height >= min_date_container_h {
+            let label_text = format_clock_label_text(&clock);
+
+            let aligned_x = |area: ratatui::layout::Rect, vis: u16| -> u16 {
+                match bashmenu_core::resolve_align(clock.align, dir) {
+                    bashmenu_core::ResolvedAlign::Left => area.x,
+                    bashmenu_core::ResolvedAlign::Center => {
+                        area.x.saturating_add(area.width.saturating_sub(vis) / 2)
+                    }
+                    bashmenu_core::ResolvedAlign::Right => {
+                        area.x.saturating_add(area.width.saturating_sub(vis))
+                    }
+                }
+            };
+            let clip_to_cols = |s: &str, max_cols: u16| -> (String, u16) {
+                let mut out = String::new();
+                let mut used = 0u16;
+                for ch in s.chars() {
+                    let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) as u16;
+                    if used.saturating_add(cw) > max_cols {
+                        break;
+                    }
+                    out.push(ch);
+                    used = used.saturating_add(cw);
+                }
+                (out, used)
+            };
+
+            // Resolve Start/End logical positions to physical Left/Right.
+            let physical_pos = match clock.label_pos {
+                ClockLabelPos::Start => {
+                    if dir == bashmenu_core::TextDir::Rtl {
+                        ClockLabelPos::Right
+                    } else {
+                        ClockLabelPos::Left
+                    }
+                }
+                ClockLabelPos::End => {
+                    if dir == bashmenu_core::TextDir::Rtl {
+                        ClockLabelPos::Left
+                    } else {
+                        ClockLabelPos::Right
+                    }
+                }
+                other => other,
+            };
+
+            // Check if a Left/Right side-by-side label fits alongside the active font;
+            // otherwise fall back cleanly to Inline.
+            const SIDE_GAP: u16 = 2;
+            let (effective_pos, clock_area, side_label_area) = if let Some(ref lbl) = label_text {
+                if matches!(physical_pos, ClockLabelPos::Left | ClockLabelPos::Right) {
+                    let lbl_w = UnicodeWidthStr::width(lbl.as_str()) as u16;
+                    let natural_clock_w = crate::big_font::render_big_text(&time_str, clock.font)
+                        .iter()
+                        .map(|line| UnicodeWidthStr::width(line.as_str()) as u16)
+                        .max()
+                        .unwrap_or(time_str.len() as u16);
+                    let needed = lbl_w
+                        .saturating_add(SIDE_GAP)
+                        .saturating_add(natural_clock_w);
+                    if lbl_w > 0 && rect.width >= needed {
+                        let cw = rect.width.saturating_sub(lbl_w + SIDE_GAP);
+                        if physical_pos == ClockLabelPos::Left {
+                            (
+                                ClockLabelPos::Left,
+                                ratatui::layout::Rect::new(
+                                    rect.x.saturating_add(lbl_w + SIDE_GAP),
+                                    rect.y,
+                                    cw,
+                                    rect.height,
+                                ),
+                                Some(ratatui::layout::Rect::new(
+                                    rect.x,
+                                    rect.y,
+                                    lbl_w,
+                                    rect.height,
+                                )),
+                            )
+                        } else {
+                            (
+                                ClockLabelPos::Right,
+                                ratatui::layout::Rect::new(rect.x, rect.y, cw, rect.height),
+                                Some(ratatui::layout::Rect::new(
+                                    rect.x.saturating_add(cw + SIDE_GAP),
+                                    rect.y,
+                                    lbl_w,
+                                    rect.height,
+                                )),
+                            )
+                        }
+                    } else {
+                        (ClockLabelPos::Inline, rect, None)
+                    }
+                } else {
+                    (physical_pos, rect, None)
+                }
+            } else {
+                (ClockLabelPos::Inline, rect, None)
+            };
+
+            let min_sub_container_h = (clock.font.row_height().min(3) as u16).saturating_add(1);
+            let want_top_label = label_text.is_some() && effective_pos == ClockLabelPos::Top;
+            let want_bottom_label = label_text.is_some() && effective_pos == ClockLabelPos::Bottom;
+            let want_inline_row =
+                clock.show_date || (label_text.is_some() && effective_pos == ClockLabelPos::Inline);
+
+            let top_label_rows: u16 = if want_top_label && clock_area.height >= min_sub_container_h
+            {
                 1
             } else {
                 0
             };
-            let clock_h = rect.height.saturating_sub(date_rows);
+            let rem_after_top = clock_area.height.saturating_sub(top_label_rows);
+            let date_rows: u16 = if want_inline_row && rem_after_top >= min_sub_container_h {
+                1
+            } else {
+                0
+            };
+            let rem_after_date = rem_after_top.saturating_sub(date_rows);
+            let bot_label_rows: u16 = if want_bottom_label && rem_after_date >= min_sub_container_h
+            {
+                1
+            } else {
+                0
+            };
+
+            let clock_h = clock_area
+                .height
+                .saturating_sub(top_label_rows + date_rows + bot_label_rows);
             let lines = crate::big_font::render_big_text_fit_with_blink(
                 &time_str,
                 clock.font,
-                rect.width,
+                clock_area.width,
                 clock_h,
                 hide_colons,
             );
-            let total_h = (lines.len() as u16) + date_rows;
-            let start_y = rect
+            let total_h = top_label_rows + (lines.len() as u16) + date_rows + bot_label_rows;
+            let start_y = clock_area
                 .y
-                .saturating_add(rect.height.saturating_sub(total_h) / 2);
+                .saturating_add(clock_area.height.saturating_sub(total_h) / 2);
 
+            if top_label_rows == 1 {
+                if let Some(ref lbl) = label_text {
+                    let (clipped, vis) = clip_to_cols(lbl, clock_area.width);
+                    let x = aligned_x(clock_area, vis);
+                    buf.set_string(x, start_y, &clipped, styles.help_text);
+                }
+            }
+
+            let digits_y = start_y + top_label_rows;
             for (i, line) in lines.iter().enumerate() {
-                let y = start_y + i as u16;
-                if y >= rect.y + rect.height {
+                let y = digits_y + i as u16;
+                if y >= clock_area.y + clock_area.height {
                     break;
                 }
-                let clipped: String = line.chars().take(rect.width as usize).collect();
-                let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                let x = match bashmenu_core::resolve_align(clock.align, dir) {
-                    bashmenu_core::ResolvedAlign::Left => rect.x,
-                    bashmenu_core::ResolvedAlign::Center => {
-                        rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
-                    }
-                    bashmenu_core::ResolvedAlign::Right => {
-                        rect.x.saturating_add(rect.width.saturating_sub(vis))
-                    }
-                };
+                let (clipped, vis) = clip_to_cols(line, clock_area.width);
+                let x = aligned_x(clock_area, vis);
                 buf.set_string(x, y, &clipped, st);
             }
 
             if date_rows == 1 {
-                let date_y = start_y + lines.len() as u16;
-                if date_y < rect.y + rect.height {
-                    let date_line = now.format_date_line();
-                    let clipped: String = date_line.chars().take(rect.width as usize).collect();
-                    let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                    let x = match bashmenu_core::resolve_align(clock.align, dir) {
-                        bashmenu_core::ResolvedAlign::Left => rect.x,
-                        bashmenu_core::ResolvedAlign::Center => {
-                            rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
+                let date_y = digits_y + lines.len() as u16;
+                if date_y < clock_area.y + clock_area.height {
+                    let line_text = match (
+                        clock.show_date,
+                        label_text.as_deref(),
+                        effective_pos == ClockLabelPos::Inline,
+                    ) {
+                        (true, Some(lbl), true) => {
+                            let full = format!("{} • {lbl}", now.format_date_line());
+                            if UnicodeWidthStr::width(full.as_str()) <= clock_area.width as usize {
+                                full
+                            } else {
+                                let short = format!("{} • {lbl}", now.format_short_date_line());
+                                if UnicodeWidthStr::width(short.as_str())
+                                    <= clock_area.width as usize
+                                {
+                                    short
+                                } else {
+                                    lbl.to_string()
+                                }
+                            }
                         }
-                        bashmenu_core::ResolvedAlign::Right => {
-                            rect.x.saturating_add(rect.width.saturating_sub(vis))
-                        }
+                        (true, _, _) => now.format_date_line(),
+                        (false, Some(lbl), true) => lbl.to_string(),
+                        (false, _, _) => String::new(),
                     };
-                    buf.set_string(x, date_y, &clipped, styles.help_text);
+                    if !line_text.is_empty() {
+                        let (clipped, vis) = clip_to_cols(&line_text, clock_area.width);
+                        let x = aligned_x(clock_area, vis);
+                        buf.set_string(x, date_y, &clipped, styles.help_text);
+                    }
+                }
+            }
+
+            if bot_label_rows == 1 {
+                let bot_y = digits_y + lines.len() as u16 + date_rows;
+                if bot_y < clock_area.y + clock_area.height {
+                    if let Some(ref lbl) = label_text {
+                        let (clipped, vis) = clip_to_cols(lbl, clock_area.width);
+                        let x = aligned_x(clock_area, vis);
+                        buf.set_string(x, bot_y, &clipped, styles.help_text);
+                    }
+                }
+            }
+
+            if let (Some(side_rect), Some(ref lbl)) = (side_label_area, label_text) {
+                let label_y = digits_y.saturating_add((lines.len() as u16) / 2);
+                if label_y < side_rect.y + side_rect.height {
+                    let (clipped, _) = clip_to_cols(lbl, side_rect.width);
+                    buf.set_string(side_rect.x, label_y, &clipped, styles.help_text);
                 }
             }
         }
@@ -3404,6 +3867,7 @@ pub fn solve_menuedit_layout(
                             | SectionBorder::Single
                             | SectionBorder::Double
                             | SectionBorder::Rounded
+                            | SectionBorder::Edges { .. }
                     ) {
                         extra_items.push(ExtraLayoutItem::BorderBox {
                             border: sec.border,
@@ -3877,14 +4341,7 @@ pub fn solve_shortcutedit_layout(
             .is_some_and(|id| id.eq_ignore_ascii_case("footer"))
             || sec.contains_slot("footer");
         if is_footer {
-            let border_extra: u16 = match sec.border {
-                SectionBorder::Bottom | SectionBorder::Top => 1,
-                SectionBorder::Theme
-                | SectionBorder::Single
-                | SectionBorder::Double
-                | SectionBorder::Rounded => 2,
-                SectionBorder::Left | SectionBorder::Right | SectionBorder::None => 0,
-            };
+            let border_extra: u16 = section_border_vertical_overhead(sec.border);
             if border_extra > 0 {
                 if let Some(SizeSpec::Fixed(n)) = sec.max_height {
                     sec.max_height = Some(SizeSpec::Fixed(n.saturating_add(border_extra)));
@@ -4086,6 +4543,7 @@ pub fn solve_shortcutedit_layout(
                             | SectionBorder::Single
                             | SectionBorder::Double
                             | SectionBorder::Rounded
+                            | SectionBorder::Edges { .. }
                     ) {
                         extra_items.push(ExtraLayoutItem::BorderBox {
                             border: sec.border,
@@ -4556,6 +5014,7 @@ pub fn solve_bashedit_layout(
                             | SectionBorder::Single
                             | SectionBorder::Double
                             | SectionBorder::Rounded
+                            | SectionBorder::Edges { .. }
                     ) {
                         extra_items.push(ExtraLayoutItem::BorderBox {
                             border: sec.border,
@@ -4999,6 +5458,7 @@ pub fn solve_themeedit_layout(
                             | SectionBorder::Single
                             | SectionBorder::Double
                             | SectionBorder::Rounded
+                            | SectionBorder::Edges { .. }
                     ) {
                         extra_items.push(ExtraLayoutItem::BorderBox {
                             border: sec.border,
@@ -5605,6 +6065,7 @@ mod note_layout_tests {
                 align: Some("right".to_string()),
                 color_token: Some("highlight".to_string()),
                 timezone: Some("UTC".to_string()),
+                ..Default::default()
             },
         );
         let theme = bashmenu_core::Theme {
@@ -5733,5 +6194,162 @@ mod note_layout_tests {
         assert_eq!(cmds[0].refresh_secs, 900);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn clock_timezone_labels_narrow_fallback_and_label_positions() {
+        // UTC offset formatting
+        assert_eq!(bashmenu_core::format_utc_offset(0), "UTC");
+        assert_eq!(bashmenu_core::format_utc_offset(-18_000), "UTC-5");
+        assert_eq!(bashmenu_core::format_utc_offset(19_800), "UTC+5:30");
+
+        let utc_info = bashmenu_core::resolve_timezone_display_info(Some("UTC"));
+        assert!(utc_info.is_explicit_tz);
+        assert_eq!(utc_info.offset_label, "UTC");
+        assert_eq!(utc_info.place_name, "");
+
+        let fixed_info = bashmenu_core::resolve_timezone_display_info(Some("UTC-5"));
+        assert!(fixed_info.is_explicit_tz);
+        assert_eq!(fixed_info.offset_label, "UTC-5");
+        assert_eq!(fixed_info.place_name, "");
+
+        let local_info = bashmenu_core::resolve_timezone_display_info(Some("local"));
+        assert!(!local_info.is_explicit_tz);
+        assert_eq!(local_info.place_name, "Local");
+
+        // Validation rejects invalid label-pos and show-timezone values
+        let bad_pos = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="clock"><tr><td><object type="clock" label-pos="diagonal" /></td></tr></tbody>
+            <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+        </table></body></html>"#;
+        assert!(validate_menu_layout_html("bad-pos", bad_pos).is_err());
+
+        let bad_show = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="clock"><tr><td><object type="clock" show-timezone="maybe" /></td></tr></tbody>
+            <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+        </table></body></html>"#;
+        assert!(validate_menu_layout_html("bad-show", bad_show).is_err());
+
+        // ClockWidgetMeta captures label, show-timezone, and label-pos
+        let html = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="c1"><tr><td><object id="east" type="clock" font="system" date="true" timezone="UTC-5" label="Eastern" show-timezone="auto" label-pos="top" /></td></tr></tbody>
+            <tbody id="c2"><tr><td><object id="west" type="clock" font="system" date="true" timezone="UTC-8" label="Pacific" label-pos="inline" /></td></tr></tbody>
+            <tbody id="c3"><tr><td><object id="side" type="clock" font="system" date="false" timezone="UTC" label="Zulu" label-pos="start" /></td></tr></tbody>
+            <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+        </table></body></html>"#;
+        let tpl = validate_menu_layout_html("clock-labels", html).expect("valid clock labels");
+        let clocks = tpl.clock_widgets();
+        assert_eq!(clocks.len(), 3);
+        assert_eq!(clocks[0].default_label.as_deref(), Some("Eastern"));
+        assert_eq!(clocks[0].default_show_timezone, "auto");
+        assert_eq!(clocks[0].default_label_pos, "top");
+
+        // Top label adds +1 row on top of system font (1) + date (1) = 3 rows
+        let c1_sec = tpl.section_by_id("c1").unwrap();
+        assert_eq!(natural_section_content_height(c1_sec), 3);
+
+        // Render top label above digits
+        let styles = ResolvedThemeStyles::default();
+        let mut buf_top = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 30, 3));
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 30, 3),
+            c1_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf_top,
+        );
+        let row0: String = (0..30).map(|x| buf_top[(x, 0)].symbol()).collect();
+        assert!(row0.contains("Eastern (UTC-5)"), "row0 was: {row0}");
+
+        // Narrow inline fallback preserves the timezone label instead of chopping it
+        let c2_sec = tpl.section_by_id("c2").unwrap();
+        let mut buf_narrow =
+            ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 18, 2));
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 18, 2),
+            c2_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf_narrow,
+        );
+        let narrow_row1: String = (0..18).map(|x| buf_narrow[(x, 1)].symbol()).collect();
+        assert!(
+            narrow_row1.contains("Pacific (UTC-8)"),
+            "narrow fallback should keep label intact, got: {narrow_row1}"
+        );
+
+        // Start label mirrors in RTL (appears on the right side in RTL, left side in LTR)
+        let c3_sec = tpl.section_by_id("c3").unwrap();
+        let mut buf_ltr = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 30, 1));
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 30, 1),
+            c3_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf_ltr,
+        );
+        let ltr_row: String = (0..30).map(|x| buf_ltr[(x, 0)].symbol()).collect();
+        assert!(ltr_row.starts_with("Zulu (UTC)"), "LTR start: {ltr_row}");
+
+        let mut buf_rtl = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 30, 1));
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 30, 1),
+            c3_sec,
+            bashmenu_core::TextDir::Rtl,
+            &styles,
+            None,
+            &mut buf_rtl,
+        );
+        let rtl_row: String = (0..30).map(|x| buf_rtl[(x, 0)].symbol()).collect();
+        assert!(rtl_row.ends_with("Zulu (UTC)"), "RTL start: {rtl_row}");
+
+        // Big-font LED clock with label-pos="left" on a 35-col pane falls back to Inline instead of squishing LED digits
+        let led_left_html = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="led"><tr><td><object type="clock" font="led" date="true" timezone="UTC-5" label="Eastern" label-pos="left" /></td></tr></tbody>
+            <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+        </table></body></html>"#;
+        let led_tpl = validate_menu_layout_html("led-left", led_left_html).unwrap();
+        let led_sec = led_tpl.section_by_id("led").unwrap();
+        let mut buf_led = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 35, 5));
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 35, 5),
+            led_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf_led,
+        );
+        let led_bot: String = (0..35).map(|x| buf_led[(x, 4)].symbol()).collect();
+        assert!(
+            led_bot.contains("Eastern (UTC-5)"),
+            "narrow LED left label should fall back to inline bottom row, got: {led_bot}"
+        );
+
+        // Multi-row <tbody> with label-pos="top" clock reserves its full 3 rows without clipping row 2
+        let multi_row_clock_html = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="multi">
+              <tr><td><object type="clock" font="system" date="true" timezone="UTC-5" label="Eastern" label-pos="top" /></td></tr>
+              <tr><td>ROW2</td></tr>
+            </tbody>
+            <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+        </table></body></html>"#;
+        let mr_tpl = validate_menu_layout_html("mr-clock", multi_row_clock_html).unwrap();
+        let mr_sec = mr_tpl.section_by_id("multi").unwrap();
+        let mut buf_mr = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 30, 5));
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 30, 5),
+            mr_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf_mr,
+        );
+        let mr_row0: String = (0..30).map(|x| buf_mr[(x, 0)].symbol()).collect();
+        let mr_row3: String = (0..30).map(|x| buf_mr[(x, 3)].symbol()).collect();
+        assert!(mr_row0.contains("Eastern (UTC-5)"), "mr_row0: {mr_row0}");
+        assert!(mr_row3.contains("ROW2"), "mr_row3: {mr_row3}");
     }
 }

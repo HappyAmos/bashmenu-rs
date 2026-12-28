@@ -17,11 +17,12 @@
 <a id="overview"></a>
 ## 1. Overview
 
-BashMenu uses plain HTML files (`layouts/*.html`) to define the structure,
-sizes, borders, and reading direction of every application screen and popup
-dialog. There is no CSS engine or JavaScript runtime: a built-in parser reads
-semantic HTML tags and attributes, solves the terminal grid layout, and maps
-data slots directly to terminal regions.
+BashMenu uses an HTML-inspired TUI layout DSL (plain `.html` files in
+`layouts/*.html`, not strict HTML5/CSS) to define the structure, sizes,
+borders, and reading direction of every application screen and popup dialog.
+There is no CSS engine or JavaScript runtime: a built-in parser reads semantic
+HTML tags and attributes, solves the terminal grid layout, and maps data slots
+directly to terminal regions.
 
 ---
 
@@ -44,15 +45,22 @@ the wrong screen.
      `<tbody id="plugins">` (`plugin_row`), `<tbody id="gutter">` (`help`,
      `status`), or separate `<tbody id="status">` and `<tbody id="help">`.
    - **Built-in presets:** `menu.html`, `menu-centered.html`, `menu-clock.html`,
-     `menu-compact.html`, `menu-dashboard.html`, `menu-minimal.html`,
-     `menu-rtl.html`, `menu-split.html`, `menu-tag-below.html`,
-     `menu-top-status.html`, `menu-carousel-v-centered.html`, and
-     `menu-carousel-h-centered.html`. `menu-dashboard.html` provides a
-     multi-pane dashboard with a `thin` clock, system/`vitals`/`weather`
-     header, status grid (`watchdog`, `peers`, `git-pulse`, `sys-info`),
-     context bar, bottom-left scrolling menu (`min-height="7"`),
-     bottom-right 2×2 telemetry grid (`storage`, `top-procs`, `notes-digest`,
-     `sys-alerts`), and a 1-row collapsed `#gutter` (`max-height="1"`).
+     `menu-clock-split.html`, `menu-compact.html`, `menu-dashboard.html`,
+     `menu-minimal.html`, `menu-rtl.html`, `menu-split.html`,
+     `menu-tag-below.html`, `menu-top-status.html`,
+     `menu-carousel-v-centered.html`, and `menu-carousel-h-centered.html`.
+     `menu-dashboard.html` provides a multi-pane dashboard with a `thin` clock,
+     system/`vitals`/`weather` header, status grid (`watchdog`, `peers`,
+     `git-pulse`, `sys-info`), context bar, bottom-left scrolling menu
+     (`min-height="7"`), bottom-right 2×2 telemetry grid (`storage`,
+     `top-procs`, `notes-digest`, `sys-alerts`), and a 1-row collapsed
+     `#gutter` (`max-height="1"`). `menu-clock-split.html` arranges a top LED
+     clock over a 50/50 split (`#menu` left, `storage`/`memory` right) and a
+     2-column `#plugins` footer (`otd` left; `weather`, `man-roulette`, and
+     `vitals` right). `menu-carousel-h-centered.html` includes a multi-pane
+     `#status-grid` with `watchdog`/`peers`/`git-pulse`/`sys-info` plugins and
+     4 `thin` 24h world clocks using `show-timezone="auto"`
+     (`America/New_York`, `America/Chicago`, `Europe/London`, `Asia/Tokyo`).
 2. **`bashmenu-notes` (`note-layout.html`)**
    - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
    - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
@@ -182,8 +190,8 @@ primary signature slot (listed first below):
 | `min-height` | integer rows | Minimum row height. |
 | `max-height` | integer rows or `N%` | Maximum row height in normal state. |
 | `expanded-max-height` | integer rows or `N%` | Maximum row height when help gutter is expanded. |
-| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `left`, `right`, `none` | Per-section box border, 1-row horizontal divider, or 1-column vertical divider (`none` by default). |
-| `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells (1, 2, or 4 non-negative integers). |
+| `border` | `theme`, `single`, `double`, `rounded`, `all`, `top`, `bottom`, `left`, `right`, `none` (combinable) | Per-section box border, single edge, or multi-edge combination with optional style (`none` by default). |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells (1, 2, or 4 non-negative integers; whitespace, `,`, or `;` delimited). |
 | `data-if` | predicate name | Conditional visibility flag (prefix with `!` in modals to negate). |
 | `token` | theme token name | Theme color token for the section. |
 | `scroll` | `vertical`, `vertical-carousel`, `horizontal-carousel`, `none` | Scrolling or centered carousel mode. |
@@ -194,12 +202,20 @@ primary signature slot (listed first below):
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this section (alias: `tint-opacity`, clamped to `0..=100`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
-- **Vertical borders & themed T-junctions (`border="left"` / `"right"`):**
-  Draws a 1-column vertical line using the theme's `border_vertical_left` or
-  `border_vertical_right` glyph in `inner_border` color (`+0` vertical rows,
-  `+1` horizontal column). Supported on `<tbody>`, `<thead>`, `<tfoot>`,
-  `<row>`, `<widget>`, `<td>` / `<th>` / `<col>`, `<object>`, and generic block
-  tags (plus `menuedit` pane borders). When touching a horizontal border glyph
+- **Multi-edge borders & themed T-junctions (`border="..."`):** Accepts
+  `none`/`false`/`0`, `all`/`box`/`true`/`1`, optional line styles (`theme`,
+  `single`, `double`, `rounded`/`round`), and arbitrary combinations of `top`,
+  `bottom`, `left`, and `right` separated by ASCII whitespace, commas (`,`),
+  or semicolons (`;`) — for example, `border="top, bottom"`,
+  `border="top bottom right"`, or `border="double; top; bottom"`. Conflicting
+  styles, unknown tokens, empty values, or combining `none` with other tokens
+  fail strict layout parsing (`ymlcheck -H`) instead of silently falling back
+  to `none`. Corners and T-junctions are endpoint-gated, and vertical edges
+  draw 1-column dividers (`+0` vertical rows, `+1` horizontal column) using
+  the theme's `border_vertical_left` or `border_vertical_right` glyph in
+  `inner_border` color. Supported on `<tbody>`, `<thead>`, `<tfoot>`, `<row>`,
+  `<widget>`, `<td>` / `<th>` / `<col>`, `<object>`, and generic block tags
+  (plus `menuedit` pane borders). When touching a horizontal border glyph
   immediately above or below (`─`, `═`, `━`, `-`, or the theme's
   `border_horizontal_top`, `border_horizontal_bottom`, or `gutter_border`),
   BashMenu automatically swaps that junction cell for the matching themed
@@ -207,15 +223,15 @@ primary signature slot (listed first below):
   on bottom; theme `top_tee`/`bottom_tee` fallback) while preserving the
   horizontal border's style. Only real vertical border spans are tracked, so
   literal `|` or `│` characters inside text never create false junctions.
-- **Inner padding (`padding`):** Accepts 1, 2, or 4 space-separated
-  non-negative integers (`all`, `vertical horizontal`, or
-  `top right bottom left`). Three values or non-numeric entries fail layout
-  parsing. Supported on `<body>`, `<tbody>` / `<thead>` / `<tfoot>`, standalone
-  `<row>` (applied once to the section), `<widget>`, `<tr>`,
-  `<td>` / `<th>` / `<col>`, `<object>` (including `<object type="plugin" />`),
-  and generic block tags (`<p>`, `<div>`, `<h1>`–`<h6>`, etc.). On a plugin
-  fragment's root `<div>`, invalid `padding` values silently default to `0`
-  instead of raising a parse error.
+- **Inner padding (`padding`):** Accepts 1, 2, or 4 non-negative integers
+  (`all`, `vertical horizontal`, or `top right bottom left`) separated by
+  ASCII whitespace, commas (`,`), or semicolons (`;`). Three values or
+  non-numeric entries fail layout parsing. Supported on `<body>`, `<tbody>` /
+  `<thead>` / `<tfoot>`, standalone `<row>` (applied once to the section),
+  `<widget>`, `<tr>`, `<td>` / `<th>` / `<col>`, `<object>` (including
+  `<object type="plugin" />`), and generic block tags (`<p>`, `<div>`,
+  `<h1>`–`<h6>`, etc.). On a plugin fragment's root `<div>`, invalid `padding`
+  values silently default to `0` instead of raising a parse error.
 - **Background tint (`tint` / `tint-opacity` and `tint-color`):**
   - **Supported elements:** Works on `<body>`, `<tbody>` / `<thead>` / `<tfoot>`,
     `<tr>`, `<td>` / `<th>` / `<col>`, `<widget>`, standalone `<row>`,
@@ -308,8 +324,8 @@ primary signature slot (listed first below):
 | `data-if` | predicate name | Conditional cell visibility (e.g., `has_tag`, `show_line_numbers`). |
 | `token` | theme token name | Color token for cell content. |
 | `active-token` | theme token name | Color token when selected. |
-| `border` | `theme`, `single`, `double`, `rounded`, `top`, `bottom`, `left`, `right`, `none` | Optional border or divider edge around this cell/pane. |
-| `padding` | `n`, `v h`, or `t r b l` | Inner padding inside the cell in terminal cells (1, 2, or 4 non-negative integers). |
+| `border` | `theme`, `single`, `double`, `rounded`, `all`, `top`, `bottom`, `left`, `right`, `none` (combinable) | Optional border, single edge, or multi-edge combination with optional style around this cell/pane. |
+| `padding` | `n`, `v h`, or `t r b l` | Inner padding inside the cell in terminal cells (1, 2, or 4 non-negative integers; whitespace, `,`, or `;` delimited). |
 | `title` | string | Optional pane title override (used by `menuedit` and `shortcutedit`). |
 | `src` | filename | Sub-layout `.html` file reference (required on `menuedit`'s `inspector` cell). |
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
@@ -420,14 +436,18 @@ built-in `{clock}` modal. Supported attributes:
 | `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
 | `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
 | `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits (`>= 2` rows for `system`, `>= 4` for `mini`/`thin`, `5`+ for `led`+). |
-| `timezone` | `local`/`auto`, UTC offset, IANA zone | `local` | Fixed offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`) or IANA name (`America/New_York`) via `/usr/share/zoneinfo` / `$TZDIR`. |
+| `timezone` | `local`/`auto`, UTC offset, IANA zone | `local` | Fixed offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`) or IANA name (`America/New_York`) via `/usr/share/zoneinfo` / `$TZDIR`. IANA names are recommended for automatic DST transitions. |
+| `label` | string | none | Optional custom clock label (for example, `Eastern` or `Tokyo HQ`). |
+| `show-timezone` | `auto`, `true`, `false` (`1`/`0`, `yes`/`no`) | `auto` | `auto` appends live DST-aware `(UTC±H[:MM])` and derives a place name from IANA zones (e.g., `America/New_York` -> `New York (UTC-5)`) when a non-local `timezone` is set; compact `date="false"` inline clocks stay 1 row tall unless `label`, `show-timezone="true"`, or non-inline `label-pos` is set. `true` always shows timezone info (including `local`); `false` hides it. |
+| `label-pos` | `inline`, `top` (`above`), `bottom` (`below`), `left`, `right`, `start`, `end` | `inline` | Label placement relative to digits. `inline` combines with the date line (narrow fallback: full date + label -> short date + label -> label only). `top`/`bottom` add a dedicated row; `left`/`right`/`start`/`end` sit beside the clock (`start`/`end` mirror in RTL; narrow big-font panes fall back to `inline`). |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for clock digits (`color-token` aliases `token`). |
 
 Per-theme `widget-clocks.<id>` settings in `bashmenu.themes` override matching
 HTML `<object type="clock" />` attributes (and resize `#clock` automatically in
 both 1D and 2D layout solving), falling back to HTML attributes and then
 built-in defaults (`24h`, `seconds: true`, `blink: true`, `font: led`,
-`date: false`, `align: left`, `color-token: accent`, `timezone: local`).
+`date: false`, `align: left`, `color-token: accent`, `timezone: local`, no
+custom `label`, `show-timezone: auto`, `label-pos: inline`).
 
 ### `<object type="banner" />` Attributes
 
@@ -568,13 +588,15 @@ any left/right border walls):
   fit.
 
 If that `<tbody>` also sets a `border="..."` attribute (and content height is
-greater than 0), the solver automatically adds only the vertical thickness of
-that border:
+greater than 0), the solver automatically adds only the thickness of the
+enabled edges:
 
-- `border="none"`, `"left"`, or `"right"`: **+0** rows (`left`/`right` add
-  **+1** column)
-- `border="top"` or `border="bottom"`: **+1** row
-- `border="theme"`, `single`, `double`, or `rounded`: **+2** rows
+- Neither `top` nor `bottom` (`none`, `left`, `right`, or `left, right`):
+  **+0** vertical rows
+- Only `top` or only `bottom`: **+1** vertical row
+- Both `top` and `bottom` (full box or `top, bottom`): **+2** vertical rows
+- Each enabled `left` or `right` edge: **+1** horizontal column (**+2**
+  columns when both are enabled)
 
 Because border thickness is added automatically, you do not need to pad
 `height="auto"` sections manually.
@@ -619,7 +641,10 @@ that color.
 ### Validating Templates with `ymlcheck -H`
 
 Run `ymlcheck -H` (or `ymlcheck --layout`) on any `.html` file to validate its
-syntax and verify it against all 19 app and modal layout families:
+syntax and verify it against all 19 app and modal layout families (invalid or
+contradictory `border="..."` attributes—including on
+`<object type="plugin" ... />`—fail validation instead of silently falling back
+to `none`):
 
 ```bash
 ymlcheck -H ~/.config/bashmenu/layouts/my-menu.html

@@ -670,10 +670,13 @@ to learn about our development workflow and architecture invariants.
 
 You can run common developer tasks using the included `Makefile`:
 ```bash
-# Run formatting, clippy, shellcheck, and locale checks
+# Run formatting, clippy, shellcheck, and bundled ymlcheck suite
 make check
 
-# Run the full pre-commit verification suite
+# Run the unified ymlcheck suite (defaults, layouts, IMH docs, locales)
+make ymlcheck
+
+# Run the full pre-commit verification suite (adds cargo test)
 make verify
 
 # Run all unit and integration tests

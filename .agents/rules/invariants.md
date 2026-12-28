@@ -22,7 +22,7 @@
   notified when a task finishes—run `notify-send "<title>" "<message>"`
   (best-effort).
 - **Testing Checklist Tracking:** As fixes and features land, append concise
-  verification items to the `BashMenu TODO` note in
+  verification items to the `Testing Checklist` note in
   `~/.config/bashmenu/notebooks/notes.yml` when present on the host.
 
 ## 1. Git, PR & CI Workflow
@@ -44,10 +44,13 @@
 - **Paths & Isolation:** `{dev_dir}`/`{dev}`=repo root; `{defaults_dir}`/
   `{defaults}`=`{dev_dir}/defaults`; `{config_dir}`/`{config}`=
   `~/.config/bashmenu` (`{defaults_dir}` w/ `--repo`, `.` w/ `--local`);
-  `{scripts_dir}`/`{templates_dir}`/`{shortcuts_file}`/`{notebooks_dir}` derive
-  from `{config_dir}` (real dirs, no symlinks; `{notebooks_dir}`=`{config_dir}`
-  w/ `--repo`); `{cache_dir}`=`~/.cache/bashmenu`; `{bashmenu_dir}` removed.
-  Defaults live strictly in `defaults/`. With `--repo`/`-r` or `--local`, never
+  `{scripts_dir}`/`{templates_dir}`/`{shortcuts_file}`/`{notebooks_dir}` and
+  `{layouts_dir}`/`{layouts}`, `{assets_dir}`/`{assets}`,
+  `{plugins_dir}`/`{plugins}`, `{imh_dir}`/`{imh}` derive from `{config_dir}`
+  (real dirs, no symlinks; `{notebooks_dir}`=`{config_dir}` w/ `--repo`);
+  `{cache_dir}`=`~/.cache/bashmenu`; `{bashmenu_dir}` removed. Defaults live
+  strictly in `defaults/` (canonical IMH files live in `defaults/imh/`, not
+  `defaults/assets/`). With `--repo`/`-r` or `--local`, never
   query/probe/fallback to `~/.config/bashmenu` — including asset/wallpaper
   resolvers (`resolve_wallpaper_path` must honor `get_runtime_path_mode()`).
 - **Config Persistence & Macros:** Save `bashmenu.yml` via `save_config`
@@ -123,6 +126,14 @@
   `<F5>` refresh keeps cached plugins visible until new output arrives. Marquee
   overflowing text (`get_marquee_slice`, 4-tick delay, paused in modals;
   `TextInput` exempted).
+  Live help/status gutter tinting must cover all outer border edges (left,
+  right, bottom) to match `themeedit` preview.
+- **Child-Menu Parity & Arrow Navigation:** Inline submenus, linked external
+  menus (`type: menu`/`{menu:...}`), and notebooks share
+  `MenuView::is_child_menu_item` (excluding dividers) for both `»`/`«` chevrons
+  and directional arrow-key nav: Vertical LTR `Right`=descend/`Left`=pop;
+  Vertical RTL mirrors `Left`↔`Right`; Horizontal Carousel `Down`=descend/
+  `Up`=pop (same in LTR/RTL); popping at root is a no-op (never quits).
 - **HTML Layouts (Shared `bashmenu-tui::layout`):** Follow strict W3C HTML
   specs (nested tables inside `<td><table><tbody>...</tbody></table></td>`,
   never bare `<td><tbody>`). Every HTML-driven binary MUST use the recursive
@@ -142,13 +153,20 @@
   `big_font.rs` ships 7 styles (`mini`, `thin`, `led`, `led-bold`, `block`,
   `compact`, `tall`); 3 rows (`mini`/`thin`) is the shortest legible floor
   (2-row block fonts cannot distinguish `B`/`D` or `E`/`C`).
+  `parse_section_border` accepts only a single keyword (`theme|single|double|
+  rounded|top|bottom|left|right` — space-separated values silently become
+  `None`). For multi-row auto-sized grids with fused T-junctions, nest a
+  `<table>` inside a bordered `<tbody>` with one `<tbody>` per row
+  (`border="bottom"` on non-last rows, `border="right"` on left `<td>`s).
+  Built-in widgets like `<object type="clock" ... />` are not `type="plugin"`.
 - **Modals, Mouse & Components:** Handle `MouseEventKind::Down(MouseButton::Left)`
   directly; test `is_close_button_clicked` on `[X]`. Top-to-bottom,
   left-to-right tab order; wrap/clamp modal text (`wrap_prompt_text`); modal
   footers use `styles.help_text` (never `styles.gutter`); `MessageModal`
   renders MD headings/tables + scrollbar; `HelpModal::with_last_col_bbcode`
   only for BBCode preview tables; `FilePickerModal` dotfile toggle
-  (`h`/`H`/`.`/`Ctrl+H`); `NoteViewer` uses `Modifier::REVERSED`; `TextInput`
+  (`h`/`H`/`.`/`Ctrl+H`); `NoteViewer` uses `Modifier::REVERSED` and preserves
+  viewport position across Edit→Save→View; `TextInput`
   cursor matches fg; Unicode-safe editing + clipboard; toasts bottom-right
   (`▌`, dismiss on timeout/click, never run empty commands).
 - **Scroll Clamping:** Clamp `ScrollDown` to `max_scroll` (and `ScrollUp` via
@@ -158,6 +176,7 @@
 - **`[IMH]`, PTY, Syntax & Companion Tools:**
   - `[IMH]`: shared `bashmenu-core::html`, `<section>`, `<form>`/`<fieldset>`/
     `<row>`/`<col>`, `BASHMENU_FORM_JSON`, `--ui-rpc-goto`/`--ui-rpc-set-content`.
+    Full-screen `[IMH]` renders edge-to-edge with zero modal shadow.
   - `StreamOutputModal` (`Interactive` PTY+VT100): answer DSR/CPR/DA/OSC
     queries (`vt_query_tail`), normalize HVP `f`->CUP `H`, optional
     `show_command: true`.
@@ -177,6 +196,7 @@
 - **Pre-Commit Suite:** `cargo fmt --all --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc
   --workspace --no-deps`, `cargo test --workspace`, `cargo audit`,
+  `make ymlcheck`,
   `shellcheck *.sh defaults/scripts/*.sh defaults/plugins/*/*.sh`,
   `wc -c .agents/rules/invariants.md` (<=24,000 bytes).
 - **Hard Bans:** Never bind `<F11>`; no naked `.unwrap()`/`.expect()` in

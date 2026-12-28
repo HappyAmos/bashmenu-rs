@@ -52,6 +52,12 @@ pub struct NoteEditorModal {
     pub cursor_col: usize,
     /// Vertical visual scroll offset in wrapped rows
     pub scroll_offset: usize,
+    /// Optional one-shot target screen row for the cursor on the next render
+    pending_anchor_screen_row: Option<usize>,
+    /// Last computed visual row index of the cursor from `render()`
+    last_cursor_vis_idx: usize,
+    /// Preserved `NoteViewerModal::show_completed` state for View↔Edit roundtrips
+    pub viewer_show_completed: bool,
     /// Last computed maximum scroll offset from `render()` using exact layout bounds
     last_max_scroll: Option<usize>,
     /// Whether `render()` should snap `scroll_offset` to keep the text cursor visible
@@ -92,6 +98,9 @@ impl NoteEditorModal {
             cursor_row: 0,
             cursor_col: 0,
             scroll_offset: 0,
+            pending_anchor_screen_row: None,
+            last_cursor_vis_idx: 0,
+            viewer_show_completed: false,
             last_max_scroll: None,
             follow_cursor: true,
             is_modified: false,
@@ -251,6 +260,30 @@ impl NoteEditorModal {
         let line_len = self.lines[self.cursor_row].chars().count();
         self.cursor_col = col.min(line_len);
         self
+    }
+
+    /// Sets initial cursor position (row, col) and anchors it at `anchor_screen_row`
+    /// rows below the top of the editor viewport on the next render.
+    pub fn with_cursor_at_screen_row(
+        mut self,
+        row: usize,
+        col: usize,
+        anchor_screen_row: Option<usize>,
+    ) -> Self {
+        self = self.with_cursor(row, col);
+        self.pending_anchor_screen_row = anchor_screen_row;
+        self
+    }
+
+    /// Preserves the viewer's `show_completed` flag so returning to View mode keeps it.
+    pub fn with_show_completed(mut self, show_completed: bool) -> Self {
+        self.viewer_show_completed = show_completed;
+        self
+    }
+
+    /// Returns the cursor's current 0-based vertical screen row within the editor viewport.
+    pub fn cursor_screen_row(&self) -> Option<usize> {
+        self.last_cursor_vis_idx.checked_sub(self.scroll_offset)
     }
 
     /// Move cursor left by one word
@@ -1054,11 +1087,17 @@ impl NoteEditorModal {
             cursor_vis_idx = recomputed.1;
         }
         self.last_inner_w = wrap_w;
+        self.last_cursor_vis_idx = cursor_vis_idx;
 
         // Ensure cursor is visible in scroll window when editing/navigating with keyboard
         let max_scroll = visual_lines.len().saturating_sub(content_h);
         self.last_max_scroll = Some(max_scroll);
-        if self.follow_cursor && content_h > 0 {
+        if let Some(anchor_row) = self.pending_anchor_screen_row.take() {
+            if content_h > 0 {
+                let clamped_anchor = anchor_row.min(content_h.saturating_sub(1));
+                self.scroll_offset = cursor_vis_idx.saturating_sub(clamped_anchor);
+            }
+        } else if self.follow_cursor && content_h > 0 {
             if cursor_vis_idx < self.scroll_offset {
                 self.scroll_offset = cursor_vis_idx;
             } else if cursor_vis_idx >= self.scroll_offset + content_h {

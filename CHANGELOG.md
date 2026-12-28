@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- feat(layouts): add `menu-clock-split.html` preset (top LED clock, 50/50 split with `#menu` left and `storage`/`memory` right, and a 2-column `#plugins` footer with `otd` left and `weather`/`man-roulette`/`vitals` right)
+- feat(layout,themeedit,ymlcheck): support multi-edge HTML `border="..."` combinations (`top`, `bottom`, `left`, `right`, optional style `theme`/`single`/`double`/`rounded`/`round`, `all`/`box`/`true`/`1`, `none`/`false`/`0`) with endpoint-gated corners and T-junctions; accept ASCII whitespace, `,`, and `;` delimiters on both `border="..."` and `padding="..."`; enforce strict `ymlcheck -H` validation rejecting invalid/contradictory `border="..."` (including on `<object type="plugin" ... />`); add `<object type="clock" ... />` `label`, `show-timezone` (`auto|true|false`, live DST-aware `(UTC±H[:MM])`, auto-derived IANA place names, compact 1-row `date="false"` mode), and `label-pos` (`inline|top|bottom|left|right|start|end`, RTL mirroring, narrow fallbacks), also exposed in `themeedit` and validated by `ymlcheck -H` and `ymlcheck -t`
+- feat(menu): add directional arrow-key submenu navigation (vertical LTR: `Right` enters / `Left` pops; vertical RTL `dir="rtl"`: `Left` enters / `Right` pops; `horizontal-carousel`: `Left`/`Right` move, `Down` enters / `Up` pops; no-op at root) and show consistent `»`/`«` chevrons on inline submenus, linked external menus, and notebooks
+- feat(ci,theme): unify `make ymlcheck` across the local `Makefile` and `.github/workflows/rust-app.yml` (validating defaults, locales, layouts, and IMH docs)
 - feat(imh): add read-only `{var:<name>}` SPA parameters (precedence: frontmatter `vars:` < `<body data-*="...">` < `bashmenu.mnu` `vars:` / CLI `--var KEY=VALUE`), hyphen/underscore key normalization, injection-safe template and control expansion (skipping fenced code blocks and `<script>` bodies, keeping `{{var:<name>}}` literal), `BASHMENU_VARS_JSON` and `BASHMENU_VAR_<UPPER_SNAKE>` script env vars, and dogfooded `defaults/imh/dashboard_classic.html`
 - feat(ymlcheck): add `-i`/`--imh` (aliases `imarkdown`, `ihtml`) validator with auto-detection, `--no-lint-scripts`, `--allow-perl-check`, zero-dep native checks (frontmatter, duplicate IDs, cross-refs, undeclared `{var:<name>}` warnings, HTML/BBCode balance via `is_bbcode_tag`, `<a href="#...">` inside `<center>` trap), table-driven polyglot script linting (`shellcheck` virtual BashMenu preamble, Python AST + optional `ruff`, `node --check`, `php -l`, `luac -p`, `ruby -c`, `fish --no-execute`, `perlcritic` with opt-in `perl -c`), and CI gate in `.github/workflows/rust-app.yml`
 - feat(imh): move all 6 interactive IMH documents (`dashboard_classic.html`, `dashboard_compact.md`, `dashboard_tabs.html`, `imh_demo.html`, `playground.md`, `environment.md`) from `assets/` to `defaults/imh/`, sync them to `~/.config/bashmenu/imh/` via `install.sh`, `get.sh`, and `bm --update --update-imh` (saving `.bak` for modified/untracked copies), seed real `layouts/` and `imh/` directories under `--local`, and recognize `templates/` and `imh/` in `.zip` config bundles
@@ -19,7 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat(themeedit): `data-<name>-valid` plugin variable constraints (choice-list `RadioModal` + inline `[-]`/`[+]` cycling; int/float range steppers + range-validated `InputModal`)
 - feat(plugins): add fixed-width human-readable `RAM` (RSS, `K`/`M`/`G`/`T`) column to `top-procs` (`CPU     MEM      RAM  PROCESS`) and sort `--sort mem` (`memory`/`ram`/`rss`) by exact integer RSS KiB
 
+### Changed
+- chore(layouts,themes): update `menu-carousel-h-centered.html` with a multi-pane `#status-grid` (`watchdog`, `peers`, `git-pulse`, `sys-info`, plus 4 `thin` 24h world clocks using `show-timezone="auto"`), update `menu-carousel-v-centered.html` (`visible-siblings="4"`, bordered `#active_tag` and `#plugins`) and `menu-tag-below.html` (bordered `{menu.data}` band and `#plugins`), and update `defaults/bashmenu.themes`
+
+### Removed
+- chore(assets): remove `assets/wallpapers/abstract.png`
+
 ### Fixed
+- fix(theme,layout): register and map the `column_ruler` layout token in `crates/bashmenu-tui/src/layout/mod.rs`
+- fix(notebooks,gutter,imh): anchor viewport when toggling Notebooks -> Notes between Edit and View; match full outer-border tinting parity on Help and Status gutters; render full-screen `[IMH]` documents (`width: 100%` and `height: 100%`) edge-to-edge with zero margins or shadow
 - fix(imh): accept missing `.html` paths alongside `.md` in `type: imarkdown | imh | ihtml` menu launch fallback (`crates/bashmenu-cli/src/main.rs`)
 - fix(imh): coalesce consecutive `pulldown-cmark` `Event::Text` fragments for intact BBCode rendering, escape `[bbcode](` safely outside code blocks/spans (when a matching closing tag is on the same line, preserving real Markdown links), and preserve NBSP (`\u{00A0}`) for columnar alignment in `markdown.rs`
 - fix(imh): make `{radio:...}` `Up`/`Down`/`k`/`j` keys scroll the modal on horizontal radios and past the top/bottom edges of vertical radios (while `Left`/`Right`/`h`/`l` cycle with wrap-around)
