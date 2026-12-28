@@ -9,6 +9,8 @@
 #              --tty | -t | tty   Force terminal/console browser launch.
 #              --auto | -a        Auto-detect browser based on session.
 #              --help | -h        Display usage summary and exit.
+# DEPENDENCIES: none
+# OPTIONAL:    terminal-browser, lynx, w3m
 # ==============================================================================
 # shellcheck disable=SC2015
 

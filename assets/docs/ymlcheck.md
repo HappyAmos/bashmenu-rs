@@ -15,8 +15,9 @@
 <a id="purpose"></a>
 ## Purpose
 
-`ymlcheck` validates YAML syntax, BashMenu configuration schemas, and all 19
-BashMenu app and modal HTML layout templates from the command line.
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, all 19
+BashMenu app and modal HTML layout templates, and Interactive Markdown/HTML
+(`[IMH]`) documents (including embedded script blocks) from the command line.
 
 It exists to catch typos, missing keys, out-of-range settings and color
 values, unknown menu item types, invalid shortcut bindings, malformed
@@ -42,12 +43,18 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
 | `-H`, `--layout` | `--html` | Validate any of the 19 app or modal layout templates (`layouts/*.html`). |
+| `-i`, `--imh` | `--imarkdown`, `--ihtml` | Validate an Interactive Markdown/HTML (`[IMH]`) document (`.md`, `.html`, `.htm`). |
+| `--no-lint-scripts` | — | With `-i`/`--imh` (or auto-detect): skip external script linters. |
+| `--allow-perl-check` | — | With `-i`/`--imh` (or auto-detect): opt in to `perl -c` (executes `BEGIN`/`use` blocks). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
-The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-l`) are
-mutually exclusive.
+The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-i`, `-l`) are
+mutually exclusive. When no explicit mode flag is given, `ymlcheck`
+automatically selects `[IMH]` validation for `.md`, `.html`, or `.htm` files
+that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
+`interactive: true` in YAML frontmatter.
 
 ---
 
@@ -90,10 +97,10 @@ mutually exclusive.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
   ranges, `window` border keys, `toast.style`, `widget-clocks.<id>` settings
-  (`format`, `font` including `system`, `align`, `color-token`, and
-  `timezone`), and `widget-plugins.<id>` attributes
-  (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`, `tint-borders`,
-  `refresh`, and `align`).
+  (`format`, `font` including `system`, `align`, `color-token`, `timezone`,
+  `label`, `show-timezone`, and `label-pos`), and `widget-plugins.<id>`
+  attributes (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
+  `tint-borders`, `refresh`, and `align`).
 - **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates
   `leader_key` and shortcut key specifications against reserved-key rules,
   requires non-empty `description` on non-`builtin` entries, checks for
@@ -103,12 +110,50 @@ mutually exclusive.
   non-empty title.
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
-- **`-H` / `--layout`:** Checks an HTML template (`layouts/*.html`) against
-  all 19 mutually exclusive layout families: the 7 app layouts (`bashmenu`,
-  `bashmenu-notes`, `menuedit`, `menuedit-inspector`, `bashedit`,
-  `themeedit`, `shortcutedit`) and 12 modal layouts (`modal.html` plus 11
-  specialized modal templates, including `modal-calculator.html` and
-  `modal-clock.html`). See [layouts.md](layouts.md).
+- **`-H` / `--layout`:** Checks an HTML-inspired TUI layout template
+  (`layouts/*.html`, not strict HTML5/CSS) against all 19 mutually exclusive
+  layout families: the 7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
+  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 12 modal
+  layouts (`modal.html` plus 11 specialized modal templates, including
+  `modal-calculator.html` and `modal-clock.html`). Strictly rejects invalid or
+  contradictory `border="..."` attributes (including on
+  `<object type="plugin" ... />`), malformed `padding="..."` values (1, 2, or
+  4 integers separated by whitespace, `,`, or `;`), and invalid clock `label`,
+  `show-timezone`, or `label-pos` settings. See [layouts.md](layouts.md).
+- **`-i` / `--imh` (aliases `--imarkdown`, `--ihtml`):** Validates Interactive
+  Markdown/HTML (`[IMH]`) documents in two passes (see [imh.md](imh.md)):
+  - **Native zero-dependency pass (always on):** Checks YAML frontmatter syntax
+    and known keys (`title`, `width`, `height`, `interactive`, `refresh`,
+    `refresh_action`, `vars`), warns on unknown keys, validates `width`/`height`
+    (`1..=100%`), `refresh` (`>= 1`), and scalar-map `vars`, detects duplicate
+    script/page/control IDs, flags dangling `{run:...}`, `action`,
+    `refresh_action`, `<a href="#...">`, and `page` references, warns on
+    undeclared `{var:<name>}` uses, checks structural HTML balance (`section`,
+    `row`, `col`, `fieldset`, `textarea`, `body`, `center`, plus `<form>`),
+    warns on `<a href="#...">` nested inside `<center>` and empty script
+    blocks, and checks canonical BBCode balance via
+    `bashmenu_tui::is_bbcode_tag` (including `[/]` universal reset).
+  - **Polyglot script linting pass (skip with `--no-lint-scripts`):** Prints
+    `[SKIP]` cleanly when an external tool is not on `$PATH`. `shellcheck`,
+    `python3`, `ruff`, `php -l`, `fish --no-execute`, and `perlcritic` remap
+    line numbers back to the source `.md`/`.html` file; `node --check`,
+    `luac -p`, and `ruby -c` report the script block's start line.
+
+    | Language tag(s) | Linter(s) invoked |
+    | :--- | :--- |
+    | `bash`, `sh`, `shell`, `dash`, `ksh`, `zsh` | `<shell> -n`, plus `shellcheck -s <dialect> -f json -` (skipped for `zsh`) with a virtual preamble declaring `BASHMENU_BIN`, `BASHMENU_IPC_SOCK`, `BASHMENU_FORM_JSON`, `BASHMENU_VARS_JSON`, `BASHMENU_LOCAL_DIR`, `BASHMENU_REPO_DIR`, form control IDs, and declared `BASHMENU_VAR_*` vars |
+    | `python`, `python3`, `py` | Pure-AST `python3 -c 'import ast, sys; ...'` (no code execution) + optional `ruff` |
+    | `node`, `js`, `javascript`, `mjs`, `cjs` | `node --check` (via a `0600` `O_CREAT\|O_EXCL` temp file) |
+    | `php` | `php -l` (auto-prepends `<?php\n` if omitted) |
+    | `lua` | `luac -p -` |
+    | `ruby`, `rb` | `ruby -c -` |
+    | `fish` | `fish --no-execute` |
+    | `perl`, `pl` | `perlcritic` (static AST); `perl -c -` only with `--allow-perl-check` |
+
+  - **CI gate:** `.github/workflows/rust-app.yml` excludes `defaults/imh/*`
+    from `docs_only` and runs
+    `cargo run --bin ymlcheck -- --imh defaults/imh/*.md defaults/imh/*.html`
+    on every build.
 - **`-l` / `--locale`:** Checks a translation file (such as
   `locales/es_es.yml`) for key parity and placeholder variable parity against
   the default `en_US` catalog.
@@ -137,5 +182,8 @@ ymlcheck -n notes.yml
 ymlcheck -C cheat.yml
 ymlcheck -H layouts/menu.html
 ymlcheck -H layouts/note-layout.html
+ymlcheck -i defaults/imh/*.md defaults/imh/*.html
+ymlcheck --imh --no-lint-scripts defaults/imh/dashboard_classic.html
+ymlcheck defaults/imh/dashboard_classic.html
 ymlcheck -l locales/es_es.yml
 ```

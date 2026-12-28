@@ -3,10 +3,15 @@
 This roadmap outlines planned improvements for BashMenu-RS. It builds on what
 is already released—compiled Rust binaries, `/dev/fb0` framebuffer rendering,
 full-resolution wallpapers, and the 19-family HTML layout engine—alongside
-the `v0.1.16` / `exp` additions (`get.sh`, `.deb` packages, `cargo-binstall`
+the `v0.1.20` (`dev`) baseline (`get.sh`, `.deb` packages, `cargo-binstall`
 metadata, `bm --update`, `fontdue` TrueType Nerd Font rasterization via
 `settings.framebuffer_font` and `{fonts_dir}`, `evdev` TTY touchpad support,
-`{mouse_settings}`, and the 3-mode built-in Calculator), focusing on cleaner
+`{mouse_settings}`, the 3-mode built-in Calculator, procedural 2-color
+gradients and text-mode wallpaper fallbacks, self-contained plugin bundles
+with `data-*` ThemeEdit controls, `defaults/imh/` with `refresh:`
+auto-refresh and `{var:<name>}` parameters, `ymlcheck --imh` polyglot
+validation, live directory placeholders, and bare-TTY `/dev/fb0` wake
+auto-repaint with DEC `?2026` synchronized output), focusing on cleaner
 system integration, easier installs, and ongoing polish.
 
 > Milestones below reflect current priorities and are not fixed release dates.
@@ -33,20 +38,23 @@ application data and prepares BashMenu-RS for clean OS package installs:
 - **User configuration (`$XDG_CONFIG_HOME/bashmenu`, default
   `~/.config/bashmenu`):** Keep `~/.config/bashmenu/` strictly for
   user-editable files (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`,
-  `shortcuts.yml`, `cheat.yml`, `layouts/`, `scripts/`, `templates/`,
-  `notebooks/`, and personal overrides).
+  `shortcuts.yml`, `cheat.yml`, `layouts/`, `plugins/`, `scripts/`,
+  `templates/`, `imh/`, `notebooks/`, and personal overrides).
 - **Disposable cache (`$XDG_CACHE_HOME/bashmenu`, default
   `~/.cache/bashmenu`):** Keep all temporary and disposable caches isolated in
   the cache directory.
 - **Seamless migration:** Detect legacy `assets/` and `locales/` paths under
   `~/.config/bashmenu/` during upgrades so existing user menus and `{info:...}`
-  links continue working without manual cleanup.
+  links continue working without manual cleanup. The `{assets_dir}` /
+  `{assets}` placeholder lets menus and docs transition cleanly once
+  `assets/` moves to `$XDG_DATA_HOME/bashmenu/assets` (with
+  `/usr/share/bashmenu/assets` fallback).
 
 ---
 
 ## 2. Pre-Built Binary & Packaging
 
-BashMenu-RS (`v0.1.16` / `exp`) includes multi-platform release archives with
+BashMenu-RS (`v0.1.20` / `dev`) includes multi-platform release archives with
 `SHA256SUMS.txt` verification via `get.sh` (preferring static `musl` builds on
 Linux), Debian/Ubuntu `.deb` packages, `cargo-binstall` metadata in
 `crates/bashmenu-cli/Cargo.toml`, and CLI in-place updates via `bm --update`.
@@ -83,6 +91,12 @@ support, localization, and layout flexibility:
   modal layout families (7 app + 12 modal in `defaults/layouts/*.html`),
   refine `data-slot` and `<object>` ergonomics, and strengthen `ymlcheck -H`
   authoring feedback. See [HTML Layouts Reference](assets/docs/layouts.md).
+- **`{var:<name>}` parameters in Interactive Markdown & HTML (`[IMH]`) SPAs
+  *(Completed)*:** Read-only `{var:<name>}` parameters declared via YAML
+  frontmatter `vars:`, `<body data-*="...">`, `bashmenu.mnu` `vars:`, or CLI
+  `--var KEY=VALUE` now complement the mutable `{id:<name>}` form-widget
+  namespace (exported as `BASHMENU_VARS_JSON` and
+  `BASHMENU_VAR_<UPPER_SNAKE>`).
 
 ---
 
@@ -117,30 +131,48 @@ framebuffer terminal emulator that can host an interactive shell such as
 
 ---
 
-## 5. Downloadable & Shareable Community Plugins
+## 5. `ymlcheck --imh` Validator & Polyglot Script Linting *(Completed)*
 
-BashMenu-RS already supports custom background scripts, Interactive Markdown
-(`imh`) forms, and UI-RPC (`--ui-rpc`) helpers. The next step is packaging
-those extensions into self-contained plugins that users can share, install,
-and remove cleanly:
+> Shipped with `-i`/`--imh`, `--no-lint-scripts`, `--allow-perl-check`,
+> auto-detection, native zero-dependency checks, polyglot script linting, and
+> CI validation in `.github/workflows/rust-app.yml`. Note that Lua currently
+> runs `luac -p -` (without optional `luacheck`).
 
-- **Self-contained plugin package format (`plugin.yml` manifest):** Package
-  each plugin as a standard folder, `.tar.gz` archive, or GitHub repository
-  installed under `~/.config/bashmenu/plugins/<plugin-id>/`. Uninstalling is as
-  simple as deleting that folder, leaving zero leftover edits in
-  `bashmenu.yml`. The `plugin.yml` manifest defines `id`, `name`, `version`,
-  `author`, `description`, `requires` (external CLI tools), and
-  `min_bashmenu_version`, plus optional declarations for `scripts/`, `menus/`,
-  `layouts/`, `themes/`, and `widget:` (building on background plugin
-  scripts, `imh`, `--ui-rpc`, and `<object type="plugin" name="..." />`
-  HTML plugin fragments).
-- **Zero-server community registry & built-in `{plugins}` manager:** Host a
-  GitHub-based community `registry.yml` index with plugin metadata, release or
-  repository URLs, tags, and SHA-256 checksums, plus direct installs from any
-  GitHub repository (`bm --plugin install <name|user/repo>`). A built-in
-  `{plugins}` TUI manager modal lets you browse, search, install, enable or
-  disable, update, and remove plugins without hand-editing config files.
-- **Security & trust guardrails:** Never run downloaded plugin code silently
-  on install. Verify SHA-256 checksums on registry bundles, inspect
-  `plugin.yml` and review plugin scripts directly in `bmpager`, and require an
-  explicit "Trust & Enable" user confirmation before executing anything.
+Extend `ymlcheck` with dedicated validation for Interactive Markdown/HTML
+(`[IMH]`) documents so broken frontmatter, dangling IDs, layout traps, and
+script syntax errors are caught before runtime:
+
+- **Auto-detection & CLI flags:** Add `--imh` mode (plus auto-detection for
+  `.md`/`.html` files containing `interactive: true` or
+  `#!/usr/bin/env -S bashmenu --imh`) and `--no-lint-scripts` to skip external
+  linters when only fast schema and structure checks are wanted.
+- **Native pass (always on, zero external dependencies):**
+  - Validate YAML frontmatter syntax, known keys, `width`/`height`/`refresh`
+    values, and verify `refresh_action:` targets a defined script ID.
+  - Detect duplicate script IDs, page/section IDs, and form control IDs
+    (`input`/`radio`/`checkbox`).
+  - Verify cross-references (`{run:}`, `<button action="...">`, and
+    `refresh_action:` target a defined script ID; `<a href="#...">` and
+    `goto=` target a defined page/section ID).
+  - Check HTML/layout tag balance (`<section>`, `<row>`, `<col>`, `<fieldset>`,
+    `<script>`), known parser traps (such as `<a href="#...">` nested inside
+    `<center>`), unclosed or mismatched BBCode tags, and empty script blocks.
+- **Polyglot script linting pass (safe no-exec checks & source line maps):**
+  Use a table-driven dispatcher across IMH's supported script languages,
+  skipping gracefully (non-failing) whenever an optional linter is not
+  installed:
+  - `bash` / `sh` / `shell` / `dash` / `ksh` / `zsh`: `<shell> -n` and
+    `shellcheck -s <dialect> -f json -`, prepending a virtual preamble with
+    `BASHMENU_*` and parsed form control IDs so `SC2154` catches real typos
+    without false positives on IMH runtime variables, then remapping reported
+    line numbers back to the source `.md`/`.html` file.
+  - `python` / `python3` / `py`: pure-AST `ast.parse` (plus optional `ruff`).
+  - `node` / `js` / `javascript`: `node --check`.
+  - `php`: `php -l`.
+  - `lua`: `luac -p` (plus optional `luacheck`).
+  - `ruby` / `rb`: `ruby -c`.
+  - `fish`: `fish --no-execute`.
+  - `perl`: `perlcritic` (pure-AST via PPI); gate `perl -c` behind an explicit
+    opt-in flag because `perl -c` executes `BEGIN` and `use` blocks.
+- **CI integration:** Run `ymlcheck --imh defaults/imh/*` in GitHub Actions so
+  broken bundled IMH documents fail CI automatically.

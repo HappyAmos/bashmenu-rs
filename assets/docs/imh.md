@@ -51,6 +51,8 @@ You can run the exact same `.md` or `.html` file in three ways:
    bashmenu --imarkdown my_app.md
    # opt in to {command:...} / {cmd:...} placeholder execution:
    bashmenu --imh --allow-commands my_app.md
+   # pass read-only {var:<name>} parameter overrides (repeatable):
+   bashmenu --imh --var proc_limit=12 --var proc_sort=mem my_app.md
    ```
    Standalone mode renders the themed window over your terminal's native
    background, restores the terminal cleanly on exit, and returns exit code
@@ -66,7 +68,8 @@ You can run the exact same `.md` or `.html` file in three ways:
    `:allow-commands` (for example,
    `{imarkdown:/path/to/my_app.md:allow-commands}` or
    `{info:/path/to/my_app.md:allow-commands}`) if the document relies on
-   `{command:...}` placeholders (still blocked under `--local`).
+   `{command:...}` placeholders (still blocked under `--local`). Menu items
+   may also pass a `vars:` map to override `{var:<name>}` defaults.
 
 ---
 
@@ -91,6 +94,23 @@ interactive: true
 | `title` | `string` | Filename | Modal header title (supports static placeholders). |
 | `width` | `int` or `N%` | `80%` | Window width in columns or terminal percentage (`1..=100`). |
 | `height` | `int` or `N%` | `75%` | Window height in rows or terminal percentage (`1..=100`). |
+| `refresh` | `int` or `"Ns"` | — | Positive auto-refresh interval in seconds (`0`, negative, `false`, or invalid disables). |
+| `refresh_action` | `string` | First `{run:...}` | Reserved script block ID run on each auto-refresh tick (leading `#` trimmed). |
+| `vars` | `map` | `{}` | Read-only scalar parameter defaults exposed as `{var:<name>}` and `BASHMENU_VAR_<UPPER_SNAKE>`. |
+
+Setting both `width: 100%` and `height: 100%` renders the `[IMH]` document
+edge-to-edge full-screen with zero outer margins or drop shadow.
+
+When `refresh` is set (positive seconds such as `5` or `"10s"`; `0`, negative
+values, `false`, or invalid strings disable auto-refresh), BashMenu runs
+`refresh_action`—or the first `{run:...}` directive on the current page,
+falling back to page `0`—in the background without blocking the modal,
+appending `--auto-refresh` to its arguments. Background refreshes allow
+`--ui-rpc-set-var`, `--ui-rpc-set-content`, `--ui-rpc-toast`, and
+`--ui-rpc-placeholder`, reject disruptive calls (`--ui-rpc-param`,
+`--ui-rpc-message`, `--ui-rpc-clipboard-copy`, `--ui-rpc-goto`) with
+`ok: false, cancelled: true`, and cancel in-flight child processes cleanly
+if you close the modal or trigger a user action.
 
 ---
 
@@ -121,6 +141,10 @@ Notes:
 
 - **Attributes:** `id`, `default` (defaults to first option), `layout`
   (`"vertical"` or `"horizontal"`), and quoted option labels.
+- **Keyboard navigation:** `Left`/`Right`/`h`/`l` cycle options with
+  wrap-around. `Up`/`Down`/`k`/`j` move between options in vertical groups
+  without wrapping, and scroll the modal on horizontal groups or past the
+  top/bottom edges of vertical groups.
 
 ### Checkbox (`{checkbox:...}`)
 
@@ -137,6 +161,33 @@ Notes:
 Displays the current value of widget or variable `<name>` and updates live
 when widgets change or a script calls `--ui-rpc-set-var`. Escape a literal
 placeholder with double braces (`{{id:name}}`).
+
+### Read-Only Parameters (`{var:<name>}`)
+
+Declare reusable, read-only parameters for `[IMH]` single-page apps (SPAs)
+using frontmatter `vars:`, `<body data-*="...">` attributes, or caller
+overrides (lowest to highest precedence):
+
+1. YAML frontmatter `vars:` map (defaults).
+2. `<body data-*="...">` attributes in `.html` documents.
+3. Caller overrides: a `vars:` map on the menu item in `bashmenu.mnu`, or
+   repeatable `--var KEY=VALUE` flags on `bashmenu --imh <file>`.
+
+Hyphens and underscores normalize identically in lowercase (for example,
+`proc-limit` and `proc_limit` refer to the same parameter).
+
+- **Expansion targets:** `{var:<name>}` expands in document prose,
+  `{radio: default="..."}`, `{checkbox: checked="..."}`,
+  `<input checked="...">`, `{button: args="..." data="..."}`, and
+  `{run: args="..."}`. Use `{{var:<name>}}` for literal braces. Fenced code
+  blocks (`` ` `` and `~`) and `<script>` bodies are skipped, and
+  caller-supplied `{command:...}` values are never executed.
+- **Script environment:** Every `bashmenu-<lang>` and `<script>` block
+  receives `BASHMENU_VARS_JSON` (a JSON object of all resolved parameters) and
+  individual `BASHMENU_VAR_<UPPER_SNAKE>` environment variables (NUL-stripped).
+- **Bundled example:** `defaults/imh/dashboard_classic.html` declares
+  `vars: { proc_limit: 8, proc_sort: cpu }` and reads `{var:proc_sort}`,
+  `{var:proc_limit}`, `BASHMENU_VAR_PROC_SORT`, and `BASHMENU_VAR_PROC_LIMIT`.
 
 ### Buttons (`{button:...}`)
 
@@ -172,8 +223,10 @@ and `text="..."` / `label="..."`.
 <a id="html-frontend"></a>
 ## HTML Form & Layout Frontend
 
-`[IMH]` also accepts native `.html` documents (see `assets/imh_demo.html` in
-the repository) with semantic layout and form elements:
+`[IMH]` also accepts native `.html` documents (see
+`defaults/imh/imh_demo.html` in the repository, synced to
+`~/.config/bashmenu/imh/` / `{imh}` with `--update-imh`) with semantic layout
+and form elements:
 
 - `<section id="..." title="...">` for multi-page navigation.
 - `<form>`, `<fieldset>`, `<row>`, `<col>`, alignment attributes, and
@@ -182,6 +235,18 @@ the repository) with semantic layout and form elements:
   on-demand handlers.
 - Form submissions export both individual widget environment variables and a
   JSON summary in `BASHMENU_FORM_JSON`.
+- **BBCode & spacing:** Consecutive CommonMark text fragments are coalesced so
+  BBCode tags (such as `[green]...[/green]`) render intact, including inside
+  plain headings and table cells. Outside fenced code blocks and inline code
+  spans, BBCode tags followed by `(` (such as `[dim](local)[/dim]`) with a
+  matching closing tag on the same line are protected from link parsing while
+  real Markdown links (such as `[red](https://example.com)`) stay intact.
+  Non-breaking spaces (`\u{00A0}`) are preserved as non-breakable characters
+  for columnar alignment.
+- Full-screen experimental dashboards in `defaults/imh/` (synced to `{imh}` /
+  `~/.config/bashmenu/imh/` via `--update-imh`): `dashboard_classic.html`
+  (single-page command center), `dashboard_tabs.html` (4-tab console), and
+  `dashboard_compact.md` (single-page Markdown snapshot).
 
 ---
 
@@ -229,6 +294,13 @@ Any script block can drive the live BashMenu UI by invoking `$BASHMENU_BIN`:
 | `--ui-rpc-clipboard-copy` | `<text>` | Copies `<text>` to the clipboard and shows a toast. Exit `0`. |
 | `--ui-rpc-goto` | `<page_id>` | Jumps the live `[IMH]` document to `<page_id>`. Exit `0`. |
 | `--ui-rpc-set-content` | `<target_id> <content>` | Updates a dynamic content region in the live `[IMH]` view. Exit `0`. |
+
+During background `refresh:` ticks (`--auto-refresh`), only
+`--ui-rpc-set-var`, `--ui-rpc-set-content`, `--ui-rpc-toast`, and
+`--ui-rpc-placeholder` are permitted; `--ui-rpc-param`, `--ui-rpc-message`,
+`--ui-rpc-clipboard-copy`, and `--ui-rpc-goto` return
+`ok: false, cancelled: true` and are skipped. In-flight background refreshes
+are cancelled cleanly if you close the modal or trigger a user action.
 
 ---
 
@@ -294,3 +366,4 @@ Pick a style:
 - [macros.md — Macros, Placeholders & Formatting](macros.md)
 - [schema.md — File Formats & Schemas](schema.md)
 - [bashmenu.md — Main Menu Engine](bashmenu.md)
+- [ymlcheck.md — Validation & IMH Linting](ymlcheck.md)

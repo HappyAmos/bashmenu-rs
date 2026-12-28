@@ -4,15 +4,16 @@
 use super::frame::{is_close_button_clicked, render_modal_scrollbar};
 use crate::style::ResolvedThemeStyles;
 use bashmenu_core::{
-    expand_script_args, substitute_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec,
-    InputFieldSpec, MarkdownFormBlock, PageMeta, RadioLayout, RadioSpec,
+    expand_script_args_with_doc_vars, substitute_id_placeholders,
+    substitute_var_and_id_placeholders, t, ButtonSpec, ButtonType, CheckboxSpec, InputFieldSpec,
+    MarkdownFormBlock, PageMeta, RadioLayout, RadioSpec,
 };
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Action emitted by [`InteractiveMarkdownModal`] on user input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -348,6 +349,9 @@ pub struct InteractiveMarkdownModal {
     pub buttons: Vec<ButtonSpec>,
     /// Committed `id -> value` map persisted across pages for `{id:<name>}` interpolation.
     pub committed_vars: HashMap<String, String>,
+    /// Read-only document parameters (`{var:<name>}`) merged from frontmatter `vars:`,
+    /// `<body data-*>`, and caller overrides (menu `vars:` / CLI `--var`).
+    pub doc_vars: BTreeMap<String, String>,
     /// Active focus target on the current page.
     pub focus: FormFocus,
     /// Outer modal vertical scroll offset in rows.
@@ -397,6 +401,7 @@ impl InteractiveMarkdownModal {
             checkboxes: Vec::new(),
             buttons: Vec::new(),
             committed_vars: HashMap::new(),
+            doc_vars: BTreeMap::new(),
             focus: FormFocus::FallbackOk,
             scroll_offset: 0,
             last_max_scroll: Cell::new(None),
@@ -427,6 +432,12 @@ impl InteractiveMarkdownModal {
     pub fn with_page_meta(mut self, mut meta: Vec<PageMeta>) -> Self {
         meta.resize_with(self.pages.len(), PageMeta::default);
         self.page_meta = meta;
+        self
+    }
+
+    /// Attaches resolved read-only `{var:<name>}` document parameters.
+    pub fn with_doc_vars(mut self, doc_vars: BTreeMap<String, String>) -> Self {
+        self.doc_vars = doc_vars;
         self
     }
 
@@ -497,6 +508,41 @@ impl InteractiveMarkdownModal {
             );
         }
         pending
+    }
+
+    /// Returns the first `{run:...}` directive `(block_id, optional_raw_args)`
+    /// on the current page (or page 0 if the current page has none), used as
+    /// the default target when YAML frontmatter sets `refresh: <seconds>`
+    /// without an explicit `refresh_action:`.
+    pub fn default_refresh_run_block(&self) -> Option<(String, Option<String>)> {
+        fn find_first_run(blocks: &[MarkdownFormBlock]) -> Option<(String, Option<String>)> {
+            for block in blocks {
+                match block {
+                    MarkdownFormBlock::Run { id, args } => {
+                        return Some((id.clone(), args.clone()));
+                    }
+                    MarkdownFormBlock::Fieldset { children, .. } => {
+                        if let Some(found) = find_first_run(children) {
+                            return Some(found);
+                        }
+                    }
+                    MarkdownFormBlock::Row { cols, .. } => {
+                        for col in cols {
+                            if let Some(found) = find_first_run(&col.children) {
+                                return Some(found);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+
+        self.pages
+            .get(self.current_page)
+            .and_then(|blocks| find_first_run(blocks))
+            .or_else(|| self.pages.first().and_then(|blocks| find_first_run(blocks)))
     }
 
     /// Populates `fields`, `radios`, `checkboxes`, `buttons`, `committed_vars` defaults,
@@ -780,7 +826,11 @@ impl InteractiveMarkdownModal {
     /// Emits the [`InteractiveFormAction`] for activating `spec`.
     fn activate_button(&mut self, spec: &ButtonSpec) -> InteractiveFormAction {
         self.soft_refresh();
-        let args = expand_script_args(spec.args.as_deref(), &self.committed_vars);
+        let args = expand_script_args_with_doc_vars(
+            spec.args.as_deref(),
+            &self.committed_vars,
+            &self.doc_vars,
+        );
         if let Some(ref page_id) = spec.page {
             return InteractiveFormAction::NavigateToPage {
                 page_id: page_id.clone(),
@@ -807,7 +857,11 @@ impl InteractiveMarkdownModal {
             },
             ButtonType::ClipboardCopy => {
                 let raw_data = spec.data.as_deref().unwrap_or("");
-                let data = substitute_id_placeholders(raw_data, &self.committed_vars);
+                let data = substitute_var_and_id_placeholders(
+                    raw_data,
+                    &self.doc_vars,
+                    &self.committed_vars,
+                );
                 InteractiveFormAction::ClipboardCopy {
                     data,
                     action: spec.action.clone(),
@@ -1018,16 +1072,15 @@ impl InteractiveMarkdownModal {
                 _ => None,
             },
             FormFocus::Radio(r_idx) => {
-                let len = self
-                    .radios
-                    .get(r_idx)
-                    .map(|r| r.spec.options.len())
-                    .unwrap_or(0);
+                let (len, layout) = {
+                    let r = self.radios.get(r_idx)?;
+                    (r.spec.options.len(), r.spec.layout)
+                };
                 if len == 0 {
                     return None;
                 }
                 match code {
-                    KeyCode::Up | KeyCode::Left | KeyCode::Char('k') | KeyCode::Char('h') => {
+                    KeyCode::Left | KeyCode::Char('h') => {
                         let r = &mut self.radios[r_idx];
                         r.selected = if r.selected == 0 {
                             len - 1
@@ -1037,10 +1090,29 @@ impl InteractiveMarkdownModal {
                         self.soft_refresh();
                         None
                     }
-                    KeyCode::Down | KeyCode::Right | KeyCode::Char('j') | KeyCode::Char('l') => {
+                    KeyCode::Right | KeyCode::Char('l') => {
                         let r = &mut self.radios[r_idx];
                         r.selected = (r.selected + 1) % len;
                         self.soft_refresh();
+                        None
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        if layout == RadioLayout::Vertical && self.radios[r_idx].selected > 0 {
+                            self.radios[r_idx].selected -= 1;
+                            self.soft_refresh();
+                        } else {
+                            self.scroll_modal_by(-1);
+                        }
+                        None
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        if layout == RadioLayout::Vertical && self.radios[r_idx].selected + 1 < len
+                        {
+                            self.radios[r_idx].selected += 1;
+                            self.soft_refresh();
+                        } else {
+                            self.scroll_modal_by(1);
+                        }
                         None
                     }
                     KeyCode::Enter | KeyCode::Char(' ') => {
@@ -1152,10 +1224,26 @@ impl InteractiveMarkdownModal {
         }
     }
 
+    /// Returns `true` when this `[IMH]` document requests true full-screen rendering
+    /// (`width: 100%` and `height: 100%`), occupying the entire terminal area with
+    /// borders flush against all four edges and no modal drop shadow.
+    pub fn is_fullscreen(&self) -> bool {
+        self.width_percent == Some(100) && self.height_percent == Some(100)
+    }
+
     /// Handles mouse clicks (field focus, buttons, `[ OK ]`, `[X]`) and wheel scrolling.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<InteractiveFormAction> {
-        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
-        let inner = super::frame::compute_modal_inner(area, dialog_w, dialog_h);
+        let inner = if self.is_fullscreen() {
+            Rect::new(
+                area.x.saturating_add(1),
+                area.y.saturating_add(1),
+                area.width.saturating_sub(2),
+                area.height.saturating_sub(2),
+            )
+        } else {
+            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+            super::frame::compute_modal_inner(area, dialog_w, dialog_h)
+        };
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
@@ -1292,6 +1380,9 @@ impl InteractiveMarkdownModal {
 
     /// Computes target dialog dimensions for this form modal.
     pub fn dialog_dimensions(&self, area: Rect) -> (u16, u16) {
+        if self.is_fullscreen() {
+            return (area.width, area.height);
+        }
         let max_w = if self.width_percent.is_some() {
             area.width.saturating_sub(4).max(24.min(area.width))
         } else {
@@ -1394,13 +1485,19 @@ impl InteractiveMarkdownModal {
 
     /// Renders the current page of the interactive Markdown form modal.
     pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) -> Rect {
-        let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let eff_title = self.active_title();
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
         let flags = crate::ModalEvalFlags::default();
-        let geom = super::frame::render_modal_with_layout(
-            area, dialog_w, dialog_h, &eff_title, styles, buf, &layout, &flags,
-        );
+        let geom = if self.is_fullscreen() {
+            super::frame::render_modal_in_rect_with_layout(
+                area, area, &eff_title, styles, buf, &layout, &flags, false,
+            )
+        } else {
+            let (dialog_w, dialog_h) = self.dialog_dimensions(area);
+            super::frame::render_modal_with_layout(
+                area, dialog_w, dialog_h, &eff_title, styles, buf, &layout, &flags,
+            )
+        };
         let inner = geom.slot("modal-body").unwrap_or(geom.inner_rect);
 
         let has_inline_buttons = !self.buttons.is_empty();
@@ -2825,5 +2922,146 @@ OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
         assert!(m2.goto_page_by_id("#p1"));
         assert_eq!(m2.current_page, 0);
         assert!(!m2.goto_page_by_id("nonexistent"));
+    }
+
+    #[test]
+    fn test_radio_focus_scrolls_modal_on_horizontal_and_vertical_edges() {
+        let filler: String = (0..30).map(|i| format!("Line {i}\n\n")).collect();
+        let styles = ResolvedThemeStyles::builtin_default();
+        let area = Rect::new(0, 0, 80, 18);
+
+        // 1. Horizontal radio: Left/Right switches option, Up/Down scrolls modal
+        let h_src = format!(
+            "{{radio: id=\"sort\": default=\"CPU\": layout=\"horizontal\": \"CPU\": \"MEM\"}}\n\n{filler}"
+        );
+        let h_doc = bashmenu_core::parse_interactive_markdown_doc(&h_src);
+        let mut h_modal = InteractiveMarkdownModal::from_pages("H", h_doc.pages);
+        let mut buf = Buffer::empty(area);
+        h_modal.render(area, &styles, &mut buf);
+        assert_eq!(h_modal.radios[0].selected, 0);
+        assert_eq!(h_modal.scroll_offset, 0);
+
+        // Down scrolls modal without flipping CPU -> MEM
+        h_modal.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(h_modal.radios[0].selected, 0);
+        assert_eq!(h_modal.scroll_offset, 1);
+
+        // Right switches CPU -> MEM without scrolling
+        h_modal.handle_key_with_modifiers(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(h_modal.radios[0].selected, 1);
+        assert_eq!(h_modal.scroll_offset, 1);
+
+        // Up scrolls modal back to 0 without flipping MEM -> CPU
+        h_modal.handle_key_with_modifiers(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(h_modal.radios[0].selected, 1);
+        assert_eq!(h_modal.scroll_offset, 0);
+
+        // 2. Vertical radio: Down steps to last option, then scrolls modal instead of wrapping
+        let v_src = format!("{{radio: id=\"mode\": \"One\": \"Two\"}}\n\n{filler}");
+        let v_doc = bashmenu_core::parse_interactive_markdown_doc(&v_src);
+        let mut v_modal = InteractiveMarkdownModal::from_pages("V", v_doc.pages);
+        v_modal.render(area, &styles, &mut buf);
+        assert_eq!(v_modal.radios[0].selected, 0);
+        assert_eq!(v_modal.scroll_offset, 0);
+
+        // First Down moves 0 -> 1
+        v_modal.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(v_modal.radios[0].selected, 1);
+        assert_eq!(v_modal.scroll_offset, 0);
+
+        // Second Down at bottom option scrolls modal instead of wrapping to 0
+        v_modal.handle_key_with_modifiers(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(v_modal.radios[0].selected, 1);
+        assert_eq!(v_modal.scroll_offset, 1);
+    }
+
+    #[test]
+    fn test_imh_modal_doc_vars_in_button_args_and_clipboard_copy() {
+        let md = r#"{button: type="action": text="Run": action="go": args="--title {var:title} --sort {var:sort}"} {button: type="clipboard-copy": text="Copy": data="Title={var:title} Sort={var:sort}"}"#;
+        let doc = bashmenu_core::parse_interactive_markdown_doc(md);
+        let mut doc_vars = std::collections::BTreeMap::new();
+        doc_vars.insert("title".to_string(), "My Server".to_string());
+        doc_vars.insert("sort".to_string(), "mem".to_string());
+        let mut modal =
+            InteractiveMarkdownModal::from_pages("Test", doc.pages).with_doc_vars(doc_vars);
+
+        // Focus is on button 0 ("Run")
+        let act = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            act,
+            Some(InteractiveFormAction::RunInPlace {
+                action: Some("go".to_string()),
+                args: vec![
+                    "--title".to_string(),
+                    "My Server".to_string(),
+                    "--sort".to_string(),
+                    "mem".to_string(),
+                ],
+                vars: HashMap::new(),
+            })
+        );
+
+        // Move right to button 1 ("Copy") — verify single-pass expansion keeps `{id:...}` inside `{var:...}` literal
+        modal
+            .doc_vars
+            .insert("title".to_string(), "Host {id:secret}".to_string());
+        modal
+            .committed_vars
+            .insert("secret".to_string(), "LEAKED".to_string());
+        modal.handle_key_with_modifiers(KeyCode::Right, KeyModifiers::NONE);
+        let copy_act = modal.handle_key_with_modifiers(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            copy_act,
+            Some(InteractiveFormAction::ClipboardCopy {
+                data: "Title=Host {id:secret} Sort=mem".to_string(),
+                action: None,
+                args: Vec::new(),
+                vars: modal.committed_vars.clone(),
+            })
+        );
+    }
+
+    #[test]
+    fn test_imh_fullscreen_uses_full_area_without_shadow_and_handles_close_click() {
+        let doc = bashmenu_core::parse_interactive_markdown_doc("Full screen dashboard body");
+        let mut modal = InteractiveMarkdownModal::from_pages("Dashboard", doc.pages)
+            .with_dimensions(Some(100), Some(100));
+        assert!(modal.is_fullscreen());
+
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(modal.dialog_dimensions(area), (80, 24));
+
+        let styles = ResolvedThemeStyles::default();
+        let mut buf = Buffer::empty(area);
+        modal.render(area, &styles, &mut buf);
+
+        // Corners must sit at the extreme edges of the terminal area.
+        assert_eq!(buf[(0, 0)].symbol(), "┌");
+        assert_eq!(buf[(79, 0)].symbol(), "┐");
+        assert_eq!(buf[(0, 23)].symbol(), "└");
+        assert_eq!(buf[(79, 23)].symbol(), "┘");
+
+        // No modal drop-shadow character anywhere in the buffer.
+        for y in 0..area.height {
+            for x in 0..area.width {
+                assert_ne!(
+                    buf[(x, y)].symbol(),
+                    "░",
+                    "unexpected shadow cell at ({}, {})",
+                    x,
+                    y
+                );
+            }
+        }
+
+        // Clicking `[X]` on row 0 (top-right border at x = width - 3) closes the modal.
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.width - 3,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        let act = modal.handle_mouse(click, area);
+        assert!(matches!(act, Some(InteractiveFormAction::Cancel { .. })));
     }
 }

@@ -217,13 +217,45 @@ pub fn render_modal_with_layout(
     layout: &crate::LayoutTemplate,
     eval_flags: &crate::ModalEvalFlags,
 ) -> crate::ModalLayoutGeometry {
-    let geom = solve_modal_in_area(area, dialog_w, dialog_h, layout, eval_flags);
+    let dialog_rect = compute_modal_rect(area, dialog_w, dialog_h);
+    render_modal_in_rect_with_layout(
+        area,
+        dialog_rect,
+        title,
+        styles,
+        buf,
+        layout,
+        eval_flags,
+        true,
+    )
+}
+
+/// Renders a modal's outer frame inside an explicit `dialog_rect` (such as
+/// full-screen `area` for `width: 100%` + `height: 100%` `[IMH]` documents),
+/// optionally suppressing the drop shadow when `allow_shadow` is `false`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_modal_in_rect_with_layout(
+    area: Rect,
+    dialog_rect: Rect,
+    title: &str,
+    styles: &ResolvedThemeStyles,
+    buf: &mut Buffer,
+    layout: &crate::LayoutTemplate,
+    eval_flags: &crate::ModalEvalFlags,
+    allow_shadow: bool,
+) -> crate::ModalLayoutGeometry {
+    let geom = crate::solve_modal_layout_slots(
+        dialog_rect,
+        layout,
+        bashmenu_core::active_locale_dir(),
+        eval_flags,
+    );
     let dialog_rect = geom.window_rect;
     if dialog_rect.width < 2 || dialog_rect.height < 2 {
         return geom;
     }
 
-    if geom.body_shadow {
+    if allow_shadow && geom.body_shadow {
         draw_box_drop_shadow(area, dialog_rect, styles, buf);
     }
 

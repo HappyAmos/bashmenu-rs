@@ -727,6 +727,8 @@ pub struct ChildInputModes {
     pub mouse_sgr_pixels: bool,
     /// `?2004h` bracketed paste mode.
     pub bracketed_paste: bool,
+    /// `?2026h` synchronized output mode (defer `/dev/fb0` flushes until `?2026l`).
+    pub synchronized_output: bool,
 }
 
 impl ChildInputModes {
@@ -745,6 +747,7 @@ impl ChildInputModes {
                 "1006" => self.mouse_sgr = enable,
                 "1016" => self.mouse_sgr_pixels = enable,
                 "2004" => self.bracketed_paste = enable,
+                "2026" => self.synchronized_output = enable,
                 _ => {}
             }
         }
@@ -1206,7 +1209,7 @@ fn run_linux_kitty_fb_loop(
     use std::io::{Read, Write};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use crossterm::event::Event;
     use ratatui::buffer::Buffer;
@@ -1268,8 +1271,10 @@ fn run_linux_kitty_fb_loop(
     let mut stream = KittyStreamProcessor::new();
     let mut store = KittyImageStore::new();
     let mut modes = ChildInputModes::default();
+    let mut sync_started: Option<Instant> = None;
     let mut need_redraw = true;
     let mut exit_code: Option<i32> = None;
+    const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(250);
 
     fb.clear(0, 0, 0);
 
@@ -1280,6 +1285,11 @@ fn run_linux_kitty_fb_loop(
                 PtyMsg::Bytes(bytes) => {
                     let cur = parser.screen().cursor_position();
                     let items = stream.process(&bytes, metrics, |_| cur, &mut modes);
+                    if modes.synchronized_output {
+                        sync_started.get_or_insert_with(Instant::now);
+                    } else {
+                        sync_started = None;
+                    }
                     for item in items {
                         match item {
                             StreamItem::VtBytes(vt) => {
@@ -1321,8 +1331,19 @@ fn run_linux_kitty_fb_loop(
             break;
         }
 
-        // 2. Render composite frame to /dev/fb0 if dirty
-        if need_redraw {
+        // Safety valve: if a child sends `?2026h` and never sends `?2026l`,
+        // release synchronized output after SYNC_OUTPUT_TIMEOUT so the screen
+        // cannot stay frozen indefinitely.
+        if modes.synchronized_output
+            && sync_started.is_some_and(|t| t.elapsed() >= SYNC_OUTPUT_TIMEOUT)
+        {
+            modes.synchronized_output = false;
+            sync_started = None;
+        }
+
+        // 2. Render composite frame to /dev/fb0 if dirty (deferred during `?2026h`
+        //    synchronized output so delete + retransmit swaps atomically with no flash).
+        if need_redraw && !modes.synchronized_output {
             let area = Rect::new(0, 0, cols, rows);
             let mut buf = Buffer::empty(area);
             let screen = parser.screen();
@@ -1364,8 +1385,14 @@ fn run_linux_kitty_fb_loop(
             need_redraw = false;
         }
 
-        // 3. Poll keyboard + evdev mouse events with a short 8ms slice
-        if crate::tty_mouse::poll_event(Duration::from_millis(8))? {
+        // 3. Poll keyboard + evdev mouse events (tight 1ms slice while draining a
+        //    synchronized frame so multi-chunk Kitty images flush immediately).
+        let poll_slice = if modes.synchronized_output {
+            Duration::from_millis(1)
+        } else {
+            Duration::from_millis(8)
+        };
+        if crate::tty_mouse::poll_event(poll_slice)? {
             for _ in 0..16 {
                 let ev = crate::tty_mouse::read_event()?;
                 match ev {
@@ -1485,7 +1512,7 @@ fn spawn_kitty_pty(
         c
     };
 
-    cmd.env("TERM", "xterm-kitty")
+    cmd.env("TERM", resolve_pty_term())
         .env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "bm-kitty")
         .stdin(Stdio::from(slave_stdin))
@@ -1502,6 +1529,68 @@ fn spawn_kitty_pty(
 
     let child = cmd.spawn()?;
     Ok((child, master_file))
+}
+
+/// Checks whether a terminfo entry named `term` exists in any of `dirs`
+/// (supporting both standard single-char `<c>/<term>` and hex `<xx>/<term>` layouts).
+#[cfg(any(target_os = "linux", test))]
+fn terminfo_exists_in_dirs(term: &str, dirs: &[std::path::PathBuf]) -> bool {
+    let Some(first) = term.as_bytes().first().copied() else {
+        return false;
+    };
+    let sub_char = (first as char).to_string();
+    let sub_hex = format!("{first:02x}");
+    dirs.iter().any(|dir| {
+        dir.join(&sub_char).join(term).is_file() || dir.join(&sub_hex).join(term).is_file()
+    })
+}
+
+/// Resolves the best `$TERM` value for a `bm-kitty` child PTY from `dirs`:
+/// prefers `xterm-kitty` when installed, falling back to `xterm-256color`
+/// (shipped in `ncurses-base` on bare Linux consoles), then `xterm`.
+#[cfg(any(target_os = "linux", test))]
+fn resolve_pty_term_in_dirs(dirs: &[std::path::PathBuf]) -> &'static str {
+    for candidate in ["xterm-kitty", "xterm-256color", "xterm"] {
+        if terminfo_exists_in_dirs(candidate, dirs) {
+            return candidate;
+        }
+    }
+    "xterm"
+}
+
+/// Resolves the `$TERM` value for a `bm-kitty` child PTY against standard
+/// system and user terminfo search paths so `ncurses`/`tput`/`clear` never
+/// fail with `'xterm-kitty': unknown terminal type` on bare Linux TTYs
+/// without `kitty-terminfo` installed.
+#[cfg(target_os = "linux")]
+fn resolve_pty_term() -> &'static str {
+    let mut dirs = Vec::new();
+    if let Some(ti) = std::env::var_os("TERMINFO") {
+        if !ti.is_empty() {
+            dirs.push(std::path::PathBuf::from(ti));
+        }
+    }
+    if let Some(ti_dirs) = std::env::var_os("TERMINFO_DIRS") {
+        for part in std::env::split_paths(&ti_dirs) {
+            if !part.as_os_str().is_empty() {
+                dirs.push(part);
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        if !home.is_empty() {
+            dirs.push(std::path::PathBuf::from(home).join(".terminfo"));
+        }
+    }
+    for sys in [
+        "/etc/terminfo",
+        "/lib/terminfo",
+        "/usr/share/terminfo",
+        "/usr/local/share/terminfo",
+    ] {
+        dirs.push(std::path::PathBuf::from(sys));
+    }
+    resolve_pty_term_in_dirs(&dirs)
 }
 
 #[cfg(test)]
@@ -1615,5 +1704,73 @@ mod tests {
             Some(b"\x1b_Gi=4207;ENOENT:missing\x1b\\".to_vec())
         );
         assert_eq!(format_kitty_reply(4207, 0, "ENOENT:missing", 2), None);
+    }
+
+    #[test]
+    fn test_resolve_pty_term_in_dirs_fallback_chain() {
+        let base = std::env::temp_dir().join(format!(
+            "bm_kitty_terminfo_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let x_dir = base.join("x");
+        std::fs::create_dir_all(&x_dir).expect("create temp terminfo dir");
+
+        // 1. Empty terminfo dir -> falls back to "xterm"
+        assert_eq!(
+            resolve_pty_term_in_dirs(std::slice::from_ref(&base)),
+            "xterm"
+        );
+
+        // 2. Only xterm-256color present (bare Debian ncurses-base) -> "xterm-256color"
+        std::fs::write(x_dir.join("xterm-256color"), b"stub").expect("write xterm-256color");
+        assert_eq!(
+            resolve_pty_term_in_dirs(std::slice::from_ref(&base)),
+            "xterm-256color"
+        );
+
+        // 3. xterm-kitty installed -> prefers "xterm-kitty"
+        std::fs::write(x_dir.join("xterm-kitty"), b"stub").expect("write xterm-kitty");
+        assert_eq!(
+            resolve_pty_term_in_dirs(std::slice::from_ref(&base)),
+            "xterm-kitty"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_synchronized_output_mode_2026_toggles_across_chunks() {
+        let mut proc = KittyStreamProcessor::new();
+        let mut modes = ChildInputModes::default();
+        let metrics = ConsoleMetrics {
+            cols: 80,
+            rows: 24,
+            width_px: 640,
+            height_px: 384,
+            cell_w: 8,
+            cell_h: 16,
+        };
+
+        assert!(!modes.synchronized_output);
+
+        // Chunk 1: begin synchronized output + delete old image + first image chunk
+        let chunk1 = b"\x1b[?2026h\x1b[HHeader\x1b_Ga=d,d=A,q=2\x1b\\\x1b_Ga=T,m=1;AAAA\x1b\\";
+        let _ = proc.process(chunk1, metrics, |_| (0, 0), &mut modes);
+        assert!(
+            modes.synchronized_output,
+            "synchronized_output must stay active between ?2026h and ?2026l"
+        );
+
+        // Chunk 2: final image chunk + end synchronized output
+        let chunk2 = b"\x1b_Gm=0;BBBB\x1b\\\x1b[?2026l";
+        let _ = proc.process(chunk2, metrics, |_| (0, 0), &mut modes);
+        assert!(
+            !modes.synchronized_output,
+            "synchronized_output must clear once ?2026l arrives"
+        );
     }
 }

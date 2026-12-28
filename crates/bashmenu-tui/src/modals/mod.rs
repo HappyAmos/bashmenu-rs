@@ -23,7 +23,8 @@ pub mod theme_picker;
 pub mod toggle;
 
 pub use background_config::{
-    BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, MODE_OPTIONS, SCALING_OPTIONS,
+    BackgroundConfigAction, BackgroundConfigModal, BackgroundFocus, FALLBACK_MODE_OPTIONS,
+    MODE_OPTIONS, SCALING_OPTIONS,
 };
 pub use calculator::{
     eval_programmer, eval_standard, format_f64, format_int_in_base, CalcBase, CalcMode,

@@ -23,8 +23,11 @@ title: Current Bashmenu Environment
 | bashmenu.themes | {bashmenu_themes} |
 | shortcuts.yml | {shortcuts_yml} |
 | cheat.yml | {cheat_yml} |
+| Assets Dir | {assets_dir} |
+| Fonts Dir | {fonts_dir} |
+| IMH Dir | {imh_dir} |
+| Layouts Dir | {layouts_dir} |
 | Notebooks Dir | {notebooks_dir} |
-| Layout File | {layout_file} |
+| Plugins Dir | {plugins_dir} |
 | Scripts Dir | {scripts_dir} |
 | Templates Dir | {templates_dir} |
-| Fonts Dir | {fonts_dir} |

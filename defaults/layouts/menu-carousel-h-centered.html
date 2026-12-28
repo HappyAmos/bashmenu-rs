@@ -18,7 +18,7 @@
     <hr/>
 
     <!-- Horizontal menu carousel: selected item stays centered; adjust item-width and visible-siblings as desired -->
-    <tbody id="menu" height="auto" scroll="horizontal-carousel" wrap="true" item-width="34" visible-siblings="2">
+    <tbody id="menu" height="1" scroll="horizontal-carousel" wrap="true" item-width="34" visible-siblings="2">
       <tr data-for="item" data-when="item" token="text" active-token="highlight">
         <td data-slot="icon" width="4"></td>
         <td data-slot="shortcut" width="4"></td>
@@ -38,13 +38,53 @@
       </tr>
     </tbody>
 
-    <tbody id="spacer" flex="1"></tbody>
 
-
-    <!-- Optional user/plugin rows -->
-    <tbody id="plugins" height="auto" data-if="has_plugins">
-      <object type="plugin" name="otd" />
+    <!-- Middle Multi-Pane Status Grid: Watchdog + Peers | Git Pulse + System Info + Clocks -->
+    <tbody id="status-grid" height="auto" border="theme" tint="0%">
+      <tr>
+        <td flex="1">
+          <table width="100%" height="auto">
+            <tbody id="status-grid-plugins" height="auto" border="bottom">
+              <tr>
+                <td id="panel-ops" width="50%" overflow="wrap" border="right" padding="0 2 0 2" tint="0%">
+                  <object type="plugin" name="watchdog" />
+                  <object type="plugin" name="peers" />
+                </td>
+                <td id="panel-dev" flex="1" overflow="wrap" padding="0 2 0 2" tint="0%">
+                  <object type="plugin" name="git-pulse" />
+                  <object type="plugin" name="sys-info" />
+                </td>
+              </tr>
+            </tbody>
+            <tbody id="status-grid-clocks-top" height="auto" border="bottom">
+              <tr>
+                <td width="50%" tint="0%" border="right" padding="0 2 0 2">
+                  <object type="clock" format="24h" seconds="true" font="thin" date="true" align="center" token="accent" timezone="America/New_York" show-timezone="auto"/>
+                </td>
+                <td flex="1" padding="0 2 0 2">
+                  <object type="clock" format="24h" seconds="true" font="thin" date="true" align="center" token="accent" timezone="America/Chicago" show-timezone="auto"/>
+                </td>
+              </tr>
+            </tbody>
+            <tbody id="status-grid-clocks-bottom" height="auto">
+              <tr>
+                <td width="50%" tint="0%" border="right" padding="0 2 0 2">
+                  <object type="clock" format="24h" seconds="true" font="thin" date="true" align="center" token="accent" timezone="Europe/London" show-timezone="auto"/>
+                </td>
+                <td flex="1" padding="0 2 0 2">
+                  <object type="clock" format="24h" seconds="true" font="thin" date="true" align="center" token="accent" timezone="Asia/Tokyo" show-timezone="auto"/>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
     </tbody>
+    
+    <!-- Optional user/plugin rows -->
+    <!--tbody id="plugins" height="auto" data-if="has_plugins">
+      <object type="plugin" name="otd" />
+    </tbody-->
 
 
     <!-- Flexible, vertically expandable Help & Status gutter -->

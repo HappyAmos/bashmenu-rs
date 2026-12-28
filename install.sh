@@ -3,7 +3,9 @@
 # SCRIPT: install.sh
 # DESCRIPTION: Builds release binaries and installs BashMenu-RS system tools
 #              into $HOME/.local/bin.
-# USAGE:       ./install.sh
+# USAGE:       ./install.sh [OPTIONS]
+# DEPENDENCIES: none
+# OPTIONAL:    cargo, curl, wget, sha256sum, shasum, notify-send
 # ==============================================================================
 
 set -e
@@ -13,6 +15,7 @@ UPDATE_SCRIPTS=false
 UPDATE_LAYOUTS=false
 UPDATE_PLUGINS=false
 UPDATE_TEMPLATES=false
+UPDATE_IMH=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
 BINARIES_ONLY=false
@@ -20,6 +23,7 @@ ASSUME_YES=false
 BUILD_DEBUG=false
 NO_LTO=false
 NOTIFY=false
+SKIP_DEPS=false
 for arg in "$@"; do
     case "$arg" in
         -d|--debug)
@@ -49,6 +53,9 @@ for arg in "$@"; do
         --update-templates)
             UPDATE_TEMPLATES=true
             ;;
+        --update-imh)
+            UPDATE_IMH=true
+            ;;
         --overwrite)
             OVERWRITE_CONFIG=true
             ;;
@@ -57,6 +64,9 @@ for arg in "$@"; do
             ;;
         --notify)
             NOTIFY=true
+            ;;
+        --no-deps)
+            SKIP_DEPS=true
             ;;
         -h|--help)
             echo "Usage: ./install.sh [OPTIONS]"
@@ -71,9 +81,11 @@ for arg in "$@"; do
             echo "  --update-layouts        Install updated upstream layouts into ~/.config/bashmenu/layouts (creates .bak for modified copies)"
             echo "  --update-plugins        Install updated upstream plugins into ~/.config/bashmenu/plugins (creates .bak for modified copies)"
             echo "  --update-templates      Install updated upstream templates into ~/.config/bashmenu/templates (creates .bak for modified copies)"
+            echo "  --update-imh            Install updated upstream IMH documents into ~/.config/bashmenu/imh (creates .bak for modified copies)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
             echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
             echo "  --notify                Send a desktop notification via notify-send when installation completes"
+            echo "  --no-deps               Skip the post-install runtime dependency check and wizard"
             echo "  -h, --help              Display this help message and exit"
             exit 0
             ;;
@@ -261,7 +273,7 @@ if [ "$OVERWRITE_CONFIG" = "true" ]; then
     if [ "$ASSUME_YES" != "true" ]; then
         echo ""
         echo "  [!] WARNING: --overwrite will replace ALL configuration files, layouts,"
-        echo "      plugins, scripts, templates, and notebooks/notes.yml in $CONFIG_DIR"
+        echo "      plugins, scripts, templates, imh, and notebooks/notes.yml in $CONFIG_DIR"
         echo "      with the installer's current defaults."
         printf "      Continue? [y/N]: "
         read -r reply || reply=""
@@ -298,6 +310,53 @@ else
     printf 'mode=source\n' > "$CONFIG_DIR/.install-meta"
 fi
 
+SYNC_TMP_FILES=""
+cleanup_sync_tmps() {
+    for f in $SYNC_TMP_FILES; do
+        rm -f "$f"
+    done
+}
+trap cleanup_sync_tmps EXIT INT TERM
+
+infer_default_units() {
+    _loc="${LC_ALL:-${LC_MEASUREMENT:-${LANG:-}}}"
+    _loc="${_loc%%.*}"
+    _loc="${_loc%%@*}"
+    case "$_loc" in
+        *_[uU][sS]|*-[uU][sS]|*_[lL][rR]|*-[lL][rR]|*_[mM][mM]|*-[mM][mM])
+            printf '%s\n' "imperial"
+            ;;
+        *)
+            printf '%s\n' "metric"
+            ;;
+    esac
+}
+
+apply_inferred_units() {
+    _aiu_dest="$1"
+    [ -f "$_aiu_dest" ] || return 0
+    _aiu_units="$(infer_default_units)"
+    if [ "$_aiu_units" != "metric" ]; then
+        _aiu_tmp="$(mktemp "${TMPDIR:-/tmp}/bashmenu-units.XXXXXX")"
+        SYNC_TMP_FILES="$_aiu_tmp"
+        if awk -v u="$_aiu_units" '
+            /^user:[[:space:]]*(#.*)?$/ { in_user = 1; print; next }
+            /^[^[:space:]]/ { in_user = 0 }
+            in_user && /^[[:space:]]+units:[[:space:]]*/ {
+                sub(/:[[:space:]]*.*$/, ": " u)
+                in_user = 0
+            }
+            { print }
+        ' "$_aiu_dest" > "$_aiu_tmp" && mv -f "$_aiu_tmp" "$_aiu_dest"; then
+            SYNC_TMP_FILES=""
+            echo "  [+] Inferred user.units=$_aiu_units from system locale"
+        else
+            rm -f "$_aiu_tmp"
+            SYNC_TMP_FILES=""
+        fi
+    fi
+}
+
 if [ "$BINARIES_ONLY" != "true" ]; then
 for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     src="$SCRIPT_DIR/defaults/$cfg"
@@ -308,6 +367,9 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     if [ "$OVERWRITE_CONFIG" = "true" ] && [ -f "$src" ]; then
         cp -f "$src" "$dest"
         echo "  [+] Overwrote user config: $dest"
+        if [ "$cfg" = "bashmenu.yml" ]; then
+            apply_inferred_units "$dest"
+        fi
     elif [ "$cfg" = "bashmenu.mnu" ] && [ "$MERGE_MENU" = "true" ] && [ -f "$src" ]; then
         if [ -f "$dest" ]; then
             MENUEDIT_BIN="$(resolve_tool_bin menuedit)"
@@ -346,6 +408,9 @@ for cfg in bashmenu.yml bashmenu.mnu bashmenu.themes shortcuts.yml cheat.yml; do
     elif [ ! -f "$dest" ] && [ -f "$src" ]; then
         cp "$src" "$dest"
         echo "  [+] Initialized user config: $dest"
+        if [ "$cfg" = "bashmenu.yml" ]; then
+            apply_inferred_units "$dest"
+        fi
     elif [ "$cfg" = "bashmenu.mnu" ] && [ -f "$dest" ]; then
         echo "  [*] Preserving existing user menu: $dest"
         echo "      (Run './install.sh --merge' to interactively merge latest upstream features)"
@@ -387,14 +452,6 @@ hash_file() {
         cksum "$1" | awk '{print $1 ":" $2}'
     fi
 }
-
-SYNC_TMP_FILES=""
-cleanup_sync_tmps() {
-    for f in $SYNC_TMP_FILES; do
-        rm -f "$f"
-    done
-}
-trap cleanup_sync_tmps EXIT INT TERM
 
 # Sync a defaults subdirectory into $CONFIG_DIR without silently overwriting user files.
 # Tracks upstream file hashes in .upstream-hashes and stages pending updates in .updates/.
@@ -512,6 +569,7 @@ sync_tracked_dir "Scripts" "script" "--update-scripts" "$SCRIPT_DIR/defaults/scr
 sync_tracked_dir "Templates" "template" "--update-templates" "$SCRIPT_DIR/defaults/templates" "$CONFIG_DIR/templates" "$UPDATE_TEMPLATES"
 sync_tracked_dir "Layouts" "layout" "--update-layouts" "$SCRIPT_DIR/defaults/layouts" "$CONFIG_DIR/layouts" "$UPDATE_LAYOUTS"
 sync_tracked_dir "Plugins" "plugin" "--update-plugins" "$SCRIPT_DIR/defaults/plugins" "$CONFIG_DIR/plugins" "$UPDATE_PLUGINS"
+sync_tracked_dir "IMH" "imh" "--update-imh" "$SCRIPT_DIR/defaults/imh" "$CONFIG_DIR/imh" "$UPDATE_IMH"
 
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then
@@ -641,6 +699,380 @@ if [ -n "${MANPATH:-}" ]; then
             echo "      Add '$HOME/.local/share/man' to your MANPATH to view 'man bashmenu'."
             ;;
     esac
+fi
+
+# ------------------------------------------------------------------------------
+# Dynamic Runtime Dependency Scanner & Per-Dependency Interactive Wizard
+# Parses `# DEPENDENCIES:` doc headers from bundled scripts and plugins.
+# ------------------------------------------------------------------------------
+discover_script_dependencies() {
+    set --
+    for _dir in "$SCRIPT_DIR/defaults/scripts" "$SCRIPT_DIR/defaults/plugins"; do
+        if [ -d "$_dir" ]; then
+            for _f in "$_dir"/*.sh "$_dir"/*/*.sh; do
+                if [ -f "$_f" ]; then
+                    set -- "$@" "$_f"
+                fi
+            done
+        fi
+    done
+
+    if [ "$#" -eq 0 ]; then
+        return 0
+    fi
+
+    awk '
+    function trim(s) {
+        sub(/^[[:space:]]+/, "", s)
+        sub(/[[:space:]]+$/, "", s)
+        return s
+    }
+    function basename_of(p,    i) {
+        sub(/\/+$/, "", p)
+        while ((i = index(p, "/")) > 0) {
+            p = substr(p, i + 1)
+        }
+        return p
+    }
+    function parse_dep_chunk(chunk, script_name,    n, i, item, colon, tool, ver, low, key) {
+        n = split(chunk, items, ",")
+        for (i = 1; i <= n; i++) {
+            item = trim(items[i])
+            if (item == "") continue
+            low = tolower(item)
+            if (low == "none" || low == "none.") continue
+            colon = index(item, ":")
+            if (colon > 0) {
+                tool = trim(substr(item, 1, colon - 1))
+                ver = trim(substr(item, colon + 1))
+                gsub(/\|/, "", ver)
+            } else {
+                tool = item
+                ver = ""
+            }
+            # Strictly allow safe command/package names only
+            if (tool !~ /^[A-Za-z0-9][A-Za-z0-9._+-]*$/) continue
+            if (!(tool in seen_tool)) {
+                seen_tool[tool] = 1
+                tool_ver[tool] = ver
+            } else if (tool_ver[tool] == "" && ver != "") {
+                tool_ver[tool] = ver
+            }
+            key = tool SUBSEP script_name
+            if (!(key in seen_script)) {
+                seen_script[key] = 1
+                if (tool_scripts[tool] == "") {
+                    tool_scripts[tool] = script_name
+                } else {
+                    tool_scripts[tool] = tool_scripts[tool] ", " script_name
+                }
+            }
+        }
+    }
+    FNR == 1 {
+        in_deps = 0
+        header_done = 0
+        cur_script = basename_of(FILENAME)
+    }
+    header_done { next }
+    {
+        line = $0
+        sub(/\r$/, "", line)
+        if (FNR == 1 && line ~ /^#!/) next
+        if (line !~ /^[[:space:]]*#/) {
+            if (line !~ /^[[:space:]]*$/) {
+                header_done = 1
+                in_deps = 0
+            }
+            next
+        }
+        if (line ~ /^[[:space:]]*#[[:space:]]*={3,}/) {
+            if (in_deps) {
+                in_deps = 0
+                header_done = 1
+            }
+            next
+        }
+        if (line ~ /^[[:space:]]*#[[:space:]]*DEPENDENCIES[[:space:]]*:/) {
+            in_deps = 1
+            rest = line
+            sub(/^[[:space:]]*#[[:space:]]*DEPENDENCIES[[:space:]]*:/, "", rest)
+            parse_dep_chunk(rest, cur_script)
+            next
+        }
+        if (in_deps) {
+            if (line ~ /^[[:space:]]*#[[:space:]]*[A-Z][A-Z0-9_-]*[[:space:]]*:/) {
+                in_deps = 0
+                next
+            }
+            rest = line
+            sub(/^[[:space:]]*#/, "", rest)
+            parse_dep_chunk(rest, cur_script)
+        }
+    }
+    END {
+        for (tool in seen_tool) {
+            printf "%s|%s|%s\n", tool, tool_ver[tool], tool_scripts[tool]
+        }
+    }
+    ' "$@" | LC_ALL=C sort
+}
+
+detect_pkg_manager() {
+    PKG_MGR=""
+    PKG_NEEDS_ROOT=true
+    PKG_ELEV=""
+
+    _is_termux=false
+    if [ -n "${TERMUX_VERSION:-}" ]; then
+        _is_termux=true
+    else
+        case "${PREFIX:-}" in
+            *"/com.termux/"*) _is_termux=true ;;
+        esac
+    fi
+
+    if [ "$_is_termux" = "true" ] && command -v pkg >/dev/null 2>&1; then
+        PKG_MGR="termux-pkg"
+        PKG_NEEDS_ROOT=false
+    elif command -v apt-get >/dev/null 2>&1; then
+        PKG_MGR="apt-get"
+    elif command -v dnf >/dev/null 2>&1; then
+        PKG_MGR="dnf"
+    elif command -v pacman >/dev/null 2>&1; then
+        PKG_MGR="pacman"
+    elif command -v zypper >/dev/null 2>&1; then
+        PKG_MGR="zypper"
+    elif command -v apk >/dev/null 2>&1; then
+        PKG_MGR="apk"
+    elif command -v brew >/dev/null 2>&1; then
+        PKG_MGR="brew"
+        PKG_NEEDS_ROOT=false
+    elif command -v pkg >/dev/null 2>&1; then
+        PKG_MGR="freebsd-pkg"
+    elif command -v pkg_add >/dev/null 2>&1; then
+        PKG_MGR="pkg_add"
+    elif command -v xbps-install >/dev/null 2>&1; then
+        PKG_MGR="xbps-install"
+    fi
+
+    if [ -n "$PKG_MGR" ] && [ "$PKG_NEEDS_ROOT" = "true" ]; then
+        if [ "$(id -u)" = "0" ]; then
+            PKG_ELEV=""
+        elif command -v sudo >/dev/null 2>&1; then
+            PKG_ELEV="sudo"
+        elif command -v doas >/dev/null 2>&1; then
+            PKG_ELEV="doas"
+        else
+            PKG_ELEV="MISSING"
+        fi
+    fi
+}
+
+map_pkg_name() {
+    # Map binary names to distro package names when they differ.
+    # Currently curl, jq, chafa, and git match identically across distros.
+    printf '%s\n' "$1"
+}
+
+format_pkg_cmd() {
+    _fpc_pkg="$1"
+    _fpc_prefix=""
+    if [ -n "$PKG_ELEV" ] && [ "$PKG_ELEV" != "MISSING" ]; then
+        _fpc_prefix="$PKG_ELEV "
+    fi
+    case "$PKG_MGR" in
+        termux-pkg)   printf '%s\n' "pkg install -y $_fpc_pkg" ;;
+        apt-get)      printf '%s\n' "${_fpc_prefix}apt-get install -y $_fpc_pkg" ;;
+        dnf)          printf '%s\n' "${_fpc_prefix}dnf install -y $_fpc_pkg" ;;
+        pacman)       printf '%s\n' "${_fpc_prefix}pacman -S --noconfirm --needed $_fpc_pkg" ;;
+        zypper)       printf '%s\n' "${_fpc_prefix}zypper --non-interactive install $_fpc_pkg" ;;
+        apk)          printf '%s\n' "${_fpc_prefix}apk add $_fpc_pkg" ;;
+        brew)         printf '%s\n' "brew install $_fpc_pkg" ;;
+        freebsd-pkg)  printf '%s\n' "${_fpc_prefix}pkg install -y $_fpc_pkg" ;;
+        pkg_add)      printf '%s\n' "${_fpc_prefix}pkg_add $_fpc_pkg" ;;
+        xbps-install) printf '%s\n' "${_fpc_prefix}xbps-install -Sy $_fpc_pkg" ;;
+        *)            printf '%s\n' "" ;;
+    esac
+}
+
+run_pkg_install() {
+    _rpi_pkg="$1"
+    case "$PKG_MGR" in
+        termux-pkg)
+            pkg install -y "$_rpi_pkg"
+            ;;
+        apt-get)
+            if [ "${APT_UPDATED:-false}" != "true" ]; then
+                if [ -n "$PKG_ELEV" ]; then
+                    "$PKG_ELEV" apt-get update || return 1
+                else
+                    apt-get update || return 1
+                fi
+                APT_UPDATED=true
+            fi
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" apt-get install -y "$_rpi_pkg"
+            else
+                apt-get install -y "$_rpi_pkg"
+            fi
+            ;;
+        dnf)
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" dnf install -y "$_rpi_pkg"
+            else
+                dnf install -y "$_rpi_pkg"
+            fi
+            ;;
+        pacman)
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" pacman -S --noconfirm --needed "$_rpi_pkg"
+            else
+                pacman -S --noconfirm --needed "$_rpi_pkg"
+            fi
+            ;;
+        zypper)
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" zypper --non-interactive install "$_rpi_pkg"
+            else
+                zypper --non-interactive install "$_rpi_pkg"
+            fi
+            ;;
+        apk)
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" apk add "$_rpi_pkg"
+            else
+                apk add "$_rpi_pkg"
+            fi
+            ;;
+        brew)
+            brew install "$_rpi_pkg"
+            ;;
+        freebsd-pkg)
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" pkg install -y "$_rpi_pkg"
+            else
+                pkg install -y "$_rpi_pkg"
+            fi
+            ;;
+        pkg_add)
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" pkg_add "$_rpi_pkg"
+            else
+                pkg_add "$_rpi_pkg"
+            fi
+            ;;
+        xbps-install)
+            if [ -n "$PKG_ELEV" ]; then
+                "$PKG_ELEV" xbps-install -Sy "$_rpi_pkg"
+            else
+                xbps-install -Sy "$_rpi_pkg"
+            fi
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+check_and_install_dependencies() {
+    DEPS_TMP="$(mktemp "${TMPDIR:-/tmp}/bashmenu-deps.XXXXXX")"
+    MISSING_TMP="$(mktemp "${TMPDIR:-/tmp}/bashmenu-missing-deps.XXXXXX")"
+    SYNC_TMP_FILES="$DEPS_TMP $MISSING_TMP"
+    discover_script_dependencies > "$DEPS_TMP"
+
+    if [ ! -s "$DEPS_TMP" ]; then
+        rm -f "$DEPS_TMP" "$MISSING_TMP"
+        SYNC_TMP_FILES=""
+        return 0
+    fi
+
+    echo ""
+    echo "==> Checking runtime dependencies declared by bundled scripts & plugins..."
+    MISSING_COUNT=0
+    while IFS='|' read -r _dep _min_ver _used_by <&3; do
+        [ -n "$_dep" ] || continue
+        if command -v "$_dep" >/dev/null 2>&1; then
+            printf '  [+] %-12s (installed)\n' "$_dep"
+        else
+            MISSING_COUNT=$((MISSING_COUNT + 1))
+            if [ -n "$_min_ver" ]; then
+                printf '  [!] %-12s (missing; min %s — used by: %s)\n' "$_dep" "$_min_ver" "$_used_by"
+            else
+                printf '  [!] %-12s (missing — used by: %s)\n' "$_dep" "$_used_by"
+            fi
+            printf '%s|%s|%s\n' "$_dep" "$_min_ver" "$_used_by" >> "$MISSING_TMP"
+        fi
+    done 3<"$DEPS_TMP"
+
+    if [ "$MISSING_COUNT" -eq 0 ]; then
+        echo "  [+] All runtime dependencies are installed."
+        rm -f "$DEPS_TMP" "$MISSING_TMP"
+        SYNC_TMP_FILES=""
+        return 0
+    fi
+
+    detect_pkg_manager
+
+    if [ ! -t 0 ] || [ -z "$PKG_MGR" ] || [ "$PKG_ELEV" = "MISSING" ]; then
+        echo ""
+        echo "  [*] Optional runtime dependencies missing ($MISSING_COUNT)."
+        if [ -n "$PKG_MGR" ]; then
+            _manual_pkgs=""
+            while IFS='|' read -r _dep _min_ver _used_by <&3; do
+                _mpkg="$(map_pkg_name "$_dep")"
+                _manual_pkgs="${_manual_pkgs:+$_manual_pkgs }$_mpkg"
+            done 3<"$MISSING_TMP"
+            _manual_cmd="$(format_pkg_cmd "$_manual_pkgs")"
+            if [ -n "$_manual_cmd" ]; then
+                echo "      Install manually with: $_manual_cmd"
+            fi
+        else
+            echo "      Install the missing tools above using your system package manager."
+        fi
+        rm -f "$DEPS_TMP" "$MISSING_TMP"
+        SYNC_TMP_FILES=""
+        return 0
+    fi
+
+    echo ""
+    echo "==> Optional Dependency Installer Wizard"
+    APT_UPDATED=false
+    while IFS='|' read -r _dep _min_ver _used_by <&3; do
+        [ -n "$_dep" ] || continue
+        _pkg="$(map_pkg_name "$_dep")"
+        _cmd_preview="$(format_pkg_cmd "$_pkg")"
+        printf "  [?] Install '%s' (used by: %s) via '%s'? [y/N]: " "$_dep" "$_used_by" "$_cmd_preview"
+        if ! read -r _reply; then
+            echo ""
+            echo "  [*] Input closed; skipping remaining optional dependencies."
+            break
+        fi
+        case "$_reply" in
+            [yY]|[yY][eE][sS])
+                echo "  ==> Installing $_pkg..."
+                if run_pkg_install "$_pkg"; then
+                    if command -v "$_dep" >/dev/null 2>&1; then
+                        echo "  [+] Installed '$_dep'."
+                    else
+                        echo "  [!] Package '$_pkg' finished, but '$_dep' was not found in PATH."
+                    fi
+                else
+                    echo "  [!] Failed to install '$_pkg'. You can install it manually later."
+                fi
+                ;;
+            *)
+                echo "  [*] Skipped '$_dep'."
+                ;;
+        esac
+    done 3<"$MISSING_TMP"
+
+    rm -f "$DEPS_TMP" "$MISSING_TMP"
+    SYNC_TMP_FILES=""
+}
+
+if [ "$SKIP_DEPS" = "false" ] && [ "$BINARIES_ONLY" = "false" ]; then
+    check_and_install_dependencies
 fi
 
 echo ""

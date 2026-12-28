@@ -4,6 +4,9 @@
 # DESCRIPTION: Prints a random item from on this day from today.zenquotes.io
 # USAGE:       otd.sh
 # OPTIONS:     None.
+# DEPENDENCIES:
+#   curl, jq
+# OPTIONAL:    python3
 # ==============================================================================
 
 # Determine terminal width (with fallback) and export for subprocesses

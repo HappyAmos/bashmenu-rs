@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# ==============================================================================
+# SCRIPT: get_term_em.sh
+# DESCRIPTION: Detects the active terminal emulator (or SSH / bare Linux TTY
+#              fallback) by walking the parent process tree.
+# USAGE:       get_term_em.sh
+# DEPENDENCIES: none
+# ==============================================================================
 
 # Detect the active terminal emulator (or SSH / bare Linux TTY fallback)
 if [ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ]; then

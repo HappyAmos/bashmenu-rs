@@ -36,6 +36,7 @@ fn test_background_config_modal_from_existing_config() {
         clustering: 24,
         quantization: 16,
         mode: Some("quarterblock".to_string()),
+        ..Default::default()
     };
 
     let modal = BackgroundConfigModal::new(Some(&existing));
@@ -102,6 +103,23 @@ fn test_background_config_modal_keyboard_navigation_and_cycling() {
     // Move to Quantization
     assert_eq!(modal.handle_key(KeyCode::Tab), BackgroundConfigAction::None);
     assert_eq!(modal.focus, BackgroundFocus::Quantization);
+
+    // Move to FallbackMode selector
+    assert_eq!(modal.handle_key(KeyCode::Tab), BackgroundConfigAction::None);
+    assert_eq!(modal.focus, BackgroundFocus::FallbackMode);
+    assert_eq!(modal.fallback_mode_idx, 0);
+    modal.handle_key(KeyCode::Right);
+    assert_eq!(modal.fallback_mode_idx, 1);
+    modal.handle_key(KeyCode::Left);
+    assert_eq!(modal.fallback_mode_idx, 0);
+
+    // Move to FallbackImage input
+    assert_eq!(modal.handle_key(KeyCode::Tab), BackgroundConfigAction::None);
+    assert_eq!(modal.focus, BackgroundFocus::FallbackImage);
+
+    // Move to BrowseFallback button
+    assert_eq!(modal.handle_key(KeyCode::Tab), BackgroundConfigAction::None);
+    assert_eq!(modal.focus, BackgroundFocus::BrowseFallback);
 
     // Move to Apply button
     assert_eq!(modal.handle_key(KeyCode::Tab), BackgroundConfigAction::None);
@@ -257,4 +275,96 @@ fn test_background_config_modal_focused_input_cursor() {
         reversed_cursor_found,
         "Focused input field must display a cell with inverted cursor"
     );
+}
+
+#[test]
+fn test_background_config_modal_fallback_controls_and_preservation() {
+    use bashmenu_core::GradientConfig;
+    use bashmenu_tui::FALLBACK_MODE_OPTIONS;
+
+    let existing = WallpaperConfig {
+        enabled: true,
+        background_type: Some("image".to_string()),
+        image: Some("assets/wallpapers/thatch-8.png".to_string()),
+        fallback_image: Some("gradient".to_string()),
+        gradient: Some(GradientConfig {
+            start: "#102030".to_string(),
+            end: "#405060".to_string(),
+            direction: "diagonal".to_string(),
+            style: "halftone".to_string(),
+        }),
+        ..Default::default()
+    };
+
+    let mut modal = BackgroundConfigModal::new(Some(&existing));
+    assert_eq!(FALLBACK_MODE_OPTIONS[modal.fallback_mode_idx].0, "gradient");
+
+    // Clicking BrowseFallback switches mode to Custom Image and returns BrowseFallback
+    modal.focus = BackgroundFocus::BrowseFallback;
+    assert_eq!(
+        modal.handle_key(KeyCode::Enter),
+        BackgroundConfigAction::BrowseFallback
+    );
+    assert_eq!(FALLBACK_MODE_OPTIONS[modal.fallback_mode_idx].0, "custom");
+
+    // Setting fallback image path populates input & builds config while preserving gradient
+    modal.set_fallback_image_path("assets/wallpapers/soft.png");
+    let built = modal.build_config();
+    assert_eq!(
+        built.fallback_image.as_deref(),
+        Some("assets/wallpapers/soft.png")
+    );
+    assert_eq!(
+        built.gradient.as_ref().map(|g| g.style.as_str()),
+        Some("halftone"),
+        "existing gradient settings must be preserved across modal apply"
+    );
+
+    // Cycle fallback mode to "none" and verify build_config emits Some("none")
+    modal.focus = BackgroundFocus::FallbackMode;
+    modal.fallback_mode_idx = 0; // "same"
+    modal.handle_key(KeyCode::Right); // "none"
+    assert_eq!(modal.build_config().fallback_image.as_deref(), Some("none"));
+
+    // Providing a primary image on a Gradient theme switches background_type to "image"
+    let grad_only = WallpaperConfig {
+        enabled: true,
+        background_type: Some("gradient".to_string()),
+        gradient: Some(GradientConfig::default()),
+        ..Default::default()
+    };
+    let mut grad_modal = BackgroundConfigModal::new(Some(&grad_only));
+    grad_modal.set_image_path("assets/wallpapers/thatch-8.png");
+    let switched = grad_modal.build_config();
+    assert_eq!(switched.background_type.as_deref(), Some("image"));
+}
+
+#[test]
+fn test_background_config_modal_narrow_short_render_and_arrows() {
+    let styles = ResolvedThemeStyles::default();
+    let modal = BackgroundConfigModal::new(None);
+
+    // 1. Standard 80x24: all three cycler controls must render both ◀ and ▶ arrows
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    modal.render(area, &styles, &mut buf);
+    let mut right_arrows = 0usize;
+    for y in 0..area.height {
+        for x in 0..area.width {
+            if buf[(x, y)].symbol() == "▶" {
+                right_arrows += 1;
+            }
+        }
+    }
+    assert_eq!(
+        right_arrows, 3,
+        "Scaling, Mode, and Text-Mode Fallback cyclers must all show trailing ▶"
+    );
+
+    // 2. Narrow + short terminals must never panic on UTF-8 boundaries or buffer bounds
+    for (w, h) in [(46, 12), (44, 10), (30, 8), (16, 6)] {
+        let small = Rect::new(0, 0, w, h);
+        let mut small_buf = Buffer::empty(small);
+        modal.render(small, &styles, &mut small_buf);
+    }
 }

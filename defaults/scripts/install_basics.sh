@@ -8,6 +8,7 @@
 #              available and generates a final report with status and solutions.
 # USAGE:       install_basics.sh
 # OPTIONS:     None.
+# DEPENDENCIES: none
 # ==============================================================================
 
 SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

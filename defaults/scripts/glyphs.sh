@@ -5,6 +5,9 @@
 #              databases and caches them locally for faster subsequent lookups.
 # USAGE:       glyphs.sh [options] <search-term>
 # OPTIONS:     -h, --help        Show usage information and exit.
+# DEPENDENCIES:
+#   curl, jq
+# OPTIONAL:    wget, python3
 # ==============================================================================
 
 # UTF-8 locale handling

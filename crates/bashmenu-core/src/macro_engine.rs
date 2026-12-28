@@ -433,6 +433,32 @@ impl<'a> MacroContext<'a> {
         }
     }
 
+    /// Returns `{layouts_dir}` (`{config_dir}/layouts`).
+    pub fn layouts_dir(&self) -> PathBuf {
+        self.effective_config_dir().join("layouts")
+    }
+
+    /// Returns `{plugins_dir}` (`{config_dir}/plugins`).
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.effective_config_dir().join("plugins")
+    }
+
+    /// Returns `{imh_dir}` (`{config_dir}/imh`).
+    pub fn imh_dir(&self) -> PathBuf {
+        self.effective_config_dir().join("imh")
+    }
+
+    /// Returns `{assets_dir}`:
+    /// - `{dev_dir}/assets` when `--repo` mode is active (assets live at repo root)
+    /// - `{config_dir}/assets` otherwise (standard and `--local`)
+    pub fn assets_dir(&self) -> PathBuf {
+        if self.repo_mode {
+            self.dev_dir.join("assets")
+        } else {
+            self.effective_config_dir().join("assets")
+        }
+    }
+
     /// Returns `{shortcuts_file}` (`{config_dir}/shortcuts.yml`).
     pub fn shortcuts_file(&self) -> PathBuf {
         self.effective_config_dir().join("shortcuts.yml")
@@ -691,6 +717,16 @@ impl<'a> MacroContext<'a> {
         &self,
         path_expr: &str,
     ) -> Result<(MarkdownFrontmatter, String), String> {
+        self.render_info_file_with_vars(path_expr, &std::collections::BTreeMap::new())
+    }
+
+    /// Reads and renders an `{info:...}` Markdown/HTML file with optional caller
+    /// `{var:<name>}` parameter overrides (merging frontmatter `vars:` < `<body data-*>` < `caller_vars`).
+    pub fn render_info_file_with_vars(
+        &self,
+        path_expr: &str,
+        caller_vars: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(MarkdownFrontmatter, String), String> {
         let (clean_path, macro_allow_commands) = split_info_macro_allow_commands(path_expr);
         let resolved = self.resolve_info_file_path(clean_path);
 
@@ -703,11 +739,17 @@ impl<'a> MacroContext<'a> {
         })?;
 
         let (mut fm, body) = parse_markdown_frontmatter_full(&raw);
+        let body_vars = crate::interactive_md::extract_imh_body_vars(body);
+        let doc_vars = crate::interactive_md::resolve_imh_vars(&fm.vars, &body_vars, caller_vars);
+        fm.vars = doc_vars.clone();
+
         let doc_ctx = self
             .clone()
             .with_allow_command_macros(self.allow_command_macros && macro_allow_commands);
         if let Some(ref t) = fm.title {
-            fm.title = Some(interpolate_placeholders(t, &doc_ctx));
+            fm.title = Some(interpolate_placeholders_with_doc_vars(
+                t, &doc_ctx, &doc_vars,
+            ));
         } else {
             let fallback_title = resolved
                 .file_name()
@@ -716,7 +758,9 @@ impl<'a> MacroContext<'a> {
                 .to_string();
             fm.title = Some(fallback_title);
         }
-        let rendered_body = interpolate_placeholders(body, &doc_ctx);
+        let cleaned_body = crate::interactive_md::strip_imh_body_wrapper_tags(body);
+        let rendered_body =
+            interpolate_placeholders_with_doc_vars(&cleaned_body, &doc_ctx, &doc_vars);
         Ok((fm, rendered_body))
     }
 
@@ -753,6 +797,48 @@ pub struct MarkdownFrontmatter {
     pub height: Option<u16>,
     /// When true, `bashmenu-<lang>` fenced code blocks execute interactively
     pub interactive: bool,
+    /// Optional auto-refresh interval in seconds (`refresh:` in frontmatter, >= 1)
+    pub refresh: Option<u64>,
+    /// Optional script block ID to execute on each auto-refresh tick
+    /// (`refresh_action:` in frontmatter; defaults to the document's `{run:...}` block)
+    pub refresh_action: Option<String>,
+    /// Optional read-only document parameter defaults (`vars:` mapping in frontmatter)
+    /// exposed via `{var:<name>}`, `BASHMENU_VAR_<UPPER_SNAKE>`, and `BASHMENU_VARS_JSON`.
+    pub vars: std::collections::BTreeMap<String, String>,
+}
+
+/// Converts a scalar YAML/JSON value (string, number, bool, null) to a `String`.
+fn yaml_scalar_to_string(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Null => Some(String::new()),
+        _ => None,
+    }
+}
+
+/// Parses a positive refresh interval in seconds (`5`, `"5"`, `"5s"`).
+/// Returns `None` for `0`, negative numbers, `false`, or invalid strings.
+fn parse_refresh_seconds(val: &serde_json::Value) -> Option<u64> {
+    if let Some(n) = val.as_u64() {
+        return (n > 0).then_some(n);
+    }
+    if let Some(n) = val.as_i64() {
+        return (n > 0).then_some(n as u64);
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        let cleaned = trimmed
+            .strip_suffix('s')
+            .or_else(|| trimmed.strip_suffix('S'))
+            .unwrap_or(trimmed)
+            .trim();
+        if let Ok(n) = cleaned.parse::<u64>() {
+            return (n > 0).then_some(n);
+        }
+    }
+    None
 }
 
 /// Parses a percentage value (`80`, `"80"`, `"80%"`) from a YAML value, clamped to `1..=100`.
@@ -814,6 +900,22 @@ pub fn parse_markdown_frontmatter_full(raw: &str) -> (MarkdownFrontmatter, &str)
                     .get("interactive")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                fm.refresh = val.get("refresh").and_then(parse_refresh_seconds);
+                fm.refresh_action = val
+                    .get("refresh_action")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().trim_start_matches('#').to_string())
+                    .filter(|s| !s.is_empty());
+                if let Some(vars_obj) = val.get("vars").and_then(|v| v.as_object()) {
+                    for (k, v) in vars_obj {
+                        let key = crate::interactive_md::normalize_var_key(k);
+                        if !key.is_empty() {
+                            if let Some(s) = yaml_scalar_to_string(v) {
+                                fm.vars.insert(key, s);
+                            }
+                        }
+                    }
+                }
             }
             return (fm, body.trim_start_matches(['\r', '\n']));
         }
@@ -1442,6 +1544,18 @@ impl LocalClockNow {
             .unwrap_or("");
         format!("{}, {} {:02}, {:04}", dow, mon, self.day, self.year)
     }
+
+    /// Formats a compact date string (`"Dec 27"`) for narrow-pane fallbacks.
+    pub fn format_short_date_line(&self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let mon = MONTHS
+            .get(self.month.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or("");
+        format!("{} {:02}", mon, self.day)
+    }
 }
 
 /// Converts a Unix timestamp (seconds) plus a fixed UTC offset (seconds) into [`LocalClockNow`].
@@ -1630,6 +1744,104 @@ pub fn is_valid_timezone(tz: &str) -> bool {
     read_tzif_bytes(trimmed)
         .and_then(|bytes| parse_tzif_offset_at(&bytes, 0))
         .is_some()
+}
+
+/// Live display metadata for a resolved clock timezone (DST-aware).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimezoneDisplayInfo {
+    /// Current UTC offset in seconds (e.g. `-18000` for `UTC-5`, `19800` for `UTC+5:30`).
+    pub offset_secs: i32,
+    /// Human-readable UTC offset tag (e.g. `"UTC"`, `"UTC-5"`, `"UTC+5:30"`).
+    pub offset_label: String,
+    /// Auto-derived place name (e.g. `"New York"` for `"America/New_York"`,
+    /// `"Local"` for local time, or `""` for fixed offsets like `"UTC"` / `"UTC-5"`).
+    pub place_name: String,
+    /// `true` when an explicit non-local timezone was requested.
+    pub is_explicit_tz: bool,
+}
+
+/// Formats a UTC offset in seconds as `"UTC"`, `"UTC±H"`, or `"UTC±H:MM"`.
+pub fn format_utc_offset(offset_secs: i32) -> String {
+    if offset_secs == 0 {
+        return "UTC".to_string();
+    }
+    let sign = if offset_secs < 0 { '-' } else { '+' };
+    let abs = offset_secs.unsigned_abs();
+    let hours = abs / 3600;
+    let mins = (abs % 3600) / 60;
+    if mins == 0 {
+        format!("UTC{sign}{hours}")
+    } else {
+        format!("UTC{sign}{hours}:{mins:02}")
+    }
+}
+
+/// Returns the system's current local UTC offset in seconds (via `localtime_r`
+/// on Unix, or `0` on non-Unix targets).
+fn current_local_utc_offset_secs() -> i32 {
+    #[cfg(unix)]
+    {
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        let tm_ptr = unsafe { libc::localtime_r(&now, tm.as_mut_ptr()) };
+        if !tm_ptr.is_null() {
+            let tm = unsafe { tm.assume_init() };
+            return tm.tm_gmtoff as i32;
+        }
+    }
+    0
+}
+
+/// Resolves live DST-aware display metadata for a clock timezone specification.
+pub fn resolve_timezone_display_info(tz: Option<&str>) -> TimezoneDisplayInfo {
+    let Some(spec) = tz.map(str::trim).filter(|s| !s.is_empty()) else {
+        let offset_secs = current_local_utc_offset_secs();
+        return TimezoneDisplayInfo {
+            offset_secs,
+            offset_label: format_utc_offset(offset_secs),
+            place_name: "Local".to_string(),
+            is_explicit_tz: false,
+        };
+    };
+    if spec.eq_ignore_ascii_case("auto") || spec.eq_ignore_ascii_case("local") {
+        let offset_secs = current_local_utc_offset_secs();
+        return TimezoneDisplayInfo {
+            offset_secs,
+            offset_label: format_utc_offset(offset_secs),
+            place_name: "Local".to_string(),
+            is_explicit_tz: false,
+        };
+    }
+    if let Some(offset_secs) = parse_fixed_tz_offset_secs(spec) {
+        return TimezoneDisplayInfo {
+            offset_secs,
+            offset_label: format_utc_offset(offset_secs),
+            place_name: String::new(),
+            is_explicit_tz: true,
+        };
+    }
+    let unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if let Some(bytes) = read_tzif_bytes(spec) {
+        if let Some(offset_secs) = parse_tzif_offset_at(&bytes, unix_secs) {
+            let place_name = spec.rsplit('/').next().unwrap_or(spec).replace('_', " ");
+            return TimezoneDisplayInfo {
+                offset_secs,
+                offset_label: format_utc_offset(offset_secs),
+                place_name,
+                is_explicit_tz: true,
+            };
+        }
+    }
+    let offset_secs = current_local_utc_offset_secs();
+    TimezoneDisplayInfo {
+        offset_secs,
+        offset_label: format_utc_offset(offset_secs),
+        place_name: "Local".to_string(),
+        is_explicit_tz: false,
+    }
 }
 
 /// Queries the current date/time in the requested timezone (`None` / `"auto"` / `"local"`
@@ -3392,6 +3604,27 @@ pub fn interpolate_placeholders(text: &str, ctx: &MacroContext) -> String {
     unmask_escaped_braces(&resolved)
 }
 
+/// Interpolates trusted BashMenu placeholders via `ctx` AND expands read-only
+/// `[IMH]` `{var:<name>}` parameters from `doc_vars` in a single brace-escape
+/// lifecycle:
+/// - `{{var:...}}` stays masked during `{var:...}` substitution and unmasks to
+///   literal `{var:...}` at the end.
+/// - Caller-supplied `doc_vars` values are inserted *after* `interpolate_internal`,
+///   so they can never trigger `{command:...}` macro execution.
+pub fn interpolate_placeholders_with_doc_vars(
+    text: &str,
+    ctx: &MacroContext,
+    doc_vars: &std::collections::BTreeMap<String, String>,
+) -> String {
+    if text.is_empty() || (!text.contains('{') && !text.contains('}')) {
+        return text.to_string();
+    }
+    let masked = mask_escaped_braces(text);
+    let resolved = interpolate_internal(&masked, ctx, 0);
+    let with_vars = crate::interactive_md::substitute_var_placeholders(&resolved, doc_vars);
+    unmask_escaped_braces(&with_vars)
+}
+
 /// Parsed trailing `:if-true-text="..."` and `:if-false-text="..."` modifiers
 /// attached to a boolean-returning placeholder expression.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -3706,6 +3939,26 @@ fn interpolate_internal(text: &str, ctx: &MacroContext, depth: usize) -> String 
             .unwrap_or_else(|| format!("{}/templates", ctx.effective_config_dir().display()));
         direct_map.insert("{templates_dir}", templates_dir.clone());
         direct_map.insert("{templates}", templates_dir);
+    }
+    if res.contains("{layouts_dir}") || res.contains("{layouts}") {
+        let layouts_dir = ctx.layouts_dir().to_string_lossy().to_string();
+        direct_map.insert("{layouts_dir}", layouts_dir.clone());
+        direct_map.insert("{layouts}", layouts_dir);
+    }
+    if res.contains("{plugins_dir}") || res.contains("{plugins}") {
+        let plugins_dir = ctx.plugins_dir().to_string_lossy().to_string();
+        direct_map.insert("{plugins_dir}", plugins_dir.clone());
+        direct_map.insert("{plugins}", plugins_dir);
+    }
+    if res.contains("{imh_dir}") || res.contains("{imh}") {
+        let imh_dir = ctx.imh_dir().to_string_lossy().to_string();
+        direct_map.insert("{imh_dir}", imh_dir.clone());
+        direct_map.insert("{imh}", imh_dir);
+    }
+    if res.contains("{assets_dir}") || res.contains("{assets}") {
+        let assets_dir = ctx.assets_dir().to_string_lossy().to_string();
+        direct_map.insert("{assets_dir}", assets_dir.clone());
+        direct_map.insert("{assets}", assets_dir);
     }
     if res.contains("{cache_dir}") || res.contains("{cache}") {
         let cache_dir = ctx
@@ -4188,6 +4441,22 @@ mod tests {
             "/home/u/.config/bashmenu/templates|/home/u/.config/bashmenu/templates"
         );
         assert_eq!(
+            interpolate_placeholders("{layouts_dir}|{layouts}", &std_ctx),
+            "/home/u/.config/bashmenu/layouts|/home/u/.config/bashmenu/layouts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{plugins_dir}|{plugins}", &std_ctx),
+            "/home/u/.config/bashmenu/plugins|/home/u/.config/bashmenu/plugins"
+        );
+        assert_eq!(
+            interpolate_placeholders("{imh_dir}|{imh}", &std_ctx),
+            "/home/u/.config/bashmenu/imh|/home/u/.config/bashmenu/imh"
+        );
+        assert_eq!(
+            interpolate_placeholders("{assets_dir}|{assets}", &std_ctx),
+            "/home/u/.config/bashmenu/assets|/home/u/.config/bashmenu/assets"
+        );
+        assert_eq!(
             interpolate_placeholders("{cache_dir}|{cache}", &std_ctx),
             "/home/u/.cache/bashmenu|/home/u/.cache/bashmenu"
         );
@@ -4231,6 +4500,22 @@ mod tests {
             "/repo/bashmenu-rs/defaults/templates"
         );
         assert_eq!(
+            interpolate_placeholders("{layouts_dir}|{layouts}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/layouts|/repo/bashmenu-rs/defaults/layouts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{plugins_dir}|{plugins}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/plugins|/repo/bashmenu-rs/defaults/plugins"
+        );
+        assert_eq!(
+            interpolate_placeholders("{imh_dir}|{imh}", &repo_ctx),
+            "/repo/bashmenu-rs/defaults/imh|/repo/bashmenu-rs/defaults/imh"
+        );
+        assert_eq!(
+            interpolate_placeholders("{assets_dir}|{assets}", &repo_ctx),
+            "/repo/bashmenu-rs/assets|/repo/bashmenu-rs/assets"
+        );
+        assert_eq!(
             interpolate_placeholders("{notebooks_dir}", &repo_ctx),
             "/repo/bashmenu-rs/defaults"
         );
@@ -4268,6 +4553,22 @@ mod tests {
         assert_eq!(
             interpolate_placeholders("{templates_dir}", &local_ctx),
             "/home/u/custom/folder/templates"
+        );
+        assert_eq!(
+            interpolate_placeholders("{layouts_dir}|{layouts}", &local_ctx),
+            "/home/u/custom/folder/layouts|/home/u/custom/folder/layouts"
+        );
+        assert_eq!(
+            interpolate_placeholders("{plugins_dir}|{plugins}", &local_ctx),
+            "/home/u/custom/folder/plugins|/home/u/custom/folder/plugins"
+        );
+        assert_eq!(
+            interpolate_placeholders("{imh_dir}|{imh}", &local_ctx),
+            "/home/u/custom/folder/imh|/home/u/custom/folder/imh"
+        );
+        assert_eq!(
+            interpolate_placeholders("{assets_dir}|{assets}", &local_ctx),
+            "/home/u/custom/folder/assets|/home/u/custom/folder/assets"
         );
         assert_eq!(
             interpolate_placeholders("{notebooks_dir}", &local_ctx),
@@ -4486,5 +4787,28 @@ Body text
         );
         let c_plus = utc_secs_to_clock(0, 5 * 3600 + 30 * 60);
         assert_eq!((c_plus.hour, c_plus.minute), (5, 30));
+    }
+
+    #[test]
+    fn frontmatter_parses_refresh_and_refresh_action() {
+        let (fm1, body1) = parse_markdown_frontmatter_full(
+            "#!/usr/bin/env -S bashmenu --imh\n---\ntitle: Dash\ninteractive: true\nrefresh: 5\nrefresh_action: \"#refresh_all\"\n---\nBody\n",
+        );
+        assert_eq!(fm1.refresh, Some(5));
+        assert_eq!(fm1.refresh_action.as_deref(), Some("refresh_all"));
+        assert_eq!(body1, "Body\n");
+
+        let (fm2, _) = parse_markdown_frontmatter_full("---\nrefresh: \"10s\"\n---\nBody\n");
+        assert_eq!(fm2.refresh, Some(10));
+        assert_eq!(fm2.refresh_action, None);
+
+        let (fm3, _) = parse_markdown_frontmatter_full("---\nrefresh: 0\n---\nBody\n");
+        assert_eq!(fm3.refresh, None);
+
+        let (fm4, _) = parse_markdown_frontmatter_full("---\nrefresh: false\n---\nBody\n");
+        assert_eq!(fm4.refresh, None);
+
+        let (fm5, _) = parse_markdown_frontmatter_full("---\nrefresh: \"5ss\"\n---\nBody\n");
+        assert_eq!(fm5.refresh, None);
     }
 }
