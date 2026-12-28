@@ -149,6 +149,7 @@ fn resolve_preview_layouts(
 }
 
 /// Active popup modal dialog in the theme editor.
+#[allow(clippy::large_enum_variant)]
 enum ActiveModal {
     /// No modal active; tree editor and preview pane interactions enabled.
     None,
@@ -156,10 +157,14 @@ enum ActiveModal {
     ColorPicker(String, ColorPickerModal),
     /// Color picker dialog for a per-ID HTML tint (`Colors -> Tinted -> <id> Color`).
     TintColorPicker(String, ColorPickerModal),
+    /// Color picker dialog for gradient start (`true`) or end (`false`) color.
+    GradientColorPicker(bool, ColorPickerModal),
     /// Color picker dialog for a plugin widget `tint-color` (`Widgets -> <id> -> tint-color`).
     WidgetPluginTintColorPicker(String, String, ColorPickerModal),
     /// Text input dialog for a plugin widget `<div>` attribute (`Widgets -> <id> -> <attr>`).
     WidgetPluginInput(String, String, InputModal),
+    /// Radio selection dialog for a constrained `data-*` plugin variable (`data-*-valid="a,b"`).
+    WidgetPluginRadio(String, String, RadioModal),
     /// Text input dialog for a clock widget attribute (`Widgets -> <id> -> timezone`).
     WidgetClockInput(String, String, InputModal),
     /// ASCII symbol picker grid dialog.
@@ -196,6 +201,8 @@ enum ActiveModal {
     BackgroundConfig(BackgroundConfigModal),
     /// Wallpaper file browser launched from background configuration modal.
     BackgroundBrowse(Box<BackgroundConfigModal>, FilePickerModal),
+    /// Fallback wallpaper file browser launched from background configuration modal.
+    BackgroundBrowseFallback(Box<BackgroundConfigModal>, FilePickerModal),
     /// Search modal for glyphs / nerd fonts.
     GlyphSearch(InputModal),
     /// Interactive theme selector modal dialog (`F2`).
@@ -941,8 +948,12 @@ fn main() -> Result<()> {
                                 } else {
                                     themeedit_styles.accent.add_modifier(Modifier::BOLD)
                                 };
-                                let label_text =
-                                    format!("   {}{} ({}):", icon, pw.id, pw.attrs.len());
+                                let visible_cnt = pw
+                                    .attrs
+                                    .iter()
+                                    .filter(|(k, _)| !bashmenu_tui::is_plugin_var_valid_attr(k))
+                                    .count();
+                                let label_text = format!("   {}{} ({}):", icon, pw.id, visible_cnt);
                                 buf.set_line(
                                     left_area.x,
                                     row_y,
@@ -971,7 +982,7 @@ fn main() -> Result<()> {
                             } else {
                                 themeedit_styles.text
                             };
-                            let stepper_style = if token.is_tint_opacity_stepper() {
+                            let stepper_style = if state.is_stepper_token(token) {
                                 Some(themeedit_styles.accent.add_modifier(Modifier::BOLD))
                             } else {
                                 None
@@ -1109,6 +1120,7 @@ fn main() -> Result<()> {
                 match &mut active_modal {
                     ActiveModal::ColorPicker(_, modal)
                     | ActiveModal::TintColorPicker(_, modal)
+                    | ActiveModal::GradientColorPicker(_, modal)
                     | ActiveModal::WidgetPluginTintColorPicker(_, _, modal) => {
                         let (_, origin) = modal.render(area, &modal_styles, buf);
                         last_grid_origin = origin;
@@ -1123,7 +1135,8 @@ fn main() -> Result<()> {
                     | ActiveModal::ShortcutEditLayoutPicker(modal)
                     | ActiveModal::BashEditLayoutPicker(modal)
                     | ActiveModal::ThemeEditLayoutPicker(modal)
-                    | ActiveModal::ModalLayoutPicker(_, modal) => {
+                    | ActiveModal::ModalLayoutPicker(_, modal)
+                    | ActiveModal::WidgetPluginRadio(_, _, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::IndicatorInput(modal)
@@ -1152,7 +1165,8 @@ fn main() -> Result<()> {
                     ActiveModal::BackgroundConfig(modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
-                    ActiveModal::BackgroundBrowse(_, modal) => {
+                    ActiveModal::BackgroundBrowse(_, modal)
+                    | ActiveModal::BackgroundBrowseFallback(_, modal) => {
                         modal.render(area, &modal_styles, buf);
                     }
                     ActiveModal::GlyphSearch(modal) => {
@@ -1230,6 +1244,33 @@ fn main() -> Result<()> {
 
             // Modal interaction handles events first
             match &mut active_modal {
+                ActiveModal::GradientColorPicker(is_start, modal) => match ev {
+                    Event::Key(k) => {
+                        if let Some(res) = modal.handle_key(k.code) {
+                            if let Some(color) = res {
+                                let (r, g, b) = bashmenu_tui::color_to_rgb(color);
+                                state.set_gradient_color(
+                                    *is_start,
+                                    format!("#{r:02x}{g:02x}{b:02x}"),
+                                );
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    Event::Mouse(m) => {
+                        if let Some(res) = modal.handle_mouse(m, area) {
+                            if let Some(color) = res {
+                                let (r, g, b) = bashmenu_tui::color_to_rgb(color);
+                                state.set_gradient_color(
+                                    *is_start,
+                                    format!("#{r:02x}{g:02x}{b:02x}"),
+                                );
+                            }
+                            active_modal = ActiveModal::None;
+                        }
+                    }
+                    _ => {}
+                },
                 ActiveModal::TintColorPicker(id, modal) => match ev {
                     Event::Key(k) => {
                         if let Some(res) = modal.handle_key(k.code) {
@@ -1558,48 +1599,73 @@ fn main() -> Result<()> {
                         active_modal = ActiveModal::None;
                     }
                 }
-                ActiveModal::WidgetPluginInput(pid, attr, modal) => match ev {
-                    Event::Key(k) => {
-                        if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
-                            if let Some(val) = res {
-                                let trimmed = val.trim().to_string();
-                                state.set_widget_plugin_attr(
-                                    pid,
-                                    attr,
-                                    (!trimmed.is_empty()).then_some(trimmed),
-                                );
-                            }
-                            active_modal = ActiveModal::None;
+                ActiveModal::WidgetPluginRadio(pid, attr, modal) => {
+                    let chosen = match ev {
+                        Event::Key(k) => modal.handle_key(k.code),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = chosen {
+                        if let Some(val) = res {
+                            let trimmed = val.trim().to_string();
+                            state.set_widget_plugin_attr(
+                                pid,
+                                attr,
+                                (!trimmed.is_empty()).then_some(trimmed),
+                            );
                         }
+                        active_modal = ActiveModal::None;
                     }
-                    Event::Mouse(m) => {
-                        if let Some(res) = modal.handle_mouse(m, area) {
-                            if let Some(val) = res {
-                                let trimmed = val.trim().to_string();
-                                state.set_widget_plugin_attr(
-                                    pid,
-                                    attr,
-                                    (!trimmed.is_empty()).then_some(trimmed),
-                                );
+                }
+                ActiveModal::WidgetPluginInput(pid, attr, modal) => {
+                    let submitted = match ev {
+                        Event::Key(k) => modal.handle_key_with_modifiers(k.code, k.modifiers),
+                        Event::Mouse(m) => modal.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = submitted {
+                        if let Some(val) = res {
+                            let trimmed = val.trim().to_string();
+                            if trimmed.is_empty() {
+                                state.set_widget_plugin_attr(pid, attr, None);
+                            } else if let Some(constraint) =
+                                state.widget_plugin_var_constraint(pid, attr)
+                            {
+                                match constraint.validate(&trimmed) {
+                                    Ok(canonical) => {
+                                        state.set_widget_plugin_attr(pid, attr, Some(canonical));
+                                    }
+                                    Err(err_msg) => {
+                                        let display_name =
+                                            themeedit_cli::plugin_attr_display_label(attr);
+                                        state.status_message =
+                                            format!("Invalid '{display_name}': {err_msg}");
+                                        toast_rack.add(ToastNotification {
+                                            title: Some("Theme Editor".to_string()),
+                                            message: format!(
+                                                "Invalid '{display_name}' ('{trimmed}'): {err_msg}"
+                                            ),
+                                            severity: ToastSeverity::Warning,
+                                            timeout_secs: 3.0,
+                                        });
+                                    }
+                                }
+                            } else {
+                                state.set_widget_plugin_attr(pid, attr, Some(trimmed));
                             }
-                            active_modal = ActiveModal::None;
                         }
+                        active_modal = ActiveModal::None;
                     }
-                    _ => {}
-                },
+                }
                 ActiveModal::WidgetClockInput(cid, attr, modal) => match ev {
                     Event::Key(k) => {
                         if let Some(res) = modal.handle_key_with_modifiers(k.code, k.modifiers) {
                             if let Some(val) = res {
                                 let trimmed = val.trim().to_string();
-                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                if attr.eq_ignore_ascii_case("timezone")
+                                    && !trimmed.is_empty()
+                                    && !bashmenu_core::is_valid_timezone(&trimmed)
                                 {
-                                    state.set_widget_clock_attr(
-                                        cid,
-                                        attr,
-                                        (!trimmed.is_empty()).then_some(trimmed),
-                                    );
-                                } else {
                                     state.status_message = format!("Invalid timezone '{trimmed}'");
                                     toast_rack.add(ToastNotification {
                                         title: Some("Theme Editor".to_string()),
@@ -1609,6 +1675,12 @@ fn main() -> Result<()> {
                                         severity: ToastSeverity::Warning,
                                         timeout_secs: 3.0,
                                     });
+                                } else {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
                                 }
                             }
                             active_modal = ActiveModal::None;
@@ -1618,14 +1690,10 @@ fn main() -> Result<()> {
                         if let Some(res) = modal.handle_mouse(m, area) {
                             if let Some(val) = res {
                                 let trimmed = val.trim().to_string();
-                                if trimmed.is_empty() || bashmenu_core::is_valid_timezone(&trimmed)
+                                if attr.eq_ignore_ascii_case("timezone")
+                                    && !trimmed.is_empty()
+                                    && !bashmenu_core::is_valid_timezone(&trimmed)
                                 {
-                                    state.set_widget_clock_attr(
-                                        cid,
-                                        attr,
-                                        (!trimmed.is_empty()).then_some(trimmed),
-                                    );
-                                } else {
                                     state.status_message = format!("Invalid timezone '{trimmed}'");
                                     toast_rack.add(ToastNotification {
                                         title: Some("Theme Editor".to_string()),
@@ -1635,6 +1703,12 @@ fn main() -> Result<()> {
                                         severity: ToastSeverity::Warning,
                                         timeout_secs: 3.0,
                                     });
+                                } else {
+                                    state.set_widget_clock_attr(
+                                        cid,
+                                        attr,
+                                        (!trimmed.is_empty()).then_some(trimmed),
+                                    );
                                 }
                             }
                             active_modal = ActiveModal::None;
@@ -2052,6 +2126,31 @@ fn main() -> Result<()> {
                             active_modal =
                                 ActiveModal::BackgroundBrowse(Box::new(modal.clone()), file_picker);
                         }
+                        BackgroundConfigAction::BrowseFallback => {
+                            let cur_img = modal.fallback_image_input.as_string();
+                            let start_dir = if !cur_img.trim().is_empty() {
+                                if let Some(res) = bashmenu_tui::resolve_wallpaper_path(&cur_img) {
+                                    if let Some(parent) = res.parent() {
+                                        parent.to_path_buf()
+                                    } else {
+                                        default_wallpaper_dir()
+                                    }
+                                } else {
+                                    default_wallpaper_dir()
+                                }
+                            } else {
+                                default_wallpaper_dir()
+                            };
+                            let file_picker = FilePickerModal::new(
+                                "Choose Fallback Wallpaper Image",
+                                &start_dir,
+                                false,
+                            );
+                            active_modal = ActiveModal::BackgroundBrowseFallback(
+                                Box::new(modal.clone()),
+                                file_picker,
+                            );
+                        }
                         BackgroundConfigAction::Apply(cfg) => {
                             state.set_wallpaper_config(Some(cfg));
                             toast_rack.add(ToastNotification {
@@ -2088,6 +2187,22 @@ fn main() -> Result<()> {
                             if path.is_file() {
                                 let rel_path = relativize_wallpaper_path(&path);
                                 bg_modal.set_image_path(&rel_path);
+                            }
+                        }
+                        active_modal = ActiveModal::BackgroundConfig(*bg_modal.clone());
+                    }
+                }
+                ActiveModal::BackgroundBrowseFallback(ref mut bg_modal, ref mut file_picker) => {
+                    let picked = match ev {
+                        Event::Key(k) => file_picker.handle_key_with_modifiers(k.code, k.modifiers),
+                        Event::Mouse(m) => file_picker.handle_mouse(m, area),
+                        _ => None,
+                    };
+                    if let Some(res) = picked {
+                        if let Some(path) = res {
+                            if path.is_file() {
+                                let rel_path = relativize_wallpaper_path(&path);
+                                bg_modal.set_fallback_image_path(&rel_path);
                             }
                         }
                         active_modal = ActiveModal::BackgroundConfig(*bg_modal.clone());
@@ -2295,7 +2410,7 @@ fn main() -> Result<()> {
                                                 need_redraw = true;
 
                                                 let rel_col = m.column.saturating_sub(left_area.x);
-                                                let stepper_hit = if token.is_tint_opacity_stepper()
+                                                let stepper_hit = if state.is_stepper_token(&token)
                                                 {
                                                     let val_str =
                                                         state.get_token_value_display(&token);
@@ -2636,6 +2751,25 @@ fn main() -> Result<()> {
                                             });
                                         } else if let TokenKind::TintColor(ref id) = tok.kind {
                                             state.set_tint_color(id, sampled_color);
+                                            toast_rack.add(ToastNotification {
+                                                title: Some("Color Dropper".to_string()),
+                                                message: format!(
+                                                    "Sampled: {}\nAssigned to: {}",
+                                                    color_str, tok.label
+                                                ),
+                                                severity: ToastSeverity::Information,
+                                                timeout_secs: 1.5,
+                                            });
+                                        } else if matches!(
+                                            tok.kind,
+                                            TokenKind::GradientStart | TokenKind::GradientEnd
+                                        ) {
+                                            let (r, g, b) =
+                                                bashmenu_tui::color_to_rgb(sampled_color);
+                                            state.set_gradient_color(
+                                                matches!(tok.kind, TokenKind::GradientStart),
+                                                format!("#{r:02x}{g:02x}{b:02x}"),
+                                            );
                                             toast_rack.add(ToastNotification {
                                                 title: Some("Color Dropper".to_string()),
                                                 message: format!(
@@ -3122,6 +3256,9 @@ fn main() -> Result<()> {
                                             TokenKind::WallpaperQuantization => {
                                                 BackgroundFocus::Quantization
                                             }
+                                            TokenKind::WallpaperFallback => {
+                                                BackgroundFocus::FallbackMode
+                                            }
                                             _ => BackgroundFocus::Image,
                                         })
                                         .unwrap_or(BackgroundFocus::Image);
@@ -3141,15 +3278,23 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 KeyCode::Backspace => {
-                                    if matches!(
-                                        state.tokens[state.selected_idx].kind,
-                                        TokenKind::WallpaperImage
-                                            | TokenKind::WallpaperOpacity
-                                            | TokenKind::WallpaperScaling
-                                            | TokenKind::WallpaperMode
-                                            | TokenKind::WallpaperClustering
-                                            | TokenKind::WallpaperQuantization
-                                    ) {
+                                    if state.current_selected_token().is_some_and(|tok| {
+                                        matches!(
+                                            tok.kind,
+                                            TokenKind::BackgroundType
+                                                | TokenKind::WallpaperImage
+                                                | TokenKind::WallpaperOpacity
+                                                | TokenKind::WallpaperScaling
+                                                | TokenKind::WallpaperMode
+                                                | TokenKind::WallpaperClustering
+                                                | TokenKind::WallpaperQuantization
+                                                | TokenKind::WallpaperFallback
+                                                | TokenKind::GradientStart
+                                                | TokenKind::GradientEnd
+                                                | TokenKind::GradientDirection
+                                                | TokenKind::GradientStyle
+                                        )
+                                    }) {
                                         state.set_wallpaper_config(None);
                                         toast_rack.add(ToastNotification {
                                             title: Some("Theme Editor".to_string()),
@@ -3246,7 +3391,8 @@ fn main() -> Result<()> {
                 | ActiveModal::ShortcutEditLayoutPicker(modal)
                 | ActiveModal::BashEditLayoutPicker(modal)
                 | ActiveModal::ThemeEditLayoutPicker(modal)
-                | ActiveModal::ModalLayoutPicker(_, modal) => {
+                | ActiveModal::ModalLayoutPicker(_, modal)
+                | ActiveModal::WidgetPluginRadio(_, _, modal) => {
                     if modal.tick_marquee() {
                         need_redraw = true;
                     }
@@ -3274,6 +3420,8 @@ fn adjust_tint_stepper_token(
             state.adjust_widget_plugin_tint(plugin_id, attr, delta);
             true
         }
+        TokenKind::WidgetPluginAttr { plugin_id, attr } => state
+            .step_widget_plugin_constrained_attr(plugin_id, attr, if delta >= 0 { 1 } else { -1 }),
         _ => false,
     }
 }
@@ -3358,12 +3506,16 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
             }
             *active_modal = ActiveModal::ColorPicker(key, picker);
         }
+        TokenKind::BackgroundType => {
+            state.cycle_background_type();
+        }
         TokenKind::WallpaperImage
         | TokenKind::WallpaperOpacity
         | TokenKind::WallpaperScaling
         | TokenKind::WallpaperMode
         | TokenKind::WallpaperClustering
-        | TokenKind::WallpaperQuantization => {
+        | TokenKind::WallpaperQuantization
+        | TokenKind::WallpaperFallback => {
             let wp_cfg = state.current_theme.wallpaper_config();
             let focus = match token.kind {
                 TokenKind::WallpaperImage => BackgroundFocus::Image,
@@ -3372,11 +3524,30 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                 TokenKind::WallpaperMode => BackgroundFocus::Mode,
                 TokenKind::WallpaperClustering => BackgroundFocus::Clustering,
                 TokenKind::WallpaperQuantization => BackgroundFocus::Quantization,
+                TokenKind::WallpaperFallback => BackgroundFocus::FallbackMode,
                 _ => BackgroundFocus::Image,
             };
             *active_modal = ActiveModal::BackgroundConfig(
                 BackgroundConfigModal::new(wp_cfg.as_ref()).with_focus(focus),
             );
+        }
+        TokenKind::GradientStart => {
+            let initial_color = state.get_gradient_color(true);
+            let picker = ColorPickerModal::new("Pick Gradient Color 1", initial_color)
+                .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            *active_modal = ActiveModal::GradientColorPicker(true, picker);
+        }
+        TokenKind::GradientEnd => {
+            let initial_color = state.get_gradient_color(false);
+            let picker = ColorPickerModal::new("Pick Gradient Color 2", initial_color)
+                .with_theme_palette(themeedit_cli::collect_theme_colors(&state.current_theme));
+            *active_modal = ActiveModal::GradientColorPicker(false, picker);
+        }
+        TokenKind::GradientDirection => {
+            state.cycle_gradient_direction();
+        }
+        TokenKind::GradientStyle => {
+            state.cycle_gradient_style();
         }
         TokenKind::Border(key) => {
             *active_modal = ActiveModal::AsciiPicker(
@@ -3550,6 +3721,26 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                         &current_val,
                     ),
                 );
+            } else if attr.eq_ignore_ascii_case("label") {
+                let current_val = state
+                    .widget_clock_override(&clock_id, &attr)
+                    .or_else(|| {
+                        state
+                            .clock_widgets
+                            .iter()
+                            .find(|c| c.id == clock_id.trim().to_ascii_lowercase())
+                            .and_then(|c| c.default_label.clone())
+                    })
+                    .unwrap_or_default();
+                *active_modal = ActiveModal::WidgetClockInput(
+                    clock_id.clone(),
+                    attr,
+                    InputModal::new(
+                        format!("Clock '{clock_id}' Label"),
+                        "Custom clock label (blank = layout default / auto):",
+                        &current_val,
+                    ),
+                );
             } else {
                 state.cycle_widget_clock_attr(&clock_id, &attr);
             }
@@ -3602,15 +3793,48 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
                     .widget_plugin_override(&plugin_id, &attr)
                     .or_else(|| state.widget_plugin_layout_default(&plugin_id, &attr))
                     .unwrap_or("");
-                *active_modal = ActiveModal::WidgetPluginInput(
-                    plugin_id.clone(),
-                    attr.clone(),
-                    InputModal::new(
-                        format!("Plugin '{}' — {}", plugin_id, attr),
-                        format!("Value for '{attr}' (leave blank to reset to layout default):"),
-                        current_val,
-                    ),
-                );
+                let display_name = themeedit_cli::plugin_attr_display_label(&attr);
+                match state.widget_plugin_var_constraint(&plugin_id, &attr) {
+                    Some(themeedit_cli::PluginVarConstraint::Choices(options)) => {
+                        *active_modal = ActiveModal::WidgetPluginRadio(
+                            plugin_id.clone(),
+                            attr.clone(),
+                            RadioModal::new(
+                                format!("Plugin '{}' — {}", plugin_id, display_name),
+                                format!("Select value for '{display_name}':"),
+                                options,
+                                current_val,
+                            ),
+                        );
+                    }
+                    Some(constraint) => {
+                        let hint = constraint.hint();
+                        *active_modal = ActiveModal::WidgetPluginInput(
+                            plugin_id.clone(),
+                            attr.clone(),
+                            InputModal::new(
+                                format!("Plugin '{}' — {}", plugin_id, display_name),
+                                format!(
+                                    "Value for '{display_name}' ({hint}, leave blank to reset to layout default):"
+                                ),
+                                current_val,
+                            ),
+                        );
+                    }
+                    None => {
+                        *active_modal = ActiveModal::WidgetPluginInput(
+                            plugin_id.clone(),
+                            attr.clone(),
+                            InputModal::new(
+                                format!("Plugin '{}' — {}", plugin_id, display_name),
+                                format!(
+                                    "Value for '{display_name}' (leave blank to reset to layout default):"
+                                ),
+                                current_val,
+                            ),
+                        );
+                    }
+                }
             }
         }
         TokenKind::DividerChar => {

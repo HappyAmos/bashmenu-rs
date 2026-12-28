@@ -115,6 +115,22 @@ stays blank for non-color tokens or category headings.
   `Mouse Settings`, `Calculator Layout`, and `Clock Layout`). Matching
   `settings.*_layout` keys in `bashmenu.yml` override theme choices unless set
   to `"[ default ] (inherit)"`. See [layouts.md](layouts.md).
+- **Background & Gradient Controls (`Theme:` category):** Configure theme
+  backgrounds non-destructively:
+  - `Background Type`: Cycles `Solid`, `Image`, and `Gradient` without erasing
+    saved image paths or gradient colors.
+  - `Text-Mode Fallback`: Controls `fallback_image` when `Background Type` is
+    `Image` on non-Kitty/non-`/dev/fb0` terminals (same image, `none`,
+    `gradient`, or a custom file path).
+  - `Gradient Color 1` / `Gradient Color 2`: Open the Color Picker or accept
+    the right-click Color Dropper color from the preview pane.
+  - `Gradient Direction`: Cycles `vertical`, `horizontal`, `diagonal`, and
+    `radial`.
+  - `Gradient Style`: Cycles `smooth`, `dither` (Floyd-Steinberg), `halftone`
+    (ordered), and `scanlines`.
+  - **Wallpaper Config Modal (`modal-background.html`):** Includes a
+    `Text-Mode Fallback` cycler, `Fallback Image` text input, and `[Browse]`
+    button (`bg-fallback-mode` and `bg-fallback-image` slots).
 - **Display & Border Toggles (`Theme:` category):** Toggle
   `Display Indicator`, `Display Icon`, `Display Shortcut`,
   `Display Divider`, and `Tint Borders` (`tint_borders`) between `true` and
@@ -148,10 +164,13 @@ stays blank for non-color tokens or category headings.
     `false`), `Font` (`system`, `mini`, `thin`, `led`, `led-bold`, `block`,
     `compact`, `tall`), `Date` (`true` / `false`), `Align` (`left`, `center`,
     `right`), `Color Token` (`accent`, `title`, `text`, `highlight`,
-    `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), and `Timezone`
+    `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), `Timezone`
     (`local` / `auto`, fixed UTC offsets like `UTC` or `UTC-5`, or IANA zone
-    names like `America/New_York`). Inherited fields show `<default> (auto)`
-    (or `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
+    names like `America/New_York`, recommended for automatic DST transitions),
+    `Label` (optional custom label such as `Eastern` or `Tokyo HQ`),
+    `Show Timezone` (`auto`, `true`, `false`), and `Label Position` (`inline`,
+    `top`, `bottom`, `left`, `right`, `start`, `end`). Inherited fields show
+    `<default> (auto)` (or `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
     cycle values (or edit `Timezone` inline, leaving blank to reset), or
     `Delete` to reset a field to the layout default (pruning empty
     `widget-clocks` entries automatically).
@@ -160,14 +179,20 @@ stays blank for non-color tokens or category headings.
     collapsible `<plugin-id>` dropdown under `Widgets:` listing merged
     layout/style attributes from its `<div>` wrapper, any collapsed enclosing
     single-plugin `<tbody>`, and the `<object type="plugin" />` tag (excluding
-    `id`, `type`, `name`, `src`, `data`, and `width`, and kept separate from
-    `Colors:` -> `Tinted (N):`). Inherited attributes show `<default> (layout)`.
-    Press `Enter`, `Space`, or click to open the Color Picker for `tint-color`,
-    cycle presets for `tint`, `tint-opacity`, `tint-borders`, `token`,
-    `color-token`, `active-token`, `align`, and `border`, or open an input
-    dialog for other attributes (such as `height`, `padding`, or `refresh`). Press
-    `Delete` to reset any attribute to its layout default (pruning empty
-    `widget-plugins` entries automatically).
+    `id`, `type`, `name`, `src`, `data`, `width`, and `data-*-valid`, and kept
+    separate from `Colors:` -> `Tinted (N):`). Inherited attributes show
+    `<default> (layout)`. Press `Enter`, `Space`, or click to open the Color
+    Picker for `tint-color`, cycle presets for `tint`, `tint-opacity`,
+    `tint-borders`, `token`, `color-token`, `active-token`, `align`, and
+    `border`, or open an input dialog for other attributes (such as `height`,
+    `padding`, or `refresh`). For `data-<name>` plugin variables with a sibling
+    `data-<name>-valid` constraint (`data-*-valid` itself stays hidden from the
+    sidebar and `(N)` badge count), choice lists open `RadioModal` on `Enter`
+    with inline `[-]` / `[+]` cycling, and integer/float ranges provide inline
+    `[-]` / `[+]` stepping plus a range-validated `InputModal`. Changes
+    invalidate the plugin cache immediately. Press `Delete` to reset any
+    attribute to its layout default (pruning empty `widget-plugins` entries
+    automatically).
 
 ![Preview of color-picker](../images/themeedit-color-picker.png)
 

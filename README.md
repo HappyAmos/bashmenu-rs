@@ -9,12 +9,16 @@
 [Development Documentation](https://happyamos.github.io/bashmenu-rs)
 
 > Fast terminal menu system, cheatsheet and Markdown pager, and interactive
-> Markdown engine built in **Rust** and **Bash** using **Ratatui** and
+> Markdown/HTML engine built in **Rust** and **Bash** using **Ratatui** and
 > **Crossterm**.
 
 ---
 
 ![Bashmenu Preview](assets/images/bashmenu-alaska-train-full-resolution.png)
+Layout: menu.html
+
+![Dashboard Preview](assets/images/menu-dashboard.png)
+Layout: menu-dashboard.html
 
 ---
 
@@ -25,18 +29,24 @@ A desktop without a GUI!
 BashMenu is an endlessly customizable bash program/script launcher. It
 uses HTML layout files to render its views, HTML/Markdown to implement forms,
 and YAML files to store customizations. It renders full-resolution wallpapers
-via the Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) or `/dev/fb0`, and
-falls back to Unicode half/quarter-block glyphs in TrueColor or 256/16/8
-color modes.
+(or procedural 2-color gradients) via the Kitty Graphics Protocol (Kitty,
+Ghostty, WezTerm) or `/dev/fb0`, and falls back to Unicode half/quarter-block
+glyphs (or a configurable text-mode fallback) in TrueColor or 256/16/8 color
+modes.
 
 In addition to being a script launcher, it's also a built-in text editor, a
 visual theme editor, a keyboard shortcuts editor (defaulting to a
 `<Ctrl>` + `<Space>` leader key followed by a shortcut key), a visual menu
 editor, a custom pager that renders basic Markdown and HTML in a terminal, a
 cheatsheet management tool (list, search, etc.) that uses the built-in pager to
-display Markdown, an interactive Markdown/HTML engine for easily creating forms
-(using almost any scripting language), and a collection of small utility
-scripts.
+display Markdown/HTML, an interactive Markdown/HTML engine for easily creating 
+forms (using almost any scripting language), dashboards, and a 
+collection of small utility scripts.
+
+BashMenu is like a desktop for your terminal, without an actual desktop running
+in the background. BashMenu uses about 26mb of RAM when running. It loads fast,
+it transitions fast, and paired with applications like terminal-browser, you
+might not even miss the desktop!
 
 BashMenu (`bm`) uses curly braces (`{}`) to include environment variables,
 custom scripts, macros, dynamic data, and more. All `{}` placeholders/macros
@@ -89,7 +99,8 @@ translations, provide feedback, etc.
 Install the latest stable release on Linux or macOS with `get.sh`:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL 
+https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
 ```
 
 **Nightly / Development (rolling pre-release):**
@@ -102,9 +113,9 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 
 This installs the rolling `nightly` pre-release (Linux
 `x86_64-unknown-linux-musl`, built automatically on pushes to `dev` and
-dispatchable manually via `.github/workflows/nightly-release.yml`). It is marked
-as a GitHub pre-release so default `get.sh` installs stay on the latest stable
-release.
+dispatchable manually via `.github/workflows/nightly-release.yml`). It is 
+marked as a GitHub pre-release so default `get.sh` installs stay on the latest 
+stable release.
 
 **Testing (gated rolling pre-release):**
 
@@ -127,8 +138,8 @@ network or CDN errors), verifies the SHA-256 checksum, and runs
 `--nightly` (rolling `dev` pre-release), `--testing` (gated `exp`/`dev`
 testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
-`--update-layouts`, `--update-plugins`, `--update-templates`, `--overwrite`,
-or `-y` via `sh -s -- ...`:
+`--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+`--overwrite`, or `-y` via `sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -158,7 +169,8 @@ configurations (`bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`,
 `shortcuts.yml`, `cheat.yml`, or notebooks):
 
 ```bash
-# Update to the latest weekly/stable release (binaries, assets, locales, man page)
+# Update to the latest weekly/stable release (binaries, assets, locales, man 
+page)
 bm --update
 # Equivalent explicit channel flags:
 bm --update --weekly
@@ -177,12 +189,13 @@ bm --update --update-version v0.1.16
 bm --update --merge
 bm --update --update-menu
 
-# Apply staged upstream script, layout, plugin, or template updates (.bak
+# Apply staged upstream script, layout, plugin, template, or IMH updates (.bak
 # saved for modified or untracked local copies)
 bm --update --update-scripts
 bm --update --update-layouts
 bm --update --update-plugins
 bm --update --update-templates
+bm --update --update-imh
 
 # Force pre-built binaries even when a local git-clone install is detected
 bm --update --force-binary
@@ -192,19 +205,21 @@ How `bm --update` detects your install source:
 
 - **`.deb` / `apt` installs:** On Linux, if the binary lives under `/usr/bin`
   and `dpkg -S` owns it, `bm --update` exits cleanly and reminds you to
-  upgrade via `apt` / a newer `.deb` package instead of clobbering system files.
+  upgrade via `apt` / a newer `.deb` package instead of clobbering system 
+  files.
 - **Git-clone vs. binary installs:** `install.sh` records provenance in
   `~/.config/bashmenu/.install-meta` (`mode=binary`, `mode=git` + `repo_dir`,
   or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in
   `repo_dir` and rebuilds with `./install.sh --binaries-only` (or `--merge` /
   `--update-menu` if passed, alongside any `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, or `--update-templates` flags). Pass
-  `--force-binary` to switch to pre-built release binaries instead (for
-  example, `bm --update --testing --force-binary` fetches `get.sh` from `exp`,
-  while `--nightly` fetches from `dev` and `--weekly`/`--stable` fetches from
-  `main`). Note that `scripts/`, `layouts/`, `plugins/`, and `templates/`
-  always sync non-destructively via `.upstream-hashes` and `.updates/` staging
-  even during `--binaries-only`.
+  `--update-layouts`, `--update-plugins`, `--update-templates`, or
+  `--update-imh` flags). Pass `--force-binary` to switch to pre-built release
+  binaries instead (for example, `bm --update --testing --force-binary`
+  fetches `get.sh` from `exp`, while `--nightly` fetches from `dev` and
+  `--weekly`/`--stable` fetches from `main`). Note that `scripts/`,
+  `layouts/`, `plugins/`, `templates/`, and `imh/` always sync
+  non-destructively via `.upstream-hashes` and `.updates/` staging even during
+  `--binaries-only`.
 
 ### Build from Source
 
@@ -221,8 +236,10 @@ Prerequisites:
     `sudo dnf groupinstall "Development Tools"` / `@development-tools`)
   - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
   - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
-- Many of the provided scripts include their own requirements; most will let
-  you know if something is missing.
+- Many bundled scripts and plugins declare runtime tool requirements via
+  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `git`, and `jq`);
+  `install.sh` checks them automatically and offers to install missing ones
+  individually via your system package manager.
 
 ```bash
 git clone https://github.com/HappyAmos/bashmenu-rs.git
@@ -231,11 +248,19 @@ cd bashmenu-rs
 ```
 
 The installer builds all workspace binaries in release mode and installs them
-to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). Pass
+to `$HOME/.local/bin` (or `/usr/local/bin` if running as root). When creating a
+fresh `bashmenu.yml` (or with `--overwrite`), it infers `user.units` from the
+system locale (`US`/`LR`/`MM` -> `imperial`; otherwise `metric`). It also scans
+`# DEPENDENCIES:` headers across bundled scripts and plugins, prints a `[+]` /
+`[!]` summary, and prompts individually (`[y/N]`) to install any missing
+runtime tools via your system package manager. Pass
 `./install.sh --binaries-only` when updating from source to refresh binaries,
-assets, locales, and the man page while leaving user configs untouched. Pass
-`./install.sh --nothin` (alias `--no-lto`) to disable thin LTO for faster
-local release builds.
+assets, locales, and the man page while leaving user configs untouched (this
+also skips the dependency wizard). Pass `./install.sh --no-deps` to skip the
+post-install runtime dependency check and wizard (non-interactive sessions
+print a manual install command without prompting; note that `get.sh` does not
+currently forward `--no-deps`). Pass `./install.sh --nothin` (alias
+`--no-lto`) to disable thin LTO for faster local release builds.
 
 ### Uninstalling
 
@@ -290,12 +315,13 @@ and local speaker chimes when a countdown finishes (mute with `m`).
 
 Launch companion tools directly:
 ```bash
-# Validate configuration, theme, menu, layout, and shortcut files
+# Validate config, theme, menu, layout, shortcut, and [IMH] files
 ymlcheck --config bashmenu.yml
 ymlcheck --themes bashmenu.themes
 ymlcheck --menu bashmenu.mnu
 ymlcheck --shortcuts shortcuts.yml
 ymlcheck --layout menu.html
+ymlcheck --imh defaults/imh/dashboard_classic.html
 
 # Edit menu hierarchy
 menuedit -f bashmenu.mnu
@@ -468,7 +494,8 @@ the included text editor (BashEdit) includes shortcuts to helpful documentation
 you can reference without leaving the program! Interactive Markdown/HTML
 documents can be run through BashMenu by setting the item type to `iMarkdown`
 (Interactive Markdown/HTML), or directly from the command line with
-`bashmenu --imh imh_demo.html`.
+`bashmenu --imh defaults/imh/imh_demo.html` (passing repeatable
+`--var KEY=VALUE` overrides for `{var:<name>}` parameters).
 
 ---
 ## Take a Tour!
@@ -586,14 +613,14 @@ configuration files, with the exception of the Options & Settings submenu,
 Help, and Exit.
 
 You can also export and import your entire active configuration directory
-(configs, themes, menus, shortcuts, layouts, scripts, notebooks, wallpapers,
-and locales) as a standard `.zip` archive using `bashmenu --export backup.zip`
-and `bashmenu --import backup.zip` (or from **Options & Settings**), preserving
-executable `+x` permissions on scripts and allowing you to inspect or edit
-files inside the `.zip` before importing. Pass `-N` / `--no-save` to any of the
-7 suite tools (`bashmenu`, `bashedit`, `menuedit`, `shortcutedit`, `themeedit`,
-`bmpager`, `cheat`) to test settings in memory while blocking all saves to
-disk.
+(configs, themes, menus, shortcuts, layouts, plugins, scripts, templates,
+imh, notebooks, wallpapers, and locales) as a standard `.zip` archive using
+`bashmenu --export backup.zip` and `bashmenu --import backup.zip` (or from
+**Options & Settings**), preserving executable `+x` permissions on scripts and
+allowing you to inspect or edit files inside the `.zip` before importing. Pass
+`-N` / `--no-save` to any of the 7 suite tools (`bashmenu`, `bashedit`,
+`menuedit`, `shortcutedit`, `themeedit`, `bmpager`, `cheat`) to test settings
+in memory while blocking all saves to disk.
 
 ![BMPager](assets/images/bmpager.png)
 
@@ -643,10 +670,13 @@ to learn about our development workflow and architecture invariants.
 
 You can run common developer tasks using the included `Makefile`:
 ```bash
-# Run formatting, clippy, shellcheck, and locale checks
+# Run formatting, clippy, shellcheck, and bundled ymlcheck suite
 make check
 
-# Run the full pre-commit verification suite
+# Run the unified ymlcheck suite (defaults, layouts, IMH docs, locales)
+make ymlcheck
+
+# Run the full pre-commit verification suite (adds cargo test)
 make verify
 
 # Run all unit and integration tests

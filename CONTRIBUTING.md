@@ -111,17 +111,33 @@ All user-facing strings (button labels, modal titles, prompts, error notices, st
 
 ## Shell Script Guidelines
 
-Shell scripts in the root directory (`#!/bin/sh` entrypoints) or `scripts/` (`#!/usr/bin/env bash`) must:
-- Include a descriptive script header:
+Shell scripts in the root directory (`#!/bin/sh` entrypoints),
+`defaults/scripts/`, or `defaults/plugins/<name>/` (`#!/usr/bin/env bash`)
+must:
+
+- Include a descriptive script header with a `# DEPENDENCIES:` line (`none` or
+  comma-separated `tool[:min_version]` on the same line or indented `#   `
+  continuation lines) and an optional `# OPTIONAL:` line for nice-to-have
+  integrations:
   ```bash
   #!/usr/bin/env bash
   # ==============================================================================
   # SCRIPT: <script_name>.sh
   # DESCRIPTION: <Brief summary>
+  # DEPENDENCIES: none
+  # OPTIONAL:    jq
   # ==============================================================================
   ```
+  `install.sh` parses `# DEPENDENCIES:` across `defaults/scripts/*.sh` and
+  `defaults/plugins/*/*.sh` to display missing tools and prompt individually
+  (`--no-deps` or `--binaries-only` skips the check).
+- Follow the metric-default units standard for scripts/plugins that display
+  temperatures or measurements: CLI flag > `BASHMENU_UNITS` > `bashmenu.yml`
+  `user.units` > POSIX locale inference (`LC_ALL`/`LC_MEASUREMENT`/`LANG`
+  territory `US`/`LR`/`MM` -> `imperial`) > `metric`.
 - Pass `shellcheck` with zero warnings.
-- Avoid hardcoded user directories (use dynamic variables or macros like `{home}`, `{config_dir}`, `{scripts_dir}`).
+- Avoid hardcoded user directories (use dynamic variables or macros like
+  `{home}`, `{config_dir}`, `{scripts_dir}`, or `{plugin_dir}`).
 
 ---
 

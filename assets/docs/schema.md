@@ -31,23 +31,21 @@ Top-level YAML keys:
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `units` | string | `"imperial"` | Universal measurement unit system (`"imperial"` or `"metric"`), configurable in **Options & Settings** -> **Measurement Units [{user.units}]** and honored by `vitals` and `weather` plugins (after CLI flags and `BASHMENU_UNITS`). |
+| `units` | string | `"metric"` | Universal measurement unit system (`"metric"` or `"imperial"`), configurable in **Options & Settings** -> **Measurement Units [{user.units}]** and honored by `vitals`, `weather`, and `gpu` plugins. Precedence: CLI flag > `BASHMENU_UNITS` > `user.units` > POSIX locale inference (`LC_ALL`/`LC_MEASUREMENT`/`LANG` territory `US`/`LR`/`MM` -> `imperial`) > `metric`. |
 | `postal_code` | string | `""` | Optional ZIP/postal code or location string read by the `weather` plugin and the **Weather** submenu. |
 
-Optional `user` keys read by bundled plugins (not populated in
-`defaults/bashmenu.yml`):
+`install.sh` infers `user.units` from the system locale when creating a fresh
+`bashmenu.yml` (or during `--overwrite`), and `BashMenuConfig::sanitize()`
+backfills missing, `null`, or blank `user.units` values using the same rule.
 
-| Key | Plugin | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `git_dirs` | `git-pulse` | `~/github` | Comma/colon-separated directories scanned for Git repos. |
-| `watchdog_targets` | `watchdog` | — | Comma-separated `label:spec` checks (`<port> \| svc \| svc:<unit_or_proc>`). |
-| `peers_hosts` | `peers` | — | Comma-separated LAN hosts/IPs to probe in parallel. |
-| `storage_limit` | `storage` | `5` | Maximum mounted filesystems displayed. |
-| `top_procs_limit` | `top-procs` | `4` | Maximum top CPU/memory processes displayed. |
-| `notes_digest_file` | `notes-digest` | — | Path to `notes.yml` file to digest. |
-| `notes_digest_note` | `notes-digest` | `"Testing Checklist"` | Target note name inside `notes.yml`. |
-| `notes_digest_limit` | `notes-digest` | `4` | Maximum pending checklist items displayed. |
-| `sys_alerts_limit` | `sys-alerts` | `3` | Maximum recent `journalctl -p warning` alerts shown. |
+The 7 configurable bundled plugins (`top-procs`, `storage`, `sys-alerts`,
+`notes-digest`, `git-pulse`, `peers`, and `watchdog`) now declare their options
+as HTML5 `data-*` attributes on their root `<div>` (overridable via
+`widget-plugins.<id>` in `bashmenu.themes` or in `themeedit`) rather than
+reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
+(`vitals`, `weather`, `gpu`) and `user.postal_code` (`weather`) remain in
+`bashmenu.yml`. See
+[plugins-and-scripts.md](plugins-and-scripts.md#plugin-variables).
 
 ### `settings` Keys
 
@@ -151,7 +149,7 @@ version: "0.0.1"
 theme: dracula
 user:
   postal_code: "10001"
-  units: imperial
+  units: metric
 settings:
   use_nerd_fonts: true
   marquee_speed: normal
@@ -318,7 +316,10 @@ defaults:
 | `date` | bool | `false` | Show date line below clock digits. |
 | `align` | string | `"left"` | Horizontal alignment (`left`, `center`, `right`, `start`, `end`). |
 | `color-token` | string | `"accent"` | Layout/theme color token name (`accent`, `title`, `text`, etc.). |
-| `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`). |
+| `timezone` | string | `"local"` | `local` / `auto`, fixed UTC offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`), or IANA zone name (e.g., `America/New_York`, recommended for automatic DST transitions). |
+| `label` | string | none | Optional custom clock label (e.g., `"Eastern"`, `"Tokyo HQ"`). |
+| `show-timezone` | string | `"auto"` | `"auto"` (live DST-aware `(UTC±H[:MM])` and IANA place name when non-local `timezone` is set), `"true"` (always show), or `"false"` (hide). |
+| `label-pos` | string | `"inline"` | Label placement: `"inline"`, `"top"` (`"above"`), `"bottom"` (`"below"`), `"left"`, `"right"`, `"start"`, or `"end"` (`start`/`end` mirror in RTL). |
 
 ### `widget-plugins` Keys
 
@@ -328,8 +329,11 @@ scalar attribute overrides (strings, numbers, or booleans) matching attributes
 declared on the plugin fragment's root `<div>` wrapper—such as `height`,
 `min-height`, `max-height`, `border`, `padding`, `align`, `token` /
 `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`,
-`refresh`, or `data-if`. Theme values take precedence over the HTML fragment's
-`<div>` defaults at render and execution time.
+`refresh`, `data-if`, or `data-<name>` plugin variables (delivered via
+`{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars). Sibling
+`data-<name>-valid` metadata attributes declare `themeedit` UI constraints and
+are ignored at runtime. Theme values take precedence over `<object>` overrides
+and the HTML fragment's `<div>` defaults at render and execution time.
 
 ### `window` Keys (23 Supported)
 
@@ -346,12 +350,24 @@ declared on the plugin fragment's root `<div>` wrapper—such as `height`,
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `enabled` | bool | `true` | Enable wallpaper compositing. |
+| `type` | string | Inferred | Primary background type: `"solid"` (alias `"none"`), `"image"`, or `"gradient"`. Inferred from `image`, `gradient`, and `enabled` when omitted. |
 | `image` | string | — | Image path (supports macros). |
+| `fallback_image` | string | Same image | Text-mode fallback when `type` is `"image"` on non-Kitty/non-`/dev/fb0` terminals: empty/`"same"` (render `image` in block mode), `"none"` (solid background), `"gradient"` (render `gradient`), or custom file path. |
+| `gradient` | map | — | Two-color `GradientConfig` map used when `type` is `"gradient"` or `fallback_image` is `"gradient"`. |
 | `opacity` | float | `0.35` | Blend factor (`0.0` to `1.0`). |
 | `scaling` | string | `"cover"` | `cover`, `stretch`, `fit`, `center`, `tile`. |
 | `clustering` | uint | `0` | Horizontal delta threshold (`0..128`). |
 | `quantization` | uint | `1` | Color channel quantization (`>= 1`). |
 | `mode` | string | `"halfblock"` | `"halfblock"`, `"quarterblock"` (alias `"quadrant"`), or `"auto"`. |
+
+#### `gradient` (`GradientConfig`) Keys
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `start` | string | `"#1e293b"` | Starting color (`#RRGGBB` hex or named color). |
+| `end` | string | `"#0f172a"` | Ending color (`#RRGGBB` hex or named color). |
+| `direction` | string | `"vertical"` | `"vertical"`, `"horizontal"`, `"diagonal"`, or `"radial"`. |
+| `style` | string | `"smooth"` | `"smooth"`, `"dither"` (Floyd-Steinberg), `"halftone"` (ordered), or `"scanlines"`. |
 
 ### Color Value Formats by Palette Tier
 
@@ -667,6 +683,7 @@ semantic HTML layout tags, and executable `bashmenu-<lang>` script blocks.
 | `{run:<id>}` | `args` | Runs a reserved script block on page load. |
 | `{page:...}` | `id`, `title`, `dir` | Splits document into pages (alias: `{clear}`). |
 | `{id:<name>}` | — | Live-interpolated value of a form field or dynamic content target. |
+| `{var:<name>}` | — | Read-only SPA parameter (`frontmatter vars:` < `<body data-*="...">` < `bashmenu.mnu` `vars:` / `--var KEY=VALUE`; escape with `{{var:<name>}}`). |
 
 ### Semantic HTML Tags Supported in `[IMH]`
 
@@ -690,5 +707,11 @@ When executed, BashMenu exports:
   commands (`--ui-rpc-goto`, `--ui-rpc-set-content`, etc.).
 - `BASHMENU_FORM_JSON`: JSON object containing all current form field
   values (`{"field_id": "value", ...}`).
+- `BASHMENU_VARS_JSON`: JSON object containing all resolved `{var:<name>}`
+  read-only SPA parameters.
+- `BASHMENU_VAR_<UPPER_SNAKE>`: Individual NUL-stripped environment variables
+  for each resolved `{var:<name>}` parameter.
 
-For a complete runnable multi-page `[IMH]` form example, see [imh.md](imh.md).
+Validate `[IMH]` documents and embedded scripts with `ymlcheck --imh` (see
+[ymlcheck.md](ymlcheck.md)). For a complete runnable multi-page `[IMH]` form
+example, see [imh.md](imh.md).

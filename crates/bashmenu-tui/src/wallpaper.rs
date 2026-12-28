@@ -4,8 +4,11 @@
 //! center, tile), color blending with theme backgrounds, and half-block (`▀`)
 //! TrueColor compositing across Ratatui terminal buffers.
 
+use crate::bbcode::parse_color;
 use crate::style::{downsample_color_to_tier, ColorTier};
-use bashmenu_core::{interpolate_placeholders, MacroContext, WallpaperConfig};
+use bashmenu_core::{
+    interpolate_placeholders, BackgroundSource, GradientConfig, MacroContext, WallpaperConfig,
+};
 use image::{imageops, Rgb, RgbImage};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -239,6 +242,142 @@ pub fn supports_quadrant_blocks() -> bool {
     true
 }
 
+/// Parses a gradient color string (hex `#RRGGBB` / `#RGB` or named color) into RGB.
+fn parse_gradient_rgb(spec: &str, fallback: (u8, u8, u8)) -> (u8, u8, u8) {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return fallback;
+    }
+    parse_color(trimmed).map(color_to_rgb).unwrap_or(fallback)
+}
+
+/// 4x4 cluster-dot halftone threshold matrix (values 0..15).
+const HALFTONE_4X4: [[f32; 4]; 4] = [
+    [12.0, 5.0, 6.0, 13.0],
+    [4.0, 0.0, 1.0, 7.0],
+    [11.0, 3.0, 2.0, 8.0],
+    [15.0, 10.0, 9.0, 14.0],
+];
+
+/// Computes normalized gradient factor `t` in `[0.0, 1.0]` for `(x, y)` in a `w x h` grid.
+#[inline]
+fn gradient_t(x: u32, y: u32, w: u32, h: u32, direction: &str) -> f32 {
+    let fx = if w <= 1 {
+        0.0
+    } else {
+        x as f32 / (w - 1) as f32
+    };
+    let fy = if h <= 1 {
+        0.0
+    } else {
+        y as f32 / (h - 1) as f32
+    };
+    match direction {
+        "horizontal" => fx,
+        "diagonal" => (fx + fy) * 0.5,
+        "radial" => {
+            let dx = (fx - 0.5) * 2.0;
+            let dy = (fy - 0.5) * 2.0;
+            (dx * dx + dy * dy).sqrt().min(1.0)
+        }
+        _ => fy, // "vertical" default
+    }
+}
+
+/// Generates a procedural two-color gradient `RgbImage` of size `width x height`.
+///
+/// Supports directions `"vertical"`, `"horizontal"`, `"diagonal"`, and `"radial"`,
+/// and styles `"smooth"`, `"dither"` (Floyd-Steinberg error diffusion),
+/// `"halftone"` (4x4 cluster-dot matrix), and `"scanlines"` (CRT horizontal lines).
+pub fn render_gradient_image(width: u32, height: u32, gradient: &GradientConfig) -> RgbImage {
+    let w = width.max(1);
+    let h = height.max(1);
+    let c1 = parse_gradient_rgb(&gradient.start, (30, 41, 59));
+    let c2 = parse_gradient_rgb(&gradient.end, (15, 23, 42));
+    let dir = gradient.direction.trim().to_ascii_lowercase();
+    let style = gradient.style.trim().to_ascii_lowercase();
+
+    let mut img = RgbImage::new(w, h);
+
+    if style == "dither" {
+        // Floyd-Steinberg error-diffusion dithering between c1 and c2.
+        let mut err_curr = vec![0.0_f32; w as usize];
+        let mut err_next = vec![0.0_f32; w as usize];
+        let p1 = Rgb([c1.0, c1.1, c1.2]);
+        let p2 = Rgb([c2.0, c2.1, c2.2]);
+
+        for y in 0..h {
+            err_next.fill(0.0);
+            for x in 0..w {
+                let xi = x as usize;
+                let t = gradient_t(x, y, w, h, &dir);
+                let val = (t + err_curr[xi]).clamp(0.0, 1.0);
+                let out = if val >= 0.5 { 1.0 } else { 0.0 };
+                img.put_pixel(x, y, if out >= 0.5 { p2 } else { p1 });
+                let err = val - out;
+                if xi + 1 < w as usize {
+                    err_curr[xi + 1] += err * (7.0 / 16.0);
+                    err_next[xi + 1] += err * (1.0 / 16.0);
+                }
+                if xi > 0 {
+                    err_next[xi - 1] += err * (3.0 / 16.0);
+                }
+                err_next[xi] += err * (5.0 / 16.0);
+            }
+            std::mem::swap(&mut err_curr, &mut err_next);
+        }
+        return img;
+    }
+
+    for y in 0..h {
+        let scanline_dim = style == "scanlines" && (y % 2 == 1);
+        for x in 0..w {
+            let t = gradient_t(x, y, w, h, &dir);
+            let rgb = match style.as_str() {
+                "halftone" => {
+                    let threshold = (HALFTONE_4X4[(y % 4) as usize][(x % 4) as usize] + 0.5) / 16.0;
+                    if t >= threshold {
+                        c2
+                    } else {
+                        c1
+                    }
+                }
+                _ => {
+                    // "smooth" or "scanlines"
+                    let r = (c1.0 as f32 + (c2.0 as f32 - c1.0 as f32) * t)
+                        .round()
+                        .clamp(0.0, 255.0);
+                    let g = (c1.1 as f32 + (c2.1 as f32 - c1.1 as f32) * t)
+                        .round()
+                        .clamp(0.0, 255.0);
+                    let b = (c1.2 as f32 + (c2.2 as f32 - c1.2 as f32) * t)
+                        .round()
+                        .clamp(0.0, 255.0);
+                    if scanline_dim {
+                        ((r * 0.72) as u8, (g * 0.72) as u8, (b * 0.72) as u8)
+                    } else {
+                        (r as u8, g as u8, b as u8)
+                    }
+                }
+            };
+            img.put_pixel(x, y, Rgb([rgb.0, rgb.1, rgb.2]));
+        }
+    }
+
+    img
+}
+
+/// Builds a stable cache key string for a [`GradientConfig`].
+pub fn gradient_cache_key(grad: &GradientConfig) -> String {
+    format!(
+        "grad:{}:{}:{}:{}",
+        grad.start.trim(),
+        grad.end.trim(),
+        grad.direction.trim().to_ascii_lowercase(),
+        grad.style.trim().to_ascii_lowercase()
+    )
+}
+
 /// Manages loading, caching, aspect-ratio scaling, and color blending of wallpapers.
 #[derive(Clone, Default)]
 pub struct WallpaperCompositor {
@@ -298,13 +437,7 @@ impl WallpaperCompositor {
     }
 
     /// Ensures the source image is loaded from disk into memory.
-    fn ensure_image_loaded(&mut self) -> bool {
-        let Some(img_str) = &self.config.image else {
-            self.raw_image = None;
-            self.cached_path = None;
-            return false;
-        };
-
+    fn ensure_image_loaded(&mut self, img_str: &str) -> bool {
         let Some(resolved) = resolve_wallpaper_path(img_str) else {
             self.raw_image = None;
             self.cached_path = None;
@@ -341,15 +474,18 @@ impl WallpaperCompositor {
             return None;
         }
 
-        if !self.ensure_image_loaded() {
-            return None;
+        enum ResolvedSource {
+            Image(String),
+            Gradient(GradientConfig),
         }
 
-        let raw = self.raw_image.as_deref()?;
+        let source = match self.config.effective_text_mode_source() {
+            BackgroundSource::None => return None,
+            BackgroundSource::Image(p) => ResolvedSource::Image(p.to_string()),
+            BackgroundSource::Gradient(g) => ResolvedSource::Gradient(g),
+        };
+
         let theme_bg_rgb = color_to_rgb(theme_bg);
-        let op = self.config.opacity.clamp(0.0, 1.0);
-        let op_int = (op * 1000.0) as u32;
-        let scaling = self.config.scaling.to_lowercase();
         let quant = self.config.quantization.max(1);
         let clustering = self.config.clustering;
         let mode = self
@@ -366,9 +502,29 @@ impl WallpaperCompositor {
         };
 
         let tier = self.color_tier.unwrap_or_else(ColorTier::detect);
+        let (op, op_int, scaling, source_key) = match &source {
+            ResolvedSource::Image(img_path) => {
+                if !self.ensure_image_loaded(img_path) {
+                    return None;
+                }
+                let op = self.config.opacity.clamp(0.0, 1.0);
+                (
+                    op,
+                    (op * 1000.0) as u32,
+                    self.config.scaling.to_lowercase(),
+                    format!("img:{}", img_path),
+                )
+            }
+            ResolvedSource::Gradient(grad) => (
+                1.0_f32,
+                1000_u32,
+                "gradient".to_string(),
+                gradient_cache_key(grad),
+            ),
+        };
 
         let key = CompositorCacheKey {
-            image: self.config.image.clone().unwrap_or_default(),
+            image: source_key,
             width,
             height,
             theme_bg_rgb,
@@ -395,7 +551,13 @@ impl WallpaperCompositor {
         };
         let pixel_h = (height * 2) as u32;
 
-        let scaled = scale_image(raw, pixel_w, pixel_h, &scaling, theme_bg_rgb);
+        let scaled = match &source {
+            ResolvedSource::Image(_) => {
+                let raw = self.raw_image.as_deref()?;
+                scale_image(raw, pixel_w, pixel_h, &scaling, theme_bg_rgb)
+            }
+            ResolvedSource::Gradient(grad) => render_gradient_image(pixel_w, pixel_h, grad),
+        };
 
         let inv_op = 1.0 - op;
         let (t_r, t_g, t_b) = (

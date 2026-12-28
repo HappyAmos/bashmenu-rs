@@ -874,6 +874,9 @@ cli:
     notebook: "Validar como archivo de cuaderno (notes.yml)"
     cheat: "Validar como archivo de configuración de cheat (cheat.yml)"
     layout: "Validar como plantilla HTML de diseño de menú (layouts/*.html)"
+    imh: "Validar como documento Markdown/HTML interactivo (imh/*.md, imh/*.html)"
+    no_lint_scripts: "Omitir linters externos en los bloques de script integrados de IMH"
+    allow_perl_check: "Permitir ejecutar 'perl -c' en scripts Perl integrados (ejecuta bloques BEGIN/use)"
     locale: "Validar como tabla de cadenas de idioma (ej. locales/es_es.yml)"
     yaml: "Validar solo sintaxis YAML sin verificación de esquema (predeterminado)"
   bmpager:

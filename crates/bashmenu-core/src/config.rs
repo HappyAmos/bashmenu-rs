@@ -448,7 +448,10 @@ impl BashMenuConfig {
                 }
                 Some(WallpaperConfig {
                     enabled: user.enabled,
+                    background_type: user.background_type.or(theme.background_type),
                     image: user.image.or(theme.image),
+                    fallback_image: user.fallback_image.or(theme.fallback_image),
+                    gradient: user.gradient.or(theme.gradient),
                     opacity: if (user.opacity - 0.35).abs() > f32::EPSILON {
                         user.opacity
                     } else {
@@ -610,6 +613,20 @@ impl BashMenuConfig {
             }
         }
         self.extra.retain(|k, _| !is_typed_root_field(k));
+
+        // Ensure user.units is always populated, inferring from system locale
+        // (US/LR/MM -> imperial; everything else -> metric) when absent.
+        let needs_units = match self.user.get("units") {
+            None | Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::String(s)) => s.trim().is_empty(),
+            _ => false,
+        };
+        if needs_units {
+            self.user.insert(
+                "units".to_string(),
+                serde_json::Value::String(infer_default_units().to_string()),
+            );
+        }
     }
 
     /// Retrieve value from nested configuration using dot-notation string.
@@ -1217,8 +1234,9 @@ fn copy_dir_no_clobber(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Seeds a `--local` directory from `{defaults_dir}` with all default configuration
-/// files and real `scripts/`, `templates/`, `plugins/`, and `notebooks/` directories (never
-/// symlinks), preserving any files that already exist in `local_dir`.
+/// files and real `scripts/`, `templates/`, `layouts/`, `plugins/`, `imh/`, and
+/// `notebooks/` directories (never symlinks), preserving any files that already exist
+/// in `local_dir`.
 pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
     fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
         path: local_dir.to_path_buf(),
@@ -1269,6 +1287,28 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
         })?;
     }
 
+    let layouts_src = defaults_dir.join("layouts");
+    let layouts_dst = local_dir.join("layouts");
+    if layouts_src.is_dir() {
+        copy_dir_no_clobber(&layouts_src, &layouts_dst)?;
+    } else {
+        fs::create_dir_all(&layouts_dst).map_err(|e| BashMenuError::Io {
+            path: layouts_dst,
+            source: e,
+        })?;
+    }
+
+    let imh_src = defaults_dir.join("imh");
+    let imh_dst = local_dir.join("imh");
+    if imh_src.is_dir() {
+        copy_dir_no_clobber(&imh_src, &imh_dst)?;
+    } else {
+        fs::create_dir_all(&imh_dst).map_err(|e| BashMenuError::Io {
+            path: imh_dst,
+            source: e,
+        })?;
+    }
+
     let notebooks_dst = local_dir.join("notebooks");
     fs::create_dir_all(&notebooks_dst).map_err(|e| BashMenuError::Io {
         path: notebooks_dst.clone(),
@@ -1291,14 +1331,21 @@ pub fn seed_local_dir_from_defaults(local_dir: &Path, defaults_dir: &Path) -> Re
 /// - Minimal `bashmenu.mnu` containing the complete `Options & Settings` submenu from
 ///   `{defaults_dir}/bashmenu.mnu`, `Help`, and `Exit Menu`
 /// - Blank `shortcuts.yml`, blank `bashmenu.themes`, blank `cheat.yml`
-/// - Empty real `scripts/`, `templates/`, `plugins/`, and `notebooks/` directories
+/// - Empty real `scripts/`, `templates/`, `layouts/`, `plugins/`, `imh/`, and `notebooks/` directories
 pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<()> {
     fs::create_dir_all(local_dir).map_err(|e| BashMenuError::Io {
         path: local_dir.to_path_buf(),
         source: e,
     })?;
 
-    for sub in ["scripts", "templates", "plugins", "notebooks"] {
+    for sub in [
+        "scripts",
+        "templates",
+        "layouts",
+        "plugins",
+        "imh",
+        "notebooks",
+    ] {
         let sub_dir = local_dir.join(sub);
         fs::create_dir_all(&sub_dir).map_err(|e| BashMenuError::Io {
             path: sub_dir,
@@ -1419,6 +1466,45 @@ pub fn seed_local_dir_minimal(local_dir: &Path, defaults_dir: &Path) -> Result<(
     }
 
     Ok(())
+}
+
+/// Infers the default measurement system (`"imperial"` or `"metric"`) from a
+/// POSIX or BCP-47 locale identifier.
+///
+/// Only territories `US`, `LR`, and `MM` default to `"imperial"`; all other
+/// locales (including `C`, `POSIX`, `en_GB`, `en_CA`, and empty strings)
+/// default to `"metric"`.
+pub fn infer_units_from_locale(locale: &str) -> &'static str {
+    let base = locale
+        .trim()
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .split('@')
+        .next()
+        .unwrap_or("");
+    let territory = base.split(['_', '-']).nth(1).unwrap_or("");
+    if territory.eq_ignore_ascii_case("US")
+        || territory.eq_ignore_ascii_case("LR")
+        || territory.eq_ignore_ascii_case("MM")
+    {
+        "imperial"
+    } else {
+        "metric"
+    }
+}
+
+/// Infers the default measurement system from `LC_ALL`, `LC_MEASUREMENT`, or
+/// `LANG` in POSIX priority order, falling back to `"metric"`.
+pub fn infer_default_units() -> &'static str {
+    for var in ["LC_ALL", "LC_MEASUREMENT", "LANG"] {
+        if let Ok(val) = std::env::var(var) {
+            if !val.trim().is_empty() {
+                return infer_units_from_locale(&val);
+            }
+        }
+    }
+    "metric"
 }
 
 /// Loads and parses `bashmenu.yml` from the specified path.
@@ -1789,6 +1875,14 @@ mod tests {
         for f in LOCAL_CONFIG_FILES {
             assert!(full_dir.join(f).is_file(), "expected {f} to be seeded");
         }
+        assert!(
+            full_dir.join("layouts").is_dir(),
+            "expected layouts dir to be seeded"
+        );
+        assert!(
+            full_dir.join("imh").is_dir(),
+            "expected imh dir to be seeded"
+        );
         assert!(full_dir.join("scripts").is_dir() && !full_dir.join("scripts").is_symlink());
         assert!(full_dir.join("templates").is_dir() && !full_dir.join("templates").is_symlink());
         assert!(
@@ -1807,7 +1901,14 @@ mod tests {
 
         seed_local_dir_minimal(&min_dir, &defaults_dir).unwrap();
         assert!(has_any_local_config(&min_dir));
-        for sub in ["scripts", "templates", "plugins", "notebooks"] {
+        for sub in [
+            "scripts",
+            "templates",
+            "layouts",
+            "plugins",
+            "imh",
+            "notebooks",
+        ] {
             assert!(min_dir.join(sub).is_dir() && !min_dir.join(sub).is_symlink());
         }
 
@@ -2010,5 +2111,41 @@ settings:
         );
 
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_infer_units_from_locale() {
+        assert_eq!(infer_units_from_locale("en_US.UTF-8"), "imperial");
+        assert_eq!(infer_units_from_locale("en-US"), "imperial");
+        assert_eq!(infer_units_from_locale("en_US@euro"), "imperial");
+        assert_eq!(infer_units_from_locale("en_LR.UTF-8"), "imperial");
+        assert_eq!(infer_units_from_locale("my_MM.UTF-8"), "imperial");
+        assert_eq!(infer_units_from_locale("en_GB.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("en_CA.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("es_ES.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("ar_SA.UTF-8"), "metric");
+        assert_eq!(infer_units_from_locale("C"), "metric");
+        assert_eq!(infer_units_from_locale("POSIX"), "metric");
+        assert_eq!(infer_units_from_locale(""), "metric");
+    }
+
+    #[test]
+    fn test_sanitize_populates_missing_user_units_and_preserves_explicit() {
+        let mut cfg = BashMenuConfig::default();
+        assert!(!cfg.user.contains_key("units"));
+        cfg.sanitize();
+        let inferred = cfg.get_value("user.units").expect("user.units populated");
+        assert!(
+            inferred == "metric" || inferred == "imperial",
+            "Expected metric or imperial, got {inferred}"
+        );
+
+        let mut explicit = BashMenuConfig::default();
+        explicit.user.insert(
+            "units".to_string(),
+            serde_json::Value::String("metric".to_string()),
+        );
+        explicit.sanitize();
+        assert_eq!(explicit.get_value("user.units").as_deref(), Some("metric"));
     }
 }

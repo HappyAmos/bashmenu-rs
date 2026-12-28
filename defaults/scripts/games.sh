@@ -4,6 +4,7 @@
 # DESCRIPTION: Cross-platform wrapper script to run terminal games.
 # USAGE:       games.sh
 # OPTIONS:     None (interactive menu).
+# DEPENDENCIES: none
 # ==============================================================================
 
 # Function to run a game searching across common system paths

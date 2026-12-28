@@ -6,6 +6,7 @@
 #              zypper, apk, brew, pkg).
 # USAGE:       system_update.sh
 # OPTIONS:     None.
+# DEPENDENCIES: none
 # ==============================================================================
 
 IS_TERMUX=false

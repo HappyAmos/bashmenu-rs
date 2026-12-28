@@ -165,36 +165,7 @@ struct Cli {
 
 /// Computes the usable inner content area of a pane given its `SectionBorder`.
 fn pane_inner_rect(rect: Rect, border: SectionBorder) -> Rect {
-    match border {
-        SectionBorder::None => rect,
-        SectionBorder::Top => Rect::new(
-            rect.x,
-            rect.y.saturating_add(1),
-            rect.width,
-            rect.height.saturating_sub(1),
-        ),
-        SectionBorder::Bottom => {
-            Rect::new(rect.x, rect.y, rect.width, rect.height.saturating_sub(1))
-        }
-        SectionBorder::Left => Rect::new(
-            rect.x.saturating_add(1),
-            rect.y,
-            rect.width.saturating_sub(1),
-            rect.height,
-        ),
-        SectionBorder::Right => {
-            Rect::new(rect.x, rect.y, rect.width.saturating_sub(1), rect.height)
-        }
-        SectionBorder::Theme
-        | SectionBorder::Single
-        | SectionBorder::Double
-        | SectionBorder::Rounded => Rect::new(
-            rect.x.saturating_add(1),
-            rect.y.saturating_add(1),
-            rect.width.saturating_sub(2),
-            rect.height.saturating_sub(2),
-        ),
-    }
+    bashmenu_tui::layout::inset_by_section_border(rect, border)
 }
 
 /// Renders a pane border box (if enabled) around `rect`.
@@ -210,37 +181,12 @@ fn render_pane_border(
     }
     let border_type = match border {
         SectionBorder::None => return,
-        SectionBorder::Top => {
-            buf.set_string(
-                rect.x,
-                rect.y,
-                "─".repeat(rect.width as usize),
-                Style::default().fg(styles.inner_border),
-            );
-            return;
-        }
-        SectionBorder::Bottom => {
-            buf.set_string(
-                rect.x,
-                rect.y + rect.height.saturating_sub(1),
-                "─".repeat(rect.width as usize),
-                Style::default().fg(styles.inner_border),
-            );
-            return;
-        }
-        SectionBorder::Left => {
-            let st = Style::default().fg(styles.inner_border);
-            for y in rect.y..rect.y.saturating_add(rect.height) {
-                buf.set_string(rect.x, y, &styles.borders.border_vertical_left, st);
-            }
-            return;
-        }
-        SectionBorder::Right => {
-            let st = Style::default().fg(styles.inner_border);
-            let right_x = rect.x + rect.width.saturating_sub(1);
-            for y in rect.y..rect.y.saturating_add(rect.height) {
-                buf.set_string(right_x, y, &styles.borders.border_vertical_right, st);
-            }
+        SectionBorder::Top
+        | SectionBorder::Bottom
+        | SectionBorder::Left
+        | SectionBorder::Right
+        | SectionBorder::Edges { .. } => {
+            let _ = bashmenu_tui::layout::render_section_border_box(rect, border, styles, buf);
             return;
         }
         SectionBorder::Theme | SectionBorder::Single => BorderType::Plain,

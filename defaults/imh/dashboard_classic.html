@@ -1,0 +1,266 @@
+#!/usr/bin/env -S bashmenu --imh
+---
+title: "System Command Center — {user}@{host}"
+interactive: true
+width: 100%
+height: 100%
+refresh: 5
+vars:
+  proc_limit: 8
+  proc_sort: cpu
+---
+<section id="dashboard" title="Command Center — {user}@{host} ({localip})">
+{run: refresh_all}
+<center>[bold]{user}@{host}[/bold] [dim]({user-mode})[/dim]  •  [bold]IP:[/bold] {localip}  •  [bold]Bat:[/bold] {battery} ({battery_status})  •  [bold]Theme:[/bold] {theme}  •  [bold]Display:[/bold] {color_mode} ({window_width}x{window_height})  •  [dim]Updated: {id:updated_at}[/dim]</center>
+
+<row gap="1" stack-below="90">
+<col width="50%">
+<fieldset>
+<legend>Vitals &amp; Weather</legend>
+{id:vitals_out}
+
+{id:weather_out}
+</fieldset>
+</col>
+<col width="50%">
+<fieldset>
+<legend>System Identity</legend>
+{id:sysinfo_out}
+</fieldset>
+</col>
+</row>
+
+<row gap="1" stack-below="90">
+<col width="45%">
+<fieldset>
+<legend>Storage, Memory &amp; GPU</legend>
+{id:storage_out}
+
+{id:memory_out}
+
+{id:gpu_out}
+</fieldset>
+</col>
+<col width="55%">
+<fieldset>
+<legend>Top Processes</legend>
+{radio: id="proc_sort": default="{var:proc_sort}": layout="horizontal": "cpu": "mem"}
+<form action="#refresh_procs">
+<label>Rows:</label> <input type="text" name="proc_limit" value="{var:proc_limit}" width="4" /> <button type="button" action="#refresh_procs">Apply</button>
+</form>
+{id:procs_out}
+</fieldset>
+</col>
+</row>
+
+<row gap="1" stack-below="90">
+<col width="45%">
+<fieldset>
+<legend>Ops, Peers &amp; Git Pulse</legend>
+{id:watchdog_out}
+
+{id:peers_out}
+
+{id:gitpulse_out}
+</fieldset>
+</col>
+<col width="55%">
+<fieldset>
+<legend>Notes &amp; System Alerts</legend>
+{id:notes_out}
+
+{id:alerts_out}
+</fieldset>
+</col>
+</row>
+
+<button type="button" action="#refresh_all">Refresh All</button> <button type="button" action="#copy_summary">Copy Summary</button> <button type="cancel">Close</button>
+</section>
+
+<script id="refresh_all" lang="bash">
+#!/usr/bin/env bash
+set -u
+[ -n "${BASHMENU_BIN:-}" ] || exit 1
+
+TMP_DIR="$(mktemp -d)" || exit 1
+cleanup() {
+    local pids
+    pids="$(jobs -p 2>/dev/null || true)"
+    if [ -n "$pids" ]; then
+        kill $pids 2>/dev/null || true
+        wait $pids 2>/dev/null || true
+    fi
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+find_plugin() {
+    local name="$1"
+    local p
+    for p in \
+        "${BASHMENU_LOCAL_DIR:+${BASHMENU_LOCAL_DIR}/plugins/${name}/${name}.sh}" \
+        "${HOME}/.config/bashmenu/plugins/${name}/${name}.sh" \
+        "${BASHMENU_REPO_DIR:+${BASHMENU_REPO_DIR}/defaults/plugins/${name}/${name}.sh}" \
+        "${PWD}/defaults/plugins/${name}/${name}.sh"; do
+        if [ -n "$p" ] && [ -f "$p" ] && [ -r "$p" ]; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+format_md() {
+    awk '
+        {
+            gsub(/\r$/, "")
+            sub(/^ /, "\302\240")
+            while (gsub(/  /, " \302\240")) {}
+            lines[NR] = $0
+        }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (i < NR) printf "%s  \n", lines[i]
+                else printf "%s", lines[i]
+            }
+        }
+    '
+}
+
+run_plugin() {
+    local out_file="$1"
+    local name="$2"
+    shift 2
+    local script
+    if script="$(find_plugin "$name")"; then
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 10 bash "$script" "$@" 2>/dev/null | format_md > "$out_file"
+        else
+            bash "$script" "$@" 2>/dev/null | format_md > "$out_file"
+        fi
+        if [ ! -s "$out_file" ]; then
+            printf '[dim](%s: no data)[/dim]' "$name" > "$out_file"
+        fi
+    else
+        printf '[dim](%s plugin not found)[/dim]' "$name" > "$out_file"
+    fi
+}
+
+SORT_VAL="${proc_sort:-${BASHMENU_VAR_PROC_SORT:-cpu}}"
+case "$SORT_VAL" in
+    cpu|CPU) SORT_VAL="cpu" ;;
+    mem|MEM|ram|RAM) SORT_VAL="mem" ;;
+    *) SORT_VAL="cpu" ;;
+esac
+
+LIMIT_VAL="${proc_limit:-${BASHMENU_VAR_PROC_LIMIT:-8}}"
+if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]] || [ "$LIMIT_VAL" -lt 1 ] || [ "$LIMIT_VAL" -gt 30 ]; then
+    LIMIT_VAL=8
+fi
+
+run_plugin "$TMP_DIR/vitals"   vitals &
+run_plugin "$TMP_DIR/weather"  weather &
+run_plugin "$TMP_DIR/sysinfo"  sys-info &
+run_plugin "$TMP_DIR/storage"  storage --limit 6 &
+run_plugin "$TMP_DIR/memory"   memory &
+run_plugin "$TMP_DIR/gpu"      gpu &
+run_plugin "$TMP_DIR/procs"    top-procs --limit "$LIMIT_VAL" --sort "$SORT_VAL" &
+run_plugin "$TMP_DIR/watchdog" watchdog &
+run_plugin "$TMP_DIR/peers"    peers &
+run_plugin "$TMP_DIR/gitpulse" git-pulse --max 5 &
+run_plugin "$TMP_DIR/notes"    notes-digest --limit 5 &
+run_plugin "$TMP_DIR/alerts"   sys-alerts --limit 5 &
+wait
+
+NOW="$(date '+%H:%M:%S')"
+"$BASHMENU_BIN" --ui-rpc-set-var updated_at   "$NOW"
+"$BASHMENU_BIN" --ui-rpc-set-var vitals_out   "$(cat "$TMP_DIR/vitals")"
+"$BASHMENU_BIN" --ui-rpc-set-var weather_out  "$(cat "$TMP_DIR/weather")"
+"$BASHMENU_BIN" --ui-rpc-set-var sysinfo_out  "$(cat "$TMP_DIR/sysinfo")"
+"$BASHMENU_BIN" --ui-rpc-set-var storage_out  "$(cat "$TMP_DIR/storage")"
+"$BASHMENU_BIN" --ui-rpc-set-var memory_out   "$(cat "$TMP_DIR/memory")"
+"$BASHMENU_BIN" --ui-rpc-set-var gpu_out      "$(cat "$TMP_DIR/gpu")"
+"$BASHMENU_BIN" --ui-rpc-set-var procs_out    "$(cat "$TMP_DIR/procs")"
+"$BASHMENU_BIN" --ui-rpc-set-var watchdog_out "$(cat "$TMP_DIR/watchdog")"
+"$BASHMENU_BIN" --ui-rpc-set-var peers_out    "$(cat "$TMP_DIR/peers")"
+"$BASHMENU_BIN" --ui-rpc-set-var gitpulse_out "$(cat "$TMP_DIR/gitpulse")"
+"$BASHMENU_BIN" --ui-rpc-set-var notes_out    "$(cat "$TMP_DIR/notes")"
+"$BASHMENU_BIN" --ui-rpc-set-var alerts_out   "$(cat "$TMP_DIR/alerts")"
+AUTO_REFRESH=0
+for arg in "$@"; do
+    if [ "$arg" = "--auto-refresh" ]; then
+        AUTO_REFRESH=1
+        break
+    fi
+done
+if [ "$AUTO_REFRESH" -eq 0 ]; then
+    "$BASHMENU_BIN" --ui-rpc-toast 1.5 "Dashboard refreshed at $NOW"
+fi
+</script>
+
+<script id="refresh_procs" lang="bash">
+#!/usr/bin/env bash
+set -u
+[ -n "${BASHMENU_BIN:-}" ] || exit 1
+
+SORT_VAL="${proc_sort:-${BASHMENU_VAR_PROC_SORT:-cpu}}"
+case "$SORT_VAL" in
+    cpu|CPU) SORT_VAL="cpu" ;;
+    mem|MEM|ram|RAM) SORT_VAL="mem" ;;
+    *) SORT_VAL="cpu" ;;
+esac
+
+LIMIT_VAL="${proc_limit:-${BASHMENU_VAR_PROC_LIMIT:-8}}"
+if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]] || [ "$LIMIT_VAL" -lt 1 ] || [ "$LIMIT_VAL" -gt 30 ]; then
+    LIMIT_VAL=8
+    "$BASHMENU_BIN" --ui-rpc-toast 2 "Rows must be 1..30; reset to 8"
+fi
+
+SCRIPT=""
+for p in \
+    "${BASHMENU_LOCAL_DIR:+${BASHMENU_LOCAL_DIR}/plugins/top-procs/top-procs.sh}" \
+    "${HOME}/.config/bashmenu/plugins/top-procs/top-procs.sh" \
+    "${BASHMENU_REPO_DIR:+${BASHMENU_REPO_DIR}/defaults/plugins/top-procs/top-procs.sh}" \
+    "${PWD}/defaults/plugins/top-procs/top-procs.sh"; do
+    if [ -n "$p" ] && [ -f "$p" ] && [ -r "$p" ]; then
+        SCRIPT="$p"
+        break
+    fi
+done
+
+if [ -n "$SCRIPT" ]; then
+    OUT="$(bash "$SCRIPT" --limit "$LIMIT_VAL" --sort "$SORT_VAL" 2>/dev/null | awk '
+        {
+            gsub(/\r$/, "")
+            sub(/^ /, "\302\240")
+            while (gsub(/  /, " \302\240")) {}
+            lines[NR] = $0
+        }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (i < NR) printf "%s  \n", lines[i]
+                else printf "%s", lines[i]
+            }
+        }
+    ')"
+    "$BASHMENU_BIN" --ui-rpc-set-var procs_out "${OUT:-[dim](no process data)[/dim]}"
+    "$BASHMENU_BIN" --ui-rpc-set-var updated_at "$(date '+%H:%M:%S')"
+else
+    "$BASHMENU_BIN" --ui-rpc-set-var procs_out "[dim](top-procs plugin not found)[/dim]"
+fi
+</script>
+
+<script id="copy_summary" lang="bash">
+#!/usr/bin/env bash
+set -u
+[ -n "${BASHMENU_BIN:-}" ] || exit 1
+SUMMARY="$(printf 'Host: %s (%s)\nKernel: %s\nUptime: %s\nUpdated: %s\n' \
+    "$(hostname 2>/dev/null || echo unknown)" \
+    "$(whoami 2>/dev/null || echo unknown)" \
+    "$(uname -sr 2>/dev/null || echo unknown)" \
+    "$(uptime -p 2>/dev/null || uptime 2>/dev/null || echo unknown)" \
+    "$(date '+%Y-%m-%d %H:%M:%S')")"
+"$BASHMENU_BIN" --ui-rpc-clipboard-copy "$SUMMARY"
+</script>

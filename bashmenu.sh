@@ -6,6 +6,7 @@
 #              Automatically detects release/debug binaries, builds on-demand
 #              if missing, and manages command shortcuts.
 # USAGE:       bashmenu.sh [options]
+# DEPENDENCIES: bash
 # ==============================================================================
 # Author:  HA Bash Menu (Rust Port)
 

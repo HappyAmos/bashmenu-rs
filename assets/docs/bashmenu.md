@@ -60,6 +60,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
 | `--imh` | `<FILE>` | Alias for `--imarkdown`. |
 | `--allow-commands` | — | With `--imarkdown`/`--imh`: allow `{command:...}` / `{cmd:...}` execution (blocked under `--local`). |
+| `--var` | `<KEY=VALUE>` | With `--imarkdown`/`--imh`: pass repeatable read-only `{var:<name>}` parameter overrides. |
 | `--calc`, `--calculator` | — | Launch the built-in popup calculator directly. |
 | `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
@@ -73,6 +74,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-layouts` | — | With `--update`: install updated layouts (`.bak` if modified). |
 | `--update-plugins` | — | With `--update`: install updated plugins (`.bak` if modified). |
 | `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
+| `--update-imh` | — | With `--update`: install updated IMH docs (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
@@ -83,6 +85,15 @@ You can also launch it with the `bm` symlink created by the installer.
 ## Navigation and Mouse Controls
 
 - Use `Up` and `Down` arrows (or mouse click/scroll) to highlight an item.
+- **Directional submenu navigation** (inline submenus, linked external menus,
+  and notebooks all display a `»` chevron in LTR or `«` in RTL):
+  - **Vertical LTR:** `Right` enters a child menu or notebook; `Left` pops
+    back to the parent submenu (no-op at root).
+  - **Vertical RTL (`dir="rtl"`):** Mirrored — `Left` enters matching `«`,
+    and `Right` pops back.
+  - **Horizontal Carousel (`scroll="horizontal-carousel"`):** `Left`/`Right`
+    move between items, `Down` enters child menus, and `Up` pops back (no-op
+    at root).
 - Press `Enter` or click an item to run it.
 - Press `Esc` to return to the parent menu or exit from the root menu.
 - Press `<Ctrl+Space>` (default `<leader>` key) to open the chord overlay.
@@ -103,7 +114,12 @@ Menu items run in one of four modes:
 - **bm-kitty Console (`kitty_console`):** Passes through natively with zero
   overhead on **Kitty**, **Ghostty**, and **WezTerm**, or automatically wraps
   execution in the `/dev/fb0` Kitty Graphics Protocol terminal engine on bare
-  Linux TTYs. Also available standalone as `bm-kitty [--font <FONT>]
+  Linux TTYs. On `/dev/fb0`, `bm-kitty` resolves the child PTY `$TERM` against
+  installed terminfo (`xterm-kitty` -> `xterm-256color` -> `xterm`) while
+  keeping `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and active Kitty APC
+  replies. It also honors DEC Private Mode `?2026` synchronized output (with a
+  `250ms` safety timeout) so animated frames swap atomically without black
+  flashes. Also available standalone as `bm-kitty [--font <FONT>]
   [-c <CONFIG>] <COMMAND>...`.
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
@@ -225,7 +241,9 @@ Customize its layout via `defaults/layouts/modal-clock.html`
 paths:
 
 - **Paths & Environment:** `{home}`, `{config_dir}`, `{defaults_dir}`,
-  `{scripts_dir}`, `{dev_dir}`, `{version}`, `{build}`, `{env:VAR}`
+  `{scripts_dir}`, `{templates_dir}`, `{layouts_dir}`, `{plugins_dir}`,
+  `{imh_dir}`, `{assets_dir}`, `{dev_dir}`, `{version}`, `{build}`,
+  `{env:VAR}`
 - **Configuration:** `{theme}`, `{layout}`, `{layout_file}`,
   `{note_layout}`, `{note_layout_file}`, `{app.<key>}`, `{settings.<key>}`,
   `{user.<key>}`
@@ -249,9 +267,9 @@ paths:
 ## Exporting and Importing Configuration
 
 You can back up or transfer your active configuration directory (YAML
-configs, themes, menus, shortcuts, `layouts/`, `scripts/`, `notebooks/`,
-`wallpapers/`, `locales/`, and personal dictionary) as a standard `.zip`
-archive.
+configs, themes, menus, shortcuts, `layouts/`, `plugins/`, `scripts/`,
+`templates/`, `imh/`, `notebooks/`, `wallpapers/`, `locales/`, and personal
+dictionary) as a standard `.zip` archive.
 
 - **From the command line:** Run `bashmenu --export backup.zip` to package
   your active config directory (honors `--local` and `--repo`; incompatible
@@ -283,13 +301,18 @@ from the command line:
 ```bash
 bashmenu --imh ./wizard.md
 bashmenu --imh --allow-commands ./wizard.md
+bashmenu --imh --var proc_limit=12 --var proc_sort=mem ./wizard.md
 ```
 
 `{command:...}` / `{cmd:...}` placeholders inside `[IMH]` and `{info:...}`
 files are blocked by default. Pass `--allow-commands` (or append
 `:allow-commands` on `{info:...}`, `{imh:...}`, or `{imarkdown:...}`) to opt
-in; `--local` mode always blocks `{command:...}`. For the complete tag, form
-widget, and UI-RPC specification, see [schema.md](schema.md#imh-schema).
+in; `--local` mode always blocks `{command:...}`. Pass repeatable
+`--var KEY=VALUE` flags (or a `vars:` map on the menu item) to override
+read-only `{var:<name>}` defaults declared in frontmatter or
+`<body data-*="...">`. Validate `[IMH]` documents and embedded scripts with
+`ymlcheck --imh`. For the complete guide and specification, see
+[imh.md](imh.md) and [schema.md](schema.md#imh-schema).
 
 ---
 
@@ -319,7 +342,19 @@ cd bashmenu-rs
 ```
 
 `./install.sh` builds all nine workspace binaries in release mode and
-installs them to `~/.local/bin` (or `/usr/local/bin` as root). Pass
+installs them to `~/.local/bin` (or `/usr/local/bin` as root). When creating a
+fresh `bashmenu.yml` (or during `--overwrite`), it infers `user.units` from the
+system locale (`LC_ALL`/`LC_MEASUREMENT`/`LANG` territory `US`/`LR`/`MM` ->
+`imperial`; otherwise `metric`). Afterward, it
+scans `# DEPENDENCIES:` headers across `defaults/scripts/*.sh` and
+`defaults/plugins/*/*.sh`, displays a `[+]` / `[!]` summary (with "used by"
+attribution), and prompts individually (`[y/N]`) to install missing tools
+via the detected package manager (`termux-pkg`, `apt-get`, `dnf`, `pacman`,
+`zypper`, `apk`, `brew`, `freebsd-pkg`, `pkg_add`, or `xbps-install`, using
+root, `sudo`, or `doas` when needed and running `apt-get update` once on
+Debian/Ubuntu). Pass `--no-deps` to skip the runtime dependency check and
+wizard (`--binaries-only` also skips it automatically, and non-interactive
+sessions print a manual install command without prompting). Pass
 `--binaries-only` when updating from source to keep user configs untouched,
 or `--nothin` (`--no-lto`) to disable thin LTO for faster local builds.
 
@@ -345,17 +380,17 @@ locales, and the manual page without touching your personal configuration files
   switching from a git-clone install.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu, script, layout, plugin & template updates:** Pass `--merge` (or
+- **Menu, script, layout, plugin, template & IMH updates:** Pass `--merge` (or
   `--merge-menu`) to interactively merge new default menu entries into
   `bashmenu.mnu`, or `--update-menu` to replace `bashmenu.mnu` with the latest
   template (saving a `.bak` backup first). Pass `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, or `--update-templates` to install
-  staged upstream updates into
-  `~/.config/bashmenu/{scripts,layouts,plugins,templates}/` (saving a `.bak`
-  backup if a local copy was modified or untracked, setting `+x` on `*.sh`
-  inside `plugins/`; otherwise pending changes are staged under `.updates/`
-  via `.upstream-hashes` without overwriting your files, including during
-  `--binaries-only`). Add `-y` / `--yes` to skip confirmation prompts.
+  `--update-layouts`, `--update-plugins`, `--update-templates`, or
+  `--update-imh` to install staged upstream updates into
+  `~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/` (saving a
+  `.bak` backup if a local copy was modified or untracked, setting `+x` on
+  `*.sh` inside `plugins/`; otherwise pending changes are staged under
+  `.updates/` via `.upstream-hashes` without overwriting your files, including
+  during `--binaries-only`). Add `-y` / `--yes` to skip confirmation prompts.
 
 `bashmenu` automatically detects how it was installed so it does not clobber
 local checkouts or fight system package managers:
@@ -373,10 +408,11 @@ local checkouts or fight system package managers:
 
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
 `install.sh --update-scripts`, `install.sh --update-layouts`,
-`install.sh --update-plugins`, `install.sh --update-templates`, and
-`get.sh --weekly` / `--stable`, `--nightly`, `--testing`, `--binaries-only`,
-`--update-scripts`, `--update-layouts`, `--update-plugins`, and
-`--update-templates` expose the same update behavior.
+`install.sh --update-plugins`, `install.sh --update-templates`,
+`install.sh --update-imh`, and `get.sh --weekly` / `--stable`, `--nightly`,
+`--testing`, `--binaries-only`, `--update-scripts`, `--update-layouts`,
+`--update-plugins`, `--update-templates`, and `--update-imh` expose the same
+update behavior.
 `get.sh` automatically retries transient network or CDN failures (`curl --retry
 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 
@@ -414,8 +450,13 @@ On a Linux virtual console (TTY), pass `-i` / `--image` (or set
 `settings.framebuffer` in `bashmenu.yml`) to render full-resolution
 TrueColor wallpapers directly to `/dev/fb0`. When switching away from and
 back to the Linux virtual console (for example, `tty1` → `tty7` → `tty1`),
-`bashmenu` automatically detects the VT return and repaints `/dev/fb0`
-without requiring `F5`. Set `settings.framebuffer_font`
+`bashmenu` automatically detects the VT return—as well as system suspend/resume
+(`CLOCK_BOOTTIME - CLOCK_MONOTONIC` jump >= `1000ms`), ACPI lid open
+(`/proc/acpi/button/lid/*/state`), DRM DPMS `On` transitions
+(`/sys/class/drm/*/dpms`), and framebuffer power state recovery
+(`/sys/class/graphics/<fb>/state`), polled every `250ms` while active on the
+VT—and repaints `/dev/fb0` without requiring `F5`. Set
+`settings.framebuffer_font`
 (or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
 `/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
 (without disabling TTY mouse support).

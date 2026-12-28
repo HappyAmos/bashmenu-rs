@@ -876,6 +876,9 @@ cli:
     notebook: "Validate as a notebook file (notes.yml)"
     cheat: "Validate as a cheat configuration file (cheat.yml)"
     layout: "Validate as a menu layout HTML template (layouts/*.html)"
+    imh: "Validate as an Interactive Markdown/HTML document (imh/*.md, imh/*.html)"
+    no_lint_scripts: "Skip external syntax/static linters on embedded IMH script blocks"
+    allow_perl_check: "Allow running 'perl -c' on embedded Perl IMH scripts (executes BEGIN/use blocks)"
     locale: "Validate as a translation locale string table (e.g. locales/es_es.yml)"
     yaml: "Validate YAML syntax only with no schema enforcement (default)"
   bmpager:

@@ -4,6 +4,8 @@
 # DESCRIPTION: Cross-platform random CLI/manpage tip from local whatis/apropos,
 #              $PATH fallback, or built-in POSIX/CLI bank.
 # USAGE:       man-roulette.sh
+# DEPENDENCIES: none
+# OPTIONAL:    apropos, whatis
 # ==============================================================================
 
 set -u

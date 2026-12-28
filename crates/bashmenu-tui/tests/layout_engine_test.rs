@@ -1841,3 +1841,346 @@ fn test_generic_html_layout_cells_receive_live_window_dimensions() {
         "HTML layout cell must render live window dimensions (got buffer without 114x38/112x36):\n{rendered}"
     );
 }
+
+#[test]
+fn test_four_square_nested_table_connects_left_right_tees_and_center_cross() {
+    use bashmenu_core::{MenuItem, MenuItemType, MenuSchema};
+    use bashmenu_tui::{MenuView, ResolvedThemeStyles};
+    use ratatui::buffer::Buffer;
+
+    let html = r#"<!DOCTYPE html>
+    <html>
+      <body border="theme">
+        <table width="100%" height="100%">
+          <tbody id="bottom-panel" flex="1" border="theme">
+            <tr>
+              <td width="30%" border="right">
+                <table>
+                  <tbody id="menu" flex="1" scroll="vertical">
+                    <tr data-for="item"><td data-slot="label" flex="1"></td></tr>
+                  </tbody>
+                </table>
+              </td>
+              <td id="panel-telemetry" flex="1">
+                <table>
+                  <tbody id="panel-resources" height="auto" border="bottom">
+                    <tr>
+                      <td id="panel-storage" width="50%" border="right"><p>Storage</p></td>
+                      <td id="panel-procs" flex="1"><p>Procs</p></td>
+                    </tr>
+                  </tbody>
+                  <tbody id="panel-activity" flex="1">
+                    <tr>
+                      <td id="panel-notes" width="50%" border="right"><p>Notes</p></td>
+                      <td id="panel-alerts" flex="1"><p>Alerts</p></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </body>
+    </html>"#;
+
+    let tpl = parse_layout_template("four-square", html).expect("parse");
+    let mut view = MenuView::new(
+        MenuSchema {
+            title: "Four Square".to_string(),
+            items: vec![
+                MenuItem {
+                    label: "Item 1".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo 1".to_string()),
+                    ..MenuItem::default()
+                },
+                MenuItem {
+                    label: "Item 2".to_string(),
+                    r#type: MenuItemType::Command,
+                    command: Some("echo 2".to_string()),
+                    ..MenuItem::default()
+                },
+            ],
+            ..MenuSchema::default()
+        },
+        ResolvedThemeStyles::default(),
+        false,
+        String::new(),
+    )
+    .with_layout(tpl);
+
+    let area = Rect::new(0, 0, 80, 14);
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
+
+    let rows: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect();
+    let full = rows.join("\n");
+
+    // Locate the middle horizontal divider row inside the 2x2 four-square panel.
+    let mid_row = rows
+        .iter()
+        .find(|r| r.contains('├') && r.contains('┼') && r.contains('┤'))
+        .unwrap_or_else(|| {
+            panic!("expected middle 2x2 divider row with ├, ┼, and ┤, got:\n{full}")
+        });
+    assert!(
+        !mid_row.contains('┴'),
+        "center 4-way junction must be ┼, not ┴:\n{full}"
+    );
+
+    // Outer top border of #bottom-panel must have 2 top tees (menu divider + 2x2 divider).
+    let top_panel_row = rows
+        .iter()
+        .find(|r| r.contains('┌') && r.contains('┬') && r.contains('┐'))
+        .unwrap_or_else(|| panic!("expected #bottom-panel top border with ┬:\n{full}"));
+    assert_eq!(
+        top_panel_row.chars().filter(|&c| c == '┬').count(),
+        2,
+        "expected 2 top tees (menu divider + 2x2 divider):\n{full}"
+    );
+
+    // Outer bottom border of #bottom-panel must have 2 bottom tees (menu divider + 2x2 divider).
+    let bot_panel_row = rows
+        .iter()
+        .find(|r| r.contains('└') && r.contains('┴') && r.contains('┘'))
+        .unwrap_or_else(|| panic!("expected #bottom-panel bottom border with ┴:\n{full}"));
+    assert_eq!(
+        bot_panel_row.chars().filter(|&c| c == '┴').count(),
+        2,
+        "expected 2 bottom tees (menu divider + 2x2 divider):\n{full}"
+    );
+}
+
+#[test]
+fn test_resolve_cross_and_heavy_tees() {
+    use bashmenu_tui::borders::ResolvedWindowBorders;
+
+    assert_eq!(ResolvedWindowBorders::resolve_cross("─", "│", "+"), "┼");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("═", "│", "+"), "╪");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("─", "║", "+"), "╫");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("═", "║", "+"), "╬");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("━", "│", "+"), "┿");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("━", "┃", "+"), "╋");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("─", "┃", "+"), "╂");
+    assert_eq!(ResolvedWindowBorders::resolve_cross("-", "|", "+"), "+");
+
+    assert_eq!(ResolvedWindowBorders::resolve_left_tee("┃", "━", "+"), "┣");
+    assert_eq!(ResolvedWindowBorders::resolve_right_tee("┃", "━", "+"), "┫");
+    assert_eq!(ResolvedWindowBorders::resolve_left_tee("│", "━", "+"), "┝");
+    assert_eq!(ResolvedWindowBorders::resolve_right_tee("│", "━", "+"), "┥");
+}
+
+#[test]
+fn test_nested_p_inside_td_preserves_context_placeholder_expansion() {
+    use bashmenu_tui::{
+        parse_layout_template, render_generic_layout_section_with_context,
+        render_generic_leaf_cell_with_context, solve_section_tree, LayoutTextContext,
+        ResolvedThemeStyles, SectionEval, SolvedTreeNode,
+    };
+
+    let html = r#"<!DOCTYPE html>
+<html>
+<body>
+  <table width="100%" height="100%">
+    <tbody id="context-bar" height="1">
+      <tr>
+        <td id="ctx-path" flex="1" overflow="truncate" token="accent"><b>{menu.path}</b></td>
+        <td id="ctx-data" width="16" align="center" token="text">
+          <p overflow="marquee">{menu.data}</p>
+        </td>
+        <td id="ctx-meta" width="14" align="end" token="gutter">[{menu.index}/{menu.count}]</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+    let tpl = parse_layout_template("nested-ctx", html).expect("template should parse");
+    let area = Rect::new(0, 0, 60, 1);
+    let solved = solve_section_tree(area, &tpl.body.sections, TextDir::Ltr, &|_| SectionEval {
+        visible: true,
+        content_height: 1,
+        expanded: false,
+    });
+
+    let overflow_flag = std::cell::Cell::new(false);
+    let text_ctx = LayoutTextContext {
+        menu_path: Some("Main > Tools".to_string()),
+        menu_data: Some("curl -s https://example.invalid | pv -q -L 2000".to_string()),
+        menu_index: Some(2),
+        menu_count: Some(9),
+        marquee_offset: 0,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&overflow_flag),
+        ..LayoutTextContext::default()
+    };
+
+    let styles = ResolvedThemeStyles::default();
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    for node in solved {
+        match node {
+            SolvedTreeNode::LeafCell {
+                cell,
+                row_token,
+                section_token,
+                rect,
+            } => {
+                render_generic_leaf_cell_with_context(
+                    rect,
+                    cell,
+                    row_token,
+                    section_token,
+                    TextDir::Ltr,
+                    &styles,
+                    Some(&text_ctx),
+                    &mut buf,
+                );
+            }
+            SolvedTreeNode::Section { section, rect } => {
+                render_generic_layout_section_with_context(
+                    rect,
+                    section,
+                    TextDir::Ltr,
+                    &styles,
+                    Some(&text_ctx),
+                    &mut buf,
+                );
+            }
+            SolvedTreeNode::BorderBox { .. } => {}
+        }
+    }
+
+    let line: String = (0..area.width)
+        .map(|x| buf[(x, 0)].symbol())
+        .collect::<String>();
+    assert!(
+        line.contains("Main > Tools"),
+        "sibling LeafCell must expand {{menu.path}}, got: {line:?}"
+    );
+    assert!(
+        line.contains("[2/9]"),
+        "sibling LeafCell must expand {{menu.index}}/{{menu.count}}, got: {line:?}"
+    );
+    assert!(
+        line.contains("curl -s"),
+        "nested <p> must expand {{menu.data}}, got: {line:?}"
+    );
+    assert!(
+        !line.contains("{menu."),
+        "no unexpanded placeholders should remain, got: {line:?}"
+    );
+    assert!(
+        overflow_flag.get(),
+        "overflowing <p overflow=\"marquee\"> should set marquee_overflow flag"
+    );
+}
+
+#[test]
+fn test_layout_static_text_overflow_marquee_scrolls_and_flags_overflow() {
+    use bashmenu_tui::{
+        parse_layout_template, render_generic_layout_section_with_context, LayoutTextContext,
+        ResolvedThemeStyles,
+    };
+
+    let html = r#"<!DOCTYPE html>
+<html>
+<body>
+  <table width="100%" height="100%">
+    <tbody id="bar" height="1">
+      <tr>
+        <td id="mq" width="12" overflow="marquee" token="text">{menu.data}</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>"#;
+
+    let tpl = parse_layout_template("marquee-td", html).expect("template should parse");
+    let sec = &tpl.body.sections[0];
+    let styles = ResolvedThemeStyles::default();
+    let area = Rect::new(0, 0, 12, 1);
+
+    // 1. Short text: fits without scrolling and must NOT set marquee_overflow.
+    let short_flag = std::cell::Cell::new(false);
+    let short_ctx = LayoutTextContext {
+        menu_data: Some("ShortTag".to_string()),
+        marquee_offset: 3,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&short_flag),
+        ..LayoutTextContext::default()
+    };
+    let mut short_buf = ratatui::buffer::Buffer::empty(area);
+    render_generic_layout_section_with_context(
+        area,
+        sec,
+        TextDir::Ltr,
+        &styles,
+        Some(&short_ctx),
+        &mut short_buf,
+    );
+    let short_line: String = (0..area.width)
+        .map(|x| short_buf[(x, 0)].symbol())
+        .collect::<String>();
+    assert_eq!(short_line.trim_end(), "ShortTag");
+    assert!(
+        !short_flag.get(),
+        "short text must not trigger marquee_overflow"
+    );
+
+    // 2. Long text: sets marquee_overflow and shifts slice as marquee_offset advances.
+    let long_flag_0 = std::cell::Cell::new(false);
+    let ctx_0 = LayoutTextContext {
+        menu_data: Some("ABCDEFGHIJKLMNOPQRST".to_string()),
+        marquee_offset: 0,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&long_flag_0),
+        ..LayoutTextContext::default()
+    };
+    let mut buf_0 = ratatui::buffer::Buffer::empty(area);
+    render_generic_layout_section_with_context(
+        area,
+        sec,
+        TextDir::Ltr,
+        &styles,
+        Some(&ctx_0),
+        &mut buf_0,
+    );
+    let line_0: String = (0..area.width)
+        .map(|x| buf_0[(x, 0)].symbol())
+        .collect::<String>();
+    assert_eq!(line_0, "ABCDEFGHIJKL");
+    assert!(long_flag_0.get());
+
+    let long_flag_4 = std::cell::Cell::new(false);
+    let ctx_4 = LayoutTextContext {
+        menu_data: Some("ABCDEFGHIJKLMNOPQRST".to_string()),
+        marquee_offset: 4,
+        marquee_char: Some(" "),
+        marquee_gap: Some(3),
+        marquee_overflow: Some(&long_flag_4),
+        ..LayoutTextContext::default()
+    };
+    let mut buf_4 = ratatui::buffer::Buffer::empty(area);
+    render_generic_layout_section_with_context(
+        area,
+        sec,
+        TextDir::Ltr,
+        &styles,
+        Some(&ctx_4),
+        &mut buf_4,
+    );
+    let line_4: String = (0..area.width)
+        .map(|x| buf_4[(x, 0)].symbol())
+        .collect::<String>();
+    assert_eq!(line_4, "EFGHIJKLMNOP");
+    assert!(long_flag_4.get());
+}

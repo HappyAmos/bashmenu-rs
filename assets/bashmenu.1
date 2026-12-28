@@ -1,4 +1,4 @@
-.TH BASHMENU 1 "2026-12-25" "v0.1.20" "HA Bash Menu Manual"
+.TH BASHMENU 1 "2026-12-28" "v0.1.21" "HA Bash Menu Manual"
 .SH NAME
 bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 .SH SYNOPSIS
@@ -18,6 +18,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-y\fR|\fB\-\-yes\fR]
 [\fB\-\-imarkdown\fR|\fB\-\-imh\fR \fIfile\fR]
 [\fB\-\-allow\-commands\fR]
+[\fB\-\-var\fR \fIKEY=VALUE\fR]
 [\fB\-\-calc\fR|\fB\-\-calculator\fR]
 [\fB\-\-clock\fR]
 .br
@@ -30,6 +31,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-update\-layouts\fR]
 [\fB\-\-update\-plugins\fR]
 [\fB\-\-update\-templates\fR]
+[\fB\-\-update\-imh\fR]
 [\fB\-\-force\-binary\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
 .br
@@ -58,7 +60,7 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR, \fB\-\-testing\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
 \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
-\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
+\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
 .TP
 .I install.sh
 Universal POSIX installation script. When pre\-built binaries are not present in
@@ -67,13 +69,16 @@ Rust toolchain and a C compiler/linker toolchain such as \fBbuild\-essential\fR
 on Debian/Ubuntu). Supports \fB\-\-binaries\-only\fR (update
 binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR,
-\fB\-\-update\-layouts\fR, \fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR
+\fB\-\-update\-layouts\fR, \fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR,
+\fB\-\-update\-imh\fR
 (install updated upstream files into
-\fI~/.config/bashmenu/{scripts,layouts,plugins,templates}/\fR using
+\fI~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/\fR using
 \fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging\(emincluding during
 \fB\-\-binaries\-only\fR, recursively tracking \fIplugins/\fR and setting
 \fB+x\fR on \fI*.sh\fR\(emcreating \fI.bak\fR backups for modified or untracked
 local copies), \fB\-\-overwrite\fR,
+\fB\-\-no\-deps\fR (skip the post-install runtime dependency check and
+wizard; also skipped with \fB\-\-binaries\-only\fR),
 \fB\-\-nothin\fR/\fB\-\-no\-lto\fR (disable thin LTO for faster local release
 builds), and \fB\-d\fR/\fB\-\-debug\fR.
 .TP
@@ -114,7 +119,7 @@ Interactive full-screen terminal text and Markdown pager (\fBbmpager --markdown\
 Fast CLI Markdown cheatsheet search engine and viewer (\fBcheat -l\fR, \fBcheat -s\fR, \fBcheat -d\fR).
 .TP
 .I ymlcheck
-YAML configuration, menu, shortcuts (\fB--shortcuts\fR), theme, notebook (\fB--notebook\fR), cheat (\fB--cheat\fR), HTML layout (\fB--layout\fR), and locale (\fB--locale\fR) validator tool.
+YAML configuration, menu, shortcuts (\fB--shortcuts\fR), theme, notebook (\fB--notebook\fR), cheat (\fB--cheat\fR), HTML layout (\fB--layout\fR), Interactive Markdown/HTML (\fB--imh\fR, with auto-detection, \fB--no-lint-scripts\fR, and \fB--allow-perl-check\fR), and locale (\fB--locale\fR) validator tool.
 .TP
 .I bashmenu.yml
 Settings configuration database in YAML format.
@@ -157,8 +162,17 @@ MSVC C++ Build Tools (via Visual Studio Build Tools)
 .PP
 Clone the repository and run \fB./install.sh\fR to compile all nine workspace
 binaries in release mode and install them into \fI~/.local/bin/\fR (or
-\fI/usr/local/bin/\fR as root). Pass \fB\-\-binaries\-only\fR to refresh
-binaries, assets, locales, and the man page without modifying user configs, or
+\fI/usr/local/bin/\fR as root). The installer also scans
+\fB# DEPENDENCIES:\fR headers across \fIdefaults/scripts/*.sh\fR and
+\fIdefaults/plugins/*/*.sh\fR (currently \fBchafa\fR, \fBcurl\fR, \fBgit\fR,
+and \fBjq\fR), prints a \fB[+]\fR/\fB[!]\fR summary with "used by"
+attribution, and prompts individually (\fB[y/N]\fR) via the detected package
+manager (\fBtermux\-pkg\fR, \fBapt\-get\fR, \fBdnf\fR, \fBpacman\fR,
+\fBzypper\fR, \fBapk\fR, \fBbrew\fR, \fBfreebsd\-pkg\fR, \fBpkg_add\fR, or
+\fBxbps\-install\fR; non-interactive sessions print a manual install command
+without prompting). Pass \fB\-\-no\-deps\fR to skip this check and wizard,
+\fB\-\-binaries\-only\fR to refresh binaries, assets, locales, and the man
+page without modifying user configs (also skips the dependency wizard), or
 \fB\-\-nothin\fR (\fB\-\-no\-lto\fR) to disable thin LTO for faster local
 builds.
 .SH IN-PLACE SELF-UPDATER (bm --update)
@@ -206,6 +220,11 @@ saving a \fI.bak\fR backup for modified or untracked local copies).
 .TP
 .B \-\-update\-templates
 Install updated upstream templates into \fI~/.config/bashmenu/templates/\fR
+during the update (saving a \fI.bak\fR backup for modified or untracked local
+copies).
+.TP
+.B \-\-update\-imh
+Install updated upstream IMH documents into \fI~/.config/bashmenu/imh/\fR
 during the update (saving a \fI.bak\fR backup for modified or untracked local
 copies).
 .TP
@@ -828,8 +847,10 @@ When a Nerd Font .ttf/.otf is loaded,
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
 RGB color, including over full-resolution pixel wallpapers. When switching away
 from and back to a Linux virtual console (for example, \fItty1\fR to \fItty7\fR
-and back), \fBbashmenu\fR automatically detects the VT return and repaints
-\fI/dev/fb0\fR without requiring \fBF5\fR.
+and back), as well as system suspend/resume, ACPI lid open, DRM DPMS unblank,
+and framebuffer power-state recovery (polled every 250ms while active on the
+VT), \fBbashmenu\fR automatically repaints \fI/dev/fb0\fR without requiring
+\fBF5\fR.
 .PP
 .B Linux Virtual Console (True TTY) Mouse & Touchpad Support:
 On bare Linux virtual consoles (/dev/tty1\-/dev/tty6), \fBbashmenu\fR,
@@ -877,11 +898,15 @@ Maximum allowed nesting depth for linked external menus and submenus is configur
 (int, default: 16, minimum: 1).
 .PP
 Default \fBuser.*\fR keys in \fIdefaults/bashmenu.yml\fR include \fIuser.units\fR
-(default \fBimperial\fR, configurable between \fBimperial\fR and \fBmetric\fR
+(default \fBmetric\fR, configurable between \fBmetric\fR and \fBimperial\fR
 via Options & Settings -> "Measurement Units [{user.units}]" in
-\fIbashmenu.mnu\fR and honored by \fIvitals.sh\fR and \fIweather.sh\fR after
-CLI flags and \fBBASHMENU_UNITS\fR) and \fIuser.postal_code\fR (used by
-\fIweather.sh\fR and the Weather submenu).
+\fIbashmenu.mnu\fR and honored by \fIvitals\fR, \fIweather\fR, and \fIgpu\fR
+plugins with precedence: CLI flag > \fBBASHMENU_UNITS\fR > \fIuser.units\fR >
+POSIX locale inference (\fILC_ALL\fR/\fILC_MEASUREMENT\fR/\fILANG\fR territory
+\fBUS\fR/\fBLR\fR/\fBMM\fR -> \fBimperial\fR) > \fBmetric\fR; seeded by
+\fIinstall.sh\fR on fresh config/\fB\-\-overwrite\fR and backfilled by
+\fIBashMenuConfig::sanitize()\fR when missing or blank) and
+\fIuser.postal_code\fR (used by \fIweather\fR and the Weather submenu).
 .SS Debug No-Save Mode (-N / --no-save)
 All 7 suite CLIs (\fBbashmenu\fR, \fBbashedit\fR, \fBmenuedit\fR, \fBshortcutedit\fR, \fBthemeedit\fR, \fBbmpager\fR, \fBcheat\fR) accept \fB\-N\fR / \fB\-\-no\-save\fR. It loads configured settings normally (user config, \fB\-\-local\fR, or \fB\-\-repo\fR), exports \fBBASHMENU_NO_SAVE=1\fR so every child app launched from \fBbashmenu\fR inherits it, and blocks all disk writes (configs, themes, menus, shortcuts, notebooks, \fBbashedit\fR files/swaps/personal dictionary, \fBcheat.yml\fR, and bundle export/import) with "Saving is disabled (--no-save mode active)." while allowing in-memory testing.
 .SS Configuration Bundle Export & Import (.zip)
@@ -1418,8 +1443,17 @@ Supported settings:
 .B enabled
 Boolean master switch enabling or disabling wallpaper compositing.
 .TP
+.B type
+Primary background type: "solid" (alias "none"), "image", or "gradient" (inferred from \fIimage\fR, \fIgradient\fR, and \fIenabled\fR when omitted).
+.TP
 .B image
 Path to wallpaper image (PNG, JPG, WEBP, or GIF format). Supports system placeholders like {config_dir}.
+.TP
+.B fallback_image
+Text-mode fallback when \fItype\fR is "image" on non-Kitty/non-/dev/fb0 terminals: empty/"same" (render \fIimage\fR in block mode), "none" (solid background), "gradient" (render \fIgradient\fR), or a custom file path.
+.TP
+.B gradient
+Two-color procedural gradient map with \fBstart\fR (default "#1e293b"), \fBend\fR (default "#0f172a"), \fBdirection\fR ("vertical", "horizontal", "diagonal", or "radial"; default "vertical"), and \fBstyle\fR ("smooth", "dither", "halftone", or "scanlines"; default "smooth").
 .TP
 .B opacity
 Float factor between 0.0 (transparent) and 1.0 (opaque), default 0.35. Lower values blend more theme background tint.
@@ -1475,10 +1509,13 @@ HA Bash Menu runs background plugin scripts asynchronously via self-contained pl
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fIman-roulette\fR, \fIskippy-insult\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, and \fIsys-alerts\fR.
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, and \fIsys-alerts\fR.
+.IP \(bu 2
+.B Plugin Variables (data-* & data-*-valid):
+Plugin fragments may declare configurable variables via HTML5 \fBdata-<name>="<default>"\fR attributes on their root \fB<div>\fR (excluding \fBdata-if\fR). Resolved values (precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR > \fB<div>\fR) are delivered to scripts both via POSIX-shell-quoted \fB{var:<name>}\fR placeholders inside \fB{plugin:...}\fR and as \fBBASHMENU_PLUGIN_<UPPER_SNAKE>\fR environment variables, with immediate cache invalidation when a variable changes. Optional sibling \fBdata-<name>-valid="..."\fR metadata attributes declare choice lists (e.g. \fBcpu,mem\fR or \fBcpu:CPU %,mem:Memory %\fR -> RadioModal + inline stepping) or integer/float ranges (e.g. \fB1..20\fR, \fB0..100:5\fR, \fB0.0..1.0\fR -> inline \fB[-]\fR/\fB[+]\fR steppers + range-validated input) and are hidden from the \fBthemeedit\fR sidebar, \fI(N)\fR badge count, and runtime environment.
 .IP \(bu 2
 .B Per-Theme Overrides (widget-plugins):
-Merged layout/style attributes (from \fB<div>\fR, a collapsed \fB<tbody>\fR, and \fB<object>\fR, excluding \fBid\fR, \fBtype\fR, \fBname\fR, \fBsrc\fR, \fBdata\fR, and \fBwidth\fR) appear in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR and can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR. Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).
+Merged layout/style attributes (from \fB<div>\fR, a collapsed \fB<tbody>\fR, and \fB<object>\fR, excluding \fBid\fR, \fBtype\fR, \fBname\fR, \fBsrc\fR, \fBdata\fR, \fBwidth\fR, and \fBdata-*-valid\fR) appear in \fBthemeedit\fR under \fIWidgets: -> <plugin-id>\fR and can be overridden per theme under \fBwidget-plugins.<id>\fR in \fIbashmenu.themes\fR. Legacy \fIsettings.plugins\fR entries in \fIbashmenu.yml\fR are ignored at runtime (tolerated on load for backwards compatibility).
 .PP
 .B Creating & Embedding a Custom Plugin Bundle:
 Create a folder under \fIplugins/\fR (e.g. \fIplugins/otd/\fR) containing an executable script (\fIplugins/otd/otd.sh\fR) outputting BBCode-formatted text to stdout and a fragment (\fIplugins/otd/otd.html\fR or \fIindex.html\fR), then embed \fB<object type="plugin" name="otd" />\fR in your layout:
@@ -1539,9 +1576,12 @@ execution. Launch them either inside BashMenu via \fB{imarkdown:<path>}\fR,
 macros are blocked by default; opt in from the CLI with \fB--allow-commands\fR
 or from a menu/macro caller with the \fB:allow-commands\fR suffix on
 \fB{info:...}\fR, \fB{imh:...}\fR, or \fB{imarkdown:...}\fR (always blocked
-under \fB--local\fR). Scripts receive
-\fBBASHMENU_FORM_JSON\fR and can drive live SPA updates via \fB--ui-rpc-goto\fR
-and \fB--ui-rpc-set-content\fR. Standalone mode
+under \fB--local\fR). Pass read-only \fB{var:<name>}\fR overrides via repeatable
+\fB--var KEY=VALUE\fR CLI flags or a \fBvars:\fR map on \fIbashmenu.mnu\fR items.
+Scripts receive \fBBASHMENU_FORM_JSON\fR, \fBBASHMENU_VARS_JSON\fR, and
+\fBBASHMENU_VAR_<UPPER_SNAKE>\fR and can drive live SPA updates via
+\fB--ui-rpc-goto\fR and \fB--ui-rpc-set-content\fR. Validate \fB[IMH]\fR
+documents and embedded script blocks with \fBymlcheck --imh\fR. Standalone mode
 preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
 \fB1\fR on Cancel/Esc.

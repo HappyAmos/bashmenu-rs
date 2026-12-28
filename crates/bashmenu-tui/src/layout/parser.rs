@@ -1,8 +1,9 @@
 //! Zero-dependency HTML template parser for BashMenu TUI layouts.
 
 use super::ast::{
-    BodyDef, BorderSpec, CellDef, HrDef, LayoutTemplate, OverflowMode, Padding, RowTemplate,
-    ScrollMode, SectionBorder, SectionDef, SectionKind, SizeSpec,
+    split_attr_tokens, BodyDef, BorderSpec, CellDef, ClockLabelPos, ClockShowTimezone, HrDef,
+    LayoutTemplate, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder,
+    SectionBorderStyle, SectionDef, SectionKind, SizeSpec,
 };
 use bashmenu_core::{extract_html_align, extract_html_dir, html_attr, tokenize_html, HtmlToken};
 use std::fmt;
@@ -112,19 +113,123 @@ fn parse_padding_attr(attrs: &[(String, String)], tag: &str) -> Result<Padding, 
     }
 }
 
-/// Parses an HTML `border` attribute value into a [`SectionBorder`].
-pub(crate) fn parse_section_border(attr: Option<&str>) -> SectionBorder {
-    match attr.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("theme") | Some("true") | Some("1") | Some("box") => SectionBorder::Theme,
-        Some("single") => SectionBorder::Single,
-        Some("double") => SectionBorder::Double,
-        Some("rounded") | Some("round") => SectionBorder::Rounded,
-        Some("top") => SectionBorder::Top,
-        Some("bottom") => SectionBorder::Bottom,
-        Some("left") => SectionBorder::Left,
-        Some("right") => SectionBorder::Right,
-        _ => SectionBorder::None,
+/// Parses a non-empty HTML `border` attribute value into a [`SectionBorder`],
+/// accepting tokens delimited by ASCII whitespace, commas, or semicolons.
+///
+/// Supports full-box styles (`theme`, `single`, `double`, `rounded`, `box`, `all`,
+/// `true`, `1`), explicit edge combinations (`top`, `bottom`, `left`, `right`),
+/// optional style + edge combinations (`double, top, bottom`), and `none`/`false`/`0`.
+pub(crate) fn parse_section_border_str(raw: &str) -> Result<SectionBorder, String> {
+    let mut saw_none = false;
+    let mut saw_all = false;
+    let mut style: Option<SectionBorderStyle> = None;
+    let mut top = false;
+    let mut bottom = false;
+    let mut left = false;
+    let mut right = false;
+    let mut count = 0usize;
+
+    for tok in split_attr_tokens(raw) {
+        count += 1;
+        let lower = tok.to_ascii_lowercase();
+        match lower.as_str() {
+            "none" | "false" | "0" => saw_none = true,
+            "all" | "box" | "true" | "1" => saw_all = true,
+            "theme" => {
+                if let Some(prev) = style {
+                    if prev != SectionBorderStyle::Theme {
+                        return Err(format!("conflicting border styles in '{raw}'"));
+                    }
+                }
+                style = Some(SectionBorderStyle::Theme);
+            }
+            "single" => {
+                if let Some(prev) = style {
+                    if prev != SectionBorderStyle::Single {
+                        return Err(format!("conflicting border styles in '{raw}'"));
+                    }
+                }
+                style = Some(SectionBorderStyle::Single);
+            }
+            "double" => {
+                if let Some(prev) = style {
+                    if prev != SectionBorderStyle::Double {
+                        return Err(format!("conflicting border styles in '{raw}'"));
+                    }
+                }
+                style = Some(SectionBorderStyle::Double);
+            }
+            "rounded" | "round" => {
+                if let Some(prev) = style {
+                    if prev != SectionBorderStyle::Rounded {
+                        return Err(format!("conflicting border styles in '{raw}'"));
+                    }
+                }
+                style = Some(SectionBorderStyle::Rounded);
+            }
+            "top" => top = true,
+            "bottom" => bottom = true,
+            "left" => left = true,
+            "right" => right = true,
+            _ => return Err(format!("unknown border token '{tok}' in '{raw}'")),
+        }
     }
+
+    if count == 0 {
+        return Err(format!("empty border value '{raw}'"));
+    }
+
+    let any_edge = top || bottom || left || right;
+    if saw_none {
+        if saw_all || style.is_some() || any_edge {
+            return Err(format!(
+                "'none' cannot be combined with other border tokens in '{raw}'"
+            ));
+        }
+        return Ok(SectionBorder::None);
+    }
+
+    let resolved_style = style.unwrap_or(SectionBorderStyle::Theme);
+    if saw_all || !any_edge {
+        Ok(SectionBorder::from_edges(
+            resolved_style,
+            true,
+            true,
+            true,
+            true,
+        ))
+    } else {
+        Ok(SectionBorder::from_edges(
+            resolved_style,
+            top,
+            bottom,
+            left,
+            right,
+        ))
+    }
+}
+
+/// Parses an optional HTML `border` attribute on `<tag>` into a [`SectionBorder`],
+/// returning a [`LayoutParseError`] when an explicit attribute contains invalid
+/// or contradictory tokens.
+fn parse_section_border_attr(
+    attrs: &[(String, String)],
+    tag: &str,
+) -> Result<SectionBorder, LayoutParseError> {
+    if let Some(raw) = html_attr(attrs, "border") {
+        parse_section_border_str(raw).map_err(|reason| {
+            LayoutParseError::new(format!("invalid border attribute on <{tag}>: {reason}"))
+        })
+    } else {
+        Ok(SectionBorder::None)
+    }
+}
+
+/// Parses an HTML `border` attribute value into a [`SectionBorder`] without
+/// returning an error (for non-fallible plugin override callers).
+pub(crate) fn parse_section_border(attr: Option<&str>) -> SectionBorder {
+    attr.and_then(|raw| parse_section_border_str(raw).ok())
+        .unwrap_or(SectionBorder::None)
 }
 
 /// Parses an HTML `overflow` attribute into an [`OverflowMode`], returning `None`
@@ -441,7 +546,7 @@ pub fn parse_layout_template_with_dirs(
                         visible_siblings: html_attr(&attrs, "visible-siblings")
                             .or_else(|| html_attr(&attrs, "siblings"))
                             .and_then(|v| v.trim().parse::<usize>().ok()),
-                        border: parse_section_border(html_attr(&attrs, "border")),
+                        border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
@@ -485,7 +590,7 @@ pub fn parse_layout_template_with_dirs(
                         wrap: None,
                         item_width: None,
                         visible_siblings: None,
-                        border: parse_section_border(html_attr(&attrs, "border")),
+                        border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
@@ -527,7 +632,7 @@ pub fn parse_layout_template_with_dirs(
                             wrap: None,
                             item_width: None,
                             visible_siblings: None,
-                            border: parse_section_border(html_attr(&attrs, "border")),
+                            border: parse_section_border_attr(&attrs, &tag)?,
                             padding: parse_padding_attr(&attrs, &tag)?,
                             align: extract_html_align(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
@@ -628,7 +733,7 @@ pub fn parse_layout_template_with_dirs(
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                         active_token: non_empty_attr(&attrs, "active-token"),
-                        border: parse_section_border(html_attr(&attrs, "border")),
+                        border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         title: non_empty_attr(&attrs, "title"),
                         src: non_empty_attr(&attrs, "src"),
@@ -670,6 +775,7 @@ pub fn parse_layout_template_with_dirs(
                         let plugin_ref = non_empty_attr(&attrs, "name")
                             .or_else(|| non_empty_attr(&attrs, "src"))
                             .or(obj_data);
+                        let _ = parse_section_border_attr(&attrs, "object")?;
                         let _ = parse_padding_attr(&attrs, "object")?;
                         if let Some(ref_name) = plugin_ref {
                             if let Some((mut sec, mut meta)) = load_and_parse_plugin_fragment(
@@ -726,7 +832,7 @@ pub fn parse_layout_template_with_dirs(
                     let obj_token = non_empty_attr(&attrs, "token")
                         .or_else(|| non_empty_attr(&attrs, "color-token"));
                     let obj_active_token = non_empty_attr(&attrs, "active-token");
-                    let obj_border = parse_section_border(html_attr(&attrs, "border"));
+                    let obj_border = parse_section_border_attr(&attrs, "object")?;
                     let obj_padding = parse_padding_attr(&attrs, "object")?;
                     let obj_title = non_empty_attr(&attrs, "title");
                     let obj_id = non_empty_attr(&attrs, "id");
@@ -737,10 +843,39 @@ pub fn parse_layout_template_with_dirs(
                     let obj_tint_color = non_empty_attr(&attrs, "tint-color");
                     let mut obj_attrs = std::collections::BTreeMap::new();
                     for key in [
-                        "font", "style", "text", "format", "seconds", "blink", "date", "timezone",
+                        "font",
+                        "style",
+                        "text",
+                        "format",
+                        "seconds",
+                        "blink",
+                        "date",
+                        "timezone",
+                        "label",
+                        "show-timezone",
+                        "label-pos",
                     ] {
                         if let Some(val) = html_attr(&attrs, key) {
                             obj_attrs.insert(key.to_string(), val.to_string());
+                        }
+                    }
+                    if obj_type
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("clock"))
+                    {
+                        if let Some(raw_pos) = obj_attrs.get("label-pos") {
+                            if ClockLabelPos::parse(raw_pos).is_none() {
+                                return Err(LayoutParseError::new(format!(
+                                    "invalid label-pos attribute on <object type=\"clock\">: '{raw_pos}' (expected inline, top, bottom, left, right, start, or end)"
+                                )));
+                            }
+                        }
+                        if let Some(raw_show_tz) = obj_attrs.get("show-timezone") {
+                            if ClockShowTimezone::parse(raw_show_tz).is_none() {
+                                return Err(LayoutParseError::new(format!(
+                                    "invalid show-timezone attribute on <object type=\"clock\">: '{raw_show_tz}' (expected auto, true, or false)"
+                                )));
+                            }
                         }
                     }
 
@@ -1084,7 +1219,7 @@ pub fn parse_layout_template_with_dirs(
                         visible_siblings: html_attr(&attrs, "visible-siblings")
                             .or_else(|| html_attr(&attrs, "siblings"))
                             .and_then(|v| v.trim().parse::<usize>().ok()),
-                        border: parse_section_border(html_attr(&attrs, "border")),
+                        border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
@@ -2731,5 +2866,196 @@ mod tests {
         // R1 takes rows 0..=2 (top border, content, bottom border), R2 starts at y=3 with top pad 1 -> y=4
         assert_eq!(multi_buf[(1, 4)].symbol(), "R");
         assert_eq!(multi_buf[(2, 4)].symbol(), "2");
+    }
+
+    #[test]
+    fn multi_edge_borders_and_unified_delimiters_parse_and_render() {
+        // Space, comma, comma+space, and semicolon delimiters all work for padding
+        let expected_pad = Padding {
+            top: 1,
+            right: 2,
+            bottom: 0,
+            left: 2,
+        };
+        assert_eq!(Padding::parse("1 2 0 2"), Some(expected_pad));
+        assert_eq!(Padding::parse("1,2,0,2"), Some(expected_pad));
+        assert_eq!(Padding::parse("1, 2, 0, 2"), Some(expected_pad));
+        assert_eq!(Padding::parse("1; 2; 0; 2;"), Some(expected_pad));
+        assert_eq!(Padding::parse("1, 2, 3"), None);
+
+        // Multi-edge borders with space, comma, comma+space, and semicolon delimiters
+        assert_eq!(
+            parse_section_border_str("top bottom"),
+            Ok(SectionBorder::Edges {
+                style: SectionBorderStyle::Theme,
+                top: true,
+                bottom: true,
+                left: false,
+                right: false,
+            })
+        );
+        assert_eq!(
+            parse_section_border_str("top,bottom,right"),
+            Ok(SectionBorder::Edges {
+                style: SectionBorderStyle::Theme,
+                top: true,
+                bottom: true,
+                left: false,
+                right: true,
+            })
+        );
+        assert_eq!(
+            parse_section_border_str("double; top; left;"),
+            Ok(SectionBorder::Edges {
+                style: SectionBorderStyle::Double,
+                top: true,
+                bottom: false,
+                left: true,
+                right: false,
+            })
+        );
+        // All four edges canonicalize to full-box variants
+        assert_eq!(
+            parse_section_border_str("top, bottom, left, right"),
+            Ok(SectionBorder::Theme)
+        );
+        assert_eq!(
+            parse_section_border_str("rounded; top; bottom; left; right"),
+            Ok(SectionBorder::Rounded)
+        );
+        // Invalid or contradictory values fail validation instead of silently becoming None
+        assert!(parse_section_border_str("top, botom").is_err());
+        assert!(parse_section_border_str("none, top").is_err());
+        assert!(parse_section_border_str("single, double, top").is_err());
+        assert!(parse_section_border_str(" , ; ").is_err());
+
+        // HTML layout validation rejects bad border attributes
+        let bad_html = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="menu" border="top, bogustoken">
+              <tr data-for="item"><td data-slot="label"></td></tr>
+            </tbody>
+        </table></body></html>"#;
+        let err = validate_menu_layout_html("bad-border", bad_html).unwrap_err();
+        assert!(err.message.contains("invalid border attribute"));
+
+        // Valid multi-edge border + comma-delimited padding parses and renders corners + tees
+        let good_html = r#"<!DOCTYPE html><html><body><table width="100%" height="100%">
+            <tbody id="menu" border="top, bottom, right" padding="1, 2, 0, 2">
+              <tr data-for="item"><td data-slot="label"></td></tr>
+            </tbody>
+        </table></body></html>"#;
+        let tpl = validate_menu_layout_html("multi-edge", good_html).unwrap();
+        let sec = &tpl.body.sections[0];
+        assert_eq!(
+            sec.border,
+            SectionBorder::Edges {
+                style: SectionBorderStyle::Theme,
+                top: true,
+                bottom: true,
+                left: false,
+                right: true,
+            }
+        );
+        assert_eq!(sec.padding, expected_pad);
+
+        // Render check: top + bottom + right draws ┐ and ┘ corners and insets by (0,1,1,1)
+        let styles = crate::ResolvedThemeStyles::default();
+        let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 6, 4));
+        let inner = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 0, 6, 4),
+            sec.border,
+            &styles,
+            &mut buf,
+        );
+        assert_eq!(inner, ratatui::layout::Rect::new(0, 1, 5, 2));
+        assert_eq!(buf[(0, 0)].symbol(), "─");
+        assert_eq!(buf[(5, 0)].symbol(), "┐");
+        assert_eq!(buf[(5, 1)].symbol(), "│");
+        assert_eq!(buf[(5, 3)].symbol(), "┘");
+        assert_eq!(buf[(0, 3)].symbol(), "─");
+
+        // Plugin <object type="plugin" border="top, botom" /> must fail validation too
+        let bad_plugin_html = r#"<!DOCTYPE html><html><body><table>
+            <tbody id="menu"><tr data-for="item"><td data-slot="label"></td></tr></tbody>
+            <tbody id="plugins"><tr><td>
+                <object type="plugin" name="nonexistent" border="top, botom" />
+            </td></tr></tbody>
+        </table></body></html>"#;
+        let plugin_err =
+            validate_menu_layout_html("bad-plugin-border", bad_plugin_html).unwrap_err();
+        assert!(plugin_err.message.contains("invalid border attribute"));
+
+        // Multi-row <tbody> with a cell having border="top, bottom" must not clip/overwrite its bottom border
+        let multi_edge_html = r#"
+        <html><body><table>
+          <tbody>
+            <tr><td border="top, bottom">R1</td></tr>
+            <tr><td>R2</td></tr>
+          </tbody>
+        </table></body></html>"#;
+        let multi_edge_tpl =
+            parse_layout_template_with_dirs("multi_edge_row", multi_edge_html, None, None).unwrap();
+        let mut multi_edge_buf =
+            ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 8, 5));
+        crate::layout::render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 8, 5),
+            &multi_edge_tpl.body.sections[0],
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut multi_edge_buf,
+        );
+        assert_eq!(multi_edge_buf[(0, 0)].symbol(), "─");
+        assert_eq!(multi_edge_buf[(0, 1)].symbol(), "R");
+        assert_eq!(multi_edge_buf[(0, 2)].symbol(), "─");
+        assert_eq!(multi_edge_buf[(0, 3)].symbol(), "R");
+        assert_eq!(multi_edge_buf[(1, 3)].symbol(), "2");
+
+        // Edges corner flush inside a Theme outer box must NOT stamp bogus tees outside the corner
+        let mut box_buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 8, 6));
+        let outer_inner = crate::layout::render_section_border_box(
+            ratatui::layout::Rect::new(0, 0, 8, 6),
+            SectionBorder::Theme,
+            &styles,
+            &mut box_buf,
+        );
+        let scope = crate::layout::VerticalBorderSpanScope::begin();
+        crate::layout::render_section_border_box(
+            outer_inner,
+            SectionBorder::Edges {
+                style: SectionBorderStyle::Theme,
+                top: true,
+                bottom: false,
+                left: true,
+                right: false,
+            },
+            &styles,
+            &mut box_buf,
+        );
+        scope.finish(&mut box_buf, &styles.borders);
+        // Left outer wall next to ┌ stays │ (not ├), top outer wall above ┌ stays ─ (not ┬)
+        assert_eq!(box_buf[(0, 1)].symbol(), "│");
+        assert_eq!(box_buf[(1, 0)].symbol(), "─");
+        // Open right end of top edge connects to right outer wall as ┤; open bottom end of left edge connects to bottom wall as ┴
+        assert_eq!(box_buf[(7, 1)].symbol(), "┤");
+        assert_eq!(box_buf[(1, 5)].symbol(), "┴");
+        assert_eq!(box_buf[(1, 1)].symbol(), "┌");
+
+        // 1x1, 1x3, and 3x1 tiny rects do not panic
+        for (w, h) in [(1, 1), (1, 3), (3, 1)] {
+            let mut tiny = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, w, h));
+            let _ = crate::layout::render_section_border_box(
+                ratatui::layout::Rect::new(0, 0, w, h),
+                SectionBorder::Edges {
+                    style: SectionBorderStyle::Double,
+                    top: true,
+                    bottom: true,
+                    left: true,
+                    right: false,
+                },
+                &styles,
+                &mut tiny,
+            );
+        }
     }
 }

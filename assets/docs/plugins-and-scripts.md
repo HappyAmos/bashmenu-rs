@@ -37,16 +37,17 @@
 | `sso-ssh.sh` | Automates Ed25519 SSH key generation and passwordless login setup. |
 | `system_update.sh` | Package update wrapper for `apt`, `dnf`, `pacman`, `pkg`, and `brew`. |
 | `temp.sh` | CPU and server temperature reporter (supports `-f` / `--fahrenheit`). |
-| `terminal_radar.sh` | Terminal weather radar viewer. |
+| `terminal_radar.sh` | Terminal weather radar viewer (no terminfo dependency: uses `\033[H\033[2J` and `stty size`; runs via `exec_mode: kitty_console` in the default menu). |
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux (pure POSIX `awk` reads `settings.browser` with no `python3`/`PyYAML`; `--tty` prefers `terminal-browser`, `brow6el`, and `carbonyl` before `www-browser` and text-only browsers). |
 
-### Non-Destructive Updates (Scripts, Templates, Layouts, and Plugins)
+### Non-Destructive Updates (Scripts, Templates, Layouts, Plugins, and IMH)
 
 `install.sh` never silently overwrites existing files in
 `~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`,
-`~/.config/bashmenu/layouts/`, or `~/.config/bashmenu/plugins/` (including
-during `--binaries-only`, `bm --update --nightly --force-binary`, or
+`~/.config/bashmenu/layouts/`, `~/.config/bashmenu/plugins/`, or
+`~/.config/bashmenu/imh/` (including during `--binaries-only`,
+`bm --update --nightly --force-binary`, or
 `bm --update --testing --force-binary`). It records upstream file hashes in
 `.upstream-hashes` inside each directory (recursively for `plugins/`, setting
 `+x` on `*.sh`) and copies new files automatically. When an upstream file
@@ -55,11 +56,48 @@ differs from your installed copy, `install.sh` stages the new version under
 replacing your file.
 
 Run `./install.sh` (or `bm --update`, or `get.sh`) with `--update-scripts`,
-`--update-templates`, `--update-layouts`, or `--update-plugins` to install
-staged upstream updates for that directory. Any locally modified or untracked
-copy is backed up to `<file>.bak` before replacement. Passing `--overwrite` to
-`install.sh` or `get.sh` replaces all config files after saving a `.zip` backup
-first.
+`--update-templates`, `--update-layouts`, `--update-plugins`, or `--update-imh`
+to install staged upstream updates for that directory. Any locally modified or
+untracked copy is backed up to `<file>.bak` before replacement. Passing
+`--overwrite` to `install.sh` or `get.sh` replaces all config files after
+saving a `.zip` backup first.
+
+### Script Dependency Headers (`# DEPENDENCIES:`)
+
+All `.sh` scripts in the repository (`defaults/scripts/*.sh`,
+`defaults/plugins/*/*.sh`, and root `*.sh`) declare runtime tool requirements
+using a `# DEPENDENCIES:` header in their leading comment block, plus an
+optional `# OPTIONAL:` header for nice-to-have integrations:
+
+```bash
+#!/usr/bin/env bash
+# ==============================================================================
+# SCRIPT: my_tool.sh
+# DESCRIPTION: Short summary of what the script does.
+# DEPENDENCIES:
+#   curl, jq
+# OPTIONAL:    python3
+# ==============================================================================
+```
+
+Use `none` or comma-separated `tool[:min_version]` entries on the same line or
+on `#   ` continuation lines directly beneath `# DEPENDENCIES:`. Scanning stops
+at the next `# KEY:` line (such as `# OPTIONAL:`), a `# ===...` divider line,
+or the first non-comment, non-blank line. Tool names must match
+`[A-Za-z0-9][A-Za-z0-9._+-]*`.
+
+At the end of `./install.sh`, the installer parses `# DEPENDENCIES:` across
+`defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` (currently discovering
+`chafa`, `curl`, `git`, and `jq` with "used by" attribution) and checks each
+tool with `command -v`. Missing tools display `[!]` (along with any declared
+minimum version hint, without enforcing version comparisons) and trigger an
+individual `[y/N]` prompt using the detected package manager (`termux-pkg`,
+`apt-get`, `dnf`, `pacman`, `zypper`, `apk`, `brew`, `freebsd-pkg`,
+`pkg_add`, or `xbps-install`, using root, `sudo`, or `doas` when needed, and
+running `apt-get update` once on Debian/Ubuntu). `# OPTIONAL:` entries are
+informational only and are not prompted. Pass `--no-deps` to skip this check
+and wizard (`--binaries-only` skips it automatically; non-interactive runs
+print a manual install command without prompting).
 
 ---
 
@@ -119,7 +157,10 @@ Menu items and shortcuts support four subprocess execution modes:
 2. **bm-kitty Console Mode (`execution_mode: kitty_console`, badge `[KTY]`):**
    Passes through natively on Kitty, Ghostty, and WezTerm, or automatically
    runs the `/dev/fb0` Kitty Graphics Protocol terminal wrapper on bare Linux
-   TTYs. Also available standalone via `bm-kitty`.
+   TTYs. On `/dev/fb0`, it resolves child PTY `$TERM` against installed terminfo
+   (`xterm-kitty` -> `xterm-256color` -> `xterm`) and honors DEC `?2026`
+   synchronized output (`250ms` timeout) for tear-free frame swaps. Also
+   available standalone via `bm-kitty`.
 3. **Streaming Mode (`execution_mode: streaming` or `stream: true`):**
    Runs the command in the background and streams stdout/stderr live inside a
    floating `StreamOutputModal` popup.
@@ -191,6 +232,7 @@ legacy flat `plugins/<name>.html` fallback).
 
    ```bash
    #!/usr/bin/env bash
+   # DEPENDENCIES: none
    UPTIME=$(uptime -p | sed 's/up //')
    echo "[b]System Uptime:[/b] [color=cyan]${UPTIME}[/color]"
    ```
@@ -232,7 +274,41 @@ legacy flat `plugins/<name>.html` fallback).
    <object type="plugin" name="my_plugin" />
    ```
 
-### Bundled Plugin Bundles (`defaults/plugins/`, 12 total)
+<a id="plugin-variables"></a>
+### Plugin Variables (`data-*` & `data-*-valid`)
+
+Declare configurable plugin parameters as HTML5 `data-<name>="..."` attributes
+on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
+
+```html
+<div id="top-procs" height="auto" token="text" refresh="10"
+     data-limit="4" data-limit-valid="1..20"
+     data-sort="cpu" data-sort-valid="cpu,mem">
+  <p>{plugin:{plugin_dir}/top-procs.sh --limit {var:limit} --sort {var:sort}}</p>
+</div>
+```
+
+- **How values reach your script:** BashMenu resolves each variable using
+  `widget-plugins.<id>` (theme) > `<object type="plugin" ... />` (layout) >
+  fragment `<div>` default, invalidating the plugin cache immediately on
+  change. Values are delivered in two ways:
+  1. `{var:<name>}` inside `{plugin:...}` (POSIX single-quote escaped; defaults
+     to `''` when unset).
+  2. `BASHMENU_PLUGIN_<UPPER_SNAKE>` environment variables (lowercase variable
+     name without `data-`, hyphens converted to `_`, uppercased).
+- **Optional `data-<name>-valid` constraints:** Add a sibling
+  `data-<name>-valid="..."` attribute to constrain editing in `themeedit`.
+  These metadata attributes are hidden from the `themeedit` sidebar, the `(N)`
+  badge count, and the runtime environment:
+  - **Choice list (`"cpu,mem"` or `"cpu:CPU %,mem:Memory %"`):** Opens
+    `RadioModal` on `Enter` and supports inline `[-]` / `[+]` cycling.
+  - **Integer range (`"1..20"`, `"0..100:5"`, `"-10..10:2"`):** Inline `[-]` /
+    `[+]` stepping plus a range-validated `InputModal` (default step `1`).
+  - **Float range (`"0.0..1.0"`, `"0.0..1.0:0.25"`):** Inline `[-]` / `[+]`
+    stepping plus a range-validated `InputModal` (default step inferred from
+    decimal precision).
+
+### Bundled Plugin Bundles (`defaults/plugins/`, 14 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 `<name>.sh`:
@@ -240,17 +316,19 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | Bundle | Refresh | Config / Notes |
 | :--- | :--- | :--- |
 | `otd` | `3600`s | Random "On This Day" historical event from `today.zenquotes.io`. |
-| `vitals` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp (honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `metric`). |
-| `weather` | `1800`s | Open-Meteo current conditions and daily high/low (`lat,lon` -> ZIP/postal -> IP fallback; honors `--imperial`/`-f`, `--metric`/`-c`, `BASHMENU_UNITS`, `user.units`; fallback `imperial`). |
+| `vitals` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp (CLI flag > `BASHMENU_UNITS` > `user.units` > locale `US`/`LR`/`MM` -> `imperial` > `metric`). |
+| `weather` | `1800`s | Open-Meteo current conditions and daily high/low (`lat,lon` -> ZIP/postal -> IP fallback; CLI flag > `BASHMENU_UNITS` > `user.units` > locale `US`/`LR`/`MM` -> `imperial` > `metric`). |
+| `memory` | `5`s | Zero-dep cross-platform RAM, page cache, and swap usage bars (8-cell green/yellow/red RAM & Swap bars + cyan Cache bar; Linux `/proc/meminfo`, macOS `sysctl`/`vm_stat`, `free -m` fallback). |
+| `gpu` | `5`s | Zero-required-dep GPU utilization, VRAM, and temperature monitor (NVIDIA `nvidia-smi`, AMD/Intel Linux `/sys/class/drm` sysfs with optional `lspci`, macOS `ioreg`, headless fallback; honors unified `user.units` / locale precedence for `°C`/`°F`). |
 | `man-roulette` | `3600`s | Random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
-| `skippy-insult` | `1800`s | Rotating Skippy the Magnificent roast adapted to the host OS. |
-| `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`user.git_dirs`, default `~/github`; `--dirs`, `--max` default `6`). |
-| `watchdog` | `15`s | Local TCP port and systemd/process health pills (`user.watchdog_targets` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`, or `BASHMENU_WATCHDOG_TARGETS`; `--targets`). |
-| `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`user.peers_hosts`; `--hosts`, `--max-ts` default `6`). |
-| `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`user.storage_limit`, default `5`; `--limit`). |
-| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`user.top_procs_limit`, default `4`; `--limit`). |
-| `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`user.notes_digest_file`, `user.notes_digest_note` default `Testing Checklist`, `user.notes_digest_limit` default `4`; `--file`, `--note`, `--limit`). |
-| `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `user.sys_alerts_limit`, default `3`; `--limit`). |
+| `sys-info` | `3600`s | Zero-dep cross-platform OS/distro, kernel + architecture, shell, editor (`$VISUAL`/`$EDITOR`), and `$TERM` summary. |
+| `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`data-dirs="~/github"`, `data-max="6"`, `data-max-valid="1..20"`). |
+| `watchdog` | `15`s | Local TCP port and systemd/process health pills (`data-targets="ssh:22,docker:svc,tailscaled:svc"` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`). |
+| `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`data-hosts=""`, `data-max-ts="6"`, `data-max-ts-valid="1..20"`). |
+| `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`data-limit="5"`, `data-limit-valid="1..20"`). |
+| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`--sort cpu\|mem`, with `memory`/`ram`/`rss` sorting by exact integer RSS KiB; dimmed `CPU     MEM      RAM  PROCESS` header, zero-padded `%05.1f%%`/`%04.1f%%` and fixed-width `K`/`M`/`G`/`T` RSS columns; `data-limit="4"`, `data-limit-valid="1..20"`, `data-sort="cpu"`, `data-sort-valid="cpu,mem"`). |
+| `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
+| `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `data-limit="3"`, `data-limit-valid="1..15"`). |
 
 > **Note:** Built-in menu layouts embed `<object type="plugin" name="otd" />`
 > (and `menu-clock.html`, `menu-split.html`, and `menu-dashboard.html` embed

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-28
+
+### Added
+- feat(exp): multi-edge borders, clock timezone labels, directional nav, and layout/theme updates (#269)
+- feat(imh,ymlcheck): add {var:<name>} IMH parameters and ymlcheck --imh polyglot validator (#268)
+- feat(imh,macros): move IMH docs to defaults/imh, add --update-imh and live directory placeholders (#266)
+- feat(imh,fb0,bm-kitty): bare-TTY wake/sync fixes, IMH BBCode & auto-refresh, and dashboard experiments (#265)
+- feat(exp): procedural gradients, text-mode wallpaper fallback, and HTML5 data-* plugin variables (#264)
+- feat(plugins,core,install): metric-default locale units, memory/gpu plugins, top-procs alignment, and theme updates (#263)
+- feat(install,scripts): enforce # DEPENDENCIES headers and dynamic dependency wizard (#262)
+- feat(plugins,layout,cheat): sys-info plugin, 4-way border crosses, and cheat.sh timeouts (#261)
+
+### Changed
+- docs(roadmap): refresh v0.1.20 baseline, remove retired plugin registry section, and update XDG dirs (#267)
+- chore(sync): sync v0.1.20 release bump to dev (#260)
+
 ## [0.1.20] - 2026-12-25
 
 ### Added
@@ -587,7 +603,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.20...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.21...HEAD
+[0.1.21]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.17...v0.1.18

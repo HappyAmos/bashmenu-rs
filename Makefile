@@ -2,19 +2,20 @@
 # Makefile for BashMenu-RS
 # ==============================================================================
 
-.PHONY: all help check test fmt fmt-fix clippy shellcheck verify build release install clean locale-check
+.PHONY: all help check test fmt fmt-fix clippy shellcheck verify build release install clean locale-check ymlcheck
 
 all: help
 
 help:
 	@echo "BashMenu-RS Developer Task Runner"
 	@echo "================================="
-	@echo "  make check        - Run formatting, clippy, shellcheck, and locale checks"
-	@echo "  make verify       - Run full pre-commit verification suite (fmt, clippy, tests, shellcheck, locales)"
+	@echo "  make check        - Run formatting, clippy, shellcheck, and bundled ymlcheck suite"
+	@echo "  make verify       - Run full pre-commit verification suite (fmt, clippy, shellcheck, ymlcheck, test)"
 	@echo "  make test         - Run all workspace unit and integration tests"
 	@echo "  make fmt          - Check formatting (or 'make fmt-fix' to format in-place)"
 	@echo "  make clippy       - Run clippy linter with '-D warnings'"
 	@echo "  make shellcheck   - Run shellcheck on all shell scripts"
+	@echo "  make ymlcheck     - Validate all bundled defaults, layouts, IMH docs, and locales"
 	@echo "  make locale-check - Validate all locale YAML files for 100% key parity"
 	@echo "  make build        - Compile all workspace binaries in debug mode"
 	@echo "  make release      - Compile all workspace binaries in release mode"
@@ -39,9 +40,21 @@ test:
 locale-check:
 	cargo run -p ymlcheck-cli -- -l locales/*.yml
 
-check: fmt clippy shellcheck locale-check
+ymlcheck:
+	cargo build -p ymlcheck-cli
+	cargo run -q -p ymlcheck-cli -- -c defaults/bashmenu.yml
+	cargo run -q -p ymlcheck-cli -- -m defaults/bashmenu.mnu
+	cargo run -q -p ymlcheck-cli -- -t defaults/bashmenu.themes
+	cargo run -q -p ymlcheck-cli -- -s defaults/shortcuts.yml
+	cargo run -q -p ymlcheck-cli -- -n defaults/notes.yml
+	cargo run -q -p ymlcheck-cli -- --cheat defaults/cheat.yml
+	cargo run -q -p ymlcheck-cli -- -l locales/*.yml
+	cargo run -q -p ymlcheck-cli -- --layout defaults/layouts/*.html
+	cargo run -q -p ymlcheck-cli -- --imh defaults/imh/*.md defaults/imh/*.html
 
-verify: fmt clippy shellcheck locale-check test
+check: fmt clippy shellcheck ymlcheck
+
+verify: fmt clippy shellcheck ymlcheck test
 	@echo "All pre-commit verification checks passed successfully!"
 
 build:

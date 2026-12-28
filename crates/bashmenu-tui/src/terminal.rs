@@ -314,9 +314,10 @@ impl TerminalGuard {
         }
     }
 
-    /// Checks whether a `/dev/fb0` Linux VT switch has returned to this
-    /// terminal's VT (e.g. `tty1` -> `tty7` -> `tty1`). When `true`, clears
-    /// cached buffers so the caller's next `draw()` repaints the full screen.
+    /// Checks whether a `/dev/fb0` Linux VT switch returned to this terminal's
+    /// VT (e.g. `tty1` -> `tty7` -> `tty1`) or the display/host woke from lid
+    /// close, DPMS/console blanking, or suspend. When `true`, clears cached
+    /// buffers so the caller's next `draw()` repaints the full screen.
     pub fn poll_vt_switch_returned(&mut self) -> bool {
         let returned = self
             .fb_device

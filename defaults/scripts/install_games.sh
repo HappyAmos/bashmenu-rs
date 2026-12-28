@@ -5,6 +5,7 @@
 #              system's native package manager (apt, dnf, pacman, pkg, or brew).
 # USAGE:       install_games.sh
 # OPTIONS:     None.
+# DEPENDENCIES: none
 # ==============================================================================
 
 games=(

@@ -5,6 +5,8 @@
 #              Useful for fetching API keys or tokens securely.
 # USAGE:       get_api_key.sh [options] <filename>
 # OPTIONS:     -h, --help        Show usage information and exit.
+# DEPENDENCIES: none
+# OPTIONAL:    ssh
 # ==============================================================================
 
 SERVER="${BASHMENU_KEY_SERVER:-myserver.lan}"
