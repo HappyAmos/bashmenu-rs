@@ -91,7 +91,7 @@ support, localization, and layout flexibility:
   modal layout families (7 app + 12 modal in `defaults/layouts/*.html`),
   refine `data-slot` and `<object>` ergonomics, and strengthen `ymlcheck -H`
   authoring feedback. See [HTML Layouts Reference](assets/docs/layouts.md).
-- **Background countdown timer alerts during child processes:** Keep a
+- **Background countdown timer alerts during child processes *(Completed)*:** Keep a
   lightweight sleeper thread in `bashmenu` for active `{clock}` countdown
   timers so local audio chimes (and optional desktop notifications) fire right
   on time even while `bashmenu` is suspended waiting on companion tools

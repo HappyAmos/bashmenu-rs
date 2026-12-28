@@ -649,6 +649,21 @@ impl ImhInPlaceRunMode {
     }
 }
 
+/// Arms the scoped background countdown timer alarm guard on the currently
+/// active [`bashmenu_tui::ClockRuntimeState`] (whether stored in
+/// `clock_runtime` or currently open inside `ActiveModal::Clock`) for the
+/// duration of a blocking child process or `/dev/fb0` console command.
+fn arm_clock_alarm_for_child<'a>(
+    active_modal: &'a mut ActiveModal,
+    clock_runtime: &'a mut bashmenu_tui::ClockRuntimeState,
+) -> bashmenu_tui::BackgroundTimerAlarmGuard<'a> {
+    let state = match active_modal {
+        ActiveModal::Clock(m) => &mut m.state,
+        _ => clock_runtime,
+    };
+    state.arm_background_alarm(t!("clock.title"), t!("clock.timer_done"))
+}
+
 /// Lazily parks the visible `ActiveModal::InteractiveForm` into `suspended_interactive_form`
 /// when an in-place `ManualAction` script requests an interactive `RpcParam` or `RpcMessage`.
 fn suspend_in_place_manual_action(
@@ -2303,17 +2318,22 @@ fn main() -> Result<()> {
         }
 
         // Background & modal Clock / Stopwatch / Timer tick + completion alert
-        let (timer_finished, timer_muted) = match active_modal {
-            ActiveModal::Clock(ref mut m) => (m.state.poll_timer_finished(), m.state.sound_muted),
-            _ => (
-                clock_runtime.poll_timer_finished(),
-                clock_runtime.sound_muted,
-            ),
+        let (timer_finished, timer_muted, timer_bg_fired) = match active_modal {
+            ActiveModal::Clock(ref mut m) => {
+                let finished = m.state.poll_timer_finished();
+                let bg_fired = finished && m.state.take_background_audio_fired();
+                (finished, m.state.sound_muted, bg_fired)
+            }
+            _ => {
+                let finished = clock_runtime.poll_timer_finished();
+                let bg_fired = finished && clock_runtime.take_background_audio_fired();
+                (finished, clock_runtime.sound_muted, bg_fired)
+            }
         };
         if timer_finished {
             let title = t!("clock.title");
             let message = t!("clock.timer_done");
-            bashmenu_tui::trigger_timer_alert(&title, &message, timer_muted);
+            bashmenu_tui::trigger_timer_alert_ex(&title, &message, timer_muted, timer_bg_fired);
             toast_rack.add(ToastNotification {
                 message,
                 title: Some(title),
@@ -2531,21 +2551,25 @@ fn main() -> Result<()> {
                         let use_fb_kitty = is_kitty_console
                             && guard.has_framebuffer()
                             && bashmenu_tui::should_use_fb_kitty_console(true);
-                        if use_fb_kitty {
-                            if let Some(fb) = guard.framebuffer_mut() {
-                                let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
-                                    &cmd,
-                                    None,
-                                    fb,
-                                    styles.background,
-                                );
-                                fb.invalidate_cache();
+                        {
+                            let _timer_alarm =
+                                arm_clock_alarm_for_child(&mut active_modal, &mut clock_runtime);
+                            if use_fb_kitty {
+                                if let Some(fb) = guard.framebuffer_mut() {
+                                    let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
+                                        &cmd,
+                                        None,
+                                        fb,
+                                        styles.background,
+                                    );
+                                    fb.invalidate_cache();
+                                }
+                            } else {
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let _ = Command::new("sh").arg("-c").arg(&cmd).status();
+                                    Ok(())
+                                });
                             }
-                        } else {
-                            let _ = guard.suspend_keep_alt(|| {
-                                let _ = Command::new("sh").arg("-c").arg(&cmd).status();
-                                Ok(())
-                            });
                         }
                         last_interaction = Instant::now();
                         pending_transition = true;
@@ -3081,13 +3105,17 @@ fn main() -> Result<()> {
                                         menu_view.render(f.area(), f.buffer_mut());
                                     });
                                 }
-                                let _ = guard.suspend(|| {
-                                    let mut cmd = Command::new(&editor_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    cmd.arg(&temp_file);
-                                    let _ = cmd.status();
-                                    Ok(())
-                                });
+                                {
+                                    let _timer_alarm = clock_runtime
+                                        .arm_background_alarm(t!("clock.title"), t!("clock.timer_done"));
+                                    let _ = guard.suspend(|| {
+                                        let mut cmd = Command::new(&editor_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        cmd.arg(&temp_file);
+                                        let _ = cmd.status();
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 pending_transition = true;
 
@@ -5093,16 +5121,22 @@ fn main() -> Result<()> {
                                         menu_view.render(f.area(), f.buffer_mut());
                                     });
                                 }
-                                let _ = guard.suspend_keep_alt(|| {
-                                    let mut cmd = Command::new(&pager_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    cmd.arg("--markdown").arg("--remote-images");
-                                    if !active_theme_name.trim().is_empty() {
-                                        cmd.arg("--theme").arg(&active_theme_name);
-                                    }
-                                    let _ = cmd.arg(&doc_path).status();
-                                    Ok(())
-                                });
+                                {
+                                    let _timer_alarm = arm_clock_alarm_for_child(
+                                        &mut active_modal,
+                                        &mut clock_runtime,
+                                    );
+                                    let _ = guard.suspend_keep_alt(|| {
+                                        let mut cmd = Command::new(&pager_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        cmd.arg("--markdown").arg("--remote-images");
+                                        if !active_theme_name.trim().is_empty() {
+                                            cmd.arg("--theme").arg(&active_theme_name);
+                                        }
+                                        let _ = cmd.arg(&doc_path).status();
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 pending_transition = true;
                             } else {
@@ -5225,12 +5259,18 @@ fn main() -> Result<()> {
                                     menu_view.render(f.area(), f.buffer_mut());
                                 });
                             }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&editor_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                let _ = cmd.status();
-                                Ok(())
-                            });
+                            {
+                                let _timer_alarm = arm_clock_alarm_for_child(
+                                    &mut active_modal,
+                                    &mut clock_runtime,
+                                );
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&editor_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    let _ = cmd.status();
+                                    Ok(())
+                                });
+                            }
                             last_interaction = Instant::now();
                             pending_transition = true;
                             pending_action = Some(MenuAction::Reload);
@@ -5258,22 +5298,28 @@ fn main() -> Result<()> {
                                     menu_view.render(f.area(), f.buffer_mut());
                                 });
                             }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&menuedit_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                cmd.arg("-f").arg(&target_menu_path);
-                                if !path_str.is_empty() {
-                                    cmd.arg("--select-path").arg(&path_str);
-                                }
-                                if let Some(ref t) = sel_title {
-                                    cmd.arg("--select-title").arg(t);
-                                }
-                                if !title_chain.is_empty() {
-                                    cmd.arg("--title-chain").arg(&title_chain);
-                                }
-                                let _ = cmd.status();
-                                Ok(())
-                            });
+                            {
+                                let _timer_alarm = arm_clock_alarm_for_child(
+                                    &mut active_modal,
+                                    &mut clock_runtime,
+                                );
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&menuedit_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    cmd.arg("-f").arg(&target_menu_path);
+                                    if !path_str.is_empty() {
+                                        cmd.arg("--select-path").arg(&path_str);
+                                    }
+                                    if let Some(ref t) = sel_title {
+                                        cmd.arg("--select-title").arg(t);
+                                    }
+                                    if !title_chain.is_empty() {
+                                        cmd.arg("--title-chain").arg(&title_chain);
+                                    }
+                                    let _ = cmd.status();
+                                    Ok(())
+                                });
+                            }
                             last_interaction = Instant::now();
                             pending_transition = true;
                             pending_action = Some(MenuAction::Reload);
@@ -5434,16 +5480,22 @@ fn main() -> Result<()> {
                                     menu_view.render(f.area(), f.buffer_mut());
                                 });
                             }
-                            let _ = guard.suspend_keep_alt(|| {
-                                let mut cmd = Command::new(&themeedit_bin);
-                                bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                cmd.arg("-f").arg(&themes_path);
-                                if !active_theme_name.is_empty() {
-                                    cmd.arg("-t").arg(&active_theme_name);
-                                }
-                                let _ = cmd.status();
-                                Ok(())
-                            });
+                            {
+                                let _timer_alarm = arm_clock_alarm_for_child(
+                                    &mut active_modal,
+                                    &mut clock_runtime,
+                                );
+                                let _ = guard.suspend_keep_alt(|| {
+                                    let mut cmd = Command::new(&themeedit_bin);
+                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                    cmd.arg("-f").arg(&themes_path);
+                                    if !active_theme_name.is_empty() {
+                                        cmd.arg("-t").arg(&active_theme_name);
+                                    }
+                                    let _ = cmd.status();
+                                    Ok(())
+                                });
+                            }
                             last_interaction = Instant::now();
                             pending_transition = true;
                             pending_action = Some(MenuAction::Reload);
@@ -5468,21 +5520,27 @@ fn main() -> Result<()> {
                                         menu_view.render(f.area(), f.buffer_mut());
                                     });
                                 }
-                                let _ = guard.suspend_keep_alt(|| {
-                                    let mut cmd = Command::new(&shortcutedit_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    let status = cmd.arg("-f").arg(&shortcuts_path).status();
-                                    if status.is_err() {
-                                        let mut fallback = Command::new(&menuedit_bin);
-                                        bashmenu_core::apply_runtime_mode_args(&mut fallback);
-                                        let _ = fallback
-                                            .arg("--shortcuts")
-                                            .arg("-f")
-                                            .arg(&shortcuts_path)
-                                            .status();
-                                    }
-                                    Ok(())
-                                });
+                                {
+                                    let _timer_alarm = arm_clock_alarm_for_child(
+                                        &mut active_modal,
+                                        &mut clock_runtime,
+                                    );
+                                    let _ = guard.suspend_keep_alt(|| {
+                                        let mut cmd = Command::new(&shortcutedit_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        let status = cmd.arg("-f").arg(&shortcuts_path).status();
+                                        if status.is_err() {
+                                            let mut fallback = Command::new(&menuedit_bin);
+                                            bashmenu_core::apply_runtime_mode_args(&mut fallback);
+                                            let _ = fallback
+                                                .arg("--shortcuts")
+                                                .arg("-f")
+                                                .arg(&shortcuts_path)
+                                                .status();
+                                        }
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 pending_transition = true;
                                 pending_action = Some(MenuAction::Reload);
@@ -6218,31 +6276,37 @@ fn main() -> Result<()> {
                                             });
                                     }
                                 }
-                                let _ = guard.suspend_keep_alt(|| {
-                                    let mut cmd = Command::new(&editor_bin);
-                                    bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                    let trimmed = target.trim();
-                                    if !trimmed.is_empty() {
-                                        cmd.arg(trimmed);
-                                    }
-                                    if let Some(ts) = item.tabstop {
-                                        cmd.arg("--tabstop").arg(ts.to_string());
-                                    }
-                                    if let Some(sw) =
-                                        item.extra.get("show_whitespace").and_then(|v| v.as_bool())
-                                    {
-                                        if sw {
-                                            cmd.arg("--show-whitespace");
+                                {
+                                    let _timer_alarm = arm_clock_alarm_for_child(
+                                        &mut active_modal,
+                                        &mut clock_runtime,
+                                    );
+                                    let _ = guard.suspend_keep_alt(|| {
+                                        let mut cmd = Command::new(&editor_bin);
+                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                        let trimmed = target.trim();
+                                        if !trimmed.is_empty() {
+                                            cmd.arg(trimmed);
                                         }
-                                    }
-                                    if let Some(tts) =
-                                        item.extra.get("tab_to_spaces").and_then(|v| v.as_bool())
-                                    {
-                                        cmd.arg(format!("--tab-to-spaces={tts}"));
-                                    }
-                                    let _ = cmd.status();
-                                    Ok(())
-                                });
+                                        if let Some(ts) = item.tabstop {
+                                            cmd.arg("--tabstop").arg(ts.to_string());
+                                        }
+                                        if let Some(sw) =
+                                            item.extra.get("show_whitespace").and_then(|v| v.as_bool())
+                                        {
+                                            if sw {
+                                                cmd.arg("--show-whitespace");
+                                            }
+                                        }
+                                        if let Some(tts) =
+                                            item.extra.get("tab_to_spaces").and_then(|v| v.as_bool())
+                                        {
+                                            cmd.arg(format!("--tab-to-spaces={tts}"));
+                                        }
+                                        let _ = cmd.status();
+                                        Ok(())
+                                    });
+                                }
                                 last_interaction = Instant::now();
                                 if trans_enabled {
                                     pending_transition = true;
@@ -6274,16 +6338,22 @@ fn main() -> Result<()> {
                                             );
                                         }
                                     }
-                                    let _ = guard.suspend_keep_alt(|| {
-                                        let mut cmd = Command::new(&themeedit_bin);
-                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                        cmd.arg("-f").arg(&themes_path);
-                                        if !active_theme_name.is_empty() {
-                                            cmd.arg("-t").arg(&active_theme_name);
-                                        }
-                                        let _ = cmd.status();
-                                        Ok(())
-                                    });
+                                    {
+                                        let _timer_alarm = arm_clock_alarm_for_child(
+                                            &mut active_modal,
+                                            &mut clock_runtime,
+                                        );
+                                        let _ = guard.suspend_keep_alt(|| {
+                                            let mut cmd = Command::new(&themeedit_bin);
+                                            bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                            cmd.arg("-f").arg(&themes_path);
+                                            if !active_theme_name.is_empty() {
+                                                cmd.arg("-t").arg(&active_theme_name);
+                                            }
+                                            let _ = cmd.status();
+                                            Ok(())
+                                        });
+                                    }
                                     last_interaction = Instant::now();
                                     if trans_enabled {
                                         pending_transition = true;
@@ -6321,22 +6391,28 @@ fn main() -> Result<()> {
                                             );
                                         }
                                     }
-                                    let _ = guard.suspend_keep_alt(|| {
-                                        let mut cmd = Command::new(&menuedit_bin);
-                                        bashmenu_core::apply_runtime_mode_args(&mut cmd);
-                                        cmd.arg("-f").arg(&menu_path);
-                                        if !path_str.is_empty() {
-                                            cmd.arg("--select-path").arg(&path_str);
-                                        }
-                                        if let Some(ref t) = sel_title {
-                                            cmd.arg("--select-title").arg(t);
-                                        }
-                                        if !title_chain.is_empty() {
-                                            cmd.arg("--title-chain").arg(&title_chain);
-                                        }
-                                        let _ = cmd.status();
-                                        Ok(())
-                                    });
+                                    {
+                                        let _timer_alarm = arm_clock_alarm_for_child(
+                                            &mut active_modal,
+                                            &mut clock_runtime,
+                                        );
+                                        let _ = guard.suspend_keep_alt(|| {
+                                            let mut cmd = Command::new(&menuedit_bin);
+                                            bashmenu_core::apply_runtime_mode_args(&mut cmd);
+                                            cmd.arg("-f").arg(&menu_path);
+                                            if !path_str.is_empty() {
+                                                cmd.arg("--select-path").arg(&path_str);
+                                            }
+                                            if let Some(ref t) = sel_title {
+                                                cmd.arg("--select-title").arg(t);
+                                            }
+                                            if !title_chain.is_empty() {
+                                                cmd.arg("--title-chain").arg(&title_chain);
+                                            }
+                                            let _ = cmd.status();
+                                            Ok(())
+                                        });
+                                    }
                                     last_interaction = Instant::now();
                                     pending_transition = true;
                                     pending_action = Some(MenuAction::Reload);
@@ -6504,53 +6580,62 @@ fn main() -> Result<()> {
                                                         && bashmenu_tui::should_use_fb_kitty_console(
                                                             true,
                                                         );
-                                                    if use_fb_kitty {
-                                                        if let Some(fb) = guard.framebuffer_mut() {
-                                                            let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
-                                                                &effective_cmd,
-                                                                None,
-                                                                fb,
-                                                                styles.background,
+                                                    {
+                                                        let _timer_alarm =
+                                                            arm_clock_alarm_for_child(
+                                                                &mut active_modal,
+                                                                &mut clock_runtime,
                                                             );
-                                                            fb.invalidate_cache();
-                                                        }
-                                                    } else {
-                                                        let run_console =
-                                                            || -> std::io::Result<()> {
-                                                                if use_alt {
-                                                                    let mut stdout =
-                                                                        std::io::stdout();
-                                                                    let _ = stdout.write_all(
-                                                                        b"\x1b[0m\x1b[H\x1b[2J",
-                                                                    );
-                                                                    let _ = stdout.flush();
-                                                                }
-                                                                if !is_quiet {
-                                                                    println!(
-                                                                        "\n--- Running Command: {} ---\n",
-                                                                        effective_cmd
-                                                                    );
-                                                                }
-                                                                let _ = Command::new("/bin/bash")
-                                                                    .arg("-c")
-                                                                    .arg(&effective_cmd)
-                                                                    .status();
-                                                                if !is_quiet {
-                                                                    println!("\n--------------------------------------------------");
-                                                                    print!("Press [ENTER] to return to menu...");
-                                                                    let _ =
-                                                                        std::io::stdout().flush();
-                                                                    let mut input = String::new();
-                                                                    let _ = std::io::stdin()
-                                                                        .read_line(&mut input);
-                                                                }
-                                                                Ok(())
-                                                            };
-                                                        if use_alt {
-                                                            let _ =
-                                                                guard.suspend_keep_alt(run_console);
+                                                        if use_fb_kitty {
+                                                            if let Some(fb) =
+                                                                guard.framebuffer_mut()
+                                                            {
+                                                                let _ = bashmenu_tui::run_kitty_fb_console_with_fb(
+                                                                    &effective_cmd,
+                                                                    None,
+                                                                    fb,
+                                                                    styles.background,
+                                                                );
+                                                                fb.invalidate_cache();
+                                                            }
                                                         } else {
-                                                            let _ = guard.suspend(run_console);
+                                                            let run_console =
+                                                                || -> std::io::Result<()> {
+                                                                    if use_alt {
+                                                                        let mut stdout =
+                                                                            std::io::stdout();
+                                                                        let _ = stdout.write_all(
+                                                                            b"\x1b[0m\x1b[H\x1b[2J",
+                                                                        );
+                                                                        let _ = stdout.flush();
+                                                                    }
+                                                                    if !is_quiet {
+                                                                        println!(
+                                                                            "\n--- Running Command: {} ---\n",
+                                                                            effective_cmd
+                                                                        );
+                                                                    }
+                                                                    let _ = Command::new("/bin/bash")
+                                                                        .arg("-c")
+                                                                        .arg(&effective_cmd)
+                                                                        .status();
+                                                                    if !is_quiet {
+                                                                        println!("\n--------------------------------------------------");
+                                                                        print!("Press [ENTER] to return to menu...");
+                                                                        let _ =
+                                                                            std::io::stdout().flush();
+                                                                        let mut input = String::new();
+                                                                        let _ = std::io::stdin()
+                                                                            .read_line(&mut input);
+                                                                    }
+                                                                    Ok(())
+                                                                };
+                                                            if use_alt {
+                                                                let _ = guard
+                                                                    .suspend_keep_alt(run_console);
+                                                            } else {
+                                                                let _ = guard.suspend(run_console);
+                                                            }
                                                         }
                                                     }
                                                     last_interaction = Instant::now();
