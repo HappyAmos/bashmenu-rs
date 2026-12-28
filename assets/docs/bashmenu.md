@@ -82,6 +82,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-plugins` | — | With `--update`: install updated plugins (`.bak` if modified). |
 | `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
 | `--update-imh` | — | With `--update`: install updated IMH docs (`.bak` if modified). |
+| `--update-fonts` | — | With `--update`: install updated bundled fonts into `~/.config/bashmenu/fonts` (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
 | `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
@@ -441,13 +442,13 @@ locales, and the manual page without touching your personal configuration files
   switching from a git-clone install.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu, script, layout, plugin, template & IMH updates:** Pass `--merge` (or
-  `--merge-menu`) to interactively merge new default menu entries into
+- **Menu, script, layout, plugin, template, IMH & font updates:** Pass `--merge`
+  (or `--merge-menu`) to interactively merge new default menu entries into
   `bashmenu.mnu`, or `--update-menu` to replace `bashmenu.mnu` with the latest
   template (saving a `.bak` backup first). Pass `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, `--update-templates`, or
-  `--update-imh` to install staged upstream updates into
-  `~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/` (saving a
+  `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+  or `--update-fonts` to install staged upstream updates into
+  `~/.config/bashmenu/{scripts,layouts,plugins,templates,imh,fonts}/` (saving a
   `.bak` backup if a local copy was modified or untracked, setting `+x` on
   `*.sh` inside `plugins/`; otherwise pending changes are staged under
   `.updates/` via `.upstream-hashes` without overwriting your files, including
@@ -470,10 +471,10 @@ local checkouts or fight system package managers:
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
 `install.sh --update-scripts`, `install.sh --update-layouts`,
 `install.sh --update-plugins`, `install.sh --update-templates`,
-`install.sh --update-imh`, and `get.sh --weekly` / `--stable`, `--nightly`,
-`--testing`, `--binaries-only`, `--update-scripts`, `--update-layouts`,
-`--update-plugins`, `--update-templates`, and `--update-imh` expose the same
-update behavior.
+`install.sh --update-imh`, `install.sh --update-fonts`, and `get.sh --weekly` /
+`--stable`, `--nightly`, `--testing`, `--binaries-only`, `--update-scripts`,
+`--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+and `--update-fonts` expose the same update behavior.
 `get.sh` automatically retries transient network or CDN failures (`curl --retry
 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 
@@ -517,10 +518,13 @@ back to the Linux virtual console (for example, `tty1` → `tty7` → `tty1`),
 (`/sys/class/drm/*/dpms`), and framebuffer power state recovery
 (`/sys/class/graphics/<fb>/state`), polled every `250ms` while active on the
 VT—and repaints `/dev/fb0` without requiring `F5`. Set
-`settings.framebuffer_font`
-(or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
-`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
-(without disabling TTY mouse support).
+`settings.framebuffer_font` (or `BASHMENU_FB_FONT`) to load a TrueType or
+OpenType font on `/dev/fb0`—including bundled SIL OFL 1.1 families under
+`defaults/fonts/` (`JetBrainsMonoNerdFontMono/` and `JuliaMono/`), with
+automatic sibling `Bold`/`Italic`/`BoldItalic` faces (plus faux-bold fallback)
+and up to 3 Unicode/Math fallback fonts plus Nerd Font PUA fallback. Set
+`BASHMENU_FB_DISABLE=1` to force plain text TTY output (without disabling TTY
+mouse support).
 
 ### Linux Virtual Console (True TTY) Mouse Support
 

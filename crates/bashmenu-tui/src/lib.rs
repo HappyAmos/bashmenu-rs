@@ -23,6 +23,7 @@ pub mod text_input;
 pub mod toast;
 pub mod transition;
 pub mod tty_mouse;
+pub mod unicode_font;
 pub mod wallpaper;
 
 pub use ansi::ansi_to_line;
@@ -145,6 +146,9 @@ pub use transition::{
     dim_color, interpolate_zoom_rect, ModalAnimation, TransitionEffect, TransitionSpeed,
 };
 pub use tty_mouse::{poll_event, read_event, TtyMouseBackend, TtyMouseConfig, TtyMouseGuard};
+pub use unicode_font::{
+    set_framebuffer_unicode_active, set_unicode_fonts_override, unicode_fonts_enabled, UnicodeFont,
+};
 pub use wallpaper::{
     apply_buffer_tints, color_to_rgb, composite_buffer, composite_buffer_with_tints,
     derive_palette_from_image, derive_palette_from_main_menu, downsample_color_value_to_16,

@@ -333,6 +333,10 @@ struct Cli {
     #[arg(long = "update-imh")]
     update_imh: bool,
 
+    /// With --update: install updated upstream bundled fonts into ~/.config/bashmenu/fonts (saves .bak for modified copies)
+    #[arg(long = "update-fonts")]
+    update_fonts: bool,
+
     /// With --update: force pre-built binary update even if a git-clone install is detected
     #[arg(long = "force-binary")]
     force_binary: bool,
@@ -431,6 +435,7 @@ fn build_get_sh_args(
     update_plugins: bool,
     update_templates: bool,
     update_imh: bool,
+    update_fonts: bool,
     yes: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
@@ -465,6 +470,9 @@ fn build_get_sh_args(
     }
     if update_imh {
         args.push("--update-imh".to_string());
+    }
+    if update_fonts {
+        args.push("--update-fonts".to_string());
     }
     if yes {
         args.push("-y".to_string());
@@ -560,6 +568,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             if cli.update_imh {
                 install_args.push("--update-imh");
             }
+            if cli.update_fonts {
+                install_args.push("--update-fonts");
+            }
             if cli.yes {
                 install_args.push("-y");
             }
@@ -631,6 +642,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_plugins,
         cli.update_templates,
         cli.update_imh,
+        cli.update_fonts,
         cli.yes,
     );
     let status = std::process::Command::new("sh")
@@ -7196,25 +7208,25 @@ mod tests {
 
         assert_eq!(
             build_get_sh_args(
-                true, false, None, false, false, false, false, false, false, false, false
+                true, false, None, false, false, false, false, false, false, false, false, false
             ),
             vec!["--testing", "--binaries-only"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, true, None, false, false, false, false, false, false, false, false
+                false, true, None, false, false, false, false, false, false, false, false, false
             ),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, true, None, true, false, false, false, false, false, false, true
+                false, true, None, true, false, false, false, false, false, false, false, true
             ),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, false, None, false, true, false, false, false, false, false, false
+                false, false, None, false, true, false, false, false, false, false, false, false
             ),
             vec!["--weekly", "--update-menu"]
         );
@@ -7230,6 +7242,7 @@ mod tests {
                 true,
                 true,
                 true,
+                true,
                 false
             ),
             vec![
@@ -7240,7 +7253,8 @@ mod tests {
                 "--update-layouts",
                 "--update-plugins",
                 "--update-templates",
-                "--update-imh"
+                "--update-imh",
+                "--update-fonts"
             ]
         );
     }

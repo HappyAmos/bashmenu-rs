@@ -149,11 +149,17 @@ primary signature slot (listed first below):
   in sibling cells alongside a `<td>` containing nested `<p>` or `<table>`.
 - **Inline HTML & BBCode in static cells:** Static text cells (`<td>...</td>`,
   `<p>...</p>`, `<div>...</div>`, and headings `<h1>`–`<h6>`) support both
-  BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, etc.) and inline
-  HTML formatting tags: `<b>` / `<strong>` (bold), `<i>` / `<em>` (italic),
-  `<u>` (underline), and `<s>` / `<del>` / `<strike>` (strikethrough). Visible
-  width strips formatting tags before calculating `align` placement and
-  `width="auto"` column sizing.
+  BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, `[font=...]`, etc.)
+  and inline HTML formatting tags: `<b>` / `<strong>` (bold), `<i>` / `<em>`
+  (italic), `<u>` (underline), `<s>` / `<del>` / `<strike>` (strikethrough),
+  and `<font face="<name>">...</font>` (also accepts `name=` or `font=`).
+  Direct static text `<td>`, `<th>`, `<col>`, and block elements (`<h1>`–`<h6>`,
+  `<p>`, `<div>`) also accept `font="<name>"` or `unicode-font="<name>"`
+  using the 25 single-codepoint Unicode styles listed in
+  [macros.md](macros.md#bbcode) (automatically falling back to plain ASCII on
+  bare Linux TTYs without `/dev/fb0` TTF active). Visible width strips
+  formatting tags before calculating `align` placement and `width="auto"`
+  column sizing.
 
 ```html
 <tbody id="banner" height="auto" border="rounded">
@@ -334,6 +340,7 @@ primary signature slot (listed first below):
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this cell (alias: `tint-opacity`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
+| `font` / `unicode-font` | 25 Unicode font names/aliases | Applies a single-codepoint Unicode font style to direct static cell text (see [macros.md](macros.md#bbcode)). |
 
 - **Two-tier horizontal `width="auto"` allocation (multi-column rows):**
   1. **Rigid `width="auto"` columns first:** Columns containing rigid widgets
@@ -495,18 +502,21 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
 - **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
   `expanded-max-height`, `flex`, `border`, `padding` (invalid values on the
   fragment `<div>` silently default to `0`), `align`, `overflow` (`wrap` by
-  default; `truncate`/`nowrap` or `marquee` to opt out), `data-if`, `token` /
-  `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`,
-  `data-<name>` plugin variables (delivered via POSIX-quoted `{var:<name>}`
-  and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars, excluding `data-if` and
-  `data-<name>-valid`), optional sibling `data-<name>-valid="..."` constraint
-  metadata (hidden from the `themeedit` sidebar, `(N)` badge count, and
-  runtime env), and `refresh` (cache lifetime in seconds, default `300`; `0`
-  refreshes on every tick).
+  default; `truncate`/`nowrap` or `marquee` to opt out), `font` /
+  `unicode-font` (Unicode font style fallback for `<p>` and loose text),
+  `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
+  `tint-borders`, `data-<name>` plugin variables (delivered via POSIX-quoted
+  `{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars, excluding
+  `data-if` and `data-<name>-valid`), optional sibling
+  `data-<name>-valid="..."` constraint metadata (hidden from the `themeedit`
+  sidebar, `(N)` badge count, and runtime env), and `refresh` (cache lifetime
+  in seconds, default `300`; `0` refreshes on every tick).
 - **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
   `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
-  `color-token`, `align`, and `overflow`), plain text, and `{plugin:<script>}`
-  placeholders. Both `<p>` and loose plugin text wrap by default.
+  `color-token`, `align`, `overflow`, and `font` / `unicode-font`), inline
+  `<font face|name|font="<name>">...</font>`, plain text, and
+  `{plugin:<script>}` placeholders. Both `<p>` and loose plugin text wrap by
+  default.
 - **Overrides & `<tbody>` collapsing:** `<object type="plugin" ... />` (and an
   enclosing single-plugin `<tbody>`) accepts `border`, `padding` (invalid
   values raise a parse error), `height` / `flex`,

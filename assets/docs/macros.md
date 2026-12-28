@@ -299,7 +299,54 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
 | `[reverse]...[/reverse]` / `[reversed]` / `[invert]` | Swaps foreground and background colors. |
 | `[color=<c>]...[/color]` / `[fg=<c>]...[/fg]` / `[<c>]...[/<c>]` | Sets foreground color `<c>`. |
 | `[bg=<c>]...[/bg]` / `[on <c>]...[/on]` | Sets background color `<c>`. |
-| `[/]` | Resets all active styles and colors. |
+| `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (25 styles; see below). |
+| `[/]` | Resets all active styles, colors, and Unicode font. |
+
+### Unicode Font Styles (`[font=<name>]` / `<font face="<name>">`)
+
+BashMenu supports **25 single-codepoint Unicode font styles** (no combining
+marks) in BBCode (`[font=<name>]...[/font]` or `[ufont=<name>]...[/ufont]`,
+closing with `[/font]`, `[/ufont]`, or `[/]`) and in HTML layouts/plugins via
+`<font face="<name>">...</font>` (also accepts `name=` or `font=`) or
+`font="<name>"` / `unicode-font="<name>"` attributes. Names are
+case-insensitive and normalize `_` to `-`:
+
+| Group | Canonical Name | Aliases |
+| :--- | :--- | :--- |
+| Math Alphanumeric (13) | `serif-bold` | `serifbold`, `math-bold` |
+| | `serif-italic` | `serifitalic`, `math-italic` |
+| | `serif-bold-italic` | `serifbolditalic`, `bold-italic`, `bolditalic` |
+| | `sans` | `sans-serif`, `sansserif` |
+| | `sans-bold` | `sansbold` |
+| | `sans-italic` | `sansitalic` |
+| | `sans-bold-italic` | `sansbolditalic` |
+| | `script` | `cursive`, `calligraphy` |
+| | `script-bold` | `scriptbold`, `cursive-bold`, `cursivebold` |
+| | `fraktur` | `gothic`, `blackletter` |
+| | `fraktur-bold` | `frakturbold`, `gothic-bold`, `gothicbold` |
+| | `double` | `double-struck`, `doublestruck`, `blackboard`, `outline` |
+| | `mono` | `monospace`, `typewriter` |
+| Stylized & Fun (12) | `wide` | `fullwidth`, `full-width`, `vaporwave` |
+| | `smallcaps` | `small-caps`, `sc` |
+| | `sup` | `super`, `superscript` |
+| | `sub` | `subscript` |
+| | `circled` | `bubble` |
+| | `bubble-dark` | `circled-dark`, `circleddark`, `bubbledark`, `neg-circled` |
+| | `squared` | `box` |
+| | `squared-dark` | `squareddark`, `box-dark`, `boxdark`, `neg-squared` |
+| | `paren` | `parenthesized` |
+| | `flip` | `upside-down`, `upsidedown`, `inverted` |
+| | `braille` | — |
+| | `runic` | `runes`, `futhark`, `elder-futhark` |
+
+- **Width & direction:** `wide` characters measure as double terminal columns
+  and `flip` reverses character and nested span order; `visible_text_len()` and
+  `truncate_to_width()` account for both.
+- **Mismatched closes:** `[/font]` / `[/ufont]` pops only the nearest font
+  layer without discarding inner style tags such as `[b]`.
+- **Bare-TTY auto-fallback:** On bare Linux virtual consoles (`TERM=linux`)
+  without `/dev/fb0` TTF rendering active, tags strip cleanly to plain ASCII.
+  Full Unicode renders in GUI terminals and `/dev/fb0` mode.
 
 ### Supported Color Values (`<c>`)
 
@@ -320,10 +367,11 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
   literal bracketed text, or set `no_formatting: true` on a menu item to
   disable BBCode parsing for that item.
 - **Static HTML layout cells:** In `layouts/*.html`, static cells
-  (`<td>...</td>`, `<p>...</p>`, etc.) also support BBCode tags and inline
-  HTML tags (`<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`/`<strike>`),
-  stripping tags when measuring visible width (see
-  [HTML Layouts Reference](layouts.md#valid-tags)).
+  (`<td>...</td>`, `<p>...</p>`, etc.) also support BBCode tags (including
+  `[font=<name>]`) and inline HTML tags (`<b>`/`<strong>`, `<i>`/`<em>`,
+  `<u>`, `<s>`/`<del>`/`<strike>`, `<font face|name|font="<name>">`), plus
+  `font="<name>"` / `unicode-font="<name>"` attributes, stripping tags when
+  measuring visible width (see [HTML Layouts Reference](layouts.md#valid-tags)).
 
 ---
 

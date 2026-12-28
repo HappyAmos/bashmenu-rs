@@ -820,12 +820,18 @@ pub struct RasterizedTtfGlyph {
 /// Pure-Rust TrueType/OpenType rasterizer and glyph cache for `/dev/fb0`.
 ///
 /// Uses [`fontdue`] to parse `.ttf`/`.otf` fonts (including Nerd Fonts with
-/// Supplementary Private Use Area glyphs) and caches rasterized alpha bitmaps
-/// by `(char, cell_height_px)` for fast anti-aliased blitting.
+/// Supplementary Private Use Area glyphs), automatically loads sibling
+/// Bold / Italic / BoldItalic faces when present, and maintains an ordered
+/// fallback chain (e.g. bundled `JuliaMono` or system `DejaVuSans` /
+/// `NotoSansMath`) for extended Unicode font blocks.
 pub struct FbTtfFont {
     font: fontdue::Font,
+    bold_font: Option<fontdue::Font>,
+    italic_font: Option<fontdue::Font>,
+    bold_italic_font: Option<fontdue::Font>,
+    fallbacks: Vec<fontdue::Font>,
     has_nerd_glyphs: bool,
-    cache: HashMap<(char, u16), Option<RasterizedTtfGlyph>>,
+    cache: HashMap<(u8, char, u16), Option<RasterizedTtfGlyph>>,
 }
 
 /// Maximum number of cached `(char, px_height)` entries kept in RAM.
@@ -915,10 +921,35 @@ fn collect_nerd_font_candidates(dir: &Path, max_depth: usize, out: &mut Vec<(u32
     }
 }
 
-/// Returns candidate Nerd Font `.ttf`/`.otf` files discovered in standard user
-/// and system font directories, ordered by suitability score (Mono Regular
-/// first) and then path.
-pub fn list_installed_nerd_fonts() -> Vec<PathBuf> {
+/// Returns bundled and BashMenu-managed font directories (`~/.config/bashmenu/fonts`,
+/// `BASHMENU_DEFAULTS_DIR/fonts`, `/usr/share/bashmenu/defaults/fonts`, and `./defaults/fonts`).
+pub fn bashmenu_font_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(xdg_cfg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg_cfg.trim().is_empty() {
+            dirs.push(PathBuf::from(xdg_cfg).join("bashmenu/fonts"));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            let cfg_fonts = PathBuf::from(home).join(".config/bashmenu/fonts");
+            if !dirs.contains(&cfg_fonts) {
+                dirs.push(cfg_fonts);
+            }
+        }
+    }
+    if let Ok(defaults_dir) = std::env::var("BASHMENU_DEFAULTS_DIR") {
+        if !defaults_dir.trim().is_empty() {
+            dirs.push(PathBuf::from(defaults_dir).join("fonts"));
+        }
+    }
+    dirs.push(PathBuf::from("/usr/share/bashmenu/defaults/fonts"));
+    dirs.push(PathBuf::from("defaults/fonts"));
+    dirs
+}
+
+/// Returns standard user, system, and BashMenu-bundled font search directories.
+fn all_font_search_dirs() -> Vec<PathBuf> {
     let mut search_dirs: Vec<PathBuf> = Vec::new();
     if let Ok(xdg_data) = std::env::var("XDG_DATA_HOME") {
         if !xdg_data.trim().is_empty() {
@@ -935,8 +966,124 @@ pub fn list_installed_nerd_fonts() -> Vec<PathBuf> {
             search_dirs.push(h.join(".fonts"));
         }
     }
+    for dir in bashmenu_font_dirs() {
+        if !search_dirs.contains(&dir) {
+            search_dirs.push(dir);
+        }
+    }
     search_dirs.push(PathBuf::from("/usr/local/share/fonts"));
     search_dirs.push(PathBuf::from("/usr/share/fonts"));
+    search_dirs
+}
+
+/// Recursively collects all `.ttf`/`.otf` font files under `dir` up to `max_depth`.
+fn collect_all_font_files(dir: &Path, max_depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            if max_depth > 0 {
+                collect_all_font_files(&path, max_depth - 1, out);
+            }
+        } else if ft.is_file() || ft.is_symlink() {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext == "ttf" || ext == "otf" {
+                out.push(path);
+            }
+        }
+    }
+}
+
+/// Scores a font filename for Unicode/Math fallback suitability (higher is better).
+fn score_unicode_fallback_path(path: &Path) -> u32 {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if name.contains("bold") || name.contains("italic") || name.contains("oblique") {
+        return 0;
+    }
+    if name == "juliamono-regular.ttf" || name == "juliamono-regular.otf" {
+        100
+    } else if name.contains("notosansmath") {
+        90
+    } else if name.contains("stixtwomath") {
+        85
+    } else if name == "dejavusans.ttf" {
+        80
+    } else if name.contains("freeserif") || name.contains("freesans") {
+        70
+    } else if name.contains("notosanssymbols") {
+        65
+    } else if name.starts_with("symbolsnerdfontmono") {
+        60
+    } else {
+        0
+    }
+}
+
+/// Discovers sibling Bold / Italic / BoldItalic `.ttf`/`.otf` faces in the same
+/// directory as `regular_path`.
+fn discover_sibling_variants(
+    regular_path: &Path,
+) -> (
+    Option<fontdue::Font>,
+    Option<fontdue::Font>,
+    Option<fontdue::Font>,
+) {
+    let Some(dir) = regular_path.parent() else {
+        return (None, None, None);
+    };
+    let Some(stem) = regular_path.file_stem().and_then(|s| s.to_str()) else {
+        return (None, None, None);
+    };
+    let Some(ext) = regular_path.extension().and_then(|e| e.to_str()) else {
+        return (None, None, None);
+    };
+
+    let base = stem
+        .strip_suffix("-Regular")
+        .or_else(|| stem.strip_suffix("-regular"))
+        .or_else(|| stem.strip_suffix("_Regular"))
+        .unwrap_or(stem);
+
+    let try_load = |suffixes: &[&str]| -> Option<fontdue::Font> {
+        for suffix in suffixes {
+            let candidate = dir.join(format!("{base}{suffix}.{ext}"));
+            if candidate != regular_path && candidate.is_file() {
+                if let Ok(bytes) = std::fs::read(&candidate) {
+                    if let Ok(f) =
+                        fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+                    {
+                        return Some(f);
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    let bold = try_load(&["-Bold", "_Bold", "Bold"]);
+    let italic = try_load(&["-Italic", "-RegularItalic", "-Oblique", "_Italic", "Italic"]);
+    let bold_italic = try_load(&["-BoldItalic", "-BoldOblique", "_BoldItalic", "BoldItalic"]);
+    (bold, italic, bold_italic)
+}
+
+/// Returns candidate Nerd Font `.ttf`/`.otf` files discovered in standard user,
+/// system, and BashMenu-bundled font directories, ordered by suitability score
+/// (Mono Regular first) and then path.
+pub fn list_installed_nerd_fonts() -> Vec<PathBuf> {
+    let search_dirs = all_font_search_dirs();
 
     let mut candidates: Vec<(u32, PathBuf)> = Vec::new();
     for dir in &search_dirs {
@@ -948,46 +1095,155 @@ pub fn list_installed_nerd_fonts() -> Vec<PathBuf> {
     candidates.into_iter().map(|(_, p)| p).collect()
 }
 
+/// Probes whether a [`fontdue::Font`] contains canonical Nerd Font PUA glyphs.
+fn font_has_nerd_glyphs(font: &fontdue::Font) -> bool {
+    const PROBE_GLYPHS: [char; 5] = ['\u{f105}', '\u{f031}', '\u{e0b0}', '\u{f015}', '\u{ea77}'];
+    PROBE_GLYPHS
+        .iter()
+        .any(|&ch| font.lookup_glyph_index(ch) != 0)
+}
+
 impl FbTtfFont {
     /// Parses a TrueType/OpenType font from raw bytes.
     pub fn from_bytes(data: &[u8]) -> Option<Self> {
         let font = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()).ok()?;
-        // Probe canonical Nerd Font PUA codepoints (FontAwesome chevron/font/home, Powerline, Codicon).
-        const PROBE_GLYPHS: [char; 5] =
-            ['\u{f105}', '\u{f031}', '\u{e0b0}', '\u{f015}', '\u{ea77}'];
-        let has_nerd_glyphs = PROBE_GLYPHS
-            .iter()
-            .any(|&ch| font.lookup_glyph_index(ch) != 0);
+        let has_nerd_glyphs = font_has_nerd_glyphs(&font);
         Some(Self {
             font,
+            bold_font: None,
+            italic_font: None,
+            bold_italic_font: None,
+            fallbacks: Vec::new(),
             has_nerd_glyphs,
             cache: HashMap::new(),
         })
     }
 
-    /// Loads a TrueType/OpenType font file from disk.
+    /// Loads a TrueType/OpenType font file from disk, along with any sibling
+    /// Bold / Italic / BoldItalic faces in the same directory.
     pub fn from_file(path: &Path) -> Option<Self> {
         let data = std::fs::read(path).ok()?;
-        Self::from_bytes(&data)
+        let mut loaded = Self::from_bytes(&data)?;
+        let (bold, italic, bold_italic) = discover_sibling_variants(path);
+        loaded.bold_font = bold;
+        loaded.italic_font = italic;
+        loaded.bold_italic_font = bold_italic;
+        Some(loaded)
     }
 
-    /// Discovers and loads an installed Nerd Font `.ttf`/`.otf` from standard
-    /// user/system font directories (or `BASHMENU_FB_FONT` if set).
+    /// Attaches up to 3 auto-discovered Unicode/Math (and Nerd icon, if missing
+    /// from the primary) fallback fonts from bundled and system directories.
+    fn attach_unicode_fallbacks(&mut self, primary_path: Option<&Path>) {
+        let primary_canon = primary_path.and_then(|p| std::fs::canonicalize(p).ok());
+        let mut seen_names: Vec<String> = Vec::new();
+        if let Some(fname) = primary_path
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_ascii_lowercase())
+        {
+            seen_names.push(fname);
+        }
+
+        let mut all_files = Vec::new();
+        for dir in all_font_search_dirs() {
+            if dir.is_dir() {
+                collect_all_font_files(&dir, 4, &mut all_files);
+            }
+        }
+        let is_primary = |p: &Path| -> bool {
+            if primary_path.is_some_and(|pp| pp == p) {
+                return true;
+            }
+            if let Some(ref pc) = primary_canon {
+                if std::fs::canonicalize(p).ok().as_ref() == Some(pc) {
+                    return true;
+                }
+            }
+            false
+        };
+        let mut scored: Vec<(u32, PathBuf)> = all_files
+            .into_iter()
+            .filter(|p| !is_primary(p))
+            .filter_map(|p| {
+                let s = score_unicode_fallback_path(&p);
+                (s > 0).then_some((s, p))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        for (_, path) in scored {
+            if self.fallbacks.len() >= 3 {
+                break;
+            }
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if seen_names.contains(&fname) {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&path) {
+                if let Ok(fb) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
+                    if font_has_nerd_glyphs(&fb) {
+                        self.has_nerd_glyphs = true;
+                    }
+                    self.fallbacks.push(fb);
+                    seen_names.push(fname);
+                }
+            }
+        }
+
+        // If the primary font lacks Nerd Font PUA icons (e.g. user selected JuliaMono),
+        // append the best installed/bundled Nerd Font as a final fallback.
+        if !self.has_nerd_glyphs {
+            for nf_path in list_installed_nerd_fonts().into_iter().take(4) {
+                if is_primary(&nf_path) {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(&nf_path) {
+                    if let Ok(fb) =
+                        fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+                    {
+                        if font_has_nerd_glyphs(&fb) {
+                            self.has_nerd_glyphs = true;
+                            self.fallbacks.push(fb);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Discovers and loads an installed or bundled Nerd Font `.ttf`/`.otf` from
+    /// standard user/system/BashMenu font directories (or `BASHMENU_FB_FONT`).
     pub fn discover_system_nerd_font() -> Option<Self> {
         if let Ok(explicit) = std::env::var("BASHMENU_FB_FONT") {
             let trimmed = explicit.trim();
             if !trimmed.is_empty() {
-                if let Some(f) = Self::from_file(Path::new(trimmed)) {
+                let p = Path::new(trimmed);
+                if let Some(mut f) = Self::from_file(p) {
+                    f.attach_unicode_fallbacks(Some(p));
                     return Some(f);
                 }
             }
         }
 
         for path in list_installed_nerd_fonts().into_iter().take(16) {
-            if let Some(loaded) = Self::from_file(&path) {
-                if loaded.has_nerd_glyphs {
-                    return Some(loaded);
-                }
+            let Ok(data) = std::fs::read(&path) else {
+                continue;
+            };
+            let Some(mut loaded) = Self::from_bytes(&data) else {
+                continue;
+            };
+            if loaded.has_nerd_glyphs {
+                let (bold, italic, bold_italic) = discover_sibling_variants(&path);
+                loaded.bold_font = bold;
+                loaded.italic_font = italic;
+                loaded.bold_italic_font = bold_italic;
+                loaded.attach_unicode_fallbacks(Some(&path));
+                return Some(loaded);
             }
         }
         None
@@ -995,7 +1251,7 @@ impl FbTtfFont {
 
     /// Loads a TrueType/OpenType font according to `settings.framebuffer_font`:
     /// - `"none"` / `"false"` / `"disabled"`: disables TTF rendering (built-in 8x16 bitmap)
-    /// - `None` / `""` / `"auto"`: auto-discovers the best installed Nerd Font
+    /// - `None` / `""` / `"auto"`: auto-discovers the best installed/bundled Nerd Font
     /// - Path or filename / family substring: loads the matching `.ttf`/`.otf` file
     pub fn load_configured(spec: Option<&str>) -> Option<Self> {
         let trimmed = spec.map(str::trim).unwrap_or("");
@@ -1016,19 +1272,21 @@ impl FbTtfFont {
             PathBuf::from(trimmed)
         };
         if expanded.is_file() {
-            if let Some(loaded) = Self::from_file(&expanded) {
+            if let Some(mut loaded) = Self::from_file(&expanded) {
+                loaded.attach_unicode_fallbacks(Some(&expanded));
                 return Some(loaded);
             }
         }
 
-        // 2. Match against installed Nerd Fonts by exact filename or substring
+        // 2. Match against installed/bundled Nerd Fonts by exact filename or substring
         let installed = list_installed_nerd_fonts();
         if let Some(exact) = installed.iter().find(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.eq_ignore_ascii_case(trimmed))
         }) {
-            if let Some(loaded) = Self::from_file(exact) {
+            if let Some(mut loaded) = Self::from_file(exact) {
+                loaded.attach_unicode_fallbacks(Some(exact));
                 return Some(loaded);
             }
         }
@@ -1037,45 +1295,147 @@ impl FbTtfFont {
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.to_ascii_lowercase().contains(&lower))
         }) {
-            if let Some(loaded) = Self::from_file(substr) {
+            if let Some(mut loaded) = Self::from_file(substr) {
+                loaded.attach_unicode_fallbacks(Some(substr));
                 return Some(loaded);
             }
         }
 
-        // 3. Fallback to auto-discovery if configured font was uninstalled
+        // 3. Match non-Nerd fonts in BashMenu bundled/user dirs (e.g. "JuliaMono")
+        let mut extra_fonts = Vec::new();
+        for dir in bashmenu_font_dirs() {
+            if dir.is_dir() {
+                collect_all_font_files(&dir, 4, &mut extra_fonts);
+            }
+        }
+        extra_fonts.sort_by(|a, b| {
+            let a_reg = a
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_ascii_lowercase().contains("regular"));
+            let b_reg = b
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_ascii_lowercase().contains("regular"));
+            b_reg.cmp(&a_reg).then_with(|| a.cmp(b))
+        });
+        if let Some(matched) = extra_fonts.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_ascii_lowercase().contains(&lower))
+        }) {
+            if let Some(mut loaded) = Self::from_file(matched) {
+                loaded.attach_unicode_fallbacks(Some(matched));
+                return Some(loaded);
+            }
+        }
+
+        // 4. Fallback to auto-discovery if configured font was uninstalled
         Self::discover_system_nerd_font()
     }
 
-    /// Returns `true` if the loaded font contains Nerd Font PUA glyphs.
+    /// Returns `true` if the loaded font (or any fallback) contains Nerd Font PUA glyphs.
     pub fn has_nerd_glyphs(&self) -> bool {
         self.has_nerd_glyphs
     }
 
-    /// Returns `true` if the loaded font has a glyph outline for `ch`.
+    /// Returns `true` if any loaded primary or fallback face has a glyph outline for `ch`.
     #[inline]
     pub fn has_glyph(&self, ch: char) -> bool {
         self.font.lookup_glyph_index(ch) != 0
+            || self
+                .fallbacks
+                .iter()
+                .any(|fb| fb.lookup_glyph_index(ch) != 0)
     }
 
-    /// Rasterizes (or fetches from cache) `ch` at `px_size` pixels.
-    fn get_or_rasterize(&mut self, ch: char, px_size: u16) -> Option<&RasterizedTtfGlyph> {
-        let key = (ch, px_size);
+    /// Selects the `(font_slot, apply_faux_bold)` pair for rendering `ch`.
+    ///
+    /// Slot indices: `0` = regular, `1` = bold, `2` = italic, `3` = bold_italic,
+    /// `4 + i` = `fallbacks[i]`.
+    fn resolve_face_slot(&self, ch: char, bold: bool, italic: bool) -> Option<(u8, bool)> {
+        let preferred = match (bold, italic) {
+            (true, true) => {
+                if self.bold_italic_font.is_some() {
+                    (3u8, false)
+                } else if self.bold_font.is_some() {
+                    (1u8, false)
+                } else if self.italic_font.is_some() {
+                    (2u8, true)
+                } else {
+                    (0u8, true)
+                }
+            }
+            (true, false) => {
+                if self.bold_font.is_some() {
+                    (1u8, false)
+                } else {
+                    (0u8, true)
+                }
+            }
+            (false, true) => {
+                if self.italic_font.is_some() {
+                    (2u8, false)
+                } else {
+                    (0u8, false)
+                }
+            }
+            (false, false) => (0u8, false),
+        };
+
+        if let Some(f) = self.font_for_slot(preferred.0) {
+            if f.lookup_glyph_index(ch) != 0 {
+                return Some(preferred);
+            }
+        }
+        if preferred.0 != 0 && self.font.lookup_glyph_index(ch) != 0 {
+            return Some((0, bold));
+        }
+        for (idx, fb) in self.fallbacks.iter().enumerate() {
+            if fb.lookup_glyph_index(ch) != 0 {
+                let slot = 4u8.saturating_add(idx as u8);
+                return Some((slot, bold));
+            }
+        }
+        None
+    }
+
+    fn font_for_slot(&self, slot: u8) -> Option<&fontdue::Font> {
+        match slot {
+            0 => Some(&self.font),
+            1 => self.bold_font.as_ref(),
+            2 => self.italic_font.as_ref(),
+            3 => self.bold_italic_font.as_ref(),
+            s => self.fallbacks.get((s - 4) as usize),
+        }
+    }
+
+    /// Rasterizes (or fetches from cache) `ch` from `slot` at `px_size` pixels.
+    fn get_or_rasterize(
+        &mut self,
+        slot: u8,
+        ch: char,
+        px_size: u16,
+    ) -> Option<&RasterizedTtfGlyph> {
+        let key = (slot, ch, px_size);
         if !self.cache.contains_key(&key) {
             if self.cache.len() >= MAX_TTF_CACHE_ENTRIES {
                 self.cache.clear();
             }
-            let entry = if self.font.lookup_glyph_index(ch) == 0 {
-                None
-            } else {
-                let (metrics, bitmap) = self.font.rasterize(ch, px_size as f32);
-                Some(RasterizedTtfGlyph {
-                    width: metrics.width,
-                    height: metrics.height,
-                    xmin: metrics.xmin,
-                    ymin: metrics.ymin,
-                    bitmap,
-                })
-            };
+            let entry = self.font_for_slot(slot).and_then(|f| {
+                if f.lookup_glyph_index(ch) == 0 {
+                    None
+                } else {
+                    let (metrics, bitmap) = f.rasterize(ch, px_size as f32);
+                    Some(RasterizedTtfGlyph {
+                        width: metrics.width,
+                        height: metrics.height,
+                        xmin: metrics.xmin,
+                        ymin: metrics.ymin,
+                        bitmap,
+                    })
+                }
+            });
             self.cache.insert(key, entry);
         }
         self.cache.get(&key).and_then(|o| o.as_ref())
@@ -1083,14 +1443,16 @@ impl FbTtfFont {
 
     /// Draws `ch` into `rect` via `plot_alpha(px, py, alpha)`.
     ///
-    /// Returns `true` if the glyph existed in the loaded font and was rendered;
-    /// returns `false` if the font lacks `ch` so the caller can fall back to
-    /// [`draw_bitmap_glyph`].
+    /// Uses real Bold / Italic / BoldItalic sibling faces when available, falls
+    /// back through the attached Unicode/Math fallback chain for missing glyphs,
+    /// and returns `false` if no loaded font has `ch` so the caller can fall
+    /// back to [`draw_bitmap_glyph`].
     pub fn draw_glyph<F>(
         &mut self,
         ch: char,
         rect: CellPixelRect,
         bold: bool,
+        italic: bool,
         underlined: bool,
         mut plot_alpha: F,
     ) -> bool
@@ -1102,9 +1464,9 @@ impl FbTtfFont {
         if cw == 0 || ch_px == 0 {
             return true;
         }
-        if !self.has_glyph(ch) {
+        let Some((slot, faux_bold)) = self.resolve_face_slot(ch, bold, italic) else {
             return false;
-        }
+        };
 
         // Choose a font pixel size that fits cleanly within the cell height.
         let pua = is_nerd_pua(ch);
@@ -1114,9 +1476,11 @@ impl FbTtfFont {
             (ch_px as f32 * 0.85).clamp(8.0, 256.0)
         };
         let px_size = px_size_f.round() as u16;
-        let line_metrics = self.font.horizontal_line_metrics(px_size as f32);
+        let line_metrics = self
+            .font_for_slot(slot)
+            .and_then(|f| f.horizontal_line_metrics(px_size as f32));
 
-        let Some(glyph) = self.get_or_rasterize(ch, px_size) else {
+        let Some(glyph) = self.get_or_rasterize(slot, ch, px_size) else {
             return false;
         };
 
@@ -1158,7 +1522,7 @@ impl FbTtfFont {
                         continue;
                     }
                     let mut alpha = glyph.bitmap[row_off + gx];
-                    if bold && gx > 0 {
+                    if faux_bold && gx > 0 {
                         alpha = alpha.max(glyph.bitmap[row_off + gx - 1]);
                     }
                     if alpha > 0 {
@@ -1210,7 +1574,7 @@ mod tests {
                 y1: 24,
             };
             let mut non_zero_pixels = 0usize;
-            let drawn = font.draw_glyph('\u{f105}', rect, false, false, |px, py, alpha| {
+            let drawn = font.draw_glyph('\u{f105}', rect, false, false, false, |px, py, alpha| {
                 assert!(px < rect.x1 && py < rect.y1);
                 if alpha > 0 {
                     non_zero_pixels += 1;
@@ -1222,5 +1586,69 @@ mod tests {
                 "Expected rasterized Nerd Font glyph to produce alpha coverage"
             );
         }
+    }
+
+    #[test]
+    fn test_bundled_variants_and_unicode_fallback() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let jb_reg = manifest_dir.join(
+            "../../defaults/fonts/JetBrainsMonoNerdFontMono/JetBrainsMonoNerdFontMono-Regular.ttf",
+        );
+        let jm_reg = manifest_dir.join("../../defaults/fonts/JuliaMono/JuliaMono-Regular.ttf");
+        if !jb_reg.is_file() || !jm_reg.is_file() {
+            return;
+        }
+        let mut jb = FbTtfFont::from_file(&jb_reg).expect("bundled JetBrainsMono loads");
+        assert!(
+            jb.bold_font.is_some(),
+            "JetBrainsMono Bold variant should load"
+        );
+        assert!(
+            jb.italic_font.is_some(),
+            "JetBrainsMono Italic variant should load"
+        );
+        assert!(
+            jb.bold_italic_font.is_some(),
+            "JetBrainsMono BoldItalic variant should load"
+        );
+        assert!(jb.has_nerd_glyphs());
+
+        let jm = FbTtfFont::from_file(&jm_reg).expect("bundled JuliaMono loads");
+        assert!(jm.bold_font.is_some(), "JuliaMono Bold variant should load");
+        assert!(
+            jm.italic_font.is_some(),
+            "JuliaMono RegularItalic variant should load"
+        );
+        assert!(
+            jm.bold_italic_font.is_some(),
+            "JuliaMono BoldItalic variant should load"
+        );
+
+        // Attach JuliaMono as fallback and verify Mathematical Fraktur glyph '𝔄' (U+1D504) renders.
+        jb.fallbacks.push(jm.font);
+        assert!(jb.has_glyph('\u{1D504}'));
+        let rect = CellPixelRect {
+            x0: 0,
+            y0: 0,
+            x1: 16,
+            y1: 32,
+        };
+        let mut pixels = 0usize;
+        assert!(
+            jb.draw_glyph('\u{1D504}', rect, false, false, false, |_, _, a| {
+                if a > 0 {
+                    pixels += 1;
+                }
+            })
+        );
+        assert!(pixels > 0, "Expected fallback glyph U+1D504 to rasterize");
+
+        // Verify attach_unicode_fallbacks deduplicates the primary font filename.
+        let mut jm_dedup = FbTtfFont::from_file(&jm_reg).expect("bundled JuliaMono loads");
+        jm_dedup.attach_unicode_fallbacks(Some(&jm_reg));
+        assert!(
+            jm_dedup.has_nerd_glyphs(),
+            "JuliaMono should receive a Nerd Font icon fallback"
+        );
     }
 }

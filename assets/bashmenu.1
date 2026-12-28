@@ -36,6 +36,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-update\-plugins\fR]
 [\fB\-\-update\-templates\fR]
 [\fB\-\-update\-imh\fR]
+[\fB\-\-update\-fonts\fR]
 [\fB\-\-force\-binary\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
 .br
@@ -64,7 +65,7 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR, \fB\-\-testing\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
 \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
-\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
+\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-update\-fonts\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
 .TP
 .I install.sh
 Universal POSIX installation script. When pre\-built binaries are not present in
@@ -74,9 +75,9 @@ on Debian/Ubuntu). Supports \fB\-\-binaries\-only\fR (update
 binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR,
 \fB\-\-update\-layouts\fR, \fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR,
-\fB\-\-update\-imh\fR
+\fB\-\-update\-imh\fR, \fB\-\-update\-fonts\fR
 (install updated upstream files into
-\fI~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/\fR using
+\fI~/.config/bashmenu/{scripts,layouts,plugins,templates,imh,fonts}/\fR using
 \fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging\(emincluding during
 \fB\-\-binaries\-only\fR, recursively tracking \fIplugins/\fR and setting
 \fB+x\fR on \fI*.sh\fR\(emcreating \fI.bak\fR backups for modified or untracked
@@ -231,6 +232,11 @@ copies).
 Install updated upstream IMH documents into \fI~/.config/bashmenu/imh/\fR
 during the update (saving a \fI.bak\fR backup for modified or untracked local
 copies).
+.TP
+.B \-\-update\-fonts
+Install updated upstream bundled fonts into \fI~/.config/bashmenu/fonts/\fR
+during the update (recursively tracked; saving a \fI.bak\fR backup for modified
+or untracked local copies).
 .TP
 .B \-\-force\-binary
 Override git-clone detection and switch to pre-built release binaries.
@@ -852,16 +858,25 @@ Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 (auto, image, true, false) or at launch via the
 .B \-i, \-\-image
 flag for full-resolution pixel wallpapers.
-Optional TrueType/OpenType Nerd Font rendering in /dev/fb0 mode is configured via
+Optional TrueType/OpenType font rendering in /dev/fb0 mode is configured via
 .I settings.framebuffer_font
-(default: auto; accepts auto, none, a font filename, or a .ttf/.otf path, and
-is overridable via
+(default: auto; accepts auto, none, a font filename, a family substring such as
+JuliaMono, or a .ttf/.otf path, and is overridable via
 .BR BASHMENU_FB_FONT )
 or in Options & Settings ("Linux Framebuffer Nerd Font [{settings.framebuffer_font}]").
-When a Nerd Font .ttf/.otf is loaded,
+When a .ttf/.otf font is loaded,
 .B bashmenu
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
-RGB color, including over full-resolution pixel wallpapers. When switching away
+RGB color (including over full-resolution pixel wallpapers), auto-discovers
+sibling Bold/Italic (including \-RegularItalic)/BoldItalic faces (with
+faux-bold fallback), and attaches up to 3 Unicode/Math fallback fonts
+(JuliaMono-Regular, NotoSansMath, STIXTwoMath, DejaVuSans, FreeSerif/FreeSans,
+NotoSansSymbols, SymbolsNerdFontMono) plus a Nerd Font PUA fallback when
+needed. Searches \fI~/.config/bashmenu/fonts/\fR,
+\fI$BASHMENU_DEFAULTS_DIR/fonts/\fR, \fI/usr/share/bashmenu/defaults/fonts/\fR,
+and \fI./defaults/fonts/\fR (which bundles SIL OFL 1.1
+\fIJetBrainsMonoNerdFontMono/\fR and \fIJuliaMono/\fR with \fIOFL.txt\fR) plus
+standard user/system font directories. When switching away
 from and back to a Linux virtual console (for example, \fItty1\fR to \fItty7\fR
 and back), as well as system suspend/resume, ACPI lid open, DRM DPMS unblank,
 and framebuffer power-state recovery (polled every 250ms while active on the
@@ -1398,7 +1413,7 @@ provided. Translates and renders the Nerd Font glyph.
 Every menu option icon slot occupies a standardized 4-column display width (vis_w + pad_w = 4), ensuring that all menu labels and descriptions strictly align vertically at column 11 regardless of icon presence or type. Unicode variation selectors are normalized to ensure terminal font cell alignment.
 .SS Console Tag Rich Formatting
 The application incorporates a rich inline formatting parser allowing developers to
-use nested bracketed formatting tags inside labels, headers, status gutters, dialogues, and static HTML layout cells (\fB<td>\fR, \fB<p>\fR; which also translate inline HTML \fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, and \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR tags to BBCode and strip tags when measuring visible width for alignment and \fBwidth="auto"\fR sizing).
+use nested bracketed formatting tags inside labels, headers, status gutters, dialogues, and static HTML layout cells (\fB<td>\fR, \fB<p>\fR; which also translate inline HTML \fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR, and \fB<font face|name|font="...">\fR tags—plus \fBfont="..."\fR/\fBunicode-font="..."\fR attributes on static \fB<td>\fR/\fB<th>\fR/\fB<col>\fR, block tags, and plugin \fB<div>\fR/\fB<p>\fR—to BBCode and strip tags when measuring visible width for alignment and \fBwidth="auto"\fR sizing).
 .TP
 .B [b]text[/b], [bold]text[/bold]
 Renders bold text.
@@ -1424,8 +1439,21 @@ Applies foreground color <c>. Supported values (case-insensitive): named ANSI co
 .B [bg=<c>]text[/bg], [on <c>]text[/on]
 Applies background color <c> using any named ANSI color or TrueColor hex code (#RRGGBB or #RGB).
 .TP
+.B [font=<name>]text[/font], [ufont=<name>]text[/ufont]
+Applies one of 25 single-codepoint Unicode font styles: Math Alphanumeric
+(\fBserif-bold\fR, \fBserif-italic\fR, \fBserif-bold-italic\fR, \fBsans\fR,
+\fBsans-bold\fR, \fBsans-italic\fR, \fBsans-bold-italic\fR, \fBscript\fR,
+\fBscript-bold\fR, \fBfraktur\fR, \fBfraktur-bold\fR, \fBdouble\fR,
+\fBmono\fR) and Stylized & Fun (\fBwide\fR, \fBsmallcaps\fR, \fBsup\fR,
+\fBsub\fR, \fBcircled\fR, \fBbubble-dark\fR, \fBsquared\fR, \fBsquared-dark\fR,
+\fBparen\fR, \fBflip\fR, \fBbraille\fR, \fBrunic\fR), plus common aliases (see
+\fIassets/docs/macros.md\fR). Measures double-width \fBwide\fR text and
+reversed \fBflip\fR runs accurately, preserves nested styles on mismatched
+\fB[/font]\fR closes, and automatically falls back to plain ASCII on bare
+Linux TTYs (\fBTERM=linux\fR) without \fI/dev/fb0\fR TTF rendering active.
+.TP
 .B [/]
-Universal closing tag that resets all active style and color attributes.
+Universal closing tag that resets all active style, color, and Unicode font attributes.
 .PP
 .B Formatting Rules & Feature Flags:
 .IP \(bu 2

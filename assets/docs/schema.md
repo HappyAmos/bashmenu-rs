@@ -99,7 +99,7 @@ reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 | `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or ms (clamped `50..2000` at runtime; `ymlcheck` accepts any `> 0`). |
 | `framebuffer` | string | — | `"auto"`, `"image"`, `"true"`, or `"false"`. |
-| `framebuffer_font` | string | `"auto"` | TrueType/OpenType Nerd Font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
+| `framebuffer_font` | string | `"auto"` | TrueType/OpenType font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, family substring such as `"JuliaMono"`, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
 | `tty_mouse_enabled` | bool | `true` | Enable Linux virtual console (true TTY) mouse support. |
 | `tty_touchpad_enabled` | bool | `true` | Enable Linux `evdev` multi-touch touchpad support on true TTYs. |
 | `tty_mouse_speed` | float | `1.0` (`0.25..=3.0`) | Pointer speed multiplier for Linux TTY mouse and touchpad. |
@@ -116,11 +116,21 @@ session only without overwriting `bashmenu.yml`.
 
 `framebuffer_font` applies only while rendering in Linux `/dev/fb0` framebuffer
 mode (desktop terminal emulators control their own font). When a `.ttf`/`.otf`
-Nerd Font is loaded on `/dev/fb0`, `bashmenu` rasterizes glyphs via `fontdue`
-and alpha-blends them in each cell's foreground RGB color (including over
-full-resolution wallpapers). Also selectable in `defaults/bashmenu.mnu` under
-Options & Settings (`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`)
-and validated by `ymlcheck`.
+font is loaded on `/dev/fb0`, `bashmenu` rasterizes glyphs via `fontdue` and
+alpha-blends them in each cell's foreground RGB color (including over
+full-resolution wallpapers), auto-discovers sibling `Bold`/`Italic`
+(including `-RegularItalic`)/`BoldItalic` faces (with faux-bold fallback), and
+attaches up to 3 Unicode/Math fallback fonts (`JuliaMono-Regular`,
+`NotoSansMath`, `STIXTwoMath`, `DejaVuSans`, `FreeSerif`/`FreeSans`,
+`NotoSansSymbols`, `SymbolsNerdFontMono`) plus a Nerd Font PUA icon fallback
+when needed. BashMenu searches `$XDG_CONFIG_HOME/bashmenu/fonts/`,
+`~/.config/bashmenu/fonts/`, `$BASHMENU_DEFAULTS_DIR/fonts/`,
+`/usr/share/bashmenu/defaults/fonts/`, and `./defaults/fonts/` (which bundles
+SIL OFL 1.1 `JetBrainsMonoNerdFontMono/` and `JuliaMono/` with `OFL.txt`) in
+addition to standard user/system font directories. Also selectable in
+`defaults/bashmenu.mnu` under Options & Settings
+(`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`) and validated by
+`ymlcheck`.
 
 Animation aliases accepted in `bashmenu.yml`:
 

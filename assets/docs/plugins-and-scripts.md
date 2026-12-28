@@ -41,26 +41,26 @@
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux (pure POSIX `awk` reads `settings.browser` with no `python3`/`PyYAML`; `--tty` prefers `terminal-browser`, `brow6el`, and `carbonyl` before `www-browser` and text-only browsers). |
 
-### Non-Destructive Updates (Scripts, Templates, Layouts, Plugins, and IMH)
+### Non-Destructive Updates (Scripts, Templates, Layouts, Plugins, IMH & Fonts)
 
 `install.sh` never silently overwrites existing files in
 `~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`,
-`~/.config/bashmenu/layouts/`, `~/.config/bashmenu/plugins/`, or
-`~/.config/bashmenu/imh/` (including during `--binaries-only`,
-`bm --update --nightly --force-binary`, or
+`~/.config/bashmenu/layouts/`, `~/.config/bashmenu/plugins/`,
+`~/.config/bashmenu/imh/`, or `~/.config/bashmenu/fonts/` (including during
+`--binaries-only`, `bm --update --nightly --force-binary`, or
 `bm --update --testing --force-binary`). It records upstream file hashes in
-`.upstream-hashes` inside each directory (recursively for `plugins/`, setting
-`+x` on `*.sh`) and copies new files automatically. When an upstream file
-differs from your installed copy, `install.sh` stages the new version under
-`.updates/` inside that directory and lists the pending updates instead of
-replacing your file.
+`.upstream-hashes` inside each directory (recursively for `plugins/` and
+`fonts/`, setting `+x` on `*.sh`) and copies new files automatically. When an
+upstream file differs from your installed copy, `install.sh` stages the new
+version under `.updates/` inside that directory and lists the pending updates
+instead of replacing your file.
 
 Run `./install.sh` (or `bm --update`, or `get.sh`) with `--update-scripts`,
-`--update-templates`, `--update-layouts`, `--update-plugins`, or `--update-imh`
-to install staged upstream updates for that directory. Any locally modified or
-untracked copy is backed up to `<file>.bak` before replacement. Passing
-`--overwrite` to `install.sh` or `get.sh` replaces all config files after
-saving a `.zip` backup first.
+`--update-templates`, `--update-layouts`, `--update-plugins`, `--update-imh`,
+or `--update-fonts` to install staged upstream updates for that directory. Any
+locally modified or untracked copy is backed up to `<file>.bak` before
+replacement. Passing `--overwrite` to `install.sh` or `get.sh` replaces all
+config files after saving a `.zip` backup first.
 
 ### Script Dependency Headers (`# DEPENDENCIES:`)
 
@@ -251,15 +251,16 @@ legacy flat `plugins/<name>.html` fallback).
    ```
 
    Supported inner elements include `<br />`, `<hr />`, `<p>...</p>` (with
-   optional `token` / `color-token`, `align`, and `overflow`), plain text, and
-   `{plugin:<script>}` placeholders. Plugin `<p>`, `<div>`, and loose text
-   default to `overflow="wrap"` (measuring wrapped rows when `height="auto"` is
-   used); set `overflow="truncate"` or `overflow="marquee"` to opt out.
-   Supported `<div>` attributes include `id`, `height`, `min-height`,
-   `max-height`, `flex`, `border`, `padding` (1, 2, or 4 integers; invalid
-   values on the fragment `<div>` default to `0`), `align`, `overflow`,
-   `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
-   `tint-borders`, and `refresh`.
+   optional `token` / `color-token`, `align`, `overflow`, and `font` /
+   `unicode-font`), inline `<font face|name|font="<name>">...</font>`, plain
+   text, and `{plugin:<script>}` placeholders. Plugin `<p>`, `<div>`, and loose
+   text default to `overflow="wrap"` (measuring wrapped rows when
+   `height="auto"` is used); set `overflow="truncate"` or `overflow="marquee"`
+   to opt out. Supported `<div>` attributes include `id`, `height`,
+   `min-height`, `max-height`, `flex`, `border`, `padding` (1, 2, or 4 integers;
+   invalid values on the fragment `<div>` default to `0`), `align`, `overflow`,
+   `font` / `unicode-font`, `data-if`, `token` / `color-token`, `tint` /
+   `tint-opacity`, `tint-color`, `tint-borders`, and `refresh`.
 
 3. Embed the bundle in your menu layout (`layouts/*.html`) directly inside
    `<tbody>`, inside `<tr><td>`, or directly in `<body>` using

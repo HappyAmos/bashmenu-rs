@@ -157,15 +157,26 @@ bashmenu-rs/
     `encode_kitty_place_cropped`, `kitty_clear_placements_sequence`,
     `kitty_free_all_images_sequence`, and `query_terminal_cell_pixel_size`)
     used by `bmpager` for inline Markdown images (`id >= 100`).
+- **Unicode Font Engine (`unicode_font.rs`, `bbcode.rs`, `layout/parser.rs`)**:
+  - Maps ASCII letters, digits, and selected punctuation into **25**
+    single-codepoint Unicode styles (13 Math Alphanumeric + 12 stylized/fun, no
+    combining marks) for BBCode `[font=<name>]...[/font]` / `[ufont=...]` and
+    HTML `<font face|name|font="...">` or `font=` / `unicode-font=` attributes.
+    Handles double-width `wide` columns and reversed `flip` runs in
+    `visible_text_len()` / `truncate_to_width()`, and auto-falls back to plain
+    ASCII on bare Linux TTYs (`TERM=linux`) when `/dev/fb0` TTF is inactive.
 - **Direct Linux Framebuffer Engine (`framebuffer.rs` & `fb_font.rs`)**:
   - Self-contained `/dev/fb0` hardware rendering using Linux
     `ioctl(FBIOGET_VSCREENINFO)` / `ioctl(FBIOGET_FSCREENINFO)` and `mmap` for
     direct TrueColor and 16-bit RGB video RAM blitting on minimal Linux VT
-    consoles, paired with `fb_font.rs` (`fontdue` TrueType/OpenType Nerd Font
-    rasterization via `settings.framebuffer_font` / `BASHMENU_FB_FONT` and
-    alpha-blending over full-resolution wallpapers, falling back to an 8x16
-    bitmap font and procedural box/block glyphs). Also provides single-pass
-    inline pixel PNG overlay compositing (`prepare_inline_image()`,
+    consoles, paired with `fb_font.rs` (`fontdue` TrueType/OpenType rasterizer
+    via `settings.framebuffer_font` / `BASHMENU_FB_FONT`, alpha-blended over
+    full-resolution wallpapers, with sibling `Bold`/`Italic`/`BoldItalic`
+    variant discovery, `Modifier::ITALIC` + faux-bold fallback, up to 3
+    Unicode/Math fallback fonts plus Nerd Font PUA fallback, bundled SIL OFL
+    1.1 `JetBrainsMonoNerdFontMono` and `JuliaMono` under `defaults/fonts/`,
+    and 8x16 bitmap + procedural box/block glyph fallbacks). Also provides
+    single-pass inline pixel PNG overlay compositing (`prepare_inline_image()`,
     `render_buffer_with_overlays()`) used by `bmpager` and z-ordered frame
     compositing (`render_kitty_frame()`) used by `kitty_fb_console.rs`. When
     TTY mouse support is active, `framebuffer.rs` composites a 12×17 arrow
@@ -235,7 +246,8 @@ bashmenu-rs/
   `--no-config`, `-N`/`--no-save`, and in-place `--update`
   (`--weekly`/`--stable`, `--nightly`, `--testing`, `--update-version`,
   `--merge`/`--merge-menu`, `--update-menu`, `--update-scripts`,
-  `--update-layouts`, `--update-templates`, `--force-binary`) with
+  `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+  `--update-fonts`, `--force-binary`) with
   `.install-meta` (`mode=binary|git|source`) and `dpkg -S` source detection.
 - **`bm-kitty`**: Standalone Kitty Graphics Protocol terminal wrapper (`--font`,
   `-c`/`--config`, `-V`/`--version`, `<COMMAND>...`). Passes through natively

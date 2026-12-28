@@ -139,7 +139,7 @@ network or CDN errors), verifies the SHA-256 checksum, and runs
 testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
 `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
-`--overwrite`, or `-y` via `sh -s -- ...`:
+`--update-fonts`, `--overwrite`, or `-y` via `sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -189,13 +189,14 @@ bm --update --update-version v0.1.16
 bm --update --merge
 bm --update --update-menu
 
-# Apply staged upstream script, layout, plugin, template, or IMH updates (.bak
-# saved for modified or untracked local copies)
+# Apply staged upstream script, layout, plugin, template, IMH, or font updates
+# (.bak saved for modified or untracked local copies)
 bm --update --update-scripts
 bm --update --update-layouts
 bm --update --update-plugins
 bm --update --update-templates
 bm --update --update-imh
+bm --update --update-fonts
 
 # Force pre-built binaries even when a local git-clone install is detected
 bm --update --force-binary
@@ -212,12 +213,12 @@ How `bm --update` detects your install source:
   or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in
   `repo_dir` and rebuilds with `./install.sh --binaries-only` (or `--merge` /
   `--update-menu` if passed, alongside any `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, `--update-templates`, or
-  `--update-imh` flags). Pass `--force-binary` to switch to pre-built release
-  binaries instead (for example, `bm --update --testing --force-binary`
+  `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+  or `--update-fonts` flags). Pass `--force-binary` to switch to pre-built
+  release binaries instead (for example, `bm --update --testing --force-binary`
   fetches `get.sh` from `exp`, while `--nightly` fetches from `dev` and
   `--weekly`/`--stable` fetches from `main`). Note that `scripts/`,
-  `layouts/`, `plugins/`, `templates/`, and `imh/` always sync
+  `layouts/`, `plugins/`, `templates/`, `imh/`, and `fonts/` always sync
   non-destructively via `.upstream-hashes` and `.updates/` staging even during
   `--binaries-only`.
 
@@ -419,7 +420,9 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
 - **Framebuffer graphics (`/dev/fb0`):** Pass `-i` / `--image` (or set
   `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
   wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
-  `BASHMENU_FB_FONT`), with automatic full-screen repaint when switching back
+  `BASHMENU_FB_FONT`, with bundled SIL OFL `JetBrainsMonoNerdFontMono` and
+  `JuliaMono` families, real Bold/Italic/BoldItalic faces, and Unicode/Math +
+  Nerd icon fallback), with automatic full-screen repaint when switching back
   to the virtual console (e.g., from `tty7` to `tty1`). `bmpager`
   automatically uses `/dev/fb0` TrueColor rendering with single-pass inline
   pixel PNGs on Linux consoles, and `bm-kitty` (or

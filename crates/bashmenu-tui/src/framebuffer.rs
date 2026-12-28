@@ -673,6 +673,7 @@ pub(crate) fn render_ratatui_buffer_to_slice_incremental_bands(
                     y1,
                 };
                 let bold = cell.modifier.contains(Modifier::BOLD);
+                let italic = cell.modifier.contains(Modifier::ITALIC);
                 let underlined = cell.modifier.contains(Modifier::UNDERLINED);
 
                 let handled = draw_procedural_glyph(ch, rect, bold, |px, py| {
@@ -695,7 +696,7 @@ pub(crate) fn render_ratatui_buffer_to_slice_incremental_bands(
 
                 if !handled {
                     let ttf_handled = if let Some(font) = ttf_font.as_deref_mut() {
-                        font.draw_glyph(ch, rect, bold, underlined, |px, py, alpha| {
+                        font.draw_glyph(ch, rect, bold, italic, underlined, |px, py, alpha| {
                             blend_pixel_in_slice(
                                 target,
                                 px,
@@ -1789,6 +1790,7 @@ impl FramebufferDevice {
             }
 
             let ttf_font = FbTtfFont::discover_system_nerd_font();
+            crate::unicode_font::set_framebuffer_unicode_active(ttf_font.is_some());
             let vt_file = OpenOptions::new().read(true).open("/dev/tty").ok();
             let own_vt = vt_file
                 .as_ref()
@@ -1847,6 +1849,7 @@ impl FramebufferDevice {
     /// or path) and invalidates the incremental diff cache.
     pub fn set_font(&mut self, spec: Option<&str>) {
         self.ttf_font = FbTtfFont::load_configured(spec);
+        crate::unicode_font::set_framebuffer_unicode_active(self.ttf_font.is_some());
         self.prev_buffer = None;
         self.prev_kitty_had_overlays = false;
         self.cursor_backup = None;
@@ -2916,6 +2919,7 @@ impl FramebufferDevice {
 
 impl Drop for FramebufferDevice {
     fn drop(&mut self) {
+        crate::unicode_font::set_framebuffer_unicode_active(false);
         #[cfg(target_os = "linux")]
         {
             if !self.mmap_ptr.is_null() && self.smem_len > 0 {
