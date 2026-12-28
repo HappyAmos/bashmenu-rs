@@ -87,10 +87,17 @@ local copies), \fB\-\-overwrite\fR,
 \fB\-\-no\-deps\fR (skip the post-install runtime dependency check and
 wizard; also skipped with \fB\-\-binaries\-only\fR),
 \fB\-\-nothin\fR/\fB\-\-no\-lto\fR (disable thin LTO for faster local release
-builds), and \fB\-d\fR/\fB\-\-debug\fR.
+builds), and \fB\-d\fR/\fB\-\-debug\fR. On Linux/BSD, also symlinks
+\fI${XDG_DATA_HOME:\-$HOME/.local/share}/fonts/bashmenu\fR to
+\fI~/.config/bashmenu/fonts\fR and runs \fBfc\-cache \-f\fR so GUI terminals
+automatically pick up bundled \fIJuliaMono\fR and
+\fIJetBrainsMonoNerdFontMono\fR Unicode fallbacks (skipping if a non-symlink
+already exists).
 .TP
 .I uninstall.sh
-Universal POSIX uninstallation script removing installed files and links.
+Universal POSIX uninstallation script removing installed files, links, and
+(when removing configs) the \fIfontconfig\fR symlink followed by
+\fBfc\-cache \-f\fR.
 .TP
 .I bashmenu.sh
 Launcher wrapper script. Handles binary resolution and environment setup.
@@ -103,19 +110,25 @@ workspace binaries (\fBbashmenu\fR, \fBbm-kitty\fR, \fBymlcheck\fR,
 \fI<version> | Weekly|Nightly|Testing|Dev: <sha>\fR.
 .TP
 .I bm-kitty
-Standalone Linux \fI/dev/fb0\fR framebuffer terminal emulator and Kitty
-Graphics Protocol wrapper (zero-overhead native passthrough in Kitty, Ghostty,
-and WezTerm). Defaults to an interactive \fB$SHELL\fR (or \fI/bin/bash\fR)
-when no command is given. On \fI/dev/fb0\fR, provides a visible block cursor
-honoring DECTCEM (\fB?25h\fR/\fB?25l\fR), alternate-screen Kitty image
-isolation with normal-screen scroll clipping, configurable scrollback history
-(\fB\-\-scrollback\fR, default \fB2000\fR; \fBShift+PgUp\fR/\fBShift+PgDn\fR
-and mouse wheel with a top-right \fBSCROLL \-N/M\fR badge; normal keystrokes
-snap back to live output), incremental dirty-row repaints, clean job-control
-and \fBDECSTR\fR/\fBRIS\fR/alt-exit resets, \fBTIOCSWINSZ\fR resize
-forwarding, and global \fIshortcuts.yml\fR leader-key chord interception
+Standalone Linux \fI/dev/fb0\fR framebuffer terminal emulator and Unix
+desktop/SSH PTY shortcut proxy. Defaults to an interactive \fB$SHELL\fR (or
+\fI/bin/bash\fR) when no command is given. On \fI/dev/fb0\fR, provides a
+visible block cursor honoring DECTCEM (\fB?25h\fR/\fB?25l\fR),
+alternate-screen Kitty image isolation with normal-screen scroll clipping,
+configurable scrollback history (\fB\-\-scrollback\fR, default \fB2000\fR;
+\fBShift+PgUp\fR/\fBShift+PgDn\fR and mouse wheel with a top-right
+\fBSCROLL \-N/M\fR badge; normal keystrokes snap back to live output),
+incremental dirty-row repaints, clean job-control and
+\fBDECSTR\fR/\fBRIS\fR/alt-exit resets, \fBTIOCSWINSZ\fR resize forwarding,
+and global \fIshortcuts.yml\fR leader-key chord interception
 (\fB\-\-shortcuts\fR / \fB\-\-no\-shortcuts\fR; default \fBCtrl+Space\fR with
-double-tap passthrough).
+double-tap passthrough). On Unix desktop terminals (Kitty, Ghostty, WezTerm,
+etc.) and SSH sessions with shortcuts enabled and TTY stdin/stdout, wraps the
+command in a transparent PTY proxy that preserves host \fBTERM\fR,
+\fBTERM_PROGRAM\fR, and window size while forwarding non-leader bytes verbatim,
+intercepting legacy VT and Kitty/Ghostty CSI-u leader chords (ignoring
+\fB:2u\fR/\fB:3u\fR repeat/release while pending), supporting double-tap
+passthrough, and buffering up to 4 MiB of child stdout while a shortcut runs.
 .TP
 .I bashedit
 Built-in terminal text editor engine with swap file management.
@@ -890,14 +903,25 @@ When a .ttf/.otf font is loaded,
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
 RGB color (including over full-resolution pixel wallpapers), auto-discovers
 sibling Bold/Italic (including \-RegularItalic)/BoldItalic faces (with
-faux-bold fallback), and attaches up to 3 Unicode/Math fallback fonts
-(JuliaMono-Regular, NotoSansMath, STIXTwoMath, DejaVuSans, FreeSerif/FreeSans,
-NotoSansSymbols, SymbolsNerdFontMono) plus a Nerd Font PUA fallback when
-needed. Searches \fI~/.config/bashmenu/fonts/\fR,
-\fI$BASHMENU_DEFAULTS_DIR/fonts/\fR, \fI/usr/share/bashmenu/defaults/fonts/\fR,
-and \fI./defaults/fonts/\fR (which bundles SIL OFL 1.1
-\fIJetBrainsMonoNerdFontMono/\fR and \fIJuliaMono/\fR with \fIOFL.txt\fR) plus
-standard user/system font directories. When switching away
+faux-bold fallback), and attaches up to 3 Unicode/Math fallback fonts (led by
+\fIJuliaMono\-Regular\fR, plus \fINotoSansMath\fR, \fISTIXTwoMath\fR,
+\fIDejaVuSans\fR, \fIFreeSerif\fR/\fIFreeSans\fR, \fINotoSansSymbols\fR,
+\fISymbolsNerdFontMono\fR) plus a Nerd Font PUA fallback when needed.
+\fI/dev/fb0\fR font precedence: \fBbm\-kitty \-\-font\fR > explicit
+\fIsettings.framebuffer_font\fR > \fBBASHMENU_FB_FONT\fR (direct path in
+\fBauto\fR mode) > auto-discovered Nerd Font. Searches
+\fI~/.config/bashmenu/fonts/\fR, \fI$BASHMENU_DEFAULTS_DIR/fonts/\fR,
+\fI/usr/share/bashmenu/defaults/fonts/\fR, and \fI./defaults/fonts/\fR (which
+bundles SIL OFL 1.1 \fIJetBrainsMonoNerdFontMono/\fR and \fIJuliaMono/\fR with
+\fIOFL.txt\fR) plus standard user/system font directories. On Linux/BSD,
+\fBinstall.sh\fR (and \fBbm \-\-update\fR) symlinks
+\fI${XDG_DATA_HOME:\-$HOME/.local/share}/fonts/bashmenu\fR to
+\fI~/.config/bashmenu/fonts\fR and runs \fBfc\-cache \-f\fR so GUI terminals
+automatically see bundled Unicode fallbacks (removed by \fBuninstall.sh\fR
+when deleting configs); \fI.deb\fR packages symlink
+\fI/usr/share/fonts/truetype/bashmenu\fR to
+\fI/usr/share/bashmenu/defaults/fonts\fR with \fBfc\-cache \-f\fR in
+\fBpostinst\fR/\fBpostrm\fR. When switching away
 from and back to a Linux virtual console (for example, \fItty1\fR to \fItty7\fR
 and back), as well as system suspend/resume, ACPI lid open, DRM DPMS unblank,
 and framebuffer power-state recovery (polled every 250ms while active on the

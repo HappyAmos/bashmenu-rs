@@ -350,6 +350,16 @@ case-insensitive and normalize `_` to `-`:
 - **Bare-TTY auto-fallback:** On bare Linux virtual consoles (`TERM=linux`)
   without `/dev/fb0` TTF rendering active, tags strip cleanly to plain ASCII.
   Full Unicode renders in GUI terminals and `/dev/fb0` mode.
+- **Bundled `fontconfig` fallbacks:** On Linux/BSD, `install.sh` (and
+  `bm --update`) symlinks
+  `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/bashmenu` ->
+  `~/.config/bashmenu/fonts` and runs `fc-cache -f` (`.deb` packages symlink
+  `/usr/share/fonts/truetype/bashmenu` -> `/usr/share/bashmenu/defaults/fonts`
+  with `fc-cache -f` in `postinst`/`postrm`). GUI terminals automatically gain
+  bundled `JuliaMono` and `JetBrainsMonoNerdFontMono` fallbacks for all 25
+  styles without manual font edits; `/dev/fb0` uses `bm-kitty --font` >
+  explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT` > auto-discovered
+  Nerd Font with up to 3 Unicode/Math fallbacks (led by `JuliaMono`).
 
 ### Supported Color Values (`<c>`)
 

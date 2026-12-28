@@ -577,6 +577,32 @@ sync_tracked_dir "Plugins" "plugin" "--update-plugins" "$SCRIPT_DIR/defaults/plu
 sync_tracked_dir "IMH" "imh" "--update-imh" "$SCRIPT_DIR/defaults/imh" "$CONFIG_DIR/imh" "$UPDATE_IMH"
 sync_tracked_dir "Fonts" "font" "--update-fonts" "$SCRIPT_DIR/defaults/fonts" "$CONFIG_DIR/fonts" "$UPDATE_FONTS"
 
+# Register bundled fonts with fontconfig on Linux/BSD so GUI terminals
+# (Ghostty, Kitty, WezTerm, etc.) can automatically use JuliaMono and
+# JetBrainsMonoNerdFontMono as Unicode fallbacks without duplicating files.
+if [ -d "$CONFIG_DIR/fonts" ] && [ "$(uname -s 2>/dev/null || echo "Unknown")" != "Darwin" ]; then
+    USER_FONTS_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
+    USER_FONTS_LINK="$USER_FONTS_BASE/bashmenu"
+    if mkdir -p "$USER_FONTS_BASE" 2>/dev/null; then
+        if [ -L "$USER_FONTS_LINK" ]; then
+            CURRENT_FONT_TARGET="$(readlink "$USER_FONTS_LINK" 2>/dev/null || echo "")"
+            if [ "$CURRENT_FONT_TARGET" != "$CONFIG_DIR/fonts" ]; then
+                rm -f "$USER_FONTS_LINK"
+                ln -s "$CONFIG_DIR/fonts" "$USER_FONTS_LINK"
+                echo "  [+] Updated fontconfig symlink -> $USER_FONTS_LINK -> $CONFIG_DIR/fonts"
+            fi
+        elif [ ! -e "$USER_FONTS_LINK" ]; then
+            ln -s "$CONFIG_DIR/fonts" "$USER_FONTS_LINK"
+            echo "  [+] Registered bundled fonts with fontconfig -> $USER_FONTS_LINK -> $CONFIG_DIR/fonts"
+        else
+            echo "  [!] Skipping fontconfig symlink: $USER_FONTS_LINK already exists and is not a symlink"
+        fi
+        if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f "$USER_FONTS_BASE" 2>/dev/null || true
+        fi
+    fi
+fi
+
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then
     rm -f "$CONFIG_DIR/notebooks"

@@ -74,8 +74,9 @@ translations, provide feedback, etc.
     acts as the engine for interactive Markdown/HTML.
   - `bm-kitty`: Standalone `/dev/fb0` framebuffer terminal emulator (defaults
     to interactive `$SHELL` with scrollback, visible cursor, alt-screen image
-    isolation, and global `shortcuts.yml` leader-key chords) and Kitty Graphics
-    wrapper, with zero-overhead passthrough in Kitty, Ghostty, and WezTerm.
+    isolation, and global `shortcuts.yml` leader-key chords) and transparent
+    Unix desktop/SSH PTY shortcut proxy preserving host `TERM`/`TERM_PROGRAM`
+    and size while intercepting legacy and CSI-u `Ctrl+Space` chords.
   - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and
     type mutation.
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
@@ -424,8 +425,12 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
   `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
   wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
   `BASHMENU_FB_FONT`, with bundled SIL OFL `JetBrainsMonoNerdFontMono` and
-  `JuliaMono` families, real Bold/Italic/BoldItalic faces, and Unicode/Math +
-  Nerd icon fallback), with automatic full-screen repaint when switching back
+  `JuliaMono` families, real Bold/Italic/BoldItalic faces, and up to 3
+  Unicode/Math fallbacks led by `JuliaMono` plus Nerd icon fallback; on
+  Linux/BSD, `install.sh` and `.deb` packages auto-register bundled fonts with
+  `fontconfig` via symlink + `fc-cache -f` so GUI terminals gain Unicode
+  fallbacks automatically, and `uninstall.sh` removes the symlink when deleting
+  configs), with automatic full-screen repaint when switching back
   to the virtual console (e.g., from `tty7` to `tty1`). `bmpager`
   automatically uses `/dev/fb0` TrueColor rendering with single-pass inline
   pixel PNGs on Linux consoles, and `bm-kitty` (or

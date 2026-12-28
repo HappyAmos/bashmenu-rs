@@ -170,13 +170,13 @@ memory.
 <a id="bm-kitty"></a>
 ## Standalone `bm-kitty` Terminal Emulator
 
-`bm-kitty` runs either as a single-command Kitty Graphics wrapper or as a
-standalone Linux `/dev/fb0` framebuffer terminal emulator. When already inside
-**Kitty**, **Ghostty**, or **WezTerm**, it passes through natively with zero
-overhead.
+`bm-kitty` runs either as a standalone Linux `/dev/fb0` framebuffer terminal
+emulator or as a transparent Unix PTY shortcut proxy on desktop terminals
+(**Kitty**, **Ghostty**, **WezTerm**, etc.) and SSH sessions (falling back to
+plain passthrough when shortcuts are disabled or stdin/stdout is not a TTY).
 
 ```bash
-# Launch interactive $SHELL (or /bin/bash) on /dev/fb0 with global leader chords
+# Launch interactive $SHELL (or /bin/bash) with global leader chords
 bm-kitty
 
 # Launch a specific program with custom scrollback and shortcuts disabled
@@ -195,7 +195,24 @@ bm-kitty --scrollback 4000 --no-shortcuts terminal-browser https://example.com
 | `[COMMAND] [ARGS...]` | `$SHELL` / `/bin/bash` | Command to run; defaults to an interactive shell. |
 | `-V`, `--version` | — | Print version and build channel and exit. |
 
-### Terminal Emulator Features (`/dev/fb0`)
+### Desktop & SSH PTY Shortcut Proxy
+
+On Unix desktop terminals and SSH sessions (when shortcuts are enabled and
+both `stdin` and `stdout` are TTYs), `bm-kitty` wraps the child command in a
+transparent PTY proxy:
+
+- **Host fidelity:** Preserves host `TERM`, `TERM_PROGRAM`, and window/pixel
+  dimensions (`TIOCGWINSZ` / `TIOCSWINSZ`), streaming all non-leader bytes
+  verbatim without altering mouse sequences, bracketed paste, or terminal query
+  replies.
+- **CSI-u & legacy leader chords:** Intercepts your configured leader key
+  (default `Ctrl+Space`) in both legacy VT and Kitty/Ghostty CSI-u formats
+  (ignoring CSI-u `:2u` repeat / `:3u` release events while pending so key
+  release never triggers double-tap), supports double-tap passthrough, displays
+  a bottom hint bar, and pauses/buffers up to 4 MiB of child stdout while a
+  shortcut runs.
+
+### Framebuffer Terminal Emulator Features (`/dev/fb0`)
 
 - **Scrollback history:** Press `Shift+PgUp` / `Shift+PgDn` or use the mouse
   wheel to scroll normal-screen history. A top-right
@@ -571,14 +588,27 @@ back to the Linux virtual console (for example, `tty1` → `tty7` → `tty1`),
 (`/proc/acpi/button/lid/*/state`), DRM DPMS `On` transitions
 (`/sys/class/drm/*/dpms`), and framebuffer power state recovery
 (`/sys/class/graphics/<fb>/state`), polled every `250ms` while active on the
-VT—and repaints `/dev/fb0` without requiring `F5`. Set
-`settings.framebuffer_font` (or `BASHMENU_FB_FONT`) to load a TrueType or
+VT—and repaints `/dev/fb0` without requiring `F5`. Set `settings.framebuffer_font` (or `BASHMENU_FB_FONT`) to load a TrueType or
 OpenType font on `/dev/fb0`—including bundled SIL OFL 1.1 families under
 `defaults/fonts/` (`JetBrainsMonoNerdFontMono/` and `JuliaMono/`), with
 automatic sibling `Bold`/`Italic`/`BoldItalic` faces (plus faux-bold fallback)
-and up to 3 Unicode/Math fallback fonts plus Nerd Font PUA fallback. Set
-`BASHMENU_FB_DISABLE=1` to force plain text TTY output (without disabling TTY
-mouse support).
+and up to 3 Unicode/Math fallback fonts (led by `JuliaMono`) plus a Nerd Font
+PUA icon fallback when needed. `/dev/fb0` font precedence is `bm-kitty --font`
+> explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT` (used in `auto`
+mode as a direct font path) > auto-discovered Nerd Font.
+
+**Automatic `fontconfig` registration (GUI terminals):** On Linux/BSD,
+`install.sh` (and `bm --update`) symlinks
+`${XDG_DATA_HOME:-$HOME/.local/share}/fonts/bashmenu` ->
+`~/.config/bashmenu/fonts` (skipping if a non-symlink already exists) and runs
+`fc-cache -f`, so GUI terminals (Ghostty, Kitty, WezTerm, Alacritty, etc.)
+automatically see `JuliaMono` and `JetBrainsMonoNerdFontMono` as Unicode
+fallbacks without duplicating files or editing terminal font configs.
+`uninstall.sh` removes that symlink when removing configs, and `.deb` packages
+symlink `/usr/share/fonts/truetype/bashmenu` ->
+`/usr/share/bashmenu/defaults/fonts` with `fc-cache -f` in `postinst`/`postrm`.
+Set `BASHMENU_FB_DISABLE=1` to force plain text TTY output (without disabling
+TTY mouse support).
 
 ### Linux Virtual Console (True TTY) Mouse Support
 
