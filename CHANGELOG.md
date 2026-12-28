@@ -7,39 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-28
+
 ### Added
-- feat(layouts): add `menu-clock-split.html` preset (top LED clock, 50/50 split with `#menu` left and `storage`/`memory` right, and a 2-column `#plugins` footer with `otd` left and `weather`/`man-roulette`/`vitals` right)
-- feat(layout,themeedit,ymlcheck): support multi-edge HTML `border="..."` combinations (`top`, `bottom`, `left`, `right`, optional style `theme`/`single`/`double`/`rounded`/`round`, `all`/`box`/`true`/`1`, `none`/`false`/`0`) with endpoint-gated corners and T-junctions; accept ASCII whitespace, `,`, and `;` delimiters on both `border="..."` and `padding="..."`; enforce strict `ymlcheck -H` validation rejecting invalid/contradictory `border="..."` (including on `<object type="plugin" ... />`); add `<object type="clock" ... />` `label`, `show-timezone` (`auto|true|false`, live DST-aware `(UTC±H[:MM])`, auto-derived IANA place names, compact 1-row `date="false"` mode), and `label-pos` (`inline|top|bottom|left|right|start|end`, RTL mirroring, narrow fallbacks), also exposed in `themeedit` and validated by `ymlcheck -H` and `ymlcheck -t`
-- feat(menu): add directional arrow-key submenu navigation (vertical LTR: `Right` enters / `Left` pops; vertical RTL `dir="rtl"`: `Left` enters / `Right` pops; `horizontal-carousel`: `Left`/`Right` move, `Down` enters / `Up` pops; no-op at root) and show consistent `»`/`«` chevrons on inline submenus, linked external menus, and notebooks
-- feat(ci,theme): unify `make ymlcheck` across the local `Makefile` and `.github/workflows/rust-app.yml` (validating defaults, locales, layouts, and IMH docs)
-- feat(imh): add read-only `{var:<name>}` SPA parameters (precedence: frontmatter `vars:` < `<body data-*="...">` < `bashmenu.mnu` `vars:` / CLI `--var KEY=VALUE`), hyphen/underscore key normalization, injection-safe template and control expansion (skipping fenced code blocks and `<script>` bodies, keeping `{{var:<name>}}` literal), `BASHMENU_VARS_JSON` and `BASHMENU_VAR_<UPPER_SNAKE>` script env vars, and dogfooded `defaults/imh/dashboard_classic.html`
-- feat(ymlcheck): add `-i`/`--imh` (aliases `imarkdown`, `ihtml`) validator with auto-detection, `--no-lint-scripts`, `--allow-perl-check`, zero-dep native checks (frontmatter, duplicate IDs, cross-refs, undeclared `{var:<name>}` warnings, HTML/BBCode balance via `is_bbcode_tag`, `<a href="#...">` inside `<center>` trap), table-driven polyglot script linting (`shellcheck` virtual BashMenu preamble, Python AST + optional `ruff`, `node --check`, `php -l`, `luac -p`, `ruby -c`, `fish --no-execute`, `perlcritic` with opt-in `perl -c`), and CI gate in `.github/workflows/rust-app.yml`
-- feat(imh): move all 6 interactive IMH documents (`dashboard_classic.html`, `dashboard_compact.md`, `dashboard_tabs.html`, `imh_demo.html`, `playground.md`, `environment.md`) from `assets/` to `defaults/imh/`, sync them to `~/.config/bashmenu/imh/` via `install.sh`, `get.sh`, and `bm --update --update-imh` (saving `.bak` for modified/untracked copies), seed real `layouts/` and `imh/` directories under `--local`, and recognize `templates/` and `imh/` in `.zip` config bundles
-- feat(macros): add live directory placeholder pairs `{layouts_dir}`/`{layouts}`, `{plugins_dir}`/`{plugins}`, `{imh_dir}`/`{imh}` (under `{config_dir}`), and `{assets_dir}`/`{assets}` (`{dev_dir}/assets` in `--repo`, `{config_dir}/assets` in standard and `--local`); update `defaults/bashmenu.mnu` to use `{imh}/...` and `{assets}/...`, and update `assets/about.md` with `{assets_dir}`, `{imh_dir}`, `{layouts_dir}`, and `{plugins_dir}` (sorted, removing `{layout_file}`)
-- feat(imh): add YAML frontmatter `refresh: <seconds>` (e.g. `5`, `"10s"`) and optional `refresh_action: <name>` for non-blocking background auto-refresh (passes `--auto-refresh`, allows `SetVar`/`SetContent`/`Toast`/`Placeholder`, rejects `Param`/`Message`/`ClipboardCopy`/`GotoPage` with `cancelled: true`, and cancels in-flight refreshes cleanly on exit or user action)
-- feat(imh): add three full-screen experimental system dashboards in `assets/` (`dashboard_classic.html`, `dashboard_tabs.html`, and `dashboard_compact.md`)
-- feat(themes): unified `Background Type` (`Solid` | `Image` | `Gradient`), procedural 2-color gradients (`start`, `end`, `direction`, `style`), text-mode wallpaper fallback (`fallback_image`), and updated `modal-background.html` slots (`bg-fallback-mode`, `bg-fallback-image`)
-- feat(plugins): HTML5 `data-*` plugin variables (`{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars) with instant cache invalidation; migrated `top-procs` (adding `--sort cpu|mem`), `storage`, `sys-alerts`, `notes-digest`, `git-pulse`, `peers`, and `watchdog` off `bashmenu.yml` `user.*`
-- feat(themeedit): `data-<name>-valid` plugin variable constraints (choice-list `RadioModal` + inline `[-]`/`[+]` cycling; int/float range steppers + range-validated `InputModal`)
-- feat(plugins): add fixed-width human-readable `RAM` (RSS, `K`/`M`/`G`/`T`) column to `top-procs` (`CPU     MEM      RAM  PROCESS`) and sort `--sort mem` (`memory`/`ram`/`rss`) by exact integer RSS KiB
+- feat(exp): multi-edge borders, clock timezone labels, directional nav, and layout/theme updates (#269)
+- feat(imh,ymlcheck): add {var:<name>} IMH parameters and ymlcheck --imh polyglot validator (#268)
+- feat(imh,macros): move IMH docs to defaults/imh, add --update-imh and live directory placeholders (#266)
+- feat(imh,fb0,bm-kitty): bare-TTY wake/sync fixes, IMH BBCode & auto-refresh, and dashboard experiments (#265)
+- feat(exp): procedural gradients, text-mode wallpaper fallback, and HTML5 data-* plugin variables (#264)
+- feat(plugins,core,install): metric-default locale units, memory/gpu plugins, top-procs alignment, and theme updates (#263)
+- feat(install,scripts): enforce # DEPENDENCIES headers and dynamic dependency wizard (#262)
+- feat(plugins,layout,cheat): sys-info plugin, 4-way border crosses, and cheat.sh timeouts (#261)
 
 ### Changed
-- chore(layouts,themes): update `menu-carousel-h-centered.html` with a multi-pane `#status-grid` (`watchdog`, `peers`, `git-pulse`, `sys-info`, plus 4 `thin` 24h world clocks using `show-timezone="auto"`), update `menu-carousel-v-centered.html` (`visible-siblings="4"`, bordered `#active_tag` and `#plugins`) and `menu-tag-below.html` (bordered `{menu.data}` band and `#plugins`), and update `defaults/bashmenu.themes`
-
-### Removed
-- chore(assets): remove `assets/wallpapers/abstract.png`
-
-### Fixed
-- fix(theme,layout): register and map the `column_ruler` layout token in `crates/bashmenu-tui/src/layout/mod.rs`
-- fix(notebooks,gutter,imh): anchor viewport when toggling Notebooks -> Notes between Edit and View; match full outer-border tinting parity on Help and Status gutters; render full-screen `[IMH]` documents (`width: 100%` and `height: 100%`) edge-to-edge with zero margins or shadow
-- fix(imh): accept missing `.html` paths alongside `.md` in `type: imarkdown | imh | ihtml` menu launch fallback (`crates/bashmenu-cli/src/main.rs`)
-- fix(imh): coalesce consecutive `pulldown-cmark` `Event::Text` fragments for intact BBCode rendering, escape `[bbcode](` safely outside code blocks/spans (when a matching closing tag is on the same line, preserving real Markdown links), and preserve NBSP (`\u{00A0}`) for columnar alignment in `markdown.rs`
-- fix(imh): make `{radio:...}` `Up`/`Down`/`k`/`j` keys scroll the modal on horizontal radios and past the top/bottom edges of vertical radios (while `Left`/`Right`/`h`/`l` cycle with wrap-around)
-- fix(fb0): add `DisplayWakeTracker` to auto-repaint `/dev/fb0` without `F5` on system suspend/resume (`CLOCK_BOOTTIME - CLOCK_MONOTONIC` >= `1000ms`), ACPI lid open (`/proc/acpi/button/lid/*/state`), DRM DPMS `On` count increase (`/sys/class/drm/*/dpms`), and framebuffer power-state recovery (`/sys/class/graphics/<fb>/state`)
-- fix(bm-kitty): honor DEC Private Mode `?2026` synchronized output (`\x1b[?2026h` / `\x1b[?2026l`) with a `250ms` safety timeout for tear-free atomic frame swaps on `/dev/fb0`
-- fix(bm-kitty): fall back child PTY `$TERM` via installed terminfo (`xterm-kitty` -> `xterm-256color` -> `xterm`) while keeping `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and Kitty APC replies; remove terminfo dependencies in `terminal_radar.sh` (`\033[H\033[2J` + `stty size`); switch `Weather Radar [weather.gov]` in `defaults/bashmenu.mnu` to `exec_mode: kitty_console`
-- fix(layout): thread `LayoutTextContext` into `LeafCell` and `ExtraLayoutItem` so nested `<p>`/`<table>` inside `<td>` no longer break `{menu.*}`, `{version}`, `{build}`, or `{plugin:...}` expansion in sibling cells; implement `overflow="marquee"` for static `<td>`/`<p>` cells driven by `MenuView`'s marquee timer; set `#ctx-data` to `overflow="marquee"` and `padding="0 1 0 1"` in `menu-dashboard.html`
-- fix(layouts): fix `#gutter` border tint (`tint_borders`) and trim collapsed `#gutter` to `max-height="1"` in `menu-dashboard.html`
+- docs(roadmap): refresh v0.1.20 baseline, remove retired plugin registry section, and update XDG dirs (#267)
+- chore(sync): sync v0.1.20 release bump to dev (#260)
 
 ## [0.1.20] - 2026-12-25
 
@@ -621,7 +603,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial tagged release of the BashMenu-RS workspace and companion CLI tools (`bashmenu`, `menuedit`, `shortcutedit`, `themeedit`, `bashedit`, `bmpager`, `cheat`, `ymlcheck`).
 
-[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.20...HEAD
+[Unreleased]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.21...HEAD
+[0.1.21]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/HappyAmos/bashmenu-rs/compare/v0.1.17...v0.1.18
