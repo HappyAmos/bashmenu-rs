@@ -88,7 +88,8 @@ or the first non-comment, non-blank line. Tool names must match
 
 At the end of `./install.sh`, the installer parses `# DEPENDENCIES:` across
 `defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` (currently discovering
-`chafa`, `curl`, `git`, and `jq` with "used by" attribution) and checks each
+`chafa`, `curl`, `gh`, `git`, and `jq` with "used by" attribution) and checks
+each
 tool with `command -v`. Missing tools display `[!]` (along with any declared
 minimum version hint, without enforcing version comparisons) and trigger an
 individual `[y/N]` prompt using the detected package manager (`termux-pkg`,
@@ -308,7 +309,7 @@ on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
     stepping plus a range-validated `InputModal` (default step inferred from
     decimal precision).
 
-### Bundled Plugin Bundles (`defaults/plugins/`, 14 total)
+### Bundled Plugin Bundles (`defaults/plugins/`, 15 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 `<name>.sh`:
@@ -329,6 +330,7 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`--sort cpu\|mem`, with `memory`/`ram`/`rss` sorting by exact integer RSS KiB; dimmed `CPU     MEM      RAM  PROCESS` header, zero-padded `%05.1f%%`/`%04.1f%%` and fixed-width `K`/`M`/`G`/`T` RSS columns; `data-limit="4"`, `data-limit-valid="1..20"`, `data-sort="cpu"`, `data-sort-valid="cpu,mem"`). |
 | `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
 | `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `data-limit="3"`, `data-limit-valid="1..15"`). |
+| `gh-actions` | `30`s | GitHub Actions workflow status monitor using a single `gh run list --limit 100 --json ... --jq ...` call (`# DEPENDENCIES: gh`, Bash 3.2-compatible; `data-repo=""` auto-detects current repo, `data-workflows="all"`, `data-limit="6"`, `data-limit-valid="1..20"`, `data-title=""`). |
 
 > **Note:** Built-in menu layouts embed `<object type="plugin" name="otd" />`
 > (and `menu-clock.html`, `menu-split.html`, and `menu-dashboard.html` embed
