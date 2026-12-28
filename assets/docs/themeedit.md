@@ -164,10 +164,13 @@ stays blank for non-color tokens or category headings.
     `false`), `Font` (`system`, `mini`, `thin`, `led`, `led-bold`, `block`,
     `compact`, `tall`), `Date` (`true` / `false`), `Align` (`left`, `center`,
     `right`), `Color Token` (`accent`, `title`, `text`, `highlight`,
-    `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), and `Timezone`
+    `shortcut_key`, `plugin`, `help_text`, `gutter`, `footer`), `Timezone`
     (`local` / `auto`, fixed UTC offsets like `UTC` or `UTC-5`, or IANA zone
-    names like `America/New_York`). Inherited fields show `<default> (auto)`
-    (or `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
+    names like `America/New_York`, recommended for automatic DST transitions),
+    `Label` (optional custom label such as `Eastern` or `Tokyo HQ`),
+    `Show Timezone` (`auto`, `true`, `false`), and `Label Position` (`inline`,
+    `top`, `bottom`, `left`, `right`, `start`, `end`). Inherited fields show
+    `<default> (auto)` (or `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
     cycle values (or edit `Timezone` inline, leaving blank to reset), or
     `Delete` to reset a field to the layout default (pruning empty
     `widget-clocks` entries automatically).

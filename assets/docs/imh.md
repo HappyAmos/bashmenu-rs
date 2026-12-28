@@ -98,6 +98,9 @@ interactive: true
 | `refresh_action` | `string` | First `{run:...}` | Reserved script block ID run on each auto-refresh tick (leading `#` trimmed). |
 | `vars` | `map` | `{}` | Read-only scalar parameter defaults exposed as `{var:<name>}` and `BASHMENU_VAR_<UPPER_SNAKE>`. |
 
+Setting both `width: 100%` and `height: 100%` renders the `[IMH]` document
+edge-to-edge full-screen with zero outer margins or drop shadow.
+
 When `refresh` is set (positive seconds such as `5` or `"10s"`; `0`, negative
 values, `false`, or invalid strings disable auto-refresh), BashMenu runs
 `refresh_action`—or the first `{run:...}` directive on the current page,

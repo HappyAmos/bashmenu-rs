@@ -85,6 +85,15 @@ You can also launch it with the `bm` symlink created by the installer.
 ## Navigation and Mouse Controls
 
 - Use `Up` and `Down` arrows (or mouse click/scroll) to highlight an item.
+- **Directional submenu navigation** (inline submenus, linked external menus,
+  and notebooks all display a `»` chevron in LTR or `«` in RTL):
+  - **Vertical LTR:** `Right` enters a child menu or notebook; `Left` pops
+    back to the parent submenu (no-op at root).
+  - **Vertical RTL (`dir="rtl"`):** Mirrored — `Left` enters matching `«`,
+    and `Right` pops back.
+  - **Horizontal Carousel (`scroll="horizontal-carousel"`):** `Left`/`Right`
+    move between items, `Down` enters child menus, and `Up` pops back (no-op
+    at root).
 - Press `Enter` or click an item to run it.
 - Press `Esc` to return to the parent menu or exit from the root menu.
 - Press `<Ctrl+Space>` (default `<leader>` key) to open the chord overlay.
