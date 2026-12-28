@@ -1826,11 +1826,7 @@ pub fn resolve_timezone_display_info(tz: Option<&str>) -> TimezoneDisplayInfo {
         .unwrap_or(0);
     if let Some(bytes) = read_tzif_bytes(spec) {
         if let Some(offset_secs) = parse_tzif_offset_at(&bytes, unix_secs) {
-            let place_name = spec
-                .rsplit('/')
-                .next()
-                .unwrap_or(spec)
-                .replace('_', " ");
+            let place_name = spec.rsplit('/').next().unwrap_or(spec).replace('_', " ");
             return TimezoneDisplayInfo {
                 offset_secs,
                 offset_label: format_utc_offset(offset_secs),

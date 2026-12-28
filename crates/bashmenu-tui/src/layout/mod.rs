@@ -689,7 +689,9 @@ fn connect_horizontal_border_tees_ends(
                     }
                 } else if let Some(vert) = left_tee_vert_stroke(&right_sym, borders) {
                     let cross = crate::borders::ResolvedWindowBorders::resolve_cross(
-                        horiz_glyph, vert, "+",
+                        horiz_glyph,
+                        vert,
+                        "+",
                     );
                     if !cross.trim().is_empty() {
                         let st = buf[(right_x, y)].style();
@@ -875,14 +877,46 @@ pub fn render_section_border_box(
                 SectionBorderStyle::Double => ("╔", "╗", "╚", "╝", "═", "═", "║", "║"),
                 SectionBorderStyle::Rounded => ("╭", "╮", "╰", "╯", "─", "─", "│", "│"),
                 SectionBorderStyle::Theme => (
-                    if b.border_top_left.trim().is_empty() { "┌" } else { b.border_top_left.as_str() },
-                    if b.border_top_right.trim().is_empty() { "┐" } else { b.border_top_right.as_str() },
-                    if b.border_bottom_left.trim().is_empty() { "└" } else { b.border_bottom_left.as_str() },
-                    if b.border_bottom_right.trim().is_empty() { "┘" } else { b.border_bottom_right.as_str() },
-                    if b.border_horizontal_top.trim().is_empty() { "─" } else { b.border_horizontal_top.as_str() },
-                    if b.border_horizontal_bottom.trim().is_empty() { "─" } else { b.border_horizontal_bottom.as_str() },
-                    if b.border_vertical_left.trim().is_empty() { "│" } else { b.border_vertical_left.as_str() },
-                    if b.border_vertical_right.trim().is_empty() { "│" } else { b.border_vertical_right.as_str() },
+                    if b.border_top_left.trim().is_empty() {
+                        "┌"
+                    } else {
+                        b.border_top_left.as_str()
+                    },
+                    if b.border_top_right.trim().is_empty() {
+                        "┐"
+                    } else {
+                        b.border_top_right.as_str()
+                    },
+                    if b.border_bottom_left.trim().is_empty() {
+                        "└"
+                    } else {
+                        b.border_bottom_left.as_str()
+                    },
+                    if b.border_bottom_right.trim().is_empty() {
+                        "┘"
+                    } else {
+                        b.border_bottom_right.as_str()
+                    },
+                    if b.border_horizontal_top.trim().is_empty() {
+                        "─"
+                    } else {
+                        b.border_horizontal_top.as_str()
+                    },
+                    if b.border_horizontal_bottom.trim().is_empty() {
+                        "─"
+                    } else {
+                        b.border_horizontal_bottom.as_str()
+                    },
+                    if b.border_vertical_left.trim().is_empty() {
+                        "│"
+                    } else {
+                        b.border_vertical_left.as_str()
+                    },
+                    if b.border_vertical_right.trim().is_empty() {
+                        "│"
+                    } else {
+                        b.border_vertical_right.as_str()
+                    },
                 ),
             };
             let st = Style::default().fg(styles.inner_border);
@@ -906,7 +940,14 @@ pub fn render_section_border_box(
                     buf.set_string(rect.x, y, vl, st);
                 }
                 record_and_connect_vertical_border_tees_ends(
-                    buf, rect.x, rect.y, rect.height, vl, b, !top, !bottom,
+                    buf,
+                    rect.x,
+                    rect.y,
+                    rect.height,
+                    vl,
+                    b,
+                    !top,
+                    !bottom,
                 );
             }
             if right && (rect.width > 1 || !left) {
@@ -914,7 +955,14 @@ pub fn render_section_border_box(
                     buf.set_string(right_x, y, vr, st);
                 }
                 record_and_connect_vertical_border_tees_ends(
-                    buf, right_x, rect.y, rect.height, vr, b, !top, !bottom,
+                    buf,
+                    right_x,
+                    rect.y,
+                    rect.height,
+                    vr,
+                    b,
+                    !top,
+                    !bottom,
                 );
             }
             if top && left {
@@ -1591,9 +1639,7 @@ fn format_clock_label_text(clock: &ResolvedClockSettings<'_>) -> Option<String> 
     let show_offset = match clock.show_timezone {
         ClockShowTimezone::Auto => {
             tz_info.is_explicit_tz
-                && (clock.show_date
-                    || custom.is_some()
-                    || clock.label_pos != ClockLabelPos::Inline)
+                && (clock.show_date || custom.is_some() || clock.label_pos != ClockLabelPos::Inline)
         }
         ClockShowTimezone::True => true,
         ClockShowTimezone::False => false,
@@ -1628,11 +1674,7 @@ fn clock_natural_height(clock: &ResolvedClockSettings<'_>) -> u16 {
     let extra_rows = match (clock.show_date, has_label, clock.label_pos) {
         (true, true, ClockLabelPos::Top | ClockLabelPos::Bottom) => 2u16,
         (true, _, _) => 1u16,
-        (
-            false,
-            true,
-            ClockLabelPos::Inline | ClockLabelPos::Top | ClockLabelPos::Bottom,
-        ) => 1u16,
+        (false, true, ClockLabelPos::Inline | ClockLabelPos::Top | ClockLabelPos::Bottom) => 1u16,
         _ => 0u16,
     };
     (clock.font.row_height() as u16).saturating_add(extra_rows)
@@ -2717,7 +2759,12 @@ fn render_big_object_cell(
                                     cw,
                                     rect.height,
                                 ),
-                                Some(ratatui::layout::Rect::new(rect.x, rect.y, lbl_w, rect.height)),
+                                Some(ratatui::layout::Rect::new(
+                                    rect.x,
+                                    rect.y,
+                                    lbl_w,
+                                    rect.height,
+                                )),
                             )
                         } else {
                             (
@@ -2742,19 +2789,17 @@ fn render_big_object_cell(
             };
 
             let min_sub_container_h = (clock.font.row_height().min(3) as u16).saturating_add(1);
-            let want_top_label =
-                label_text.is_some() && effective_pos == ClockLabelPos::Top;
-            let want_bottom_label =
-                label_text.is_some() && effective_pos == ClockLabelPos::Bottom;
-            let want_inline_row = clock.show_date
-                || (label_text.is_some() && effective_pos == ClockLabelPos::Inline);
+            let want_top_label = label_text.is_some() && effective_pos == ClockLabelPos::Top;
+            let want_bottom_label = label_text.is_some() && effective_pos == ClockLabelPos::Bottom;
+            let want_inline_row =
+                clock.show_date || (label_text.is_some() && effective_pos == ClockLabelPos::Inline);
 
-            let top_label_rows: u16 =
-                if want_top_label && clock_area.height >= min_sub_container_h {
-                    1
-                } else {
-                    0
-                };
+            let top_label_rows: u16 = if want_top_label && clock_area.height >= min_sub_container_h
+            {
+                1
+            } else {
+                0
+            };
             let rem_after_top = clock_area.height.saturating_sub(top_label_rows);
             let date_rows: u16 = if want_inline_row && rem_after_top >= min_sub_container_h {
                 1
@@ -2762,12 +2807,12 @@ fn render_big_object_cell(
                 0
             };
             let rem_after_date = rem_after_top.saturating_sub(date_rows);
-            let bot_label_rows: u16 =
-                if want_bottom_label && rem_after_date >= min_sub_container_h {
-                    1
-                } else {
-                    0
-                };
+            let bot_label_rows: u16 = if want_bottom_label && rem_after_date >= min_sub_container_h
+            {
+                1
+            } else {
+                0
+            };
 
             let clock_h = clock_area
                 .height

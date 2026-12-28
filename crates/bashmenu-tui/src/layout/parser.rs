@@ -2981,7 +2981,8 @@ mod tests {
                 <object type="plugin" name="nonexistent" border="top, botom" />
             </td></tr></tbody>
         </table></body></html>"#;
-        let plugin_err = validate_menu_layout_html("bad-plugin-border", bad_plugin_html).unwrap_err();
+        let plugin_err =
+            validate_menu_layout_html("bad-plugin-border", bad_plugin_html).unwrap_err();
         assert!(plugin_err.message.contains("invalid border attribute"));
 
         // Multi-row <tbody> with a cell having border="top, bottom" must not clip/overwrite its bottom border

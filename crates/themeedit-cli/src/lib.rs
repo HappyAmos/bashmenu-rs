@@ -3541,12 +3541,7 @@ impl ThemeEditorState {
                     .unwrap_or("local")
                     .to_string(),
             ),
-            "label" => Some(
-                cw.default_label
-                    .as_deref()
-                    .unwrap_or("(auto)")
-                    .to_string(),
-            ),
+            "label" => Some(cw.default_label.as_deref().unwrap_or("(auto)").to_string()),
             "show-timezone" => Some(cw.default_show_timezone.clone()),
             "label-pos" => Some(cw.default_label_pos.clone()),
             _ => None,

@@ -575,9 +575,8 @@ pub enum ClockLabelPos {
 
 impl ClockLabelPos {
     /// All canonical string values accepted by `label-pos="..."`.
-    pub const ALL_NAMES: [&'static str; 7] = [
-        "inline", "top", "bottom", "left", "right", "start", "end",
-    ];
+    pub const ALL_NAMES: [&'static str; 7] =
+        ["inline", "top", "bottom", "left", "right", "start", "end"];
 
     /// Parses a `label-pos` attribute value (case-insensitive).
     pub fn parse(raw: &str) -> Option<Self> {
