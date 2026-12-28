@@ -119,7 +119,9 @@
     syncs `--select-path`/`--select-title`/`--title-chain`. `Add` inserts as
     first child when submenu is expanded or sibling below when collapsed (`F6`
     Import pre-selects matching radio option); `F7` Export preserves top-level
-    `icon:` under `title:` and confirms overwrites.
+    `icon:` under `title:` and confirms overwrites. Every file-backed item type
+    (including `imarkdown`/`imh`/`ihtml`) must expose `[Browse...]` in
+    `shows_action_browse()` and `File Path:` in `get_action_label_text()`.
   - `bashedit`: colocated `.<filename>.swp` (never `/tmp`), dead PID recovers,
     live PID warns + read-only, flushes every 20 edits / 2s idle / on paste,
     left-truncates long filenames in `SwapRecovery`; desktop keys (`Ctrl+A`,
@@ -186,7 +188,10 @@
   (`▌`, dismiss on timeout/click, never run empty commands).
 - **Scroll Clamping:** Clamp `ScrollDown` to `max_scroll` (and `ScrollUp` via
   `saturating_sub`) in input handlers—never accumulate unclamped scroll offsets
-  that only clamp during `render()`. Support `scrollbar="true|false"` on
+  that only clamp during `render()`. Coalesce queued mouse-scroll bursts via
+  `defer_redraw_for_queued_input` for scrollable modals (`InteractiveForm`) and
+  preserve `prev_need_redraw` on no-op boundary ticks so hammered scrolls never
+  queue invisible-row lag. Support `scrollbar="true|false"` on
   `<td id="modal-body">` (keep `ThemePickerModal` clean without a scrollbar).
 - **`[IMH]`, PTY, Syntax & Companion Tools:**
   - `[IMH]`: shared `bashmenu-core::html`, `<section>`, `<form>`/`<fieldset>`/
@@ -195,6 +200,20 @@
     frontmatter key is exposed as `{var:<key>}` inside that document (caller
     overrides take precedence). Manual `Refresh` updates the modal in place
     without dismissing or flashing it.
+  - **Markdown, BBCode & Unicode Font Parity (IMH + `bmpager`):** Coalesce
+    consecutive `pulldown_cmark` `Event::Text` fragments (via `peekable()`)
+    before scanning BBCode tags so `[` / `]` splits never break `[font=...]` or
+    color tags. Persist BBCode/font state across inline events (`<br/>`) via
+    `BbcodeParserState` (`bashmenu-tui`) and `bbcode_font_stack`/`html_font_stack`
+    (`bmpager`), resetting at every block boundary (`Paragraph`, `Heading`,
+    `Item`, `BlockQuote`, `TableCell`, `Table`, `CodeBlock`, `Rule`) so unclosed
+    tags never leak. Inside Markdown table cells, `<br>`/`<br/>`/`<br />` and
+    `HardBreak` must emit explicit `\n` multi-line breaks (sizing `nat_w` from
+    the widest logical line and trimming ASCII spaces around breaks while
+    preserving `\u{00A0}`). Support all 25 `UnicodeFont` styles in both IMH and
+    `bmpager` (BBCode + HTML `<font face="...">`/`font="..."`), keep `#anchor`
+    slugs derived from raw unstyled heading text, and rebuild `bmpager` Markdown
+    lines if `/dev/fb0` TTF init flips `unicode_fonts_enabled()`.
   - **`{clock}` Timers:** Background countdown timers must deliver alerts
     across all child views, modals, editors, and `bm-kitty`.
   - `StreamOutputModal` (`Interactive` PTY+VT100): answer DSR/CPR/DA/OSC
@@ -228,6 +247,9 @@
 - **Testing:** Reproduce bugs against unmodified defaults in a failing test
   first; add cross-view parity assertions. `CARGO_BIN_EXE_<bin>` tests live in
   that crate's `tests/`; cross-crate runs use `cargo ... -p <pkg> --bin <bin>`.
+  Any test mutating process-global `UNICODE_FONTS_OVERRIDE` must hold a shared
+  crate mutex (`UNICODE_TEST_LOCK`/`UNICODE_LOCK`, poisoned-safe) and restore
+  `None` via a panic-safe RAII drop guard.
 - **Docs & Scripts:** `///` doc comments <80 cols (`<https://...>`, backtick
   `[tokens]`). Keep 6 doc tiers in sync (`bashmenu-tui`, `menuedit-cli`,
   `bashedit-cli`, `bmpager-cli`, `assets/docs/*`, `assets/bashmenu.1`). Shell
