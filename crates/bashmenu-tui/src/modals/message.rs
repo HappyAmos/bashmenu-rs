@@ -26,6 +26,8 @@ pub struct MessageModal {
     last_max_scroll: Cell<Option<usize>>,
     /// Content viewport height recorded during the last layout/render pass
     last_content_h: Cell<Option<usize>>,
+    /// Terminal area recorded during the last layout/render pass
+    last_area: Cell<Option<Rect>>,
 }
 
 impl MessageModal {
@@ -39,6 +41,7 @@ impl MessageModal {
             scroll_offset: 0,
             last_max_scroll: Cell::new(None),
             last_content_h: Cell::new(None),
+            last_area: Cell::new(None),
         }
     }
 
@@ -107,6 +110,28 @@ impl MessageModal {
 
     /// Handles mouse scroll and scrollbar clicks. Returns `true` when dismissed.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> bool {
+        // Fast O(1) path for mouse wheel scrolling when the layout metrics for
+        // this terminal area are already cached from the last render/mouse pass.
+        if matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) && self.last_area.get() == Some(area)
+        {
+            if let Some(max_scroll) = self.last_max_scroll.get() {
+                match mouse.kind {
+                    MouseEventKind::ScrollUp => {
+                        self.scroll_offset = self.scroll_offset.min(max_scroll).saturating_sub(2);
+                    }
+                    MouseEventKind::ScrollDown => {
+                        self.scroll_offset =
+                            (self.scroll_offset.min(max_scroll) + 2).min(max_scroll);
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+        }
+
         let (dialog_w, dialog_h) = self.dialog_dimensions(area);
         let layout = crate::active_modal_layout(crate::ModalLayoutKind::Universal);
         let flags = crate::ModalEvalFlags::default().with_flag("has_buttons", true);
@@ -121,6 +146,7 @@ impl MessageModal {
         let has_scrollbar = geom.slot_scrollbar("modal-body", true);
         self.last_max_scroll.set(Some(max_scroll));
         self.last_content_h.set(Some(content_h));
+        self.last_area.set(Some(area));
 
         match mouse.kind {
             MouseEventKind::ScrollUp => {
@@ -267,6 +293,7 @@ impl MessageModal {
 
         self.last_max_scroll.set(Some(max_scroll));
         self.last_content_h.set(Some(content_h));
+        self.last_area.set(Some(area));
 
         // 1. Render message inside solved modal-body slot
         let avail_line_w = body_rect.width.saturating_sub(2);
@@ -570,5 +597,54 @@ mod tests {
             !normalized.contains("| --- |"),
             "fenced code blocks must not be mutated with synthetic delimiter rows:\n{normalized}"
         );
+    }
+
+    #[test]
+    fn test_message_modal_scroll_clamping_and_fast_reversal() {
+        let body = (1..=60)
+            .map(|i| format!("Line {i} of the about document"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut modal = MessageModal::new("About", body);
+        let area = Rect::new(0, 0, 80, 20);
+        let styles = ResolvedThemeStyles::default();
+        let mut buf = Buffer::empty(area);
+        modal.render(area, &styles, &mut buf);
+
+        let wheel_up = MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 20,
+            row: 10,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        };
+        let wheel_down = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 20,
+            row: 10,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        };
+
+        // At top: hammering ScrollUp stays at 0 and first ScrollDown moves immediately.
+        for _ in 0..10 {
+            assert!(!modal.handle_mouse(wheel_up, area));
+            assert_eq!(modal.scroll_offset, 0);
+        }
+        assert!(!modal.handle_mouse(wheel_down, area));
+        assert!(modal.scroll_offset > 0);
+
+        // Scroll to bottom, then hammer ScrollDown 15 more times.
+        for _ in 0..100 {
+            assert!(!modal.handle_mouse(wheel_down, area));
+        }
+        let bottom = modal.scroll_offset;
+        assert!(bottom > 0);
+        for _ in 0..15 {
+            assert!(!modal.handle_mouse(wheel_down, area));
+            assert_eq!(modal.scroll_offset, bottom);
+        }
+
+        // First ScrollUp reverses immediately with zero invisible rows.
+        assert!(!modal.handle_mouse(wheel_up, area));
+        assert!(modal.scroll_offset < bottom);
     }
 }

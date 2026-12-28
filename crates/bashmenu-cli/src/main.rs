@@ -2526,7 +2526,14 @@ fn main() -> Result<()> {
             && !pending_modal_grow
             && matches!(
                 active_modal,
-                ActiveModal::None | ActiveModal::InteractiveForm { .. }
+                ActiveModal::None
+                    | ActiveModal::InteractiveForm { .. }
+                    | ActiveModal::Message(_)
+                    | ActiveModal::ItemMessage(_, _)
+                    | ActiveModal::RpcMessage(_, _)
+                    | ActiveModal::Help(_)
+                    | ActiveModal::NoteViewer(_)
+                    | ActiveModal::StreamOutput(_)
             )
             && coalesced_events < 12
             && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
@@ -2807,7 +2814,19 @@ fn main() -> Result<()> {
                 ActiveModal::Help(modal) => {
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3229,7 +3248,22 @@ fn main() -> Result<()> {
                 ActiveModal::NoteViewer(modal) => {
                     let action = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let act = modal.handle_mouse(mouse, area);
+                            if is_scroll
+                                && matches!(act, NoteViewerAction::None)
+                                && modal.scroll_offset == prev_scroll
+                            {
+                                need_redraw = prev_need_redraw;
+                            }
+                            act
+                        }
                         _ => NoteViewerAction::None,
                     };
                     match action {
@@ -3829,7 +3863,19 @@ fn main() -> Result<()> {
                 ActiveModal::Message(modal) => {
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3840,7 +3886,19 @@ fn main() -> Result<()> {
                     let is_esc = matches!(ev, Event::Key(key) if key.code == KeyCode::Esc);
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3855,7 +3913,19 @@ fn main() -> Result<()> {
                     let is_esc = matches!(ev, Event::Key(key) if key.code == KeyCode::Esc);
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -5298,6 +5368,19 @@ fn main() -> Result<()> {
                                         }
                                         _ => MenuAction::None,
                                     }
+                                } else if matches!(
+                                    mouse.kind,
+                                    crossterm::event::MouseEventKind::ScrollUp
+                                        | crossterm::event::MouseEventKind::ScrollDown
+                                ) {
+                                    let prev_sel = menu_view.selected_index();
+                                    let act = menu_view.handle_mouse(mouse, area);
+                                    if matches!(act, MenuAction::None)
+                                        && menu_view.selected_index() == prev_sel
+                                    {
+                                        need_redraw = prev_need_redraw;
+                                    }
+                                    act
                                 } else {
                                     let prev_levels = menu_view.menu_level_titles();
                                     let prev_snapshot = guard.last_drawn_buffer_clone();
