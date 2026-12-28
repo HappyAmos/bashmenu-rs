@@ -307,11 +307,14 @@ integer math with live `HEX`/`DEC`/`OCT`/`BIN` readouts), and **Convert** (Text
 encoding, 6 unit categories, and `A : B = C : D` ratio solver) modes.
 
 The built-in clock (`bm --clock` / `{clock}`) includes **Clock**, **Stopwatch**
-(with lap splits), and **Timer** modes using the 7-style big-font engine
-(`mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`), continues
-ticking in the background with a live status gutter badge (`SW` / `TMR`), and
-fires toast, flashing badge, ASCII BEL, SSH-aware OSC desktop notifications,
-and local speaker chimes when a countdown finishes (mute with `m`).
+(with lap splits), and **Timer** modes using the 8-style big-font engine
+(`system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall`),
+continues ticking in the background with a live status gutter badge (`SW` /
+`TMR`), and fires toast, flashing badge, ASCII BEL, SSH-aware OSC desktop
+notifications, and local speaker chimes when a countdown finishes (mute with
+`m`). Active timers still fire local chimes and Linux GUI `notify-send`
+alerts while companion tools or child commands are running (deferring SSH
+terminal alerts, toast, and badge until you return to `bashmenu`).
 
 Launch companion tools directly:
 ```bash

@@ -683,7 +683,7 @@ semantic HTML layout tags, and executable `bashmenu-<lang>` script blocks.
 | `{run:<id>}` | `args` | Runs a reserved script block on page load. |
 | `{page:...}` | `id`, `title`, `dir` | Splits document into pages (alias: `{clear}`). |
 | `{id:<name>}` | — | Live-interpolated value of a form field or dynamic content target. |
-| `{var:<name>}` | — | Read-only SPA parameter (`frontmatter vars:` < `<body data-*="...">` < `bashmenu.mnu` `vars:` / `--var KEY=VALUE`; escape with `{{var:<name>}}`). |
+| `{var:<name>}` | — | Read-only SPA parameter (`frontmatter vars:` < `<body data-*="...">` < `bashmenu.mnu` `vars:` / `--var KEY=VALUE`; auto-exposes the 6 known frontmatter keys `title`, `width`, `height`, `interactive`, `refresh`, and `refresh_action` synced with overrides except read-only `interactive`, without macro-expanding caller `title`; escape with `{{var:<name>}}`). |
 
 ### Semantic HTML Tags Supported in `[IMH]`
 

@@ -32,7 +32,8 @@ pub use calculator::{
 };
 pub use clock::{
     format_hms, format_stopwatch, is_ssh_session, osc_notification_sequence, trigger_timer_alert,
-    ClockAction, ClockModal, ClockRuntimeState, ClockTab, StopwatchLap,
+    trigger_timer_alert_ex, BackgroundTimerAlarmGuard, ClockAction, ClockModal, ClockRuntimeState,
+    ClockTab, StopwatchLap,
 };
 pub use color_picker::{
     collect_theme_colors, format_picker_color_code, ColorPickerModal, ColorPickerTab,

@@ -77,10 +77,11 @@ pub use macro_engine::{
     interpolate_placeholders, interpolate_placeholders_with_doc_vars, is_no_save_mode,
     is_valid_timezone, parse_markdown_frontmatter, parse_markdown_frontmatter_full,
     parse_picker_macro, posix_shell_quote, resolve_config_dot_path, resolve_dev_dir,
-    resolve_fonts_dir, resolve_timezone_display_info, resolve_workspace_version, set_no_save_mode,
-    set_runtime_path_mode, shell_quote_for_context, split_info_macro_allow_commands, LocalClockNow,
-    MacroContext, MarkdownFrontmatter, MessageMacroData, PickerSpec, RuntimePathMode,
-    TimezoneDisplayInfo, ToastNotification, ToastSeverity, ENV_NO_SAVE, NO_SAVE_ERROR_MSG,
+    resolve_fonts_dir, resolve_frontmatter_and_vars, resolve_timezone_display_info,
+    resolve_workspace_version, set_no_save_mode, set_runtime_path_mode, shell_quote_for_context,
+    split_info_macro_allow_commands, LocalClockNow, MacroContext, MarkdownFrontmatter,
+    MessageMacroData, PickerSpec, RuntimePathMode, TimezoneDisplayInfo, ToastNotification,
+    ToastSeverity, ENV_NO_SAVE, NO_SAVE_ERROR_MSG,
 };
 pub use menu::{
     load_menu, resolve_linked_menu_path, save_menu, ConfirmAction, ConfirmActionDetails,

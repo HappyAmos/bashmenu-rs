@@ -735,7 +735,18 @@ Open placeholders reference, save shortcuts.yml, or exit editor.
 .B Edit Shortcut Modal:
 TAB/DOWN (next field), SHIFT+TAB/UP (prev field), F2/Ctrl+K (capture key), Ctrl+P (placeholders), Ctrl+S (save), ESC (cancel).
 .SS YAML Schema & Syntax Validator (ymlcheck)
-Validates YAML syntax and schemas using mutually exclusive modes (ymlcheck [MODE] <FILES>...): \fB\-c, \-\-config\fR (bashmenu.yml), \fB\-t, \-\-themes, \-\-theme\fR (bashmenu.themes), \fB\-m, \-\-menu\fR (bashmenu.mnu), \fB\-s, \-\-shortcuts, \-\-shortcut\fR (shortcuts.yml), \fB\-n, \-\-notebook, \-\-notes\fR (notes.yml), \fB\-C, \-\-cheat\fR (cheat.yml), \fB\-H, \-\-layout, \-\-html\fR (layouts/*.html), \fB\-l, \-\-locale\fR (locale string tables), and \fB\-y, \-\-yaml\fR (general YAML syntax; also default when omitted).
+Validates YAML syntax and schemas using mutually exclusive modes
+(\fBymlcheck [MODE] <FILES>...\fR): \fB\-c, \-\-config\fR (bashmenu.yml),
+\fB\-t, \-\-themes, \-\-theme\fR (bashmenu.themes), \fB\-m, \-\-menu\fR
+(bashmenu.mnu), \fB\-s, \-\-shortcuts, \-\-shortcut\fR (shortcuts.yml),
+\fB\-n, \-\-notebook, \-\-notes\fR (notes.yml), \fB\-C, \-\-cheat\fR
+(cheat.yml), \fB\-H, \-\-layout, \-\-html\fR (layouts/*.html),
+\fB\-i, \-\-imh, \-\-imarkdown, \-\-ihtml\fR (Interactive Markdown/HTML [IMH]
+documents \fI.md\fR/\fI.html\fR/\fI.htm\fR, auto-detected from a
+\fBbashmenu \-\-imh\fR/\fB\-\-imarkdown\fR/\fB\-\-ihtml\fR shebang or
+\fBinteractive: true\fR frontmatter; supports \fB\-\-no\-lint\-scripts\fR and
+\fB\-\-allow\-perl\-check\fR), \fB\-l, \-\-locale\fR (locale string tables),
+and \fB\-y, \-\-yaml\fR (general YAML syntax; also default when omitted).
 .SH CONFIGURATION & SCHEMA SPECIFICATIONS
 .SS Settings Store (bashmenu.yml)
 Stores nested, dot-notation accessible key-value settings. Any nested path (e.g.
@@ -935,6 +946,17 @@ Centisecond split timer (\fIMM:SS.cc\fR); \fBSpace\fR/\fBEnter\fR starts/pauses,
 .IP \(bu 2
 .B Timer mode & Completion Alerts:
 Countdown timer (default 5m, max \fI99:59:59\fR) with clickable \fB1m\fR\-\fB30m\fR presets, direct \fB0\fR\-\fB9\fR digit entry (\fIHHMMSS\fR), \fBUp\fR/\fBDown\fR/\fB+\fR/\fB-\fR (+/-1m), and \fBLeft\fR/\fBRight\fR (+/-10s). On completion, shows a toast notification, flashes \fBTMR DONE!\fR / \fBTMR 00:00\fR in the status gutter, and enters modal alarm state (dismiss with \fBSpace\fR, \fBEnter\fR, \fBr\fR, \fBDelete\fR, or \fB[ Dismiss ]\fR). Unless muted with \fBm\fR/\fBM\fR (\fB[ M:Snd ]\fR / \fB[ M:Mute ]\fR), emits ASCII BEL (\fI\\x07\fR) plus an SSH-aware OSC desktop notification (\fBOSC 99\fR Kitty, \fBOSC 9\fR iTerm2/Apple Terminal/Windows Terminal, \fBOSC 777\fR WezTerm/xterm-compatible; skipped in \fBtmux\fR, \fBlinux\fR VT, or \fBdumb\fR) or a local speaker chime (\fBpw-play\fR/\fBpaplay\fR/\fBcanberra-gtk-play\fR/\fBaplay\fR on Linux, \fBafplay\fR on macOS, PowerShell beep on Windows).
+When \fBbashmenu\fR is suspended on a companion tool or child process
+(\fBbmpager\fR F1 help, \fBbashedit\fR, \fBthemeedit\fR, \fBmenuedit\fR,
+\fBshortcutedit\fR, external note editor, idle screensavers, external shell
+commands, or \fBbm\-kitty\fR on TTY/\fI/dev/fb0\fR), a scoped background
+sleeper (\fBBackgroundTimerAlarmGuard\fR) plays local speaker chimes (and
+non-TTY Linux GUI \fBnotify\-send\fR desktop alerts when \fB$DISPLAY\fR or
+\fB$WAYLAND_DISPLAY\fR is set) without writing escape sequences to the child
+TTY or \fI/dev/fb0\fR. Returning to \fBbashmenu\fR displays the
+"Timer complete!" toast and flashing \fBTMR DONE!\fR badge without
+double-chiming; over SSH, \fI\ex07\fR and OSC desktop alerts wait until
+\fBbashmenu\fR reclaims the TTY.
 .PP
 Customize its layout via \fIdefaults/layouts/modal-clock.html\fR (\fIsettings.clock_layout\fR / \fItheme.clock_layout\fR, or "Clock Layout" in \fBthemeedit\fR).
 .SS Menu Structure (bashmenu.mnu)
@@ -1577,10 +1599,21 @@ macros are blocked by default; opt in from the CLI with \fB--allow-commands\fR
 or from a menu/macro caller with the \fB:allow-commands\fR suffix on
 \fB{info:...}\fR, \fB{imh:...}\fR, or \fB{imarkdown:...}\fR (always blocked
 under \fB--local\fR). Pass read-only \fB{var:<name>}\fR overrides via repeatable
-\fB--var KEY=VALUE\fR CLI flags or a \fBvars:\fR map on \fIbashmenu.mnu\fR items.
+\fB\-\-var KEY=VALUE\fR CLI flags, \fB<body data\-*="...">\fR attributes in
+\fI.html\fR documents, or a \fBvars:\fR map on \fIbashmenu.mnu\fR items.
+The 6 known top-level YAML frontmatter keys (\fBtitle\fR, \fBwidth\fR,
+\fBheight\fR, \fBinteractive\fR, \fBrefresh\fR, and \fBrefresh_action\fR)
+are automatically exposed as \fB{var:<name>}\fR (and in
+\fBBASHMENU_VARS_JSON\fR and \fBBASHMENU_VAR_<UPPER_SNAKE>\fR), synced with
+caller overrides (\fB\-\-var\fR, \fB<body data\-*>\fR, or \fBvars:\fR)\(emfor
+example, \fB\-\-var refresh=0\fR (\fBfalse\fR, \fBoff\fR, or \fBnone\fR)
+disables auto-refresh and \fB\-\-var width=90\fR resizes the modal.
+\fBinteractive\fR remains strictly read-only, and caller-supplied
+\fB\-\-var title=...\fR is never macro-expanded.
 Scripts receive \fBBASHMENU_FORM_JSON\fR, \fBBASHMENU_VARS_JSON\fR, and
 \fBBASHMENU_VAR_<UPPER_SNAKE>\fR and can drive live SPA updates via
-\fB--ui-rpc-goto\fR and \fB--ui-rpc-set-content\fR. Validate \fB[IMH]\fR
+\fB\-\-ui\-rpc\-goto\fR and \fB\-\-ui\-rpc\-set\-content\fR.
+Validate \fB[IMH]\fR
 documents and embedded script blocks with \fBymlcheck --imh\fR. Standalone mode
 preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
@@ -1628,8 +1661,11 @@ toast and top-of-page warning banner on non-zero exit). Both \fB{button:...}\fR
 and \fB{run:...}\fR accept optional \fBargs="--flag val"\fR, shell-tokenized
 into positional \fB$1\fR, \fB$2\fR, \fB"$@"\fR with per-token \fB{id:...}\fR
 expansion. \fB{page}\fR / \fB{page: id="page1": title="..."}\fR defines pages
-(\fB{clear}\fR is kept for backwards compatibility). \fBtype="action"\fR runs
-scripts in-place; \fBtype="clipboard-copy"\fR copies \fBdata="..."\fR to the
+(\fB{clear}\fR is kept for backwards compatibility). \fBtype="action"\fR keeps
+the modal visible in place while updating fields, content, and toasts live
+(suspending lazily only for \fB\-\-ui\-rpc\-param\fR or
+\fB\-\-ui\-rpc\-message\fR) and resets the auto-refresh timer on completion;
+\fBtype="clipboard-copy"\fR copies \fBdata="..."\fR to the
 system clipboard and displays a confirmation toast (also available in scripts
 via \fB$BASHMENU_BIN --ui-rpc-clipboard-copy "..."\fR); \fBtype="back"\fR,
 \fBtype="forward"\fR (or
@@ -1643,7 +1679,10 @@ between pages; \fBtype="submit"\fR/\fB"ok"\fR advance or close;
 Runs optional \fBaction\fR, then advances to the next \fB{page}\fR / \fB{clear}\fR (or closes with exit code 0).
 .TP
 .B action (aliases: button, run; default: "Run")
-Runs \fBaction\fR in-place and stays on the current page.
+Runs \fBaction\fR in-place and stays on the current page with the modal
+visible, updating fields, content, and toasts live (suspending lazily only if
+a manual action calls \fB\-\-ui\-rpc\-param\fR or
+\fB\-\-ui\-rpc\-message\fR), and resets the auto-refresh timer on completion.
 .TP
 .B back (default: "Back")
 Runs optional \fBaction\fR, then navigates to the previous page.

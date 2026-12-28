@@ -417,3 +417,52 @@ fn test_ymlcheck_imh_bbcode_prose_universal_reset_and_double_backticks() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn test_ymlcheck_imh_frontmatter_keys_declared_as_vars() {
+    let bin = env!("CARGO_BIN_EXE_ymlcheck");
+    let tmp_dir = std::env::temp_dir().join(format!("ymlcheck_imh_fm_vars_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let doc = tmp_dir.join("fm_vars.md");
+    std::fs::write(
+        &doc,
+        concat!(
+            "---\n",
+            "title: \"FM Vars Test\"\n",
+            "interactive: true\n",
+            "width: 80%\n",
+            "height: 85%\n",
+            "refresh: 30\n",
+            "refresh_action: tick\n",
+            "---\n\n",
+            "```bashmenu-bash: id=\"tick\"\n",
+            "#!/usr/bin/env bash\n",
+            "echo \"ok\"\n",
+            "```\n\n",
+            "# {var:title}\n",
+            "Size: {var:width}x{var:height} | Interactive: {var:interactive} | Refresh: {var:refresh}s ({var:refresh_action})\n",
+        ),
+    )
+    .unwrap();
+
+    let out = Command::new(bin)
+        .arg("--imh")
+        .arg(&doc)
+        .output()
+        .expect("ymlcheck --imh must run");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "Frontmatter keys recalled via {{var:...}} must pass ymlcheck --imh. Output:\n{}",
+        stdout
+    );
+    assert!(
+        !stdout.contains("[WARNING]"),
+        "Frontmatter keys recalled via {{var:...}} must not emit undeclared warnings. Output:\n{}",
+        stdout
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
