@@ -3237,7 +3237,7 @@ pub fn extract_datetime_picker_spec(action_str: &str) -> Option<DateTimePickerSp
         let full = caps.get(0)?;
         let abs_start = search_from + full.start();
         if is_escaped_open_brace(action_str, abs_start) {
-            search_from = search_from + full.end();
+            search_from += full.end();
             continue;
         }
         let kind = match caps.get(1)?.as_str() {

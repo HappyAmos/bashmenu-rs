@@ -149,151 +149,196 @@ pub fn split_label_brackets(label: &str) -> (&str, &str) {
     (label, "")
 }
 
-/// Parses a string with BBCode formatting tags into styled Ratatui `Span`s.
-pub fn parse_bbcode_spans(text: &str, base_style: Style) -> Vec<Span<'static>> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    // Each stack entry tracks `(style, active_font, is_font_tag)`.
-    let mut state_stack: Vec<(Style, Option<UnicodeFont>, bool)> = vec![(base_style, None, false)];
-    let mut current_style = base_style;
-    let mut current_font: Option<UnicodeFont> = None;
-    let mut pending = String::new();
-    let ufont_active = unicode_fonts_enabled();
-    let mut flip_start_idx: Option<usize> = None;
+/// A single BBCode formatting frame pushed onto [`BbcodeParserState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BbcodeFrame {
+    Modifier(Modifier),
+    Fg(Color),
+    Bg(Color),
+    Font(UnicodeFont),
+    NoOp,
+}
 
-    let flush_pending = |pending: &mut String,
-                         spans: &mut Vec<Span<'static>>,
-                         style: Style,
-                         font: Option<UnicodeFont>| {
-        if !pending.is_empty() {
-            let raw = std::mem::take(pending);
-            let rendered = match (ufont_active, font) {
-                (true, Some(uf)) => uf.transform(&raw),
-                _ => raw,
-            };
-            spans.push(Span::styled(rendered, style));
-        }
-    };
+/// Stateful BBCode parser that preserves active formatting and `[font=...]`
+/// tags across multiple text chunks (e.g. across `<br/>` or inline HTML/Markdown
+/// events inside a single paragraph or table cell).
+#[derive(Debug, Default, Clone)]
+pub struct BbcodeParserState {
+    frames: Vec<BbcodeFrame>,
+}
 
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
+impl BbcodeParserState {
+    /// Returns `true` when at least one BBCode tag is currently open.
+    pub fn is_active(&self) -> bool {
+        !self.frames.is_empty()
+    }
 
-    while i < chars.len() {
-        // Escaped bracket: \[
-        if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1] == '[' {
-            pending.push('[');
-            i += 2;
-            continue;
-        }
+    /// Clears all open BBCode formatting/font frames (call at block boundaries).
+    pub fn reset(&mut self) {
+        self.frames.clear();
+    }
 
-        if chars[i] == '[' {
-            // Find closing ']'
-            if let Some(rel_close) = chars[i + 1..].iter().position(|&c| c == ']') {
-                let close_idx = i + 1 + rel_close;
-                let tag_str: String = chars[i + 1..close_idx].iter().collect();
-
-                if is_bbcode_tag(&tag_str) {
-                    flush_pending(&mut pending, &mut spans, current_style, current_font);
-
-                    let prev_was_flip = ufont_active && current_font == Some(UnicodeFont::Flip);
-                    let clean = tag_str.trim().to_lowercase();
-                    if clean == "/font" || clean == "/ufont" {
-                        // Pop the most recent font frame without discarding nested style frames.
-                        if let Some(pos) = state_stack.iter().rposition(|entry| entry.2) {
-                            let restored_font = state_stack[pos.saturating_sub(1)].1;
-                            state_stack.remove(pos);
-                            for entry in &mut state_stack[pos..] {
-                                entry.1 = restored_font;
-                            }
-                            current_font = restored_font;
-                        }
-                    } else if clean == "/"
-                        || clean == "/color"
-                        || clean == "/fg"
-                        || clean == "/bg"
-                        || clean == "/on"
-                        || clean.starts_with('/')
-                    {
-                        if state_stack.len() > 1 {
-                            state_stack.pop();
-                            if let Some(&(prev_style, prev_font, _)) = state_stack.last() {
-                                current_style = prev_style;
-                                current_font = prev_font;
-                            }
-                        }
-                    } else {
-                        let mut new_style = current_style;
-                        let mut new_font = current_font;
-                        let mut is_font_tag = false;
-                        if clean == "b" || clean == "bold" {
-                            new_style = new_style.add_modifier(Modifier::BOLD);
-                        } else if clean == "dim" {
-                            new_style = new_style.add_modifier(Modifier::DIM);
-                        } else if clean == "u" || clean == "underline" {
-                            new_style = new_style.add_modifier(Modifier::UNDERLINED);
-                        } else if clean == "i" || clean == "italic" {
-                            new_style = new_style.add_modifier(Modifier::ITALIC);
-                        } else if clean == "reverse" || clean == "reversed" || clean == "invert" {
-                            new_style = new_style.add_modifier(Modifier::REVERSED);
-                        } else if clean == "strike" || clean == "s" {
-                            new_style = new_style.add_modifier(Modifier::CROSSED_OUT);
-                        } else if let Some(font_name) = clean
-                            .strip_prefix("font=")
-                            .or_else(|| clean.strip_prefix("ufont="))
-                        {
-                            if let Some(uf) = UnicodeFont::parse(font_name) {
-                                new_font = Some(uf);
-                                is_font_tag = true;
-                            }
-                        } else if let Some(col_str) = clean.strip_prefix("color=") {
-                            if let Some(c) = parse_color(col_str) {
-                                new_style = new_style.fg(c);
-                            }
-                        } else if let Some(col_str) = clean.strip_prefix("fg=") {
-                            if let Some(c) = parse_color(col_str) {
-                                new_style = new_style.fg(c);
-                            }
-                        } else if let Some(col_str) = clean.strip_prefix("bg=") {
-                            if let Some(c) = parse_color(col_str) {
-                                new_style = new_style.bg(c);
-                            }
-                        } else if let Some(col_str) = clean.strip_prefix("on ") {
-                            if let Some(c) = parse_color(col_str) {
-                                new_style = new_style.bg(c);
-                            }
-                        } else if let Some(c) = parse_color(&clean) {
-                            new_style = new_style.fg(c);
-                        }
-
-                        state_stack.push((new_style, new_font, is_font_tag));
-                        current_style = new_style;
-                        current_font = new_font;
-                    }
-
-                    let now_is_flip = ufont_active && current_font == Some(UnicodeFont::Flip);
-                    if !prev_was_flip && now_is_flip {
-                        flip_start_idx = Some(spans.len());
-                    } else if prev_was_flip && !now_is_flip {
-                        if let Some(start) = flip_start_idx.take() {
-                            spans[start..].reverse();
-                        }
-                    }
-
-                    i = close_idx + 1;
-                    continue;
-                }
+    fn current_style_and_font(&self, base_style: Style) -> (Style, Option<UnicodeFont>) {
+        let mut style = base_style;
+        let mut font: Option<UnicodeFont> = None;
+        for &frame in &self.frames {
+            match frame {
+                BbcodeFrame::Modifier(m) => style = style.add_modifier(m),
+                BbcodeFrame::Fg(c) => style = style.fg(c),
+                BbcodeFrame::Bg(c) => style = style.bg(c),
+                BbcodeFrame::Font(uf) => font = Some(uf),
+                BbcodeFrame::NoOp => {}
             }
         }
-
-        pending.push(chars[i]);
-        i += 1;
+        (style, font)
     }
 
-    flush_pending(&mut pending, &mut spans, current_style, current_font);
-    if let Some(start) = flip_start_idx.take() {
-        spans[start..].reverse();
-    }
+    /// Parses `text` using the active BBCode state, mutating `self` as tags
+    /// open and close so subsequent chunks inherit any still-open tags.
+    pub fn parse_chunk(&mut self, text: &str, base_style: Style) -> Vec<Span<'static>> {
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        let (mut current_style, mut current_font) = self.current_style_and_font(base_style);
+        let mut pending = String::new();
+        let ufont_active = unicode_fonts_enabled();
+        let mut flip_start_idx: Option<usize> =
+            if ufont_active && current_font == Some(UnicodeFont::Flip) {
+                Some(0)
+            } else {
+                None
+            };
 
-    spans
+        let flush_pending = |pending: &mut String,
+                             spans: &mut Vec<Span<'static>>,
+                             style: Style,
+                             font: Option<UnicodeFont>| {
+            if !pending.is_empty() {
+                let raw = std::mem::take(pending);
+                let rendered = match (ufont_active, font) {
+                    (true, Some(uf)) => uf.transform(&raw),
+                    _ => raw,
+                };
+                spans.push(Span::styled(rendered, style));
+            }
+        };
+
+        let chars: Vec<char> = text.chars().collect();
+        let mut i = 0;
+
+        while i < chars.len() {
+            // Escaped bracket: \[
+            if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1] == '[' {
+                pending.push('[');
+                i += 2;
+                continue;
+            }
+
+            if chars[i] == '[' {
+                // Find closing ']'
+                if let Some(rel_close) = chars[i + 1..].iter().position(|&c| c == ']') {
+                    let close_idx = i + 1 + rel_close;
+                    let tag_str: String = chars[i + 1..close_idx].iter().collect();
+
+                    if is_bbcode_tag(&tag_str) {
+                        flush_pending(&mut pending, &mut spans, current_style, current_font);
+
+                        let prev_was_flip = ufont_active && current_font == Some(UnicodeFont::Flip);
+                        let clean = tag_str.trim().to_lowercase();
+                        if clean == "/font" || clean == "/ufont" {
+                            // Pop the most recent font frame without discarding nested style frames.
+                            if let Some(pos) = self
+                                .frames
+                                .iter()
+                                .rposition(|f| matches!(f, BbcodeFrame::Font(_)))
+                            {
+                                self.frames.remove(pos);
+                            }
+                        } else if clean == "/"
+                            || clean == "/color"
+                            || clean == "/fg"
+                            || clean == "/bg"
+                            || clean == "/on"
+                            || clean.starts_with('/')
+                        {
+                            self.frames.pop();
+                        } else {
+                            let frame = if clean == "b" || clean == "bold" {
+                                BbcodeFrame::Modifier(Modifier::BOLD)
+                            } else if clean == "dim" {
+                                BbcodeFrame::Modifier(Modifier::DIM)
+                            } else if clean == "u" || clean == "underline" {
+                                BbcodeFrame::Modifier(Modifier::UNDERLINED)
+                            } else if clean == "i" || clean == "italic" {
+                                BbcodeFrame::Modifier(Modifier::ITALIC)
+                            } else if clean == "reverse" || clean == "reversed" || clean == "invert"
+                            {
+                                BbcodeFrame::Modifier(Modifier::REVERSED)
+                            } else if clean == "strike" || clean == "s" {
+                                BbcodeFrame::Modifier(Modifier::CROSSED_OUT)
+                            } else if let Some(font_name) = clean
+                                .strip_prefix("font=")
+                                .or_else(|| clean.strip_prefix("ufont="))
+                            {
+                                UnicodeFont::parse(font_name)
+                                    .map(BbcodeFrame::Font)
+                                    .unwrap_or(BbcodeFrame::NoOp)
+                            } else if let Some(col_str) = clean
+                                .strip_prefix("color=")
+                                .or_else(|| clean.strip_prefix("fg="))
+                            {
+                                parse_color(col_str)
+                                    .map(BbcodeFrame::Fg)
+                                    .unwrap_or(BbcodeFrame::NoOp)
+                            } else if let Some(col_str) = clean
+                                .strip_prefix("bg=")
+                                .or_else(|| clean.strip_prefix("on "))
+                            {
+                                parse_color(col_str)
+                                    .map(BbcodeFrame::Bg)
+                                    .unwrap_or(BbcodeFrame::NoOp)
+                            } else if let Some(c) = parse_color(&clean) {
+                                BbcodeFrame::Fg(c)
+                            } else {
+                                BbcodeFrame::NoOp
+                            };
+                            self.frames.push(frame);
+                        }
+
+                        let (next_style, next_font) = self.current_style_and_font(base_style);
+                        current_style = next_style;
+                        current_font = next_font;
+
+                        let now_is_flip = ufont_active && current_font == Some(UnicodeFont::Flip);
+                        if !prev_was_flip && now_is_flip {
+                            flip_start_idx = Some(spans.len());
+                        } else if prev_was_flip && !now_is_flip {
+                            if let Some(start) = flip_start_idx.take() {
+                                spans[start..].reverse();
+                            }
+                        }
+
+                        i = close_idx + 1;
+                        continue;
+                    }
+                }
+            }
+
+            pending.push(chars[i]);
+            i += 1;
+        }
+
+        flush_pending(&mut pending, &mut spans, current_style, current_font);
+        if let Some(start) = flip_start_idx.take() {
+            spans[start..].reverse();
+        }
+
+        spans
+    }
+}
+
+/// Parses a string with BBCode formatting tags into styled Ratatui `Span`s.
+pub fn parse_bbcode_spans(text: &str, base_style: Style) -> Vec<Span<'static>> {
+    let mut state = BbcodeParserState::default();
+    state.parse_chunk(text, base_style)
 }
 
 /// Strips all BBCode formatting tags from a string
@@ -406,7 +451,7 @@ pub fn truncate_to_width(text: &str, max_w: usize) -> String {
                     } else if clean == "/" || clean.starts_with('/') {
                         if font_stack.len() > 1 {
                             font_stack.pop();
-                            current_font = font_stack.last().map(|e| e.0).flatten();
+                            current_font = font_stack.last().and_then(|e| e.0);
                         }
                     } else if let Some(font_name) = clean
                         .strip_prefix("font=")
@@ -511,6 +556,18 @@ mod tests {
 
     #[test]
     fn test_bbcode_unicode_font_and_width() {
+        let _lock = crate::unicode_font::UNICODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        struct OverrideResetGuard;
+        impl Drop for OverrideResetGuard {
+            fn drop(&mut self) {
+                crate::unicode_font::set_unicode_fonts_override(None);
+            }
+        }
+        let _reset = OverrideResetGuard;
+        crate::unicode_font::set_unicode_fonts_override(Some(true));
+
         assert!(is_bbcode_tag("font=fraktur"));
         assert!(is_bbcode_tag("/font"));
         assert!(is_bbcode_tag("ufont=wide"));
@@ -550,6 +607,5 @@ mod tests {
         // Disabling Unicode fonts via override falls back cleanly to ASCII while stripping tags.
         crate::unicode_font::set_unicode_fonts_override(Some(false));
         assert_eq!(strip_bbcode("[font=fraktur]Plain[/font]"), "Plain");
-        crate::unicode_font::set_unicode_fonts_override(None);
     }
 }

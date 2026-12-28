@@ -17,6 +17,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 /// `0` = auto-detect, `1` = force enabled, `2` = force disabled.
 static UNICODE_FONTS_OVERRIDE: AtomicU8 = AtomicU8::new(0);
 
+/// Serializes unit tests that mutate `UNICODE_FONTS_OVERRIDE`.
+#[cfg(test)]
+pub(crate) static UNICODE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Tracks whether the `/dev/fb0` TrueType framebuffer renderer is currently active.
 static FRAMEBUFFER_ACTIVE: AtomicBool = AtomicBool::new(false);
 

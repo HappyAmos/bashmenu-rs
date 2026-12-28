@@ -1224,6 +1224,21 @@ impl InteractiveMarkdownModal {
         }
     }
 
+    /// Returns `(outer_scroll_offset, active_multiline_scroll_y)` so callers can
+    /// detect no-op scroll ticks at the top or bottom boundary and avoid
+    /// redundant full-screen redraws.
+    pub fn scroll_snapshot(&self) -> (usize, Option<usize>) {
+        let field_scroll = match self.focus {
+            FormFocus::Input(idx) => self
+                .fields
+                .get(idx)
+                .filter(|f| f.spec.multiline)
+                .map(|f| f.scroll_y),
+            _ => None,
+        };
+        (self.scroll_offset, field_scroll)
+    }
+
     /// Returns `true` when this `[IMH]` document requests true full-screen rendering
     /// (`width: 100%` and `height: 100%`), occupying the entire terminal area with
     /// borders flush against all four edges and no modal drop shadow.
@@ -1354,9 +1369,11 @@ impl InteractiveMarkdownModal {
             }
             MouseEventKind::ScrollUp => {
                 if let FormFocus::Input(idx) = self.focus {
-                    if self.fields[idx].spec.multiline && self.fields[idx].scroll_y > 0 {
-                        self.fields[idx].scroll_y = self.fields[idx].scroll_y.saturating_sub(1);
-                        return None;
+                    if let Some(f) = self.fields.get_mut(idx) {
+                        if f.spec.multiline && f.scroll_y > 0 {
+                            f.scroll_y = f.scroll_y.saturating_sub(1);
+                            return None;
+                        }
                     }
                 }
                 self.scroll_modal_by(-2);
@@ -1364,11 +1381,12 @@ impl InteractiveMarkdownModal {
             }
             MouseEventKind::ScrollDown => {
                 if let FormFocus::Input(idx) = self.focus {
-                    let f = &mut self.fields[idx];
-                    let max_y = f.lines.len().saturating_sub(f.visible_rows());
-                    if f.spec.multiline && f.scroll_y < max_y {
-                        f.scroll_y = (f.scroll_y + 1).min(max_y);
-                        return None;
+                    if let Some(f) = self.fields.get_mut(idx) {
+                        let max_y = f.lines.len().saturating_sub(f.visible_rows());
+                        if f.spec.multiline && f.scroll_y < max_y {
+                            f.scroll_y = (f.scroll_y + 1).min(max_y);
+                            return None;
+                        }
                     }
                 }
                 self.scroll_modal_by(2);
@@ -3063,5 +3081,54 @@ OS: {input: default=\"Ubuntu 24.04\": id=\"guestOS\"}
         };
         let act = modal.handle_mouse(click, area);
         assert!(matches!(act, Some(InteractiveFormAction::Cancel { .. })));
+    }
+
+    #[test]
+    fn test_mouse_scroll_boundary_snapshot_and_no_overshoot() {
+        let mut lines = String::new();
+        for i in 0..40 {
+            lines.push_str(&format!("Line {i}\n\n"));
+        }
+        let doc = bashmenu_core::parse_interactive_markdown_doc(&lines);
+        let mut modal = InteractiveMarkdownModal::from_pages("Scroll Test", doc.pages);
+        let area = Rect::new(0, 0, 80, 20);
+        let styles = ResolvedThemeStyles::default();
+        let mut buf = Buffer::empty(area);
+        modal.render(area, &styles, &mut buf);
+
+        let wheel_up = MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 10,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        };
+        let wheel_down = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 10,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        };
+
+        // At top: repeated ScrollUp leaves snapshot unchanged and first ScrollDown moves immediately.
+        let top_snap = modal.scroll_snapshot();
+        for _ in 0..10 {
+            modal.handle_mouse(wheel_up, area);
+            assert_eq!(modal.scroll_snapshot(), top_snap);
+        }
+        modal.handle_mouse(wheel_down, area);
+        assert!(modal.scroll_offset > 0);
+
+        // Scroll to bottom, then hammer ScrollDown 15 more times.
+        for _ in 0..100 {
+            modal.handle_mouse(wheel_down, area);
+        }
+        let bottom_snap = modal.scroll_snapshot();
+        for _ in 0..15 {
+            modal.handle_mouse(wheel_down, area);
+            assert_eq!(modal.scroll_snapshot(), bottom_snap);
+        }
+        // Very first ScrollUp moves immediately without unwinding invisible rows.
+        modal.handle_mouse(wheel_up, area);
+        assert!(modal.scroll_offset < bottom_snap.0);
     }
 }

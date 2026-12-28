@@ -2533,7 +2533,10 @@ fn main() -> Result<()> {
             && pending_action.is_none()
             && !pending_transition
             && !pending_modal_grow
-            && matches!(active_modal, ActiveModal::None)
+            && matches!(
+                active_modal,
+                ActiveModal::None | ActiveModal::InteractiveForm { .. }
+            )
             && coalesced_events < 12
             && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
 
@@ -2614,7 +2617,7 @@ fn main() -> Result<()> {
         }
 
         // Periodic check for inactivity timeout
-        if let Some(ref timeout) = (!standalone_picker)
+        if let Some(timeout) = (!standalone_picker)
             .then_some(&config.settings.inactivity_timeout)
             .and_then(|o| o.as_ref())
         {
@@ -2777,6 +2780,7 @@ fn main() -> Result<()> {
                     menu_view.handle_interaction();
                 }
             }
+            let prev_need_redraw = need_redraw;
             need_redraw = true;
             let prev_levels = menu_view.menu_level_titles();
             let prev_scroll = menu_view.current_scroll_offset();
@@ -3902,7 +3906,25 @@ fn main() -> Result<()> {
                 ActiveModal::InteractiveForm { modal, .. } => {
                     let action = match ev {
                         Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let before = if is_scroll {
+                                Some(modal.scroll_snapshot())
+                            } else {
+                                None
+                            };
+                            let act = modal.handle_mouse(mouse, area);
+                            if let Some(prev_snap) = before {
+                                if act.is_none() && modal.scroll_snapshot() == prev_snap {
+                                    need_redraw = prev_need_redraw;
+                                }
+                            }
+                            act
+                        }
                         Event::Paste(text) => {
                             modal.paste(text.as_str());
                             None

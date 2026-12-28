@@ -75,6 +75,21 @@
   `/dev/fb0` Kitty Graphics on bare Linux TTYs (with native passthrough on
   Kitty-capable terminals) while keeping `Console` mode untouched. Guard all
   Linux-only `/dev/fb0` imports with `#[cfg(target_os = "linux")]`.
+  In standalone `bm-kitty` (`kitty_fb_console.rs`/`bm_kitty.rs`):
+  (a) encode `KeyCode::Null`/`'\0'` (`Ctrl+Space` on raw TTYs) as `0x00`
+  (`\x1b\x00` with Alt) for double-tap leader passthrough;
+  (b) ignore `KeyEventKind::Release`/`Repeat` and `KeyCode::Modifier(_)` in
+  `LeaderKeyInterceptor`, and guard `Shift+PgUp`/`Shift+PgDn` with
+  `!leader.is_pending()`;
+  (c) force contrasting `Black`/`White` on `/dev/fb0` block cursor when
+  `eff_fg == eff_bg` (honoring DECTCEM `?25h`/`?25l`, hidden in scrollback);
+  (d) isolate normal vs alt-screen Kitty placements, clear on `CSI 3 J`/`RIS`,
+  and gate dirty-band flushes on `overlays.is_empty() && !prev_kitty_had_overlays`;
+  (e) after `LeaderAction::Launch`, drain `tty_mouse` + crossterm events and
+  call `terminal::ensure_terminal_sane()`;
+  (f) canonical shortcut builtins use `"{text_editor}"` (not `"{editor}"`),
+  `{help}` → `assets/docs/index.md` (`bmpager --markdown --remote-images`),
+  `{calculator}` → `bashmenu --calc`, `{clock}` → `bashmenu --clock`.
 - **Linux TTY Mouse & Touchpad:** Prefer `evdev` (`/dev/input/event*`) with
   automatic GPM cursor suppression (silent `/dev/gpmctl` with `default_mask=0`
   so two cursors never appear), falling back to GPM then `/dev/input/mice`.
@@ -153,11 +168,11 @@
   `big_font.rs` ships 7 styles (`mini`, `thin`, `led`, `led-bold`, `block`,
   `compact`, `tall`); 3 rows (`mini`/`thin`) is the shortest legible floor
   (2-row block fonts cannot distinguish `B`/`D` or `E`/`C`).
-  `parse_section_border` accepts only a single keyword (`theme|single|double|
-  rounded|top|bottom|left|right` — space-separated values silently become
-  `None`). For multi-row auto-sized grids with fused T-junctions, nest a
-  `<table>` inside a bordered `<tbody>` with one `<tbody>` per row
-  (`border="bottom"` on non-last rows, `border="right"` on left `<td>`s).
+  `parse_section_border_str` and `padding` accept space, comma, and semicolon
+  delimiters for multi-edge and style+edge combinations (e.g.,
+  `double, top, bottom`). For multi-row auto-sized grids with fused
+  T-junctions, nest a `<table>` inside a bordered `<tbody>` with one `<tbody>`
+  per row (`border="bottom"` on non-last rows, `border="right"` on left `<td>`s).
   Built-in widgets like `<object type="clock" ... />` are not `type="plugin"`.
 - **Modals, Mouse & Components:** Handle `MouseEventKind::Down(MouseButton::Left)`
   directly; test `is_close_button_clicked` on `[X]`. Top-to-bottom,
@@ -176,7 +191,12 @@
 - **`[IMH]`, PTY, Syntax & Companion Tools:**
   - `[IMH]`: shared `bashmenu-core::html`, `<section>`, `<form>`/`<fieldset>`/
     `<row>`/`<col>`, `BASHMENU_FORM_JSON`, `--ui-rpc-goto`/`--ui-rpc-set-content`.
-    Full-screen `[IMH]` renders edge-to-edge with zero modal shadow.
+    Full-screen `[IMH]` renders edge-to-edge with zero modal shadow. Every YAML
+    frontmatter key is exposed as `{var:<key>}` inside that document (caller
+    overrides take precedence). Manual `Refresh` updates the modal in place
+    without dismissing or flashing it.
+  - **`{clock}` Timers:** Background countdown timers must deliver alerts
+    across all child views, modals, editors, and `bm-kitty`.
   - `StreamOutputModal` (`Interactive` PTY+VT100): answer DSR/CPR/DA/OSC
     queries (`vt_query_tail`), normalize HVP `f`->CUP `H`, optional
     `show_command: true`.
