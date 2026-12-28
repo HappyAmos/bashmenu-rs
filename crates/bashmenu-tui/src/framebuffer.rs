@@ -1710,6 +1710,10 @@ pub struct FramebufferDevice {
     /// Previous Ratatui buffer rendered into `backbuffer` for incremental cell diffing
     #[allow(dead_code)]
     prev_buffer: Option<Buffer>,
+    /// Whether the previous `render_kitty_frame` call drew any Kitty image overlays
+    /// (used to switch safely between incremental dirty-row text repaints and full repaints)
+    #[allow(dead_code)]
+    prev_kitty_had_overlays: bool,
     /// Default background color used when `prev_buffer` was rendered
     #[allow(dead_code)]
     prev_default_bg: Color,
@@ -1815,6 +1819,7 @@ impl FramebufferDevice {
                 image_mode: false,
                 ttf_font,
                 prev_buffer: None,
+                prev_kitty_had_overlays: false,
                 prev_default_bg: Color::Reset,
                 cursor_backup: None,
                 width: vinfo.xres,
@@ -1843,6 +1848,7 @@ impl FramebufferDevice {
     pub fn set_font(&mut self, spec: Option<&str>) {
         self.ttf_font = FbTtfFont::load_configured(spec);
         self.prev_buffer = None;
+        self.prev_kitty_had_overlays = false;
         self.cursor_backup = None;
     }
 
@@ -1850,6 +1856,7 @@ impl FramebufferDevice {
     /// repaints and flushes the full framebuffer.
     pub fn invalidate_cache(&mut self) {
         self.prev_buffer = None;
+        self.prev_kitty_had_overlays = false;
         self.cursor_backup = None;
     }
 
@@ -2491,6 +2498,10 @@ impl FramebufferDevice {
     /// Renders a Ratatui [`Buffer`] AND z-ordered [`FbKittyOverlay`] placements
     /// into `self.backbuffer` in a single pass, draws the software mouse pointer
     /// on top, and flushes `/dev/fb0` once.
+    ///
+    /// When `overlays` is empty and no overlays were drawn on the previous frame,
+    /// uses incremental cell/row diffing and flushes only the dirty scanline
+    /// bands so interactive shell typing stays snappy on `/dev/fb0`.
     pub fn render_kitty_frame(
         &mut self,
         buf: &Buffer,
@@ -2502,9 +2513,105 @@ impl FramebufferDevice {
             if self.mmap_ptr.is_null() || self.smem_len == 0 || !self.ensure_active_vt_for_write() {
                 return;
             }
+
+            let use_incremental = overlays.is_empty() && !self.prev_kitty_had_overlays;
+            if use_incremental {
+                if self.prev_default_bg != default_bg {
+                    self.prev_buffer = None;
+                    self.prev_default_bg = default_bg;
+                }
+                let prev_cursor_pos = self.cursor_backup.as_ref().map(|b| (b.px, b.py));
+                let old_cursor_y = if let Some(backup) = self.cursor_backup.take() {
+                    restore_software_cursor_in_slice(
+                        &mut self.backbuffer,
+                        self.line_length,
+                        &backup,
+                    );
+                    Some((backup.py, (backup.py + backup.h).min(self.height)))
+                } else {
+                    None
+                };
+
+                let mut dirty_bands = Vec::new();
+                render_ratatui_buffer_to_slice_incremental_bands(
+                    buf,
+                    self.prev_buffer.as_ref(),
+                    default_bg,
+                    None,
+                    self.ttf_font.as_mut(),
+                    &mut self.backbuffer,
+                    self.width,
+                    self.height,
+                    self.line_length,
+                    self.bpp,
+                    self.red_offset,
+                    self.green_offset,
+                    self.blue_offset,
+                    &mut dirty_bands,
+                );
+                self.prev_buffer = Some(buf.clone());
+
+                let new_cursor_pos = if let Some((nx, ny)) = crate::tty_mouse::cursor_normalized() {
+                    let px = ((nx as u32) * self.width.saturating_sub(1)) / 65535;
+                    let py = ((ny as u32) * self.height.saturating_sub(1)) / 65535;
+                    Some((px, py))
+                } else {
+                    crate::tty_mouse::cursor_cell().map(|(col, row)| {
+                        let cols = buf.area.width.max(1) as u32;
+                        let rows = buf.area.height.max(1) as u32;
+                        let cell_w = (self.width / cols).max(1);
+                        let cell_h = (self.height / rows).max(1);
+                        let px = (col as u32 * cell_w).min(self.width.saturating_sub(1));
+                        let py = (row as u32 * cell_h).min(self.height.saturating_sub(1));
+                        (px, py)
+                    })
+                };
+
+                let new_cursor_y = if let Some((px, py)) = new_cursor_pos {
+                    let backup = draw_software_cursor_to_slice(
+                        &mut self.backbuffer,
+                        px,
+                        py,
+                        self.width,
+                        self.height,
+                        self.line_length,
+                        self.bpp,
+                        self.red_offset,
+                        self.green_offset,
+                        self.blue_offset,
+                    );
+                    let band = backup
+                        .as_ref()
+                        .map(|b| (b.py, (b.py + b.h).min(self.height)));
+                    self.cursor_backup = backup;
+                    band
+                } else {
+                    None
+                };
+
+                if prev_cursor_pos != new_cursor_pos {
+                    if let Some((y0, y1)) = old_cursor_y {
+                        merge_dirty_band(&mut dirty_bands, y0, y1);
+                    }
+                    if let Some((y0, y1)) = new_cursor_y {
+                        merge_dirty_band(&mut dirty_bands, y0, y1);
+                    }
+                } else if !dirty_bands.is_empty() {
+                    if let Some((y0, y1)) = new_cursor_y {
+                        merge_dirty_band(&mut dirty_bands, y0, y1);
+                    }
+                }
+
+                for (y0, y1) in dirty_bands {
+                    self.flush_backbuffer_rows(y0, y1);
+                }
+                return;
+            }
+
             // Full repaint guarantees deleted/moved Kitty placements leave no stale pixels.
             self.prev_buffer = None;
             self.prev_default_bg = default_bg;
+            self.prev_kitty_had_overlays = !overlays.is_empty();
 
             if let Some(backup) = self.cursor_backup.take() {
                 restore_software_cursor_in_slice(&mut self.backbuffer, self.line_length, &backup);
@@ -2740,6 +2847,7 @@ impl FramebufferDevice {
                 return;
             }
             self.prev_buffer = None;
+            self.prev_kitty_had_overlays = false;
             self.cursor_backup = None;
             blit_rgb_to_buffer(
                 img,
@@ -2778,6 +2886,7 @@ impl FramebufferDevice {
                 return;
             }
             self.prev_buffer = None;
+            self.prev_kitty_had_overlays = false;
             self.cursor_backup = None;
             fill_rect_solid(
                 &mut self.backbuffer,

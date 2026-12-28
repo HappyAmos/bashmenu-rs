@@ -47,8 +47,9 @@ pub use gutter::{
     wrap_spread_help_gutter_layout, HelpGutterHover,
 };
 pub use kitty_fb_console::{
-    run_kitty_fb_console, run_kitty_fb_console_with_fb, should_use_fb_kitty_console,
-    KittyConsoleOptions,
+    run_kitty_fb_console, run_kitty_fb_console_with_fb, run_kitty_fb_console_with_handler,
+    should_use_fb_kitty_console, KittyConsoleOptions, LeaderAction, LeaderKeyInterceptor,
+    DEFAULT_SCROLLBACK_LINES,
 };
 pub use kitty_graphics::{
     encode_kitty_place_cropped, encode_kitty_transmit_png, encode_kitty_wallpaper_sequence,

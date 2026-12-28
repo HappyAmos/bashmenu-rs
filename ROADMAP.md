@@ -108,13 +108,20 @@ support, localization, and layout flexibility:
 
 ---
 
-## 4. Standalone Framebuffer Terminal Emulator (`bm-kitty`)
+## 4. Standalone Framebuffer Terminal Emulator (`bm-kitty`) *(Completed)*
 
-Today, `bm-kitty` acts as a single-command wrapper for running Kitty Graphics
-Protocol applications on bare Linux text consoles (TTYs) via `/dev/fb0`. The
-next major step is evolving `bm-kitty` into a general-purpose standalone Linux
-framebuffer terminal emulator that can host an interactive shell such as
-`bash` cleanly:
+> Shipped on `exp` with interactive shell default (`$SHELL` / `/bin/bash`),
+> visible `/dev/fb0` block cursor honoring DECTCEM (`?25h`/`?25l`),
+> alternate-screen Kitty image isolation + normal-screen scroll clipping,
+> configurable scrollback history (`--scrollback`, `Shift+PgUp`/`Shift+PgDn`,
+> mouse wheel, `SCROLL -N/M` badge), incremental dirty-row `/dev/fb0` repaints,
+> `pre_exec` job-control signal resets + `DECSTR`/`RIS`/alt-exit input-mode
+> resets + `Event::Resize` `TIOCSWINSZ`, and global `shortcuts.yml` leader-key
+> interception (`--shortcuts` / `--no-shortcuts`) with double-tap passthrough.
+
+`bm-kitty` now operates both as a single-command Kitty Graphics Protocol wrapper
+and as a general-purpose standalone Linux framebuffer terminal emulator that can
+host an interactive shell such as `bash` cleanly on bare Linux TTYs via `/dev/fb0`:
 
 - **Visible `/dev/fb0` text cursor:** Render the text cursor directly on the
   framebuffer so you can always see where you are typing, while still

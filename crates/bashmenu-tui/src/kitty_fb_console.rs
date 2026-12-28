@@ -13,14 +13,21 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
+use bashmenu_core::{normalize_key_spec, ShortcutEntry, ShortcutsConfig};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::style::Color;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
 
 #[cfg(target_os = "linux")]
 use crate::framebuffer::{is_framebuffer_available, is_linux_console};
 use crate::framebuffer::{FbKittyOverlay, FramebufferDevice, PreconvertedFbImage};
 #[cfg(target_os = "linux")]
 use crate::kitty_graphics::supports_kitty_graphics;
+use crate::shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
+
+/// Default scrollback history capacity (in lines) for standalone `bm-kitty`.
+pub const DEFAULT_SCROLLBACK_LINES: usize = 2000;
 
 /// Configuration options for launching [`run_kitty_fb_console`].
 #[derive(Debug, Clone)]
@@ -29,6 +36,11 @@ pub struct KittyConsoleOptions {
     pub fb_font: Option<String>,
     /// Default terminal background color.
     pub default_bg: Color,
+    /// Number of normal-screen scrollback history lines to retain (`0` disables scrollback).
+    pub scrollback_lines: usize,
+    /// Optional global `shortcuts.yml` configuration for leader-key interception
+    /// (with double-tap passthrough).
+    pub shortcuts: Option<ShortcutsConfig>,
 }
 
 impl Default for KittyConsoleOptions {
@@ -36,6 +48,8 @@ impl Default for KittyConsoleOptions {
         Self {
             fb_font: None,
             default_bg: Color::Black,
+            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+            shortcuts: None,
         }
     }
 }
@@ -317,13 +331,24 @@ pub struct KittyPlacement {
     pub draw_h: u32,
     pub z: i32,
     pub seq: u64,
+    /// Total normal-screen scroll row count when this placement was created
+    /// (used to scroll inline normal-screen images in lockstep with text).
+    pub origin_scroll_row: usize,
 }
 
 /// In-memory store for Kitty Graphics Protocol images, placements, and chunked transfers.
+///
+/// Maintains separate placement lists for the normal shell screen (`placements`)
+/// and the alternate screen (`alt_placements`) so full-screen apps never clobber
+/// inline shell images and clear cleanly on exit.
 #[derive(Debug, Default)]
 pub struct KittyImageStore {
     pub images: HashMap<u32, StoredKittyImage>,
+    /// Normal-screen placements (scroll with normal shell output).
     pub placements: Vec<KittyPlacement>,
+    /// Alternate-screen placements (isolated from normal screen, cleared on alt-screen exit).
+    pub alt_placements: Vec<KittyPlacement>,
+    active_alt_screen: bool,
     pending_chunk: Option<KittyCommand>,
     next_auto_id: u32,
     next_seq: u64,
@@ -335,10 +360,77 @@ impl KittyImageStore {
         Self {
             images: HashMap::new(),
             placements: Vec::new(),
+            alt_placements: Vec::new(),
+            active_alt_screen: false,
             pending_chunk: None,
             next_auto_id: 1_000_000,
             next_seq: 1,
         }
+    }
+
+    /// Returns `true` if the store is currently targeting the alternate screen.
+    pub fn is_alternate_screen(&self) -> bool {
+        self.active_alt_screen
+    }
+
+    /// Switches between normal-screen and alternate-screen placement layers.
+    ///
+    /// Exiting the alternate screen clears all alternate-screen placements (and
+    /// frees any image data no longer referenced by the normal screen) while
+    /// preserving normal-screen placements intact. Returns `true` if visible
+    /// placements changed.
+    pub fn set_alternate_screen(&mut self, alt: bool) -> bool {
+        if self.active_alt_screen == alt {
+            return false;
+        }
+        let had_visible = if self.active_alt_screen {
+            !self.alt_placements.is_empty()
+        } else {
+            !self.placements.is_empty()
+        };
+        self.active_alt_screen = alt;
+        if !alt {
+            self.alt_placements.clear();
+            self.prune_unreferenced_images();
+        }
+        let now_visible = if self.active_alt_screen {
+            !self.alt_placements.is_empty()
+        } else {
+            !self.placements.is_empty()
+        };
+        had_visible || now_visible
+    }
+
+    /// Evicts normal-screen placements whose bottom pixel edge has scrolled
+    /// completely past `min_retained_scroll_row` (the top of scrollback history).
+    pub fn evict_scrolled_normal_placements(
+        &mut self,
+        min_retained_scroll_row: usize,
+        cell_h: u32,
+    ) {
+        if self.placements.is_empty() {
+            return;
+        }
+        let ch = cell_h.max(1) as i64;
+        let cutoff_px = (min_retained_scroll_row as i64).saturating_mul(ch);
+        let before = self.placements.len();
+        self.placements.retain(|pl| {
+            let bottom_px = (pl.origin_scroll_row as i64)
+                .saturating_mul(ch)
+                .saturating_add(pl.dst_y as i64)
+                .saturating_add(pl.draw_h as i64);
+            bottom_px > cutoff_px
+        });
+        if self.placements.len() != before {
+            self.prune_unreferenced_images();
+        }
+    }
+
+    fn prune_unreferenced_images(&mut self) {
+        self.images.retain(|id, _| {
+            self.placements.iter().any(|p| p.image_id == *id)
+                || self.alt_placements.iter().any(|p| p.image_id == *id)
+        });
     }
 
     fn alloc_id(&mut self, requested: u32) -> u32 {
@@ -351,14 +443,26 @@ impl KittyImageStore {
         }
     }
 
-    /// Processes a single parsed [`KittyCommand`], updating stored images and
-    /// placements, and returns `(optional_reply_bytes, visuals_changed)`.
+    /// Processes a single parsed [`KittyCommand`] at normal scroll row `0`.
     pub fn handle_command(
         &mut self,
         cmd: KittyCommand,
         cursor: (u16, u16),
         cell_size: (u32, u32),
         fb: &FramebufferDevice,
+    ) -> (Option<Vec<u8>>, bool) {
+        self.handle_command_at_scroll(cmd, cursor, cell_size, fb, 0)
+    }
+
+    /// Processes a single parsed [`KittyCommand`], recording `origin_scroll_row`
+    /// on normal-screen placements so they scroll in lockstep with shell output.
+    pub fn handle_command_at_scroll(
+        &mut self,
+        cmd: KittyCommand,
+        cursor: (u16, u16),
+        cell_size: (u32, u32),
+        fb: &FramebufferDevice,
+        origin_scroll_row: usize,
     ) -> (Option<Vec<u8>>, bool) {
         // Reassemble multi-chunk transfers (`m=1` .. `m=0`).
         let effective = if let Some(mut acc) = self.pending_chunk.take() {
@@ -410,7 +514,7 @@ impl KittyImageStore {
                 (None, changed)
             }
             'p' => {
-                let changed = self.place_image(&effective, cursor, cell_size);
+                let changed = self.place_image(&effective, cursor, cell_size, origin_scroll_row);
                 let status = if changed {
                     "OK"
                 } else {
@@ -433,7 +537,8 @@ impl KittyImageStore {
                         if action == 'T' {
                             let mut placed_cmd = effective.clone();
                             placed_cmd.image_id = id;
-                            changed = self.place_image(&placed_cmd, cursor, cell_size);
+                            changed =
+                                self.place_image(&placed_cmd, cursor, cell_size, origin_scroll_row);
                         }
                         let reply = format_kitty_reply(
                             effective.image_id,
@@ -463,6 +568,7 @@ impl KittyImageStore {
         cmd: &KittyCommand,
         cursor: (u16, u16),
         cell_size: (u32, u32),
+        origin_scroll_row: usize,
     ) -> bool {
         let Some(stored) = self.images.get(&cmd.image_id) else {
             return false;
@@ -493,14 +599,19 @@ impl KittyImageStore {
             avail_h
         };
 
-        // Replace any existing placement with the same (image_id, placement_id) when p > 0
-        if cmd.placement_id > 0 {
-            self.placements
-                .retain(|pl| !(pl.image_id == cmd.image_id && pl.placement_id == cmd.placement_id));
-        }
         let seq = self.next_seq;
         self.next_seq += 1;
-        self.placements.push(KittyPlacement {
+        let target = if self.active_alt_screen {
+            &mut self.alt_placements
+        } else {
+            &mut self.placements
+        };
+        // Replace any existing placement with the same (image_id, placement_id) when p > 0
+        if cmd.placement_id > 0 {
+            target
+                .retain(|pl| !(pl.image_id == cmd.image_id && pl.placement_id == cmd.placement_id));
+        }
+        target.push(KittyPlacement {
             image_id: cmd.image_id,
             placement_id: cmd.placement_id,
             dst_x,
@@ -511,6 +622,11 @@ impl KittyImageStore {
             draw_h,
             z: cmd.z_index,
             seq,
+            origin_scroll_row: if self.active_alt_screen {
+                0
+            } else {
+                origin_scroll_row
+            },
         });
         true
     }
@@ -521,19 +637,22 @@ impl KittyImageStore {
         cursor: (u16, u16),
         cell_size: (u32, u32),
     ) -> bool {
-        let before = self.placements.len();
         let free_data = cmd.delete_action.is_ascii_uppercase();
+        let active_alt = self.active_alt_screen;
+        let target = if active_alt {
+            &mut self.alt_placements
+        } else {
+            &mut self.placements
+        };
+        let before = target.len();
         match cmd.delete_action.to_ascii_lowercase() {
             'a' => {
-                self.placements.clear();
-                if free_data {
-                    self.images.clear();
-                }
+                target.clear();
             }
             'i' => {
                 let target_id = cmd.image_id;
                 let target_p = cmd.placement_id;
-                self.placements.retain(|pl| {
+                target.retain(|pl| {
                     if pl.image_id != target_id {
                         true
                     } else if target_p > 0 {
@@ -542,19 +661,16 @@ impl KittyImageStore {
                         false
                     }
                 });
-                if free_data && !self.placements.iter().any(|pl| pl.image_id == target_id) {
-                    self.images.remove(&target_id);
-                }
             }
             'z' => {
                 let target_z = cmd.z_index;
-                self.placements.retain(|pl| pl.z != target_z);
+                target.retain(|pl| pl.z != target_z);
             }
             'c' => {
                 let (cw, ch) = (cell_size.0.max(1), cell_size.1.max(1));
                 let cx = (cursor.1 as u32) * cw;
                 let cy = (cursor.0 as u32) * ch;
-                self.placements.retain(|pl| {
+                target.retain(|pl| {
                     !(cx >= pl.dst_x
                         && cx < pl.dst_x.saturating_add(pl.draw_w)
                         && cy >= pl.dst_y
@@ -563,16 +679,46 @@ impl KittyImageStore {
             }
             _ => {}
         }
-        self.placements.len() != before
+        let changed = target.len() != before;
+        if free_data {
+            self.prune_unreferenced_images();
+        }
+        changed
     }
 
-    /// Collects active overlays sorted by `(z, seq)` for single-pass framebuffer rendering.
+    /// Collects active overlays sorted by `(z, seq)` for single-pass framebuffer
+    /// rendering without vertical scroll offsetting.
     pub fn build_overlays(&self) -> Vec<FbKittyOverlay<'_>> {
-        let mut sorted: Vec<&KittyPlacement> = self.placements.iter().collect();
+        self.build_overlays_for_view(0, 0, 1, u32::MAX)
+    }
+
+    /// Collects active overlays for the current screen (normal or alternate),
+    /// applying scroll-offset translation and vertical viewport clipping for
+    /// normal-screen inline images so they scroll in lockstep with shell text.
+    pub fn build_overlays_for_view(
+        &self,
+        total_normal_scrolls: usize,
+        scrollback_offset: usize,
+        cell_h: u32,
+        viewport_h: u32,
+    ) -> Vec<FbKittyOverlay<'_>> {
+        let active = if self.active_alt_screen {
+            &self.alt_placements
+        } else {
+            &self.placements
+        };
+        let mut sorted: Vec<&KittyPlacement> = active.iter().collect();
         sorted.sort_by_key(|p| (p.z, p.seq));
         let mut out = Vec::with_capacity(sorted.len());
+
+        let ch = cell_h.max(1) as i64;
+        let viewport_top_row = total_normal_scrolls.saturating_sub(scrollback_offset) as i64;
+
         for pl in sorted {
-            if let Some(stored) = self.images.get(&pl.image_id) {
+            let Some(stored) = self.images.get(&pl.image_id) else {
+                continue;
+            };
+            if self.active_alt_screen {
                 out.push(FbKittyOverlay {
                     image: &stored.image,
                     rgba: stored.rgba.as_deref(),
@@ -584,7 +730,42 @@ impl KittyImageStore {
                     draw_h: pl.draw_h,
                     z: pl.z,
                 });
+                continue;
             }
+
+            let rel_y = (pl.dst_y as i64).saturating_add(
+                ((pl.origin_scroll_row as i64) - viewport_top_row).saturating_mul(ch),
+            );
+            let bottom_y = rel_y.saturating_add(pl.draw_h as i64);
+            if bottom_y <= 0 || rel_y >= viewport_h as i64 {
+                continue;
+            }
+            let (dst_y, src_y, draw_h) = if rel_y < 0 {
+                let clip_top = (-rel_y) as u32;
+                let rem_h = pl.draw_h.saturating_sub(clip_top);
+                (
+                    0u32,
+                    pl.src_y.saturating_add(clip_top),
+                    rem_h.min(viewport_h),
+                )
+            } else {
+                let dy = rel_y as u32;
+                (dy, pl.src_y, pl.draw_h.min(viewport_h.saturating_sub(dy)))
+            };
+            if draw_h == 0 || pl.draw_w == 0 {
+                continue;
+            }
+            out.push(FbKittyOverlay {
+                image: &stored.image,
+                rgba: stored.rgba.as_deref(),
+                dst_x: pl.dst_x,
+                dst_y,
+                src_x: pl.src_x,
+                src_y,
+                draw_w: pl.draw_w,
+                draw_h,
+                z: pl.z,
+            });
         }
         out
     }
@@ -737,6 +918,13 @@ impl ChildInputModes {
         self.mouse_click || self.mouse_drag || self.mouse_any_motion
     }
 
+    /// Resets transient child input modes (mouse tracking, bracketed paste,
+    /// synchronized output) when a full-screen alternate-screen application
+    /// exits back to the normal shell prompt or emits a terminal reset (`RIS` / `DECSTR`).
+    pub fn reset_on_alt_screen_exit(&mut self) {
+        *self = Self::default();
+    }
+
     /// Updates mode flags from a DEC private mode sequence (`CSI ? <params> h/l`).
     pub fn apply_dec_private_mode(&mut self, params: &str, enable: bool) {
         for part in params.split(';') {
@@ -847,6 +1035,11 @@ pub fn encode_child_key_event(key: KeyEvent, app_cursor: bool) -> Option<Vec<u8>
             };
             Some(format!("\x1b[{code}~").into_bytes())
         }
+        KeyCode::Null => Some(if key.modifiers.contains(KeyModifiers::ALT) {
+            vec![0x1b, 0x00]
+        } else {
+            vec![0x00]
+        }),
         KeyCode::Char(c) => {
             if key.modifiers.contains(KeyModifiers::CONTROL) {
                 let lower = c.to_ascii_lowercase();
@@ -854,7 +1047,7 @@ pub fn encode_child_key_event(key: KeyEvent, app_cursor: bool) -> Option<Vec<u8>
                     return Some(vec![(lower as u8) - b'a' + 1]);
                 }
                 match c {
-                    ' ' | '@' => Some(vec![0x00]),
+                    ' ' | '@' | '\0' => Some(vec![0x00]),
                     '[' => Some(vec![0x1b]),
                     '\\' => Some(vec![0x1c]),
                     ']' => Some(vec![0x1d]),
@@ -896,6 +1089,7 @@ pub struct KittyStreamProcessor {
     in_apc: bool,
     apc_buf: Vec<u8>,
     apc_esc: bool,
+    ris_triggered: bool,
 }
 
 /// Events produced by feeding raw PTY output bytes into [`KittyStreamProcessor`].
@@ -913,6 +1107,12 @@ impl KittyStreamProcessor {
     /// Creates a new stream processor.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Consumes and returns whether a hard terminal reset (`RIS` / `ESC c`) was
+    /// observed in the most recent chunk(s).
+    pub fn take_ris_triggered(&mut self) -> bool {
+        std::mem::take(&mut self.ris_triggered)
     }
 
     /// Processes a chunk of raw PTY bytes, updating `modes` and returning ordered
@@ -969,6 +1169,14 @@ impl KittyStreamProcessor {
                     self.tail.extend_from_slice(&data[i..]);
                     break;
                 }
+                if data[i + 1] == b'c' {
+                    // RIS (`ESC c`) full terminal reset
+                    modes.reset_on_alt_screen_exit();
+                    self.ris_triggered = true;
+                    vt_chunk.extend_from_slice(&data[i..i + 2]);
+                    i += 2;
+                    continue;
+                }
                 if data[i + 1] == b'_' {
                     // Start of APC sequence (`\x1b_ ... \x1b\\`)
                     self.in_apc = true;
@@ -1024,6 +1232,11 @@ impl KittyStreamProcessor {
                                 items.push(StreamItem::Reply(reply));
                                 i += len;
                                 continue;
+                            }
+
+                            if params == "!" && final_byte == b'p' {
+                                // DECSTR (`CSI ! p`) soft terminal reset
+                                modes.reset_on_alt_screen_exit();
                             }
 
                             if let Some(priv_params) = params.strip_prefix('?') {
@@ -1134,6 +1347,254 @@ fn match_osc_color_query(slice: &[u8]) -> OscMatch {
     OscMatch::NoMatch
 }
 
+/// Outcome of processing a key event through [`LeaderKeyInterceptor`] inside `bm-kitty`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LeaderAction {
+    /// Forward the keystroke normally to the child PTY.
+    PassThrough,
+    /// First press of the configured leader key — entered chord-pending mode.
+    PendingActivated,
+    /// Second press of the configured leader key while pending — cancel pending
+    /// mode and forward the leader keystroke straight to the child PTY.
+    DoubleTapForward,
+    /// Pending mode cancelled (`Esc` or unbound chord key).
+    Cancelled,
+    /// A bound `<leader> <key>` shortcut matched and should be launched.
+    Launch(Box<ShortcutEntry>),
+}
+
+/// Global leader-key chord interceptor for standalone `bm-kitty`.
+///
+/// Only intercepts the configured `leader_key` (default `Ctrl+Space`) so normal
+/// single-key inputs (`F1`–`F12`, `q`, arrows, etc.) always pass cleanly to
+/// shells and TUIs running inside `bm-kitty`. Pressing the leader key twice
+/// forwards it directly to the child application (double-tap passthrough).
+#[derive(Debug, Clone)]
+pub struct LeaderKeyInterceptor {
+    dispatcher: Option<ShortcutDispatcher>,
+}
+
+impl LeaderKeyInterceptor {
+    /// Creates an interceptor from an optional [`ShortcutsConfig`].
+    pub fn new(config: Option<ShortcutsConfig>) -> Self {
+        Self {
+            dispatcher: config.map(ShortcutDispatcher::new),
+        }
+    }
+
+    /// Returns `true` while waiting for a follow-up chord key after the leader key.
+    pub fn is_pending(&self) -> bool {
+        self.dispatcher
+            .as_ref()
+            .is_some_and(ShortcutDispatcher::is_leader_pending)
+    }
+
+    /// Returns the underlying [`ShortcutDispatcher`] when configured.
+    pub fn dispatcher(&self) -> Option<&ShortcutDispatcher> {
+        self.dispatcher.as_ref()
+    }
+
+    /// Polls whether the leader-pending timeout has elapsed.
+    pub fn poll_timeout(&mut self) -> bool {
+        self.dispatcher
+            .as_mut()
+            .is_some_and(ShortcutDispatcher::poll_timeout)
+    }
+
+    /// Processes a [`KeyEvent`] through the leader-key state machine.
+    pub fn handle_key(&mut self, key: KeyEvent) -> LeaderAction {
+        if key.kind == crossterm::event::KeyEventKind::Repeat {
+            return LeaderAction::PassThrough;
+        }
+        let Some(ref mut disp) = self.dispatcher else {
+            return LeaderAction::PassThrough;
+        };
+        let leader_norm = normalize_key_spec(&disp.config().leader_key);
+        if leader_norm.is_empty() {
+            return LeaderAction::PassThrough;
+        }
+        let Some(token) = key_event_to_token(key) else {
+            return if disp.is_leader_pending() {
+                disp.cancel_leader();
+                LeaderAction::Cancelled
+            } else {
+                LeaderAction::PassThrough
+            };
+        };
+
+        if disp.is_leader_pending() {
+            // Double-tap passthrough: pressing the leader key again sends it to the child app!
+            if leader_norm.eq_ignore_ascii_case(&token) {
+                disp.cancel_leader();
+                return LeaderAction::DoubleTapForward;
+            }
+            match disp.handle_key(key) {
+                ShortcutDispatchResult::Matched(entry) => LeaderAction::Launch(entry),
+                ShortcutDispatchResult::LeaderCancelled
+                | ShortcutDispatchResult::LeaderUnbound(_)
+                | ShortcutDispatchResult::PassThrough
+                | ShortcutDispatchResult::LeaderActivated => LeaderAction::Cancelled,
+            }
+        } else if leader_norm.eq_ignore_ascii_case(&token) {
+            disp.activate_leader();
+            LeaderAction::PendingActivated
+        } else {
+            // Never steal non-leader keys from the interactive shell / child TUI.
+            LeaderAction::PassThrough
+        }
+    }
+}
+
+/// Renders a Ratatui [`Buffer`] from a `vt100::Screen`, drawing the visible
+/// `/dev/fb0` text cursor (honoring DECTCEM `?25h`/`?25l` and hiding when
+/// viewing scrollback) and an optional top-right scrollback indicator badge.
+pub fn build_vt100_frame_buffer(
+    screen: &vt100::Screen,
+    area: Rect,
+    default_bg: Color,
+    scrollback_offset: usize,
+    scrollback_len: usize,
+) -> Buffer {
+    let mut buf = Buffer::empty(area);
+    let rows = area.height;
+    let cols = area.width;
+
+    for r in 0..rows {
+        for c in 0..cols {
+            if let Some(cell) = screen.cell(r, c) {
+                let dst = &mut buf[(c, r)];
+                let txt = cell.contents();
+                if !txt.is_empty() {
+                    dst.set_symbol(txt);
+                }
+                if let Some(fg) = vt100_color_to_ratatui(cell.fgcolor()) {
+                    dst.set_fg(fg);
+                }
+                if let Some(bg) = vt100_color_to_ratatui(cell.bgcolor()) {
+                    dst.set_bg(bg);
+                }
+                let mut mods = Modifier::empty();
+                if cell.bold() {
+                    mods |= Modifier::BOLD;
+                }
+                if cell.italic() {
+                    mods |= Modifier::ITALIC;
+                }
+                if cell.underline() {
+                    mods |= Modifier::UNDERLINED;
+                }
+                if cell.inverse() {
+                    mods |= Modifier::REVERSED;
+                }
+                if !mods.is_empty() {
+                    dst.set_style(Style::default().add_modifier(mods));
+                }
+            }
+        }
+    }
+
+    // Draw visible /dev/fb0 block text cursor when on live view and DECTCEM visible.
+    if scrollback_offset == 0 && !screen.hide_cursor() {
+        let (cur_r, cur_c) = screen.cursor_position();
+        if cur_r < rows && cur_c < cols {
+            let dst = &mut buf[(cur_c, cur_r)];
+            if dst.symbol().is_empty() {
+                dst.set_symbol(" ");
+            }
+            let eff_fg = if dst.fg == Color::Reset {
+                Color::White
+            } else {
+                dst.fg
+            };
+            let eff_bg = if dst.bg == Color::Reset {
+                default_bg
+            } else {
+                dst.bg
+            };
+            if (dst.fg == Color::Reset && dst.bg == Color::Reset) || eff_fg == eff_bg {
+                if eff_bg == Color::White {
+                    dst.set_fg(Color::White);
+                    dst.set_bg(Color::Black);
+                } else {
+                    dst.set_fg(Color::Black);
+                    dst.set_bg(Color::White);
+                }
+                dst.modifier.remove(Modifier::REVERSED);
+            } else if dst.modifier.contains(Modifier::REVERSED) {
+                dst.modifier.remove(Modifier::REVERSED);
+            } else {
+                dst.modifier.insert(Modifier::REVERSED);
+            }
+        }
+    }
+
+    // Render compact scrollback indicator badge in top-right corner when browsing history.
+    if scrollback_offset > 0 && cols >= 16 {
+        let badge = format!(" SCROLL -{scrollback_offset}/{scrollback_len} ");
+        let badge_len = badge.chars().count().min(cols as usize) as u16;
+        let start_x = cols.saturating_sub(badge_len);
+        for (i, ch) in badge.chars().take(badge_len as usize).enumerate() {
+            let dst = &mut buf[(start_x + i as u16, 0)];
+            dst.set_char(ch);
+            dst.set_fg(Color::Black);
+            dst.set_bg(Color::Yellow);
+            dst.set_style(Style::default().add_modifier(Modifier::BOLD));
+        }
+    }
+
+    buf
+}
+
+/// Overlays a compact 1-row leader-key hint bar at the bottom of `buf` while
+/// [`LeaderKeyInterceptor`] is waiting for a follow-up chord key.
+pub fn render_leader_hint_bar(buf: &mut Buffer, dispatcher: &ShortcutDispatcher) {
+    let area = buf.area;
+    if area.height == 0 || area.width < 12 {
+        return;
+    }
+    let y = area.height - 1;
+    let leader_label = dispatcher.config().leader_key.as_str();
+    let mut parts = vec![format!(" [{leader_label}] ")];
+    for (chord, entry) in dispatcher.active_leader_entries().into_iter().take(6) {
+        let desc = if entry.description.is_empty() {
+            entry.action.as_deref().unwrap_or("")
+        } else {
+            entry.description.as_str()
+        };
+        parts.push(format!("{chord}:{desc} "));
+    }
+    parts.push(format!("| {leader_label}x2:send | Esc:cancel "));
+    let bar: String = parts.concat();
+
+    for x in 0..area.width {
+        let dst = &mut buf[(x, y)];
+        dst.set_symbol(" ");
+        dst.set_fg(Color::Black);
+        dst.set_bg(Color::Cyan);
+        dst.set_style(Style::default().add_modifier(Modifier::BOLD));
+    }
+    for (i, ch) in bar.chars().take(area.width as usize).enumerate() {
+        let dst = &mut buf[(i as u16, y)];
+        dst.set_char(ch);
+    }
+}
+
+/// `vt100::Callbacks` implementation that tracks normal-screen lines discarded
+/// past `scrollback_capacity` so inline Kitty image scroll offsets remain exact
+/// even after thousands of lines of shell output.
+#[derive(Debug, Default)]
+struct KittyVtCallbacks {
+    discarded_normal_scrolls: usize,
+}
+
+impl vt100::Callbacks for KittyVtCallbacks {
+    fn on_scroll(&mut self, _contents: vt100::capture::RowContents<'_>, alternate_screen: bool) {
+        if !alternate_screen {
+            self.discarded_normal_scrolls = self.discarded_normal_scrolls.saturating_add(1);
+        }
+    }
+}
+
 /// Runs `command` (either via `/bin/bash -c` when `args` is `None`, or directly
 /// with `args` when `Some`) inside the `/dev/fb0` Kitty Graphics terminal engine
 /// using an already-open [`FramebufferDevice`].
@@ -1145,7 +1606,11 @@ pub fn run_kitty_fb_console_with_fb(
 ) -> io::Result<i32> {
     #[cfg(target_os = "linux")]
     {
-        run_linux_kitty_fb_loop(command, args, fb, default_bg)
+        let opts = KittyConsoleOptions {
+            default_bg,
+            ..KittyConsoleOptions::default()
+        };
+        run_linux_kitty_fb_loop::<fn(&ShortcutEntry)>(command, args, fb, &opts, None)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -1162,6 +1627,20 @@ pub fn run_kitty_fb_console(
     args: Option<&[String]>,
     opts: &KittyConsoleOptions,
 ) -> io::Result<i32> {
+    run_kitty_fb_console_with_handler::<fn(&ShortcutEntry)>(command, args, opts, None)
+}
+
+/// Standalone entry point for `bm-kitty` with an optional global leader-key
+/// shortcut handler (`on_shortcut`) invoked cleanly with `/dev/fb0` paused.
+pub fn run_kitty_fb_console_with_handler<F>(
+    command: &str,
+    args: Option<&[String]>,
+    opts: &KittyConsoleOptions,
+    on_shortcut: Option<F>,
+) -> io::Result<i32>
+where
+    F: FnMut(&ShortcutEntry),
+{
     #[cfg(target_os = "linux")]
     {
         if should_use_fb_kitty_console(true) {
@@ -1172,14 +1651,14 @@ pub fn run_kitty_fb_console(
                 let _mouse_guard = crate::tty_mouse::TtyMouseGuard::start();
                 crate::tty_mouse::set_framebuffer_active(true);
                 let _ = crossterm::terminal::enable_raw_mode();
-                let res = run_linux_kitty_fb_loop(command, args, &mut fb, opts.default_bg);
+                let res = run_linux_kitty_fb_loop(command, args, &mut fb, opts, on_shortcut);
                 let _ = crossterm::terminal::disable_raw_mode();
                 crate::tty_mouse::set_framebuffer_active(false);
                 return res;
             }
         }
     }
-    let _ = opts;
+    let _ = (opts, on_shortcut);
     run_passthrough_command(command, args)
 }
 
@@ -1200,23 +1679,26 @@ fn run_passthrough_command(command: &str, args: Option<&[String]>) -> io::Result
 }
 
 #[cfg(target_os = "linux")]
-fn run_linux_kitty_fb_loop(
+fn run_linux_kitty_fb_loop<F>(
     command: &str,
     args: Option<&[String]>,
     fb: &mut FramebufferDevice,
-    default_bg: Color,
-) -> io::Result<i32> {
+    opts: &KittyConsoleOptions,
+    mut on_shortcut: Option<F>,
+) -> io::Result<i32>
+where
+    F: FnMut(&ShortcutEntry),
+{
     use std::io::{Read, Write};
+    use std::os::unix::io::AsRawFd;
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use crossterm::event::Event;
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect;
-    use ratatui::style::Modifier;
 
-    let (cols, rows) = crossterm::terminal::size()
+    let default_bg = opts.default_bg;
+    let (mut cols, mut rows) = crossterm::terminal::size()
         .ok()
         .filter(|&(c, r)| c >= 20 && r >= 4)
         .unwrap_or_else(|| {
@@ -1225,15 +1707,13 @@ fn run_linux_kitty_fb_loop(
                 (fb.height / 16).clamp(4, 160) as u16,
             )
         });
-    let cell_w = (fb.width / (cols as u32).max(1)).max(1);
-    let cell_h = (fb.height / (rows as u32).max(1)).max(1);
-    let metrics = ConsoleMetrics {
+    let mut metrics = ConsoleMetrics {
         cols,
         rows,
         width_px: fb.width,
         height_px: fb.height,
-        cell_w,
-        cell_h,
+        cell_w: (fb.width / (cols as u32).max(1)).max(1),
+        cell_h: (fb.height / (rows as u32).max(1)).max(1),
     };
 
     let (mut child, master_file) = spawn_kitty_pty(command, args, metrics)?;
@@ -1267,11 +1747,20 @@ fn run_linux_kitty_fb_loop(
 
     let nz_rows = std::num::NonZeroU16::new(rows).unwrap_or(std::num::NonZeroU16::MIN);
     let nz_cols = std::num::NonZeroU16::new(cols).unwrap_or(std::num::NonZeroU16::MIN);
-    let mut parser = vt100::Parser::new(nz_rows, nz_cols, 0);
+    let mut parser = vt100::Parser::new_with_callbacks(
+        nz_rows,
+        nz_cols,
+        opts.scrollback_lines,
+        KittyVtCallbacks::default(),
+    );
     let mut stream = KittyStreamProcessor::new();
     let mut store = KittyImageStore::new();
     let mut modes = ChildInputModes::default();
+    let mut leader = LeaderKeyInterceptor::new(opts.shortcuts.clone());
     let mut sync_started: Option<Instant> = None;
+    let mut was_alt_screen = false;
+    let mut scrollback_offset: usize = 0;
+    let mut prev_total_scrolls: usize = 0;
     let mut need_redraw = true;
     let mut exit_code: Option<i32> = None;
     const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -1283,6 +1772,10 @@ fn run_linux_kitty_fb_loop(
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 PtyMsg::Bytes(bytes) => {
+                    // Always query cursor position relative to live screen (offset 0)
+                    if scrollback_offset > 0 {
+                        parser.screen_mut().set_scrollback(0);
+                    }
                     let cur = parser.screen().cursor_position();
                     let items = stream.process(&bytes, metrics, |_| cur, &mut modes);
                     if modes.synchronized_output {
@@ -1290,20 +1783,75 @@ fn run_linux_kitty_fb_loop(
                     } else {
                         sync_started = None;
                     }
+                    if stream.take_ris_triggered() {
+                        // Hard reset (`ESC c`): clear all image placements across both
+                        // screens and reset scrollback / alt-screen tracking cleanly.
+                        store.placements.clear();
+                        store.alt_placements.clear();
+                        store.images.clear();
+                        store.set_alternate_screen(false);
+                        was_alt_screen = false;
+                        scrollback_offset = 0;
+                        sync_started = None;
+                        prev_total_scrolls = parser
+                            .screen()
+                            .scrollback_len()
+                            .saturating_add(parser.callbacks().discarded_normal_scrolls);
+                        need_redraw = true;
+                    }
                     for item in items {
                         match item {
                             StreamItem::VtBytes(vt) => {
                                 parser.process(&vt);
+                                let now_alt = parser.screen().alternate_screen();
+                                if now_alt != was_alt_screen {
+                                    store.set_alternate_screen(now_alt);
+                                    if was_alt_screen && !now_alt {
+                                        // Full-screen TUI exited back to normal shell:
+                                        // clear any stale mouse/paste/sync modes.
+                                        modes.reset_on_alt_screen_exit();
+                                        sync_started = None;
+                                    }
+                                    if now_alt {
+                                        scrollback_offset = 0;
+                                    }
+                                    was_alt_screen = now_alt;
+                                }
+                                let total_scrolls = parser
+                                    .screen()
+                                    .scrollback_len()
+                                    .saturating_add(parser.callbacks().discarded_normal_scrolls);
+                                if total_scrolls < prev_total_scrolls {
+                                    // Scrollback was cleared (e.g. `CSI 3 J` / `clear`):
+                                    // drop stale normal-screen inline placements so they
+                                    // cannot reappear at negative/shifted offsets.
+                                    store.placements.clear();
+                                    store.prune_unreferenced_images();
+                                    scrollback_offset = 0;
+                                }
+                                prev_total_scrolls = total_scrolls;
+                                let discarded = parser.callbacks().discarded_normal_scrolls;
+                                store.evict_scrolled_normal_placements(discarded, metrics.cell_h);
                                 need_redraw = true;
                             }
                             StreamItem::KittyApc(body) => {
                                 let cmd = parse_kitty_apc(&body);
+                                let now_alt = parser.screen().alternate_screen();
+                                if now_alt != was_alt_screen {
+                                    store.set_alternate_screen(now_alt);
+                                    was_alt_screen = now_alt;
+                                }
                                 let cur_now = parser.screen().cursor_position();
-                                let (reply, changed) = store.handle_command(
+                                let total_scrolls = parser
+                                    .screen()
+                                    .scrollback_len()
+                                    .saturating_add(parser.callbacks().discarded_normal_scrolls);
+                                let (reply, changed) = store.handle_command_at_scroll(
                                     cmd,
                                     cur_now,
                                     (metrics.cell_w, metrics.cell_h),
                                     fb,
+                                    total_scrolls,
                                 );
                                 if let Some(r) = reply {
                                     let _ = pty_writer.write_all(&r);
@@ -1331,6 +1879,13 @@ fn run_linux_kitty_fb_loop(
             break;
         }
 
+        if fb.poll_vt_switch_returned() {
+            need_redraw = true;
+        }
+        if leader.poll_timeout() {
+            need_redraw = true;
+        }
+
         // Safety valve: if a child sends `?2026h` and never sends `?2026l`,
         // release synchronized output after SYNC_OUTPUT_TIMEOUT so the screen
         // cannot stay frozen indefinitely.
@@ -1344,43 +1899,37 @@ fn run_linux_kitty_fb_loop(
         // 2. Render composite frame to /dev/fb0 if dirty (deferred during `?2026h`
         //    synchronized output so delete + retransmit swaps atomically with no flash).
         if need_redraw && !modes.synchronized_output {
+            let max_sb = if parser.screen().alternate_screen() {
+                0
+            } else {
+                parser.screen().scrollback_len()
+            };
+            scrollback_offset = scrollback_offset.min(max_sb);
+            parser.screen_mut().set_scrollback(scrollback_offset);
+
             let area = Rect::new(0, 0, cols, rows);
-            let mut buf = Buffer::empty(area);
-            let screen = parser.screen();
-            for r in 0..rows {
-                for c in 0..cols {
-                    if let Some(cell) = screen.cell(r, c) {
-                        let dst = &mut buf[(c, r)];
-                        let txt = cell.contents();
-                        if !txt.is_empty() {
-                            dst.set_symbol(txt);
-                        }
-                        if let Some(fg) = vt100_color_to_ratatui(cell.fgcolor()) {
-                            dst.set_fg(fg);
-                        }
-                        if let Some(bg) = vt100_color_to_ratatui(cell.bgcolor()) {
-                            dst.set_bg(bg);
-                        }
-                        let mut mods = Modifier::empty();
-                        if cell.bold() {
-                            mods |= Modifier::BOLD;
-                        }
-                        if cell.italic() {
-                            mods |= Modifier::ITALIC;
-                        }
-                        if cell.underline() {
-                            mods |= Modifier::UNDERLINED;
-                        }
-                        if cell.inverse() {
-                            mods |= Modifier::REVERSED;
-                        }
-                        if !mods.is_empty() {
-                            dst.set_style(ratatui::style::Style::default().add_modifier(mods));
-                        }
-                    }
+            let mut buf = build_vt100_frame_buffer(
+                parser.screen(),
+                area,
+                default_bg,
+                scrollback_offset,
+                max_sb,
+            );
+            if leader.is_pending() {
+                if let Some(disp) = leader.dispatcher() {
+                    render_leader_hint_bar(&mut buf, disp);
                 }
             }
-            let overlays = store.build_overlays();
+            let total_scrolls = parser
+                .screen()
+                .scrollback_len()
+                .saturating_add(parser.callbacks().discarded_normal_scrolls);
+            let overlays = store.build_overlays_for_view(
+                total_scrolls,
+                scrollback_offset,
+                metrics.cell_h,
+                fb.height,
+            );
             fb.render_kitty_frame(&buf, default_bg, &overlays);
             need_redraw = false;
         }
@@ -1397,6 +1946,77 @@ fn run_linux_kitty_fb_loop(
                 let ev = crate::tty_mouse::read_event()?;
                 match ev {
                     Event::Key(key) => {
+                        if key.kind == crossterm::event::KeyEventKind::Release
+                            || matches!(key.code, KeyCode::Modifier(_))
+                        {
+                            continue;
+                        }
+
+                        // Scrollback navigation (`Shift+PgUp` / `Shift+PgDn`) on normal screen
+                        // (when not in leader-pending chord state)
+                        let is_alt = parser.screen().alternate_screen();
+                        if !is_alt
+                            && !leader.is_pending()
+                            && key.modifiers.contains(KeyModifiers::SHIFT)
+                        {
+                            let step = (rows / 2).max(1) as usize;
+                            let max_sb = parser.screen().scrollback_len();
+                            match key.code {
+                                KeyCode::PageUp => {
+                                    let next = scrollback_offset.saturating_add(step).min(max_sb);
+                                    if next != scrollback_offset {
+                                        scrollback_offset = next;
+                                        need_redraw = true;
+                                    }
+                                    continue;
+                                }
+                                KeyCode::PageDown => {
+                                    let next = scrollback_offset.saturating_sub(step);
+                                    if next != scrollback_offset {
+                                        scrollback_offset = next;
+                                        need_redraw = true;
+                                    }
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
+
+                        // Global leader-key chord interceptor (with double-tap passthrough)
+                        match leader.handle_key(key) {
+                            LeaderAction::PendingActivated | LeaderAction::Cancelled => {
+                                need_redraw = true;
+                                continue;
+                            }
+                            LeaderAction::Launch(entry) => {
+                                if let Some(ref mut handler) = on_shortcut {
+                                    // Clean /dev/fb0 handoff to shortcut tool & seamless return
+                                    crate::tty_mouse::pause();
+                                    let _ = crossterm::terminal::disable_raw_mode();
+                                    fb.clear(0, 0, 0);
+                                    handler(&entry);
+                                    crate::terminal::ensure_terminal_sane();
+                                    let _ = crossterm::terminal::enable_raw_mode();
+                                    crate::tty_mouse::resume();
+                                    crate::tty_mouse::drain_all_events();
+                                    while crossterm::event::poll(Duration::ZERO).unwrap_or(false) {
+                                        let _ = crossterm::event::read();
+                                    }
+                                    fb.invalidate_cache();
+                                    fb.clear(0, 0, 0);
+                                }
+                                need_redraw = true;
+                                continue;
+                            }
+                            LeaderAction::DoubleTapForward | LeaderAction::PassThrough => {}
+                        }
+
+                        // Snap back to live bottom on normal keystroke while viewing scrollback
+                        if scrollback_offset > 0 {
+                            scrollback_offset = 0;
+                            parser.screen_mut().set_scrollback(0);
+                            need_redraw = true;
+                        }
                         if let Some(seq) =
                             encode_child_key_event(key, parser.screen().application_cursor())
                         {
@@ -1405,6 +2025,11 @@ fn run_linux_kitty_fb_loop(
                         }
                     }
                     Event::Paste(text) => {
+                        if scrollback_offset > 0 {
+                            scrollback_offset = 0;
+                            parser.screen_mut().set_scrollback(0);
+                            need_redraw = true;
+                        }
                         if modes.bracketed_paste {
                             let _ = pty_writer.write_all(b"\x1b[200~");
                             let _ = pty_writer.write_all(text.as_bytes());
@@ -1415,6 +2040,30 @@ fn run_linux_kitty_fb_loop(
                         let _ = pty_writer.flush();
                     }
                     Event::Mouse(m) => {
+                        // Wheel scrollback on normal screen when child hasn't requested mouse
+                        if !modes.wants_mouse() && !parser.screen().alternate_screen() {
+                            let max_sb = parser.screen().scrollback_len();
+                            match m.kind {
+                                MouseEventKind::ScrollUp => {
+                                    let next = scrollback_offset.saturating_add(3).min(max_sb);
+                                    if next != scrollback_offset {
+                                        scrollback_offset = next;
+                                        need_redraw = true;
+                                    }
+                                    continue;
+                                }
+                                MouseEventKind::ScrollDown => {
+                                    let next = scrollback_offset.saturating_sub(3);
+                                    if next != scrollback_offset {
+                                        scrollback_offset = next;
+                                        need_redraw = true;
+                                    }
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
+
                         need_redraw = true;
                         let pixel_pos =
                             if let Some((nx, ny)) = crate::tty_mouse::cursor_normalized() {
@@ -1433,6 +2082,35 @@ fn run_linux_kitty_fb_loop(
                             let _ = pty_writer.flush();
                         }
                     }
+                    Event::Resize(new_cols, new_rows) => {
+                        let nc = new_cols.max(20);
+                        let nr = new_rows.max(4);
+                        if nc != cols || nr != rows {
+                            cols = nc;
+                            rows = nr;
+                            metrics.cols = cols;
+                            metrics.rows = rows;
+                            metrics.cell_w = (fb.width / (cols as u32).max(1)).max(1);
+                            metrics.cell_h = (fb.height / (rows as u32).max(1)).max(1);
+                            if let (Some(nz_r), Some(nz_c)) = (
+                                std::num::NonZeroU16::new(rows),
+                                std::num::NonZeroU16::new(cols),
+                            ) {
+                                parser.set_size(nz_r, nz_c);
+                            }
+                            let ws = libc::winsize {
+                                ws_row: rows,
+                                ws_col: cols,
+                                ws_xpixel: fb.width.min(u16::MAX as u32) as u16,
+                                ws_ypixel: fb.height.min(u16::MAX as u32) as u16,
+                            };
+                            let _ = unsafe {
+                                libc::ioctl(pty_writer.as_raw_fd(), libc::TIOCSWINSZ as _, &ws)
+                            };
+                            fb.invalidate_cache();
+                            need_redraw = true;
+                        }
+                    }
                     _ => {}
                 }
                 if !crate::tty_mouse::poll_event(Duration::ZERO)? {
@@ -1445,7 +2123,6 @@ fn run_linux_kitty_fb_loop(
     Ok(exit_code.unwrap_or(0))
 }
 
-#[cfg(target_os = "linux")]
 fn vt100_color_to_ratatui(c: vt100::Color) -> Option<Color> {
     match c {
         vt100::Color::Default => None,
@@ -1523,6 +2200,19 @@ fn spawn_kitty_pty(
         cmd.pre_exec(|| {
             libc::setsid();
             let _ = libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+            // Reset job-control and terminal signals to default so interactive
+            // shells (bash, zsh, fish) get clean Ctrl+C / Ctrl+Z / fg / bg behavior.
+            for sig in [
+                libc::SIGPIPE,
+                libc::SIGINT,
+                libc::SIGQUIT,
+                libc::SIGTSTP,
+                libc::SIGTTIN,
+                libc::SIGTTOU,
+                libc::SIGCHLD,
+            ] {
+                libc::signal(sig, libc::SIG_DFL);
+            }
             Ok(())
         });
     }
@@ -1771,6 +2461,226 @@ mod tests {
         assert!(
             !modes.synchronized_output,
             "synchronized_output must clear once ?2026l arrives"
+        );
+    }
+
+    #[test]
+    fn test_visible_cursor_rendering_honors_dectcem_and_scrollback() {
+        let mut parser = vt100::Parser::new(
+            std::num::NonZeroU16::new(5).unwrap(),
+            std::num::NonZeroU16::new(20).unwrap(),
+            10,
+        );
+        parser.process(b"hello");
+        let area = Rect::new(0, 0, 20, 5);
+
+        // Live view with cursor visible -> block cursor at (row 0, col 5)
+        let buf = build_vt100_frame_buffer(parser.screen(), area, Color::Black, 0, 0);
+        assert_eq!(buf[(5, 0)].bg, Color::White);
+        assert_eq!(buf[(5, 0)].fg, Color::Black);
+
+        // DECTCEM hide cursor (`?25l`) -> no block cursor drawn
+        parser.process(b"\x1b[?25l");
+        let buf_hidden = build_vt100_frame_buffer(parser.screen(), area, Color::Black, 0, 0);
+        assert_eq!(buf_hidden[(5, 0)].bg, Color::Reset);
+
+        // Re-show cursor (`?25h`), then view scrollback -> cursor hidden + badge shown
+        parser.process(b"\x1b[?25h");
+        let buf_sb = build_vt100_frame_buffer(parser.screen(), area, Color::Black, 2, 5);
+        assert_eq!(buf_sb[(5, 0)].bg, Color::Reset);
+        let row0: String = (0..20).map(|c| buf_sb[(c, 0)].symbol()).collect();
+        assert!(
+            row0.contains("SCROLL -2/5"),
+            "expected scrollback badge in row 0, got: {row0:?}"
+        );
+
+        // Same fg/bg cell (e.g. Black on Black) still gets a visible high-contrast cursor
+        parser.process(b"\x1b[30;40m ");
+        parser.process(b"\x08"); // move cursor back onto the Black-on-Black cell
+        let buf_same = build_vt100_frame_buffer(parser.screen(), area, Color::Black, 0, 0);
+        let (cr, cc) = parser.screen().cursor_position();
+        assert_ne!(buf_same[(cc, cr)].fg, buf_same[(cc, cr)].bg);
+    }
+
+    #[test]
+    fn test_alt_screen_image_isolation_and_normal_scroll_clipping() {
+        let mut store = KittyImageStore::new();
+        let dummy_img = StoredKittyImage {
+            image: PreconvertedFbImage {
+                width: 16,
+                height: 32,
+                stride: 64,
+                pixels: vec![0; 64 * 32],
+            },
+            rgba: None,
+        };
+        store.images.insert(1, dummy_img.clone());
+        store.images.insert(2, dummy_img);
+
+        // Place image 1 on normal screen at row 2 when total_normal_scrolls == 10
+        let cmd1 = parse_kitty_apc(b"a=p,i=1");
+        assert!(store.place_image(&cmd1, (2, 0), (8, 16), 10));
+
+        // Switch to alternate screen and place image 2
+        assert!(store.set_alternate_screen(true));
+        assert!(store.build_overlays_for_view(10, 0, 16, 160).is_empty());
+        let cmd2 = parse_kitty_apc(b"a=p,i=2");
+        assert!(store.place_image(&cmd2, (0, 0), (8, 16), 10));
+        assert_eq!(store.build_overlays_for_view(10, 0, 16, 160).len(), 1);
+
+        // Alt-screen delete-all (`d=A`) must NOT wipe normal-screen image 1
+        let del_all = parse_kitty_apc(b"a=d,d=A");
+        assert!(store.handle_delete(&del_all, (0, 0), (8, 16)));
+        assert!(store.images.contains_key(&1));
+        assert!(!store.images.contains_key(&2));
+
+        // Exit alternate screen -> normal-screen image 1 is still intact
+        assert!(store.set_alternate_screen(false));
+        let ov_live = store.build_overlays_for_view(10, 0, 16, 160);
+        assert_eq!(ov_live.len(), 1);
+        assert_eq!(ov_live[0].dst_y, 32); // row 2 * 16px
+
+        // Scroll normal screen down by 3 rows (total_scrolls 10 -> 13):
+        // image originally at y=32 moves up by 48px -> rel_y = -16, top 16px clipped
+        let ov_scrolled = store.build_overlays_for_view(13, 0, 16, 160);
+        assert_eq!(ov_scrolled.len(), 1);
+        assert_eq!(ov_scrolled[0].dst_y, 0);
+        assert_eq!(ov_scrolled[0].src_y, 16);
+        assert_eq!(ov_scrolled[0].draw_h, 16);
+
+        // User scrolls back 3 rows in scrollback -> image returns to y=32!
+        let ov_sb = store.build_overlays_for_view(13, 3, 16, 160);
+        assert_eq!(ov_sb.len(), 1);
+        assert_eq!(ov_sb[0].dst_y, 32);
+        assert_eq!(ov_sb[0].src_y, 0);
+        assert_eq!(ov_sb[0].draw_h, 32);
+
+        // Evicting past row 15 removes image 1 (bottom_px = (10*16) + 32 + 32 = 224 <= 15*16 = 240)
+        store.evict_scrolled_normal_placements(15, 16);
+        assert!(store.placements.is_empty());
+        assert!(store.images.is_empty());
+    }
+
+    #[test]
+    fn test_input_mode_reset_on_decstr_ris_and_alt_exit() {
+        let mut proc = KittyStreamProcessor::new();
+        let mut modes = ChildInputModes::default();
+        let metrics = ConsoleMetrics {
+            cols: 80,
+            rows: 24,
+            width_px: 640,
+            height_px: 384,
+            cell_w: 8,
+            cell_h: 16,
+        };
+
+        let _ = proc.process(
+            b"\x1b[?1000;1006;2004;2026h",
+            metrics,
+            |_| (0, 0),
+            &mut modes,
+        );
+        assert!(modes.wants_mouse());
+        assert!(modes.bracketed_paste);
+        assert!(modes.synchronized_output);
+
+        // Soft reset (`DECSTR`: CSI ! p) clears all transient modes
+        let _ = proc.process(b"\x1b[!p", metrics, |_| (0, 0), &mut modes);
+        assert!(!modes.wants_mouse());
+        assert!(!modes.bracketed_paste);
+        assert!(!modes.synchronized_output);
+
+        // Re-enable then hard reset (`RIS`: ESC c)
+        let _ = proc.process(b"\x1b[?1003;2004h", metrics, |_| (0, 0), &mut modes);
+        assert!(modes.wants_mouse());
+        let _ = proc.process(b"\x1bc", metrics, |_| (0, 0), &mut modes);
+        assert!(!modes.wants_mouse());
+        assert!(!modes.bracketed_paste);
+    }
+
+    #[test]
+    fn test_leader_key_interceptor_chord_and_double_tap_passthrough() {
+        let cfg = ShortcutsConfig {
+            leader_key: "ctrl+space".to_string(),
+            leader_timeout_ms: 2000,
+            show_leader_hint: true,
+            shortcuts: vec![
+                ShortcutEntry {
+                    key: "<leader> e".to_string(),
+                    description: "Editor".to_string(),
+                    r#type: bashmenu_core::MenuItemType::Builtin,
+                    action: Some("{editor}".to_string()),
+                    enabled: true,
+                    ..Default::default()
+                },
+                ShortcutEntry {
+                    key: "F1".to_string(),
+                    description: "Help".to_string(),
+                    r#type: bashmenu_core::MenuItemType::Builtin,
+                    action: Some("{help}".to_string()),
+                    enabled: true,
+                    ..Default::default()
+                },
+            ],
+        };
+        let mut leader = LeaderKeyInterceptor::new(Some(cfg));
+
+        // 1. Plain non-leader keys (even bound direct keys like F1) pass straight to shell/TUI
+        assert_eq!(
+            leader.handle_key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)),
+            LeaderAction::PassThrough
+        );
+
+        // 2. First Ctrl+Space activates pending mode
+        let ctrl_space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL);
+        assert_eq!(
+            leader.handle_key(ctrl_space),
+            LeaderAction::PendingActivated
+        );
+        assert!(leader.is_pending());
+
+        // 3. Second Ctrl+Space triggers double-tap passthrough to child app
+        assert_eq!(
+            leader.handle_key(ctrl_space),
+            LeaderAction::DoubleTapForward
+        );
+        assert!(!leader.is_pending());
+
+        // 4. Ctrl+Space then 'e' launches bound shortcut
+        assert_eq!(
+            leader.handle_key(ctrl_space),
+            LeaderAction::PendingActivated
+        );
+        match leader.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE)) {
+            LeaderAction::Launch(entry) => {
+                assert_eq!(entry.action.as_deref(), Some("{editor}"));
+            }
+            other => panic!("expected Launch, got {other:?}"),
+        }
+        assert!(!leader.is_pending());
+
+        // 5. Ctrl+Space then Esc cancels cleanly
+        assert_eq!(
+            leader.handle_key(ctrl_space),
+            LeaderAction::PendingActivated
+        );
+        assert_eq!(
+            leader.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            LeaderAction::Cancelled
+        );
+        assert!(!leader.is_pending());
+
+        // 6. KeyCode::Null / Ctrl+'\0' encode to NUL (0x00) for double-tap passthrough on TTYs
+        assert_eq!(
+            encode_child_key_event(KeyEvent::new(KeyCode::Null, KeyModifiers::NONE), false),
+            Some(vec![0x00])
+        );
+        assert_eq!(
+            encode_child_key_event(
+                KeyEvent::new(KeyCode::Char('\0'), KeyModifiers::CONTROL),
+                false
+            ),
+            Some(vec![0x00])
         );
     }
 }
