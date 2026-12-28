@@ -3106,8 +3106,10 @@ fn main() -> Result<()> {
                                     });
                                 }
                                 {
-                                    let _timer_alarm = clock_runtime
-                                        .arm_background_alarm(t!("clock.title"), t!("clock.timer_done"));
+                                    let _timer_alarm = clock_runtime.arm_background_alarm(
+                                        t!("clock.title"),
+                                        t!("clock.timer_done"),
+                                    );
                                     let _ = guard.suspend(|| {
                                         let mut cmd = Command::new(&editor_bin);
                                         bashmenu_core::apply_runtime_mode_args(&mut cmd);
@@ -5903,13 +5905,12 @@ fn main() -> Result<()> {
                                             &mut toast_rack,
                                         );
                                     } else {
-                                        let _doc_vars =
-                                            bashmenu_core::resolve_frontmatter_and_vars(
-                                                &mut fm,
-                                                &body,
-                                                &caller_vars,
-                                                &safe_ctx,
-                                            );
+                                        let _doc_vars = bashmenu_core::resolve_frontmatter_and_vars(
+                                            &mut fm,
+                                            &body,
+                                            &caller_vars,
+                                            &safe_ctx,
+                                        );
                                         match ui_rpc::spawn_interactive_markdown(
                                             fm,
                                             fallback_title,
@@ -6291,15 +6292,19 @@ fn main() -> Result<()> {
                                         if let Some(ts) = item.tabstop {
                                             cmd.arg("--tabstop").arg(ts.to_string());
                                         }
-                                        if let Some(sw) =
-                                            item.extra.get("show_whitespace").and_then(|v| v.as_bool())
+                                        if let Some(sw) = item
+                                            .extra
+                                            .get("show_whitespace")
+                                            .and_then(|v| v.as_bool())
                                         {
                                             if sw {
                                                 cmd.arg("--show-whitespace");
                                             }
                                         }
-                                        if let Some(tts) =
-                                            item.extra.get("tab_to_spaces").and_then(|v| v.as_bool())
+                                        if let Some(tts) = item
+                                            .extra
+                                            .get("tab_to_spaces")
+                                            .and_then(|v| v.as_bool())
                                         {
                                             cmd.arg(format!("--tab-to-spaces={tts}"));
                                         }
@@ -6615,16 +6620,18 @@ fn main() -> Result<()> {
                                                                             effective_cmd
                                                                         );
                                                                     }
-                                                                    let _ = Command::new("/bin/bash")
-                                                                        .arg("-c")
-                                                                        .arg(&effective_cmd)
-                                                                        .status();
+                                                                    let _ =
+                                                                        Command::new("/bin/bash")
+                                                                            .arg("-c")
+                                                                            .arg(&effective_cmd)
+                                                                            .status();
                                                                     if !is_quiet {
                                                                         println!("\n--------------------------------------------------");
                                                                         print!("Press [ENTER] to return to menu...");
-                                                                        let _ =
-                                                                            std::io::stdout().flush();
-                                                                        let mut input = String::new();
+                                                                        let _ = std::io::stdout()
+                                                                            .flush();
+                                                                        let mut input =
+                                                                            String::new();
                                                                         let _ = std::io::stdin()
                                                                             .read_line(&mut input);
                                                                     }

@@ -4989,7 +4989,9 @@ Size: {var:width}x{var:height} | Interactive: {var:interactive} | Refresh: {var:
 
         let rendered = interpolate_placeholders_with_doc_vars(body, &ctx, &doc_vars);
         assert!(rendered.contains("# Rollout Monitor (30s)"));
-        assert!(rendered.contains("Size: 78x85 | Interactive: true | Refresh: 30s (refresh_actions)"));
+        assert!(
+            rendered.contains("Size: 78x85 | Interactive: true | Refresh: 30s (refresh_actions)")
+        );
 
         // 2. Caller `--var` overrides update both `fm` and `doc_vars`, while `interactive`
         //    remains read-only and caller `title` is never macro-expanded.
@@ -5005,7 +5007,10 @@ Body: {var:title} | {var:width}x{var:height} | {var:refresh}s | {var:refresh_act
 "#;
         let (mut fm2, body2) = parse_markdown_frontmatter_full(raw_static);
         let mut caller = std::collections::BTreeMap::new();
-        caller.insert("title".to_string(), "Custom {command:echo PWNED}".to_string());
+        caller.insert(
+            "title".to_string(),
+            "Custom {command:echo PWNED}".to_string(),
+        );
         caller.insert("width".to_string(), "95%".to_string());
         caller.insert("height".to_string(), "90".to_string());
         caller.insert("refresh".to_string(), "10s".to_string());
@@ -5027,14 +5032,16 @@ Body: {var:title} | {var:width}x{var:height} | {var:refresh}s | {var:refresh_act
         assert_eq!(doc_vars2.get("width").map(String::as_str), Some("95"));
 
         // 3. `--var refresh=0` disables auto-refresh and exposes `"0"`; invalid values preserve existing `fm.refresh`.
-        let (mut fm3, body3) = parse_markdown_frontmatter_full("---\nrefresh: 30\n---\n{var:refresh}\n");
+        let (mut fm3, body3) =
+            parse_markdown_frontmatter_full("---\nrefresh: 30\n---\n{var:refresh}\n");
         let mut disable = std::collections::BTreeMap::new();
         disable.insert("refresh".to_string(), "0".to_string());
         let doc_vars3 = resolve_frontmatter_and_vars(&mut fm3, body3, &disable, &ctx);
         assert_eq!(fm3.refresh, None);
         assert_eq!(doc_vars3.get("refresh").map(String::as_str), Some("0"));
 
-        let (mut fm4, body4) = parse_markdown_frontmatter_full("---\nrefresh: 30\n---\n{var:refresh}\n");
+        let (mut fm4, body4) =
+            parse_markdown_frontmatter_full("---\nrefresh: 30\n---\n{var:refresh}\n");
         let mut bogus = std::collections::BTreeMap::new();
         bogus.insert("refresh".to_string(), "banana".to_string());
         let doc_vars4 = resolve_frontmatter_and_vars(&mut fm4, body4, &bogus, &ctx);
