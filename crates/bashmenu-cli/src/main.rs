@@ -700,9 +700,7 @@ fn build_interactive_form_modal(
     bashmenu_tui::InteractiveMarkdownModal,
     std::collections::HashMap<String, bashmenu_core::ScriptBlock>,
 ) {
-    let body_vars = bashmenu_core::extract_imh_body_vars(body);
-    let doc_vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, caller_vars);
-    fm.vars = doc_vars.clone();
+    let doc_vars = bashmenu_core::resolve_frontmatter_and_vars(fm, body, caller_vars, safe_ctx);
 
     let expand_static = |raw: &str| -> String {
         bashmenu_core::interpolate_placeholders_with_doc_vars(raw, safe_ctx, &doc_vars)
@@ -710,8 +708,7 @@ fn build_interactive_form_modal(
 
     let form_title = fm
         .title
-        .as_deref()
-        .map(expand_static)
+        .clone()
         .unwrap_or_else(|| fallback_title.to_string());
     let doc = bashmenu_core::parse_interactive_markdown_doc_with_vars(body, &doc_vars);
     fn interpolate_form_block(
@@ -1720,8 +1717,8 @@ fn main() -> Result<()> {
                 &mut toast_rack,
             );
         } else if fm.interactive {
-            let body_vars = bashmenu_core::extract_imh_body_vars(body);
-            fm.vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, &caller_vars);
+            let _doc_vars =
+                bashmenu_core::resolve_frontmatter_and_vars(&mut fm, body, &caller_vars, &safe_ctx);
             match ui_rpc::spawn_interactive_markdown(
                 fm,
                 fallback_title,
@@ -1739,15 +1736,9 @@ fn main() -> Result<()> {
                 }
             }
         } else {
-            let body_vars = bashmenu_core::extract_imh_body_vars(body);
-            let doc_vars = bashmenu_core::resolve_imh_vars(&fm.vars, &body_vars, &caller_vars);
-            let form_title = fm
-                .title
-                .as_deref()
-                .map(|t| {
-                    bashmenu_core::interpolate_placeholders_with_doc_vars(t, &safe_ctx, &doc_vars)
-                })
-                .unwrap_or_else(|| fallback_title.clone());
+            let doc_vars =
+                bashmenu_core::resolve_frontmatter_and_vars(&mut fm, body, &caller_vars, &safe_ctx);
+            let form_title = fm.title.clone().unwrap_or_else(|| fallback_title.clone());
             let cleaned_body = bashmenu_core::strip_imh_body_wrapper_tags(body);
             let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
                 &cleaned_body,
@@ -2086,18 +2077,7 @@ fn main() -> Result<()> {
                     ctx.window_width = size.width as usize;
                     ctx.window_height = size.height as usize;
                     ctx.screen_width = size.width as usize;
-                    let title = done
-                        .frontmatter
-                        .title
-                        .as_deref()
-                        .map(|t| {
-                            bashmenu_core::interpolate_placeholders_with_doc_vars(
-                                t,
-                                &ctx,
-                                &done.frontmatter.vars,
-                            )
-                        })
-                        .unwrap_or(done.fallback_title);
+                    let title = done.frontmatter.title.unwrap_or(done.fallback_title);
                     let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
                         &done.markdown_body,
                         &ctx,
@@ -2119,18 +2099,7 @@ fn main() -> Result<()> {
                 ctx.window_width = size.width as usize;
                 ctx.window_height = size.height as usize;
                 ctx.screen_width = size.width as usize;
-                let title = done
-                    .frontmatter
-                    .title
-                    .as_deref()
-                    .map(|t| {
-                        bashmenu_core::interpolate_placeholders_with_doc_vars(
-                            t,
-                            &ctx,
-                            &done.frontmatter.vars,
-                        )
-                    })
-                    .unwrap_or(done.fallback_title);
+                let title = done.frontmatter.title.unwrap_or(done.fallback_title);
                 let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
                     &done.markdown_body,
                     &ctx,
@@ -5801,12 +5770,13 @@ fn main() -> Result<()> {
                                             &mut toast_rack,
                                         );
                                     } else {
-                                        let body_vars = bashmenu_core::extract_imh_body_vars(&body);
-                                        fm.vars = bashmenu_core::resolve_imh_vars(
-                                            &fm.vars,
-                                            &body_vars,
-                                            &caller_vars,
-                                        );
+                                        let _doc_vars =
+                                            bashmenu_core::resolve_frontmatter_and_vars(
+                                                &mut fm,
+                                                &body,
+                                                &caller_vars,
+                                                &safe_ctx,
+                                            );
                                         match ui_rpc::spawn_interactive_markdown(
                                             fm,
                                             fallback_title,

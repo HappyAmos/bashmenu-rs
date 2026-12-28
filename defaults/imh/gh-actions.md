@@ -88,9 +88,9 @@ fi
 
 {run: refresh_actions}
 
-# GitHub Actions — Rollout Monitor
+# {var:title}
 
-**Updated:** `{id:updated_at}` • **Auto-refresh:** `10s`
+**Updated:** `{id:updated_at}` • **Auto-refresh:** `{var:refresh}s`
 
 <label>Repo:</label> <input type="text" name="repo_input" value="HappyAmos/bashmenu-rs" width="32" />
 

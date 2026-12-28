@@ -574,7 +574,11 @@ fn validate_frontmatter(
 
         match key.as_str() {
             "title" => {
-                if !val.is_string() && !val.is_null() {
+                if let Some(s) = val.as_str() {
+                    if !s.trim().is_empty() {
+                        declared_vars.insert("title".to_string());
+                    }
+                } else if !val.is_null() {
                     report.errors.push(format!(
                         "Line {}: Frontmatter 'title' must be a string.",
                         fm_open_line
@@ -582,7 +586,9 @@ fn validate_frontmatter(
                 }
             }
             "interactive" => {
-                if !val.is_boolean() {
+                if val.is_boolean() {
+                    declared_vars.insert("interactive".to_string());
+                } else {
                     report.errors.push(format!(
                         "Line {}: Frontmatter 'interactive' must be a boolean (true/false).",
                         fm_open_line
@@ -590,7 +596,9 @@ fn validate_frontmatter(
                 }
             }
             "width" | "height" => {
-                if !is_valid_percent_value(val) {
+                if is_valid_percent_value(val) {
+                    declared_vars.insert(key.clone());
+                } else {
                     report.errors.push(format!(
                         "Line {}: Frontmatter '{}' must be a percentage between 1 and 100 (e.g. 85 or \"85%\").",
                         fm_open_line, key
@@ -598,7 +606,9 @@ fn validate_frontmatter(
                 }
             }
             "refresh" => {
-                if !is_valid_refresh_value(val) {
+                if is_valid_refresh_value(val) {
+                    declared_vars.insert("refresh".to_string());
+                } else {
                     report.errors.push(format!(
                         "Line {}: Frontmatter 'refresh' must be a positive integer in seconds >= 1 (e.g. 5 or \"5s\").",
                         fm_open_line
@@ -609,6 +619,7 @@ fn validate_frontmatter(
                 Some(s) if !s.trim().trim_start_matches('#').is_empty() => {
                     let target = s.trim().trim_start_matches('#').to_string();
                     *refresh_action_ref = Some((target, fm_open_line));
+                    declared_vars.insert("refresh_action".to_string());
                 }
                 _ => {
                     report.errors.push(format!(
