@@ -45,15 +45,22 @@ the wrong screen.
      `<tbody id="plugins">` (`plugin_row`), `<tbody id="gutter">` (`help`,
      `status`), or separate `<tbody id="status">` and `<tbody id="help">`.
    - **Built-in presets:** `menu.html`, `menu-centered.html`, `menu-clock.html`,
-     `menu-compact.html`, `menu-dashboard.html`, `menu-minimal.html`,
-     `menu-rtl.html`, `menu-split.html`, `menu-tag-below.html`,
-     `menu-top-status.html`, `menu-carousel-v-centered.html`, and
-     `menu-carousel-h-centered.html`. `menu-dashboard.html` provides a
-     multi-pane dashboard with a `thin` clock, system/`vitals`/`weather`
-     header, status grid (`watchdog`, `peers`, `git-pulse`, `sys-info`),
-     context bar, bottom-left scrolling menu (`min-height="7"`),
-     bottom-right 2×2 telemetry grid (`storage`, `top-procs`, `notes-digest`,
-     `sys-alerts`), and a 1-row collapsed `#gutter` (`max-height="1"`).
+     `menu-clock-split.html`, `menu-compact.html`, `menu-dashboard.html`,
+     `menu-minimal.html`, `menu-rtl.html`, `menu-split.html`,
+     `menu-tag-below.html`, `menu-top-status.html`,
+     `menu-carousel-v-centered.html`, and `menu-carousel-h-centered.html`.
+     `menu-dashboard.html` provides a multi-pane dashboard with a `thin` clock,
+     system/`vitals`/`weather` header, status grid (`watchdog`, `peers`,
+     `git-pulse`, `sys-info`), context bar, bottom-left scrolling menu
+     (`min-height="7"`), bottom-right 2×2 telemetry grid (`storage`,
+     `top-procs`, `notes-digest`, `sys-alerts`), and a 1-row collapsed
+     `#gutter` (`max-height="1"`). `menu-clock-split.html` arranges a top LED
+     clock over a 50/50 split (`#menu` left, `storage`/`memory` right) and a
+     2-column `#plugins` footer (`otd` left; `weather`, `man-roulette`, and
+     `vitals` right). `menu-carousel-h-centered.html` includes a multi-pane
+     `#status-grid` with `watchdog`/`peers`/`git-pulse`/`sys-info` plugins and
+     4 `thin` 24h world clocks using `show-timezone="auto"`
+     (`America/New_York`, `America/Chicago`, `Europe/London`, `Asia/Tokyo`).
 2. **`bashmenu-notes` (`note-layout.html`)**
    - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
    - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
