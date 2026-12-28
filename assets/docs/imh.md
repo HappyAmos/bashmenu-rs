@@ -94,7 +94,7 @@ interactive: true
 | `title` | `string` | Filename | Modal header title (supports static placeholders). |
 | `width` | `int` or `N%` | `80%` | Window width in columns or terminal percentage (`1..=100`). |
 | `height` | `int` or `N%` | `75%` | Window height in rows or terminal percentage (`1..=100`). |
-| `refresh` | `int` or `"Ns"` | — | Positive auto-refresh interval in seconds (`0`, negative, `false`, or invalid disables). |
+| `refresh` | `int` or `"Ns"` | — | Positive auto-refresh interval in seconds (`0`, negative, `false`, `off`, `none`, or invalid disables). |
 | `refresh_action` | `string` | First `{run:...}` | Reserved script block ID run on each auto-refresh tick (leading `#` trimmed). |
 | `vars` | `map` | `{}` | Read-only scalar parameter defaults exposed as `{var:<name>}` and `BASHMENU_VAR_<UPPER_SNAKE>`. |
 
@@ -185,6 +185,16 @@ Hyphens and underscores normalize identically in lowercase (for example,
 - **Script environment:** Every `bashmenu-<lang>` and `<script>` block
   receives `BASHMENU_VARS_JSON` (a JSON object of all resolved parameters) and
   individual `BASHMENU_VAR_<UPPER_SNAKE>` environment variables (NUL-stripped).
+- **Auto-exposed frontmatter keys:** The 6 known top-level frontmatter keys
+  (`title`, `width`, `height`, `interactive`, `refresh`, `refresh_action`) are
+  automatically exposed as `{var:<name>}` (and in `BASHMENU_VARS_JSON` /
+  `BASHMENU_VAR_<UPPER_SNAKE>`). Caller overrides (`--var`, `<body data-*>`, or
+  `bashmenu.mnu` `vars:`) update both live modal behavior and `{var:<name>}` in
+  sync—for example, `--var refresh=0` (`false`/`off`/`none`) disables
+  auto-refresh and `--var width=90` resizes the modal. `interactive` remains
+  strictly read-only, and caller-supplied `--var title=...` is never
+  macro-expanded. `defaults/imh/gh-actions.md` uses `# {var:title}` and
+  `{var:refresh}s`.
 - **Bundled example:** `defaults/imh/dashboard_classic.html` declares
   `vars: { proc_limit: 8, proc_sort: cpu }` and reads `{var:proc_sort}`,
   `{var:proc_limit}`, `BASHMENU_VAR_PROC_SORT`, and `BASHMENU_VAR_PROC_LIMIT`.
@@ -198,7 +208,7 @@ replace the default footer `[ OK ]` button.
 | :--- | :--- | :--- |
 | `submit` *(default)* | `Submit` | Runs optional `action`, then advances past `{page}` / `{clear}` or closes (exit `0`). |
 | `ok` | `OK` | Same as `submit`. |
-| `action` (`button`, `run`) | `Run` | Runs `action` in-place and stays on the current page. |
+| `action` (`button`, `run`) | `Run` | Runs `action` in-place while keeping the modal visible (suspends lazily only for `--ui-rpc-param` / `--ui-rpc-message`; resets auto-refresh timer). |
 | `back` | `Back` | Runs optional `action`, then moves to the previous page. |
 | `forward` (`next`) | `Next` | Runs optional `action`, then moves to the next page. |
 | `clipboard-copy` | `Copy` | Copies `data="..."` to clipboard and shows a toast (plus optional `action`). |
@@ -304,7 +314,11 @@ During background `refresh:` ticks (`--auto-refresh`), only
 `--ui-rpc-placeholder` are permitted; `--ui-rpc-param`, `--ui-rpc-message`,
 `--ui-rpc-clipboard-copy`, and `--ui-rpc-goto` return
 `ok: false, cancelled: true` and are skipped. In-flight background refreshes
-are cancelled cleanly if you close the modal or trigger a user action.
+are cancelled cleanly if you close the modal or trigger a user action. Manual
+`type="action"` button runs keep the modal visible on screen, updating fields,
+content, and toasts live in place; they suspend lazily only when a script
+invokes `--ui-rpc-param` or `--ui-rpc-message`, and reset the auto-refresh
+timer upon completion.
 
 ---
 

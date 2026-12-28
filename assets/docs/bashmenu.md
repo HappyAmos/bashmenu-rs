@@ -227,6 +227,17 @@ layout. Press `Tab` / `Shift+Tab` (or click a tab) to switch modes:
   - **Locally:** Plays a chime on local speakers in a background thread
     (`pw-play` / `paplay` / `canberra-gtk-play` / `aplay` on Linux, `afplay` on
     macOS, or PowerShell beep on Windows).
+  - **While child processes are active:** When `bashmenu` blocks on a
+    companion tool or child process (`bmpager` F1 help, `bashedit`,
+    `themeedit`, `menuedit`, `shortcutedit`, external note editor, idle
+    screensavers, external shell commands, or `bm-kitty` on TTY / `/dev/fb0`),
+    a scoped background sleeper (`BackgroundTimerAlarmGuard`) fires local
+    speaker chimes and non-TTY Linux GUI `notify-send` alerts (when `$DISPLAY`
+    or `$WAYLAND_DISPLAY` is set) right on time without writing escape
+    sequences to the child's TTY or `/dev/fb0`. Returning to `bashmenu` shows
+    the `Timer complete!` toast and flashing `TMR DONE!` badge without
+    double-chiming; over SSH, `\x07` and OSC desktop notifications wait until
+    `bashmenu` reclaims the TTY.
 
 Customize its layout via `defaults/layouts/modal-clock.html`
 (`settings.clock_layout`, `theme.clock_layout`, or **Clock Layout** in

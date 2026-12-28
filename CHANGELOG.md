@@ -8,7 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- feat(imh,ymlcheck): automatically expose all 6 known top-level YAML frontmatter keys (`title`, `width`, `height`, `interactive`, `refresh`, `refresh_action`) as `{var:<name>}` (and `BASHMENU_VAR_<UPPER_SNAKE>` / `BASHMENU_VARS_JSON`), sync caller overrides (`--var`, `<body data-*>`, `bashmenu.mnu` `vars:`) with live `MarkdownFrontmatter` behavior (`--var refresh=0`/`false`/`off`/`none` disables auto-refresh, `--var width=90` updates modal width, `interactive` stays strictly read-only, caller `--var title=...` is never macro-expanded), treat those 6 keys as declared in `ymlcheck --imh`, and use `# {var:title}` and `{var:refresh}s` in `defaults/imh/gh-actions.md`
+- feat(clock): arm a scoped background sleeper (`BackgroundTimerAlarmGuard`) for active `{clock}` countdown timers while `bashmenu` blocks on companion tools or child processes (`bmpager` F1 help, `bashedit`, `themeedit`, `menuedit`, `shortcutedit`, external note editor, idle screensavers, external shell commands, or `bm-kitty` on TTY / `/dev/fb0`); fire local speaker chimes and non-TTY Linux GUI `notify-send` alerts (when `$DISPLAY`/`$WAYLAND_DISPLAY` is set) right on time without writing escapes to the child TTY or `/dev/fb0`, defer SSH `\x07` + OSC alerts until `bashmenu` reclaims the TTY, and show the `Timer complete!` toast and flashing `TMR DONE!` badge without double-chiming
 - feat(plugins,imh): add `gh-actions` workflow monitor plugin bundle (`defaults/plugins/gh-actions/{gh-actions.html,gh-actions.sh}`, single `gh run list --limit 100 --json ... --jq ...` call, `# DEPENDENCIES: gh`, Bash 3.2-compatible, `refresh="30"`, `data-repo`, `data-workflows`, `data-limit`/`data-limit-valid="1..20"`, `data-title`) and modal `[IMH]` popup (`defaults/imh/gh-actions.md`, `78%`×`65%`, `refresh: 10`, `Repo` input, `Rollouts`/`All` radio, `Refresh Now`/`Close` buttons)
+
+### Fixed
+- fix(imh): keep `[IMH]` modals visible during `type="action"` button runs (`Refresh Now` / `Apply`), updating fields, content, and toasts live in place, suspending lazily only when a manual action calls `--ui-rpc-param` or `--ui-rpc-message`, and resetting the auto-refresh timer on completion
 
 ## [0.1.21] - 2026-12-28
 

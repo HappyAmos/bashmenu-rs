@@ -128,7 +128,9 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
     (`1..=100%`), `refresh` (`>= 1`), and scalar-map `vars`, detects duplicate
     script/page/control IDs, flags dangling `{run:...}`, `action`,
     `refresh_action`, `<a href="#...">`, and `page` references, warns on
-    undeclared `{var:<name>}` uses, checks structural HTML balance (`section`,
+    undeclared `{var:<name>}` uses (automatically treating the 6 known
+    frontmatter keys `title`, `width`, `height`, `interactive`, `refresh`, and
+    `refresh_action` as declared), checks structural HTML balance (`section`,
     `row`, `col`, `fieldset`, `textarea`, `body`, `center`, plus `<form>`),
     warns on `<a href="#...">` nested inside `<center>` and empty script
     blocks, and checks canonical BBCode balance via
