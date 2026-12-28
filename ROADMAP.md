@@ -91,6 +91,14 @@ support, localization, and layout flexibility:
   modal layout families (7 app + 12 modal in `defaults/layouts/*.html`),
   refine `data-slot` and `<object>` ergonomics, and strengthen `ymlcheck -H`
   authoring feedback. See [HTML Layouts Reference](assets/docs/layouts.md).
+- **Background countdown timer alerts during child processes:** Keep a
+  lightweight sleeper thread in `bashmenu` for active `{clock}` countdown
+  timers so local audio chimes (and optional desktop notifications) fire right
+  on time even while `bashmenu` is suspended waiting on companion tools
+  (`bashedit`, `themeedit`, `menuedit`, `shortcutedit`, `bmpager`, `bm-kitty`,
+  or external console commands)—without writing escape sequences to the child
+  app's TTY or `/dev/fb0`, and without double-chiming when returning to the
+  menu.
 - **`{var:<name>}` parameters in Interactive Markdown & HTML (`[IMH]`) SPAs
   *(Completed)*:** Read-only `{var:<name>}` parameters declared via YAML
   frontmatter `vars:`, `<body data-*="...">`, `bashmenu.mnu` `vars:`, or CLI

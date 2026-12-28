@@ -627,6 +627,59 @@ enum PostScriptNav {
     GoToPage(String),
 }
 
+/// Tracks whether an `[IMH]` reserved script is running in the background while
+/// `ActiveModal::InteractiveForm` remains visible on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ImhInPlaceRunMode {
+    /// No in-place background script is running.
+    None,
+    /// Periodic frontmatter `refresh:` tick (blocks interactive popups & page jumps).
+    AutoRefresh,
+    /// User-triggered `type="action"` (`RunInPlace`) button running without hiding the modal.
+    ManualAction { block_id: String },
+}
+
+impl ImhInPlaceRunMode {
+    fn is_active(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    fn is_auto_refresh(&self) -> bool {
+        matches!(self, Self::AutoRefresh)
+    }
+}
+
+/// Lazily parks the visible `ActiveModal::InteractiveForm` into `suspended_interactive_form`
+/// when an in-place `ManualAction` script requests an interactive `RpcParam` or `RpcMessage`.
+fn suspend_in_place_manual_action(
+    imh_in_place_run: &mut ImhInPlaceRunMode,
+    active_modal: &mut ActiveModal,
+    suspended_interactive_form: &mut Option<SuspendedInteractiveForm>,
+) {
+    if let ImhInPlaceRunMode::ManualAction { block_id } =
+        std::mem::replace(imh_in_place_run, ImhInPlaceRunMode::None)
+    {
+        if let ActiveModal::InteractiveForm {
+            modal,
+            reserved_scripts,
+            frontmatter,
+            fallback_title,
+        } = std::mem::replace(active_modal, ActiveModal::None)
+        {
+            *suspended_interactive_form = Some(SuspendedInteractiveForm {
+                modal,
+                reserved_scripts,
+                frontmatter,
+                fallback_title,
+                post_nav: PostScriptNav::StayOnPage,
+                running_block_id: Some(block_id),
+                is_auto_run: false,
+                pending_runs: std::collections::VecDeque::new(),
+            });
+        }
+    }
+}
+
 /// State preserved while an interactive Markdown form's reserved script runs.
 struct SuspendedInteractiveForm {
     modal: Box<bashmenu_tui::InteractiveMarkdownModal>,
@@ -1618,7 +1671,7 @@ fn main() -> Result<()> {
     let mut active_interactive_md: Option<ui_rpc::InteractiveMdSession> = None;
     let mut active_interactive_allow_commands = false;
     let mut suspended_interactive_form: Option<SuspendedInteractiveForm> = None;
-    let mut imh_background_refresh = false;
+    let mut imh_in_place_run = ImhInPlaceRunMode::None;
     let mut last_imh_auto_refresh: Option<Instant> = None;
     let mut pending_action: Option<MenuAction> = None;
     let mut last_plugin_check = Instant::now();
@@ -1758,12 +1811,12 @@ fn main() -> Result<()> {
     let mut modal_anchor: (u16, u16) = (0, 0);
     let mut pending_modal_grow = false;
     loop {
-        if imh_background_refresh
+        if imh_in_place_run.is_active()
             && !matches!(active_modal, ActiveModal::InteractiveForm { .. })
             && suspended_interactive_form.is_none()
         {
             active_interactive_md = None;
-            imh_background_refresh = false;
+            imh_in_place_run = ImhInPlaceRunMode::None;
             last_imh_auto_refresh = None;
         }
         if standalone_imarkdown
@@ -1801,7 +1854,7 @@ fn main() -> Result<()> {
         // Poll active interactive Markdown runner for UI-RPC modal requests or completion
         if let Some(ref session) = active_interactive_md {
             let can_poll_rpc = matches!(active_modal, ActiveModal::None)
-                || (imh_background_refresh
+                || (imh_in_place_run.is_active()
                     && matches!(active_modal, ActiveModal::InteractiveForm { .. }));
             if can_poll_rpc {
                 while let Ok(pending) = session.rpc_rx.try_recv() {
@@ -1812,7 +1865,7 @@ fn main() -> Result<()> {
                             default_value,
                             masked,
                         } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -1820,6 +1873,11 @@ fn main() -> Result<()> {
                                 });
                                 continue;
                             }
+                            suspend_in_place_manual_action(
+                                &mut imh_in_place_run,
+                                &mut active_modal,
+                                &mut suspended_interactive_form,
+                            );
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -1847,7 +1905,7 @@ fn main() -> Result<()> {
                             break;
                         }
                         bashmenu_core::UiRpcRequest::Message { title, text } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -1855,6 +1913,11 @@ fn main() -> Result<()> {
                                 });
                                 continue;
                             }
+                            suspend_in_place_manual_action(
+                                &mut imh_in_place_run,
+                                &mut active_modal,
+                                &mut suspended_interactive_form,
+                            );
                             let mut ctx = make_macro_ctx!(&config);
                             ctx.window_width = size.width as usize;
                             ctx.window_height = size.height as usize;
@@ -1929,7 +1992,7 @@ fn main() -> Result<()> {
                             }
                         }
                         bashmenu_core::UiRpcRequest::ClipboardCopy { text } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -1952,7 +2015,7 @@ fn main() -> Result<()> {
                             need_redraw = true;
                         }
                         bashmenu_core::UiRpcRequest::GotoPage { page } => {
-                            if imh_background_refresh {
+                            if imh_in_place_run.is_auto_refresh() {
                                 let _ = pending.reply_tx.send(bashmenu_core::UiRpcResponse {
                                     ok: false,
                                     value: String::new(),
@@ -2011,9 +2074,12 @@ fn main() -> Result<()> {
         if let Some(done) = finished_md {
             active_interactive_md = None;
             if let Some(mut suspended) = suspended_interactive_form.take() {
-                imh_background_refresh = false;
+                imh_in_place_run = ImhInPlaceRunMode::None;
                 last_imh_auto_refresh = Some(Instant::now());
-                if done.exit_code != 0 && suspended.is_auto_run {
+                if done.exit_code != 0
+                    && (suspended.is_auto_run
+                        || matches!(suspended.post_nav, PostScriptNav::StayOnPage))
+                {
                     let first_err = done
                         .stderr
                         .lines()
@@ -2031,7 +2097,9 @@ fn main() -> Result<()> {
                         err_msg.clone(),
                         6.0,
                     );
-                    suspended.modal.push_error_banner(err_msg);
+                    if suspended.is_auto_run {
+                        suspended.modal.push_error_banner(err_msg);
+                    }
                 }
 
                 let show_form = match suspended.post_nav {
@@ -2090,9 +2158,24 @@ fn main() -> Result<()> {
                         );
                     }
                 }
-            } else if imh_background_refresh {
-                imh_background_refresh = false;
+            } else if imh_in_place_run.is_active() {
+                let finished_mode =
+                    std::mem::replace(&mut imh_in_place_run, ImhInPlaceRunMode::None);
                 last_imh_auto_refresh = Some(Instant::now());
+                if let ImhInPlaceRunMode::ManualAction { block_id } = finished_mode {
+                    if done.exit_code != 0 {
+                        let first_err = done
+                            .stderr
+                            .lines()
+                            .map(str::trim)
+                            .find(|l| !l.is_empty())
+                            .map(String::from)
+                            .unwrap_or_else(|| format!("Block '{block_id}' failed"));
+                        let err_msg =
+                            format!("Error: Exit Code {} - {}", done.exit_code, first_err);
+                        push_error_toast(&mut toast_rack, "Interactive Markdown", err_msg, 6.0);
+                    }
+                }
             } else {
                 let mut ctx = make_macro_ctx!(&config);
                 ctx.allow_command_macros = active_interactive_allow_commands;
@@ -2298,7 +2381,7 @@ fn main() -> Result<()> {
                                 expanded_args,
                             ) {
                                 active_interactive_md = Some(session);
-                                imh_background_refresh = true;
+                                imh_in_place_run = ImhInPlaceRunMode::AutoRefresh;
                             }
                         }
                     }
@@ -2307,9 +2390,9 @@ fn main() -> Result<()> {
             }
         } else if suspended_interactive_form.is_none() {
             last_imh_auto_refresh = None;
-            if imh_background_refresh {
+            if imh_in_place_run.is_active() {
                 active_interactive_md = None;
-                imh_background_refresh = false;
+                imh_in_place_run = ImhInPlaceRunMode::None;
             }
         }
 
@@ -3584,9 +3667,9 @@ fn main() -> Result<()> {
                         _ => None,
                     };
                     if let Some(act) = action {
-                        if imh_background_refresh {
+                        if imh_in_place_run.is_active() {
                             active_interactive_md = None;
-                            imh_background_refresh = false;
+                            imh_in_place_run = ImhInPlaceRunMode::None;
                         }
                         if let ActiveModal::InteractiveForm {
                             mut modal,
@@ -3698,18 +3781,14 @@ fn main() -> Result<()> {
                                         ) {
                                             Ok(session) => {
                                                 active_interactive_md = Some(session);
-                                                suspended_interactive_form =
-                                                    Some(SuspendedInteractiveForm {
-                                                        modal,
-                                                        reserved_scripts,
-                                                        frontmatter,
-                                                        fallback_title,
-                                                        post_nav: PostScriptNav::StayOnPage,
-                                                        running_block_id: Some(block_id),
-                                                        is_auto_run: false,
-                                                        pending_runs:
-                                                            std::collections::VecDeque::new(),
-                                                    });
+                                                imh_in_place_run =
+                                                    ImhInPlaceRunMode::ManualAction { block_id };
+                                                active_modal = ActiveModal::InteractiveForm {
+                                                    modal,
+                                                    reserved_scripts,
+                                                    frontmatter,
+                                                    fallback_title,
+                                                };
                                             }
                                             Err(err) => {
                                                 active_modal =
@@ -3976,18 +4055,14 @@ fn main() -> Result<()> {
                                         ) {
                                             Ok(session) => {
                                                 active_interactive_md = Some(session);
-                                                suspended_interactive_form =
-                                                    Some(SuspendedInteractiveForm {
-                                                        modal,
-                                                        reserved_scripts,
-                                                        frontmatter,
-                                                        fallback_title,
-                                                        post_nav: PostScriptNav::StayOnPage,
-                                                        running_block_id: Some(block_id),
-                                                        is_auto_run: false,
-                                                        pending_runs:
-                                                            std::collections::VecDeque::new(),
-                                                    });
+                                                imh_in_place_run =
+                                                    ImhInPlaceRunMode::ManualAction { block_id };
+                                                active_modal = ActiveModal::InteractiveForm {
+                                                    modal,
+                                                    reserved_scripts,
+                                                    frontmatter,
+                                                    fallback_title,
+                                                };
                                             }
                                             Err(err) => {
                                                 active_modal =
