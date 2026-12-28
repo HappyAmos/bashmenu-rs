@@ -15,7 +15,7 @@
 <a id="purpose"></a>
 ## Purpose
 
-`ymlcheck` validates YAML syntax, BashMenu configuration schemas, all 19
+`ymlcheck` validates YAML syntax, BashMenu configuration schemas, all 22
 BashMenu app and modal HTML layout templates, and Interactive Markdown/HTML
 (`[IMH]`) documents (including embedded script blocks) from the command line.
 
@@ -42,7 +42,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `-s`, `--shortcuts` | `--shortcut` | Validate as `shortcuts.yml`. |
 | `-n`, `--notebook` | `--notes` | Validate as `notes.yml`. |
 | `-C`, `--cheat` | — | Validate as `cheat.yml`. |
-| `-H`, `--layout` | `--html` | Validate any of the 19 app or modal layout templates (`layouts/*.html`). |
+| `-H`, `--layout` | `--html` | Validate any of the 22 app or modal layout templates (`layouts/*.html`). |
 | `-i`, `--imh` | `--imarkdown`, `--ihtml` | Validate an Interactive Markdown/HTML (`[IMH]`) document (`.md`, `.html`, `.htm`). |
 | `--no-lint-scripts` | — | With `-i`/`--imh` (or auto-detect): skip external script linters. |
 | `--allow-perl-check` | — | With `-i`/`--imh` (or auto-detect): opt in to `perl -c` (executes `BEGIN`/`use` blocks). |
@@ -111,11 +111,13 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
 - **`-C` / `--cheat`:** Checks `cheat.yml` for a YAML mapping containing a
   non-empty `dir` string key.
 - **`-H` / `--layout`:** Checks an HTML-inspired TUI layout template
-  (`layouts/*.html`, not strict HTML5/CSS) against all 19 mutually exclusive
+  (`layouts/*.html`, not strict HTML5/CSS) against all 22 mutually exclusive
   layout families: the 7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
-  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 12 modal
-  layouts (`modal.html` plus 11 specialized modal templates, including
-  `modal-calculator.html` and `modal-clock.html`). Strictly rejects invalid or
+  `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 15 modal
+  layouts (`modal.html` plus 14 specialized modal templates, including
+  `modal-calculator.html`, `modal-clock.html`, `modal-datepicker.html`,
+  `modal-timepicker.html`, and `modal-datetimepicker.html`). Strictly rejects
+  invalid or
   contradictory `border="..."` attributes (including on
   `<object type="plugin" ... />`), malformed `padding="..."` values (1, 2, or
   4 integers separated by whitespace, `,`, or `;`), and invalid clock `label`,

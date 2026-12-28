@@ -309,7 +309,7 @@ on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
     stepping plus a range-validated `InputModal` (default step inferred from
     decimal precision).
 
-### Bundled Plugin Bundles (`defaults/plugins/`, 15 total)
+### Bundled Plugin Bundles (`defaults/plugins/`, 16 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 `<name>.sh`:
@@ -331,6 +331,7 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
 | `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `data-limit="3"`, `data-limit-valid="1..15"`). |
 | `gh-actions` | `30`s | GitHub Actions workflow status monitor using a single `gh run list --limit 100 --json ... --jq ...` call (`# DEPENDENCIES: gh`, Bash 3.2-compatible; `data-repo=""` auto-detects current repo, `data-workflows="all"`, `data-limit="6"`, `data-limit-valid="1..20"`, `data-title=""`). |
+| `calendar` | `3600`s | Current-month calendar grid with today highlighted (`data-start="sun"`, `data-start-valid="sun,mon"`, `data-weeks="false"`, `data-weeks-valid="true,false"`, plus `BASHMENU_PLUGIN_START` / `BASHMENU_PLUGIN_WEEKS` env fallbacks; zero `cal`/`ncal` dependency using `python3` or portable `date` + `awk` fallback with ISO-8601 week numbers). |
 
 > **Note:** Built-in menu layouts embed `<object type="plugin" name="otd" />`
 > (and `menu-clock.html`, `menu-split.html`, and `menu-dashboard.html` embed

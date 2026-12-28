@@ -6,6 +6,7 @@ pub mod clock;
 pub mod color_picker;
 pub mod confirm;
 pub mod converter;
+pub mod datetime;
 pub mod file_picker;
 pub mod frame;
 pub mod grid_picker;
@@ -42,6 +43,11 @@ pub use confirm::{ConfirmChoice, ConfirmModal};
 pub use converter::{
     convert_unit, decode_text, encode_text_all, simplify_ratio, solve_ratio, ConvertCategory,
     RatioSolution, TextEncodedView, TextEncodingMode, UnitDef,
+};
+pub use datetime::{
+    CalendarEvent, CalendarWidget, DatePickerModal, DateTimeFocus, DateTimePickerAction,
+    DateTimePickerModal, DateValue, FirstWeekday, TimeEvent, TimeField, TimePickerModal, TimeValue,
+    TimeWidget,
 };
 pub use file_picker::{FilePickerFocus, FilePickerModal};
 pub use frame::{

@@ -5,7 +5,7 @@
 
 - [← Documentation Index](index.md)
 - [1. Overview](#overview)
-- [2. All 19 Layout Types & Required Parts](#layout-types)
+- [2. All 22 Layout Types & Required Parts](#layout-types)
 - [3. Valid HTML Tags & Arbitrary Extra HTML](#valid-tags)
 - [4. Valid Attributes & Properties](#valid-attributes)
 - [5. Big-Font `<object>` Widgets (`clock` & `banner`)](#big-font-objects)
@@ -27,10 +27,10 @@ directly to terminal regions.
 ---
 
 <a id="layout-types"></a>
-## 2. All 19 Layout Types & Required Parts
+## 2. All 22 Layout Types & Required Parts
 
-BashMenu validates **19 distinct layout families**: **7 application layouts**
-and **12 modal layouts**. Each family has required markers and rejects
+BashMenu validates **22 distinct layout families**: **7 application layouts**
+and **15 modal layouts**. Each family has required markers and rejects
 signature slots belonging to other families so templates cannot be loaded into
 the wrong screen.
 
@@ -95,7 +95,7 @@ the wrong screen.
      not define `<tbody id="menu">`.
    - **Optional:** `data-slot="leader"` and `data-slot="footer"`.
 
-### Modal Layouts (12)
+### Modal Layouts (15)
 
 Modal layouts use `<object type="..." />` (or `data-slot="..."`) placeholders.
 Each modal kind rejects app layout slots and every sibling modal kind's
@@ -108,6 +108,8 @@ primary signature slot (listed first below):
 | `modal-calculator.html` | Calculator modal | `calc-mode`, `calc-tape`, `calc-display`, `calc-keypad` (optional: `modal-footer`) |
 | `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`) |
 | `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
+| `modal-datepicker.html` | Date picker modal | `datepicker-preview`, `datepicker-calendar` (optional: `modal-footer`) |
+| `modal-datetimepicker.html` | Date & time picker | `datetimepicker-preview`, `datetimepicker-calendar`, `datetimepicker-time` (optional: `modal-footer`) |
 | `modal-filepicker.html` | File picker | `file-path`, `file-list` (optional: `filename-input`, `modal-buttons`, `modal-footer`) |
 | `modal-gridpicker.html` | 16x16 grid picker | `grid-surface`, `grid-status` |
 | `modal-itemedit.html` | Menu item edit | `item-type-bar`, `item-form` (optional: `modal-buttons`, `modal-footer`) |
@@ -115,6 +117,7 @@ primary signature slot (listed first below):
 | `modal-mouse.html` | Mouse settings | `mouse-enabled`, `mouse-touchpad`, `mouse-speed`, `mouse-natural-scroll`, `mouse-status` (optional: `modal-buttons`, `modal-footer`) |
 | `modal-shortcutedit.html` | Shortcut edit | `sc-desc`, `sc-key`, `sc-type`, `sc-target`, `sc-mode`, `sc-flags` (optional: `sc-prefix`, `sc-win-size`, `sc-error`, `modal-buttons`, `modal-footer`) |
 | `modal-spellcheck.html` | Spell check | `spell-word`, `spell-context`, `spell-suggestions` (optional: `modal-buttons`, `modal-footer`) |
+| `modal-timepicker.html` | Time picker modal | `timepicker-preview`, `timepicker-spinner` (optional: `modal-footer`) |
 
 ---
 
@@ -472,10 +475,11 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
   `defaults/plugins/<name>/`. Inside each folder it loads `<name>.html`,
   falling back to `index.html` (there is no legacy flat `plugins/<name>.html`
   fallback). Single folder names only—paths containing `/`, `\`, `..`, `{`, or
-  `}` are rejected. Missing bundles are skipped silently. The 15 bundled
+  `}` are rejected. Missing bundles are skipped silently. The 16 bundled
   plugins in `defaults/plugins/` are `otd`, `vitals`, `weather`, `memory`,
   `gpu`, `man-roulette`, `sys-info`, `git-pulse`, `watchdog`, `peers`,
-  `storage`, `top-procs`, `notes-digest`, `sys-alerts`, and `gh-actions`.
+  `storage`, `top-procs`, `notes-digest`, `sys-alerts`, `gh-actions`, and
+  `calendar`.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
   defaulting to the folder name when omitted). Use `{plugin_dir}` inside the
   fragment to reference scripts bundled in the same folder:
@@ -641,7 +645,7 @@ that color.
 ### Validating Templates with `ymlcheck -H`
 
 Run `ymlcheck -H` (or `ymlcheck --layout`) on any `.html` file to validate its
-syntax and verify it against all 19 app and modal layout families (invalid or
+syntax and verify it against all 22 app and modal layout families (invalid or
 contradictory `border="..."` attributes—including on
 `<object type="plugin" ... />`—fail validation instead of silently falling back
 to `none`):

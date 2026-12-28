@@ -10,6 +10,7 @@
 - [Execution Modes and Modals](#execution-modes)
 - [Built-In Calculator (`--calc`)](#calculator)
 - [Built-In Clock & Timer (`--clock`)](#clock)
+- [Built-In Date & Time Pickers](#datetime-pickers)
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
@@ -63,6 +64,12 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--var` | `<KEY=VALUE>` | With `--imarkdown`/`--imh`: pass repeatable read-only `{var:<name>}` parameter overrides. |
 | `--calc`, `--calculator` | — | Launch the built-in popup calculator directly. |
 | `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
+| `--date-picker` | — | Launch the Date Picker on `/dev/tty` and print `YYYY-MM-DD` to stdout (exit `1` on cancel). |
+| `--time-picker` | — | Launch the Time Picker on `/dev/tty` and print selected time to stdout (exit `1` on cancel). |
+| `--datetime-picker` | — | Launch the Date & Time Picker on `/dev/tty` and print selection to stdout (exit `1` on cancel). |
+| `--24h` | — | With `--time-picker` / `--datetime-picker`: start in 24-hour mode (`HH:MM`; default 12h AM/PM). |
+| `--seconds` | — | With `--time-picker` / `--datetime-picker`: show the seconds column initially. |
+| `--monday-first` | — | With `--date-picker` / `--datetime-picker`: start calendar weeks on Monday (default Sunday). |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
 | `--nightly` | — | With `--update`: pull rolling `nightly` pre-release (`dev`). |
@@ -133,8 +140,8 @@ Menu items run in one of four modes:
 
 Built-in modals include confirmation prompts, text inputs, file/directory
 pickers, radio lists, toggles, notebooks, theme and layout pickers, a
-3-mode popup calculator, a popup clock/stopwatch/timer, and toast
-notifications.
+3-mode popup calculator, a popup clock/stopwatch/timer, modular date/time
+pickers, and toast notifications.
 
 You can customize animations in `bashmenu.yml` or **Options & Settings**:
 
@@ -245,6 +252,48 @@ Customize its layout via `defaults/layouts/modal-clock.html`
 
 ---
 
+<a id="datetime-pickers"></a>
+## Built-In Date & Time Pickers
+
+Three layout-driven modal pickers (`DatePickerModal`, `TimePickerModal`, and
+`DateTimePickerModal`) are built from the reusable `CalendarWidget` and
+`TimeWidget` components (`crates/bashmenu-tui/src/modals/datetime/`). Run them
+standalone from the shell or embed `{date_picker}`, `{time_picker}`, and
+`{datetime_picker}` in `.mnu` actions:
+
+```bash
+# Capture clean selections in shell scripts (exit 1 on cancel)
+selected_date=$(bm --date-picker --monday-first)
+selected_time=$(bm --time-picker --24h --seconds)
+selected_dt=$(bm --datetime-picker)
+```
+
+- **Clean stdout capture:** Standalone pickers draw the TUI on `/dev/tty`
+  (falling back to `stderr`) so stdout receives only the selected value with no
+  ANSI escape sequences. Confirming exits `0`; pressing `Esc`, `q`, `Ctrl+C`,
+  `Ctrl+Q`, or clicking `[X]` exits `1`.
+- **Defaults & formats:** Defaults to 12-hour AM/PM (`hh:mm AM/PM`),
+  Sunday-first weeks, and no seconds column. Date values format as `YYYY-MM-DD`;
+  24-hour times format as `HH:MM` (or `HH:MM:SS` with `--seconds`).
+- **Date controls:** Arrow keys or `h`/`j`/`k`/`l` move by day or week,
+  `PgUp`/`PgDn` or `[`/`]` step months, `{`/`}` step years, `Home`/`End` jump
+  to month bounds, `t` jumps to today, `w` toggles Sunday/Monday start, and
+  clicking `<`/`>` or scrolling the mouse wheel changes months.
+- **Time controls:** Arrow keys or `h`/`l` switch columns and `j`/`k` step
+  values, digits `0`–`9` enter numbers directly, `a`/`p` or `Space` set AM/PM,
+  `f` toggles 12h/24h, `s` toggles seconds, `n` jumps to now, and clicking
+  `▲`/`▼` or scrolling adjusts columns.
+- **Combined picker:** Press `Tab` / `Shift+Tab` (or click a panel) to switch
+  focus between the calendar and time spinner. Shortcuts `f`, `s`, and `w` work
+  from either panel.
+- **Custom layouts:** Override `defaults/layouts/modal-datepicker.html`,
+  `modal-timepicker.html`, or `modal-datetimepicker.html` via
+  `settings.datepicker_layout`, `settings.timepicker_layout`, or
+  `settings.datetimepicker_layout` (or matching theme keys / **Layouts:** in
+  `themeedit`).
+
+---
+
 <a id="macros"></a>
 ## Macros and Placeholders
 
@@ -266,7 +315,8 @@ paths:
   `0`/non-zero on non-boolean output) to map them to custom text (see
   [Macros Reference](macros.md#conditional-boolean-modifiers))
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
-  `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
+  `{dir_picker:...}`, `{date_picker:...}`, `{time_picker:...}`,
+  `{datetime_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
   `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
   `{calculator}` (`{calc}`), `{clock}`, `{export_config}`, `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and

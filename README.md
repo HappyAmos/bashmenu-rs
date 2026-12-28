@@ -287,7 +287,7 @@ If you installed the `.deb` package, remove it with
 
 ## Quick Start
 
-Launch the main menu, built-in calculator, or clock/timer:
+Launch the main menu, built-in calculator, clock/timer, or date/time pickers:
 ```bash
 bashmenu
 # or using the quick shortcut:
@@ -298,7 +298,19 @@ bm --calc
 
 # launch the built-in Clock, Stopwatch, and Countdown Timer directly:
 bm --clock
+
+# launch modular date/time pickers (clean stdout; exit 1 on cancel):
+selected_date=$(bm --date-picker --monday-first)
+selected_time=$(bm --time-picker --24h --seconds)
+selected_dt=$(bm --datetime-picker)
 ```
+
+The built-in date/time pickers (`--date-picker`, `--time-picker`,
+`--datetime-picker`, plus `--24h`, `--seconds`, and `--monday-first`) default
+to 12-hour AM/PM (`hh:mm AM/PM`), Sunday-first weeks, and no seconds. They draw
+the TUI on `/dev/tty` (falling back to `stderr`) so command substitution
+captures clean stdout with no ANSI escape codes, and exit `1` on cancel. Use
+`{date_picker}`, `{time_picker}`, or `{datetime_picker}` in `.mnu` items.
 
 The built-in calculator (`bm --calc` / `{calculator}` or `{calc}`) includes
 **Standard** (order-of-operations math, mixed fractions like `1 2/3 + 5 5/16`

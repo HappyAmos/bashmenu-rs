@@ -891,6 +891,18 @@ pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock_layout: Option<String>,
 
+    /// Optional HTML layout template name for the Date Picker modal (`modal-datepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the Time Picker modal (`modal-timepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the Date & Time Picker modal (`modal-datetimepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datetimepicker_layout: Option<String>,
+
     /// Selection indicator symbol
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator: Option<String>,

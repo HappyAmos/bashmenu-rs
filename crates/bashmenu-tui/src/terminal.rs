@@ -102,10 +102,38 @@ pub(crate) fn disable_keyboard_enhancement<W: Write>(writer: &mut W, kitty_pushe
     let _ = writer.write_all(b"\x1b[>4;0m");
 }
 
-/// Buffered terminal stdout wrapper that can suppress ANSI cell writes when
+/// Underlying output sink for [`TerminalOutput`].
+enum TerminalSink {
+    /// Standard output (default interactive TUI stream).
+    Stdout(BufWriter<Stdout>),
+    /// Controlling TTY (`/dev/tty`) so `stdout` stays clean for piped CLI pickers.
+    Tty(BufWriter<std::fs::File>),
+    /// Fallback `stderr` when `/dev/tty` cannot be opened.
+    Stderr(BufWriter<io::Stderr>),
+}
+
+impl Write for TerminalSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Stdout(w) => w.write(buf),
+            Self::Tty(w) => w.write(buf),
+            Self::Stderr(w) => w.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Stdout(w) => w.flush(),
+            Self::Tty(w) => w.flush(),
+            Self::Stderr(w) => w.flush(),
+        }
+    }
+}
+
+/// Buffered terminal output wrapper that can suppress ANSI cell writes when
 /// direct Linux framebuffer (`/dev/fb0`) rendering is active.
 pub struct TerminalOutput {
-    stdout: BufWriter<Stdout>,
+    sink: TerminalSink,
     suppress_stdout: Arc<AtomicBool>,
 }
 
@@ -113,7 +141,15 @@ impl TerminalOutput {
     /// Creates a new `TerminalOutput` wrapping standard output.
     pub fn new(stdout: BufWriter<Stdout>, suppress_stdout: Arc<AtomicBool>) -> Self {
         Self {
-            stdout,
+            sink: TerminalSink::Stdout(stdout),
+            suppress_stdout,
+        }
+    }
+
+    /// Creates a new `TerminalOutput` wrapping an explicit [`TerminalSink`].
+    fn from_sink(sink: TerminalSink, suppress_stdout: Arc<AtomicBool>) -> Self {
+        Self {
+            sink,
             suppress_stdout,
         }
     }
@@ -124,7 +160,7 @@ impl Write for TerminalOutput {
         if self.suppress_stdout.load(Ordering::Relaxed) {
             Ok(buf.len())
         } else {
-            self.stdout.write(buf)
+            self.sink.write(buf)
         }
     }
 
@@ -132,7 +168,7 @@ impl Write for TerminalOutput {
         if self.suppress_stdout.load(Ordering::Relaxed) {
             Ok(())
         } else {
-            self.stdout.flush()
+            self.sink.flush()
         }
     }
 }
@@ -181,27 +217,52 @@ impl TerminalGuard {
     /// Initializes terminal in raw mode with an explicitly provided optional
     /// [`FramebufferDevice`].
     pub fn init_with_framebuffer(fb_device: Option<FramebufferDevice>) -> io::Result<Self> {
+        let sink =
+            TerminalSink::Stdout(BufWriter::with_capacity(STDOUT_BUF_CAPACITY, io::stdout()));
+        Self::init_with_sink(sink, fb_device)
+    }
+
+    /// Initializes terminal in raw mode rendering to `/dev/tty` (falling back to `stderr`)
+    /// so `stdout` remains completely clean for command substitution (`val=$(bm --date-picker)`).
+    pub fn init_on_tty_with_framebuffer(fb_device: Option<FramebufferDevice>) -> io::Result<Self> {
+        let sink = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+        {
+            Ok(tty) => TerminalSink::Tty(BufWriter::with_capacity(STDOUT_BUF_CAPACITY, tty)),
+            Err(_) => {
+                TerminalSink::Stderr(BufWriter::with_capacity(STDOUT_BUF_CAPACITY, io::stderr()))
+            }
+        };
+        Self::init_with_sink(sink, fb_device)
+    }
+
+    fn init_with_sink(
+        mut sink: TerminalSink,
+        fb_device: Option<FramebufferDevice>,
+    ) -> io::Result<Self> {
         let keep_alt_on_drop = std::env::var("BASHMENU_CHILD_ALT").as_deref() == Ok("1");
         let window_title = runtime_window_title();
         enable_raw_mode()?;
-        let mut stdout = BufWriter::with_capacity(STDOUT_BUF_CAPACITY, io::stdout());
         if keep_alt_on_drop {
-            execute!(stdout, EnableBracketedPaste, EnableMouseCapture, Hide)?;
-            set_window_title(&mut stdout, &window_title);
+            execute!(sink, EnableBracketedPaste, EnableMouseCapture, Hide)?;
+            set_window_title(&mut sink, &window_title);
         } else {
             execute!(
-                stdout,
+                sink,
                 EnterAlternateScreen,
                 EnableBracketedPaste,
                 EnableMouseCapture,
                 Hide
             )?;
-            push_window_title(&mut stdout, &window_title);
+            push_window_title(&mut sink, &window_title);
         }
-        let keyboard_enhanced = enable_keyboard_enhancement(&mut stdout);
-        let _ = stdout.flush();
+        let keyboard_enhanced = enable_keyboard_enhancement(&mut sink);
+        let _ = sink.flush();
         let suppress_stdout = Arc::new(AtomicBool::new(false));
-        let backend = CrosstermBackend::new(TerminalOutput::new(stdout, suppress_stdout.clone()));
+        let backend =
+            CrosstermBackend::new(TerminalOutput::from_sink(sink, suppress_stdout.clone()));
         let terminal = Terminal::new(backend)?;
         let kitty_wallpaper =
             if fb_device.is_none() && crate::kitty_graphics::supports_kitty_graphics() {
@@ -2468,7 +2529,8 @@ pub fn ensure_terminal_sane() {
             }
         }
     }
-    if let Ok(dev_tty) = std::fs::OpenOptions::new()
+    let mut reset_written = false;
+    if let Ok(mut dev_tty) = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/tty")
@@ -2486,9 +2548,14 @@ pub fn ensure_terminal_sane() {
                 let _ = libc::tcsetattr(fd, libc::TCSADRAIN, &termios);
             }
         }
+        let _ = dev_tty.write_all(b"\x1b[?2004l\x1b[<1u\x1b[>4;0m");
+        let _ = dev_tty.flush();
+        reset_written = true;
     }
-    let _ = io::stdout().write_all(b"\x1b[?2004l\x1b[<1u\x1b[>4;0m");
-    let _ = io::stdout().flush();
+    if !reset_written && unsafe { libc::isatty(libc::STDOUT_FILENO) } == 1 {
+        let _ = io::stdout().write_all(b"\x1b[?2004l\x1b[<1u\x1b[>4;0m");
+        let _ = io::stdout().flush();
+    }
 }
 
 /// No-op fallback for non-unix targets.

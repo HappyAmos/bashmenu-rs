@@ -21,6 +21,10 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-var\fR \fIKEY=VALUE\fR]
 [\fB\-\-calc\fR|\fB\-\-calculator\fR]
 [\fB\-\-clock\fR]
+[\fB\-\-date\-picker\fR|\fB\-\-time\-picker\fR|\fB\-\-datetime\-picker\fR]
+[\fB\-\-24h\fR]
+[\fB\-\-seconds\fR]
+[\fB\-\-monday\-first\fR]
 .br
 .B bashmenu
 \fB\-\-update\fR
@@ -814,8 +818,9 @@ in bashmenu.themes; choosing "[ default ] (inherit)" in the layout picker unsets
 so
 .I theme.layout
 is inherited, falling back to menu.html when neither is set. HTML layouts
-validate across 19 layout families (7 app layouts and 12 modal layouts,
-including \fImodal-clock.html\fR) and support \fB<object type="clock" />\fR
+validate across 22 layout families (7 app layouts and 15 modal layouts,
+including \fImodal-clock.html\fR, \fImodal-datepicker.html\fR,
+\fImodal-timepicker.html\fR, and \fImodal-datetimepicker.html\fR) and support \fB<object type="clock" />\fR
 (\fBid\fR defaulting to \fIclock\fR / \fIclock_2\fR..., \fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
 \fBdate\fR, \fBtimezone\fR) and \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
 \fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
@@ -959,6 +964,19 @@ double-chiming; over SSH, \fI\ex07\fR and OSC desktop alerts wait until
 \fBbashmenu\fR reclaims the TTY.
 .PP
 Customize its layout via \fIdefaults/layouts/modal-clock.html\fR (\fIsettings.clock_layout\fR / \fItheme.clock_layout\fR, or "Clock Layout" in \fBthemeedit\fR).
+.SS Built-in Date & Time Pickers (\-\-date\-picker, \-\-time\-picker, \-\-datetime\-picker)
+Launch the modular calendar and time spinner pickers standalone with
+\fBbashmenu \-\-date\-picker\fR (\fIYYYY\-MM\-DD\fR),
+\fBbashmenu \-\-time\-picker\fR (default 12-hour \fIhh:mm AM/PM\fR), or
+\fBbashmenu \-\-datetime\-picker\fR (\fIYYYY\-MM\-DD <time>\fR), plus optional
+\fB\-\-24h\fR, \fB\-\-seconds\fR, and \fB\-\-monday\-first\fR flags. Standalone
+pickers draw the TUI on \fI/dev/tty\fR (falling back to \fIstderr\fR) so
+command substitution captures clean stdout with no ANSI escape codes, exit
+\fB0\fR on confirm, and exit \fB1\fR on cancel. Customize their HTML templates
+(\fImodal\-datepicker.html\fR, \fImodal\-timepicker.html\fR,
+\fImodal\-datetimepicker.html\fR) via \fIdatepicker_layout\fR,
+\fItimepicker_layout\fR, and \fIdatetimepicker_layout\fR in
+\fIbashmenu.yml\fR, \fIbashmenu.themes\fR, or \fBthemeedit\fR.
 .SS Menu Structure (bashmenu.mnu)
 The menu is defined as a hierarchical YAML items list using label-as-key mappings (with backward-compatible support for explicit \fBlabel\fR keys). Items can utilize the following configuration keys:
 .TP
@@ -1158,6 +1176,15 @@ Launches a visual directory chooser dialog box defaulting to the specified direc
 .TP
 .B {dir_picker_new}, {dir_picker:new}
 Launches a visual directory chooser dialog box allowing creation of new folders.
+.TP
+.B {date_picker}, {time_picker}, {datetime_picker}
+Opens the modular calendar date picker (\fIYYYY\-MM\-DD\fR), time spinner
+(default 12-hour \fIhh:mm AM/PM\fR), or combined date/time picker and
+substitutes the selected value (POSIX single-quote escaped by default; escape
+literally with doubled braces such as \fI{{date_picker}}\fR). Optional
+colon-delimited modifiers: \fB:24h\fR (\fB:24\fR), \fB:12h\fR (\fB:12\fR),
+\fB:seconds\fR (\fB:sec\fR, \fB:s\fR), \fB:mon\fR (\fB:monday\fR),
+\fB:sun\fR (\fB:sunday\fR), and \fB:raw\fR (disable shell quoting).
 .SS Path Modifiers for Pickers
 Pickers support suffix modifiers to extract subcomponents of the chosen path prior to shell execution:
 .TP
@@ -1531,7 +1558,7 @@ HA Bash Menu runs background plugin scripts asynchronously via self-contained pl
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, and \fIsys-alerts\fR.
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, \fIsys-alerts\fR, \fIgh-actions\fR, and \fIcalendar\fR (hourly \fIrefresh="3600"\fR, \fIdata-start="sun"\fR/\fIsun,mon\fR, \fIdata-weeks="false"\fR/\fItrue,false\fR, zero \fBcal\fR/\fBncal\fR dependency with \fBpython3\fR or portable \fBdate\fR + \fBawk\fR fallback and ISO-8601 week numbers).
 .IP \(bu 2
 .B Plugin Variables (data-* & data-*-valid):
 Plugin fragments may declare configurable variables via HTML5 \fBdata-<name>="<default>"\fR attributes on their root \fB<div>\fR (excluding \fBdata-if\fR). Resolved values (precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR > \fB<div>\fR) are delivered to scripts both via POSIX-shell-quoted \fB{var:<name>}\fR placeholders inside \fB{plugin:...}\fR and as \fBBASHMENU_PLUGIN_<UPPER_SNAKE>\fR environment variables, with immediate cache invalidation when a variable changes. Optional sibling \fBdata-<name>-valid="..."\fR metadata attributes declare choice lists (e.g. \fBcpu,mem\fR or \fBcpu:CPU %,mem:Memory %\fR -> RadioModal + inline stepping) or integer/float ranges (e.g. \fB1..20\fR, \fB0..100:5\fR, \fB0.0..1.0\fR -> inline \fB[-]\fR/\fB[+]\fR steppers + range-validated input) and are hidden from the \fBthemeedit\fR sidebar, \fI(N)\fR badge count, and runtime environment.

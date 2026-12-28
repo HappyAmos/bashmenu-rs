@@ -53,8 +53,10 @@ bashmenu-rs/
   (`"auto"`, `"image"`, `"true"`, `"false"`), `settings.framebuffer_font`,
   `settings.marquee_speed`, `settings.help_gutter_delay`, `settings.locale`,
   `settings.max_menu_depth`, `settings.display_*` (`ThemeBoolSetting`),
-  `settings.*_layout` overrides (including `settings.mouse_layout` and
-  `settings.calculator_layout`), and Linux TTY mouse/touchpad settings
+  `settings.*_layout` overrides (including `settings.mouse_layout`,
+  `settings.calculator_layout`, `settings.clock_layout`,
+  `settings.datepicker_layout`, `settings.timepicker_layout`, and
+  `settings.datetimepicker_layout`), and Linux TTY mouse/touchpad settings
   (`settings.tty_mouse_enabled`, `settings.tty_touchpad_enabled`,
   `settings.tty_mouse_speed`, `settings.tty_mouse_natural_scroll`).
 - **Compile-Time Build Metadata (`build.rs`, `lib.rs`)**:
@@ -79,7 +81,7 @@ bashmenu-rs/
   3. Environment variables `{env:NAME}`.
   4. Runtime builtins (`{home}`, `{dev_dir}`/`{dev}`, `{defaults_dir}`/`{defaults}`, `{config_dir}`/`{config}`, `{scripts_dir}`/`{scripts}`, `{templates_dir}`/`{templates}`, `{notebooks_dir}`/`{notebooks}`, `{fonts_dir}`/`{fonts}`, `{cache_dir}`/`{cache}`, `{shortcuts_file}`/`{shortcuts}`, `{layout}`, `{layout_file}`, `{note_layout}`, `{note_layout_file}`, `{locale}`, `{color_mode}`, `{tty_mode}`, `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}`, `{user}`, `{host}`, `{user-mode}`, `{version}`, `{build}`, `{theme}`, `{divider}`, `{window_width}`, `{window_height}`, `{screen_width}`, `{date}`, `{time_*}`, `{date_time_*}`, `{utc_seconds}`, `{localip}`, `{battery}`, `{battery_stat}`, and profile paths).
   5. Dot-notation configuration paths (`{user.<key>}`, `{settings.<key>}`, `{app.<key>}`).
-  6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{env}` / `{environment}` (environment overview modal), `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` (Markdown/`[IMH]` modal), `{menu: <path>}` (linked external `.mnu` submenu), `{concat: ...}`, `{message:...}`, `{param}`, `{file_picker}` / `{dir_picker}`, `{toast:SECS:"MSG"}`, and `{{...}}` double-brace escaping.
+  6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{env}` / `{environment}` (environment overview modal), `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` (Markdown/`[IMH]` modal), `{menu: <path>}` (linked external `.mnu` submenu), `{concat: ...}`, `{message:...}`, `{param}`, `{file_picker}` / `{dir_picker}`, `{date_picker}` / `{time_picker}` / `{datetime_picker}`, `{toast:SECS:"MSG"}`, and `{{...}}` double-brace escaping.
 - **Strict 4-Column Icon Slot Invariant**:
   - `format_icon_slot()` guarantees visual width `vis_w + pad_w = 4` across all emojis, Nerd Font glyphs, and double-width characters.
 
@@ -87,13 +89,15 @@ bashmenu-rs/
 - **Declarative HTML Layout Engine (`layout/`)**:
   - Compiles lightweight semantic HTML templates (`defaults/layouts/*.html`)
     into typed `LayoutTemplate` ASTs with no external CSS or browser engine.
-  - Enforces mutually exclusive validation across **19 layout families**:
+  - Enforces mutually exclusive validation across **22 layout families**:
     7 app layouts (`bashmenu`, `bashmenu-notes`, `menuedit`,
-    `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 12 modal
-    layouts (`modal.html` plus 11 specialized `<object>`-driven templates,
+    `menuedit-inspector`, `bashedit`, `themeedit`, `shortcutedit`) and 15 modal
+    layouts (`modal.html` plus 14 specialized `<object>`-driven templates,
     including `modal-mouse.html` for `ModalLayoutKind::Mouse`,
-    `modal-calculator.html` for `ModalLayoutKind::Calculator`, and
-    `modal-clock.html` for `ModalLayoutKind::Clock`).
+    `modal-calculator.html` for `ModalLayoutKind::Calculator`,
+    `modal-clock.html` for `ModalLayoutKind::Clock`, and
+    `modal-datepicker.html` / `modal-timepicker.html` /
+    `modal-datetimepicker.html` for the modular date/time pickers).
   - Solves nested `<td><table>...</table></td>` grids, arbitrary extra HTML
     sections, border-aware `height="auto"` wrapping, RTL column mirroring,
     `<hr length="window" />` outer-wall T-junctions, and screen-space `HitMap`
@@ -119,6 +123,12 @@ bashmenu-rs/
     operations, mixed fractions, `[ X/Y ]` toggle, memory, 4-line paper tape),
     Programmer (64-bit bitwise math, live `HEX`/`DEC`/`OCT`/`BIN`), and
     Convert (Text encoding, 6 unit categories, `A : B = C : D` ratio solver).
+  - `CalendarWidget` & `TimeWidget` (`modals/datetime/`): Reusable zero-dep
+    Gregorian date grid (`DateValue`, `FirstWeekday`) and time spinner
+    (`TimeValue`, 12h AM/PM default, optional 24h/seconds) widgets composed into
+    three layout-driven picker modals: `DatePickerModal`
+    (`modal-datepicker.html`), `TimePickerModal` (`modal-timepicker.html`), and
+    `DateTimePickerModal` (`modal-datetimepicker.html`).
   - `StreamOutputModal` (`modals/stream_output.rs`): Live streaming command
     output viewer and embedded VT100 interactive PTY modal with
     percentage-based viewport sizing. On Unix, interactive PTY sessions set
@@ -218,7 +228,10 @@ bashmenu-rs/
   dynamic plugin rendering, visual transitions, screensavers, child process
   suspension (including `kitty_console` via `kitty_fb_console.rs`), config
   bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`,
-  `--calc`/`--calculator`, `--clock`, `-i`/`--image`, `-l`/`--locale`,
+  `--calc`/`--calculator`, `--clock`, `--date-picker`, `--time-picker`,
+  `--datetime-picker` (with `--24h`, `--seconds`, `--monday-first`, rendering on
+  `/dev/tty` or `stderr` for clean stdout capture), `-i`/`--image`,
+  `-l`/`--locale`,
   `--no-config`, `-N`/`--no-save`, and in-place `--update`
   (`--weekly`/`--stable`, `--nightly`, `--testing`, `--update-version`,
   `--merge`/`--merge-menu`, `--update-menu`, `--update-scripts`,
@@ -248,7 +261,7 @@ bashmenu-rs/
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
-  locale tables (`-l`), and all 19 app and modal HTML layouts (`-H`).
+  locale tables (`-l`), and all 22 app and modal HTML layouts (`-H`).
 
 ---
 

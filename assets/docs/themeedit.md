@@ -109,10 +109,11 @@ stays blank for non-color tokens or category headings.
 - **`Layouts:` Category Pickers:** Expand `Layouts:` to choose validated
   `.html` templates from `layouts/` for `BashMenu Layout` (`theme.layout`,
   formerly `Layout`), `Note Layout`, `MenuEdit Layout`, `ShortcutEdit Layout`,
-  `BashEdit Layout`, `ThemeEdit Layout`, and all 12 modal layouts (`Modal`,
+  `BashEdit Layout`, `ThemeEdit Layout`, and all 15 modal layouts (`Modal`,
   `Grid Picker`, `Color Picker`, `File Picker`, `Wallpaper Modal`,
   `SpellCheck Modal`, `Item Edit Modal`, `Leader Settings`, `Shortcut Modal`,
-  `Mouse Settings`, `Calculator Layout`, and `Clock Layout`). Matching
+  `Mouse Settings`, `Calculator Layout`, `Clock Layout`, `Date Picker Layout`,
+  `Time Picker Layout`, and `Date & Time Picker Layout`). Matching
   `settings.*_layout` keys in `bashmenu.yml` override theme choices unless set
   to `"[ default ] (inherit)"`. See [layouts.md](layouts.md).
 - **Background & Gradient Controls (`Theme:` category):** Configure theme
