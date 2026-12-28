@@ -247,6 +247,10 @@ and form elements:
   `~/.config/bashmenu/imh/` via `--update-imh`): `dashboard_classic.html`
   (single-page command center), `dashboard_tabs.html` (4-tab console), and
   `dashboard_compact.md` (single-page Markdown snapshot).
+- Modal workflow monitor in `defaults/imh/gh-actions.md`: `78%`×`65%` popup
+  (`interactive: true`, `refresh: 10`) wrapping the `gh-actions` plugin with a
+  live `Repo` input, `Rollouts` vs. `All` radio toggle, and `Refresh Now` /
+  `Close` buttons.
 
 ---
 

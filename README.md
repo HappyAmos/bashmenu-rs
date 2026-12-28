@@ -237,7 +237,7 @@ Prerequisites:
   - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
   - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
 - Many bundled scripts and plugins declare runtime tool requirements via
-  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `git`, and `jq`);
+  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `gh`, `git`, and `jq`);
   `install.sh` checks them automatically and offers to install missing ones
   individually via your system package manager.
 

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- feat(plugins,imh): add `gh-actions` workflow monitor plugin bundle (`defaults/plugins/gh-actions/{gh-actions.html,gh-actions.sh}`, single `gh run list --limit 100 --json ... --jq ...` call, `# DEPENDENCIES: gh`, Bash 3.2-compatible, `refresh="30"`, `data-repo`, `data-workflows`, `data-limit`/`data-limit-valid="1..20"`, `data-title`) and modal `[IMH]` popup (`defaults/imh/gh-actions.md`, `78%`×`65%`, `refresh: 10`, `Repo` input, `Rollouts`/`All` radio, `Refresh Now`/`Close` buttons)
+
 ## [0.1.21] - 2026-12-28
 
 ### Added
