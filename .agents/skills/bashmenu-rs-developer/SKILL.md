@@ -16,6 +16,11 @@ description: Core developer guidelines for the multi-platform BashMenu Rust
 - **Scope:** Rust workspace crates, shell scripts (`bashmenu.sh`, `install.sh`,
   `uninstall.sh`, `defaults/scripts/*.sh`), configs (`defaults/*`), tests, and
   documentation (`assets/docs/*`, `assets/bashmenu.1`).
+- **Efficiency** ALWAYS be on the lookout for how to make the code more
+  efficient without loss of quality or function. Always aim for the smallest
+  memory footprint possible. Also make sure that there are no long pauses that
+  cause code to temporarily hang without explaining to the user what is 
+  happening.
 
 ## 2. Workspace Architecture
 | Crate / Path | Type | Responsibility |
