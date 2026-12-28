@@ -1545,14 +1545,9 @@ pub fn build_vt100_frame_buffer(
     buf
 }
 
-/// Overlays a compact 1-row leader-key hint bar at the bottom of `buf` while
-/// [`LeaderKeyInterceptor`] is waiting for a follow-up chord key.
-pub fn render_leader_hint_bar(buf: &mut Buffer, dispatcher: &ShortcutDispatcher) {
-    let area = buf.area;
-    if area.height == 0 || area.width < 12 {
-        return;
-    }
-    let y = area.height - 1;
+/// Formats the compact 1-row leader-key hint bar text shared by both `/dev/fb0`
+/// and desktop/SSH PTY proxy modes, clipped cleanly by terminal column width.
+fn format_leader_hint_text(dispatcher: &ShortcutDispatcher, max_cols: usize) -> String {
     let leader_label = dispatcher.config().leader_key.as_str();
     let mut parts = vec![format!(" [{leader_label}] ")];
     for (chord, entry) in dispatcher.active_leader_entries().into_iter().take(6) {
@@ -1564,7 +1559,29 @@ pub fn render_leader_hint_bar(buf: &mut Buffer, dispatcher: &ShortcutDispatcher)
         parts.push(format!("{chord}:{desc} "));
     }
     parts.push(format!("| {leader_label}x2:send | Esc:cancel "));
-    let bar: String = parts.concat();
+    let full = parts.concat();
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in full.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + w > max_cols {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out
+}
+
+/// Overlays a compact 1-row leader-key hint bar at the bottom of `buf` while
+/// [`LeaderKeyInterceptor`] is waiting for a follow-up chord key.
+pub fn render_leader_hint_bar(buf: &mut Buffer, dispatcher: &ShortcutDispatcher) {
+    let area = buf.area;
+    if area.height == 0 || area.width < 12 {
+        return;
+    }
+    let y = area.height - 1;
+    let bar = format_leader_hint_text(dispatcher, area.width as usize);
 
     for x in 0..area.width {
         let dst = &mut buf[(x, y)];
@@ -1576,6 +1593,366 @@ pub fn render_leader_hint_bar(buf: &mut Buffer, dispatcher: &ShortcutDispatcher)
     for (i, ch) in bar.chars().take(area.width as usize).enumerate() {
         let dst = &mut buf[(i as u16, y)];
         dst.set_char(ch);
+    }
+}
+
+/// Returns the raw terminal byte sequences that represent `leader_spec`
+/// (covering both legacy VT/xterm encodings and Kitty/Ghostty CSI-u encodings).
+fn leader_sequences_for_spec(leader_spec: &str) -> Vec<Vec<u8>> {
+    let norm = normalize_key_spec(leader_spec);
+    if norm.is_empty() {
+        return Vec::new();
+    }
+    if norm.eq_ignore_ascii_case("Ctrl+Space") {
+        return vec![vec![0x00], b"\x1b[32;5u".to_vec(), b"\x1b[32;5:1u".to_vec()];
+    }
+    if let Some(rest) = norm.strip_prefix("Ctrl+") {
+        if rest.len() == 1 {
+            let b = rest.as_bytes()[0].to_ascii_lowercase();
+            if b.is_ascii_lowercase() {
+                let ctrl_byte = b - b'a' + 1;
+                return vec![
+                    vec![ctrl_byte],
+                    format!("\x1b[{};5u", b).into_bytes(),
+                    format!("\x1b[{};5:1u", b).into_bytes(),
+                ];
+            }
+        }
+    }
+    if let Some(rest) = norm.strip_prefix("Alt+") {
+        if rest.len() == 1 {
+            let b = rest.as_bytes()[0].to_ascii_lowercase();
+            if b.is_ascii_graphic() {
+                return vec![
+                    vec![0x1b, b],
+                    format!("\x1b[{};3u", b).into_bytes(),
+                    format!("\x1b[{};3:1u", b).into_bytes(),
+                ];
+            }
+        }
+    }
+    match norm.as_str() {
+        "F1" => vec![b"\x1bOP".to_vec(), b"\x1b[11~".to_vec()],
+        "F2" => vec![b"\x1bOQ".to_vec(), b"\x1b[12~".to_vec()],
+        "F3" => vec![b"\x1bOR".to_vec(), b"\x1b[13~".to_vec()],
+        "F4" => vec![b"\x1bOS".to_vec(), b"\x1b[14~".to_vec()],
+        "F5" => vec![b"\x1b[15~".to_vec()],
+        "F6" => vec![b"\x1b[17~".to_vec()],
+        "F7" => vec![b"\x1b[18~".to_vec()],
+        "F8" => vec![b"\x1b[19~".to_vec()],
+        "F9" => vec![b"\x1b[20~".to_vec()],
+        "F10" => vec![b"\x1b[21~".to_vec()],
+        "F11" => vec![b"\x1b[23~".to_vec()],
+        "F12" => vec![b"\x1b[24~".to_vec()],
+        _ => Vec::new(),
+    }
+}
+
+/// Decodes a single follow-up chord key sequence (while leader-pending) into a
+/// [`KeyEvent`], returning `(event, bytes_consumed)` or `None` if more bytes
+/// are needed for an incomplete CSI/UTF-8 sequence.
+fn decode_pending_chord_key(bytes: &[u8]) -> Option<(KeyEvent, usize)> {
+    let &first = bytes.first()?;
+    if first == 0x1b {
+        if bytes.len() == 1 {
+            return Some((KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 1));
+        }
+        // SS3 function keys: ESC O P/Q/R/S
+        if bytes[1] == b'O' {
+            if bytes.len() < 3 {
+                return None;
+            }
+            let code = match bytes[2] {
+                b'P' => KeyCode::F(1),
+                b'Q' => KeyCode::F(2),
+                b'R' => KeyCode::F(3),
+                b'S' => KeyCode::F(4),
+                _ => KeyCode::Esc,
+            };
+            return Some((KeyEvent::new(code, KeyModifiers::NONE), 3));
+        }
+        // CSI sequence: ESC [ ... <final 0x40..=0x7e>
+        if bytes[1] == b'[' {
+            let end_pos = bytes[2..]
+                .iter()
+                .position(|&b| (0x40..=0x7e).contains(&b))?;
+            let consumed = 2 + end_pos + 1;
+            let body = std::str::from_utf8(&bytes[2..consumed - 1]).unwrap_or("");
+            let final_b = bytes[consumed - 1];
+            if final_b == b'u' {
+                // Kitty/Ghostty CSI-u: <code>[;mod[:event]]u
+                let mut parts = body.split(';');
+                let code_num: u32 = parts
+                    .next()
+                    .and_then(|s| s.split(':').next())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                let mod_field = parts.next().unwrap_or("1");
+                let mut mod_sub = mod_field.split(':');
+                let mod_num: u32 = mod_sub.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+                let event_type: u32 = mod_sub.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+                let kind = match event_type {
+                    2 => crossterm::event::KeyEventKind::Repeat,
+                    3 => crossterm::event::KeyEventKind::Release,
+                    _ => crossterm::event::KeyEventKind::Press,
+                };
+                let mut mods = KeyModifiers::NONE;
+                let mask = mod_num.saturating_sub(1);
+                if mask & 1 != 0 {
+                    mods |= KeyModifiers::SHIFT;
+                }
+                if mask & 2 != 0 {
+                    mods |= KeyModifiers::ALT;
+                }
+                if mask & 4 != 0 {
+                    mods |= KeyModifiers::CONTROL;
+                }
+                let kc = match code_num {
+                    27 => KeyCode::Esc,
+                    9 => KeyCode::Tab,
+                    13 => KeyCode::Enter,
+                    127 => KeyCode::Backspace,
+                    cp => char::from_u32(cp)
+                        .map(KeyCode::Char)
+                        .unwrap_or(KeyCode::Esc),
+                };
+                return Some((KeyEvent::new_with_kind(kc, mods, kind), consumed));
+            }
+            if final_b == b'~' {
+                let kc = match body {
+                    "11" => KeyCode::F(1),
+                    "12" => KeyCode::F(2),
+                    "13" => KeyCode::F(3),
+                    "14" => KeyCode::F(4),
+                    "15" => KeyCode::F(5),
+                    "17" => KeyCode::F(6),
+                    "18" => KeyCode::F(7),
+                    "19" => KeyCode::F(8),
+                    "20" => KeyCode::F(9),
+                    "21" => KeyCode::F(10),
+                    "23" => KeyCode::F(11),
+                    "24" => KeyCode::F(12),
+                    _ => KeyCode::Esc,
+                };
+                return Some((KeyEvent::new(kc, KeyModifiers::NONE), consumed));
+            }
+            return Some((KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), consumed));
+        }
+        // Alt+<ascii>
+        let b = bytes[1];
+        if b.is_ascii_graphic() || b == b' ' {
+            return Some((
+                KeyEvent::new(KeyCode::Char(b as char), KeyModifiers::ALT),
+                2,
+            ));
+        }
+        return Some((KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 1));
+    }
+
+    match first {
+        0x00 => Some((KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL), 1)),
+        b'\r' | b'\n' => Some((KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), 1)),
+        b'\t' => Some((KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), 1)),
+        0x7f | 0x08 => Some((KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE), 1)),
+        1..=26 => {
+            let ch = (first - 1 + b'a') as char;
+            Some((KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL), 1))
+        }
+        b if b < 0x80 => Some((
+            KeyEvent::new(KeyCode::Char(b as char), KeyModifiers::NONE),
+            1,
+        )),
+        _ => {
+            // Decode UTF-8 char
+            let needed = if first & 0xe0 == 0xc0 {
+                2
+            } else if first & 0xf0 == 0xe0 {
+                3
+            } else if first & 0xf8 == 0xf0 {
+                4
+            } else {
+                1
+            };
+            if bytes.len() < needed {
+                return None;
+            }
+            let ch = std::str::from_utf8(&bytes[..needed])
+                .ok()
+                .and_then(|s| s.chars().next())
+                .unwrap_or('\u{FFFD}');
+            Some((KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), needed))
+        }
+    }
+}
+
+/// Output actions produced by [`RawLeaderScanner::feed`] for the desktop/SSH
+/// PTY shortcut proxy.
+#[derive(Debug, Default)]
+struct RawScanOutcome {
+    /// Raw bytes to forward verbatim to the child PTY.
+    forward_to_pty: Vec<u8>,
+    /// Shortcut entries matched by `<leader> <chord>` (in arrival order).
+    launch_shortcuts: Vec<ShortcutEntry>,
+    /// Whether the leader hint bar should be shown after processing this chunk.
+    hint_visible: bool,
+}
+
+/// Transparent raw-byte leader-key scanner for desktop/SSH PTY passthrough.
+///
+/// Streams all non-leader input byte-for-byte to the child PTY without decoding
+/// or altering mouse sequences, bracketed paste, or terminal query replies,
+/// while intercepting the configured `leader_key` (both legacy VT and CSI-u).
+struct RawLeaderScanner {
+    leader: LeaderKeyInterceptor,
+    leader_seqs: Vec<Vec<u8>>,
+    buf: Vec<u8>,
+    last_leader_bytes: Vec<u8>,
+}
+
+impl RawLeaderScanner {
+    fn new(config: ShortcutsConfig) -> Self {
+        let leader_seqs = leader_sequences_for_spec(&config.leader_key);
+        Self {
+            leader: LeaderKeyInterceptor::new(Some(config)),
+            leader_seqs,
+            buf: Vec::new(),
+            last_leader_bytes: Vec::new(),
+        }
+    }
+
+    fn dispatcher(&self) -> Option<&ShortcutDispatcher> {
+        self.leader.dispatcher()
+    }
+
+    fn has_buffered_prefix(&self) -> bool {
+        !self.buf.is_empty()
+    }
+
+    fn poll_timeout(&mut self) -> bool {
+        self.leader.poll_timeout()
+    }
+
+    /// Flushes any held incomplete multi-byte prefix after a short escape
+    /// disambiguation timeout (~25ms):
+    /// - When idle, forwards held bytes (e.g. a bare `Esc` press) verbatim to the PTY.
+    /// - When leader-pending, resolves a standalone `Esc` (`[0x1b]`) as chord cancel.
+    fn flush_stale_prefix(&mut self) -> RawScanOutcome {
+        let mut out = RawScanOutcome::default();
+        if self.buf.is_empty() {
+            out.hint_visible = self.leader.is_pending();
+            return out;
+        }
+        if self.leader.is_pending() {
+            let held = std::mem::take(&mut self.buf);
+            if let Some((key, _)) = decode_pending_chord_key(&held) {
+                match self.leader.handle_key(key) {
+                    LeaderAction::Launch(entry) => out.launch_shortcuts.push(*entry),
+                    LeaderAction::DoubleTapForward => {
+                        out.forward_to_pty
+                            .extend_from_slice(&self.last_leader_bytes);
+                    }
+                    LeaderAction::Cancelled
+                    | LeaderAction::PassThrough
+                    | LeaderAction::PendingActivated => {}
+                }
+            }
+        } else {
+            out.forward_to_pty = std::mem::take(&mut self.buf);
+        }
+        out.hint_visible = self.leader.is_pending();
+        out
+    }
+
+    fn match_exact_leader_at(&self, slice: &[u8]) -> Option<usize> {
+        self.leader_seqs
+            .iter()
+            .filter(|seq| !seq.is_empty() && slice.starts_with(seq))
+            .map(Vec::len)
+            .max()
+    }
+
+    fn is_proper_leader_prefix(&self, slice: &[u8]) -> bool {
+        !slice.is_empty()
+            && self
+                .leader_seqs
+                .iter()
+                .any(|seq| seq.len() > slice.len() && seq.starts_with(slice))
+    }
+
+    fn feed(&mut self, incoming: &[u8]) -> RawScanOutcome {
+        self.buf.extend_from_slice(incoming);
+        let mut out = RawScanOutcome::default();
+
+        while !self.buf.is_empty() {
+            if self.leader.is_pending() {
+                // Check double-tap leader sequence first (exact match or partial prefix)
+                if let Some(len) = self.match_exact_leader_at(&self.buf) {
+                    let matched: Vec<u8> = self.buf.drain(..len).collect();
+                    let leader_key = decode_pending_chord_key(&matched)
+                        .map(|(k, _)| k)
+                        .unwrap_or_else(|| {
+                            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL)
+                        });
+                    let _ = self.leader.handle_key(leader_key);
+                    out.forward_to_pty.extend_from_slice(&matched);
+                    continue;
+                }
+                if self.is_proper_leader_prefix(&self.buf) {
+                    break;
+                }
+                let Some((key, consumed)) = decode_pending_chord_key(&self.buf) else {
+                    break;
+                };
+                self.buf.drain(..consumed);
+                // Ignore Kitty/Ghostty CSI-u key-release (:3u) and key-repeat (:2u)
+                // events while pending so releasing Ctrl+Space never fires double-tap.
+                if matches!(
+                    key.kind,
+                    crossterm::event::KeyEventKind::Release
+                        | crossterm::event::KeyEventKind::Repeat
+                ) {
+                    continue;
+                }
+                match self.leader.handle_key(key) {
+                    LeaderAction::Launch(entry) => {
+                        out.launch_shortcuts.push(*entry);
+                        // Stop processing remaining buffered bytes until shortcut finishes
+                        self.buf.clear();
+                        break;
+                    }
+                    LeaderAction::DoubleTapForward => {
+                        out.forward_to_pty
+                            .extend_from_slice(&self.last_leader_bytes);
+                    }
+                    LeaderAction::Cancelled
+                    | LeaderAction::PassThrough
+                    | LeaderAction::PendingActivated => {}
+                }
+            } else {
+                if let Some(len) = self.match_exact_leader_at(&self.buf) {
+                    let matched: Vec<u8> = self.buf.drain(..len).collect();
+                    self.last_leader_bytes = matched;
+                    if let Some(disp) = self.leader.dispatcher.as_mut() {
+                        disp.activate_leader();
+                    }
+                    continue;
+                }
+                if self.is_proper_leader_prefix(&self.buf) {
+                    break;
+                }
+                // Forward contiguous non-leader bytes in O(n) up to the next
+                // candidate leader start byte.
+                let next_candidate = self.buf[1..]
+                    .iter()
+                    .position(|&b| self.leader_seqs.iter().any(|seq| seq.first() == Some(&b)))
+                    .map(|p| p + 1)
+                    .unwrap_or(self.buf.len());
+                out.forward_to_pty.extend(self.buf.drain(..next_candidate));
+            }
+        }
+
+        out.hint_visible = self.leader.is_pending();
+        out
     }
 }
 
@@ -1658,8 +2035,387 @@ where
             }
         }
     }
+    #[cfg(unix)]
+    {
+        use std::io::IsTerminal;
+        if opts.shortcuts.is_some()
+            && on_shortcut.is_some()
+            && io::stdin().is_terminal()
+            && io::stdout().is_terminal()
+        {
+            return run_unix_pty_shortcut_proxy(command, args, opts, on_shortcut);
+        }
+    }
     let _ = (opts, on_shortcut);
     run_passthrough_command(command, args)
+}
+
+#[cfg(unix)]
+fn spawn_passthrough_pty(
+    command: &str,
+    args: Option<&[String]>,
+) -> io::Result<(std::process::Child, std::fs::File)> {
+    use std::ffi::{CStr, CString};
+    use std::os::unix::io::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let master_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
+    if master_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _ = unsafe { libc::fcntl(master_fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    let master_file = unsafe { std::fs::File::from_raw_fd(master_fd) };
+
+    if unsafe { libc::grantpt(master_fd) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::unlockpt(master_fd) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let slave_path_ptr = unsafe { libc::ptsname(master_fd) };
+    if slave_path_ptr.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let slave_path = unsafe { CStr::from_ptr(slave_path_ptr) }.to_owned();
+    let slave_cstr = CString::new(slave_path.as_bytes())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+
+    // Mirror host terminal dimensions & pixel metrics onto the child PTY.
+    let mut ws = libc::winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let _ = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ as _, &mut ws) };
+    if ws.ws_row == 0 {
+        ws.ws_row = 24;
+    }
+    if ws.ws_col == 0 {
+        ws.ws_col = 80;
+    }
+    let _ = unsafe { libc::ioctl(master_fd, libc::TIOCSWINSZ as _, &ws) };
+
+    let slave_fd = unsafe { libc::open(slave_cstr.as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
+    if slave_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let slave_stdin = unsafe { std::fs::File::from_raw_fd(slave_fd) };
+    let slave_stdout = slave_stdin.try_clone()?;
+    let slave_stderr = slave_stdin.try_clone()?;
+
+    let mut cmd = if let Some(arg_list) = args {
+        let mut c = Command::new(command);
+        c.args(arg_list);
+        c
+    } else {
+        let mut c = Command::new("/bin/bash");
+        c.arg("-c").arg(command);
+        c
+    };
+
+    cmd.stdin(Stdio::from(slave_stdin))
+        .stdout(Stdio::from(slave_stdout))
+        .stderr(Stdio::from(slave_stderr));
+
+    unsafe {
+        cmd.pre_exec(move || {
+            for sig in [
+                libc::SIGPIPE,
+                libc::SIGINT,
+                libc::SIGQUIT,
+                libc::SIGTSTP,
+                libc::SIGTTIN,
+                libc::SIGTTOU,
+                libc::SIGCHLD,
+            ] {
+                libc::signal(sig, libc::SIG_DFL);
+            }
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+
+    let child = cmd.spawn()?;
+    Ok((child, master_file))
+}
+
+#[cfg(unix)]
+fn run_unix_pty_shortcut_proxy<F>(
+    command: &str,
+    args: Option<&[String]>,
+    opts: &KittyConsoleOptions,
+    mut on_shortcut: Option<F>,
+) -> io::Result<i32>
+where
+    F: FnMut(&ShortcutEntry),
+{
+    use std::io::{Read, Write};
+    use std::os::unix::io::AsRawFd;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const MAX_PAUSED_BUF_BYTES: usize = 4 * 1024 * 1024;
+
+    struct ProxyStdoutState {
+        paused: bool,
+        pending: Vec<u8>,
+    }
+
+    let Some(sc_cfg) = opts.shortcuts.clone() else {
+        return run_passthrough_command(command, args);
+    };
+    let mut scanner = RawLeaderScanner::new(sc_cfg);
+    if scanner.leader_seqs.is_empty() {
+        return run_passthrough_command(command, args);
+    }
+
+    struct RawModeGuard;
+    impl Drop for RawModeGuard {
+        fn drop(&mut self) {
+            let _ = crossterm::terminal::disable_raw_mode();
+        }
+    }
+
+    crossterm::terminal::enable_raw_mode()?;
+    let _raw_guard = RawModeGuard;
+
+    let (mut child, master_file) = spawn_passthrough_pty(command, args)?;
+    let mut pty_writer = master_file.try_clone()?;
+    let master_fd = pty_writer.as_raw_fd();
+
+    let stdout_state = Arc::new(Mutex::new(ProxyStdoutState {
+        paused: false,
+        pending: Vec::new(),
+    }));
+    let exit_code_slot: Arc<Mutex<Option<i32>>> = Arc::new(Mutex::new(None));
+
+    let reader_state = Arc::clone(&stdout_state);
+    let reader_exit = Arc::clone(&exit_code_slot);
+    thread::spawn(move || {
+        let mut reader = master_file;
+        let mut buf = [0u8; 65536];
+        let mut stdout = io::stdout();
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Ok(mut st) = reader_state.lock() {
+                        if st.paused {
+                            let rem = MAX_PAUSED_BUF_BYTES.saturating_sub(st.pending.len());
+                            if rem > 0 {
+                                st.pending.extend_from_slice(&buf[..n.min(rem)]);
+                            }
+                        } else {
+                            let _ = stdout.write_all(&buf[..n]);
+                            let _ = stdout.flush();
+                        }
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(0);
+        if let Ok(mut slot) = reader_exit.lock() {
+            *slot = Some(code);
+        }
+    });
+
+    let mut last_ws = libc::winsize {
+        ws_row: 0,
+        ws_col: 0,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let _ = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ as _, &mut last_ws) };
+
+    let mut hint_drawn = false;
+    let mut prefix_started: Option<Instant> = None;
+
+    let draw_hint_bar = |scanner: &RawLeaderScanner, state: &Arc<Mutex<ProxyStdoutState>>| {
+        let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+        if let Some(disp) = scanner.dispatcher() {
+            let text = format_leader_hint_text(disp, cols as usize);
+            if let Ok(_guard) = state.lock() {
+                let mut out = io::stdout();
+                let _ = write!(
+                    out,
+                    "\x1b7\x1b[{};1H\x1b[1;30;46m{}\x1b[K\x1b[0m\x1b8",
+                    rows, text
+                );
+                let _ = out.flush();
+            }
+        }
+    };
+
+    let clear_hint_bar = |state: &Arc<Mutex<ProxyStdoutState>>| {
+        let (_cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+        if let Ok(_guard) = state.lock() {
+            let mut out = io::stdout();
+            let _ = write!(out, "\x1b7\x1b[{};1H\x1b[2K\x1b8", rows);
+            let _ = out.flush();
+        }
+    };
+
+    let mut read_buf = [0u8; 4096];
+    let exit_code = loop {
+        // 1. Check child exit
+        if let Ok(slot) = exit_code_slot.lock() {
+            if let Some(code) = *slot {
+                if hint_drawn {
+                    clear_hint_bar(&stdout_state);
+                }
+                break code;
+            }
+        }
+
+        // 2. Sync host terminal resize (TIOCGWINSZ -> child PTY TIOCSWINSZ)
+        let mut cur_ws = libc::winsize {
+            ws_row: 0,
+            ws_col: 0,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ as _, &mut cur_ws) } == 0
+            && (cur_ws.ws_row != last_ws.ws_row
+                || cur_ws.ws_col != last_ws.ws_col
+                || cur_ws.ws_xpixel != last_ws.ws_xpixel
+                || cur_ws.ws_ypixel != last_ws.ws_ypixel)
+            && cur_ws.ws_row > 0
+            && cur_ws.ws_col > 0
+        {
+            last_ws = cur_ws;
+            let _ = unsafe { libc::ioctl(master_fd, libc::TIOCSWINSZ as _, &cur_ws) };
+        }
+
+        // 3. Leader chord timeout
+        if scanner.poll_timeout() && hint_drawn {
+            clear_hint_bar(&stdout_state);
+            hint_drawn = false;
+        }
+
+        // 4. Flush stale incomplete multi-byte prefix (e.g. standalone Esc) after 25ms
+        if let Some(started) = prefix_started {
+            if started.elapsed() >= Duration::from_millis(25) {
+                let stale = scanner.flush_stale_prefix();
+                if !stale.forward_to_pty.is_empty() {
+                    let _ = pty_writer.write_all(&stale.forward_to_pty);
+                    let _ = pty_writer.flush();
+                }
+                if !stale.hint_visible && hint_drawn {
+                    clear_hint_bar(&stdout_state);
+                    hint_drawn = false;
+                }
+                prefix_started = None;
+            }
+        }
+
+        // 5. Poll stdin with a 20ms timeout
+        let mut pfd = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let poll_rc = unsafe { libc::poll(&mut pfd, 1, 20) };
+        if poll_rc <= 0 || (pfd.revents & libc::POLLIN) == 0 {
+            continue;
+        }
+
+        let n = unsafe {
+            libc::read(
+                libc::STDIN_FILENO,
+                read_buf.as_mut_ptr() as *mut libc::c_void,
+                read_buf.len(),
+            )
+        };
+        if n <= 0 {
+            continue;
+        }
+
+        let outcome = scanner.feed(&read_buf[..n as usize]);
+        if !outcome.forward_to_pty.is_empty() {
+            let _ = pty_writer.write_all(&outcome.forward_to_pty);
+            let _ = pty_writer.flush();
+        }
+
+        if scanner.has_buffered_prefix() {
+            prefix_started.get_or_insert_with(Instant::now);
+        } else {
+            prefix_started = None;
+        }
+
+        if !outcome.launch_shortcuts.is_empty() {
+            if hint_drawn {
+                clear_hint_bar(&stdout_state);
+                hint_drawn = false;
+            }
+            if let Some(ref mut cb) = on_shortcut {
+                // Atomically pause reader writes (guaranteed no in-flight stdout write)
+                if let Ok(mut st) = stdout_state.lock() {
+                    st.paused = true;
+                }
+                let _ = crossterm::terminal::disable_raw_mode();
+                for entry in outcome.launch_shortcuts {
+                    cb(&entry);
+                }
+                // Drain any stray stdin bytes emitted during shortcut TUI teardown
+                loop {
+                    let mut drain_fd = libc::pollfd {
+                        fd: libc::STDIN_FILENO,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    if unsafe { libc::poll(&mut drain_fd, 1, 0) } <= 0
+                        || (drain_fd.revents & libc::POLLIN) == 0
+                    {
+                        break;
+                    }
+                    let mut trash = [0u8; 256];
+                    if unsafe {
+                        libc::read(
+                            libc::STDIN_FILENO,
+                            trash.as_mut_ptr() as *mut libc::c_void,
+                            trash.len(),
+                        )
+                    } <= 0
+                    {
+                        break;
+                    }
+                }
+                let _ = crossterm::terminal::enable_raw_mode();
+                // Drain buffered output in strict order BEFORE unpausing reader writes
+                if let Ok(mut st) = stdout_state.lock() {
+                    if !st.pending.is_empty() {
+                        let mut out = io::stdout();
+                        let _ = out.write_all(&st.pending);
+                        let _ = out.flush();
+                        st.pending.clear();
+                    }
+                    st.paused = false;
+                }
+            }
+            continue;
+        }
+
+        if outcome.hint_visible && !hint_drawn {
+            draw_hint_bar(&scanner, &stdout_state);
+            hint_drawn = true;
+        } else if !outcome.hint_visible && hint_drawn {
+            clear_hint_bar(&stdout_state);
+            hint_drawn = false;
+        }
+    };
+
+    Ok(exit_code)
 }
 
 fn run_passthrough_command(command: &str, args: Option<&[String]>) -> io::Result<i32> {
@@ -2146,6 +2902,7 @@ fn spawn_kitty_pty(
     if master_fd < 0 {
         return Err(io::Error::last_os_error());
     }
+    let _ = unsafe { libc::fcntl(master_fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     let master_file = unsafe { std::fs::File::from_raw_fd(master_fd) };
 
     if unsafe { libc::grantpt(master_fd) } != 0 {
@@ -2682,5 +3439,82 @@ mod tests {
             ),
             Some(vec![0x00])
         );
+    }
+
+    #[test]
+    fn test_raw_leader_scanner_desktop_pty_proxy() {
+        let cfg = ShortcutsConfig {
+            leader_key: "Ctrl+Space".to_string(),
+            leader_timeout_ms: 2000,
+            show_leader_hint: true,
+            shortcuts: vec![ShortcutEntry {
+                key: "<leader> c".to_string(),
+                description: "Calculator".to_string(),
+                r#type: bashmenu_core::MenuItemType::Builtin,
+                action: Some("{calculator}".to_string()),
+                enabled: true,
+                ..Default::default()
+            }],
+        };
+        let mut scanner = RawLeaderScanner::new(cfg);
+
+        // 1. Plain input + SGR mouse sequence pass through byte-for-byte untouched
+        let plain = b"ls -la\r\x1b[<0;12;5M";
+        let out = scanner.feed(plain);
+        assert_eq!(out.forward_to_pty, plain);
+        assert!(out.launch_shortcuts.is_empty());
+        assert!(!out.hint_visible);
+
+        // 2. Legacy NUL (0x00) activates leader pending, then 'c' launches Calculator
+        let out1 = scanner.feed(&[0x00]);
+        assert!(out1.forward_to_pty.is_empty());
+        assert!(out1.hint_visible);
+        let out2 = scanner.feed(b"c");
+        assert!(out2.forward_to_pty.is_empty());
+        assert!(!out2.hint_visible);
+        assert_eq!(out2.launch_shortcuts.len(), 1);
+        assert_eq!(
+            out2.launch_shortcuts[0].action.as_deref(),
+            Some("{calculator}")
+        );
+
+        // 3. Ghostty/Kitty CSI-u Ctrl+Space split across two reads + double-tap forwards verbatim
+        let split1 = scanner.feed(b"\x1b[32;");
+        assert!(split1.forward_to_pty.is_empty());
+        assert!(scanner.has_buffered_prefix());
+        let split2 = scanner.feed(b"5u");
+        assert!(split2.hint_visible);
+        let dt = scanner.feed(b"\x1b[32;5u");
+        assert!(!dt.hint_visible);
+        assert_eq!(dt.forward_to_pty, b"\x1b[32;5u");
+        assert!(dt.launch_shortcuts.is_empty());
+
+        // 4. Standalone Esc cancels pending cleanly once escape prefix timeout elapses
+        let p = scanner.feed(&[0x00]);
+        assert!(p.hint_visible);
+        let c1 = scanner.feed(&[0x1b]);
+        assert!(scanner.has_buffered_prefix());
+        assert!(c1.forward_to_pty.is_empty());
+        let c2 = scanner.flush_stale_prefix();
+        assert!(!c2.hint_visible);
+        assert!(c2.forward_to_pty.is_empty());
+        assert!(c2.launch_shortcuts.is_empty());
+
+        // 5. Bare Esc in idle mode flushes verbatim after stale prefix timeout
+        let esc = scanner.feed(&[0x1b]);
+        assert!(esc.forward_to_pty.is_empty());
+        assert!(scanner.has_buffered_prefix());
+        assert_eq!(scanner.flush_stale_prefix().forward_to_pty, vec![0x1b]);
+
+        // 6. Kitty/Ghostty CSI-u key-release (:3u) after press (:1u) must NOT fire DoubleTapForward
+        let press = scanner.feed(b"\x1b[32;5:1u");
+        assert!(press.hint_visible);
+        let release = scanner.feed(b"\x1b[32;5:3u");
+        assert!(release.hint_visible);
+        assert!(release.forward_to_pty.is_empty());
+        assert!(release.launch_shortcuts.is_empty());
+        let chord = scanner.feed(b"c");
+        assert!(!chord.hint_visible);
+        assert_eq!(chord.launch_shortcuts.len(), 1);
     }
 }
