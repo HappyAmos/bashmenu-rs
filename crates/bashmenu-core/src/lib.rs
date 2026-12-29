@@ -43,9 +43,10 @@ pub use glyph::{
     resolve_script_path, run_glyphs_search, CP437_TABLE,
 };
 pub use html::{
-    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id, html_attr,
-    is_void_html_tag, parse_align_value, resolve_align, slugify_heading, tokenize_html, Align,
-    HtmlToken, ResolvedAlign, TextDir,
+    decode_html_entities, extract_html_align, extract_html_dir, extract_html_id,
+    extract_html_valign, html_attr, is_void_html_tag, parse_align_value, parse_valign_value,
+    resolve_align, slugify_heading, tokenize_html, valign_offset, Align, HtmlToken, ResolvedAlign,
+    TextDir, VAlign,
 };
 pub use i18n::{
     active_locale_dir, current_locale, discover_locales, extract_locale_from_args,

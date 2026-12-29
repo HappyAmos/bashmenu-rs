@@ -112,7 +112,8 @@ Embeds a live clock inside a `<td>` (or directly in `<body>`). Clicking a live
 | `label` | string | none | Optional custom label (e.g., `Eastern` or `Tokyo HQ`). |
 | `show-timezone` | `auto`, `true`, `false` (`1`/`0`, `yes`/`no`) | `auto` | `auto` shows DST-aware `(UTC±H[:MM])` and derived IANA place name when non-local `timezone` is set (and `date`, `label`, or non-inline `label-pos` is active). `true` always shows timezone info (including `local`); `false` hides it. |
 | `label-pos` | `inline`, `top` (`above`), `bottom` (`below`), `left`, `right`, `start`, `end` | `inline` | Label placement relative to digits. `inline` combines with the date line (narrow fallback: full date + label → short date + label → label only); `top`/`bottom` add a row; `left`/`right`/`start`/`end` sit beside digits (`start`/`end` mirror in RTL; narrow panes fall back to `inline`). |
-| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (inherits enclosing section `align` when left at default `start`). |
+| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (`middle` aliases `center`; `style="text-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `align` when omitted). |
+| `valign` | `top`, `middle`, `bottom` | `middle` | Vertical alignment inside the cell (`center` aliases `middle`; `style="vertical-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `valign` when omitted). |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for clock digits (`color-token` aliases `token`). |
 | Layout attributes | `width`, `height`, `flex`, `max-width`, `min-height`, `border`, `padding`, `data-if`, `tint`, `tint-opacity`, `tint-color` | — | Behave identically to generic `<object>` / `<td>` attributes (see [layouts.md](layouts.md#valid-attributes)). |
 
@@ -142,7 +143,8 @@ Default font is `block` and default color token is `accent`.
 | :--- | :--- | :--- | :--- |
 | `text` / `data` | string | `""` | Text to render (expands `{locale.<key>}`, `{menu.*}`, and safe placeholders; `{command:...}`/`{cmd:...}` are blocked). Render fallback order: `text` → `data` → inner `<td>` text. |
 | `font` / `style` | 8 big-font names | `block` | Banner font style. |
-| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (inherits enclosing section `align` when left at default `start`). |
+| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (`middle` aliases `center`; `style="text-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `align` when omitted). |
+| `valign` | `top`, `middle`, `bottom` | `middle` | Vertical alignment inside the cell (`center` aliases `middle`; `style="vertical-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `valign` when omitted). |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for banner glyphs. |
 | Layout attributes | `width`, `height`, `flex`, `max-width`, `min-height`, `border`, `padding`, `data-if`, `tint`, `tint-opacity`, `tint-color` | — | Behave identically to generic `<object>` / `<td>` attributes (see [layouts.md](layouts.md#valid-attributes)). |
 
@@ -175,7 +177,8 @@ spinner is actively visible or running, keeping idle CPU at 0% otherwise.
 | :--- | :--- | :--- | :--- |
 | `style` | 9 spinner style names | active config/theme (`braille`) | Monochrome style (`braille`, `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`). Omitted or invalid values inherit `theme.spinner_style` > `settings.spinner_style` > `braille`. Non-ASCII styles fall back to `ascii` on bare Linux TTYs without `/dev/fb0` TTF. |
 | `label` | string | `""` | Optional text printed after the spinner frame (separated by one space). Fallback order: `label` → `text` → `data` → inner `<td>` text. Expands `{locale.<key>}`, `{menu.*}`, and safe placeholders (`{command:...}` / `{cmd:...}` blocked). |
-| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (inherits enclosing section `align` when left at default `start`). |
+| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (`middle` aliases `center`; `style="text-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `align` when omitted). |
+| `valign` | `top`, `middle`, `bottom` | `middle` | Vertical alignment inside the cell (`center` aliases `middle`; `style="vertical-align: ..."` supported; inherits enclosing `<td>`/`<tr>`/`<tbody>` `valign` when omitted). |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for the spinner and label (`color-token` aliases `token`). |
 | Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `border`, `padding`, `data-if`, `tint`, `tint-opacity`, `tint-color` | — | Behave identically to generic `<object>` / `<td>` attributes (see [layouts.md](layouts.md#valid-attributes)). |
 
@@ -209,7 +212,7 @@ inside `<tbody>` (without `<tr><td>`), inside `<tr><td>`, or directly in
 | `name` / `src` / `data` | folder name | required | Single plugin folder name under `plugins/` (paths containing `/`, `\`, `..`, `{`, or `}` are rejected; missing bundles are skipped silently). |
 | `refresh` | integer seconds | fragment default (`300`) | Overrides cache lifetime in seconds (`0` refreshes every tick; `F5` forces immediate refresh). |
 | `data-<name>` | scalar string | fragment default | Overrides a plugin variable declared on the fragment's root `<div>` (see [Plugin Variables](#plugin-variables)). |
-| Layout overrides | `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `border`, `padding`, `align`, `overflow`, `data-if`, `token`, `color-token`, `tint`, `tint-opacity`, `tint-color` | fragment default | Overrides matching `<div>` attributes. Invalid `border` or `padding` values on `<object type="plugin" />` fail layout validation (`ymlcheck -H`). |
+| Layout overrides | `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `border`, `padding`, `align`, `valign`, `overflow`, `data-if`, `token`, `color-token`, `tint`, `tint-opacity`, `tint-color` | fragment default | Overrides matching `<div>` attributes. Invalid `border` or `padding` values on `<object type="plugin" />` fail layout validation (`ymlcheck -H`). |
 
 > **Font attribute note:** `font` / `unicode-font` is supported on the plugin
 > fragment's root `<div>` and inner `<p>` tags (plus inline
@@ -248,15 +251,15 @@ name) and use `{plugin_dir}` to reference scripts in the same bundle folder:
 
 - **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
   `expanded-max-height`, `flex`, `border`, `padding` (invalid values on the
-  fragment `<div>` silently default to `0`), `align`, `overflow` (`wrap` by
-  default; `truncate`/`nowrap` or `marquee` to opt out), `font` /
+  fragment `<div>` silently default to `0`), `align`, `valign`, `overflow`
+  (`wrap` by default; `truncate`/`nowrap` or `marquee` to opt out), `font` /
   `unicode-font`, `data-if`, `token` / `color-token`, `tint` / `tint-opacity`,
   `tint-color`, `tint-borders`, `data-<name>`, `data-<name>-valid`, and
   `refresh` (default `300`).
 - **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
   `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (optional `token` /
-  `color-token`, `align`, `overflow`, and `font` / `unicode-font`), inline
-  `<font face|name|font="<name>">...</font>`, plain text, and
+  `color-token`, `align`, `valign`, `overflow`, and `font` / `unicode-font`),
+  inline `<font face|name|font="<name>">...</font>`, plain text, and
   `{plugin:<script>}` placeholders. Both `<p>` and loose text wrap by default.
 - **`<tbody>` collapsing & precedence:** When a `<tbody>` wraps a single direct
   `<object type="plugin" />`, it collapses into that plugin section; if it
@@ -267,12 +270,13 @@ name) and use `{plugin_dir}` to reference scripts in the same bundle folder:
   2. Explicit attributes on `<object type="plugin" ... />`
   3. Explicit attributes on an enclosing single-plugin `<tbody>`
   4. Plugin fragment `<div>` defaults
-- **Alignment inheritance (`align`):** Theme `widget-plugins.<id>.align`
-  overrides every child line inside the plugin (including explicit
-  `<p align="...">`). Without a theme override, HTML section-level `align`
-  (from `<object type="plugin" align="..." />`, enclosing `<tbody>`, or
-  fragment `<div>`) applies only to child cells left at default (`start`), so
-  explicit child `align` values remain intact.
+- **Alignment inheritance (`align` & `valign`):** Theme
+  `widget-plugins.<id>.align` overrides every child line inside the plugin
+  (including explicit `<p align="...">`). Without a theme override, HTML
+  section-level `align` and `valign` (from `<object type="plugin" ... />`,
+  enclosing `<tbody>`, or fragment `<div>`) apply only to direct child cells
+  left unset, so explicit child `align` / `valign` values remain intact.
+  (`valign` is HTML-only; there is no `widget-plugins.<id>.valign` theme key.)
 - **`themeedit` integration:** Merged attributes (excluding `id`, `type`,
   `name`, `src`, `data`, `width`, and `data-*-valid`) appear in `themeedit`
   under `Widgets: -> <plugin-id>`.
@@ -349,7 +353,7 @@ layouts).
 | Attribute | Values | Description |
 | :--- | :--- | :--- |
 | `id` | string | **Required.** Non-empty widget mount identifier (e.g., `"editor"`, `"color_grid"`). |
-| Layout attributes | `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `border`, `padding`, `align`, `data-if`, `token`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<tbody>` (see [layouts.md](layouts.md#valid-attributes)). |
+| Layout attributes | `height`, `flex`, `min-height`, `max-height`, `expanded-max-height`, `border`, `padding`, `align`, `valign`, `data-if`, `token`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<tbody>` (see [layouts.md](layouts.md#valid-attributes)). |
 
 ---
 

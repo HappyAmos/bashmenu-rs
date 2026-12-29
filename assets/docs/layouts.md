@@ -184,7 +184,8 @@ primary signature slot (listed first below):
 | `padding` | `n`, `v h`, or `t r b l` | Inner padding in terminal cells (1, 2, or 4 non-negative integers). |
 | `max-width` | integer columns | Maximum outer window width. |
 | `max-height` | integer rows | Maximum outer window height. |
-| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal placement when `max-width` is smaller than screen. |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal placement when `max-width` is smaller than screen (`middle` aliases `center`; `style="text-align: ..."` supported; defaults to `start`). |
+| `valign` | `top`, `middle`, `bottom` | Vertical placement when `max-height` is smaller than screen (`center` aliases `middle`; `style="vertical-align: ..."` supported; defaults to `middle` when `max-height` is set, otherwise `top`). |
 | `dir` | `ltr`, `rtl`, `{locale.dir}` | Reading direction override (mirrors columns when `rtl`). |
 | `title` | string or macro | Optional window title override. |
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for the window (alias: `tint-opacity`, clamped to `0..=100`). |
@@ -208,7 +209,8 @@ primary signature slot (listed first below):
 | `wrap` | `true`, `false` | Wrap-around navigation (defaults to `true` for carousels, `false` for lists). |
 | `item-width` | integer (`>= 6`) | Target column width per item in `horizontal-carousel` (default `24`). |
 | `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |
-| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content (inherited by child cells left at default `start`, including `<object type="clock|banner|spinner">` and plugins; explicit child `align` is preserved unless overridden by theme `widget-plugins.<id>.align` or `widget-clocks.<id>.align`). |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for direct child cells left without explicit `align` (`middle` aliases `center`; `style="text-align: ..."` supported; never bleeds into nested containers; theme `widget-plugins.<id>.align` or `widget-clocks.<id>.align` overrides widgets). |
+| `valign` | `top`, `middle`, `bottom` | Vertical alignment for direct child cells left without explicit `valign` (`center` aliases `middle`; `style="vertical-align: ..."` supported; defaults to `top`; never bleeds into nested containers). |
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this section (alias: `tint-opacity`, clamped to `0..=100`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
@@ -317,6 +319,8 @@ primary signature slot (listed first below):
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this row (alias: `tint-opacity`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 | `padding` | `n`, `v h`, or `t r b l` | Inner padding inside the row in terminal cells (1, 2, or 4 non-negative integers). |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for direct cells in this row that omit `align` (`middle` aliases `center`; `style="text-align: ..."` supported). |
+| `valign` | `top`, `middle`, `bottom` | Vertical alignment for direct cells in this row that omit `valign` (`center` aliases `middle`; `style="vertical-align: ..."` supported). |
 
 ### `<td>` Attributes
 
@@ -328,7 +332,8 @@ primary signature slot (listed first below):
 | `width` | `auto`, integer cols, `N%` | Horizontal width constraint. |
 | `max-width` | integer cols or `N%` | Maximum width cap. |
 | `flex` | integer weight | Proportional share of remaining horizontal width. |
-| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment inside cell. |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for direct cell content, overriding parent `<tr>`/`<tbody>` (`middle` aliases `center`; `style="text-align: ..."` supported; defaults to `start`). |
+| `valign` | `top`, `middle`, `bottom` | Vertical alignment for direct cell content, overriding parent `<tr>`/`<tbody>` (`center` aliases `middle`; `style="vertical-align: ..."` supported; defaults to `top`). |
 | `overflow` | `truncate`, `marquee`, `wrap` | Overflow behavior (`wrap` by default for static `<td>...</td>`, `<p>`, and block text; `truncate` by default for `data-slot` cells; `nowrap` aliases `truncate`; `marquee` scrolls static `<td>`/`<p>` text horizontally via `MenuView`'s marquee timer). |
 | `priority` | `high` | Reserves width before lower-priority flex siblings in narrow terminals. |
 | `data-if` | predicate name | Conditional cell visibility (e.g., `has_tag`, `show_line_numbers`). |
@@ -363,7 +368,7 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | :--- | :--- | :--- |
 | `type` | slot name | Required modal slot name (also accepts `data-slot`). |
 | `data` | string | Optional payload hint associated with the slot. |
-| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `overflow`, `data-if`, `token`, `color-token`, `active-token`, `border`, `padding`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<td>` / `<tbody>` (`color-token` aliases `token`). |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `expanded-max-height`, `align`, `valign`, `overflow`, `data-if`, `token`, `color-token`, `active-token`, `border`, `padding`, `title`, `scrollbar`, `tint`, `tint-opacity`, `tint-color` | Behave identically to `<td>` / `<tbody>` (`color-token` aliases `token`; `align` and `valign` also accept inline `style="text-align: ..."` / `style="vertical-align: ..."`). |
 
 - **`scrollbar="true|false"`:** Explicitly enables or disables the vertical
   scrollbar for a modal slot on `<td>`, `<th>`, `<col>`, or an `<object>`
@@ -381,6 +386,7 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | `length` | `100%`, `<N>%`, `window`, `border`, `{theme.divider.length}` | Rule span and outer-wall connection mode. |
 | `id` | string | Optional section identifier (standalone or sibling `<hr>`). |
 | `token` | theme token name | Optional color token override (defaults to `divider`). |
+| `valign` | `top`, `middle`, `bottom` | Vertical placement of the 1-row rule inside its cell or section (`center` aliases `middle`; `style="vertical-align: ..."` supported; defaults to `top`). |
 | `data-if` | predicate name | Conditional visibility flag for standalone/sibling `<hr>`. |
 
 - **`length="100%"` or `<N>%`:** Draws inside the cell or section's inner
@@ -399,12 +405,70 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 - **Standalone `<row>`:** Outside a `<tbody>` or `<td>`, creates a single-row
   section supporting `id`, `data-for`, `data-when`, `data-if`, `token`,
   `active-token`, `height` / `flex`, `min-height`, `max-height`,
-  `expanded-max-height`, `border`, `padding`, `align`, `tint` / `tint-opacity`,
-  and `tint-color` (`padding` and `tint` apply once to the outer section).
+  `expanded-max-height`, `border`, `padding`, `align`, `valign`, `tint` /
+  `tint-opacity`, and `tint-color` (`padding` and `tint` apply once to the
+  outer section).
 - **`<widget id="..." />`:** Requires a non-empty `id` attribute and accepts
   `height` / `flex`, `min-height`, `max-height`, `expanded-max-height`,
-  `border`, `padding`, `align`, `data-if`, `token`, `tint` / `tint-opacity`, and
-  `tint-color`. See [widgets.md — `<widget>` Mount Points](widgets.md#widget-element).
+  `border`, `padding`, `align`, `valign`, `data-if`, `token`, `tint` /
+  `tint-opacity`, and `tint-color`. See
+  [widgets.md — `<widget>` Mount Points](widgets.md#widget-element).
+- **Generic block tags (`<div>`, `<p>`, `<blockquote>`, `<form>`, `<center>`,
+  `<h1>`–`<h6>`, etc.):** Support `align` (`<center>` defaults to `center`) and
+  `valign`, including inline `style="text-align: ..."` and
+  `style="vertical-align: ..."`.
+
+### Container-Scoped Alignment (`align` & `valign`)
+
+Horizontal and vertical alignment work across `<body>`, `<tbody>` / `<thead>` /
+`<tfoot>`, `<tr>`, `<td>` / `<th>` / `<col>`, `<object>`, `<hr>` (`valign`
+only), standalone `<row>`, `<widget>`, and generic block tags:
+
+- **Accepted values:**
+  - `align="left|center|right|start|end"` (`middle` aliases `center`;
+    `style="text-align: ..."` is also supported).
+  - `valign="top|middle|bottom"` (`center` aliases `middle`;
+    `style="vertical-align: ..."` is also supported).
+- **Container-scoping rule:** `align` and `valign` apply only to the **direct
+  contents** of a container. They never move the container box itself (except
+  `<body>` inside the terminal window) and never bleed into deeper nested
+  `<table>` or block containers. Each nested container starts fresh at
+  top-start unless it declares its own alignment.
+- **Explicit child overrides:** An explicit `align` or `valign` on a child
+  overrides its parent. For example, `<td align="left">` inside
+  `<tr align="center">` stays left-aligned.
+- **Self-closing `<object ... />` widgets:** When placed as the sole widget
+  inside a `<td>`, an `<object ... />` uses its own `align` / `valign` or
+  inherits from its enclosing `<td>` / `<tr>` / `<tbody>` when omitted. See
+  [widgets.md](widgets.md) for per-widget attributes and theme overrides.
+- **Defaults:**
+  - General cells and sections default to top-start (top-left in LTR, top-right
+    in RTL).
+  - `<body>` centers vertically (`middle`) when `max-height` is set and
+    `valign` is omitted; set `valign="top|middle|bottom"` to override.
+  - `<object type="clock|banner|spinner">` defaults to `valign="middle"` and
+    `align="start"` (inheriting enclosing `<td>` / `<tr>` / `<tbody>` `align`
+    when set) and immediately obeys any explicit `align` or `valign`.
+  - Built-in Date, Time, and Date/Time picker modals (`modal-datepicker.html`,
+    `modal-timepicker.html`, `modal-datetimepicker.html`) default to `center` /
+    `middle` on their calendar and time spinner slots (`datepicker-calendar`,
+    `timepicker-spinner`, `datetimepicker-calendar`, `datetimepicker-time`) and
+    `center` / `top` on their preview and footer slots, immediately obeying any
+    explicit `align` or `valign`.
+
+```html
+<tbody id="summary" height="6" align="center" valign="middle">
+  <tr>
+    <td>Centered both ways</td>
+    <td align="left" valign="top">Overrides parent to top-left</td>
+    <td>
+      <table>
+        <tr><td>Nested table resets to top-start</td></tr>
+      </table>
+    </td>
+  </tr>
+</tbody>
+```
 
 ---
 

@@ -2566,6 +2566,7 @@ impl MenuView {
                 border: SectionBorder::None,
                 padding: crate::layout::Padding::default(),
                 align: None,
+                valign: None,
                 data_if: None,
                 token: None,
                 tint: None,
@@ -3685,6 +3686,27 @@ impl MenuView {
                 }
                 _ => {
                     if let Some(hr) = sec.standalone_hr() {
+                        let hr_valign = match &sec.kind {
+                            crate::layout::SectionKind::TableBody(rows) => rows
+                                .first()
+                                .and_then(|r| {
+                                    r.cells
+                                        .iter()
+                                        .find(|c| c.hr.is_some())
+                                        .and_then(|c| c.valign)
+                                        .or(r.valign)
+                                })
+                                .or(sec.valign)
+                                .unwrap_or(bashmenu_core::VAlign::Top),
+                            crate::layout::SectionKind::Widget { .. } => {
+                                sec.valign.unwrap_or(bashmenu_core::VAlign::Top)
+                            }
+                        };
+                        let cur_y = cur_y.saturating_add(bashmenu_core::valign_offset(
+                            hr_valign,
+                            sec_rect.height,
+                            1,
+                        ));
                         let char_expr = &hr.char_expr;
                         let token = &sec.token;
                         let div_char = char_expr

@@ -1239,26 +1239,50 @@ fn render_generic_leaf_cell_in_window(
 
     if let Some(ref hr) = cell.hr {
         let tok = cell.token.as_deref().or(row_token).or(section_token);
-        render_hr_divider(inner, hr, window_rect, body_border, tok, styles, buf);
+        let hr_y = inner.y.saturating_add(bashmenu_core::valign_offset(
+            cell.valign.unwrap_or(bashmenu_core::VAlign::Top),
+            inner.height,
+            1,
+        ));
+        let hr_rect = ratatui::layout::Rect::new(inner.x, hr_y, inner.width, 1);
+        render_hr_divider(hr_rect, hr, window_rect, body_border, tok, styles, buf);
     } else if cell.slot.as_deref().is_some_and(|s| {
         s.eq_ignore_ascii_case("clock")
             || s.eq_ignore_ascii_case("banner")
             || s.eq_ignore_ascii_case("spinner")
     }) {
         let tok = cell.token.as_deref().or(row_token).or(section_token);
-        render_big_object_cell(inner, cell, tok, None, dir, styles, text_ctx, buf);
+        render_big_object_cell(
+            inner,
+            cell,
+            tok,
+            None,
+            cell.valign,
+            dir,
+            styles,
+            text_ctx,
+            buf,
+        );
     } else if let Some(ref txt) = cell.static_text {
         let st = resolve_layout_token(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
+        let eff_valign = cell.valign.unwrap_or(bashmenu_core::VAlign::Top);
         let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
         let plugin_in_flight = text_ctx.and_then(|c| c.plugin_in_flight);
         let spinner_style = text_ctx.map(|c| c.spinner_style).unwrap_or_default();
         if let Some(expanded) =
             expand_plugin_lines_with_loading(txt, plugin_outputs, plugin_in_flight, spinner_style)
         {
-            let mut cur_y = inner.y;
+            let total_rows =
+                measure_expanded_lines_rows(&expanded, inner.width, cell.overflow, st, text_ctx)
+                    .min(inner.height);
+            let mut cur_y = inner.y.saturating_add(bashmenu_core::valign_offset(
+                eff_valign,
+                inner.height,
+                total_rows,
+            ));
             let cell_max_y = inner.bottom();
             for line in expanded {
                 if cur_y >= cell_max_y {
@@ -1288,10 +1312,11 @@ fn render_generic_leaf_cell_in_window(
                 cur_y = cur_y.saturating_add(used.max(1));
             }
         } else {
-            render_styled_static_text(
+            render_styled_static_text_valigned(
                 inner,
                 txt,
                 cell.align,
+                eff_valign,
                 cell.overflow,
                 dir,
                 st,
@@ -1549,10 +1574,66 @@ fn render_styled_span_line(
 /// respecting horizontal alignment and `overflow` (`Wrap`, `Marquee`, or
 /// single-line clip). Returns the number of terminal rows rendered.
 #[allow(clippy::too_many_arguments)]
+/// Measures how many terminal rows a slice of expanded plugin/static lines will
+/// occupy inside `width` columns under `overflow`.
+fn measure_expanded_lines_rows(
+    lines: &[String],
+    width: u16,
+    overflow: OverflowMode,
+    base_style: ratatui::style::Style,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+) -> u16 {
+    if width == 0 {
+        return 0;
+    }
+    if overflow != OverflowMode::Wrap {
+        return lines.len().min(u16::MAX as usize) as u16;
+    }
+    let mut total: u16 = 0;
+    for raw_line in lines {
+        let resolved = resolve_layout_text(raw_line, text_ctx);
+        for seg in resolved.split('\n') {
+            let spans = crate::bbcode::parse_bbcode_spans(seg, base_style)
+                .into_iter()
+                .map(|sp| ratatui::text::Span::styled(sp.content.into_owned(), sp.style))
+                .collect();
+            let wrapped = wrap_styled_spans(spans, width);
+            total = total.saturating_add((wrapped.len().max(1)).min(u16::MAX as usize) as u16);
+        }
+    }
+    total
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_styled_static_text(
     area: ratatui::layout::Rect,
     txt: &str,
     align: bashmenu_core::Align,
+    overflow: OverflowMode,
+    dir: bashmenu_core::TextDir,
+    base_style: ratatui::style::Style,
+    text_ctx: Option<&LayoutTextContext<'_>>,
+    buf: &mut ratatui::buffer::Buffer,
+) -> u16 {
+    render_styled_static_text_valigned(
+        area,
+        txt,
+        align,
+        bashmenu_core::VAlign::Top,
+        overflow,
+        dir,
+        base_style,
+        text_ctx,
+        buf,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_styled_static_text_valigned(
+    area: ratatui::layout::Rect,
+    txt: &str,
+    align: bashmenu_core::Align,
+    valign: bashmenu_core::VAlign,
     overflow: OverflowMode,
     dir: bashmenu_core::TextDir,
     base_style: ratatui::style::Style,
@@ -1573,11 +1654,16 @@ fn render_styled_static_text(
             wrapped_lines.extend(wrap_styled_spans(spans, area.width));
         }
         let count = wrapped_lines.len().min(area.height as usize);
+        let start_y = area.y.saturating_add(bashmenu_core::valign_offset(
+            valign,
+            area.height,
+            count as u16,
+        ));
         for (idx, line_spans) in wrapped_lines.into_iter().take(count).enumerate() {
             render_styled_span_line(
                 area.x,
                 area.width,
-                area.y.saturating_add(idx as u16),
+                start_y.saturating_add(idx as u16),
                 &line_spans,
                 align,
                 dir,
@@ -1587,6 +1673,9 @@ fn render_styled_static_text(
         return count as u16;
     }
 
+    let y = area
+        .y
+        .saturating_add(bashmenu_core::valign_offset(valign, area.height, 1));
     if overflow == OverflowMode::Marquee {
         let single_line = resolved.replace(['\r', '\n'], " ");
         let stripped = crate::bbcode::strip_bbcode(&single_line);
@@ -1608,13 +1697,13 @@ fn render_styled_static_text(
                 mq_gap,
             );
             let spans = vec![ratatui::text::Span::styled(sliced, base_style)];
-            render_styled_span_line(area.x, area.width, area.y, &spans, align, dir, buf);
+            render_styled_span_line(area.x, area.width, y, &spans, align, dir, buf);
             return 1;
         }
     }
 
     let spans = crate::bbcode::parse_bbcode_spans(&resolved, base_style);
-    render_styled_span_line(area.x, area.width, area.y, &spans, align, dir, buf);
+    render_styled_span_line(area.x, area.width, y, &spans, align, dir, buf);
     1
 }
 
@@ -1636,6 +1725,7 @@ struct ResolvedClockSettings<'a> {
     font: crate::big_font::BigFontStyle,
     show_date: bool,
     align: bashmenu_core::Align,
+    align_explicit: bool,
     color_token: Option<&'a str>,
     timezone: Option<&'a str>,
     label: Option<&'a str>,
@@ -1739,10 +1829,11 @@ fn resolve_clock_settings<'a>(
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
             .unwrap_or(false)
     });
-    let align = wc
+    let theme_align = wc
         .and_then(|c| c.align.as_deref())
-        .and_then(parse_clock_align_str)
-        .unwrap_or(cell.align);
+        .and_then(parse_clock_align_str);
+    let align_explicit = theme_align.is_some() || cell.align_explicit;
+    let align = theme_align.unwrap_or(cell.align);
     let color_token = wc
         .and_then(|c| c.color_token.as_deref())
         .map(str::trim)
@@ -1796,6 +1887,7 @@ fn resolve_clock_settings<'a>(
         font,
         show_date,
         align,
+        align_explicit,
         color_token,
         timezone,
         label,
@@ -2483,8 +2575,26 @@ fn render_generic_layout_section_in_window(
         .unwrap_or(sec.border);
 
     if let Some(hr) = sec.standalone_hr() {
+        let hr_valign = match &sec.kind {
+            SectionKind::TableBody(rows) => rows
+                .first()
+                .and_then(|r| {
+                    r.cells
+                        .iter()
+                        .find(|c| c.hr.is_some())
+                        .and_then(|c| c.valign)
+                        .or(r.valign)
+                })
+                .or(sec.valign)
+                .unwrap_or(bashmenu_core::VAlign::Top),
+            SectionKind::Widget { .. } => sec.valign.unwrap_or(bashmenu_core::VAlign::Top),
+        };
+        let hr_y = rect
+            .y
+            .saturating_add(bashmenu_core::valign_offset(hr_valign, rect.height, 1));
+        let hr_rect = ratatui::layout::Rect::new(rect.x, hr_y, rect.width, 1);
         render_hr_divider(
-            rect,
+            hr_rect,
             hr,
             window_rect,
             body_border,
@@ -2518,8 +2628,83 @@ fn render_generic_layout_section_in_window(
     let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
     let plugin_in_flight = text_ctx.and_then(|c| c.plugin_in_flight);
     let spinner_style = text_ctx.map(|c| c.spinner_style).unwrap_or_default();
-    let mut cursor_y = inner.y;
+    let measure_row_height = |r: &RowTemplate| -> u16 {
+        let mut max_cell_h: u16 = 1;
+        let row_w = inner.width.saturating_sub(r.padding.horizontal_overhead());
+        for c in &r.cells {
+            let cw = match c.width {
+                SizeSpec::Fixed(fw) => fw.min(row_w),
+                SizeSpec::Percent(p) => ((row_w as u32 * p as u32) / 100) as u16,
+                _ => row_w,
+            };
+            let c_inner_w = cw
+                .saturating_sub(section_border_cols(c.border))
+                .saturating_sub(c.padding.horizontal_overhead());
+            let c_content_h = if let Some(txt) = c.static_text.as_deref() {
+                if let Some(expanded) = expand_plugin_lines_with_loading(
+                    txt,
+                    plugin_outputs,
+                    plugin_in_flight,
+                    spinner_style,
+                ) {
+                    expanded
+                        .iter()
+                        .map(|l| measure_static_cell_rows(l, c.overflow, Some(c_inner_w), text_ctx))
+                        .fold(0u16, u16::saturating_add)
+                } else {
+                    measure_static_cell_rows(txt, c.overflow, Some(c_inner_w), text_ctx)
+                }
+            } else if c
+                .slot
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case("clock"))
+            {
+                let clock = resolve_clock_settings(Some(styles), c, None);
+                clock_natural_height(&clock)
+            } else if c
+                .slot
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case("banner"))
+            {
+                let font_attr = c
+                    .object_attrs
+                    .get("font")
+                    .or_else(|| c.object_attrs.get("style"))
+                    .map(String::as_str);
+                crate::big_font::BigFontStyle::parse_or_default(
+                    font_attr,
+                    crate::big_font::BigFontStyle::Block,
+                )
+                .row_height() as u16
+            } else {
+                1
+            };
+            let ch = c_content_h
+                .saturating_add(section_border_rows(c.border))
+                .saturating_add(c.padding.vertical_overhead());
+            max_cell_h = max_cell_h.max(ch);
+        }
+        max_cell_h.saturating_add(r.padding.vertical_overhead())
+    };
     let max_y = inner.y.saturating_add(inner.height);
+    let mut cursor_y = if rows.len() > 1 {
+        let eff_sec_valign = sec.valign.unwrap_or(bashmenu_core::VAlign::Top);
+        if eff_sec_valign != bashmenu_core::VAlign::Top {
+            let total_rows_h = rows
+                .iter()
+                .map(&measure_row_height)
+                .fold(0u16, u16::saturating_add);
+            inner.y.saturating_add(bashmenu_core::valign_offset(
+                eff_sec_valign,
+                inner.height,
+                total_rows_h.min(inner.height),
+            ))
+        } else {
+            inner.y
+        }
+    } else {
+        inner.y
+    };
 
     for row in rows {
         if cursor_y >= max_y {
@@ -2529,60 +2714,7 @@ fn render_generic_layout_section_in_window(
         let row_h = if single_row_big_obj || rows.len() == 1 {
             avail_h
         } else {
-            let mut max_cell_h: u16 = 1;
-            let row_w = inner
-                .width
-                .saturating_sub(row.padding.horizontal_overhead());
-            for c in &row.cells {
-                let cw = match c.width {
-                    SizeSpec::Fixed(fw) => fw.min(row_w),
-                    SizeSpec::Percent(p) => ((row_w as u32 * p as u32) / 100) as u16,
-                    _ => row_w,
-                };
-                let c_inner_w = cw
-                    .saturating_sub(section_border_cols(c.border))
-                    .saturating_sub(c.padding.horizontal_overhead());
-                let c_content_h = if let Some(txt) = c.static_text.as_deref() {
-                    if let Some(expanded) = expand_plugin_lines_with_loading(
-                        txt,
-                        plugin_outputs,
-                        plugin_in_flight,
-                        spinner_style,
-                    ) {
-                        expanded
-                            .iter()
-                            .map(|l| {
-                                measure_static_cell_rows(l, c.overflow, Some(c_inner_w), text_ctx)
-                            })
-                            .fold(0u16, u16::saturating_add)
-                    } else {
-                        measure_static_cell_rows(txt, c.overflow, Some(c_inner_w), text_ctx)
-                    }
-                } else if c.slot.as_deref() == Some("clock") {
-                    let clock = resolve_clock_settings(Some(styles), c, None);
-                    clock_natural_height(&clock)
-                } else if c.slot.as_deref() == Some("banner") {
-                    let font_attr = c
-                        .object_attrs
-                        .get("font")
-                        .or_else(|| c.object_attrs.get("style"))
-                        .map(String::as_str);
-                    crate::big_font::BigFontStyle::parse_or_default(
-                        font_attr,
-                        crate::big_font::BigFontStyle::Block,
-                    )
-                    .row_height() as u16
-                } else {
-                    1
-                };
-                let ch = c_content_h
-                    .saturating_add(section_border_rows(c.border))
-                    .saturating_add(c.padding.vertical_overhead());
-                max_cell_h = max_cell_h.max(ch);
-            }
-            max_cell_h
-                .saturating_add(row.padding.vertical_overhead())
-                .min(avail_h)
+            measure_row_height(row).min(avail_h)
         };
         let row_rect = ratatui::layout::Rect::new(inner.x, cursor_y, inner.width, row_h);
         let row_inner = inset_by_padding(row_rect, row.padding);
@@ -2640,6 +2772,7 @@ fn render_generic_layout_section_in_window(
                     hits.push((c_rect, Some(cid), key));
                 }
             }
+            let eff_valign = cell.valign.or(row.valign).or(sec.valign);
             if let Some(ref hr) = cell.hr {
                 has_non_plugin_cell = true;
                 let tok = cell
@@ -2647,7 +2780,13 @@ fn render_generic_layout_section_in_window(
                     .as_deref()
                     .or(row.token.as_deref())
                     .or(effective_sec_token);
-                render_hr_divider(c_rect, hr, window_rect, body_border, tok, styles, buf);
+                let hr_y = c_rect.y.saturating_add(bashmenu_core::valign_offset(
+                    eff_valign.unwrap_or(bashmenu_core::VAlign::Top),
+                    c_rect.height,
+                    1,
+                ));
+                let hr_rect = ratatui::layout::Rect::new(c_rect.x, hr_y, c_rect.width, 1);
+                render_hr_divider(hr_rect, hr, window_rect, body_border, tok, styles, buf);
                 consumed_rows = consumed_rows.max(
                     c_rect
                         .y
@@ -2671,6 +2810,7 @@ fn render_generic_layout_section_in_window(
                     cell,
                     tok,
                     effective_sec_align,
+                    eff_valign,
                     dir,
                     styles,
                     text_ctx,
@@ -2691,20 +2831,34 @@ fn render_generic_layout_section_in_window(
                         .or(effective_sec_token),
                 );
                 let align = theme_sec_align.unwrap_or_else(|| {
-                    if cell.align == bashmenu_core::Align::Start {
-                        sec.align.unwrap_or(cell.align)
-                    } else {
+                    if cell.align_explicit {
                         cell.align
+                    } else {
+                        row.align.or(sec.align).unwrap_or(cell.align)
                     }
                 });
+                let cell_valign = eff_valign.unwrap_or(bashmenu_core::VAlign::Top);
                 if let Some(expanded) = expand_plugin_lines_with_loading(
                     txt,
                     plugin_outputs,
                     plugin_in_flight,
                     spinner_style,
                 ) {
-                    let mut cur_y = c_rect.y;
                     let cell_max_y = c_rect.bottom().min(max_y);
+                    let avail_h = cell_max_y.saturating_sub(c_rect.y);
+                    let total_rows = measure_expanded_lines_rows(
+                        &expanded,
+                        c_rect.width,
+                        cell.overflow,
+                        st,
+                        text_ctx,
+                    )
+                    .min(avail_h);
+                    let mut cur_y = c_rect.y.saturating_add(bashmenu_core::valign_offset(
+                        cell_valign,
+                        avail_h,
+                        total_rows,
+                    ));
                     for line in expanded {
                         if cur_y >= cell_max_y {
                             break;
@@ -2744,16 +2898,13 @@ fn render_generic_layout_section_in_window(
                         c_rect.x,
                         c_rect.y,
                         c_rect.width,
-                        if cell.overflow == OverflowMode::Wrap {
-                            c_rect.bottom().min(max_y).saturating_sub(c_rect.y)
-                        } else {
-                            c_rect.height
-                        },
+                        c_rect.bottom().min(max_y).saturating_sub(c_rect.y),
                     );
-                    let used = render_styled_static_text(
+                    let used = render_styled_static_text_valigned(
                         text_rect,
                         txt,
                         align,
+                        cell_valign,
                         cell.overflow,
                         dir,
                         st,
@@ -2784,6 +2935,7 @@ fn render_big_object_cell(
     cell: &CellDef,
     token: Option<&str>,
     section_align: Option<bashmenu_core::Align>,
+    section_valign: Option<bashmenu_core::VAlign>,
     dir: bashmenu_core::TextDir,
     styles: &ResolvedThemeStyles,
     text_ctx: Option<&LayoutTextContext<'_>>,
@@ -2807,10 +2959,10 @@ fn render_big_object_cell(
             let time_str = now.format_time(clock.use_12h, clock.show_seconds, false);
             let hide_colons = clock.blink && now.second % 2 == 1;
             let label_text = format_clock_label_text(&clock);
-            let eff_clock_align = if clock.align == bashmenu_core::Align::Start {
-                section_align.unwrap_or(clock.align)
-            } else {
+            let eff_clock_align = if clock.align_explicit {
                 clock.align
+            } else {
+                section_align.unwrap_or(clock.align)
             };
 
             let aligned_x = |area: ratatui::layout::Rect, vis: u16| -> u16 {
@@ -2948,9 +3100,15 @@ fn render_big_object_cell(
                 hide_colons,
             );
             let total_h = top_label_rows + (lines.len() as u16) + date_rows + bot_label_rows;
-            let start_y = clock_area
-                .y
-                .saturating_add(clock_area.height.saturating_sub(total_h) / 2);
+            let eff_valign = cell
+                .valign
+                .or(section_valign)
+                .unwrap_or(bashmenu_core::VAlign::Middle);
+            let start_y = clock_area.y.saturating_add(bashmenu_core::valign_offset(
+                eff_valign,
+                clock_area.height,
+                total_h,
+            ));
 
             if top_label_rows == 1 {
                 if let Some(ref lbl) = label_text {
@@ -3041,9 +3199,15 @@ fn render_big_object_cell(
             let resolved = resolve_layout_text(raw, text_ctx);
             let lines =
                 crate::big_font::render_big_text_fit(&resolved, font, rect.width, rect.height);
-            let start_y = rect
-                .y
-                .saturating_add(rect.height.saturating_sub(lines.len() as u16) / 2);
+            let eff_valign = cell
+                .valign
+                .or(section_valign)
+                .unwrap_or(bashmenu_core::VAlign::Middle);
+            let start_y = rect.y.saturating_add(bashmenu_core::valign_offset(
+                eff_valign,
+                rect.height,
+                lines.len() as u16,
+            ));
             for (i, line) in lines.iter().enumerate() {
                 let y = start_y + i as u16;
                 if y >= rect.y + rect.height {
@@ -3051,10 +3215,10 @@ fn render_big_object_cell(
                 }
                 let clipped: String = line.chars().take(rect.width as usize).collect();
                 let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                let eff_align = if cell.align == bashmenu_core::Align::Start {
-                    section_align.unwrap_or(cell.align)
-                } else {
+                let eff_align = if cell.align_explicit {
                     cell.align
+                } else {
+                    section_align.unwrap_or(cell.align)
                 };
                 let x = match bashmenu_core::resolve_align(eff_align, dir) {
                     bashmenu_core::ResolvedAlign::Left => rect.x,
@@ -3095,12 +3259,18 @@ fn render_big_object_cell(
             } else {
                 format!("{frame} {resolved_label}")
             };
-            let eff_align = if cell.align == bashmenu_core::Align::Start {
-                section_align.unwrap_or(cell.align)
-            } else {
+            let eff_align = if cell.align_explicit {
                 cell.align
+            } else {
+                section_align.unwrap_or(cell.align)
             };
-            let y = rect.y.saturating_add(rect.height / 2);
+            let eff_valign = cell
+                .valign
+                .or(section_valign)
+                .unwrap_or(bashmenu_core::VAlign::Middle);
+            let y = rect
+                .y
+                .saturating_add(bashmenu_core::valign_offset(eff_valign, rect.height, 1));
             if y < rect.y + rect.height {
                 let mut clipped = String::new();
                 let mut vis: u16 = 0;
@@ -6687,6 +6857,106 @@ mod note_layout_tests {
         assert!(
             (12..=15).contains(&col3),
             "expected December 2026 near column 13, got col {col3} in {row3:?}"
+        );
+    }
+
+    #[test]
+    fn test_container_align_valign_scoping_and_vertical_rendering() {
+        let styles = ResolvedThemeStyles::default();
+        let html = r#"<html><body max-width="40" max-height="10" align="right" valign="bottom">
+            <tbody id="row_test" height="5">
+                <tr align="center" valign="bottom">
+                    <td width="50%" align="left" valign="top">TopLeft</td>
+                    <td width="50%">BotCenter</td>
+                </tr>
+            </tbody>
+            <tbody id="nested_test" align="center" valign="middle" height="3">
+                <tr>
+                    <td flex="1">
+                        <table><tbody><tr><td flex="1">InnerDefault</td></tr></tbody></table>
+                    </td>
+                </tr>
+            </tbody>
+            <tbody id="menu"><tr data-for="item in menu.items"><td data-slot="label"></td></tr></tbody>
+        </body></html>"#;
+        let tpl = parse_layout_template("valign-test", html).expect("valid valign layout");
+        assert_eq!(tpl.body.align, bashmenu_core::Align::Right);
+        assert_eq!(tpl.body.valign, Some(bashmenu_core::VAlign::Bottom));
+
+        let win = solver::solve_window_rect(
+            ratatui::layout::Rect::new(0, 0, 80, 24),
+            &tpl.body,
+            bashmenu_core::TextDir::Ltr,
+        );
+        assert_eq!(win, ratatui::layout::Rect::new(40, 14, 40, 10));
+
+        // Direct child override (<td align="left" valign="top">) vs inherited (<tr align="center" valign="bottom">)
+        let row_sec = tpl.section_by_id("row_test").expect("row_test");
+        let area = ratatui::layout::Rect::new(0, 0, 40, 5);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        render_generic_layout_section_with_context(
+            area,
+            row_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf,
+        );
+        let top_row: String = (0..40).map(|x| buf[(x, 0)].symbol()).collect();
+        let bot_row: String = (0..40).map(|x| buf[(x, 4)].symbol()).collect();
+        assert_eq!(
+            top_row.find("TopLeft"),
+            Some(0),
+            "explicit align=left valign=top must stay at (0,0), got {top_row:?}"
+        );
+        let bc_col = bot_row
+            .find("BotCenter")
+            .expect("inherited valign=bottom must render on bottom row");
+        assert!(
+            (24..=27).contains(&bc_col),
+            "inherited align=center in right 20-col half expected near 25, got {bc_col} in {bot_row:?}"
+        );
+
+        // Nested <table> inside aligned <tbody> must NOT inherit outer alignment (stays top-left)
+        let nested_sec = tpl.section_by_id("nested_test").expect("nested_test");
+        if let SectionKind::TableBody(rows) = &nested_sec.kind {
+            let inner_sec = &rows[0].cells[0].children[0];
+            if let SectionKind::TableBody(inner_rows) = &inner_sec.kind {
+                let inner_cell = &inner_rows[0].cells[0];
+                assert!(!inner_cell.align_explicit);
+                assert_eq!(inner_cell.align, bashmenu_core::Align::Start);
+                assert_eq!(inner_cell.valign, None);
+            } else {
+                panic!("expected inner TableBody");
+            }
+        } else {
+            panic!("expected outer TableBody");
+        }
+
+        // Multi-row tbody with valign="bottom" containing a big banner + text row must not clip
+        let html_multi = r#"<html><body>
+            <tbody id="multi_bot" valign="bottom" height="10">
+                <tr><td flex="1"><object type="banner" font="slim" text="HI" /></td></tr>
+                <tr><td flex="1">Caption</td></tr>
+            </tbody>
+            <tbody id="menu"><tr data-for="item in menu.items"><td data-slot="label"></td></tr></tbody>
+        </body></html>"#;
+        let tpl_multi = parse_layout_template("multi-bot", html_multi).expect("valid multi-row");
+        let multi_sec = tpl_multi.section_by_id("multi_bot").expect("multi_bot");
+        let area_m = ratatui::layout::Rect::new(0, 0, 40, 10);
+        let mut buf_m = ratatui::buffer::Buffer::empty(area_m);
+        render_generic_layout_section_with_context(
+            area_m,
+            multi_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf_m,
+        );
+        let cap_row: String = (0..40).map(|x| buf_m[(x, 9)].symbol()).collect();
+        assert!(
+            cap_row.contains("Caption"),
+            "expected Caption unclipped on bottom row 9, got {cap_row:?}"
         );
     }
 }

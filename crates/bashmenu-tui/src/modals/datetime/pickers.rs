@@ -49,18 +49,48 @@ impl DateTimeFocus {
     }
 }
 
-/// Helper to draw centered single-line text into `slot`.
-fn draw_centered_line(buf: &mut Buffer, slot: Rect, text: &str, style: ratatui::style::Style) {
+/// Helper to draw an aligned single-line text into `slot`.
+fn draw_aligned_line(
+    buf: &mut Buffer,
+    slot: Rect,
+    text: &str,
+    style: ratatui::style::Style,
+    align: bashmenu_core::Align,
+    valign: bashmenu_core::VAlign,
+    dir: bashmenu_core::TextDir,
+) {
     if slot.width == 0 || slot.height == 0 {
         return;
     }
-    let clipped: String = text.chars().take(slot.width as usize).collect();
-    let x = slot.x + slot.width.saturating_sub(clipped.chars().count() as u16) / 2;
-    buf.set_string(x, slot.y, &clipped, style);
+    let mut clipped = String::new();
+    let mut cw: u16 = 0;
+    for ch in text.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) as u16;
+        if cw.saturating_add(w) > slot.width {
+            break;
+        }
+        clipped.push(ch);
+        cw = cw.saturating_add(w);
+    }
+    let x = match bashmenu_core::resolve_align(align, dir) {
+        bashmenu_core::ResolvedAlign::Left => slot.x,
+        bashmenu_core::ResolvedAlign::Center => slot.x + slot.width.saturating_sub(cw) / 2,
+        bashmenu_core::ResolvedAlign::Right => slot.x + slot.width.saturating_sub(cw),
+    };
+    let y = slot.y + bashmenu_core::valign_offset(valign, slot.height, 1);
+    buf.set_string(x, y, &clipped, style);
 }
 
-/// Helper to draw a centered wrapped 1–2 line footer inside `slot`.
-fn draw_footer(buf: &mut Buffer, slot: Rect, footer: &str, style: ratatui::style::Style) {
+/// Helper to draw an aligned wrapped 1–2 line footer inside `slot`.
+fn draw_footer(
+    buf: &mut Buffer,
+    slot: Rect,
+    footer: &str,
+    style: ratatui::style::Style,
+    align: bashmenu_core::Align,
+    valign: bashmenu_core::VAlign,
+    dir: bashmenu_core::TextDir,
+) {
     if slot.width == 0 || slot.height == 0 {
         return;
     }
@@ -70,9 +100,17 @@ fn draw_footer(buf: &mut Buffer, slot: Rect, footer: &str, style: ratatui::style
         .filter(|s| !s.is_empty())
         .collect();
     let lines = crate::modals::note_viewer::wrap_footer_tokens(&tokens, slot.width as usize);
-    for (i, line) in lines.iter().take(slot.height as usize).enumerate() {
-        let x = slot.x + slot.width.saturating_sub(line.chars().count() as u16) / 2;
-        buf.set_string(x, slot.y + i as u16, line, style);
+    let count = lines.len().min(slot.height as usize);
+    let start_y = slot.y + bashmenu_core::valign_offset(valign, slot.height, count as u16);
+    let resolved_h = bashmenu_core::resolve_align(align, dir);
+    for (i, line) in lines.iter().take(count).enumerate() {
+        let lw = unicode_width::UnicodeWidthStr::width(line.as_str()) as u16;
+        let x = match resolved_h {
+            bashmenu_core::ResolvedAlign::Left => slot.x,
+            bashmenu_core::ResolvedAlign::Center => slot.x + slot.width.saturating_sub(lw) / 2,
+            bashmenu_core::ResolvedAlign::Right => slot.x + slot.width.saturating_sub(lw),
+        };
+        buf.set_string(x, start_y + i as u16, line, style);
     }
 }
 
@@ -197,15 +235,44 @@ impl DatePickerModal {
                 self.calendar.selected.format_human(),
                 self.calendar.selected.format_iso()
             );
-            draw_centered_line(buf, r, &preview, styles.accent.add_modifier(Modifier::BOLD));
+            draw_aligned_line(
+                buf,
+                r,
+                &preview,
+                styles.accent.add_modifier(Modifier::BOLD),
+                geom.slot_align("datepicker-preview")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("datepicker-preview")
+                    .unwrap_or(bashmenu_core::VAlign::Top),
+                geom.dir,
+            );
         }
 
         if let Some(r) = geom.slot("datepicker-calendar") {
-            self.calendar.render(r, buf, styles);
+            self.calendar.render_aligned(
+                r,
+                buf,
+                styles,
+                geom.slot_align("datepicker-calendar")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("datepicker-calendar")
+                    .unwrap_or(bashmenu_core::VAlign::Middle),
+                geom.dir,
+            );
         }
 
         if let Some(r) = geom.slot("modal-footer") {
-            draw_footer(buf, r, &self.footer, styles.help_text);
+            draw_footer(
+                buf,
+                r,
+                &self.footer,
+                styles.help_text,
+                geom.slot_align("modal-footer")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("modal-footer")
+                    .unwrap_or(bashmenu_core::VAlign::Top),
+                geom.dir,
+            );
         }
     }
 }
@@ -325,15 +392,44 @@ impl TimePickerModal {
 
         if let Some(r) = geom.slot("timepicker-preview") {
             let preview = self.formatted_value();
-            draw_centered_line(buf, r, &preview, styles.accent.add_modifier(Modifier::BOLD));
+            draw_aligned_line(
+                buf,
+                r,
+                &preview,
+                styles.accent.add_modifier(Modifier::BOLD),
+                geom.slot_align("timepicker-preview")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("timepicker-preview")
+                    .unwrap_or(bashmenu_core::VAlign::Top),
+                geom.dir,
+            );
         }
 
         if let Some(r) = geom.slot("timepicker-spinner") {
-            self.time.render(r, buf, styles);
+            self.time.render_aligned(
+                r,
+                buf,
+                styles,
+                geom.slot_align("timepicker-spinner")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("timepicker-spinner")
+                    .unwrap_or(bashmenu_core::VAlign::Middle),
+                geom.dir,
+            );
         }
 
         if let Some(r) = geom.slot("modal-footer") {
-            draw_footer(buf, r, &self.footer, styles.help_text);
+            draw_footer(
+                buf,
+                r,
+                &self.footer,
+                styles.help_text,
+                geom.slot_align("modal-footer")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("modal-footer")
+                    .unwrap_or(bashmenu_core::VAlign::Top),
+                geom.dir,
+            );
         }
     }
 }
@@ -534,19 +630,57 @@ impl DateTimePickerModal {
                 self.calendar.selected.format_human(),
                 self.time.formatted()
             );
-            draw_centered_line(buf, r, &preview, styles.accent.add_modifier(Modifier::BOLD));
+            draw_aligned_line(
+                buf,
+                r,
+                &preview,
+                styles.accent.add_modifier(Modifier::BOLD),
+                geom.slot_align("datetimepicker-preview")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("datetimepicker-preview")
+                    .unwrap_or(bashmenu_core::VAlign::Top),
+                geom.dir,
+            );
         }
 
         if let Some(r) = geom.slot("datetimepicker-calendar") {
-            self.calendar.render(r, buf, styles);
+            self.calendar.render_aligned(
+                r,
+                buf,
+                styles,
+                geom.slot_align("datetimepicker-calendar")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("datetimepicker-calendar")
+                    .unwrap_or(bashmenu_core::VAlign::Middle),
+                geom.dir,
+            );
         }
 
         if let Some(r) = geom.slot("datetimepicker-time") {
-            self.time.render(r, buf, styles);
+            self.time.render_aligned(
+                r,
+                buf,
+                styles,
+                geom.slot_align("datetimepicker-time")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("datetimepicker-time")
+                    .unwrap_or(bashmenu_core::VAlign::Middle),
+                geom.dir,
+            );
         }
 
         if let Some(r) = geom.slot("modal-footer") {
-            draw_footer(buf, r, &self.footer, styles.help_text);
+            draw_footer(
+                buf,
+                r,
+                &self.footer,
+                styles.help_text,
+                geom.slot_align("modal-footer")
+                    .unwrap_or(bashmenu_core::Align::Center),
+                geom.slot_valign("modal-footer")
+                    .unwrap_or(bashmenu_core::VAlign::Top),
+                geom.dir,
+            );
         }
     }
 }
@@ -688,5 +822,97 @@ mod tests {
                 "DateTimePickerModal footer dropped token '{tok}':\n{dtp_text}"
             );
         }
+    }
+
+    #[test]
+    fn modal_slot_align_and_valign_control_calendar_and_time_widgets() {
+        let html = r#"<!DOCTYPE html><html><body border="theme" width="64" height="17" padding="1 2 0 2">
+          <table width="100%" height="100%">
+            <tbody id="preview" height="1"><tr><td><object type="datetimepicker-preview" flex="1" /></td></tr></tbody>
+            <tbody id="widgets" flex="1">
+              <tr align="right" valign="bottom">
+                <td width="50%" align="left" valign="top"><object type="datetimepicker-calendar" flex="1" /></td>
+                <td width="50%"><object type="datetimepicker-time" flex="1" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </body></html>"#;
+        let layout = crate::validate_modal_layout_kind(
+            crate::ModalLayoutKind::DateTimePicker,
+            "test-dtp-align",
+            html,
+        )
+        .expect("valid datetimepicker layout");
+        let geom = crate::solve_modal_layout_slots(
+            Rect::new(0, 0, 64, 17),
+            &layout,
+            bashmenu_core::TextDir::Ltr,
+            &crate::ModalEvalFlags::default(),
+        );
+        assert_eq!(
+            geom.slot_align("datetimepicker-calendar"),
+            Some(bashmenu_core::Align::Left)
+        );
+        assert_eq!(
+            geom.slot_valign("datetimepicker-calendar"),
+            Some(bashmenu_core::VAlign::Top)
+        );
+        assert_eq!(
+            geom.slot_align("datetimepicker-time"),
+            Some(bashmenu_core::Align::Right)
+        );
+        assert_eq!(
+            geom.slot_valign("datetimepicker-time"),
+            Some(bashmenu_core::VAlign::Bottom)
+        );
+
+        // Verify CalendarWidget::render_aligned honors Top vs Bottom and Left vs Right
+        let styles = ResolvedThemeStyles::default();
+        let cal = CalendarWidget::new(DateValue::new(2026, 12, 29));
+        let slot = Rect::new(0, 0, 30, 11);
+        let mut buf_tl = Buffer::empty(slot);
+        cal.render_aligned(
+            slot,
+            &mut buf_tl,
+            &styles,
+            bashmenu_core::Align::Left,
+            bashmenu_core::VAlign::Top,
+            bashmenu_core::TextDir::Ltr,
+        );
+        assert_eq!(buf_tl[(0, 0)].symbol(), "<");
+
+        let mut buf_br = Buffer::empty(slot);
+        cal.render_aligned(
+            slot,
+            &mut buf_br,
+            &styles,
+            bashmenu_core::Align::Right,
+            bashmenu_core::VAlign::Bottom,
+            bashmenu_core::TextDir::Ltr,
+        );
+        // Dec 2026 has 5 week rows => 7 rows total; Bottom in height 11 starts at y = 4, Right in width 30 starts at x = 10
+        assert_eq!(buf_br[(10, 4)].symbol(), "<");
+
+        // Verify TimeWidget::render_aligned honors Bottom + Right
+        let tw = TimeWidget::new(TimeValue::new(13, 30, 0));
+        let mut buf_t = Buffer::empty(slot);
+        tw.render_aligned(
+            slot,
+            &mut buf_t,
+            &styles,
+            bashmenu_core::Align::Right,
+            bashmenu_core::VAlign::Bottom,
+            bashmenu_core::TextDir::Ltr,
+        );
+        // 5 rows tall in height 11 => starts at y = 6; row 10 has mode line right-aligned
+        let mode_row: String = (0..30).map(|x| buf_t[(x, 10)].symbol()).collect();
+        assert!(
+            mode_row.trim_start().starts_with("[12h]"),
+            "expected right-aligned mode line on bottom row 10, got {mode_row:?}"
+        );
+        assert!(
+            mode_row.ends_with("s:sec"),
+            "expected right-aligned mode line flush right, got {mode_row:?}"
+        );
     }
 }

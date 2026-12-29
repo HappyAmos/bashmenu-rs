@@ -216,11 +216,32 @@ impl CalendarWidget {
         }
     }
 
-    /// Renders the monthly calendar grid centered horizontally within `area`.
+    /// Renders the monthly calendar grid centered within `area`.
     ///
     /// Minimum recommended dimensions: `20` columns wide by `8` rows tall
     /// (1 header row + 1 weekday row + 6 day rows).
     pub fn render(&self, area: Rect, buf: &mut Buffer, styles: &ResolvedThemeStyles) {
+        self.render_aligned(
+            area,
+            buf,
+            styles,
+            bashmenu_core::Align::Center,
+            bashmenu_core::VAlign::Middle,
+            bashmenu_core::TextDir::Ltr,
+        );
+    }
+
+    /// Renders the monthly calendar grid within `area` honoring explicit
+    /// horizontal (`align`) and vertical (`valign`) placement.
+    pub fn render_aligned(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        styles: &ResolvedThemeStyles,
+        align: bashmenu_core::Align,
+        valign: bashmenu_core::VAlign,
+        dir: bashmenu_core::TextDir,
+    ) {
         let mut cache = self.hit_cache.borrow_mut();
         cache.last_area = area;
         cache.prev_month_rect = None;
@@ -231,6 +252,8 @@ impl CalendarWidget {
             return;
         }
 
+        let resolved_h = bashmenu_core::resolve_align(align, dir);
+
         // Compact fallback on very small terminals so the widget never blanks out
         if area.width < 20 || area.height < 8 {
             let fallback: String = self
@@ -239,8 +262,13 @@ impl CalendarWidget {
                 .chars()
                 .take(area.width as usize)
                 .collect();
-            let fx = area.x + area.width.saturating_sub(fallback.chars().count() as u16) / 2;
-            let fy = area.y + area.height / 2;
+            let fw = fallback.chars().count() as u16;
+            let fx = match resolved_h {
+                bashmenu_core::ResolvedAlign::Left => area.x,
+                bashmenu_core::ResolvedAlign::Center => area.x + area.width.saturating_sub(fw) / 2,
+                bashmenu_core::ResolvedAlign::Right => area.x + area.width.saturating_sub(fw),
+            };
+            let fy = area.y + bashmenu_core::valign_offset(valign, area.height, 1);
             let st = if self.focused {
                 styles.highlight.add_modifier(Modifier::BOLD)
             } else {
@@ -250,9 +278,18 @@ impl CalendarWidget {
             return;
         }
 
+        let offset = first_day_offset(self.selected.year, self.selected.month, self.first_weekday);
+        let dim = days_in_month(self.selected.year, self.selected.month);
+        let week_rows = (offset + dim).div_ceil(7) as u16;
+        let content_h = (2 + week_rows).min(area.height);
+
         let grid_w: u16 = 20;
-        let start_x = area.x + area.width.saturating_sub(grid_w) / 2;
-        let mut y = area.y;
+        let start_x = match resolved_h {
+            bashmenu_core::ResolvedAlign::Left => area.x,
+            bashmenu_core::ResolvedAlign::Center => area.x + area.width.saturating_sub(grid_w) / 2,
+            bashmenu_core::ResolvedAlign::Right => area.x + area.width.saturating_sub(grid_w),
+        };
+        let mut y = area.y + bashmenu_core::valign_offset(valign, area.height, content_h);
 
         // Row 0: Month / Year navigation header: `<  December 2026  >`
         let arrow_style = if self.focused {
@@ -293,8 +330,6 @@ impl CalendarWidget {
         y += 1;
 
         // Rows 2..8: 4..6-row day grid (optionally filling leading/trailing slots with dimmed adjacent-month days)
-        let offset = first_day_offset(self.selected.year, self.selected.month, self.first_weekday);
-        let dim = days_in_month(self.selected.year, self.selected.month);
         let total_cells = (offset + dim).div_ceil(7) * 7;
 
         // Guard 0001-01 and 9999-12 so adjacent-month spillover never underflows/overflows DateValue bounds.

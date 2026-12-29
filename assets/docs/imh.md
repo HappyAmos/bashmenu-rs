@@ -244,17 +244,34 @@ and form elements:
 - `<section id="..." title="...">` for multi-page navigation.
 - `<form>`, `<fieldset>`, `<row>`, `<col>`, alignment attributes, and
   `dir="rtl"` right-to-left layout support.
-- **Aligned & directional container blocks:** Multi-line
-  `<div align="left|center|right|start|end">...</div>`, `<center>...</center>`,
-  `<p align="...">...</p>`, and `<div dir="ltr|rtl">...</div>` (or
-  `<p dir="...">`) apply alignment and direction to all nested child blocks.
-  Nested `dir` containers preserve the outer `align` (for example,
-  `<div dir="rtl">` inside `<div align="center">` stays centered). Single-line
-  aligned containers wrapping interactive controls (such as
+- **Aligned & directional container blocks:** Multi-line and single-line
+  containers accept `align="left|center|right|start|end"` (`middle` aliases
+  `center`; `style="text-align: ..."` supported) and `dir="ltr|rtl"` on
+  `<div>`, `<p>`, `<center>` (defaults to `center`), `<blockquote>`, `<form>`
+  (preserving its `action` attribute, or inheriting an outer form's action),
+  `<header>`, `<footer>`, `<aside>`, `<nav>`, and `<main>`. Single-line aligned
+  headings (`<h1>`–`<h6>`) also accept `align` and `dir`. Multi-line
+  containers apply alignment and direction to nested child blocks, and nested
+  `dir` containers preserve the outer `align` (for example, `<div dir="rtl">`
+  inside `<div align="center">` stays centered). Single-line text wrappers such
+  as `<center>`, `<p align="...">`, and `<div align="...">` preserve inline
+  HTML tags inside them (such as `<spinner>`, `<b>`, `<i>`, and `<font>`).
+  Single-line aligned containers wrapping interactive controls (such as
   `<div align="center"><button type="ok">Go</button></div>`) and button rows
   inside aligned containers align left, center, or right accordingly. Fenced
   code blocks (`` ``` `` or `~~~`) inside multi-line containers do not skew
   nesting depth.
+- **`<row>` & `<col>` alignment:** `<row>` accepts `gap`, `stack-below` (alias
+  `stack_below`), `dir="ltr|rtl"`, `align`, and `valign="top|middle|bottom"`
+  (`center` aliases `middle`; `style="vertical-align: ..."` supported). `<col>`
+  accepts `width`, `align`, and `valign`. Side-by-side columns pad shorter
+  columns vertically relative to the tallest sibling (default `top`) and shift
+  focusable widget positions so keyboard scrolling and mouse clicks stay
+  accurate. Alignment on `<row>` and `<col>` stays scoped to that `<row>`'s
+  columns and never bleeds into nested `<row>` containers (each nested `<row>`
+  starts fresh unless it declares its own alignment). On narrow screens where
+  columns stack vertically, `valign` has no vertical slack to pad, while
+  `align` still applies.
 - **Inline loading spinners:** Both BBCode (`[spinner]`, `[spinner=<style>]`,
   `[spinner style="<style>"]`, and `[spinner=<style>]Label[/spinner]`; see
   [macros.md — BBCode](macros.md#bbcode)) and inline HTML (`<spinner>`,

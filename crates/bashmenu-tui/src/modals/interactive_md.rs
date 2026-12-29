@@ -1884,6 +1884,8 @@ impl InteractiveMarkdownModal {
                     MarkdownFormBlock::Row {
                         gap,
                         stack_below,
+                        align: row_align,
+                        valign: row_valign,
                         dir,
                         cols,
                     } => {
@@ -1897,14 +1899,20 @@ impl InteractiveMarkdownModal {
                             let row_start = base_row_offset + vrows.len();
                             let mut col_vrows_list: Vec<Vec<VirtualRow>> =
                                 Vec::with_capacity(cols.len());
+                            let mut col_focus_ranges: Vec<(usize, usize)> =
+                                Vec::with_capacity(cols.len());
                             for (col, &cw) in cols.iter().zip(col_ws.iter()) {
+                                let focus_start = focus_vrows.len();
                                 let mut cv = Vec::new();
+                                // Row/col alignment scopes strictly to this row's columns and does
+                                // not bleed from an outer <row> into nested <row> containers.
+                                let col_align = col.align.or(*row_align);
                                 build_vrows(
                                     modal,
                                     &col.children,
                                     cw,
                                     eff_dir,
-                                    inherited_align,
+                                    col_align,
                                     styles,
                                     counters,
                                     &mut cv,
@@ -1914,6 +1922,7 @@ impl InteractiveMarkdownModal {
                                 while matches!(cv.last(), Some(VirtualRow::Blank)) {
                                     cv.pop();
                                 }
+                                col_focus_ranges.push((focus_start, focus_vrows.len()));
                                 col_vrows_list.push(cv);
                             }
                             // Compute horizontal x offsets (mirrored right-to-left for RTL)
@@ -1932,8 +1941,37 @@ impl InteractiveMarkdownModal {
                                 }
                             }
                             let max_h = col_vrows_list.iter().map(|v| v.len()).max().unwrap_or(0);
+                            let mut padded_cols: Vec<Vec<VirtualRow>> =
+                                Vec::with_capacity(cols.len());
+                            for (idx, (col, mut cv)) in cols.iter().zip(col_vrows_list).enumerate()
+                            {
+                                let eff_valign = col
+                                    .valign
+                                    .or(*row_valign)
+                                    .unwrap_or(bashmenu_core::VAlign::Top);
+                                let top_pad = bashmenu_core::valign_offset(
+                                    eff_valign,
+                                    max_h.min(u16::MAX as usize) as u16,
+                                    cv.len().min(u16::MAX as usize) as u16,
+                                ) as usize;
+                                if top_pad > 0 {
+                                    // Shift all focusable virtual-row ranges emitted by this
+                                    // column so keyboard scrolling and hit-testing track the
+                                    // vertical alignment padding.
+                                    let (f_start, f_end) = col_focus_ranges[idx];
+                                    for entry in &mut focus_vrows[f_start..f_end] {
+                                        entry.1 += top_pad;
+                                        entry.2 += top_pad;
+                                    }
+                                    let mut padded = Vec::with_capacity(top_pad + cv.len());
+                                    padded.resize_with(top_pad, || VirtualRow::Blank);
+                                    padded.append(&mut cv);
+                                    cv = padded;
+                                }
+                                padded_cols.push(cv);
+                            }
                             let mut iterators: Vec<_> =
-                                col_vrows_list.into_iter().map(|v| v.into_iter()).collect();
+                                padded_cols.into_iter().map(|v| v.into_iter()).collect();
                             for _ in 0..max_h {
                                 let mut band = Vec::with_capacity(cols.len());
                                 for idx in 0..cols.len() {
@@ -1947,12 +1985,13 @@ impl InteractiveMarkdownModal {
                         } else {
                             // Narrow terminal: auto-stack columns vertically at full width
                             for col in cols {
+                                let col_align = col.align.or(*row_align);
                                 build_vrows(
                                     modal,
                                     &col.children,
                                     width,
                                     eff_dir,
-                                    inherited_align,
+                                    col_align,
                                     styles,
                                     counters,
                                     vrows,

@@ -1265,16 +1265,22 @@ fn build_interactive_form_modal(
             bashmenu_core::MarkdownFormBlock::Row {
                 gap,
                 stack_below,
+                align,
+                valign,
                 dir,
                 cols,
             } => bashmenu_core::MarkdownFormBlock::Row {
                 gap,
                 stack_below,
+                align,
+                valign,
                 dir,
                 cols: cols
                     .into_iter()
                     .map(|col| bashmenu_core::ColumnBlock {
                         width: col.width,
+                        align: col.align,
+                        valign: col.valign,
                         children: col
                             .children
                             .into_iter()

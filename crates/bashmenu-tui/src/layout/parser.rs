@@ -5,7 +5,9 @@ use super::ast::{
     LayoutTemplate, OverflowMode, Padding, RowTemplate, ScrollMode, SectionBorder,
     SectionBorderStyle, SectionDef, SectionKind, SizeSpec,
 };
-use bashmenu_core::{extract_html_align, extract_html_dir, html_attr, tokenize_html, HtmlToken};
+use bashmenu_core::{
+    extract_html_align, extract_html_dir, extract_html_valign, html_attr, tokenize_html, HtmlToken,
+};
 use std::fmt;
 
 /// Compiled-in primary menu layout used as the immutable built-in fallback.
@@ -407,6 +409,8 @@ pub fn parse_layout_template_with_dirs(
                                     colspan: 1,
                                     width: SizeSpec::Flex(1),
                                     align: sec.align.unwrap_or_default(),
+                                    align_explicit: sec.align.is_some(),
+                                    valign: sec.valign,
                                     overflow: block_overflow.unwrap_or(OverflowMode::Wrap),
                                     token: sec.token.clone(),
                                     static_text: Some(static_text),
@@ -455,6 +459,25 @@ pub fn parse_layout_template_with_dirs(
                                 }],
                                 ..RowTemplate::default()
                             });
+                        }
+                    }
+                }
+                // Propagate container align/valign to direct child cells that
+                // omitted them, without touching nested child sections (`cell.children`).
+                if let SectionKind::TableBody(rows) = &mut sec.kind {
+                    for row in rows.iter_mut() {
+                        let row_eff_align = row.align.or(sec.align);
+                        let row_eff_valign = row.valign.or(sec.valign);
+                        for cell in row.cells.iter_mut() {
+                            if !cell.align_explicit {
+                                if let Some(a) = row_eff_align {
+                                    cell.align = a;
+                                    cell.align_explicit = true;
+                                }
+                            }
+                            if cell.valign.is_none() {
+                                cell.valign = row_eff_valign;
+                            }
                         }
                     }
                 }
@@ -514,6 +537,7 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(a) = extract_html_align(&attrs) {
                         body.align = a;
                     }
+                    body.valign = extract_html_valign(&attrs);
                     body.title = non_empty_attr(&attrs, "title");
                     body.tint = parse_tint_percent(
                         html_attr(&attrs, "tint").or_else(|| html_attr(&attrs, "tint-opacity")),
@@ -563,6 +587,7 @@ pub fn parse_layout_template_with_dirs(
                         border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
+                        valign: extract_html_valign(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                         tint: parse_tint_percent(
@@ -607,6 +632,7 @@ pub fn parse_layout_template_with_dirs(
                         border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
                         align: extract_html_align(&attrs),
+                        valign: extract_html_valign(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token"),
                         tint: parse_tint_percent(
@@ -649,6 +675,7 @@ pub fn parse_layout_template_with_dirs(
                             border: parse_section_border_attr(&attrs, &tag)?,
                             padding: parse_padding_attr(&attrs, &tag)?,
                             align: extract_html_align(&attrs),
+                            valign: extract_html_valign(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: non_empty_attr(&attrs, "token"),
                             tint: parse_tint_percent(
@@ -671,6 +698,8 @@ pub fn parse_layout_template_with_dirs(
                             tint_color: None,
                             tint_id: None,
                             padding: Padding::default(),
+                            align: extract_html_align(&attrs),
+                            valign: extract_html_valign(&attrs),
                             cells: Vec::new(),
                         });
                     }
@@ -697,6 +726,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: None,
+                            valign: None,
                             data_if: None,
                             token: None,
                             tint: None,
@@ -718,6 +748,8 @@ pub fn parse_layout_template_with_dirs(
                         tint_color: non_empty_attr(&attrs, "tint-color"),
                         tint_id: None,
                         padding: parse_padding_attr(&attrs, "tr")?,
+                        align: extract_html_align(&attrs),
+                        valign: extract_html_valign(&attrs),
                         cells: Vec::new(),
                     };
                     if !self_closing {
@@ -728,6 +760,7 @@ pub fn parse_layout_template_with_dirs(
                     let Some(frame) = stack.last_mut() else {
                         continue;
                     };
+                    let td_align = extract_html_align(&attrs);
                     let cell = CellDef {
                         id: non_empty_attr(&attrs, "id"),
                         slot: non_empty_attr(&attrs, "data-slot"),
@@ -740,7 +773,9 @@ pub fn parse_layout_template_with_dirs(
                             html_attr(&attrs, "flex"),
                         ),
                         max_width: parse_optional_size(html_attr(&attrs, "max-width")),
-                        align: extract_html_align(&attrs).unwrap_or_default(),
+                        align: td_align.unwrap_or_default(),
+                        align_explicit: td_align.is_some(),
+                        valign: extract_html_valign(&attrs),
                         overflow: parse_overflow(html_attr(&attrs, "overflow")),
                         priority_high: html_attr(&attrs, "priority")
                             .is_some_and(|p| p.trim().eq_ignore_ascii_case("high")),
@@ -846,6 +881,7 @@ pub fn parse_layout_template_with_dirs(
                         parse_size_spec(html_attr(&attrs, "height"), html_attr(&attrs, "flex"));
                     let obj_max_w = parse_optional_size(html_attr(&attrs, "max-width"));
                     let obj_align = extract_html_align(&attrs);
+                    let obj_valign = extract_html_valign(&attrs);
                     let obj_overflow = parse_overflow(html_attr(&attrs, "overflow"));
                     let obj_data_if = non_empty_attr(&attrs, "data-if");
                     let obj_token = non_empty_attr(&attrs, "token")
@@ -927,6 +963,10 @@ pub fn parse_layout_template_with_dirs(
                             }
                             if let Some(a) = obj_align {
                                 cell.align = a;
+                                cell.align_explicit = true;
+                            }
+                            if let Some(v) = obj_valign {
+                                cell.valign = Some(v);
                             }
                             if cell.overflow == OverflowMode::Truncate
                                 && obj_overflow != OverflowMode::Truncate
@@ -979,6 +1019,8 @@ pub fn parse_layout_template_with_dirs(
                                 },
                                 max_width: obj_max_w,
                                 align: obj_align.unwrap_or_default(),
+                                align_explicit: obj_align.is_some(),
+                                valign: obj_valign,
                                 overflow: obj_overflow,
                                 data_if: obj_data_if.clone(),
                                 token: obj_token.clone(),
@@ -1012,6 +1054,7 @@ pub fn parse_layout_template_with_dirs(
                                 border: SectionBorder::None,
                                 padding: Padding::default(),
                                 align: obj_align,
+                                valign: obj_valign,
                                 data_if: obj_data_if,
                                 token: obj_token,
                                 tint: None,
@@ -1035,6 +1078,8 @@ pub fn parse_layout_template_with_dirs(
                             },
                             max_width: obj_max_w,
                             align: obj_align.unwrap_or_default(),
+                            align_explicit: obj_align.is_some(),
+                            valign: obj_valign,
                             overflow: obj_overflow,
                             data_if: obj_data_if.clone(),
                             token: obj_token.clone(),
@@ -1068,6 +1113,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: obj_align,
+                            valign: obj_valign,
                             data_if: obj_data_if,
                             token: obj_token,
                             tint: obj_tint,
@@ -1088,6 +1134,9 @@ pub fn parse_layout_template_with_dirs(
                     if let Some(cell) = frame.current_cell.as_mut() {
                         if cell.children.is_empty() && frame.cell_text_buf.trim().is_empty() {
                             cell.hr = Some(hr);
+                            if let Some(v) = extract_html_valign(&attrs) {
+                                cell.valign = Some(v);
+                            }
                         } else {
                             let tok = non_empty_attr(&attrs, "token");
                             cell.children.push(SectionDef {
@@ -1114,6 +1163,7 @@ pub fn parse_layout_template_with_dirs(
                                 border: SectionBorder::None,
                                 padding: Padding::default(),
                                 align: None,
+                                valign: extract_html_valign(&attrs),
                                 data_if: non_empty_attr(&attrs, "data-if"),
                                 token: tok,
                                 tint: None,
@@ -1133,6 +1183,7 @@ pub fn parse_layout_template_with_dirs(
                                     colspan: 1,
                                     width: SizeSpec::Flex(1),
                                     token: tok.clone(),
+                                    valign: extract_html_valign(&attrs),
                                     hr: Some(hr),
                                     ..CellDef::default()
                                 }],
@@ -1149,6 +1200,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: None,
+                            valign: extract_html_valign(&attrs),
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: tok,
                             tint: None,
@@ -1177,6 +1229,7 @@ pub fn parse_layout_template_with_dirs(
                             border: SectionBorder::None,
                             padding: Padding::default(),
                             align: None,
+                            valign: None,
                             data_if: non_empty_attr(&attrs, "data-if"),
                             token: None,
                             tint: None,
@@ -1264,7 +1317,14 @@ pub fn parse_layout_template_with_dirs(
                             .and_then(|v| v.trim().parse::<usize>().ok()),
                         border: parse_section_border_attr(&attrs, &tag)?,
                         padding: parse_padding_attr(&attrs, &tag)?,
-                        align: extract_html_align(&attrs),
+                        align: extract_html_align(&attrs).or_else(|| {
+                            if other_tag == "center" {
+                                Some(bashmenu_core::Align::Center)
+                            } else {
+                                None
+                            }
+                        }),
+                        valign: extract_html_valign(&attrs),
                         data_if: non_empty_attr(&attrs, "data-if"),
                         token: non_empty_attr(&attrs, "token").or(default_tok),
                         tint: parse_tint_percent(
@@ -1591,6 +1651,7 @@ pub fn parse_plugin_fragment(
     let mut p_buf = String::new();
     let mut p_token: Option<String> = None;
     let mut p_align: Option<bashmenu_core::Align> = None;
+    let mut p_valign: Option<bashmenu_core::VAlign> = None;
     let mut p_overflow: Option<OverflowMode> = None;
     let mut p_font: Option<String> = None;
     let mut font_tag_stack: Vec<bool> = Vec::new();
@@ -1720,6 +1781,7 @@ pub fn parse_plugin_fragment(
                         p_token = non_empty_attr(&attrs, "token")
                             .or_else(|| non_empty_attr(&attrs, "color-token"));
                         p_align = extract_html_align(&attrs);
+                        p_valign = extract_html_valign(&attrs);
                         p_overflow = parse_overflow_opt(html_attr(&attrs, "overflow"));
                         p_font = html_attr(&attrs, "font")
                             .or_else(|| html_attr(&attrs, "unicode-font"))
@@ -1749,12 +1811,15 @@ pub fn parse_plugin_fragment(
                             Some(f) => format!("[font={f}]{trimmed}[/font]"),
                             None => trimmed.to_string(),
                         };
+                        let cell_align = p_align.take();
                         rows.push(RowTemplate {
                             cells: vec![CellDef {
                                 static_text: Some(static_text),
                                 width: SizeSpec::Flex(1),
                                 token: p_token.take(),
-                                align: p_align.take().unwrap_or_default(),
+                                align: cell_align.unwrap_or_default(),
+                                align_explicit: cell_align.is_some(),
+                                valign: p_valign.take(),
                                 overflow: p_overflow
                                     .take()
                                     .or(div_overflow)
@@ -1766,6 +1831,7 @@ pub fn parse_plugin_fragment(
                     } else {
                         p_token = None;
                         p_align = None;
+                        p_valign = None;
                         p_overflow = None;
                     }
                     p_buf.clear();
@@ -1782,12 +1848,15 @@ pub fn parse_plugin_fragment(
                                 Some(f) => format!("[font={f}]{trimmed}[/font]"),
                                 None => trimmed.to_string(),
                             };
+                            let cell_align = p_align.take();
                             rows.push(RowTemplate {
                                 cells: vec![CellDef {
                                     static_text: Some(static_text),
                                     width: SizeSpec::Flex(1),
                                     token: p_token.take(),
-                                    align: p_align.take().unwrap_or_default(),
+                                    align: cell_align.unwrap_or_default(),
+                                    align_explicit: cell_align.is_some(),
+                                    valign: p_valign.take(),
                                     overflow: p_overflow
                                         .take()
                                         .or(div_overflow)
@@ -1799,6 +1868,7 @@ pub fn parse_plugin_fragment(
                         } else {
                             p_token = None;
                             p_align = None;
+                            p_valign = None;
                             p_overflow = None;
                         }
                         p_buf.clear();
@@ -1840,6 +1910,7 @@ pub fn parse_plugin_fragment(
     let max_height = parse_optional_size(html_attr(&raw_attr_pairs, "max-height"));
     let border = parse_section_border(html_attr(&raw_attr_pairs, "border"));
     let align = extract_html_align(&raw_attr_pairs);
+    let valign = extract_html_valign(&raw_attr_pairs);
     let data_if = non_empty_attr(&raw_attr_pairs, "data-if");
     let token = non_empty_attr(&raw_attr_pairs, "token")
         .or_else(|| non_empty_attr(&raw_attr_pairs, "color-token"));
@@ -1862,6 +1933,7 @@ pub fn parse_plugin_fragment(
         border,
         padding: parse_padding_attr(&raw_attr_pairs, "plugin").unwrap_or_default(),
         align,
+        valign,
         data_if,
         token,
         tint,
@@ -1906,6 +1978,9 @@ fn apply_plugin_attr_overrides(sec: &mut SectionDef, attrs: &[(String, String)])
     }
     if let Some(a) = extract_html_align(attrs) {
         sec.align = Some(a);
+    }
+    if let Some(v) = extract_html_valign(attrs) {
+        sec.valign = Some(v);
     }
     if let Some(v) = non_empty_attr(attrs, "data-if") {
         sec.data_if = Some(v);
