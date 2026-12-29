@@ -629,10 +629,10 @@ Collapse or expand collapsible token tree category nodes (Theme:, Layouts:, Widg
 Jump to first/last visible row or scroll by 5 rows.
 .TP
 .B ENTER, SPACE
-Toggle selected category node (or \fBTinted (N):\fR / \fB<clock-id>\fR / \fB<plugin-id>\fR sub-group), toggle boolean options (such as \fBTint Borders\fR), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBFormat\fR, \fBSeconds\fR, \fBBlink\fR, \fBFont\fR, \fBDate\fR, \fBAlign\fR, \fBColor Token\fR) or open the inline input modal for \fBTimezone\fR, edit \fBWidgets:\fR plugin attributes (Color Picker for \fBtint-color\fR, preset cycling for \fBtint\fR/\fBtint-borders\fR/\fBtoken\fR/\fBalign\fR/\fBborder\fR, input modal for other attributes such as \fBheight\fR or \fBrefresh\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
+Toggle selected category node (or \fBTinted (N):\fR / \fB<clock-id>\fR / \fB<plugin-id>\fR sub-group), toggle boolean options (such as \fBTint Borders\fR) or \fBBackground Renderer\fR (\fBFull Pixel\fR / \fBANSI\fR on \fBImage\fR and \fBGradient\fR themes), cycle \fB<id> Opacity\fR presets or \fB<id> Borders\fR (\fBauto\fR/\fBfalse\fR/\fBtrue\fR), cycle \fBWidgets:\fR clock overrides (\fBFormat\fR, \fBSeconds\fR, \fBBlink\fR, \fBFont\fR, \fBDate\fR, \fBAlign\fR, \fBColor Token\fR) or open the inline input modal for \fBTimezone\fR, edit \fBWidgets:\fR plugin attributes (Color Picker for \fBtint-color\fR, preset cycling for \fBtint\fR/\fBtint-borders\fR/\fBtoken\fR/\fBalign\fR/\fBborder\fR, input modal for other attributes such as \fBheight\fR or \fBrefresh\fR), or open the 256-color/TrueColor, CP437 character, or wallpaper file picker for the focused token (edits base palette on Tab 1 or active activity overrides on Tabs 2-7).
 .TP
 .B +, =, -, _
-Step the selected \fB<id> Opacity\fR tint entry up (\fB+\fR/\fB=\fR) or down (\fB-\fR/\fB_\fR) by 5 percentage points.
+Step the selected \fB<id> Opacity\fR tint entry up (\fB+\fR/\fB=\fR) or down (\fB-\fR/\fB_\fR) by 5 percentage points, or toggle \fBBackground Renderer\fR between \fBFull Pixel\fR and \fBANSI\fR.
 .TP
 .B [, ]
 Cycle to previous or next theme (alphabetically sorted).
@@ -644,7 +644,7 @@ Open interactive Theme Selector modal to choose a theme to edit.
 Cycle or jump between live activity preview tabs (1 Menu, 2 Text Editor, 3 Popup Modals, 4 Menu Editor, 5 Toast Notifications, 6 Theme Editor, 7 Shortcuts Editor, 8 Syntax), switching which activity receives color edits.
 .TP
 .B F4, b
-Open Background Wallpaper Configuration modal (Image, Opacity, Scaling, Mode, Clustering, Quantization).
+Open Background Wallpaper Configuration modal (Image, Opacity, Scaling, Mode, Clustering, Quantization; preserves any existing \fBbackground.renderer\fR setting).
 .TP
 .B F5
 Auto-derive harmonious 256-color palette (including plugin text color) from the configured wallpaper image.
@@ -656,7 +656,7 @@ Create a new theme using the monochrome base palette.
 Rename current theme inline.
 .TP
 .B F8, Delete
-Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when a Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) or \fBWidgets:\fR clock/plugin entry is focused, Delete resets it to its layout or theme default (removing empty \fBwidget-clocks:\fR / \fBwidget-plugins:\fR entries automatically).
+Delete current theme from bashmenu.themes (prompts confirmation); on activity tabs 2-7, pressing Delete or Backspace on a color token resets it to -1 (Inherit from main menu); when \fBBackground Renderer\fR is focused, Delete or Backspace resets only \fBrenderer\fR to \fBFull Pixel\fR without removing the wallpaper or gradient; when another Wallpaper token is focused, Delete or Backspace removes the wallpaper; when the Indicator token is focused, Delete resets the indicator to '> '; when \fBTint Borders\fR is focused, Delete resets it to \fBtrue\fR; when a \fBTinted\fR entry (\fB<id> Opacity\fR, \fB<id> Color\fR, or \fB<id> Borders\fR) or \fBWidgets:\fR clock/plugin entry is focused, Delete resets it to its layout or theme default (removing empty \fBwidget-clocks:\fR / \fBwidget-plugins:\fR entries automatically).
 .TP
 .B Ctrl+S
 Save theme directly to bashmenu.themes (prompts Save As only if untitled).
@@ -1691,6 +1691,9 @@ Image scaling mode: "cover" (maintains aspect ratio, auto-cropping), "stretch" (
 .B mode
 Glyph rendering mode: "halfblock" (default), "quarterblock" (alias "quadrant"), or "auto".
 .TP
+.B renderer
+Background renderer preference: "pixel", "ansi", or "auto" (case/whitespace-insensitive; validated by \fBymlcheck\fR). Omitted, "auto", or "pixel" uses full-pixel rendering (Kitty Graphics Protocol or \fI/dev/fb0 -i\fR) when supported, falling back to ANSI character-cell rendering. "ansi" locks the wallpaper or gradient to ANSI block rendering even on full-pixel-capable terminals (preserving dither/halftone/scanline character aesthetics). Non-empty \fIsettings.background.renderer\fR overrides theme \fIbackground.renderer\fR.
+.TP
 .B clustering
 Integer delta threshold between 0 and 128 (default: 0). Default 0 preserves full photographic fidelity and gradients without horizontal run-length streaking. Values above 0 merge neighboring spans for high-latency connections.
 .TP
@@ -1708,8 +1711,10 @@ modals, toasts, and highlight bars stay solid and opaque on top. Wallpapers
 are cached per terminal size, pixel dimensions, theme background, and
 wallpaper config, re-synced automatically after terminal resize or maximize, and
 are cleared automatically on suspend or exit. Set
-\fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR to opt out and fall back to Unicode
-half-block or quarter-block rendering.
+\fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR to opt out globally, or set
+\fBrenderer: ansi\fR in a theme's or \fIsettings.background\fR config to lock
+that wallpaper or gradient to Unicode half-block or quarter-block rendering
+(clearing any previously active pixel wallpaper).
 .SH MODULARITY & PLUGINS
 .SS Dynamic Block Injection
 The inject_block type installs templates inside profile files (e.g. .bashrc).
@@ -1736,7 +1741,7 @@ HA Bash Menu runs background plugin scripts asynchronously via self-contained pl
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBvalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBfont\fR/\fBunicode-font\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR (including \fBalign\fR and \fBvalign\fR), plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults (theme \fBwidget-plugins.<id>.align\fR overrides all child alignment, while HTML section-level \fBalign\fR and \fBvalign\fR are inherited only by direct child cells left unset, preserving explicit child values; \fBvalign\fR is HTML-only). Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, \fIsys-alerts\fR, \fIgh-actions\fR, and \fIcalendar\fR (hourly \fIrefresh="3600"\fR, \fIdata-start="sun"\fR/\fIsun,mon\fR, \fIdata-weeks="false"\fR/\fItrue,false\fR, zero \fBcal\fR/\fBncal\fR dependency with \fBpython3\fR or portable \fBdate\fR + \fBawk\fR fallback and ISO-8601 week numbers; month title right-padded to grid width 20 or 24 for symmetric centered/right alignment).
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBvalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBfont\fR/\fBunicode-font\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR (including \fBalign\fR and \fBvalign\fR), plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults (theme \fBwidget-plugins.<id>.align\fR overrides all child alignment, while HTML section-level \fBalign\fR and \fBvalign\fR are inherited only by direct child cells left unset, preserving explicit child values; \fBvalign\fR is HTML-only). Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR (default \fIdata-note=""\fR lists note titles up to \fIdata-limit="4"\fR/\fI1..20\fR with \fI+<N> more…\fR, pinning titles starting with \fB#\fR at the top with \fB★\fR while \fB#\fR elsewhere stays unpinned; \fIdata-sort="alpha"\fR/\fIalpha,created,modified\fR via \fB--sort\fR or \fBBASHMENU_PLUGIN_SORT\fR/\fBBASHMENU_NOTES_DIGEST_SORT\fR sorts groups alphanumerically or newest-first by optional UTC ISO-8601 \fIcreated:\fR/\fImodified:\fR YAML fields not yet written automatically by Rust \fInotebook.rs\fR; explicit \fB--note NAME\fR/\fIdata-note="NAME"\fR preserves single-note checklist digest mode), \fIsys-alerts\fR, \fIgh-actions\fR, and \fIcalendar\fR (hourly \fIrefresh="3600"\fR, \fIdata-start="sun"\fR/\fIsun,mon\fR, \fIdata-weeks="false"\fR/\fItrue,false\fR, zero \fBcal\fR/\fBncal\fR dependency with \fBpython3\fR or portable \fBdate\fR + \fBawk\fR fallback and ISO-8601 week numbers; month title right-padded to grid width 20 or 24 for symmetric centered/right alignment).
 .IP \(bu 2
 .B Plugin Variables (data-* & data-*-valid):
 Plugin fragments may declare configurable variables via HTML5 \fBdata-<name>="<default>"\fR attributes on their root \fB<div>\fR (excluding \fBdata-if\fR). Resolved values (precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR > \fB<div>\fR) are delivered to scripts both via POSIX-shell-quoted \fB{var:<name>}\fR placeholders inside \fB{plugin:...}\fR and as \fBBASHMENU_PLUGIN_<UPPER_SNAKE>\fR environment variables, with immediate cache invalidation when a variable changes. Optional sibling \fBdata-<name>-valid="..."\fR metadata attributes declare choice lists (e.g. \fBcpu,mem\fR or \fBcpu:CPU %,mem:Memory %\fR -> RadioModal + inline stepping) or integer/float ranges (e.g. \fB1..20\fR, \fB0..100:5\fR, \fB0.0..1.0\fR -> inline \fB[-]\fR/\fB[+]\fR steppers + range-validated input) and are hidden from the \fBthemeedit\fR sidebar, \fI(N)\fR badge count, and runtime environment.

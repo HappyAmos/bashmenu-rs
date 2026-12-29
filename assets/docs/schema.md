@@ -380,6 +380,7 @@ and the HTML fragment's `<div>` defaults at render and execution time.
 | `clustering` | uint | `0` | Horizontal delta threshold (`0..128`). |
 | `quantization` | uint | `1` | Color channel quantization (`>= 1`). |
 | `mode` | string | `"halfblock"` | `"halfblock"`, `"quarterblock"` (alias `"quadrant"`), or `"auto"`. |
+| `renderer` | string | `None` (full pixel) | `"pixel"`, `"ansi"`, or `"auto"` (case/whitespace-insensitive). Omitted/`"auto"`/`"pixel"` uses full-pixel rendering (Kitty Graphics Protocol or `/dev/fb0 -i`) when supported, falling back to ANSI block cells. `"ansi"` locks the wallpaper or gradient to ANSI character-cell rendering even on full-pixel-capable terminals (preserving dither/halftone/scanline aesthetics). Non-empty `settings.background.renderer` overrides theme `background.renderer`. |
 
 #### `gradient` (`GradientConfig`) Keys
 
@@ -629,6 +630,14 @@ notebook:
 | `<Note Title>.format` | string | `"markdown"` | Note format. |
 | `<Note Title>.icon` | string | — | Optional leading icon/glyph. |
 | `<Note Title>.content` | string | `""` | Multi-line note body. |
+| `<Note Title>.created` | string | — | Optional UTC ISO-8601 timestamp read by `notes-digest --sort created` (not yet written automatically by `notebook.rs`). |
+| `<Note Title>.modified` | string | — | Optional UTC ISO-8601 timestamp read by `notes-digest --sort modified` (not yet written automatically by `notebook.rs`). |
+
+Titles starting with `#` are pinned to the top by the `notes-digest` plugin
+(with `#` and following whitespace stripped for display; `#` elsewhere stays
+unpinned). Optional `created` and `modified` UTC ISO-8601 fields are read by
+`notes-digest` for `--sort created|modified` (`notebook.rs` does not yet write
+these fields automatically).
 
 ---
 

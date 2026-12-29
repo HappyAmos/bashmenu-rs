@@ -678,8 +678,9 @@ quarter-block characters.
   automatically after terminal resize or maximize, and cleared automatically
   when suspending for child commands or exiting.
 - **Opt-out:** Export `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to disable Kitty
-  Graphics rendering and fall back to Unicode half-block or quarter-block
-  wallpapers.
+  Graphics rendering globally, or set `renderer: ansi` under a theme's or
+  `settings.background` config to lock that wallpaper or gradient to ANSI
+  half-block or quarter-block rendering (clearing any active pixel image).
 
 ---
 

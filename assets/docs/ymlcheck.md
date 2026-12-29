@@ -85,6 +85,8 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
     boolean aliases `1`, `0`, `yes`, `no`, `on`, `off`).
   - **`settings.framebuffer_font`:** Must be a non-empty string (`auto`,
     `none`, a font filename, or a `.ttf`/`.otf` path).
+  - **`settings.background.renderer`:** Accepts `pixel`, `ansi`, or `auto`
+    (case- and whitespace-insensitive).
   - **Speed settings:** `transition_speed` and `modal_animation_speed`
     accept `fast`, `normal`, `slow`, `quick`, `medium`, `default`, or any
     positive integer ms (`> 0`). `marquee_speed` accepts `fast`, `normal`,
@@ -96,10 +98,11 @@ that begin with a `bashmenu --imh`/`--imarkdown`/`--ihtml` shebang or declare
   `radio` `key` or `action`, and `inject_block` `template` and `target` fields.
 - **`-t` / `--themes`:** Checks `bashmenu.themes` for valid `256`, `16`,
   and `8` color tiers, valid base and activity-override token names, color
-  ranges, `window` border keys, `toast.style`, `widget-clocks.<id>` settings
-  (`format`, `font` including `system`, `align`, `color-token`, `timezone`,
-  `label`, `show-timezone`, and `label-pos`), and `widget-plugins.<id>`
-  attributes (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
+  ranges, `window` border keys, `background.renderer` (`pixel`, `ansi`, or
+  `auto`), `toast.style`, `widget-clocks.<id>` settings (`format`, `font`
+  including `system`, `align`, `color-token`, `timezone`, `label`,
+  `show-timezone`, and `label-pos`), and `widget-plugins.<id>` attributes
+  (`token`/`color-token`/`active-token`, `tint`/`tint-opacity`,
   `tint-borders`, `refresh`, and `align`).
 - **`-s` / `--shortcuts`:** Checks `shortcuts.yml` structure, validates
   `leader_key` and shortcut key specifications against reserved-key rules,

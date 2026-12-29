@@ -256,6 +256,8 @@ primary signature slot (listed first below):
     terminals (`Kitty`, `Ghostty`, `WezTerm` — baked into the uploaded PNG with
     automatic cache invalidation) and in **Linux `/dev/fb0` image mode**
     (`-i` / `--image` — blended directly onto the framebuffer wallpaper slice).
+    Themes locked to `renderer: ansi` skip full-pixel transparency and tinting,
+    compositing tinted ANSI block cells directly instead.
   - **Without wallpaper:** Blends `theme.background` toward `tint-color` by
     `tint`% on non-highlighted cells (including when `/dev/fb0` image mode has
     no wallpaper image) so solid-background themes can shade panels. Omitting

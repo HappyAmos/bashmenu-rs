@@ -434,7 +434,9 @@ the TUI text layer:
   background, and wallpaper config, automatically re-synced after terminal
   resize or maximize, and cleared automatically on suspend or exit.
 - **Opt-out:** Set `BASHMENU_KITTY_GRAPHICS_DISABLE=1` to fall back to
-  Unicode half-block or quarter-block rendering.
+  Unicode half-block or quarter-block rendering globally, or set
+  `renderer: ansi` in `background` (`bashmenu.themes` or `bashmenu.yml`) to
+  lock a theme to ANSI block rendering on full-pixel-capable terminals.
 
 ### Inline Images in `bmpager` (Kitty Graphics Protocol)
 
