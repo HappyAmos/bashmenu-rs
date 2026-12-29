@@ -72,9 +72,11 @@ translations, provide feedback, etc.
 - **Interactive Companion Tool Suite (9 binaries):**
   - `bashmenu` (`bm`): Main interactive menu system with nested submenus. Also
     acts as the engine for interactive Markdown/HTML.
-  - `bm-kitty`: Standalone Kitty Graphics Protocol terminal wrapper for bare
-    Linux TTYs (`/dev/fb0`), with zero-overhead passthrough in Kitty, Ghostty,
-    and WezTerm.
+  - `bm-kitty`: Standalone `/dev/fb0` framebuffer terminal emulator (defaults
+    to interactive `$SHELL` with scrollback, visible cursor, alt-screen image
+    isolation, and global `shortcuts.yml` leader-key chords) and transparent
+    Unix desktop/SSH PTY shortcut proxy preserving host `TERM`/`TERM_PROGRAM`
+    and size while intercepting legacy and CSI-u `Ctrl+Space` chords.
   - `menuedit`: Visual menu tree editor with add/edit/delete/move actions and
     type mutation.
   - `shortcutedit`: Visual keyboard shortcuts and leader chord editor.
@@ -82,11 +84,12 @@ translations, provide feedback, etc.
     CP437 ASCII picker, and split-screen live preview.
   - `bashedit`: Terminal text editor with universal clipboard, limited syntax
     highlighting, and auto-indent.
-  - `bmpager`: Terminal pager with Markdown/HTML parsing, code block framing,
-    hyperlinks, inline image support (full-resolution PNGs in Kitty, Ghostty,
-    and WezTerm, plus single-pass `/dev/fb0` pixel PNGs on Linux consoles and
-    Unicode half-block fallback for PNG, JPEG, WebP, animated GIF, SVG/SVGZ,
-    and opt-in `--remote-images`), soft word wrap, and editing shortcuts.
+  - `bmpager`: Terminal pager with Markdown/HTML parsing, 25 Unicode font tags,
+    multi-line `<br/>` table cells, code block framing, hyperlinks, inline
+    image support (full-resolution PNGs in Kitty, Ghostty, and WezTerm, plus
+    single-pass `/dev/fb0` pixel PNGs on Linux consoles and Unicode half-block
+    fallback for PNG, JPEG, WebP, animated GIF, SVG/SVGZ, and opt-in
+    `--remote-images`), soft word wrap, and editing shortcuts.
   - `cheat`: CLI Markdown cheatsheet search engine and viewer.
   - `ymlcheck`: Stand-alone YAML schema validator and configuration linter.
 
@@ -99,8 +102,8 @@ translations, provide feedback, etc.
 Install the latest stable release on Linux or macOS with `get.sh`:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL 
-https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
 ```
 
 **Nightly / Development (rolling pre-release):**
@@ -139,7 +142,7 @@ network or CDN errors), verifies the SHA-256 checksum, and runs
 testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
 `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
-`--overwrite`, or `-y` via `sh -s -- ...`:
+`--update-fonts`, `--overwrite`, or `-y` via `sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -189,13 +192,14 @@ bm --update --update-version v0.1.16
 bm --update --merge
 bm --update --update-menu
 
-# Apply staged upstream script, layout, plugin, template, or IMH updates (.bak
-# saved for modified or untracked local copies)
+# Apply staged upstream script, layout, plugin, template, IMH, or font updates
+# (.bak saved for modified or untracked local copies)
 bm --update --update-scripts
 bm --update --update-layouts
 bm --update --update-plugins
 bm --update --update-templates
 bm --update --update-imh
+bm --update --update-fonts
 
 # Force pre-built binaries even when a local git-clone install is detected
 bm --update --force-binary
@@ -212,12 +216,12 @@ How `bm --update` detects your install source:
   or `mode=source`). For `mode=git`, `bm --update` runs `git pull --ff-only` in
   `repo_dir` and rebuilds with `./install.sh --binaries-only` (or `--merge` /
   `--update-menu` if passed, alongside any `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, `--update-templates`, or
-  `--update-imh` flags). Pass `--force-binary` to switch to pre-built release
-  binaries instead (for example, `bm --update --testing --force-binary`
+  `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+  or `--update-fonts` flags). Pass `--force-binary` to switch to pre-built
+  release binaries instead (for example, `bm --update --testing --force-binary`
   fetches `get.sh` from `exp`, while `--nightly` fetches from `dev` and
   `--weekly`/`--stable` fetches from `main`). Note that `scripts/`,
-  `layouts/`, `plugins/`, `templates/`, and `imh/` always sync
+  `layouts/`, `plugins/`, `templates/`, `imh/`, and `fonts/` always sync
   non-destructively via `.upstream-hashes` and `.updates/` staging even during
   `--binaries-only`.
 
@@ -237,9 +241,9 @@ Prerequisites:
   - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
   - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
 - Many bundled scripts and plugins declare runtime tool requirements via
-  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `gh`, `git`, and `jq`);
-  `install.sh` checks them automatically and offers to install missing ones
-  individually via your system package manager.
+  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `date`, `gh`, `git`,
+  and `jq`); `install.sh` checks them automatically and offers to install
+  missing ones individually via your system package manager.
 
 ```bash
 git clone https://github.com/HappyAmos/bashmenu-rs.git
@@ -287,7 +291,7 @@ If you installed the `.deb` package, remove it with
 
 ## Quick Start
 
-Launch the main menu, built-in calculator, or clock/timer:
+Launch the main menu, built-in calculator, clock/timer, or date/time pickers:
 ```bash
 bashmenu
 # or using the quick shortcut:
@@ -298,7 +302,19 @@ bm --calc
 
 # launch the built-in Clock, Stopwatch, and Countdown Timer directly:
 bm --clock
+
+# launch modular date/time pickers (clean stdout; exit 1 on cancel):
+selected_date=$(bm --date-picker --monday-first)
+selected_time=$(bm --time-picker --24h --seconds)
+selected_dt=$(bm --datetime-picker)
 ```
+
+The built-in date/time pickers (`--date-picker`, `--time-picker`,
+`--datetime-picker`, plus `--24h`, `--seconds`, and `--monday-first`) default
+to 12-hour AM/PM (`hh:mm AM/PM`), Sunday-first weeks, and no seconds. They draw
+the TUI on `/dev/tty` (falling back to `stderr`) so command substitution
+captures clean stdout with no ANSI escape codes, and exit `1` on cancel. Use
+`{date_picker}`, `{time_picker}`, or `{datetime_picker}` in `.mnu` items.
 
 The built-in calculator (`bm --calc` / `{calculator}` or `{calc}`) includes
 **Standard** (order-of-operations math, mixed fractions like `1 2/3 + 5 5/16`
@@ -347,8 +363,9 @@ cheat rust
 # Search cheat.sh
 cheat --web tar
 
-# Run a Kitty Graphics app on a bare Linux TTY (or natively in Kitty)
-bm-kitty terminal-browser open https://example.com
+# Launch standalone /dev/fb0 terminal emulator (defaults to $SHELL; scrollback + leader chords)
+bm-kitty
+bm-kitty --scrollback 4000 --no-shortcuts terminal-browser open https://example.com
 ```
 
 ## Localization
@@ -407,7 +424,15 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
 - **Framebuffer graphics (`/dev/fb0`):** Pass `-i` / `--image` (or set
   `settings.framebuffer` in `bashmenu.yml`) to render full-resolution TrueColor
   wallpapers and optional TrueType Nerd Fonts (`settings.framebuffer_font` or
-  `BASHMENU_FB_FONT`), with automatic full-screen repaint when switching back
+  `BASHMENU_FB_FONT`, with bundled SIL OFL `JetBrainsMonoNerdFontMono` and
+  `JuliaMono` families, real Bold/Italic/BoldItalic faces, and up to 3
+  Unicode/Math fallbacks led by `JuliaMono` plus Nerd icon fallback; on
+  Linux/BSD, `install.sh` and `.deb` packages auto-register bundled fonts with
+  `fontconfig` via symlink + `fc-cache -f` so GUI terminals gain Unicode
+  fallbacks automatically, and `uninstall.sh` removes the symlink when deleting
+  configs; fullwidth characters `U+FF01..=U+FF5E` fall back to centered ASCII
+  glyphs in both TrueType and 8×16 bitmap modes, and `U+3000` renders blank),
+  with automatic full-screen repaint when switching back
   to the virtual console (e.g., from `tty7` to `tty1`). `bmpager`
   automatically uses `/dev/fb0` TrueColor rendering with single-pass inline
   pixel PNGs on Linux consoles, and `bm-kitty` (or

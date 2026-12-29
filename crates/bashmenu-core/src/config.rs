@@ -263,6 +263,18 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock_layout: Option<String>,
 
+    /// Optional HTML layout template name for the Date Picker modal (`modal-datepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the Time Picker modal (`modal-timepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timepicker_layout: Option<String>,
+
+    /// Optional HTML layout template name for the Date & Time Picker modal (`modal-datetimepicker.html`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datetimepicker_layout: Option<String>,
+
     /// Enable Nerd Fonts rendering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_nerd_fonts: Option<bool>,
@@ -976,6 +988,9 @@ fn is_typed_settings_field(key: &str) -> bool {
             | "mouse_layout"
             | "calculator_layout"
             | "clock_layout"
+            | "datepicker_layout"
+            | "timepicker_layout"
+            | "datetimepicker_layout"
             | "use_nerd_fonts"
             | "nerd_font_width"
             | "status_gutter"

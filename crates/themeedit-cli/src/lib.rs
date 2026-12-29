@@ -875,6 +875,18 @@ impl ThemeEditorState {
                 kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::Clock),
             },
             TokenItem {
+                label: "Date Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::DatePicker),
+            },
+            TokenItem {
+                label: "Time Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::TimePicker),
+            },
+            TokenItem {
+                label: "Date & Time Picker Layout".to_string(),
+                kind: TokenKind::ModalLayout(bashmenu_tui::ModalLayoutKind::DateTimePicker),
+            },
+            TokenItem {
                 label: "Indicator".to_string(),
                 kind: TokenKind::Indicator,
             },
@@ -2570,6 +2582,9 @@ impl ThemeEditorState {
             K::Mouse => self.current_theme.mouse_layout.as_deref(),
             K::Calculator => self.current_theme.calculator_layout.as_deref(),
             K::Clock => self.current_theme.clock_layout.as_deref(),
+            K::DatePicker => self.current_theme.datepicker_layout.as_deref(),
+            K::TimePicker => self.current_theme.timepicker_layout.as_deref(),
+            K::DateTimePicker => self.current_theme.datetimepicker_layout.as_deref(),
         }
     }
 
@@ -2596,6 +2611,9 @@ impl ThemeEditorState {
             K::Mouse => self.current_theme.mouse_layout = cleaned.clone(),
             K::Calculator => self.current_theme.calculator_layout = cleaned.clone(),
             K::Clock => self.current_theme.clock_layout = cleaned.clone(),
+            K::DatePicker => self.current_theme.datepicker_layout = cleaned.clone(),
+            K::TimePicker => self.current_theme.timepicker_layout = cleaned.clone(),
+            K::DateTimePicker => self.current_theme.datetimepicker_layout = cleaned.clone(),
         }
         self.is_modified = true;
         self.status_message = match cleaned {
@@ -4335,6 +4353,9 @@ impl ThemeEditorState {
                     bashmenu_tui::ModalLayoutKind::Mouse => key == "mouse_layout",
                     bashmenu_tui::ModalLayoutKind::Calculator => key == "calculator_layout",
                     bashmenu_tui::ModalLayoutKind::Clock => key == "clock_layout",
+                    bashmenu_tui::ModalLayoutKind::DatePicker => key == "datepicker_layout",
+                    bashmenu_tui::ModalLayoutKind::TimePicker => key == "timepicker_layout",
+                    bashmenu_tui::ModalLayoutKind::DateTimePicker => key == "datetimepicker_layout",
                 },
                 TokenKind::Indicator => {
                     key == "indicator" || key == "selection_indicator" || key == "cursor_indicator"

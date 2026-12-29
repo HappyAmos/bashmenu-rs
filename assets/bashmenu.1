@@ -21,6 +21,10 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-var\fR \fIKEY=VALUE\fR]
 [\fB\-\-calc\fR|\fB\-\-calculator\fR]
 [\fB\-\-clock\fR]
+[\fB\-\-date\-picker\fR|\fB\-\-time\-picker\fR|\fB\-\-datetime\-picker\fR]
+[\fB\-\-24h\fR]
+[\fB\-\-seconds\fR]
+[\fB\-\-monday\-first\fR]
 .br
 .B bashmenu
 \fB\-\-update\fR
@@ -32,15 +36,18 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-update\-plugins\fR]
 [\fB\-\-update\-templates\fR]
 [\fB\-\-update\-imh\fR]
+[\fB\-\-update\-fonts\fR]
 [\fB\-\-force\-binary\fR]
 [\fB\-y\fR|\fB\-\-yes\fR]
 .br
 .B bm-kitty
 [\fB\-\-font\fR \fIfont\fR]
 [\fB\-c\fR|\fB\-\-config\fR \fIfile\fR]
+[\fB\-\-shortcuts\fR \fIfile\fR]
+[\fB\-\-no\-shortcuts\fR]
+[\fB\-\-scrollback\fR \fIN\fR]
 [\fB\-V\fR|\fB\-\-version\fR]
-\fIcommand\fR
-[\fIargs...\fR]
+[\fIcommand\fR [\fIargs...\fR]]
 .br
 .B bashmenu.sh
 [\fBoptions\fR]
@@ -60,7 +67,7 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR, \fB\-\-testing\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
 \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
-\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
+\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-update\-fonts\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
 .TP
 .I install.sh
 Universal POSIX installation script. When pre\-built binaries are not present in
@@ -70,9 +77,9 @@ on Debian/Ubuntu). Supports \fB\-\-binaries\-only\fR (update
 binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-merge\fR, \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR,
 \fB\-\-update\-layouts\fR, \fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR,
-\fB\-\-update\-imh\fR
+\fB\-\-update\-imh\fR, \fB\-\-update\-fonts\fR
 (install updated upstream files into
-\fI~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/\fR using
+\fI~/.config/bashmenu/{scripts,layouts,plugins,templates,imh,fonts}/\fR using
 \fI.upstream\-hashes\fR tracking and \fI.updates/\fR staging\(emincluding during
 \fB\-\-binaries\-only\fR, recursively tracking \fIplugins/\fR and setting
 \fB+x\fR on \fI*.sh\fR\(emcreating \fI.bak\fR backups for modified or untracked
@@ -80,10 +87,17 @@ local copies), \fB\-\-overwrite\fR,
 \fB\-\-no\-deps\fR (skip the post-install runtime dependency check and
 wizard; also skipped with \fB\-\-binaries\-only\fR),
 \fB\-\-nothin\fR/\fB\-\-no\-lto\fR (disable thin LTO for faster local release
-builds), and \fB\-d\fR/\fB\-\-debug\fR.
+builds), and \fB\-d\fR/\fB\-\-debug\fR. On Linux/BSD, also symlinks
+\fI${XDG_DATA_HOME:\-$HOME/.local/share}/fonts/bashmenu\fR to
+\fI~/.config/bashmenu/fonts\fR and runs \fBfc\-cache \-f\fR so GUI terminals
+automatically pick up bundled \fIJuliaMono\fR and
+\fIJetBrainsMonoNerdFontMono\fR Unicode fallbacks (skipping if a non-symlink
+already exists).
 .TP
 .I uninstall.sh
-Universal POSIX uninstallation script removing installed files and links.
+Universal POSIX uninstallation script removing installed files, links, and
+(when removing configs) the \fIfontconfig\fR symlink followed by
+\fBfc\-cache \-f\fR.
 .TP
 .I bashmenu.sh
 Launcher wrapper script. Handles binary resolution and environment setup.
@@ -96,9 +110,25 @@ workspace binaries (\fBbashmenu\fR, \fBbm-kitty\fR, \fBymlcheck\fR,
 \fI<version> | Weekly|Nightly|Testing|Dev: <sha>\fR.
 .TP
 .I bm-kitty
-Standalone Kitty Graphics Protocol terminal wrapper. Passes through natively in
-Kitty, Ghostty, and WezTerm, and runs an automatic \fI/dev/fb0\fR Kitty
-Graphics terminal wrapper on bare Linux TTYs.
+Standalone Linux \fI/dev/fb0\fR framebuffer terminal emulator and Unix
+desktop/SSH PTY shortcut proxy. Defaults to an interactive \fB$SHELL\fR (or
+\fI/bin/bash\fR) when no command is given. On \fI/dev/fb0\fR, provides a
+visible block cursor honoring DECTCEM (\fB?25h\fR/\fB?25l\fR),
+alternate-screen Kitty image isolation with normal-screen scroll clipping,
+configurable scrollback history (\fB\-\-scrollback\fR, default \fB2000\fR;
+\fBShift+PgUp\fR/\fBShift+PgDn\fR and mouse wheel with a top-right
+\fBSCROLL \-N/M\fR badge; normal keystrokes snap back to live output),
+incremental dirty-row repaints, clean job-control and
+\fBDECSTR\fR/\fBRIS\fR/alt-exit resets, \fBTIOCSWINSZ\fR resize forwarding,
+and global \fIshortcuts.yml\fR leader-key chord interception
+(\fB\-\-shortcuts\fR / \fB\-\-no\-shortcuts\fR; default \fBCtrl+Space\fR with
+double-tap passthrough). On Unix desktop terminals (Kitty, Ghostty, WezTerm,
+etc.) and SSH sessions with shortcuts enabled and TTY stdin/stdout, wraps the
+command in a transparent PTY proxy that preserves host \fBTERM\fR,
+\fBTERM_PROGRAM\fR, and window size while forwarding non-leader bytes verbatim,
+intercepting legacy VT and Kitty/Ghostty CSI-u leader chords (ignoring
+\fB:2u\fR/\fB:3u\fR repeat/release while pending), supporting double-tap
+passthrough, and buffering up to 4 MiB of child stdout while a shortcut runs.
 .TP
 .I bashedit
 Built-in terminal text editor engine with swap file management.
@@ -164,8 +194,9 @@ Clone the repository and run \fB./install.sh\fR to compile all nine workspace
 binaries in release mode and install them into \fI~/.local/bin/\fR (or
 \fI/usr/local/bin/\fR as root). The installer also scans
 \fB# DEPENDENCIES:\fR headers across \fIdefaults/scripts/*.sh\fR and
-\fIdefaults/plugins/*/*.sh\fR (currently \fBchafa\fR, \fBcurl\fR, \fBgit\fR,
-and \fBjq\fR), prints a \fB[+]\fR/\fB[!]\fR summary with "used by"
+\fIdefaults/plugins/*/*.sh\fR (currently \fBchafa\fR, \fBcurl\fR,
+\fBdate\fR, \fBgh\fR, \fBgit\fR, and \fBjq\fR), prints a \fB[+]\fR/\fB[!]\fR
+summary with "used by"
 attribution, and prompts individually (\fB[y/N]\fR) via the detected package
 manager (\fBtermux\-pkg\fR, \fBapt\-get\fR, \fBdnf\fR, \fBpacman\fR,
 \fBzypper\fR, \fBapk\fR, \fBbrew\fR, \fBfreebsd\-pkg\fR, \fBpkg_add\fR, or
@@ -227,6 +258,11 @@ copies).
 Install updated upstream IMH documents into \fI~/.config/bashmenu/imh/\fR
 during the update (saving a \fI.bak\fR backup for modified or untracked local
 copies).
+.TP
+.B \-\-update\-fonts
+Install updated upstream bundled fonts into \fI~/.config/bashmenu/fonts/\fR
+during the update (recursively tracked; saving a \fI.bak\fR backup for modified
+or untracked local copies).
 .TP
 .B \-\-force\-binary
 Override git-clone detection and switch to pre-built release binaries.
@@ -425,6 +461,8 @@ Exit editor (prompts to save if modifications exist).
 .PP
 .B ItemEditModal Dialog Keybindings:
 F2 / CTRL+S (OK / apply item changes), CTRL+T (Change item type), CTRL+A / F3 (ASCII table), CTRL+N / F4 (Glyphs), CTRL+P / F5 (Placeholders), LEFT / RIGHT / h / l / SPACE / 1-4 (Select execution mode), F1 (Item property help), ESC (Cancel).
+\fB[IMH]\fR item types (\fBimarkdown\fR, \fBimh\fR, \fBihtml\fR) include a
+\fB[Browse...]\fR file selector button beside the file path field.
 
 .PP
 .B Menu Focus Synchronization & Property Inspector Previews:
@@ -463,6 +501,9 @@ Show modal with available placeholders and macros.
 .TP
 .B F6
 View Markdown preview via bmpager --markdown --no-file in safe mode ({command:...} blocked). Press \fBShift+F6\fR (clickable as \fB⇧F6 MD!\fR on row 1 of the help gutter, or legacy \fBF16\fR on bare Linux TTYs / \fBF18\fR on xterm) to preview with {command:...} execution allowed.
+Both preview modes support all 25 Unicode font tags (\fB[font=...]\fR /
+\fB[ufont=...]\fR and \fB<font face="...">\fR / \fBfont="..."\fR) and
+multi-line \fB<br>\fR/\fB<br/>\fR/\fB<br />\fR Markdown table cells.
 .TP
 .B F7, Alt+N
 Toggle line numbers gutter display.
@@ -621,6 +662,10 @@ directly to the framebuffer. \fBbmpager\fR intentionally omits background
 wallpapers for maximum text readability and falls back automatically to Unicode
 half-blocks on other terminals, in non-TTY pipes, or when
 \fBBASHMENU_KITTY_GRAPHICS_DISABLE=1\fR is set.
+Supports all 25 Unicode font tags (\fB[font=...]\fR / \fB[ufont=...]\fR and
+\fB<font face="...">\fR / \fBfont="..."\fR, with automatic plain-ASCII
+fallback on bare Linux TTYs without \fI/dev/fb0\fR TTF) and multi-line
+\fB<br>\fR/\fB<br/>\fR/\fB<br />\fR Markdown table cells.
 .TP
 .B -t, --tty
 Print formatted/highlighted output directly to stdout and exit without opening the interactive pager.
@@ -814,8 +859,9 @@ in bashmenu.themes; choosing "[ default ] (inherit)" in the layout picker unsets
 so
 .I theme.layout
 is inherited, falling back to menu.html when neither is set. HTML layouts
-validate across 19 layout families (7 app layouts and 12 modal layouts,
-including \fImodal-clock.html\fR) and support \fB<object type="clock" />\fR
+validate across 22 layout families (7 app layouts and 15 modal layouts,
+including \fImodal-clock.html\fR, \fImodal-datepicker.html\fR,
+\fImodal-timepicker.html\fR, and \fImodal-datetimepicker.html\fR) and support \fB<object type="clock" />\fR
 (\fBid\fR defaulting to \fIclock\fR / \fIclock_2\fR..., \fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
 \fBdate\fR, \fBtimezone\fR) and \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
 \fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
@@ -847,16 +893,39 @@ Direct Linux framebuffer hardware graphics on /dev/fb0 are configured via
 (auto, image, true, false) or at launch via the
 .B \-i, \-\-image
 flag for full-resolution pixel wallpapers.
-Optional TrueType/OpenType Nerd Font rendering in /dev/fb0 mode is configured via
+Optional TrueType/OpenType font rendering in /dev/fb0 mode is configured via
 .I settings.framebuffer_font
-(default: auto; accepts auto, none, a font filename, or a .ttf/.otf path, and
-is overridable via
+(default: auto; accepts auto, none, a font filename, a family substring such as
+JuliaMono, or a .ttf/.otf path, and is overridable via
 .BR BASHMENU_FB_FONT )
 or in Options & Settings ("Linux Framebuffer Nerd Font [{settings.framebuffer_font}]").
-When a Nerd Font .ttf/.otf is loaded,
+When a .ttf/.otf font is loaded,
 .B bashmenu
 rasterizes glyphs via fontdue and alpha-blends them in each cell's foreground
-RGB color, including over full-resolution pixel wallpapers. When switching away
+RGB color (including over full-resolution pixel wallpapers), auto-discovers
+sibling Bold/Italic (including \-RegularItalic)/BoldItalic faces (with
+faux-bold fallback), and attaches up to 3 Unicode/Math fallback fonts (led by
+\fIJuliaMono\-Regular\fR, plus \fINotoSansMath\fR, \fISTIXTwoMath\fR,
+\fIDejaVuSans\fR, \fIFreeSerif\fR/\fIFreeSans\fR, \fINotoSansSymbols\fR,
+\fISymbolsNerdFontMono\fR) plus a Nerd Font PUA fallback when needed.
+\fI/dev/fb0\fR font precedence: \fBbm\-kitty \-\-font\fR > explicit
+\fIsettings.framebuffer_font\fR > \fBBASHMENU_FB_FONT\fR (direct path in
+\fBauto\fR mode) > auto-discovered Nerd Font. Searches
+\fI~/.config/bashmenu/fonts/\fR, \fI$BASHMENU_DEFAULTS_DIR/fonts/\fR,
+\fI/usr/share/bashmenu/defaults/fonts/\fR, and \fI./defaults/fonts/\fR (which
+bundles SIL OFL 1.1 \fIJetBrainsMonoNerdFontMono/\fR and \fIJuliaMono/\fR with
+\fIOFL.txt\fR) plus standard user/system font directories. On Linux/BSD,
+\fBinstall.sh\fR (and \fBbm \-\-update\fR) symlinks
+\fI${XDG_DATA_HOME:\-$HOME/.local/share}/fonts/bashmenu\fR to
+\fI~/.config/bashmenu/fonts\fR and runs \fBfc\-cache \-f\fR so GUI terminals
+automatically see bundled Unicode fallbacks (removed by \fBuninstall.sh\fR
+when deleting configs); \fI.deb\fR packages symlink
+\fI/usr/share/fonts/truetype/bashmenu\fR to
+\fI/usr/share/bashmenu/defaults/fonts\fR with \fBfc\-cache \-f\fR in
+\fBpostinst\fR/\fBpostrm\fR. Fullwidth characters (\fBU+FF01..=U+FF5E\fR) fall
+back to horizontally centered ASCII glyphs in both TrueType and 8x16 bitmap
+modes, and ideographic space (\fBU+3000\fR) renders blank (underlined when
+underlined). When switching away
 from and back to a Linux virtual console (for example, \fItty1\fR to \fItty7\fR
 and back), as well as system suspend/resume, ACPI lid open, DRM DPMS unblank,
 and framebuffer power-state recovery (polled every 250ms while active on the
@@ -959,6 +1028,19 @@ double-chiming; over SSH, \fI\ex07\fR and OSC desktop alerts wait until
 \fBbashmenu\fR reclaims the TTY.
 .PP
 Customize its layout via \fIdefaults/layouts/modal-clock.html\fR (\fIsettings.clock_layout\fR / \fItheme.clock_layout\fR, or "Clock Layout" in \fBthemeedit\fR).
+.SS Built-in Date & Time Pickers (\-\-date\-picker, \-\-time\-picker, \-\-datetime\-picker)
+Launch the modular calendar and time spinner pickers standalone with
+\fBbashmenu \-\-date\-picker\fR (\fIYYYY\-MM\-DD\fR),
+\fBbashmenu \-\-time\-picker\fR (default 12-hour \fIhh:mm AM/PM\fR), or
+\fBbashmenu \-\-datetime\-picker\fR (\fIYYYY\-MM\-DD <time>\fR), plus optional
+\fB\-\-24h\fR, \fB\-\-seconds\fR, and \fB\-\-monday\-first\fR flags. Standalone
+pickers draw the TUI on \fI/dev/tty\fR (falling back to \fIstderr\fR) so
+command substitution captures clean stdout with no ANSI escape codes, exit
+\fB0\fR on confirm, and exit \fB1\fR on cancel. Customize their HTML templates
+(\fImodal\-datepicker.html\fR, \fImodal\-timepicker.html\fR,
+\fImodal\-datetimepicker.html\fR) via \fIdatepicker_layout\fR,
+\fItimepicker_layout\fR, and \fIdatetimepicker_layout\fR in
+\fIbashmenu.yml\fR, \fIbashmenu.themes\fR, or \fBthemeedit\fR.
 .SS Menu Structure (bashmenu.mnu)
 The menu is defined as a hierarchical YAML items list using label-as-key mappings (with backward-compatible support for explicit \fBlabel\fR keys). Items can utilize the following configuration keys:
 .TP
@@ -1158,6 +1240,15 @@ Launches a visual directory chooser dialog box defaulting to the specified direc
 .TP
 .B {dir_picker_new}, {dir_picker:new}
 Launches a visual directory chooser dialog box allowing creation of new folders.
+.TP
+.B {date_picker}, {time_picker}, {datetime_picker}
+Opens the modular calendar date picker (\fIYYYY\-MM\-DD\fR), time spinner
+(default 12-hour \fIhh:mm AM/PM\fR), or combined date/time picker and
+substitutes the selected value (POSIX single-quote escaped by default; escape
+literally with doubled braces such as \fI{{date_picker}}\fR). Optional
+colon-delimited modifiers: \fB:24h\fR (\fB:24\fR), \fB:12h\fR (\fB:12\fR),
+\fB:seconds\fR (\fB:sec\fR, \fB:s\fR), \fB:mon\fR (\fB:monday\fR),
+\fB:sun\fR (\fB:sunday\fR), and \fB:raw\fR (disable shell quoting).
 .SS Path Modifiers for Pickers
 Pickers support suffix modifiers to extract subcomponents of the chosen path prior to shell execution:
 .TP
@@ -1371,7 +1462,7 @@ provided. Translates and renders the Nerd Font glyph.
 Every menu option icon slot occupies a standardized 4-column display width (vis_w + pad_w = 4), ensuring that all menu labels and descriptions strictly align vertically at column 11 regardless of icon presence or type. Unicode variation selectors are normalized to ensure terminal font cell alignment.
 .SS Console Tag Rich Formatting
 The application incorporates a rich inline formatting parser allowing developers to
-use nested bracketed formatting tags inside labels, headers, status gutters, dialogues, and static HTML layout cells (\fB<td>\fR, \fB<p>\fR; which also translate inline HTML \fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, and \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR tags to BBCode and strip tags when measuring visible width for alignment and \fBwidth="auto"\fR sizing).
+use nested bracketed formatting tags inside labels, headers, status gutters, dialogues, and static HTML layout cells (\fB<td>\fR, \fB<p>\fR; which also translate inline HTML \fB<b>\fR/\fB<strong>\fR, \fB<i>\fR/\fB<em>\fR, \fB<u>\fR, \fB<s>\fR/\fB<del>\fR/\fB<strike>\fR, and \fB<font face|name|font="...">\fR tags—plus \fBfont="..."\fR/\fBunicode-font="..."\fR attributes on static \fB<td>\fR/\fB<th>\fR/\fB<col>\fR, block tags, and plugin \fB<div>\fR/\fB<p>\fR—to BBCode and strip tags when measuring visible width for alignment and \fBwidth="auto"\fR sizing).
 .TP
 .B [b]text[/b], [bold]text[/bold]
 Renders bold text.
@@ -1397,8 +1488,23 @@ Applies foreground color <c>. Supported values (case-insensitive): named ANSI co
 .B [bg=<c>]text[/bg], [on <c>]text[/on]
 Applies background color <c> using any named ANSI color or TrueColor hex code (#RRGGBB or #RGB).
 .TP
+.B [font=<name>]text[/font], [ufont=<name>]text[/ufont]
+Applies one of 25 single-codepoint Unicode font styles: Math Alphanumeric
+(\fBserif-bold\fR, \fBserif-italic\fR, \fBserif-bold-italic\fR, \fBsans\fR,
+\fBsans-bold\fR, \fBsans-italic\fR, \fBsans-bold-italic\fR, \fBscript\fR,
+\fBscript-bold\fR, \fBfraktur\fR, \fBfraktur-bold\fR, \fBdouble\fR,
+\fBmono\fR) and Stylized & Fun (\fBwide\fR, \fBsmallcaps\fR, \fBsup\fR,
+\fBsub\fR, \fBcircled\fR, \fBbubble-dark\fR, \fBsquared\fR, \fBsquared-dark\fR,
+\fBparen\fR, \fBflip\fR, \fBbraille\fR, \fBrunic\fR), plus common aliases (see
+\fIassets/docs/macros.md\fR). Measures double-width \fBwide\fR text and
+reversed \fBflip\fR runs accurately, preserves nested styles on mismatched
+\fB[/font]\fR closes, and automatically falls back to plain ASCII on bare
+Linux TTYs (\fBTERM=linux\fR) without \fI/dev/fb0\fR TTF rendering active.
+Note that \fBsub\fR leaves \fIb,c,d,f,g,q,w,y,z\fR as plain ASCII because
+Unicode defines no single-codepoint subscript glyphs for them.
+.TP
 .B [/]
-Universal closing tag that resets all active style and color attributes.
+Universal closing tag that resets all active style, color, and Unicode font attributes.
 .PP
 .B Formatting Rules & Feature Flags:
 .IP \(bu 2
@@ -1531,7 +1637,7 @@ HA Bash Menu runs background plugin scripts asynchronously via self-contained pl
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, and \fIsys-alerts\fR.
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, \fIsys-alerts\fR, \fIgh-actions\fR, and \fIcalendar\fR (hourly \fIrefresh="3600"\fR, \fIdata-start="sun"\fR/\fIsun,mon\fR, \fIdata-weeks="false"\fR/\fItrue,false\fR, zero \fBcal\fR/\fBncal\fR dependency with \fBpython3\fR or portable \fBdate\fR + \fBawk\fR fallback and ISO-8601 week numbers).
 .IP \(bu 2
 .B Plugin Variables (data-* & data-*-valid):
 Plugin fragments may declare configurable variables via HTML5 \fBdata-<name>="<default>"\fR attributes on their root \fB<div>\fR (excluding \fBdata-if\fR). Resolved values (precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR > \fB<div>\fR) are delivered to scripts both via POSIX-shell-quoted \fB{var:<name>}\fR placeholders inside \fB{plugin:...}\fR and as \fBBASHMENU_PLUGIN_<UPPER_SNAKE>\fR environment variables, with immediate cache invalidation when a variable changes. Optional sibling \fBdata-<name>-valid="..."\fR metadata attributes declare choice lists (e.g. \fBcpu,mem\fR or \fBcpu:CPU %,mem:Memory %\fR -> RadioModal + inline stepping) or integer/float ranges (e.g. \fB1..20\fR, \fB0..100:5\fR, \fB0.0..1.0\fR -> inline \fB[-]\fR/\fB[+]\fR steppers + range-validated input) and are hidden from the \fBthemeedit\fR sidebar, \fI(N)\fR badge count, and runtime environment.
@@ -1614,7 +1720,10 @@ Scripts receive \fBBASHMENU_FORM_JSON\fR, \fBBASHMENU_VARS_JSON\fR, and
 \fBBASHMENU_VAR_<UPPER_SNAKE>\fR and can drive live SPA updates via
 \fB\-\-ui\-rpc\-goto\fR and \fB\-\-ui\-rpc\-set\-content\fR.
 Validate \fB[IMH]\fR
-documents and embedded script blocks with \fBymlcheck --imh\fR. Standalone mode
+documents and embedded script blocks with \fBymlcheck --imh\fR.
+Markdown table cells treat \fB<br>\fR/\fB<br/>\fR/\fB<br />\fR and hard line
+breaks as multi-line breaks while preserving active BBCode and
+\fB[font=...]\fR formatting across breaks. Standalone mode
 preserves the terminal's native default background behind the themed popup,
 restores the pre-launch terminal on exit, and exits \fB0\fR on Submit/OK or
 \fB1\fR on Cancel/Esc.

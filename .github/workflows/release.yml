@@ -157,6 +157,7 @@ jobs:
           mkdir -p "${DEB_ROOT}/DEBIAN" \
                    "${DEB_ROOT}/usr/bin" \
                    "${DEB_ROOT}/usr/share/bashmenu" \
+                   "${DEB_ROOT}/usr/share/fonts/truetype" \
                    "${DEB_ROOT}/usr/share/man/man1"
 
           for bin in bashmenu bm-kitty ymlcheck menuedit shortcutedit themeedit bashedit bmpager cheat; do
@@ -165,7 +166,26 @@ jobs:
           ln -sf bashmenu "${DEB_ROOT}/usr/bin/bm"
 
           cp -r defaults locales assets "${DEB_ROOT}/usr/share/bashmenu/"
+          ln -sf /usr/share/bashmenu/defaults/fonts "${DEB_ROOT}/usr/share/fonts/truetype/bashmenu"
           install -m 0644 assets/bashmenu.1 "${DEB_ROOT}/usr/share/man/man1/bashmenu.1"
+
+          cat > "${DEB_ROOT}/DEBIAN/postinst" <<'POSTINST'
+          #!/bin/sh
+          set -e
+          if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f /usr/share/fonts/truetype 2>/dev/null || true
+          fi
+          POSTINST
+          chmod 0755 "${DEB_ROOT}/DEBIAN/postinst"
+
+          cat > "${DEB_ROOT}/DEBIAN/postrm" <<'POSTRM'
+          #!/bin/sh
+          set -e
+          if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f /usr/share/fonts/truetype 2>/dev/null || true
+          fi
+          POSTRM
+          chmod 0755 "${DEB_ROOT}/DEBIAN/postrm"
 
           cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
           Package: bashmenu-rs

@@ -162,6 +162,7 @@ Displays the current value of widget or variable `<name>` and updates live
 when widgets change or a script calls `--ui-rpc-set-var`. Escape a literal
 placeholder with double braces (`{{id:name}}`).
 
+<a id="imh-vars"></a>
 ### Read-Only Parameters (`{var:<name>}`)
 
 Declare reusable, read-only parameters for `[IMH]` single-page apps (SPAs)
@@ -253,6 +254,13 @@ and form elements:
   real Markdown links (such as `[red](https://example.com)`) stay intact.
   Non-breaking spaces (`\u{00A0}`) are preserved as non-breakable characters
   for columnar alignment.
+- **Multi-line table cells & Unicode fonts:** Markdown table cells treat
+  `<br>`, `<br/>`, `<br />`, and hard line breaks as real multi-line breaks
+  (in both `[IMH]` and `bmpager`), and `[IMH]` preserves active BBCode and
+  `[font=<name>]` formatting across `<br/>` breaks inside a cell. All **25
+  Unicode font styles** (`[font=<name>]` / `[ufont=<name>]` and
+  `<font face="<name>">` / `font="<name>"`) are supported; see
+  [macros.md — Unicode Font Styles](macros.md#unicode-fonts).
 - Full-screen experimental dashboards in `defaults/imh/` (synced to `{imh}` /
   `~/.config/bashmenu/imh/` via `--update-imh`): `dashboard_classic.html`
   (single-page command center), `dashboard_tabs.html` (4-tab console), and
@@ -261,6 +269,11 @@ and form elements:
   (`interactive: true`, `refresh: 10`) wrapping the `gh-actions` plugin with a
   live `Repo` input, `Rollouts` vs. `All` radio toggle, and `Refresh Now` /
   `Close` buttons.
+- Interactive demo & diagnostics in `defaults/imh/`: `environment.md`
+  (collects OS, terminal, color mode, Rust, and BashMenu version for bug
+  reports with clipboard copy) and `playground.md` (multi-page demo of
+  `{run:}`, `{input}`, `{radio}`, `{checkbox}`, masked input, UI-RPC
+  write-back, and `{clear}`).
 
 ---
 

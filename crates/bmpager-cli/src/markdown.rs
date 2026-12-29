@@ -320,6 +320,8 @@ struct MarkdownRenderer {
     heading_id: Option<String>,
     /// Accumulated heading text
     heading_text: String,
+    /// Pre-Unicode-font raw heading text used for stable `#anchor` slugification
+    heading_raw_text: String,
     /// Exact anchor map: lowercased anchor ID -> 1-indexed rendered line number
     anchors: HashMap<String, usize>,
     /// Whether parser is currently inside a fenced code block
@@ -394,6 +396,13 @@ struct MarkdownRenderer {
     align_stack: Vec<bashmenu_core::Align>,
     /// Active HTML reading direction stack (`ltr` / `rtl`)
     dir_stack: Vec<bashmenu_core::TextDir>,
+    /// Active HTML `<font face="...">` / `font="..."` stack
+    html_font_stack: Vec<(String, Option<bashmenu_tui::UnicodeFont>)>,
+    /// Active BBCode `[font=...]` / `[ufont=...]` stack
+    bbcode_font_stack: Vec<bashmenu_tui::UnicodeFont>,
+    /// Buffered styled text chunks accumulated while `UnicodeFont::Flip` is active
+    /// so styled spans like `[font=flip]Hello **World**![/font]` reverse as a whole.
+    flip_chunks: Vec<FlipChunk>,
     /// Blockquote nesting depth (`0` = outside blockquote)
     blockquote_depth: usize,
 }
@@ -405,6 +414,16 @@ enum ListState {
     Unordered,
     /// Ordered numbered list with current integer item number
     Ordered(u64),
+}
+
+/// A styled text fragment buffered while `UnicodeFont::Flip` is active.
+struct FlipChunk {
+    text: String,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
+    link_url: Option<String>,
 }
 
 impl MarkdownRenderer {
@@ -426,6 +445,7 @@ impl MarkdownRenderer {
             heading_level: None,
             heading_id: None,
             heading_text: String::new(),
+            heading_raw_text: String::new(),
             anchors: HashMap::new(),
             in_code_block: false,
             code_block_text: String::new(),
@@ -462,8 +482,237 @@ impl MarkdownRenderer {
             html_pre_text: String::new(),
             align_stack: Vec::new(),
             dir_stack: Vec::new(),
+            html_font_stack: Vec::new(),
+            bbcode_font_stack: Vec::new(),
+            flip_chunks: Vec::new(),
             blockquote_depth: 0,
         }
+    }
+
+    /// Returns the currently active Unicode font (BBCode `[font=...]` takes
+    /// precedence over enclosing HTML `<font face="...">` / `font="..."`).
+    fn active_unicode_font(&self) -> Option<bashmenu_tui::UnicodeFont> {
+        self.bbcode_font_stack
+            .last()
+            .copied()
+            .or_else(|| self.html_font_stack.iter().rev().find_map(|(_, f)| *f))
+    }
+
+    /// Parses inline `[font=<name>]` / `[ufont=<name>]` / `[/font]` / `[/ufont]`
+    /// BBCode tags and applies the active [`bashmenu_tui::UnicodeFont`] (from
+    /// BBCode or enclosing HTML `<font face="...">` / `font="..."`) when
+    /// [`bashmenu_tui::unicode_fonts_enabled()`] is true.
+    fn apply_unicode_fonts(&mut self, text: &str) -> String {
+        if self.active_unicode_font().is_none() && !text.contains('[') {
+            return text.to_string();
+        }
+        let enabled = bashmenu_tui::unicode_fonts_enabled();
+        let mut out = String::with_capacity(text.len());
+        let bytes = text.as_bytes();
+        let mut seg_start = 0usize;
+        let mut i = 0usize;
+
+        let flush_segment =
+            |out: &mut String, seg: &str, font: Option<bashmenu_tui::UnicodeFont>| {
+                if seg.is_empty() {
+                    return;
+                }
+                if enabled {
+                    if let Some(uf) = font {
+                        out.push_str(&uf.transform(seg));
+                        return;
+                    }
+                }
+                out.push_str(seg);
+            };
+
+        while i < bytes.len() {
+            if bytes[i] == b'[' {
+                if let Some(rel_end) = text[i + 1..].find(']') {
+                    let close_idx = i + 1 + rel_end;
+                    let inner = text[i + 1..close_idx].trim();
+                    let lower = inner.to_ascii_lowercase();
+                    if lower == "/font" || lower == "/ufont" {
+                        flush_segment(&mut out, &text[seg_start..i], self.active_unicode_font());
+                        self.bbcode_font_stack.pop();
+                        i = close_idx + 1;
+                        seg_start = i;
+                        continue;
+                    } else if let Some(font_name) = lower
+                        .strip_prefix("font=")
+                        .or_else(|| lower.strip_prefix("ufont="))
+                    {
+                        if let Some(uf) = bashmenu_tui::UnicodeFont::parse(font_name.trim()) {
+                            flush_segment(
+                                &mut out,
+                                &text[seg_start..i],
+                                self.active_unicode_font(),
+                            );
+                            self.bbcode_font_stack.push(uf);
+                            i = close_idx + 1;
+                            seg_start = i;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+            i += ch_len;
+        }
+        flush_segment(&mut out, &text[seg_start..], self.active_unicode_font());
+        out
+    }
+
+    /// Flushes any buffered `UnicodeFont::Flip` styled chunks in reverse order
+    /// so `[font=flip]Hello **World**![/font]` reverses across style boundaries.
+    fn flush_flip_chunks(&mut self) {
+        if self.flip_chunks.is_empty() {
+            return;
+        }
+        let chunks = std::mem::take(&mut self.flip_chunks);
+        let saved = (
+            self.bold,
+            self.italic,
+            self.underline,
+            self.strikethrough,
+            self.link_url.take(),
+        );
+        for chunk in chunks.into_iter().rev() {
+            self.bold = chunk.bold;
+            self.italic = chunk.italic;
+            self.underline = chunk.underline;
+            self.strikethrough = chunk.strikethrough;
+            self.link_url = chunk.link_url;
+            self.emit_styled_text_direct(&chunk.text);
+        }
+        self.bold = saved.0;
+        self.italic = saved.1;
+        self.underline = saved.2;
+        self.strikethrough = saved.3;
+        self.link_url = saved.4;
+    }
+
+    /// Emits body text with inline `[font=...]` / `<font>` handling, buffering
+    /// styled runs when `UnicodeFont::Flip` is active so phrase reversal spans
+    /// across bold/italic/link boundaries.
+    fn emit_body_text_with_fonts(&mut self, text: &str) {
+        if self.active_unicode_font().is_none()
+            && self.flip_chunks.is_empty()
+            && !text.contains('[')
+        {
+            self.emit_styled_text_direct(text);
+            return;
+        }
+        let enabled = bashmenu_tui::unicode_fonts_enabled();
+        let bytes = text.as_bytes();
+        let mut seg_start = 0usize;
+        let mut i = 0usize;
+
+        let emit_seg = |this: &mut Self, seg: &str| {
+            if seg.is_empty() {
+                return;
+            }
+            let font = this.active_unicode_font();
+            if enabled && font == Some(bashmenu_tui::UnicodeFont::Flip) {
+                this.flip_chunks.push(FlipChunk {
+                    text: bashmenu_tui::UnicodeFont::Flip.transform(seg),
+                    bold: this.bold,
+                    italic: this.italic,
+                    underline: this.underline,
+                    strikethrough: this.strikethrough,
+                    link_url: this.link_url.clone(),
+                });
+            } else {
+                this.flush_flip_chunks();
+                if enabled {
+                    if let Some(uf) = font {
+                        let transformed = uf.transform(seg);
+                        this.emit_styled_text_direct(&transformed);
+                        return;
+                    }
+                }
+                this.emit_styled_text_direct(seg);
+            }
+        };
+
+        while i < bytes.len() {
+            if bytes[i] == b'[' {
+                if let Some(rel_end) = text[i + 1..].find(']') {
+                    let close_idx = i + 1 + rel_end;
+                    let inner = text[i + 1..close_idx].trim();
+                    let lower = inner.to_ascii_lowercase();
+                    if lower == "/font" || lower == "/ufont" {
+                        emit_seg(self, &text[seg_start..i]);
+                        let was_flip =
+                            self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip);
+                        self.bbcode_font_stack.pop();
+                        if was_flip
+                            && self.active_unicode_font() != Some(bashmenu_tui::UnicodeFont::Flip)
+                        {
+                            self.flush_flip_chunks();
+                        }
+                        i = close_idx + 1;
+                        seg_start = i;
+                        continue;
+                    } else if let Some(font_name) = lower
+                        .strip_prefix("font=")
+                        .or_else(|| lower.strip_prefix("ufont="))
+                    {
+                        if let Some(uf) = bashmenu_tui::UnicodeFont::parse(font_name.trim()) {
+                            emit_seg(self, &text[seg_start..i]);
+                            let was_flip =
+                                self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip);
+                            self.bbcode_font_stack.push(uf);
+                            if was_flip && uf != bashmenu_tui::UnicodeFont::Flip {
+                                self.flush_flip_chunks();
+                            }
+                            i = close_idx + 1;
+                            seg_start = i;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+            i += ch_len;
+        }
+        emit_seg(self, &text[seg_start..]);
+    }
+
+    /// Strips valid `[font=...]`/`[ufont=...]`/`[/font]`/`[/ufont]` tags without
+    /// applying Unicode substitution (used for stable heading anchor slugs).
+    fn strip_font_bbcode_tags(text: &str) -> String {
+        if !text.contains('[') {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let bytes = text.as_bytes();
+        let mut seg_start = 0usize;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'[' {
+                if let Some(rel_end) = text[i + 1..].find(']') {
+                    let close_idx = i + 1 + rel_end;
+                    let lower = text[i + 1..close_idx].trim().to_ascii_lowercase();
+                    let is_font_tag = lower == "/font"
+                        || lower == "/ufont"
+                        || lower
+                            .strip_prefix("font=")
+                            .or_else(|| lower.strip_prefix("ufont="))
+                            .is_some_and(|n| bashmenu_tui::UnicodeFont::parse(n.trim()).is_some());
+                    if is_font_tag {
+                        out.push_str(&text[seg_start..i]);
+                        i = close_idx + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                }
+            }
+            let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+            i += ch_len;
+        }
+        out.push_str(&text[seg_start..]);
+        out
     }
 
     /// Returns the 1-indexed line number where the next emitted output line will land.
@@ -701,15 +950,37 @@ impl MarkdownRenderer {
 
     /// Iterates over parser events and translates markdown elements into ANSI formatted terminal text.
     fn run<'a>(&mut self, parser: impl Iterator<Item = Event<'a>>) {
-        for event in parser {
+        let mut iter = parser.peekable();
+        while let Some(raw_event) = iter.next() {
+            // Coalesce consecutive `Event::Text` fragments that `pulldown_cmark`
+            // splits around `[` / `]` / punctuation so inline `[font=...]...[/font]`
+            // BBCode tags and `flip` spans stay intact.
+            let event = match raw_event {
+                Event::Text(first) => {
+                    if matches!(iter.peek(), Some(Event::Text(_))) {
+                        let mut combined = first.into_string();
+                        while let Some(Event::Text(next)) =
+                            iter.next_if(|e| matches!(e, Event::Text(_)))
+                        {
+                            combined.push_str(&next);
+                        }
+                        Event::Text(combined.into())
+                    } else {
+                        Event::Text(first)
+                    }
+                }
+                other => other,
+            };
             match event {
                 Event::Start(Tag::Heading { level, id, .. }) => {
                     self.ensure_blank_line();
                     self.heading_level = Some(level);
                     self.heading_id = id.map(|s| s.to_string());
                     self.heading_text.clear();
+                    self.heading_raw_text.clear();
                 }
                 Event::End(TagEnd::Heading(_)) => {
+                    self.bbcode_font_stack.clear();
                     if let Some(level) = self.heading_level.take() {
                         self.render_heading(level);
                     }
@@ -720,6 +991,8 @@ impl MarkdownRenderer {
                     }
                 }
                 Event::End(TagEnd::Paragraph) => {
+                    self.flush_flip_chunks();
+                    self.bbcode_font_stack.clear();
                     self.flush_line();
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
@@ -731,6 +1004,8 @@ impl MarkdownRenderer {
                     self.blockquote_depth += 1;
                 }
                 Event::End(TagEnd::BlockQuote(_)) => {
+                    self.flush_flip_chunks();
+                    self.bbcode_font_stack.clear();
                     self.flush_line();
                     self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
                 }
@@ -769,6 +1044,8 @@ impl MarkdownRenderer {
                     }
                 }
                 Event::End(TagEnd::List(_)) => {
+                    self.flush_flip_chunks();
+                    self.bbcode_font_stack.clear();
                     self.flush_line();
                     self.list_stack.pop();
                     self.pending_list_marker = false;
@@ -780,6 +1057,8 @@ impl MarkdownRenderer {
                     self.pending_task_marker = None;
                 }
                 Event::End(TagEnd::Item) => {
+                    self.flush_flip_chunks();
+                    self.bbcode_font_stack.clear();
                     self.flush_line();
                     self.pending_list_marker = false;
                     self.pending_task_marker = None;
@@ -818,6 +1097,7 @@ impl MarkdownRenderer {
                     self.current_cell.clear();
                 }
                 Event::End(TagEnd::TableCell) => {
+                    self.bbcode_font_stack.clear();
                     self.current_row
                         .push(std::mem::take(&mut self.current_cell));
                 }
@@ -861,15 +1141,21 @@ impl MarkdownRenderer {
                     if self.image_dest.is_some() {
                         self.image_alt.push_str(&text);
                     } else if self.heading_level.is_some() {
+                        self.heading_raw_text
+                            .push_str(&Self::strip_font_bbcode_tags(&text));
+                        let transformed = self.apply_unicode_fonts(&text);
                         if let Some(ref url) = self.link_url {
-                            self.heading_text
-                                .push_str(&format!("\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\", url, text));
+                            self.heading_text.push_str(&format!(
+                                "\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\",
+                                url, transformed
+                            ));
                         } else {
-                            self.heading_text.push_str(&text);
+                            self.heading_text.push_str(&transformed);
                         }
                     } else if self.in_code_block {
                         self.code_block_text.push_str(&text);
                     } else if self.in_table {
+                        let transformed = self.apply_unicode_fonts(&text);
                         let mut formatted = String::new();
                         if self.bold {
                             formatted.push_str("\x1b[1m");
@@ -890,10 +1176,10 @@ impl MarkdownRenderer {
                             );
                             formatted.push_str(&format!(
                                 "\x1b]8;;{}\x1b\\{}{}\x1b[0m\x1b]8;;\x1b\\",
-                                url, link_esc, text
+                                url, link_esc, transformed
                             ));
                         } else {
-                            formatted.push_str(&text);
+                            formatted.push_str(&transformed);
                         }
                         if (self.bold || self.italic || self.strikethrough)
                             && self.link_url.is_none()
@@ -902,6 +1188,7 @@ impl MarkdownRenderer {
                         }
                         self.current_cell.push_str(&formatted);
                     } else if self.in_html_code {
+                        self.flush_flip_chunks();
                         let code_esc = self.palette.ansi_escape_for_token(
                             SyntaxToken::Code,
                             false,
@@ -915,17 +1202,19 @@ impl MarkdownRenderer {
                             self.emit_word(&styled);
                         }
                     } else {
-                        self.handle_styled_text(&text);
+                        self.emit_body_text_with_fonts(&text);
                     }
                 }
                 Event::Code(code) => {
                     if self.image_dest.is_some() {
                         self.image_alt.push_str(&code);
                     } else if self.heading_level.is_some() {
+                        self.heading_raw_text.push_str(&code);
                         self.heading_text.push_str(&code);
                     } else if self.in_table {
                         self.current_cell.push_str(&format!("`{}`", code));
                     } else {
+                        self.flush_flip_chunks();
                         // Inline code styled from active theme syntax palette
                         let code_esc = self.palette.ansi_escape_for_token(
                             SyntaxToken::Code,
@@ -946,6 +1235,7 @@ impl MarkdownRenderer {
                     }
                 }
                 Event::Rule => {
+                    self.flush_flip_chunks();
                     self.ensure_blank_line();
                     let rule = "─".repeat(self.width);
                     let rule_esc = self.palette.ansi_escape_for_token(
@@ -962,17 +1252,31 @@ impl MarkdownRenderer {
                     if self.image_dest.is_some() {
                         self.image_alt.push(' ');
                     } else if self.heading_level.is_some() {
+                        self.heading_raw_text.push(' ');
                         self.heading_text.push(' ');
                     } else if self.in_table {
                         self.current_cell.push(' ');
+                    } else if bashmenu_tui::unicode_fonts_enabled()
+                        && self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip)
+                        && !self.flip_chunks.is_empty()
+                    {
+                        self.flip_chunks.push(FlipChunk {
+                            text: " ".to_string(),
+                            bold: self.bold,
+                            italic: self.italic,
+                            underline: self.underline,
+                            strikethrough: self.strikethrough,
+                            link_url: self.link_url.clone(),
+                        });
                     } else if !self.current_line.is_empty() {
                         self.pending_space = true;
                     }
                 }
                 Event::HardBreak => {
                     if self.in_table {
-                        self.current_cell.push(' ');
+                        self.current_cell.push('\n');
                     } else {
+                        self.flush_flip_chunks();
                         self.flush_line();
                     }
                 }
@@ -1003,10 +1307,15 @@ impl MarkdownRenderer {
                     if self.in_html_pre {
                         self.html_pre_text.push_str(&text);
                     } else if self.in_table {
-                        self.current_cell.push_str(&text);
+                        let transformed = self.apply_unicode_fonts(&text);
+                        self.current_cell.push_str(&transformed);
                     } else if self.heading_level.is_some() {
-                        self.heading_text.push_str(&text);
+                        self.heading_raw_text
+                            .push_str(&Self::strip_font_bbcode_tags(&text));
+                        let transformed = self.apply_unicode_fonts(&text);
+                        self.heading_text.push_str(&transformed);
                     } else if self.in_html_code {
+                        self.flush_flip_chunks();
                         let code_esc = self.palette.ansi_escape_for_token(
                             SyntaxToken::Code,
                             false,
@@ -1020,7 +1329,7 @@ impl MarkdownRenderer {
                             self.emit_word(&styled);
                         }
                     } else {
-                        self.handle_styled_text(&text);
+                        self.emit_body_text_with_fonts(&text);
                     }
                 }
                 HtmlToken::StartTag {
@@ -1031,17 +1340,33 @@ impl MarkdownRenderer {
                     if let Some(id) = extract_html_id(&attrs) {
                         self.record_anchor(id);
                     }
+                    if !self_closing {
+                        if name == "font" {
+                            let parsed = html_attr(&attrs, "face")
+                                .or_else(|| html_attr(&attrs, "name"))
+                                .or_else(|| html_attr(&attrs, "font"))
+                                .and_then(bashmenu_tui::UnicodeFont::parse);
+                            self.html_font_stack.push((name.clone(), parsed));
+                        } else if let Some(uf) =
+                            html_attr(&attrs, "font").and_then(bashmenu_tui::UnicodeFont::parse)
+                        {
+                            self.html_font_stack.push((name.clone(), Some(uf)));
+                        }
+                    }
                     match name.as_str() {
                         "br" => {
                             if self.in_table {
-                                self.current_cell.push(' ');
+                                self.current_cell.push('\n');
                             } else if self.heading_level.is_some() {
+                                self.heading_raw_text.push(' ');
                                 self.heading_text.push(' ');
                             } else {
+                                self.flush_flip_chunks();
                                 self.flush_line();
                             }
                         }
                         "hr" => {
+                            self.flush_flip_chunks();
                             self.ensure_blank_line();
                             let rule_color = self.palette.ansi_escape_for_token(
                                 SyntaxToken::Punctuation,
@@ -1105,6 +1430,7 @@ impl MarkdownRenderer {
                             });
                             self.heading_id = extract_html_id(&attrs).map(ToOwned::to_owned);
                             self.heading_text.clear();
+                            self.heading_raw_text.clear();
                         }
                         "blockquote" => {
                             if self.blockquote_depth == 0 {
@@ -1203,88 +1529,118 @@ impl MarkdownRenderer {
                         _ => {}
                     }
                 }
-                HtmlToken::EndTag { name } => match name.as_str() {
-                    "b" | "strong" => self.bold = false,
-                    "i" | "em" => self.italic = false,
-                    "u" => self.underline = false,
-                    "s" | "del" | "strike" => self.strikethrough = false,
-                    "code" | "kbd" => self.in_html_code = false,
-                    "a" => self.link_url = None,
-                    "p" | "div" | "section" => {
-                        self.flush_line();
-                        self.align_stack.pop();
-                        self.dir_stack.pop();
+                HtmlToken::EndTag { name } => {
+                    let was_flip =
+                        self.active_unicode_font() == Some(bashmenu_tui::UnicodeFont::Flip);
+                    if let Some(pos) = self
+                        .html_font_stack
+                        .iter()
+                        .rposition(|(tag, _)| tag == &name)
+                    {
+                        self.html_font_stack.truncate(pos);
                     }
-                    "center" => {
-                        self.flush_line();
-                        self.align_stack.pop();
+                    if was_flip
+                        && self.active_unicode_font() != Some(bashmenu_tui::UnicodeFont::Flip)
+                    {
+                        self.flush_flip_chunks();
                     }
-                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                        if let Some(level) = self.heading_level.take() {
-                            self.render_heading(level);
+                    match name.as_str() {
+                        "b" | "strong" => self.bold = false,
+                        "i" | "em" => self.italic = false,
+                        "u" => self.underline = false,
+                        "s" | "del" | "strike" => self.strikethrough = false,
+                        "code" | "kbd" => self.in_html_code = false,
+                        "a" => self.link_url = None,
+                        "p" | "div" | "section" => {
+                            self.flush_flip_chunks();
+                            self.bbcode_font_stack.clear();
+                            self.flush_line();
+                            self.align_stack.pop();
+                            self.dir_stack.pop();
                         }
-                    }
-                    "blockquote" => {
-                        self.flush_line();
-                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
-                    }
-                    "pre" => {
-                        if self.in_html_pre {
-                            self.in_html_pre = false;
-                            self.code_block_text = std::mem::take(&mut self.html_pre_text);
-                            self.code_block_lang = None;
-                            self.render_code_block();
+                        "center" => {
+                            self.flush_flip_chunks();
+                            self.bbcode_font_stack.clear();
+                            self.flush_line();
+                            self.align_stack.pop();
                         }
-                    }
-                    "ul" | "ol" => {
-                        self.flush_line();
-                        self.list_stack.pop();
-                        self.pending_list_marker = false;
-                    }
-                    "li" => {
-                        self.flush_line();
-                        self.pending_list_marker = false;
-                    }
-                    "th" | "td" => {
-                        let cell = std::mem::take(&mut self.current_cell);
-                        self.current_row.push(cell.trim().to_string());
-                    }
-                    "tr" => {
-                        if !self.current_row.is_empty() {
-                            let row = std::mem::take(&mut self.current_row);
-                            self.table_rows.push(row);
+                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                            self.bbcode_font_stack.clear();
+                            if let Some(level) = self.heading_level.take() {
+                                self.render_heading(level);
+                            }
                         }
-                    }
-                    "table" => {
-                        if self.in_table {
-                            self.in_table = false;
-                            self.render_table();
+                        "blockquote" => {
+                            self.flush_flip_chunks();
+                            self.bbcode_font_stack.clear();
+                            self.flush_line();
+                            self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
                         }
+                        "pre" => {
+                            if self.in_html_pre {
+                                self.in_html_pre = false;
+                                self.code_block_text = std::mem::take(&mut self.html_pre_text);
+                                self.code_block_lang = None;
+                                self.render_code_block();
+                            }
+                        }
+                        "ul" | "ol" => {
+                            self.flush_flip_chunks();
+                            self.bbcode_font_stack.clear();
+                            self.flush_line();
+                            self.list_stack.pop();
+                            self.pending_list_marker = false;
+                        }
+                        "li" => {
+                            self.flush_flip_chunks();
+                            self.bbcode_font_stack.clear();
+                            self.flush_line();
+                            self.pending_list_marker = false;
+                        }
+                        "th" | "td" => {
+                            self.bbcode_font_stack.clear();
+                            let cell = std::mem::take(&mut self.current_cell);
+                            self.current_row.push(cell.trim().to_string());
+                        }
+                        "tr" => {
+                            if !self.current_row.is_empty() {
+                                let row = std::mem::take(&mut self.current_row);
+                                self.table_rows.push(row);
+                            }
+                        }
+                        "table" => {
+                            if self.in_table {
+                                self.in_table = false;
+                                self.render_table();
+                            }
+                        }
+                        "fieldset" => {
+                            self.flush_line();
+                            self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+                            let rule_color = self.palette.ansi_escape_for_token(
+                                SyntaxToken::Punctuation,
+                                false,
+                                false,
+                                false,
+                                true,
+                            );
+                            let inner_w = self.width.saturating_sub(2);
+                            self.output.push_str(&format!(
+                                "{rule_color}└{}┘\x1b[0m\n",
+                                "─".repeat(inner_w)
+                            ));
+                        }
+                        "legend" => {
+                            self.bold = false;
+                            self.flush_line();
+                        }
+                        "summary" => {
+                            self.bold = false;
+                            self.flush_line();
+                        }
+                        _ => {}
                     }
-                    "fieldset" => {
-                        self.flush_line();
-                        self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
-                        let rule_color = self.palette.ansi_escape_for_token(
-                            SyntaxToken::Punctuation,
-                            false,
-                            false,
-                            false,
-                            true,
-                        );
-                        let inner_w = self.width.saturating_sub(2);
-                        self.output
-                            .push_str(&format!("{rule_color}└{}┘\x1b[0m\n", "─".repeat(inner_w)));
-                    }
-                    "legend" => {
-                        self.bold = false;
-                        self.flush_line();
-                    }
-                    "summary" => {
-                        self.bold = false;
-                        self.flush_line();
-                    }
-                    _ => {}
-                },
+                }
             }
         }
     }
@@ -1292,6 +1648,10 @@ impl MarkdownRenderer {
     /// Applies active inline ANSI styles (bold, italic, strikethrough, OSC 8 links)
     /// while preserving exact whitespace boundaries around inline formatting.
     fn handle_styled_text(&mut self, text: &str) {
+        self.emit_styled_text_direct(text);
+    }
+
+    fn emit_styled_text_direct(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
@@ -1363,7 +1723,13 @@ impl MarkdownRenderer {
         if let Some(ref id) = explicit_id {
             self.record_anchor(id);
         }
-        let slug = bashmenu_core::slugify_heading(&text);
+        let raw_slug_src = self.heading_raw_text.trim().to_string();
+        let slug_input = if raw_slug_src.is_empty() {
+            text.as_str()
+        } else {
+            raw_slug_src.as_str()
+        };
+        let slug = bashmenu_core::slugify_heading(slug_input);
         if !slug.is_empty() {
             self.record_anchor(&slug);
         }
@@ -1544,7 +1910,11 @@ impl MarkdownRenderer {
                 if c >= num_cols {
                     break;
                 }
-                let vis = crate::ansi::visual_width(cell);
+                let vis = cell
+                    .split('\n')
+                    .map(|line| crate::ansi::visual_width(line.trim()))
+                    .max()
+                    .unwrap_or(0);
                 nat_w[c] = nat_w[c].max(vis);
                 for word in cell.split_whitespace() {
                     let w_vis = crate::ansi::visual_width(word);
@@ -2838,6 +3208,20 @@ fn wrap_cell_text(text: &str, max_width: usize) -> Vec<String> {
     if max_width == 0 {
         return vec![String::new()];
     }
+    if text.contains('\n') {
+        let mut all_lines = Vec::new();
+        for segment in text.split('\n') {
+            all_lines.extend(wrap_cell_single_line(segment, max_width));
+        }
+        if all_lines.is_empty() {
+            all_lines.push(String::new());
+        }
+        return all_lines;
+    }
+    wrap_cell_single_line(text, max_width)
+}
+
+fn wrap_cell_single_line(text: &str, max_width: usize) -> Vec<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return vec![String::new()];
@@ -3147,6 +3531,115 @@ Custom target paragraph with <b>bold</b>, <i>italic</i>, <u>under</u>, and <kbd>
         assert_eq!(
             crate::links::find_link_at_column(line, 1, 9).map(|l| l.url),
             Some("https://example.com".to_string())
+        );
+    }
+
+    static UNICODE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct OverrideResetGuard;
+    impl Drop for OverrideResetGuard {
+        fn drop(&mut self) {
+            bashmenu_tui::set_unicode_fonts_override(None);
+        }
+    }
+
+    #[test]
+    fn test_unicode_font_tags_bbcode_and_html() {
+        let _lock = UNICODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        bashmenu_tui::set_unicode_fonts_override(Some(true));
+        let _reset = OverrideResetGuard;
+
+        let md = concat!(
+            "# [font=fraktur]Hello[/font]\n\n",
+            "Inline [font=script]Magic[/font] and [ufont=flip]Hello **World**![/ufont].\n\n",
+            "[font=flip]hello\nworld[/font]\n\n",
+            "<font face=\"wide\">AB</font> and <span font=\"runic\">hi</span>\n\n",
+            "- [font=script]Unclosed item\n",
+            "- Plain next item\n\n",
+            "| Col |\n",
+            "| --- |\n",
+            "| [font=double-struck]Z[/font] |\n",
+        );
+        let rendered = render_markdown_full(md, 80, None, true, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Fraktur.transform("Hello")),
+            "expected fraktur heading in:\n{plain}"
+        );
+        assert!(
+            rendered.anchors.contains_key("hello"),
+            "expected stable #hello anchor for font-styled heading, got: {:?}",
+            rendered.anchors
+        );
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Script.transform("Magic")),
+            "expected script body text in:\n{plain}"
+        );
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Flip.transform("Hello World!")),
+            "expected styled flip phrase reversed as a whole in:\n{plain}"
+        );
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Flip.transform("hello world")),
+            "expected wrapped flip paragraph to preserve space across SoftBreak in:\n{plain}"
+        );
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Wide.transform("AB")),
+            "expected HTML <font face=\"wide\"> in:\n{plain}"
+        );
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::Runic.transform("hi")),
+            "expected HTML <span font=\"runic\"> in:\n{plain}"
+        );
+        assert!(
+            plain.contains("Plain next item"),
+            "unclosed [font=...] in tight list item must not leak into next item:\n{plain}"
+        );
+        assert!(
+            plain.contains(&bashmenu_tui::UnicodeFont::DoubleStruck.transform("Z")),
+            "expected table cell Unicode font in:\n{plain}"
+        );
+        assert!(
+            !plain.contains("[font=") && !plain.contains("[/font]"),
+            "raw font BBCode tags should be stripped:\n{plain}"
+        );
+    }
+
+    #[test]
+    fn test_table_cell_br_splits_rows_and_preserves_unicode_font() {
+        let _lock = UNICODE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = OverrideResetGuard;
+        bashmenu_tui::set_unicode_fonts_override(Some(true));
+
+        let md = "\
+| Canonical Name | Example |
+| :--- | :--- |
+| `serif-bold` | [font=\"serif-bold\"]serif-bold <br/> The quick brown fox[/font] |
+";
+        let rendered = render_markdown_full(md, 90, None, true, false);
+        let plain = crate::ansi::strip_ansi(&rendered.text);
+
+        let line1_expected = bashmenu_tui::UnicodeFont::SerifBold.transform("serif-bold");
+        let line2_expected = bashmenu_tui::UnicodeFont::SerifBold.transform("The quick brown fox");
+
+        let matching_line1 = plain.lines().find(|l| l.contains(&line1_expected));
+        let matching_line2 = plain.lines().find(|l| l.contains(&line2_expected));
+        assert!(
+            matching_line1.is_some(),
+            "expected serif-bold first line in table cell:\n{plain}"
+        );
+        assert!(
+            matching_line2.is_some(),
+            "expected serif-bold second line after <br/> in table cell:\n{plain}"
+        );
+        assert_ne!(
+            matching_line1, matching_line2,
+            "expected <br/> to split table cell onto separate rows:\n{plain}"
+        );
+        assert!(
+            !plain.contains("<br"),
+            "raw <br/> tag must not appear in rendered table:\n{plain}"
         );
     }
 }

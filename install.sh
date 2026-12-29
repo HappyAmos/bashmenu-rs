@@ -16,6 +16,7 @@ UPDATE_LAYOUTS=false
 UPDATE_PLUGINS=false
 UPDATE_TEMPLATES=false
 UPDATE_IMH=false
+UPDATE_FONTS=false
 MERGE_MENU=false
 OVERWRITE_CONFIG=false
 BINARIES_ONLY=false
@@ -56,6 +57,9 @@ for arg in "$@"; do
         --update-imh)
             UPDATE_IMH=true
             ;;
+        --update-fonts)
+            UPDATE_FONTS=true
+            ;;
         --overwrite)
             OVERWRITE_CONFIG=true
             ;;
@@ -82,6 +86,7 @@ for arg in "$@"; do
             echo "  --update-plugins        Install updated upstream plugins into ~/.config/bashmenu/plugins (creates .bak for modified copies)"
             echo "  --update-templates      Install updated upstream templates into ~/.config/bashmenu/templates (creates .bak for modified copies)"
             echo "  --update-imh            Install updated upstream IMH documents into ~/.config/bashmenu/imh (creates .bak for modified copies)"
+            echo "  --update-fonts          Install updated upstream bundled fonts into ~/.config/bashmenu/fonts (creates .bak for modified copies)"
             echo "  --overwrite             Overwrite ALL ~/.config/bashmenu files with installer defaults (saves a .zip backup first)"
             echo "  -y, --yes               Skip confirmation prompts (e.g. for --overwrite)"
             echo "  --notify                Send a desktop notification via notify-send when installation completes"
@@ -273,7 +278,7 @@ if [ "$OVERWRITE_CONFIG" = "true" ]; then
     if [ "$ASSUME_YES" != "true" ]; then
         echo ""
         echo "  [!] WARNING: --overwrite will replace ALL configuration files, layouts,"
-        echo "      plugins, scripts, templates, imh, and notebooks/notes.yml in $CONFIG_DIR"
+        echo "      plugins, scripts, templates, imh, fonts, and notebooks/notes.yml in $CONFIG_DIR"
         echo "      with the installer's current defaults."
         printf "      Continue? [y/N]: "
         read -r reply || reply=""
@@ -570,6 +575,33 @@ sync_tracked_dir "Templates" "template" "--update-templates" "$SCRIPT_DIR/defaul
 sync_tracked_dir "Layouts" "layout" "--update-layouts" "$SCRIPT_DIR/defaults/layouts" "$CONFIG_DIR/layouts" "$UPDATE_LAYOUTS"
 sync_tracked_dir "Plugins" "plugin" "--update-plugins" "$SCRIPT_DIR/defaults/plugins" "$CONFIG_DIR/plugins" "$UPDATE_PLUGINS"
 sync_tracked_dir "IMH" "imh" "--update-imh" "$SCRIPT_DIR/defaults/imh" "$CONFIG_DIR/imh" "$UPDATE_IMH"
+sync_tracked_dir "Fonts" "font" "--update-fonts" "$SCRIPT_DIR/defaults/fonts" "$CONFIG_DIR/fonts" "$UPDATE_FONTS"
+
+# Register bundled fonts with fontconfig on Linux/BSD so GUI terminals
+# (Ghostty, Kitty, WezTerm, etc.) can automatically use JuliaMono and
+# JetBrainsMonoNerdFontMono as Unicode fallbacks without duplicating files.
+if [ -d "$CONFIG_DIR/fonts" ] && [ "$(uname -s 2>/dev/null || echo "Unknown")" != "Darwin" ]; then
+    USER_FONTS_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
+    USER_FONTS_LINK="$USER_FONTS_BASE/bashmenu"
+    if mkdir -p "$USER_FONTS_BASE" 2>/dev/null; then
+        if [ -L "$USER_FONTS_LINK" ]; then
+            CURRENT_FONT_TARGET="$(readlink "$USER_FONTS_LINK" 2>/dev/null || echo "")"
+            if [ "$CURRENT_FONT_TARGET" != "$CONFIG_DIR/fonts" ]; then
+                rm -f "$USER_FONTS_LINK"
+                ln -s "$CONFIG_DIR/fonts" "$USER_FONTS_LINK"
+                echo "  [+] Updated fontconfig symlink -> $USER_FONTS_LINK -> $CONFIG_DIR/fonts"
+            fi
+        elif [ ! -e "$USER_FONTS_LINK" ]; then
+            ln -s "$CONFIG_DIR/fonts" "$USER_FONTS_LINK"
+            echo "  [+] Registered bundled fonts with fontconfig -> $USER_FONTS_LINK -> $CONFIG_DIR/fonts"
+        else
+            echo "  [!] Skipping fontconfig symlink: $USER_FONTS_LINK already exists and is not a symlink"
+        fi
+        if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f "$USER_FONTS_BASE" 2>/dev/null || true
+        fi
+    fi
+fi
 
 # Initialize user notebooks directory (real directory, not symlink)
 if [ -L "$CONFIG_DIR/notebooks" ]; then

@@ -569,6 +569,57 @@ impl MenuItem {
         }
     }
 
+    /// Extracts the first `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}`
+    /// macro specification across `file`, `action`, `command`, and `script`.
+    pub fn first_datetime_picker_spec(&self) -> Option<crate::macro_engine::DateTimePickerSpec> {
+        for field in [
+            self.file.as_deref(),
+            self.action.as_deref(),
+            self.command.as_deref(),
+            self.script.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if field.contains("{date_picker")
+                || field.contains("{time_picker")
+                || field.contains("{datetime_picker")
+            {
+                if let Some(spec) = crate::macro_engine::extract_datetime_picker_spec(field) {
+                    return Some(spec);
+                }
+            }
+        }
+        None
+    }
+
+    /// Substitutes `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}` macros
+    /// across `file`, `action`, `command`, and `script`.
+    pub fn apply_datetime_picker_result(
+        &mut self,
+        kind: crate::macro_engine::DateTimePickerKind,
+        chosen: &str,
+    ) {
+        let shell_escape = self.is_shell_target();
+        let apply_shell = if shell_escape {
+            crate::macro_engine::apply_datetime_picker_macros
+        } else {
+            crate::macro_engine::apply_datetime_picker_macros_raw
+        };
+        if let Some(ref mut s) = self.file {
+            *s = crate::macro_engine::apply_datetime_picker_macros_raw(s, kind, chosen);
+        }
+        if let Some(ref mut s) = self.action {
+            *s = apply_shell(s, kind, chosen);
+        }
+        if let Some(ref mut s) = self.command {
+            *s = apply_shell(s, kind, chosen);
+        }
+        if let Some(ref mut s) = self.script {
+            *s = apply_shell(s, kind, chosen);
+        }
+    }
+
     /// Radio selection options as (value, label) pairs
     pub fn options(&self) -> Vec<(String, String)> {
         let mut list = Vec::new();

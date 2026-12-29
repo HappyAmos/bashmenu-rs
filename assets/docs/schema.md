@@ -82,6 +82,9 @@ reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 | `mouse_layout` | string | Inherit | Linux TTY mouse settings modal layout (fallback `modal-mouse.html`). |
 | `calculator_layout` | string | Inherit | Built-in calculator modal layout (fallback `modal-calculator.html`). |
 | `clock_layout` | string | Inherit | Built-in clock/timer modal layout (fallback `modal-clock.html`). |
+| `datepicker_layout` | string | Inherit | Modular Date Picker modal layout (fallback `modal-datepicker.html`). |
+| `timepicker_layout` | string | Inherit | Modular Time Picker modal layout (fallback `modal-timepicker.html`). |
+| `datetimepicker_layout` | string | Inherit | Modular Date & Time Picker modal layout (fallback `modal-datetimepicker.html`). |
 | `use_nerd_fonts` | bool | — | Enable Nerd Font and Emoji glyph tiers. |
 | `nerd_font_width` | string | — | Width mode (`"auto"`, `"fixed"`, `"1"`, `"2"`). |
 | `status_gutter` | string | — | Template string for bottom status gutter. |
@@ -96,7 +99,7 @@ reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 | `modal_animation_speed` | string | — | `"fast"`, `"normal"`, `"slow"` (aliases `"quick"`, `"medium"`, `"default"`), or ms. |
 | `marquee_speed` | string | `"normal"` | `"fast"` (125ms), `"normal"` (250ms), `"slow"` (500ms), or ms (clamped `50..2000` at runtime; `ymlcheck` accepts any `> 0`). |
 | `framebuffer` | string | — | `"auto"`, `"image"`, `"true"`, or `"false"`. |
-| `framebuffer_font` | string | `"auto"` | TrueType/OpenType Nerd Font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
+| `framebuffer_font` | string | `"auto"` | TrueType/OpenType font for `/dev/fb0` mode (`"auto"`, `"none"`, font filename, family substring such as `"JuliaMono"`, or `.ttf`/`.otf` path; also `BASHMENU_FB_FONT`). |
 | `tty_mouse_enabled` | bool | `true` | Enable Linux virtual console (true TTY) mouse support. |
 | `tty_touchpad_enabled` | bool | `true` | Enable Linux `evdev` multi-touch touchpad support on true TTYs. |
 | `tty_mouse_speed` | float | `1.0` (`0.25..=3.0`) | Pointer speed multiplier for Linux TTY mouse and touchpad. |
@@ -113,11 +116,21 @@ session only without overwriting `bashmenu.yml`.
 
 `framebuffer_font` applies only while rendering in Linux `/dev/fb0` framebuffer
 mode (desktop terminal emulators control their own font). When a `.ttf`/`.otf`
-Nerd Font is loaded on `/dev/fb0`, `bashmenu` rasterizes glyphs via `fontdue`
-and alpha-blends them in each cell's foreground RGB color (including over
-full-resolution wallpapers). Also selectable in `defaults/bashmenu.mnu` under
-Options & Settings (`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`)
-and validated by `ymlcheck`.
+font is loaded on `/dev/fb0`, `bashmenu` rasterizes glyphs via `fontdue` and
+alpha-blends them in each cell's foreground RGB color (including over
+full-resolution wallpapers), auto-discovers sibling `Bold`/`Italic`
+(including `-RegularItalic`)/`BoldItalic` faces (with faux-bold fallback), and
+attaches up to 3 Unicode/Math fallback fonts (`JuliaMono-Regular`,
+`NotoSansMath`, `STIXTwoMath`, `DejaVuSans`, `FreeSerif`/`FreeSans`,
+`NotoSansSymbols`, `SymbolsNerdFontMono`) plus a Nerd Font PUA icon fallback
+when needed. BashMenu searches `$XDG_CONFIG_HOME/bashmenu/fonts/`,
+`~/.config/bashmenu/fonts/`, `$BASHMENU_DEFAULTS_DIR/fonts/`,
+`/usr/share/bashmenu/defaults/fonts/`, and `./defaults/fonts/` (which bundles
+SIL OFL 1.1 `JetBrainsMonoNerdFontMono/` and `JuliaMono/` with `OFL.txt`) in
+addition to standard user/system font directories. Also selectable in
+`defaults/bashmenu.mnu` under Options & Settings
+(`Linux Framebuffer Nerd Font [{settings.framebuffer_font}]`) and validated by
+`ymlcheck`.
 
 Animation aliases accepted in `bashmenu.yml`:
 
@@ -184,6 +197,7 @@ items:
 restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 `type: menu` / `{menu: <path>}`.
 
+<a id="menu-types"></a>
 ### Valid `type` Values
 
 `command` (default), `script`, `submenu`, `menu`, `editor`, `config`, `toggle`,
@@ -266,6 +280,9 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `mouse_layout` | string | Linux TTY mouse settings modal layout (overridden by `settings.mouse_layout`). |
 | `calculator_layout` | string | Built-in calculator modal layout (overridden by `settings.calculator_layout`). |
 | `clock_layout` | string | Built-in clock/timer modal layout (overridden by `settings.clock_layout`). |
+| `datepicker_layout` | string | Modular Date Picker modal layout (overridden by `settings.datepicker_layout`). |
+| `timepicker_layout` | string | Modular Time Picker modal layout (overridden by `settings.timepicker_layout`). |
+| `datetimepicker_layout` | string | Modular Date & Time Picker modal layout (overridden by `settings.datetimepicker_layout`). |
 | `indicator` | string | Selection indicator symbol (e.g., `"> "`). |
 | `default_icon` | string | Fallback icon when item has no `icon`. |
 | `display_indicators` | bool | Show selection indicators by default (`true` when omitted). |
@@ -321,6 +338,7 @@ defaults:
 | `show-timezone` | string | `"auto"` | `"auto"` (live DST-aware `(UTC±H[:MM])` and IANA place name when non-local `timezone` is set), `"true"` (always show), or `"false"` (hide). |
 | `label-pos` | string | `"inline"` | Label placement: `"inline"`, `"top"` (`"above"`), `"bottom"` (`"below"`), `"left"`, `"right"`, `"start"`, or `"end"` (`start`/`end` mirror in RTL). |
 
+<a id="widget-plugins"></a>
 ### `widget-plugins` Keys
 
 Optional per-theme overrides for `<object type="plugin" />` HTML fragments,
@@ -389,6 +407,7 @@ Quote the tier keys so YAML treats them as strings. There is no separate
 - **`"8"` tier:** Accepts `0`..`7`, `-1`, or one of the 8 base constants
   (`COLOR_BLACK` through `COLOR_WHITE`).
 
+<a id="theme-tokens"></a>
 ### Palette Tokens and Activity Overrides
 
 - **Scalar tokens (single value):** `background`, `highlight_text`,
@@ -630,10 +649,10 @@ BashMenu loads `.html` layout templates from the active `layouts/` folder
 `{dev_dir}/defaults/layouts/` under `--repo`), falling back to compiled-in
 templates when a file is missing or invalid.
 
-There are **19 layout families** in total: **7 application layouts**
+There are **22 layout families** in total: **7 application layouts**
 (`menu.html`, `note-layout.html`, `menuedit.html`, `menuedit-inspector.html`,
-`bashedit.html`, `themeedit.html`, `shortcutedit.html`) and **12 modal
-layouts** (`modal.html` plus 11 specialized modal templates).
+`bashedit.html`, `themeedit.html`, `shortcutedit.html`) and **15 modal
+layouts** (`modal.html` plus 14 specialized modal templates).
 
 **Precedence:** `--layout <NAME>` (on `menuedit`, `shortcutedit`, `bashedit`,
 and `themeedit`) overrides `settings.*_layout` in `bashmenu.yml`, which
@@ -656,7 +675,7 @@ scrollbar. When omitted, `RadioModal`, `FilePickerModal`, `StreamOutputModal`,
 See the complete [HTML Layouts Reference (`layouts.md`)](layouts.md) for:
 
 - Required `data-slot`, `<object type="..." />`, and `src="..."` markers for
-  all 19 layout types.
+  all 22 layout types.
 - Valid HTML tags, attributes, nested `<td><table>...</table></td>` tables,
   `<object type="clock" />` / `<object type="banner" />` big-font widgets, and
   arbitrary extra HTML elements.

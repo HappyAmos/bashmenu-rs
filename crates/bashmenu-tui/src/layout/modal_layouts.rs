@@ -59,6 +59,15 @@ pub const BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT: &str =
 /// Compiled-in default built-in clock/stopwatch/timer modal layout (`defaults/layouts/modal-clock.html`).
 pub const BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT: &str =
     include_str!("../../../../defaults/layouts/modal-clock.html");
+/// Compiled-in default Date Picker modal layout (`defaults/layouts/modal-datepicker.html`).
+pub const BUILTIN_DEFAULT_MODAL_DATEPICKER_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-datepicker.html");
+/// Compiled-in default Time Picker modal layout (`defaults/layouts/modal-timepicker.html`).
+pub const BUILTIN_DEFAULT_MODAL_TIMEPICKER_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-timepicker.html");
+/// Compiled-in default Date & Time Picker modal layout (`defaults/layouts/modal-datetimepicker.html`).
+pub const BUILTIN_DEFAULT_MODAL_DATETIMEPICKER_LAYOUT: &str =
+    include_str!("../../../../defaults/layouts/modal-datetimepicker.html");
 
 /// Discriminator for every declarative HTML modal layout family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,11 +96,17 @@ pub enum ModalLayoutKind {
     Calculator,
     /// Built-in Clock, Stopwatch & Countdown Timer dialog (`modal-clock.html`: `ClockModal`).
     Clock,
+    /// Modular Date Picker dialog (`modal-datepicker.html`: `DatePickerModal`).
+    DatePicker,
+    /// Modular Time Picker dialog (`modal-timepicker.html`: `TimePickerModal`).
+    TimePicker,
+    /// Modular Date & Time Picker dialog (`modal-datetimepicker.html`: `DateTimePickerModal`).
+    DateTimePicker,
 }
 
 impl ModalLayoutKind {
-    /// All 12 modal layout families in canonical order.
-    pub const ALL: [Self; 12] = [
+    /// All 15 modal layout families in canonical order.
+    pub const ALL: [Self; 15] = [
         Self::Universal,
         Self::GridPicker,
         Self::ColorPicker,
@@ -104,6 +119,9 @@ impl ModalLayoutKind {
         Self::Mouse,
         Self::Calculator,
         Self::Clock,
+        Self::DatePicker,
+        Self::TimePicker,
+        Self::DateTimePicker,
     ];
 
     /// Default template stem name (without `.html`).
@@ -121,6 +139,9 @@ impl ModalLayoutKind {
             Self::Mouse => "modal-mouse",
             Self::Calculator => "modal-calculator",
             Self::Clock => "modal-clock",
+            Self::DatePicker => "modal-datepicker",
+            Self::TimePicker => "modal-timepicker",
+            Self::DateTimePicker => "modal-datetimepicker",
         }
     }
 
@@ -139,6 +160,9 @@ impl ModalLayoutKind {
             Self::Mouse => "Mouse Settings Modal",
             Self::Calculator => "Calculator Modal",
             Self::Clock => "Clock Modal",
+            Self::DatePicker => "Date Picker Modal",
+            Self::TimePicker => "Time Picker Modal",
+            Self::DateTimePicker => "Date & Time Picker Modal",
         }
     }
 
@@ -157,6 +181,9 @@ impl ModalLayoutKind {
             Self::Mouse => BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT,
             Self::Calculator => BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT,
             Self::Clock => BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT,
+            Self::DatePicker => BUILTIN_DEFAULT_MODAL_DATEPICKER_LAYOUT,
+            Self::TimePicker => BUILTIN_DEFAULT_MODAL_TIMEPICKER_LAYOUT,
+            Self::DateTimePicker => BUILTIN_DEFAULT_MODAL_DATETIMEPICKER_LAYOUT,
         }
     }
 
@@ -204,6 +231,13 @@ impl ModalLayoutKind {
                 "clock-display",
                 "clock-controls",
                 "clock-list",
+            ],
+            Self::DatePicker => &["datepicker-preview", "datepicker-calendar"],
+            Self::TimePicker => &["timepicker-preview", "timepicker-spinner"],
+            Self::DateTimePicker => &[
+                "datetimepicker-preview",
+                "datetimepicker-calendar",
+                "datetimepicker-time",
             ],
         }
     }
@@ -490,7 +524,7 @@ pub fn init_active_modal_layouts(
     theme: Option<&bashmenu_core::Theme>,
 ) {
     let dir = super::active_layouts_config_dir();
-    let pairs: [(ModalLayoutKind, Option<&str>); 12] = [
+    let pairs: [(ModalLayoutKind, Option<&str>); 15] = [
         (
             ModalLayoutKind::Universal,
             settings
@@ -562,6 +596,24 @@ pub fn init_active_modal_layouts(
             settings
                 .and_then(|s| s.clock_layout.as_deref())
                 .or_else(|| theme.and_then(|t| t.clock_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::DatePicker,
+            settings
+                .and_then(|s| s.datepicker_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.datepicker_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::TimePicker,
+            settings
+                .and_then(|s| s.timepicker_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.timepicker_layout.as_deref())),
+        ),
+        (
+            ModalLayoutKind::DateTimePicker,
+            settings
+                .and_then(|s| s.datetimepicker_layout.as_deref())
+                .or_else(|| theme.and_then(|t| t.datetimepicker_layout.as_deref())),
         ),
     ];
 

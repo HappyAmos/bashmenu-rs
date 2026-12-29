@@ -23,6 +23,7 @@ pub mod text_input;
 pub mod toast;
 pub mod transition;
 pub mod tty_mouse;
+pub mod unicode_font;
 pub mod wallpaper;
 
 pub use ansi::ansi_to_line;
@@ -47,8 +48,9 @@ pub use gutter::{
     wrap_spread_help_gutter_layout, HelpGutterHover,
 };
 pub use kitty_fb_console::{
-    run_kitty_fb_console, run_kitty_fb_console_with_fb, should_use_fb_kitty_console,
-    KittyConsoleOptions,
+    run_kitty_fb_console, run_kitty_fb_console_with_fb, run_kitty_fb_console_with_handler,
+    should_use_fb_kitty_console, KittyConsoleOptions, LeaderAction, LeaderKeyInterceptor,
+    DEFAULT_SCROLLBACK_LINES,
 };
 pub use kitty_graphics::{
     encode_kitty_place_cropped, encode_kitty_transmit_png, encode_kitty_wallpaper_sequence,
@@ -97,12 +99,14 @@ pub use layout::{
     BUILTIN_DEFAULT_MENUEDIT_INSPECTOR_LAYOUT, BUILTIN_DEFAULT_MENUEDIT_LAYOUT,
     BUILTIN_DEFAULT_MENU_LAYOUT, BUILTIN_DEFAULT_MODAL_BACKGROUND_LAYOUT,
     BUILTIN_DEFAULT_MODAL_CALCULATOR_LAYOUT, BUILTIN_DEFAULT_MODAL_CLOCK_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_COLORPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_DATEPICKER_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_DATETIMEPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_FILEPICKER_LAYOUT,
     BUILTIN_DEFAULT_MODAL_GRIDPICKER_LAYOUT, BUILTIN_DEFAULT_MODAL_ITEMEDIT_LAYOUT,
     BUILTIN_DEFAULT_MODAL_LAYOUT, BUILTIN_DEFAULT_MODAL_LEADERS_LAYOUT,
     BUILTIN_DEFAULT_MODAL_MOUSE_LAYOUT, BUILTIN_DEFAULT_MODAL_SHORTCUTEDIT_LAYOUT,
-    BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT, BUILTIN_DEFAULT_NOTE_LAYOUT,
-    BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT, BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
+    BUILTIN_DEFAULT_MODAL_SPELLCHECK_LAYOUT, BUILTIN_DEFAULT_MODAL_TIMEPICKER_LAYOUT,
+    BUILTIN_DEFAULT_NOTE_LAYOUT, BUILTIN_DEFAULT_SHORTCUTEDIT_LAYOUT,
+    BUILTIN_DEFAULT_THEMEEDIT_LAYOUT,
 };
 pub use marquee::{format_marquee_spacer, get_marquee_slice, MarqueeTracker};
 pub use menu_view::{MenuAction, MenuView};
@@ -113,14 +117,16 @@ pub use modals::{
     render_modal_with_layout, solve_modal_in_area, trigger_timer_alert, trigger_timer_alert_ex,
     wrap_prompt_text, AsciiGridModal, BackgroundConfigAction, BackgroundConfigModal,
     BackgroundFocus, BackgroundTimerAlarmGuard, CalcBase, CalcMode, CalculatorAction,
-    CalculatorModal, ClockAction, ClockModal, ClockRuntimeState, ClockTab, ColorGridModal,
-    ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal, FilePickerFocus,
-    FilePickerModal, FormFocus, HelpModal, InputFieldState, InputFocus, InputModal,
-    InteractiveFormAction, InteractiveMarkdownModal, MessageModal, MouseConfigAction,
-    MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
-    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, StreamOutputAction,
-    StreamOutputModal, StreamOutputMsg, ThemePickerModal, ToggleChoice, ToggleModal,
-    FALLBACK_MODE_OPTIONS, MODE_OPTIONS, MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
+    CalculatorModal, CalendarEvent, CalendarWidget, ClockAction, ClockModal, ClockRuntimeState,
+    ClockTab, ColorGridModal, ColorPickerModal, ColorPickerTab, ConfirmChoice, ConfirmModal,
+    DatePickerModal, DateTimeFocus, DateTimePickerAction, DateTimePickerModal, DateValue,
+    FilePickerFocus, FilePickerModal, FirstWeekday, FormFocus, HelpModal, InputFieldState,
+    InputFocus, InputModal, InteractiveFormAction, InteractiveMarkdownModal, MessageModal,
+    MouseConfigAction, MouseConfigModal, MouseFocus, NoteConflictChoice, NoteConflictModal,
+    NoteEditorAction, NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal,
+    StreamOutputAction, StreamOutputModal, StreamOutputMsg, ThemePickerModal, TimeEvent, TimeField,
+    TimePickerModal, TimeValue, TimeWidget, ToggleChoice, ToggleModal, FALLBACK_MODE_OPTIONS,
+    MODE_OPTIONS, MOUSE_SPEED_PRESETS, SCALING_OPTIONS,
 };
 pub use shortcuts_overlay::{key_event_to_token, ShortcutDispatchResult, ShortcutDispatcher};
 pub use style::{
@@ -140,6 +146,9 @@ pub use transition::{
     dim_color, interpolate_zoom_rect, ModalAnimation, TransitionEffect, TransitionSpeed,
 };
 pub use tty_mouse::{poll_event, read_event, TtyMouseBackend, TtyMouseConfig, TtyMouseGuard};
+pub use unicode_font::{
+    set_framebuffer_unicode_active, set_unicode_fonts_override, unicode_fonts_enabled, UnicodeFont,
+};
 pub use wallpaper::{
     apply_buffer_tints, color_to_rgb, composite_buffer, composite_buffer_with_tints,
     derive_palette_from_image, derive_palette_from_main_menu, downsample_color_value_to_16,

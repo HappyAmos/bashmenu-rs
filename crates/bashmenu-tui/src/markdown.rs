@@ -24,6 +24,10 @@ pub struct CommonMarkRenderOptions {
     pub allow_bbcode: bool,
     /// When `true`, spans with unset/`Reset` background inherit `styles.background`.
     pub fill_background: bool,
+    /// When `true`, single newlines (`Event::SoftBreak`) start a new visual line
+    /// instead of collapsing into a space (used by `MessageModal` so plain
+    /// multi-line alerts preserve explicit `\n` line breaks).
+    pub soft_break_as_hard_break: bool,
 }
 
 /// Renders CommonMark + GFM `source` into wrapped Ratatui lines constrained to
@@ -286,6 +290,7 @@ struct RatatuiMarkdownRenderer<'s> {
     italic: bool,
     strikethrough: bool,
     in_link: bool,
+    bbcode_state: crate::bbcode::BbcodeParserState,
 }
 
 impl<'s> RatatuiMarkdownRenderer<'s> {
@@ -330,6 +335,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
             italic: false,
             strikethrough: false,
             in_link: false,
+            bbcode_state: crate::bbcode::BbcodeParserState::default(),
         }
     }
 
@@ -565,9 +571,9 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
             && !self.italic
             && !self.strikethrough
             && !self.in_link
-            && crate::bbcode::strip_bbcode(text) != text
+            && (self.bbcode_state.is_active() || crate::bbcode::strip_bbcode(text) != text)
         {
-            for sp in crate::bbcode::parse_bbcode_spans(text, style) {
+            for sp in self.bbcode_state.parse_chunk(text, style) {
                 self.emit_styled_run(&sp.content, self.bg_style(sp.style), raw_line);
             }
             return;
@@ -644,6 +650,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     self.heading_spans.clear();
                 }
                 Event::End(TagEnd::Heading(_)) => {
+                    self.bbcode_state.reset();
                     if let Some(level) = self.heading_level.take() {
                         self.render_heading(level);
                     }
@@ -654,6 +661,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     }
                 }
                 Event::End(TagEnd::Paragraph) => {
+                    self.bbcode_state.reset();
                     self.flush_line();
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
@@ -665,10 +673,12 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     self.blockquote_depth += 1;
                 }
                 Event::End(TagEnd::BlockQuote(_)) => {
+                    self.bbcode_state.reset();
                     self.flush_line();
                     self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
                 }
                 Event::Start(Tag::CodeBlock(kind)) => {
+                    self.bbcode_state.reset();
                     self.ensure_blank_line(raw_line);
                     self.in_code_block = true;
                     self.code_block_start_line = raw_line;
@@ -714,6 +724,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     self.in_checked_task = false;
                 }
                 Event::End(TagEnd::Item) => {
+                    self.bbcode_state.reset();
                     self.flush_line();
                     self.pending_list_marker = false;
                     self.pending_task_marker = None;
@@ -740,6 +751,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     self.table_rows.clear();
                 }
                 Event::End(TagEnd::Table) => {
+                    self.bbcode_state.reset();
                     self.in_table = false;
                     self.render_table();
                 }
@@ -750,9 +762,11 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     self.table_rows.push(std::mem::take(&mut self.current_row));
                 }
                 Event::Start(Tag::TableCell) => {
+                    self.bbcode_state.reset();
                     self.current_cell.clear();
                 }
                 Event::End(TagEnd::TableCell) => {
+                    self.bbcode_state.reset();
                     self.current_row
                         .push(std::mem::take(&mut self.current_cell));
                 }
@@ -806,9 +820,10 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                             && !self.italic
                             && !self.strikethrough
                             && !self.in_link
-                            && crate::bbcode::strip_bbcode(&combined) != combined
+                            && (self.bbcode_state.is_active()
+                                || crate::bbcode::strip_bbcode(&combined) != combined)
                         {
-                            for sp in crate::bbcode::parse_bbcode_spans(&combined, st) {
+                            for sp in self.bbcode_state.parse_chunk(&combined, st) {
                                 self.heading_spans
                                     .push(Span::styled(sp.content, self.bg_style(sp.style)));
                             }
@@ -824,9 +839,10 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                             && !self.italic
                             && !self.strikethrough
                             && !self.in_link
-                            && crate::bbcode::strip_bbcode(&combined) != combined
+                            && (self.bbcode_state.is_active()
+                                || crate::bbcode::strip_bbcode(&combined) != combined)
                         {
-                            for sp in crate::bbcode::parse_bbcode_spans(&combined, st) {
+                            for sp in self.bbcode_state.parse_chunk(&combined, st) {
                                 self.current_cell
                                     .push(Span::styled(sp.content, self.bg_style(sp.style)));
                             }
@@ -851,6 +867,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                     }
                 }
                 Event::Rule => {
+                    self.bbcode_state.reset();
                     self.ensure_blank_line(raw_line);
                     self.output.push((
                         raw_line,
@@ -868,6 +885,8 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                             " ".to_string(),
                             self.bg_style(self.styles.text),
                         ));
+                    } else if self.opts.soft_break_as_hard_break {
+                        self.flush_line();
                     } else if !self.current_spans.is_empty() {
                         self.pending_space = true;
                     }
@@ -875,7 +894,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
                 Event::HardBreak => {
                     if self.in_table {
                         self.current_cell.push(Span::styled(
-                            " ".to_string(),
+                            "\n".to_string(),
                             self.bg_style(self.styles.text),
                         ));
                     } else {
@@ -899,7 +918,7 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
         if lower == "<br>" || lower == "<br/>" || lower == "<br />" {
             if self.in_table {
                 self.current_cell.push(Span::styled(
-                    " ".to_string(),
+                    "\n".to_string(),
                     self.bg_style(self.styles.text),
                 ));
             } else if self.heading_level.is_some() {
@@ -1099,11 +1118,16 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
         for row in &self.table_rows {
             for (c, cell) in row.iter().enumerate() {
                 if c < num_cols {
-                    let vis: usize = cell
+                    let max_line_vis = split_spans_by_newline(cell)
                         .iter()
-                        .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
-                        .sum();
-                    nat_w[c] = nat_w[c].max(vis);
+                        .map(|line| {
+                            line.iter()
+                                .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+                                .sum::<usize>()
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    nat_w[c] = nat_w[c].max(max_line_vis);
                 }
             }
         }
@@ -1196,10 +1220,69 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
     }
 }
 
+/// Splits styled spans on explicit `'\n'` line breaks (e.g. from `<br/>` in
+/// table cells) and trims leading/trailing ASCII spaces on each logical line.
+fn split_spans_by_newline(spans: &[Span<'static>]) -> Vec<Vec<Span<'static>>> {
+    let mut lines: Vec<Vec<Span<'static>>> = vec![Vec::new()];
+    for sp in spans {
+        let style = sp.style;
+        let parts: Vec<&str> = sp.content.split('\n').collect();
+        for (idx, part) in parts.iter().enumerate() {
+            if idx > 0 {
+                lines.push(Vec::new());
+            }
+            if !part.is_empty() {
+                lines
+                    .last_mut()
+                    .unwrap()
+                    .push(Span::styled((*part).to_string(), style));
+            }
+        }
+    }
+    for line in &mut lines {
+        // Trim leading spaces on each explicit line
+        while let Some(first) = line.first_mut() {
+            let trimmed = first.content.trim_start_matches(' ').to_string();
+            if trimmed.is_empty() {
+                line.remove(0);
+            } else {
+                first.content = Cow::Owned(trimmed);
+                break;
+            }
+        }
+        // Trim trailing spaces on each explicit line
+        while let Some(last) = line.last_mut() {
+            let trimmed = last.content.trim_end_matches(' ').to_string();
+            if trimmed.is_empty() {
+                line.pop();
+            } else {
+                last.content = Cow::Owned(trimmed);
+                break;
+            }
+        }
+    }
+    lines
+}
+
 /// Wraps a sequence of styled Ratatui [`Span`]s to fit within `max_w` columns
-/// while preserving per-span styles and word boundaries when possible.
+/// while preserving per-span styles, explicit `'\n'` line breaks, and word
+/// boundaries when possible.
 fn wrap_styled_spans(spans: &[Span<'static>], max_w: usize) -> Vec<Vec<Span<'static>>> {
     let max_w = max_w.max(1);
+    if spans.iter().any(|s| s.content.contains('\n')) {
+        let mut all_rows: Vec<Vec<Span<'static>>> = Vec::new();
+        for logical_line in split_spans_by_newline(spans) {
+            all_rows.extend(wrap_single_line_spans(&logical_line, max_w));
+        }
+        if all_rows.is_empty() {
+            all_rows.push(Vec::new());
+        }
+        return all_rows;
+    }
+    wrap_single_line_spans(spans, max_w)
+}
+
+fn wrap_single_line_spans(spans: &[Span<'static>], max_w: usize) -> Vec<Vec<Span<'static>>> {
     let total_vis: usize = spans
         .iter()
         .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
@@ -1350,6 +1433,7 @@ One<br>Two
                 hide_completed_tasks: false,
                 allow_bbcode: true,
                 fill_background: true,
+                soft_break_as_hard_break: false,
             },
         );
         let plain = lines_to_plain(&lines);
@@ -1387,6 +1471,7 @@ See [red](https://example.com) and ``[dim](code)[/dim]``.
                 hide_completed_tasks: false,
                 allow_bbcode: true,
                 fill_background: true,
+                soft_break_as_hard_break: false,
             },
         );
         let plain = lines_to_plain(&lines);
@@ -1418,5 +1503,79 @@ See [red](https://example.com) and ``[dim](code)[/dim]``.
         assert!(has_bold_user, "expected bold span for 'User:'");
         assert!(has_green_andrew, "expected green span for 'andrew'");
         assert!(has_dim_local, "expected dim span for '(local)'");
+    }
+
+    #[test]
+    fn test_table_cell_br_and_bbcode_font_persistence() {
+        let _lock = crate::unicode_font::UNICODE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        struct OverrideResetGuard;
+        impl Drop for OverrideResetGuard {
+            fn drop(&mut self) {
+                crate::unicode_font::set_unicode_fonts_override(None);
+            }
+        }
+        let _reset = OverrideResetGuard;
+        crate::unicode_font::set_unicode_fonts_override(Some(true));
+
+        let styles = ResolvedThemeStyles::default();
+        let md = "\
+| Canonical Name | Example |
+| :--- | :--- |
+| `serif-bold` | [font=\"serif-bold\"]serif-bold <br/> The quick brown fox[/font] |
+| `unclosed` | [font=\"serif-bold\"]Leak check |
+| `plain` | Should stay plain |
+
+[font=\"serif-bold\"]Para line 1 <br/> Para line 2[/font]
+";
+        let lines = render_commonmark_lines(
+            md,
+            90,
+            &styles,
+            CommonMarkRenderOptions {
+                hide_completed_tasks: false,
+                allow_bbcode: true,
+                fill_background: true,
+                soft_break_as_hard_break: false,
+            },
+        );
+        let plain = lines_to_plain(&lines);
+
+        let sb1 = crate::unicode_font::UnicodeFont::SerifBold.transform("serif-bold");
+        let sb2 = crate::unicode_font::UnicodeFont::SerifBold.transform("The quick brown fox");
+        let row1 = plain.lines().find(|l| l.contains(&sb1));
+        let row2 = plain.lines().find(|l| l.contains(&sb2));
+        assert!(row1.is_some(), "expected first serif-bold line:\n{plain}");
+        assert!(
+            row2.is_some(),
+            "expected second serif-bold line after <br/>:\n{plain}"
+        );
+        assert_ne!(
+            row1, row2,
+            "expected <br/> inside table cell to split onto separate rows:\n{plain}"
+        );
+        assert!(
+            plain.contains("Should stay plain"),
+            "unclosed [font=...] in previous cell must not leak into next cell:\n{plain}"
+        );
+
+        let p1 = crate::unicode_font::UnicodeFont::SerifBold.transform("Para line 1");
+        let p2 = crate::unicode_font::UnicodeFont::SerifBold.transform("Para line 2");
+        let prow1 = plain.lines().find(|l| l.contains(&p1));
+        let prow2 = plain.lines().find(|l| l.contains(&p2));
+        assert!(prow1.is_some(), "expected paragraph line 1:\n{plain}");
+        assert!(
+            prow2.is_some(),
+            "expected paragraph line 2 after <br/> to stay serif-bold:\n{plain}"
+        );
+        assert_ne!(
+            prow1, prow2,
+            "expected <br/> inside paragraph to split lines:\n{plain}"
+        );
+        assert!(
+            !plain.contains("<br") && !plain.contains("[font=") && !plain.contains("[/font]"),
+            "raw tags must not leak into output:\n{plain}"
+        );
     }
 }

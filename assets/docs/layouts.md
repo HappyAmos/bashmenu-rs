@@ -5,7 +5,7 @@
 
 - [← Documentation Index](index.md)
 - [1. Overview](#overview)
-- [2. All 19 Layout Types & Required Parts](#layout-types)
+- [2. All 22 Layout Types & Required Parts](#layout-types)
 - [3. Valid HTML Tags & Arbitrary Extra HTML](#valid-tags)
 - [4. Valid Attributes & Properties](#valid-attributes)
 - [5. Big-Font `<object>` Widgets (`clock` & `banner`)](#big-font-objects)
@@ -27,10 +27,10 @@ directly to terminal regions.
 ---
 
 <a id="layout-types"></a>
-## 2. All 19 Layout Types & Required Parts
+## 2. All 22 Layout Types & Required Parts
 
-BashMenu validates **19 distinct layout families**: **7 application layouts**
-and **12 modal layouts**. Each family has required markers and rejects
+BashMenu validates **22 distinct layout families**: **7 application layouts**
+and **15 modal layouts**. Each family has required markers and rejects
 signature slots belonging to other families so templates cannot be loaded into
 the wrong screen.
 
@@ -46,9 +46,10 @@ the wrong screen.
      `status`), or separate `<tbody id="status">` and `<tbody id="help">`.
    - **Built-in presets:** `menu.html`, `menu-centered.html`, `menu-clock.html`,
      `menu-clock-split.html`, `menu-compact.html`, `menu-dashboard.html`,
-     `menu-minimal.html`, `menu-rtl.html`, `menu-split.html`,
-     `menu-tag-below.html`, `menu-top-status.html`,
-     `menu-carousel-v-centered.html`, and `menu-carousel-h-centered.html`.
+     `menu-large-header.html`, `menu-line-header.html`, `menu-minimal.html`,
+     `menu-rtl.html`, `menu-split.html`, `menu-tag-below.html`,
+     `menu-top-status.html`, `menu-carousel-v-centered.html`, and
+     `menu-carousel-h-centered.html`.
      `menu-dashboard.html` provides a multi-pane dashboard with a `thin` clock,
      system/`vitals`/`weather` header, status grid (`watchdog`, `peers`,
      `git-pulse`, `sys-info`), context bar, bottom-left scrolling menu
@@ -61,7 +62,7 @@ the wrong screen.
      `#status-grid` with `watchdog`/`peers`/`git-pulse`/`sys-info` plugins and
      4 `thin` 24h world clocks using `show-timezone="auto"`
      (`America/New_York`, `America/Chicago`, `Europe/London`, `Asia/Tokyo`).
-2. **`bashmenu-notes` (`note-layout.html`)**
+2. **`bashmenu-notes` (`note-layout.html`, `note-layout-wide.html`)**
    - **Required:** `<tbody id="content">` containing a `data-slot="body"` cell.
    - **Optional:** `#header` (`data-slot="meta"`), `#divider` (`<hr />`), and
      `#footer` (`data-slot="actions"`). Supports `data-if` predicates
@@ -95,7 +96,7 @@ the wrong screen.
      not define `<tbody id="menu">`.
    - **Optional:** `data-slot="leader"` and `data-slot="footer"`.
 
-### Modal Layouts (12)
+### Modal Layouts (15)
 
 Modal layouts use `<object type="..." />` (or `data-slot="..."`) placeholders.
 Each modal kind rejects app layout slots and every sibling modal kind's
@@ -108,6 +109,8 @@ primary signature slot (listed first below):
 | `modal-calculator.html` | Calculator modal | `calc-mode`, `calc-tape`, `calc-display`, `calc-keypad` (optional: `modal-footer`) |
 | `modal-clock.html` | Clock / timer modal | `clock-mode`, `clock-display`, `clock-controls`, `clock-list` (optional: `modal-footer`) |
 | `modal-colorpicker.html` | Color picker | `color-tabs`, `color-surface`, `color-swatch`, `color-footer` (optional: `color-checkboxes`) |
+| `modal-datepicker.html` | Date picker modal | `datepicker-preview`, `datepicker-calendar` (optional: `modal-footer`) |
+| `modal-datetimepicker.html` | Date & time picker | `datetimepicker-preview`, `datetimepicker-calendar`, `datetimepicker-time` (optional: `modal-footer`) |
 | `modal-filepicker.html` | File picker | `file-path`, `file-list` (optional: `filename-input`, `modal-buttons`, `modal-footer`) |
 | `modal-gridpicker.html` | 16x16 grid picker | `grid-surface`, `grid-status` |
 | `modal-itemedit.html` | Menu item edit | `item-type-bar`, `item-form` (optional: `modal-buttons`, `modal-footer`) |
@@ -115,6 +118,7 @@ primary signature slot (listed first below):
 | `modal-mouse.html` | Mouse settings | `mouse-enabled`, `mouse-touchpad`, `mouse-speed`, `mouse-natural-scroll`, `mouse-status` (optional: `modal-buttons`, `modal-footer`) |
 | `modal-shortcutedit.html` | Shortcut edit | `sc-desc`, `sc-key`, `sc-type`, `sc-target`, `sc-mode`, `sc-flags` (optional: `sc-prefix`, `sc-win-size`, `sc-error`, `modal-buttons`, `modal-footer`) |
 | `modal-spellcheck.html` | Spell check | `spell-word`, `spell-context`, `spell-suggestions` (optional: `modal-buttons`, `modal-footer`) |
+| `modal-timepicker.html` | Time picker modal | `timepicker-preview`, `timepicker-spinner` (optional: `modal-footer`) |
 
 ---
 
@@ -146,11 +150,17 @@ primary signature slot (listed first below):
   in sibling cells alongside a `<td>` containing nested `<p>` or `<table>`.
 - **Inline HTML & BBCode in static cells:** Static text cells (`<td>...</td>`,
   `<p>...</p>`, `<div>...</div>`, and headings `<h1>`–`<h6>`) support both
-  BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, etc.) and inline
-  HTML formatting tags: `<b>` / `<strong>` (bold), `<i>` / `<em>` (italic),
-  `<u>` (underline), and `<s>` / `<del>` / `<strike>` (strikethrough). Visible
-  width strips formatting tags before calculating `align` placement and
-  `width="auto"` column sizing.
+  BBCode tags (`[b]`, `[i]`, `[u]`, `[s]`, `[color=...]`, `[font=...]`, etc.)
+  and inline HTML formatting tags: `<b>` / `<strong>` (bold), `<i>` / `<em>`
+  (italic), `<u>` (underline), `<s>` / `<del>` / `<strike>` (strikethrough),
+  and `<font face="<name>">...</font>` (also accepts `name=` or `font=`).
+  Direct static text `<td>`, `<th>`, `<col>`, and block elements (`<h1>`–`<h6>`,
+  `<p>`, `<div>`) also accept `font="<name>"` or `unicode-font="<name>"`
+  using the 25 single-codepoint Unicode styles listed in
+  [macros.md](macros.md#unicode-fonts) (automatically falling back to plain
+  ASCII on bare Linux TTYs without `/dev/fb0` TTF active). Visible width strips
+  formatting tags before calculating `align` placement and `width="auto"`
+  column sizing.
 
 ```html
 <tbody id="banner" height="auto" border="rounded">
@@ -331,6 +341,7 @@ primary signature slot (listed first below):
 | `scrollbar` | `true`, `false` | Show or hide the modal scrollbar for this slot (omitted = modal default). |
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this cell (alias: `tint-opacity`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
+| `font` / `unicode-font` | 25 Unicode font names/aliases | Applies a single-codepoint Unicode font style to direct static cell text (see [macros.md](macros.md#unicode-fonts)). |
 
 - **Two-tier horizontal `width="auto"` allocation (multi-column rows):**
   1. **Rigid `width="auto"` columns first:** Columns containing rigid widgets
@@ -456,6 +467,7 @@ custom `label`, `show-timezone: auto`, `label-pos: inline`).
 | `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
 | `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Banner font style. |
 
+<a id="plugin-objects"></a>
 ### `<object type="plugin" />` Plugin Bundles
 
 Menu layouts can embed self-contained plugin folder bundles directly inside
@@ -472,10 +484,11 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
   `defaults/plugins/<name>/`. Inside each folder it loads `<name>.html`,
   falling back to `index.html` (there is no legacy flat `plugins/<name>.html`
   fallback). Single folder names only—paths containing `/`, `\`, `..`, `{`, or
-  `}` are rejected. Missing bundles are skipped silently. The 15 bundled
+  `}` are rejected. Missing bundles are skipped silently. The 16 bundled
   plugins in `defaults/plugins/` are `otd`, `vitals`, `weather`, `memory`,
   `gpu`, `man-roulette`, `sys-info`, `git-pulse`, `watchdog`, `peers`,
-  `storage`, `top-procs`, `notes-digest`, `sys-alerts`, and `gh-actions`.
+  `storage`, `top-procs`, `notes-digest`, `sys-alerts`, `gh-actions`, and
+  `calendar`.
 - **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
   defaulting to the folder name when omitted). Use `{plugin_dir}` inside the
   fragment to reference scripts bundled in the same folder:
@@ -491,18 +504,21 @@ Menu layouts can embed self-contained plugin folder bundles directly inside
 - **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
   `expanded-max-height`, `flex`, `border`, `padding` (invalid values on the
   fragment `<div>` silently default to `0`), `align`, `overflow` (`wrap` by
-  default; `truncate`/`nowrap` or `marquee` to opt out), `data-if`, `token` /
-  `color-token`, `tint` / `tint-opacity`, `tint-color`, `tint-borders`,
-  `data-<name>` plugin variables (delivered via POSIX-quoted `{var:<name>}`
-  and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars, excluding `data-if` and
-  `data-<name>-valid`), optional sibling `data-<name>-valid="..."` constraint
-  metadata (hidden from the `themeedit` sidebar, `(N)` badge count, and
-  runtime env), and `refresh` (cache lifetime in seconds, default `300`; `0`
-  refreshes on every tick).
+  default; `truncate`/`nowrap` or `marquee` to opt out), `font` /
+  `unicode-font` (Unicode font style fallback for `<p>` and loose text),
+  `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
+  `tint-borders`, `data-<name>` plugin variables (delivered via POSIX-quoted
+  `{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars, excluding
+  `data-if` and `data-<name>-valid`), optional sibling
+  `data-<name>-valid="..."` constraint metadata (hidden from the `themeedit`
+  sidebar, `(N)` badge count, and runtime env), and `refresh` (cache lifetime
+  in seconds, default `300`; `0` refreshes on every tick).
 - **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
   `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
-  `color-token`, `align`, and `overflow`), plain text, and `{plugin:<script>}`
-  placeholders. Both `<p>` and loose plugin text wrap by default.
+  `color-token`, `align`, `overflow`, and `font` / `unicode-font`), inline
+  `<font face|name|font="<name>">...</font>`, plain text, and
+  `{plugin:<script>}` placeholders. Both `<p>` and loose plugin text wrap by
+  default.
 - **Overrides & `<tbody>` collapsing:** `<object type="plugin" ... />` (and an
   enclosing single-plugin `<tbody>`) accepts `border`, `padding` (invalid
   values raise a parse error), `height` / `flex`,
@@ -641,7 +657,7 @@ that color.
 ### Validating Templates with `ymlcheck -H`
 
 Run `ymlcheck -H` (or `ymlcheck --layout`) on any `.html` file to validate its
-syntax and verify it against all 19 app and modal layout families (invalid or
+syntax and verify it against all 22 app and modal layout families (invalid or
 contradictory `border="..."` attributes—including on
 `<object type="plugin" ... />`—fail validation instead of silently falling back
 to `none`):

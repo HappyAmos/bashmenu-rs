@@ -33,6 +33,32 @@ are passed directly without shell quoting.
 | `{file_picker_new}` / `{file_picker:new}` | File chooser that lets you create **new files** by pressing `n` or `N`. | `title`, `start_dir`, `:path:<dir>` |
 | `{dir_picker}` | Opens a visual directory chooser dialog. | `title`, `start_dir`, `:path:<dir>`, `:raw` |
 | `{dir_picker_new}` / `{dir_picker:new}` | Directory chooser that lets you create **new folders** by pressing `n` or `N`. | `title`, `start_dir`, `:path:<dir>` |
+| `{date_picker}` | Opens the modular calendar date picker (`YYYY-MM-DD`). | `:mon`/`:sun`, `:raw` |
+| `{time_picker}` | Opens the modular time spinner (default 12h `hh:mm AM/PM`). | `:24h`/`:12h`, `:seconds`/`:sec`/`:s`, `:raw` |
+| `{datetime_picker}` | Opens the combined calendar + time picker (`YYYY-MM-DD <time>`). | `:24h`/`:12h`, `:seconds`/`:sec`/`:s`, `:mon`/`:sun`, `:raw` |
+
+<a id="datetime-picker-modifiers"></a>
+### Date & Time Picker Modifiers
+
+`{date_picker}`, `{time_picker}`, and `{datetime_picker}` accept optional
+colon-delimited flags in any order. Defaults are 12-hour AM/PM
+(`hh:mm AM/PM`), Sunday-first weeks, no seconds, and POSIX single-quote shell
+escaping (escaped double braces such as `{{date_picker}}` remain literal):
+
+| Modifier | Aliases | Effect |
+| :--- | :--- | :--- |
+| `:24h` | `:24` | Start time spinner in 24-hour mode (`HH:MM`). |
+| `:12h` | `:12` | Start time spinner in 12-hour AM/PM mode (default). |
+| `:seconds` | `:sec`, `:s` | Show the seconds column initially (`:SS`). |
+| `:mon` | `:monday` | Start calendar weeks on Monday. |
+| `:sun` | `:sunday` | Start calendar weeks on Sunday (default). |
+| `:raw` | — | Insert the value without POSIX single-quote escaping. |
+
+```yaml
+- Schedule Reminder:
+    type: command
+    command: echo "Scheduled for {datetime_picker:mon:24h:seconds}"
+```
 
 ### Setting a Picker's Starting Folder
 
@@ -161,6 +187,7 @@ plugins, modals, and `[IMH]` documents.
 | `{concat: "a": "b"}` | Joins two or more colon-separated strings or nested macros. |
 | `{{placeholder}}` | Double-brace escape: renders literal `{placeholder}` without expanding it (e.g., `{{user}}` → `{user}`). |
 
+<a id="conditional-boolean-modifiers"></a>
 ### Conditional Boolean Modifiers
 
 Append `:if-true-text="..."` and/or `:if-false-text="..."` to any placeholder
@@ -274,7 +301,72 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
 | `[reverse]...[/reverse]` / `[reversed]` / `[invert]` | Swaps foreground and background colors. |
 | `[color=<c>]...[/color]` / `[fg=<c>]...[/fg]` / `[<c>]...[/<c>]` | Sets foreground color `<c>`. |
 | `[bg=<c>]...[/bg]` / `[on <c>]...[/on]` | Sets background color `<c>`. |
-| `[/]` | Resets all active styles and colors. |
+| `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (25 styles; see below). |
+| `[/]` | Resets all active styles, colors, and Unicode font. |
+
+<a id="unicode-fonts"></a>
+### Unicode Font Styles (`[font=<name>]` / `<font face="<name>">`)
+
+BashMenu supports **25 single-codepoint Unicode font styles** (no combining
+marks) in BBCode (`[font=<name>]...[/font]` or `[ufont=<name>]...[/ufont]`,
+closing with `[/font]`, `[/ufont]`, or `[/]`) and in HTML layouts/plugins via
+`<font face="<name>">...</font>` (also accepts `name=` or `font=`) or
+`font="<name>"` / `unicode-font="<name>"` attributes. Names are
+case-insensitive and normalize `_` to `-`:
+
+| Group | Canonical Name | Aliases |
+| :--- | :--- | :--- |
+| Math Alphanumeric (13) | `serif-bold` | `serifbold`, `math-bold` |
+| | `serif-italic` | `serifitalic`, `math-italic` |
+| | `serif-bold-italic` | `serifbolditalic`, `bold-italic`, `bolditalic` |
+| | `sans` | `sans-serif`, `sansserif` |
+| | `sans-bold` | `sansbold` |
+| | `sans-italic` | `sansitalic` |
+| | `sans-bold-italic` | `sansbolditalic` |
+| | `script` | `cursive`, `calligraphy` |
+| | `script-bold` | `scriptbold`, `cursive-bold`, `cursivebold` |
+| | `fraktur` | `gothic`, `blackletter` |
+| | `fraktur-bold` | `frakturbold`, `gothic-bold`, `gothicbold` |
+| | `double` | `double-struck`, `doublestruck`, `blackboard`, `outline` |
+| | `mono` | `monospace`, `typewriter` |
+| Stylized & Fun (12) | `wide` | `fullwidth`, `full-width`, `vaporwave` |
+| | `smallcaps` | `small-caps`, `sc` |
+| | `sup` | `super`, `superscript` |
+| | `sub` | `subscript` |
+| | `circled` | `bubble` |
+| | `bubble-dark` | `circled-dark`, `circleddark`, `bubbledark`, `neg-circled` |
+| | `squared` | `box` |
+| | `squared-dark` | `squareddark`, `box-dark`, `boxdark`, `neg-squared` |
+| | `paren` | `parenthesized` |
+| | `flip` | `upside-down`, `upsidedown`, `inverted` |
+| | `braille` | — |
+| | `runic` | `runes`, `futhark`, `elder-futhark` |
+
+- **Width & direction:** `wide` characters measure as double terminal columns
+  and `flip` reverses character and nested span order; `visible_text_len()` and
+  `truncate_to_width()` account for both.
+- **Mismatched closes:** `[/font]` / `[/ufont]` pops only the nearest font
+  layer without discarding inner style tags such as `[b]`.
+- **Bare-TTY auto-fallback:** On bare Linux virtual consoles (`TERM=linux`)
+  without `/dev/fb0` TTF rendering active, tags strip cleanly to plain ASCII.
+  Full Unicode renders in GUI terminals and `/dev/fb0` mode.
+- **Subscript coverage:** Unicode defines no single-codepoint subscript glyphs
+  for `b`, `c`, `d`, `f`, `g`, `q`, `w`, `y`, or `z`; `sub` leaves those
+  letters as plain ASCII.
+- **`/dev/fb0` wide/fullwidth fallback:** In framebuffer mode, fullwidth ASCII
+  characters (`U+FF01..=U+FF5E`) fall back to horizontally centered ASCII
+  glyphs in both TrueType and 8×16 bitmap modes, and ideographic space
+  (`U+3000`) renders blank (underlined when underlined).
+- **Bundled `fontconfig` fallbacks:** On Linux/BSD, `install.sh` (and
+  `bm --update`) symlinks
+  `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/bashmenu` ->
+  `~/.config/bashmenu/fonts` and runs `fc-cache -f` (`.deb` packages symlink
+  `/usr/share/fonts/truetype/bashmenu` -> `/usr/share/bashmenu/defaults/fonts`
+  with `fc-cache -f` in `postinst`/`postrm`). GUI terminals automatically gain
+  bundled `JuliaMono` and `JetBrainsMonoNerdFontMono` fallbacks for all 25
+  styles without manual font edits; `/dev/fb0` uses `bm-kitty --font` >
+  explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT` > auto-discovered
+  Nerd Font with up to 3 Unicode/Math fallbacks (led by `JuliaMono`).
 
 ### Supported Color Values (`<c>`)
 
@@ -295,10 +387,11 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
   literal bracketed text, or set `no_formatting: true` on a menu item to
   disable BBCode parsing for that item.
 - **Static HTML layout cells:** In `layouts/*.html`, static cells
-  (`<td>...</td>`, `<p>...</p>`, etc.) also support BBCode tags and inline
-  HTML tags (`<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`/`<del>`/`<strike>`),
-  stripping tags when measuring visible width (see
-  [HTML Layouts Reference](layouts.md#valid-tags)).
+  (`<td>...</td>`, `<p>...</p>`, etc.) also support BBCode tags (including
+  `[font=<name>]`) and inline HTML tags (`<b>`/`<strong>`, `<i>`/`<em>`,
+  `<u>`, `<s>`/`<del>`/`<strike>`, `<font face|name|font="<name>">`), plus
+  `font="<name>"` / `unicode-font="<name>"` attributes, stripping tags when
+  measuring visible width (see [HTML Layouts Reference](layouts.md#valid-tags)).
 
 ---
 

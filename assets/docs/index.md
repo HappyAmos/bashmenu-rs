@@ -14,12 +14,12 @@ specification, or feature guide.
 | Chapter | Tool | Summary |
 | :--- | :--- | :--- |
 | [bashmenu.md](bashmenu.md) | `bashmenu` (`bm`) | Main interactive menu engine, CLI flags, navigation, execution modes, and framebuffer mode. |
-| [bashmenu.md](bashmenu.md#execution-modes) | `bm-kitty` | Standalone Kitty Graphics Protocol terminal wrapper (`/dev/fb0` on Linux TTYs, native passthrough in Kitty/Ghostty/WezTerm). |
+| [bashmenu.md](bashmenu.md#bm-kitty) | `bm-kitty` | Standalone `/dev/fb0` framebuffer terminal emulator (`$SHELL`, scrollback, leader-key chords) and Kitty Graphics wrapper (native passthrough in Kitty/Ghostty/WezTerm). |
 | [menuedit.md](menuedit.md) | `menuedit` | Visual menu tree editor, property inspector, import/export (`F6`/`F7`), and `--merge`. |
 | [bashedit.md](bashedit.md) | `bashedit` | Built-in text editor with syntax highlighting, spell check (`F10`/`F12`), and swap recovery. |
 | [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |
 | [shortcutedit.md](shortcutedit.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
-| [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, clickable links, and inline images. |
+| [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, 25 Unicode font tags, multi-line `<br/>` table cells, clickable links, and inline images. |
 | [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup. |
 | [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, `[IMH]` documents (with script linting), and locales. |
 
@@ -30,10 +30,99 @@ specification, or feature guide.
 | Chapter | Topic | Summary |
 | :--- | :--- | :--- |
 | [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`, and HTML layouts. |
-| [layouts.md](layouts.md) | HTML Layouts Reference | All 19 app and modal layout types, valid tags, attributes (multi-edge `border`, `padding`, default text wrapping), `<object type="clock" />` (`label`, `show-timezone`, `label-pos`) / `<object type="banner" />`, `<hr length="window" />`, and `height="auto"`. |
+| [layouts.md](layouts.md) | HTML Layouts Reference | All 22 app and modal layout types, valid tags, attributes (multi-edge `border`, `padding`, default text wrapping), `<object type="clock" />` (`label`, `show-timezone`, `label-pos`) / `<object type="banner" />`, `<hr length="window" />`, and `height="auto"`. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
 | [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
-| [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and 15 plugin folder bundles. |
+| [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and 16 plugin folder bundles. |
+
+---
+
+<a id="quick-reference"></a>
+## Author Quick Reference
+
+Jump directly to the sections you need most when authoring themes, layouts,
+menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
+`F1`).
+
+### Theme Authors
+
+- [Theme Color Tokens & Activity Overrides](schema.md#theme-tokens) — `256`
+  (TrueColor `#RRGGBB`), `16`, and `8` tiers, `-1` inheritance, and `syntax`
+- [Full `bashmenu.themes` Schema](schema.md#bashmenu-themes) — `window`,
+  `divider`, `toast`, `tints`, `widget-clocks`, `widget-plugins`, and
+  `background` / `gradient`
+- [ThemeEdit Pickers, Tints & Widget Controls](themeedit.md#pickers) —
+  `Layouts:`, `Tinted (N):`, `Widgets:`, and Color Dropper
+
+### Layout Authors
+
+- [All 22 App & Modal Layout Families](layouts.md#layout-types) — 7 app + 15
+  modal layouts (including Date, Time, and Date & Time pickers)
+- [Valid HTML Tags & Inline Formatting](layouts.md#valid-tags) — nested tables,
+  `<b>`/`<i>`/`<u>`/`<s>`, and `<font face="...">`
+- [Attributes: `border`, `padding` & `tint`](layouts.md#valid-attributes) —
+  multi-edge borders with T-junctions, `height="auto"`, `width="auto"`, and
+  `overflow`
+- [Big-Font `<object type="clock" />` & `banner`](layouts.md#big-font-objects)
+  — 8 font styles, `timezone`, `label`, `show-timezone`, and `label-pos`
+- [`<object type="plugin" />` & `data-*` Attributes](layouts.md#plugin-objects)
+  — fragment precedence, `refresh`, and `data-*-valid`
+- [Dynamic `{menu.*}` Layout Placeholders](layouts.md#layout-placeholders) —
+  `{menu.title}`, `{menu.path}`, `{menu.index}`, `{menu.count}`, and more
+
+### Formatting, Macros & Pickers
+
+- [25 Unicode Font Tags (`[font=...]` / `<font face="...">`)](macros.md#unicode-fonts)
+  — canonical names, aliases, `wide`/`flip` width behavior, and bare-TTY ASCII
+  fallback
+- [BBCode Colors & Style Tags](macros.md#bbcode) — `[b]`, `[color=#rrggbb]`,
+  `[bg=...]`, `[/]`, and escaping
+- [Interactive Prompts & Pickers](macros.md#input-directives) — `{param}`,
+  `{file_picker}`, `{dir_picker}`, `{date_picker}`, `{time_picker}`, and
+  `{datetime_picker}`
+- [Date & Time Picker Modifiers](macros.md#datetime-picker-modifiers) — `:24h`,
+  `:12h`, `:seconds`, `:mon`, `:sun`, and `:raw`
+- [System, Path & Action Placeholders](macros.md#placeholders) —
+  `{config_dir}`, `{fonts_dir}`, `{var:<name>}`, `{installed:...}`, and
+  built-in macros
+- [Conditional Boolean Modifiers](macros.md#conditional-boolean-modifiers) —
+  `:if-true-text="..."` and `:if-false-text="..."`
+- [Nerd Fonts & Emoji Icons (`{nf:...}`)](macros.md#nerd-fonts) — resolution
+  order and 4-column icon slot alignment
+
+### `[IMH]` Authors
+
+- [`[IMH]` YAML Frontmatter](imh.md#frontmatter) — `title`, `width`, `height`,
+  `interactive`, `refresh`, `refresh_action`, and `vars`
+- [Form Widgets & Page Controls](imh.md#widgets) — `{input}`, `{radio}`,
+  `{checkbox}`, `{button}`, `{run}`, `{page}`, and `{id:...}`
+- [Read-Only `{var:<name>}` Parameters](imh.md#imh-vars) — 6 auto-exposed
+  frontmatter keys, `--var KEY=VALUE`, and `BASHMENU_VAR_*`
+- [HTML Frontend, BBCode & Multi-Line Table `<br/>`](imh.md#html-frontend) —
+  semantic layout tags and preserved formatting across `<br/>`
+- [Multi-Language Script Blocks (`bashmenu-<lang>`)](imh.md#script-blocks) —
+  built-in interpreter aliases
+- [UI-RPC Commands (`BASHMENU_BIN`)](imh.md#ui-rpc) — live in-place
+  `type="action"` updates and background `refresh:` rules
+- [`[IMH]` Schema Summary](schema.md#imh-schema) and
+  [`ymlcheck --imh` Validation](ymlcheck.md#modes)
+
+### Menu, Plugin & Terminal Authors
+
+- [Menu Item Types (`bashmenu.mnu`)](schema.md#menu-types) — `menu`, `builtin`,
+  `imh`, `notebook`, `inject_block`, and `{divider}`
+- [Full `bashmenu.mnu` Item Schema](schema.md#bashmenu-mnu) — properties,
+  flags, and submenu structure
+- [Execution Modes](plugins-and-scripts.md#execution-modes) — `console`,
+  `kitty_console`, `streaming`, and `interactive`
+- [Custom Plugin Bundles & `data-*` Variables](plugins-and-scripts.md#plugin-variables)
+  — `widget-plugins` overrides and `data-*-valid` constraints
+- [16 Bundled Plugins (`defaults/plugins/`)](plugins-and-scripts.md#bundled-plugins)
+  — including `calendar` and `gh-actions`
+- [Utility Scripts (`defaults/scripts/`)](plugins-and-scripts.md#scripts) and
+  [Templates (`defaults/templates/`)](plugins-and-scripts.md#templates)
+- [`shortcuts.yml` Schema](schema.md#shortcuts-yml) and
+  [Standalone `bm-kitty` Terminal Emulator](bashmenu.md#bm-kitty)
 
 ---
 

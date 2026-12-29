@@ -28,18 +28,20 @@ use bashmenu_core::{
     get_note_by_title, interpolate_placeholders, load_config, load_menu, load_notebook,
     load_shortcuts, load_themes, markdown_reference_text, merge_note_content, rename_note,
     resolve_notebook_path, resolve_shortcuts_path, save_config, save_notebook, t, BashMenuConfig,
-    ConfirmAction, ExecutionMode, MacroContext, MenuItem, MenuItemType, MenuSchema, NoteItem,
-    NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification, ToastSeverity,
+    ConfirmAction, DateTimePickerKind, ExecutionMode, MacroContext, MenuItem, MenuItemType,
+    MenuSchema, NoteItem, NoteSwapFile, PluginEngine, ShortcutsConfig, ToastNotification,
+    ToastSeverity,
 };
 use bashmenu_tui::{
     install_panic_hook, is_framebuffer_available, CalculatorAction, CalculatorModal, ClockAction,
-    ClockModal, ClockRuntimeState, ColorTier, ConfirmChoice, ConfirmModal, FilePickerModal,
-    FramebufferDevice, HelpModal, InputModal, MenuAction, MenuView, MessageModal, ModalAnimation,
-    MouseConfigAction, MouseConfigModal, NoteConflictChoice, NoteConflictModal, NoteEditorAction,
-    NoteEditorModal, NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles,
-    ShortcutDispatchResult, ShortcutDispatcher, StreamOutputAction, StreamOutputModal,
-    TerminalGuard, ThemeActivity, ThemePickerModal, ToastRack, ToggleChoice, ToggleModal,
-    TransitionEffect, TransitionSpeed, TtyMouseConfig,
+    ClockModal, ClockRuntimeState, ColorTier, ConfirmChoice, ConfirmModal, DatePickerModal,
+    DateTimePickerAction, DateTimePickerModal, FilePickerModal, FirstWeekday, FramebufferDevice,
+    HelpModal, InputModal, MenuAction, MenuView, MessageModal, ModalAnimation, MouseConfigAction,
+    MouseConfigModal, NoteConflictChoice, NoteConflictModal, NoteEditorAction, NoteEditorModal,
+    NoteViewerAction, NoteViewerModal, RadioModal, ResolvedThemeStyles, ShortcutDispatchResult,
+    ShortcutDispatcher, StreamOutputAction, StreamOutputModal, TerminalGuard, ThemeActivity,
+    ThemePickerModal, TimePickerModal, ToastRack, ToggleChoice, ToggleModal, TransitionEffect,
+    TransitionSpeed, TtyMouseConfig,
 };
 use clap::Parser;
 use crossterm::event::{Event, KeyCode};
@@ -331,6 +333,10 @@ struct Cli {
     #[arg(long = "update-imh")]
     update_imh: bool,
 
+    /// With --update: install updated upstream bundled fonts into ~/.config/bashmenu/fonts (saves .bak for modified copies)
+    #[arg(long = "update-fonts")]
+    update_fonts: bool,
+
     /// With --update: force pre-built binary update even if a git-clone install is detected
     #[arg(long = "force-binary")]
     force_binary: bool,
@@ -342,6 +348,39 @@ struct Cli {
     /// Launch the built-in popup Clock / Stopwatch / Countdown Timer directly
     #[arg(long = "clock")]
     clock: bool,
+
+    /// Launch the modular Date Picker directly and print the selected date (`YYYY-MM-DD`) to stdout
+    #[arg(
+        long = "date-picker",
+        conflicts_with_all = ["time_picker", "datetime_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    date_picker: bool,
+
+    /// Launch the modular Time Picker directly and print the selected time to stdout
+    #[arg(
+        long = "time-picker",
+        conflicts_with_all = ["date_picker", "datetime_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    time_picker: bool,
+
+    /// Launch the modular Date & Time Picker directly and print the selection to stdout
+    #[arg(
+        long = "datetime-picker",
+        conflicts_with_all = ["date_picker", "time_picker", "calc", "clock", "imarkdown", "imh", "export", "import", "update"]
+    )]
+    datetime_picker: bool,
+
+    /// Use 24-hour format initially in `--time-picker` / `--datetime-picker` (default: 12-hour AM/PM)
+    #[arg(long = "24h")]
+    picker_24h: bool,
+
+    /// Show seconds column initially in `--time-picker` / `--datetime-picker`
+    #[arg(long = "seconds")]
+    picker_seconds: bool,
+
+    /// Start calendar weeks on Monday in `--date-picker` / `--datetime-picker` (default: Sunday)
+    #[arg(long = "monday-first")]
+    picker_monday_first: bool,
 }
 
 /// Detected installation provenance recorded by `install.sh` in `.install-meta`.
@@ -396,6 +435,7 @@ fn build_get_sh_args(
     update_plugins: bool,
     update_templates: bool,
     update_imh: bool,
+    update_fonts: bool,
     yes: bool,
 ) -> Vec<String> {
     let mut args = Vec::new();
@@ -430,6 +470,9 @@ fn build_get_sh_args(
     }
     if update_imh {
         args.push("--update-imh".to_string());
+    }
+    if update_fonts {
+        args.push("--update-fonts".to_string());
     }
     if yes {
         args.push("-y".to_string());
@@ -525,6 +568,9 @@ fn run_self_update(cli: &Cli) -> Result<()> {
             if cli.update_imh {
                 install_args.push("--update-imh");
             }
+            if cli.update_fonts {
+                install_args.push("--update-fonts");
+            }
             if cli.yes {
                 install_args.push("-y");
             }
@@ -596,6 +642,7 @@ fn run_self_update(cli: &Cli) -> Result<()> {
         cli.update_plugins,
         cli.update_templates,
         cli.update_imh,
+        cli.update_fonts,
         cli.yes,
     );
     let status = std::process::Command::new("sh")
@@ -1083,6 +1130,12 @@ enum ActiveModal {
     StreamOutput(StreamOutputModal),
     /// Concurrent editing conflict resolution modal.
     NoteConflict(NoteConflictModal),
+    /// Modular Date Picker modal (`None` = standalone CLI, `Some(item)` = `.mnu` macro).
+    DatePicker(Option<Box<bashmenu_core::MenuItem>>, DatePickerModal),
+    /// Modular Time Picker modal (`None` = standalone CLI, `Some(item)` = `.mnu` macro).
+    TimePicker(Option<Box<bashmenu_core::MenuItem>>, TimePickerModal),
+    /// Modular Date & Time Picker modal (`None` = standalone CLI, `Some(item)` = `.mnu` macro).
+    DateTimePicker(Option<Box<bashmenu_core::MenuItem>>, DateTimePickerModal),
 }
 
 impl ActiveModal {
@@ -1098,6 +1151,9 @@ impl ActiveModal {
             ActiveModal::MouseConfig(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Calculator(m) => return Some(m.dialog_rect(area)),
             ActiveModal::Clock(m) => return Some(m.dialog_rect(area)),
+            ActiveModal::DatePicker(_, m) => return Some(m.dialog_rect(area)),
+            ActiveModal::TimePicker(_, m) => return Some(m.dialog_rect(area)),
+            ActiveModal::DateTimePicker(_, m) => return Some(m.dialog_rect(area)),
             ActiveModal::Input(m)
             | ActiveModal::NewNoteTitle(_, m)
             | ActiveModal::RenameNoteTitle(_, _, m)
@@ -1639,22 +1695,30 @@ fn main() -> Result<()> {
             .unwrap_or_default()
     };
 
+    let standalone_picker = cli.date_picker || cli.time_picker || cli.datetime_picker;
+
     // 5. Initialize Plugin Engine (driven by HTML <object type="plugin" /> fragments; settings.plugins is ignored)
     let (plugin_tx, plugin_rx) = mpsc::channel();
     let plugin_engine = PluginEngine::new().with_sender(plugin_tx);
-    plugin_engine.trigger_html_plugins(
-        &config,
-        &make_macro_ctx!(&config),
-        &initial_layout.plugin_commands(Some(&styles.widget_plugins)),
-        false,
-    );
+    if !standalone_picker {
+        plugin_engine.trigger_html_plugins(
+            &config,
+            &make_macro_ctx!(&config),
+            &initial_layout.plugin_commands(Some(&styles.widget_plugins)),
+            false,
+        );
+    }
 
-    // 6. Initialize Terminal Guard
+    // 6. Initialize Terminal Guard (use /dev/tty or stderr in standalone picker mode so stdout stays clean)
     if let Some(ref mut fb) = fb_device {
         fb.set_image_mode(use_fb_image_mode);
     }
 
-    let mut guard = TerminalGuard::init_with_framebuffer(fb_device)?;
+    let mut guard = if standalone_picker {
+        TerminalGuard::init_on_tty_with_framebuffer(fb_device)?
+    } else {
+        TerminalGuard::init_with_framebuffer(fb_device)?
+    };
     let mut menu_view = MenuView::new(menu, styles.clone(), use_nerd, status_gutter)
         .with_layout(initial_layout)
         .with_config(config.clone())
@@ -1671,6 +1735,13 @@ fn main() -> Result<()> {
     apply_menu_display_flags(&mut menu_view, &config, active_theme);
     let mut clock_runtime = ClockRuntimeState::default();
     let mut last_clock_second: u32 = 99;
+    let mut standalone_picker_output: Option<String> = None;
+    let mut standalone_picker_cancelled = false;
+    let first_weekday = if cli.picker_monday_first {
+        FirstWeekday::Monday
+    } else {
+        FirstWeekday::Sunday
+    };
     let mut active_modal = if cli.calc {
         ActiveModal::Calculator(
             CalculatorModal::new(t!("calculator.title")).with_footer(t!("calculator.footer")),
@@ -1679,6 +1750,26 @@ fn main() -> Result<()> {
         ActiveModal::Clock(
             ClockModal::new(t!("clock.title"), std::mem::take(&mut clock_runtime))
                 .with_footer(t!("clock.footer")),
+        )
+    } else if cli.date_picker {
+        ActiveModal::DatePicker(
+            None,
+            DatePickerModal::new("Select Date").with_first_weekday(first_weekday),
+        )
+    } else if cli.time_picker {
+        ActiveModal::TimePicker(
+            None,
+            TimePickerModal::new("Select Time")
+                .with_24h(cli.picker_24h)
+                .with_seconds(cli.picker_seconds),
+        )
+    } else if cli.datetime_picker {
+        ActiveModal::DateTimePicker(
+            None,
+            DateTimePickerModal::new("Select Date & Time")
+                .with_first_weekday(first_weekday)
+                .with_24h(cli.picker_24h)
+                .with_seconds(cli.picker_seconds),
         )
     } else {
         ActiveModal::None
@@ -1765,26 +1856,7 @@ fn main() -> Result<()> {
         let safe_ctx = init_ctx.clone().with_allow_command_macros(allow_cmds);
         let caller_vars = parse_cli_imh_vars(&cli.imh_vars);
 
-        if bashmenu_core::has_interactive_markdown_form(body) {
-            let (form_modal, reserved_scripts) = build_interactive_form_modal(
-                body,
-                &mut fm,
-                &fallback_title,
-                &safe_ctx,
-                &caller_vars,
-            );
-            activate_or_run_form_page(
-                Box::new(form_modal),
-                reserved_scripts,
-                fm,
-                fallback_title,
-                std::collections::VecDeque::new(),
-                &mut active_modal,
-                &mut active_interactive_md,
-                &mut suspended_interactive_form,
-                &mut toast_rack,
-            );
-        } else if fm.interactive {
+        if fm.interactive && bashmenu_core::has_unnamed_inline_scripts(body) {
             let _doc_vars =
                 bashmenu_core::resolve_frontmatter_and_vars(&mut fm, body, &caller_vars, &safe_ctx);
             match ui_rpc::spawn_interactive_markdown(
@@ -1804,17 +1876,27 @@ fn main() -> Result<()> {
                 }
             }
         } else {
-            let doc_vars =
-                bashmenu_core::resolve_frontmatter_and_vars(&mut fm, body, &caller_vars, &safe_ctx);
-            let form_title = fm.title.clone().unwrap_or_else(|| fallback_title.clone());
-            let cleaned_body = bashmenu_core::strip_imh_body_wrapper_tags(body);
-            let rendered_body = bashmenu_core::interpolate_placeholders_with_doc_vars(
-                &cleaned_body,
+            let (form_modal, mut reserved_scripts) = build_interactive_form_modal(
+                body,
+                &mut fm,
+                &fallback_title,
                 &safe_ctx,
-                &doc_vars,
+                &caller_vars,
             );
-            active_modal = ActiveModal::Message(
-                MessageModal::new(form_title, rendered_body).with_dimensions(fm.width, fm.height),
+            if !fm.interactive {
+                reserved_scripts.clear();
+                fm.refresh = None;
+            }
+            activate_or_run_form_page(
+                Box::new(form_modal),
+                reserved_scripts,
+                fm,
+                fallback_title,
+                std::collections::VecDeque::new(),
+                &mut active_modal,
+                &mut active_interactive_md,
+                &mut suspended_interactive_form,
+                &mut toast_rack,
             );
         }
     }
@@ -1822,7 +1904,7 @@ fn main() -> Result<()> {
     // 7. Interactive Event Loop
     let mut need_redraw = true;
     let mut coalesced_events: usize = 0;
-    let mut pending_transition = !standalone_imarkdown;
+    let mut pending_transition = !standalone_imarkdown && !standalone_picker;
     let mut modal_anchor: (u16, u16) = (0, 0);
     let mut pending_modal_grow = false;
     loop {
@@ -2442,7 +2524,17 @@ fn main() -> Result<()> {
             && pending_action.is_none()
             && !pending_transition
             && !pending_modal_grow
-            && matches!(active_modal, ActiveModal::None)
+            && matches!(
+                active_modal,
+                ActiveModal::None
+                    | ActiveModal::InteractiveForm { .. }
+                    | ActiveModal::Message(_)
+                    | ActiveModal::ItemMessage(_, _)
+                    | ActiveModal::RpcMessage(_, _)
+                    | ActiveModal::Help(_)
+                    | ActiveModal::NoteViewer(_)
+                    | ActiveModal::StreamOutput(_)
+            )
             && coalesced_events < 12
             && bashmenu_tui::poll_event(Duration::ZERO).unwrap_or(false);
 
@@ -2523,7 +2615,10 @@ fn main() -> Result<()> {
         }
 
         // Periodic check for inactivity timeout
-        if let Some(ref timeout) = config.settings.inactivity_timeout {
+        if let Some(timeout) = (!standalone_picker)
+            .then_some(&config.settings.inactivity_timeout)
+            .and_then(|o| o.as_ref())
+        {
             if let (Some(ms), Some(cmd_raw)) = (timeout.milliseconds, timeout.command.as_deref()) {
                 if ms > 0 && last_interaction.elapsed().as_millis() >= ms as u128 {
                     last_interaction = Instant::now();
@@ -2683,6 +2778,7 @@ fn main() -> Result<()> {
                     menu_view.handle_interaction();
                 }
             }
+            let prev_need_redraw = need_redraw;
             need_redraw = true;
             let prev_levels = menu_view.menu_level_titles();
             let prev_scroll = menu_view.current_scroll_offset();
@@ -2718,7 +2814,19 @@ fn main() -> Result<()> {
                 ActiveModal::Help(modal) => {
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -2836,6 +2944,125 @@ fn main() -> Result<()> {
                                 clock_runtime = closed.into_state();
                             }
                             if cli.clock {
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::DatePicker(item_opt, modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => DateTimePickerAction::None,
+                    };
+                    match action {
+                        DateTimePickerAction::None => {}
+                        DateTimePickerAction::Confirmed(val) => {
+                            if let Some(item) = item_opt.take() {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let mut resolved_item = item;
+                                resolved_item
+                                    .apply_datetime_picker_result(DateTimePickerKind::Date, &val);
+                                if resolved_item.first_datetime_picker_spec().is_none()
+                                    && resolved_item.first_picker_spec(&ctx).is_none()
+                                {
+                                    resolved_item.interpolate_template_macros(&ctx);
+                                }
+                                active_modal = ActiveModal::None;
+                                pending_action = Some(MenuAction::Execute(resolved_item));
+                            } else {
+                                standalone_picker_output = Some(val);
+                                break;
+                            }
+                        }
+                        DateTimePickerAction::Cancelled => {
+                            let is_standalone = item_opt.is_none();
+                            active_modal = ActiveModal::None;
+                            if is_standalone {
+                                standalone_picker_cancelled = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::TimePicker(item_opt, modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => DateTimePickerAction::None,
+                    };
+                    match action {
+                        DateTimePickerAction::None => {}
+                        DateTimePickerAction::Confirmed(val) => {
+                            if let Some(item) = item_opt.take() {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let mut resolved_item = item;
+                                resolved_item
+                                    .apply_datetime_picker_result(DateTimePickerKind::Time, &val);
+                                if resolved_item.first_datetime_picker_spec().is_none()
+                                    && resolved_item.first_picker_spec(&ctx).is_none()
+                                {
+                                    resolved_item.interpolate_template_macros(&ctx);
+                                }
+                                active_modal = ActiveModal::None;
+                                pending_action = Some(MenuAction::Execute(resolved_item));
+                            } else {
+                                standalone_picker_output = Some(val);
+                                break;
+                            }
+                        }
+                        DateTimePickerAction::Cancelled => {
+                            let is_standalone = item_opt.is_none();
+                            active_modal = ActiveModal::None;
+                            if is_standalone {
+                                standalone_picker_cancelled = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                ActiveModal::DateTimePicker(item_opt, modal) => {
+                    let action = match ev {
+                        Event::Key(key) => modal.handle_key(key.code, key.modifiers),
+                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        _ => DateTimePickerAction::None,
+                    };
+                    match action {
+                        DateTimePickerAction::None => {}
+                        DateTimePickerAction::Confirmed(val) => {
+                            if let Some(item) = item_opt.take() {
+                                let mut ctx = make_macro_ctx!(&config);
+                                ctx.window_width = size.width as usize;
+                                ctx.window_height = size.height as usize;
+                                ctx.screen_width = size.width as usize;
+                                let mut resolved_item = item;
+                                resolved_item.apply_datetime_picker_result(
+                                    DateTimePickerKind::DateTime,
+                                    &val,
+                                );
+                                if resolved_item.first_datetime_picker_spec().is_none()
+                                    && resolved_item.first_picker_spec(&ctx).is_none()
+                                {
+                                    resolved_item.interpolate_template_macros(&ctx);
+                                }
+                                active_modal = ActiveModal::None;
+                                pending_action = Some(MenuAction::Execute(resolved_item));
+                            } else {
+                                standalone_picker_output = Some(val);
+                                break;
+                            }
+                        }
+                        DateTimePickerAction::Cancelled => {
+                            let is_standalone = item_opt.is_none();
+                            active_modal = ActiveModal::None;
+                            if is_standalone {
+                                standalone_picker_cancelled = true;
                                 break;
                             }
                         }
@@ -3021,7 +3248,22 @@ fn main() -> Result<()> {
                 ActiveModal::NoteViewer(modal) => {
                     let action = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let act = modal.handle_mouse(mouse, area);
+                            if is_scroll
+                                && matches!(act, NoteViewerAction::None)
+                                && modal.scroll_offset == prev_scroll
+                            {
+                                need_redraw = prev_need_redraw;
+                            }
+                            act
+                        }
                         _ => NoteViewerAction::None,
                     };
                     match action {
@@ -3621,7 +3863,19 @@ fn main() -> Result<()> {
                 ActiveModal::Message(modal) => {
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3632,7 +3886,19 @@ fn main() -> Result<()> {
                     let is_esc = matches!(ev, Event::Key(key) if key.code == KeyCode::Esc);
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3647,7 +3913,19 @@ fn main() -> Result<()> {
                     let is_esc = matches!(ev, Event::Key(key) if key.code == KeyCode::Esc);
                     let dismiss = match ev {
                         Event::Key(key) => modal.handle_key(key.code),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let prev_scroll = modal.scroll_offset;
+                            let d = modal.handle_mouse(mouse, area);
+                            if is_scroll && !d && modal.scroll_offset == prev_scroll {
+                                need_redraw = prev_need_redraw;
+                            }
+                            d
+                        }
                         _ => false,
                     };
                     if dismiss {
@@ -3689,7 +3967,25 @@ fn main() -> Result<()> {
                 ActiveModal::InteractiveForm { modal, .. } => {
                     let action = match ev {
                         Event::Key(key) => modal.handle_key_with_modifiers(key.code, key.modifiers),
-                        Event::Mouse(mouse) => modal.handle_mouse(mouse, area),
+                        Event::Mouse(mouse) => {
+                            let is_scroll = matches!(
+                                mouse.kind,
+                                crossterm::event::MouseEventKind::ScrollUp
+                                    | crossterm::event::MouseEventKind::ScrollDown
+                            );
+                            let before = if is_scroll {
+                                Some(modal.scroll_snapshot())
+                            } else {
+                                None
+                            };
+                            let act = modal.handle_mouse(mouse, area);
+                            if let Some(prev_snap) = before {
+                                if act.is_none() && modal.scroll_snapshot() == prev_snap {
+                                    need_redraw = prev_need_redraw;
+                                }
+                            }
+                            act
+                        }
                         Event::Paste(text) => {
                             modal.paste(text.as_str());
                             None
@@ -5072,6 +5368,19 @@ fn main() -> Result<()> {
                                         }
                                         _ => MenuAction::None,
                                     }
+                                } else if matches!(
+                                    mouse.kind,
+                                    crossterm::event::MouseEventKind::ScrollUp
+                                        | crossterm::event::MouseEventKind::ScrollDown
+                                ) {
+                                    let prev_sel = menu_view.selected_index();
+                                    let act = menu_view.handle_mouse(mouse, area);
+                                    if matches!(act, MenuAction::None)
+                                        && menu_view.selected_index() == prev_sel
+                                    {
+                                        need_redraw = prev_need_redraw;
+                                    }
+                                    act
                                 } else {
                                     let prev_levels = menu_view.menu_level_titles();
                                     let prev_snapshot = guard.last_drawn_buffer_clone();
@@ -5884,27 +6193,7 @@ fn main() -> Result<()> {
                                     let safe_ctx =
                                         ctx.clone().with_allow_command_macros(effective_allow_cmds);
                                     let caller_vars = extract_menu_item_vars(&item, &safe_ctx);
-                                    if bashmenu_core::has_interactive_markdown_form(&body) {
-                                        let (form_modal, reserved_scripts) =
-                                            build_interactive_form_modal(
-                                                &body,
-                                                &mut fm,
-                                                &fallback_title,
-                                                &safe_ctx,
-                                                &caller_vars,
-                                            );
-                                        activate_or_run_form_page(
-                                            Box::new(form_modal),
-                                            reserved_scripts,
-                                            fm,
-                                            fallback_title,
-                                            std::collections::VecDeque::new(),
-                                            &mut active_modal,
-                                            &mut active_interactive_md,
-                                            &mut suspended_interactive_form,
-                                            &mut toast_rack,
-                                        );
-                                    } else {
+                                    if bashmenu_core::has_unnamed_inline_scripts(&body) {
                                         let _doc_vars = bashmenu_core::resolve_frontmatter_and_vars(
                                             &mut fm,
                                             &body,
@@ -5929,6 +6218,26 @@ fn main() -> Result<()> {
                                                     ));
                                             }
                                         }
+                                    } else {
+                                        let (form_modal, reserved_scripts) =
+                                            build_interactive_form_modal(
+                                                &body,
+                                                &mut fm,
+                                                &fallback_title,
+                                                &safe_ctx,
+                                                &caller_vars,
+                                            );
+                                        activate_or_run_form_page(
+                                            Box::new(form_modal),
+                                            reserved_scripts,
+                                            fm,
+                                            fallback_title,
+                                            std::collections::VecDeque::new(),
+                                            &mut active_modal,
+                                            &mut active_interactive_md,
+                                            &mut suspended_interactive_form,
+                                            &mut toast_rack,
+                                        );
                                     }
                                 } else {
                                     let caller_vars = extract_menu_item_vars(&item, &ctx);
@@ -6248,6 +6557,38 @@ fn main() -> Result<()> {
                                 .with_allow_new(picker_spec.is_new);
                                 active_modal =
                                     ActiveModal::ItemFilePicker(item, picker_spec.is_dir, picker);
+                            } else if let Some(dt_spec) = item.first_datetime_picker_spec() {
+                                let default_title = match dt_spec.kind {
+                                    DateTimePickerKind::Date => "Select Date",
+                                    DateTimePickerKind::Time => "Select Time",
+                                    DateTimePickerKind::DateTime => "Select Date & Time",
+                                };
+                                let raw_title = item.title().unwrap_or(default_title);
+                                let title = interpolate_placeholders(raw_title, &ctx);
+                                let fw = if dt_spec.monday_first {
+                                    FirstWeekday::Monday
+                                } else {
+                                    FirstWeekday::Sunday
+                                };
+                                active_modal = match dt_spec.kind {
+                                    DateTimePickerKind::Date => ActiveModal::DatePicker(
+                                        Some(item),
+                                        DatePickerModal::new(title).with_first_weekday(fw),
+                                    ),
+                                    DateTimePickerKind::Time => ActiveModal::TimePicker(
+                                        Some(item),
+                                        TimePickerModal::new(title)
+                                            .with_24h(dt_spec.use_24h)
+                                            .with_seconds(dt_spec.show_seconds),
+                                    ),
+                                    DateTimePickerKind::DateTime => ActiveModal::DateTimePicker(
+                                        Some(item),
+                                        DateTimePickerModal::new(title)
+                                            .with_first_weekday(fw)
+                                            .with_24h(dt_spec.use_24h)
+                                            .with_seconds(dt_spec.show_seconds),
+                                    ),
+                                };
                             } else if item.r#type == MenuItemType::Editor {
                                 let target_raw = item
                                     .file
@@ -6705,7 +7046,11 @@ fn main() -> Result<()> {
     }
 
     drop(guard);
-    if standalone_imarkdown && standalone_cancelled {
+    if let Some(out) = standalone_picker_output {
+        println!("{}", out);
+        return Ok(());
+    }
+    if standalone_picker_cancelled || (standalone_imarkdown && standalone_cancelled) {
         std::process::exit(1);
     }
 
@@ -6742,6 +7087,15 @@ fn render_active_modal_into(
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Clock(modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::DatePicker(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::TimePicker(_, modal) => {
+            modal.render(area, modal_styles, buf);
+        }
+        ActiveModal::DateTimePicker(_, modal) => {
             modal.render(area, modal_styles, buf);
         }
         ActiveModal::Input(modal) => {
@@ -6950,25 +7304,25 @@ mod tests {
 
         assert_eq!(
             build_get_sh_args(
-                true, false, None, false, false, false, false, false, false, false, false
+                true, false, None, false, false, false, false, false, false, false, false, false
             ),
             vec!["--testing", "--binaries-only"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, true, None, false, false, false, false, false, false, false, false
+                false, true, None, false, false, false, false, false, false, false, false, false
             ),
             vec!["--nightly", "--binaries-only"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, true, None, true, false, false, false, false, false, false, true
+                false, true, None, true, false, false, false, false, false, false, false, true
             ),
             vec!["--nightly", "--merge", "-y"]
         );
         assert_eq!(
             build_get_sh_args(
-                false, false, None, false, true, false, false, false, false, false, false
+                false, false, None, false, true, false, false, false, false, false, false, false
             ),
             vec!["--weekly", "--update-menu"]
         );
@@ -6984,6 +7338,7 @@ mod tests {
                 true,
                 true,
                 true,
+                true,
                 false
             ),
             vec![
@@ -6994,7 +7349,8 @@ mod tests {
                 "--update-layouts",
                 "--update-plugins",
                 "--update-templates",
-                "--update-imh"
+                "--update-imh",
+                "--update-fonts"
             ]
         );
     }

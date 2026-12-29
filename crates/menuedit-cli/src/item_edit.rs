@@ -1032,7 +1032,7 @@ impl ItemEditModal {
     pub fn shows_action_browse(&self) -> bool {
         matches!(
             self.current_type.as_str(),
-            "command" | "script" | "editor" | "notebook" | "menu"
+            "command" | "script" | "editor" | "notebook" | "menu" | "imarkdown" | "imh" | "ihtml"
         )
     }
 
@@ -1267,7 +1267,9 @@ impl ItemEditModal {
         match self.current_type.as_str() {
             "command" => t!("menuedit.action_lbl_command"),
             "script" => t!("menuedit.action_lbl_script"),
-            "editor" | "notebook" | "menu" => t!("menuedit.action_lbl_file"),
+            "editor" | "notebook" | "menu" | "imarkdown" | "imh" | "ihtml" => {
+                t!("menuedit.action_lbl_file")
+            }
             "config" | "toggle" | "radio" => t!("menuedit.action_lbl_config"),
             "submenu" => t!("menuedit.action_lbl_submenu"),
             "builtin" => "Built-in Action (Left/Right/Space to cycle):".to_string(),
@@ -3249,5 +3251,33 @@ pub fn render_item_preview_line(item: &MenuItem, avail_w: usize) -> String {
         }
     } else {
         format!("{}{}", prefix, left_clean)
+    }
+}
+
+#[cfg(test)]
+mod imh_browse_tests {
+    use super::*;
+    use bashmenu_core::MenuItem;
+
+    #[test]
+    fn imh_types_expose_action_browse_button() {
+        let item = MenuItem {
+            label: "Demo IMH".to_string(),
+            ..Default::default()
+        };
+        for item_type in ["imarkdown", "imh", "ihtml"] {
+            let mut modal = ItemEditModal::new(&item);
+            modal.current_type = item_type.to_string();
+            assert!(
+                modal.shows_action_browse(),
+                "expected shows_action_browse() == true for type '{item_type}'"
+            );
+            assert!(
+                modal
+                    .focus_controls()
+                    .contains(&FocusControl::ActionBrowseBtn),
+                "expected FocusControl::ActionBrowseBtn in focus_controls() for type '{item_type}'"
+            );
+        }
     }
 }

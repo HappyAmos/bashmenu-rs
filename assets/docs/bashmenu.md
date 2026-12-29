@@ -8,8 +8,10 @@
 - [Command-Line Options](#cli-options)
 - [Navigation and Mouse Controls](#navigation)
 - [Execution Modes and Modals](#execution-modes)
+- [Standalone `bm-kitty` Terminal Emulator](#bm-kitty)
 - [Built-In Calculator (`--calc`)](#calculator)
 - [Built-In Clock & Timer (`--clock`)](#clock)
+- [Built-In Date & Time Pickers](#datetime-pickers)
 - [Macros and Placeholders](#macros)
 - [Exporting and Importing Configuration](#bundle-export-import)
 - [Interactive Markdown/HTML (`[IMH]`)](#imh)
@@ -63,6 +65,12 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--var` | `<KEY=VALUE>` | With `--imarkdown`/`--imh`: pass repeatable read-only `{var:<name>}` parameter overrides. |
 | `--calc`, `--calculator` | — | Launch the built-in popup calculator directly. |
 | `--clock` | — | Launch the built-in Clock, Stopwatch, and Timer modal directly. |
+| `--date-picker` | — | Launch the Date Picker on `/dev/tty` and print `YYYY-MM-DD` to stdout (exit `1` on cancel). |
+| `--time-picker` | — | Launch the Time Picker on `/dev/tty` and print selected time to stdout (exit `1` on cancel). |
+| `--datetime-picker` | — | Launch the Date & Time Picker on `/dev/tty` and print selection to stdout (exit `1` on cancel). |
+| `--24h` | — | With `--time-picker` / `--datetime-picker`: start in 24-hour mode (`HH:MM`; default 12h AM/PM). |
+| `--seconds` | — | With `--time-picker` / `--datetime-picker`: show the seconds column initially. |
+| `--monday-first` | — | With `--date-picker` / `--datetime-picker`: start calendar weeks on Monday (default Sunday). |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
 | `--nightly` | — | With `--update`: pull rolling `nightly` pre-release (`dev`). |
@@ -75,9 +83,10 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-plugins` | — | With `--update`: install updated plugins (`.bak` if modified). |
 | `--update-templates` | — | With `--update`: install updated templates (`.bak` if modified). |
 | `--update-imh` | — | With `--update`: install updated IMH docs (`.bak` if modified). |
+| `--update-fonts` | — | With `--update`: install updated bundled fonts into `~/.config/bashmenu/fonts` (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`<version> \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -119,8 +128,8 @@ Menu items run in one of four modes:
   keeping `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and active Kitty APC
   replies. It also honors DEC Private Mode `?2026` synchronized output (with a
   `250ms` safety timeout) so animated frames swap atomically without black
-  flashes. Also available standalone as `bm-kitty [--font <FONT>]
-  [-c <CONFIG>] <COMMAND>...`.
+  flashes. See [Standalone `bm-kitty` Terminal Emulator](#bm-kitty) for full
+  CLI flags and scrollback controls.
 - **Streaming (`streaming`):** Streams command output inside a floating
   modal window above the menu.
 - **Interactive (`interactive`):** Runs inside a floating pseudo-terminal
@@ -133,8 +142,8 @@ Menu items run in one of four modes:
 
 Built-in modals include confirmation prompts, text inputs, file/directory
 pickers, radio lists, toggles, notebooks, theme and layout pickers, a
-3-mode popup calculator, a popup clock/stopwatch/timer, and toast
-notifications.
+3-mode popup calculator, a popup clock/stopwatch/timer, modular date/time
+pickers, and toast notifications.
 
 You can customize animations in `bashmenu.yml` or **Options & Settings**:
 
@@ -155,6 +164,76 @@ editor files, cheatsheet config, and `.zip` export/import) with
 memory.
 
 ![Preview of toasts and a floating modal](../images/toasts-modal.png)
+
+---
+
+<a id="bm-kitty"></a>
+## Standalone `bm-kitty` Terminal Emulator
+
+`bm-kitty` runs either as a standalone Linux `/dev/fb0` framebuffer terminal
+emulator or as a transparent Unix PTY shortcut proxy on desktop terminals
+(**Kitty**, **Ghostty**, **WezTerm**, etc.) and SSH sessions (falling back to
+plain passthrough when shortcuts are disabled or stdin/stdout is not a TTY).
+
+```bash
+# Launch interactive $SHELL (or /bin/bash) with global leader chords
+bm-kitty
+
+# Launch a specific program with custom scrollback and shortcuts disabled
+bm-kitty --scrollback 4000 --no-shortcuts terminal-browser https://example.com
+```
+
+### CLI Options
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--font <FONT>` | `bashmenu.yml` | Override `/dev/fb0` TrueType/Nerd Font selection. |
+| `-c`, `--config <FILE>` | `~/.config/bashmenu/bashmenu.yml` | Path to `bashmenu.yml` (font and TTY mouse settings). |
+| `--shortcuts <FILE>` | `~/.config/bashmenu/shortcuts.yml` | Path to `shortcuts.yml` for global leader-key chords. |
+| `--no-shortcuts` | `false` | Disable global leader-key shortcut interception. |
+| `--scrollback <N>` | `2000` | Normal-screen scrollback lines retained (`0` disables). |
+| `[COMMAND] [ARGS...]` | `$SHELL` / `/bin/bash` | Command to run; defaults to an interactive shell. |
+| `-V`, `--version` | — | Print version and build channel and exit. |
+
+### Desktop & SSH PTY Shortcut Proxy
+
+On Unix desktop terminals and SSH sessions (when shortcuts are enabled and
+both `stdin` and `stdout` are TTYs), `bm-kitty` wraps the child command in a
+transparent PTY proxy:
+
+- **Host fidelity:** Preserves host `TERM`, `TERM_PROGRAM`, and window/pixel
+  dimensions (`TIOCGWINSZ` / `TIOCSWINSZ`), streaming all non-leader bytes
+  verbatim without altering mouse sequences, bracketed paste, or terminal query
+  replies.
+- **CSI-u & legacy leader chords:** Intercepts your configured leader key
+  (default `Ctrl+Space`) in both legacy VT and Kitty/Ghostty CSI-u formats
+  (ignoring CSI-u `:2u` repeat / `:3u` release events while pending so key
+  release never triggers double-tap), supports double-tap passthrough, displays
+  a bottom hint bar, and pauses/buffers up to 4 MiB of child stdout while a
+  shortcut runs.
+
+### Framebuffer Terminal Emulator Features (`/dev/fb0`)
+
+- **Scrollback history:** Press `Shift+PgUp` / `Shift+PgDn` or use the mouse
+  wheel to scroll normal-screen history. A top-right
+  `SCROLL -N/M` badge shows the offset; pressing a normal key snaps back to the
+  live bottom.
+- **Visible block cursor:** Draws the cursor directly on `/dev/fb0`, honoring
+  DECTCEM (`?25h` / `?25l`), and hides it while scrolled back.
+- **Image isolation & clipping:** Separates Kitty Graphics placements between
+  the normal shell screen and full-screen alternate-screen apps, and clips
+  normal-screen images cleanly as output scrolls.
+- **Fast redraws & clean job control:** Uses incremental dirty-row `/dev/fb0`
+  repaints, resets job-control signals in `pre_exec`, resets input modes on
+  `DECSTR` / `RIS` / alt-screen exit, and forwards `Event::Resize` via
+  `TIOCSWINSZ`.
+- **Global `shortcuts.yml` leader chords:** Intercepts your configured leader
+  key (default `Ctrl+Space`) to launch suite tools (`bashmenu`, `bashedit`,
+  `bmpager`, `menuedit`, `themeedit`, `shortcutedit`, `--calc`, `--clock`, or
+  shell/IMH shortcuts) and returns cleanly to your shell prompt. Double-tap the
+  leader key to pass it straight through to the running app. Interactive
+  BashMenu-only prompt macros (`{param}`, `{file_picker}`, `{dir_picker}`) are
+  skipped.
 
 ---
 
@@ -245,6 +324,48 @@ Customize its layout via `defaults/layouts/modal-clock.html`
 
 ---
 
+<a id="datetime-pickers"></a>
+## Built-In Date & Time Pickers
+
+Three layout-driven modal pickers (`DatePickerModal`, `TimePickerModal`, and
+`DateTimePickerModal`) are built from the reusable `CalendarWidget` and
+`TimeWidget` components (`crates/bashmenu-tui/src/modals/datetime/`). Run them
+standalone from the shell or embed `{date_picker}`, `{time_picker}`, and
+`{datetime_picker}` in `.mnu` actions:
+
+```bash
+# Capture clean selections in shell scripts (exit 1 on cancel)
+selected_date=$(bm --date-picker --monday-first)
+selected_time=$(bm --time-picker --24h --seconds)
+selected_dt=$(bm --datetime-picker)
+```
+
+- **Clean stdout capture:** Standalone pickers draw the TUI on `/dev/tty`
+  (falling back to `stderr`) so stdout receives only the selected value with no
+  ANSI escape sequences. Confirming exits `0`; pressing `Esc`, `q`, `Ctrl+C`,
+  `Ctrl+Q`, or clicking `[X]` exits `1`.
+- **Defaults & formats:** Defaults to 12-hour AM/PM (`hh:mm AM/PM`),
+  Sunday-first weeks, and no seconds column. Date values format as `YYYY-MM-DD`;
+  24-hour times format as `HH:MM` (or `HH:MM:SS` with `--seconds`).
+- **Date controls:** Arrow keys or `h`/`j`/`k`/`l` move by day or week,
+  `PgUp`/`PgDn` or `[`/`]` step months, `{`/`}` step years, `Home`/`End` jump
+  to month bounds, `t` jumps to today, `w` toggles Sunday/Monday start, and
+  clicking `<`/`>` or scrolling the mouse wheel changes months.
+- **Time controls:** Arrow keys or `h`/`l` switch columns and `j`/`k` step
+  values, digits `0`–`9` enter numbers directly, `a`/`p` or `Space` set AM/PM,
+  `f` toggles 12h/24h, `s` toggles seconds, `n` jumps to now, and clicking
+  `▲`/`▼` or scrolling adjusts columns.
+- **Combined picker:** Press `Tab` / `Shift+Tab` (or click a panel) to switch
+  focus between the calendar and time spinner. Shortcuts `f`, `s`, and `w` work
+  from either panel.
+- **Custom layouts:** Override `defaults/layouts/modal-datepicker.html`,
+  `modal-timepicker.html`, or `modal-datetimepicker.html` via
+  `settings.datepicker_layout`, `settings.timepicker_layout`, or
+  `settings.datetimepicker_layout` (or matching theme keys / **Layouts:** in
+  `themeedit`).
+
+---
+
 <a id="macros"></a>
 ## Macros and Placeholders
 
@@ -266,7 +387,8 @@ paths:
   `0`/non-zero on non-boolean output) to map them to custom text (see
   [Macros Reference](macros.md#conditional-boolean-modifiers))
 - **Interactive Prompts & Actions:** `{param:...}`, `{file_picker:...}`,
-  `{dir_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
+  `{dir_picker:...}`, `{date_picker:...}`, `{time_picker:...}`,
+  `{datetime_picker:...}`, `{message:...}`, `{toast:...}`, `{theme_picker}`,
   `{layout_picker}`, `{note_layout_picker}`, `{mouse_settings}`,
   `{calculator}` (`{calc}`), `{clock}`, `{export_config}`, `{import_config}`
 - **Glyphs & Escaping:** `{nf:<char>:<hex>:<emoji>}`, `{ascii:<NNN>}`, and
@@ -391,13 +513,13 @@ locales, and the manual page without touching your personal configuration files
   switching from a git-clone install.
 - **Specific tag:** `bm --update --update-version vX.Y.Z` installs a pinned
   release tag.
-- **Menu, script, layout, plugin, template & IMH updates:** Pass `--merge` (or
-  `--merge-menu`) to interactively merge new default menu entries into
+- **Menu, script, layout, plugin, template, IMH & font updates:** Pass `--merge`
+  (or `--merge-menu`) to interactively merge new default menu entries into
   `bashmenu.mnu`, or `--update-menu` to replace `bashmenu.mnu` with the latest
   template (saving a `.bak` backup first). Pass `--update-scripts`,
-  `--update-layouts`, `--update-plugins`, `--update-templates`, or
-  `--update-imh` to install staged upstream updates into
-  `~/.config/bashmenu/{scripts,layouts,plugins,templates,imh}/` (saving a
+  `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+  or `--update-fonts` to install staged upstream updates into
+  `~/.config/bashmenu/{scripts,layouts,plugins,templates,imh,fonts}/` (saving a
   `.bak` backup if a local copy was modified or untracked, setting `+x` on
   `*.sh` inside `plugins/`; otherwise pending changes are staged under
   `.updates/` via `.upstream-hashes` without overwriting your files, including
@@ -420,10 +542,10 @@ local checkouts or fight system package managers:
 When running `get.sh` or `install.sh` directly, `install.sh --binaries-only`,
 `install.sh --update-scripts`, `install.sh --update-layouts`,
 `install.sh --update-plugins`, `install.sh --update-templates`,
-`install.sh --update-imh`, and `get.sh --weekly` / `--stable`, `--nightly`,
-`--testing`, `--binaries-only`, `--update-scripts`, `--update-layouts`,
-`--update-plugins`, `--update-templates`, and `--update-imh` expose the same
-update behavior.
+`install.sh --update-imh`, `install.sh --update-fonts`, and `get.sh --weekly` /
+`--stable`, `--nightly`, `--testing`, `--binaries-only`, `--update-scripts`,
+`--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
+and `--update-fonts` expose the same update behavior.
 `get.sh` automatically retries transient network or CDN failures (`curl --retry
 3 --retry-delay 2`, `wget --tries=3 --waitretry=2`).
 
@@ -466,11 +588,30 @@ back to the Linux virtual console (for example, `tty1` → `tty7` → `tty1`),
 (`/proc/acpi/button/lid/*/state`), DRM DPMS `On` transitions
 (`/sys/class/drm/*/dpms`), and framebuffer power state recovery
 (`/sys/class/graphics/<fb>/state`), polled every `250ms` while active on the
-VT—and repaints `/dev/fb0` without requiring `F5`. Set
-`settings.framebuffer_font`
-(or `BASHMENU_FB_FONT`) to load a TrueType or OpenType Nerd Font on
-`/dev/fb0`, or set `BASHMENU_FB_DISABLE=1` to force plain text TTY output
-(without disabling TTY mouse support).
+VT—and repaints `/dev/fb0` without requiring `F5`. Set `settings.framebuffer_font` (or `BASHMENU_FB_FONT`) to load a TrueType or
+OpenType font on `/dev/fb0`—including bundled SIL OFL 1.1 families under
+`defaults/fonts/` (`JetBrainsMonoNerdFontMono/` and `JuliaMono/`), with
+automatic sibling `Bold`/`Italic`/`BoldItalic` faces (plus faux-bold fallback)
+and up to 3 Unicode/Math fallback fonts (led by `JuliaMono`) plus a Nerd Font
+PUA icon fallback when needed. `/dev/fb0` font precedence is `bm-kitty --font`
+> explicit `settings.framebuffer_font` > `BASHMENU_FB_FONT` (used in `auto`
+mode as a direct font path) > auto-discovered Nerd Font.
+
+**Automatic `fontconfig` registration (GUI terminals):** On Linux/BSD,
+`install.sh` (and `bm --update`) symlinks
+`${XDG_DATA_HOME:-$HOME/.local/share}/fonts/bashmenu` ->
+`~/.config/bashmenu/fonts` (skipping if a non-symlink already exists) and runs
+`fc-cache -f`, so GUI terminals (Ghostty, Kitty, WezTerm, Alacritty, etc.)
+automatically see `JuliaMono` and `JetBrainsMonoNerdFontMono` as Unicode
+fallbacks without duplicating files or editing terminal font configs.
+`uninstall.sh` removes that symlink when removing configs, and `.deb` packages
+symlink `/usr/share/fonts/truetype/bashmenu` ->
+`/usr/share/bashmenu/defaults/fonts` with `fc-cache -f` in `postinst`/`postrm`.
+Fullwidth characters (`U+FF01..=U+FF5E`) fall back to horizontally centered
+ASCII glyphs in both TrueType and 8×16 bitmap modes, and ideographic space
+(`U+3000`) renders blank (underlined when underlined).
+Set `BASHMENU_FB_DISABLE=1` to force plain text TTY output (without disabling
+TTY mouse support).
 
 ### Linux Virtual Console (True TTY) Mouse Support
 

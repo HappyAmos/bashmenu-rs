@@ -1,0 +1,611 @@
+//! Modular Date, Time, and Date-Time picker modals composed from the reusable
+//! [`CalendarWidget`] and [`TimeWidget`] building blocks.
+
+use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
+
+use super::calendar_widget::{CalendarEvent, CalendarWidget};
+use super::math::{DateValue, FirstWeekday, TimeValue};
+use super::time_widget::{TimeEvent, TimeWidget};
+use crate::style::ResolvedThemeStyles;
+
+const DATE_PICKER_W: u16 = 38;
+const DATE_PICKER_H: u16 = 16;
+const TIME_PICKER_W: u16 = 40;
+const TIME_PICKER_H: u16 = 13;
+const DATETIME_PICKER_W: u16 = 60;
+const DATETIME_PICKER_H: u16 = 17;
+
+/// Shared result action for [`DatePickerModal`], [`TimePickerModal`], and [`DateTimePickerModal`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DateTimePickerAction {
+    /// Keep the modal open.
+    None,
+    /// User confirmed the formatted selection string.
+    Confirmed(String),
+    /// User cancelled the picker (`Esc` / `q` / close button).
+    Cancelled,
+}
+
+/// Active focus panel inside [`DateTimePickerModal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DateTimeFocus {
+    /// Calendar grid on the left/top.
+    #[default]
+    Date,
+    /// Time spinner on the right/bottom.
+    Time,
+}
+
+impl DateTimeFocus {
+    /// Toggles between Date and Time panels.
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Date => Self::Time,
+            Self::Time => Self::Date,
+        }
+    }
+}
+
+/// Helper to draw centered single-line text into `slot`.
+fn draw_centered_line(buf: &mut Buffer, slot: Rect, text: &str, style: ratatui::style::Style) {
+    if slot.width == 0 || slot.height == 0 {
+        return;
+    }
+    let clipped: String = text.chars().take(slot.width as usize).collect();
+    let x = slot.x + slot.width.saturating_sub(clipped.chars().count() as u16) / 2;
+    buf.set_string(x, slot.y, &clipped, style);
+}
+
+/// Helper to draw a centered wrapped 1–2 line footer inside `slot`.
+fn draw_footer(buf: &mut Buffer, slot: Rect, footer: &str, style: ratatui::style::Style) {
+    if slot.width == 0 || slot.height == 0 {
+        return;
+    }
+    let tokens: Vec<&str> = footer
+        .split("  ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let lines = crate::modals::note_viewer::wrap_footer_tokens(&tokens, slot.width as usize);
+    for (i, line) in lines.iter().take(slot.height as usize).enumerate() {
+        let x = slot.x + slot.width.saturating_sub(line.chars().count() as u16) / 2;
+        buf.set_string(x, slot.y + i as u16, line, style);
+    }
+}
+
+// =============================================================================
+// 1. DatePickerModal
+// =============================================================================
+
+/// Popup Date Picker modal built on [`CalendarWidget`] (`modal-datepicker.html`).
+#[derive(Debug, Clone)]
+pub struct DatePickerModal {
+    /// Modal window title.
+    pub title: String,
+    /// Reusable interactive calendar grid.
+    pub calendar: CalendarWidget,
+    /// Footer keybind hint string.
+    pub footer: String,
+}
+
+impl DatePickerModal {
+    /// Creates a new Date Picker initialized to today's local date.
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            calendar: CalendarWidget::today(),
+            footer: "Arrows:Day  [/]:Month  {/}:Year  t:Today  w:Mon/Sun  Enter:OK  Esc:Cancel"
+                .to_string(),
+        }
+    }
+
+    /// Initializes the picker to a specific starting [`DateValue`].
+    pub fn with_initial_date(mut self, date: DateValue) -> Self {
+        self.calendar.selected = date;
+        self
+    }
+
+    /// Configures the first weekday (`Sunday` or `Monday`).
+    pub fn with_first_weekday(mut self, first: FirstWeekday) -> Self {
+        self.calendar = self.calendar.with_first_weekday(first);
+        self
+    }
+
+    /// Overrides the footer hint line.
+    pub fn with_footer(mut self, footer: impl Into<String>) -> Self {
+        self.footer = footer.into();
+        self
+    }
+
+    /// Returns the currently selected date formatted as `YYYY-MM-DD`.
+    pub fn formatted_value(&self) -> String {
+        self.calendar.selected.format_iso()
+    }
+
+    /// Returns the outer dialog rectangle for a given terminal `area`.
+    pub fn dialog_rect(&self, area: Rect) -> Rect {
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::DatePicker);
+        let flags = crate::ModalEvalFlags::default();
+        super::super::frame::solve_modal_in_area(
+            area,
+            DATE_PICKER_W,
+            DATE_PICKER_H,
+            &layout,
+            &flags,
+        )
+        .window_rect
+    }
+
+    /// Handles keyboard input.
+    pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) -> DateTimePickerAction {
+        if modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(code, KeyCode::Char('c') | KeyCode::Char('q'))
+        {
+            return DateTimePickerAction::Cancelled;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                DateTimePickerAction::Cancelled
+            }
+            _ => match self.calendar.handle_key(code, modifiers) {
+                CalendarEvent::Confirmed => DateTimePickerAction::Confirmed(self.formatted_value()),
+                CalendarEvent::Changed | CalendarEvent::None => DateTimePickerAction::None,
+            },
+        }
+    }
+
+    /// Handles mouse input.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> DateTimePickerAction {
+        let win = self.dialog_rect(area);
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && super::super::frame::is_window_close_button_clicked(win, mouse.row, mouse.column)
+        {
+            return DateTimePickerAction::Cancelled;
+        }
+        let _ = self.calendar.handle_mouse(mouse);
+        DateTimePickerAction::None
+    }
+
+    /// Renders the Date Picker modal using `modal-datepicker.html`.
+    pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::DatePicker);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::super::frame::render_modal_with_layout(
+            area,
+            DATE_PICKER_W,
+            DATE_PICKER_H,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+
+        if let Some(r) = geom.slot("datepicker-preview") {
+            let preview = format!(
+                "{}  ({})",
+                self.calendar.selected.format_human(),
+                self.calendar.selected.format_iso()
+            );
+            draw_centered_line(buf, r, &preview, styles.accent.add_modifier(Modifier::BOLD));
+        }
+
+        if let Some(r) = geom.slot("datepicker-calendar") {
+            self.calendar.render(r, buf, styles);
+        }
+
+        if let Some(r) = geom.slot("modal-footer") {
+            draw_footer(buf, r, &self.footer, styles.help_text);
+        }
+    }
+}
+
+// =============================================================================
+// 2. TimePickerModal
+// =============================================================================
+
+/// Popup Time Picker modal built on [`TimeWidget`] (`modal-timepicker.html`).
+#[derive(Debug, Clone)]
+pub struct TimePickerModal {
+    /// Modal window title.
+    pub title: String,
+    /// Reusable interactive time spinner.
+    pub time: TimeWidget,
+    /// Footer keybind hint string.
+    pub footer: String,
+}
+
+impl TimePickerModal {
+    /// Creates a new Time Picker initialized to the current local time (12h default).
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            time: TimeWidget::now(),
+            footer: "Arrows/0-9:Set  f:12h/24h  s:Sec  n:Now  Enter:OK  Esc:Cancel".to_string(),
+        }
+    }
+
+    /// Initializes the picker to a specific starting [`TimeValue`].
+    pub fn with_initial_time(mut self, time: TimeValue) -> Self {
+        self.time.value = time;
+        self
+    }
+
+    /// Configures 24-hour mode (`false` = 12h AM/PM default).
+    pub fn with_24h(mut self, use_24h: bool) -> Self {
+        self.time = self.time.with_24h(use_24h);
+        self
+    }
+
+    /// Configures whether the seconds column is visible (`false` default).
+    pub fn with_seconds(mut self, show_seconds: bool) -> Self {
+        self.time = self.time.with_seconds(show_seconds);
+        self
+    }
+
+    /// Overrides the footer hint line.
+    pub fn with_footer(mut self, footer: impl Into<String>) -> Self {
+        self.footer = footer.into();
+        self
+    }
+
+    /// Returns the currently selected time formatted according to the active mode.
+    pub fn formatted_value(&self) -> String {
+        self.time.formatted()
+    }
+
+    /// Returns the outer dialog rectangle for a given terminal `area`.
+    pub fn dialog_rect(&self, area: Rect) -> Rect {
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::TimePicker);
+        let flags = crate::ModalEvalFlags::default();
+        super::super::frame::solve_modal_in_area(
+            area,
+            TIME_PICKER_W,
+            TIME_PICKER_H,
+            &layout,
+            &flags,
+        )
+        .window_rect
+    }
+
+    /// Handles keyboard input.
+    pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) -> DateTimePickerAction {
+        if modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(code, KeyCode::Char('c') | KeyCode::Char('q'))
+        {
+            return DateTimePickerAction::Cancelled;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                DateTimePickerAction::Cancelled
+            }
+            _ => match self.time.handle_key(code, modifiers) {
+                TimeEvent::Confirmed => DateTimePickerAction::Confirmed(self.formatted_value()),
+                TimeEvent::Changed | TimeEvent::None => DateTimePickerAction::None,
+            },
+        }
+    }
+
+    /// Handles mouse input.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> DateTimePickerAction {
+        let win = self.dialog_rect(area);
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && super::super::frame::is_window_close_button_clicked(win, mouse.row, mouse.column)
+        {
+            return DateTimePickerAction::Cancelled;
+        }
+        let _ = self.time.handle_mouse(mouse);
+        DateTimePickerAction::None
+    }
+
+    /// Renders the Time Picker modal using `modal-timepicker.html`.
+    pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::TimePicker);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::super::frame::render_modal_with_layout(
+            area,
+            TIME_PICKER_W,
+            TIME_PICKER_H,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+
+        if let Some(r) = geom.slot("timepicker-preview") {
+            let preview = self.formatted_value();
+            draw_centered_line(buf, r, &preview, styles.accent.add_modifier(Modifier::BOLD));
+        }
+
+        if let Some(r) = geom.slot("timepicker-spinner") {
+            self.time.render(r, buf, styles);
+        }
+
+        if let Some(r) = geom.slot("modal-footer") {
+            draw_footer(buf, r, &self.footer, styles.help_text);
+        }
+    }
+}
+
+// =============================================================================
+// 3. DateTimePickerModal
+// =============================================================================
+
+/// Popup Date & Time Picker modal composing [`CalendarWidget`] + [`TimeWidget`]
+/// (`modal-datetimepicker.html`).
+#[derive(Debug, Clone)]
+pub struct DateTimePickerModal {
+    /// Modal window title.
+    pub title: String,
+    /// Reusable interactive calendar grid.
+    pub calendar: CalendarWidget,
+    /// Reusable interactive time spinner.
+    pub time: TimeWidget,
+    /// Which child widget currently owns keyboard focus.
+    pub focus: DateTimeFocus,
+    /// Footer keybind hint string.
+    pub footer: String,
+}
+
+impl DateTimePickerModal {
+    /// Creates a new Date-Time Picker initialized to today & now (12h default).
+    pub fn new(title: impl Into<String>) -> Self {
+        let mut cal = CalendarWidget::today();
+        let mut time = TimeWidget::now();
+        cal.set_focused(true);
+        time.set_focused(false);
+        Self {
+            title: title.into(),
+            calendar: cal,
+            time,
+            focus: DateTimeFocus::Date,
+            footer:
+                "Tab:Switch  Arrows:Adjust  t:Today  n:Now  f:12h/24h  s:Sec  w:Mon/Sun  Enter:OK  Esc:Cancel"
+                    .to_string(),
+        }
+    }
+
+    /// Initializes the date portion.
+    pub fn with_initial_date(mut self, date: DateValue) -> Self {
+        self.calendar.selected = date;
+        self
+    }
+
+    /// Initializes the time portion.
+    pub fn with_initial_time(mut self, time: TimeValue) -> Self {
+        self.time.value = time;
+        self
+    }
+
+    /// Configures 24-hour mode (`false` = 12h AM/PM default).
+    pub fn with_24h(mut self, use_24h: bool) -> Self {
+        self.time = self.time.with_24h(use_24h);
+        self
+    }
+
+    /// Configures whether the seconds column is visible (`false` default).
+    pub fn with_seconds(mut self, show_seconds: bool) -> Self {
+        self.time = self.time.with_seconds(show_seconds);
+        self
+    }
+
+    /// Configures the first weekday (`Sunday` or `Monday`).
+    pub fn with_first_weekday(mut self, first: FirstWeekday) -> Self {
+        self.calendar = self.calendar.with_first_weekday(first);
+        self
+    }
+
+    /// Overrides the footer hint line.
+    pub fn with_footer(mut self, footer: impl Into<String>) -> Self {
+        self.footer = footer.into();
+        self
+    }
+
+    /// Updates focus across both child widgets.
+    pub fn set_focus(&mut self, focus: DateTimeFocus) {
+        self.focus = focus;
+        self.calendar.set_focused(focus == DateTimeFocus::Date);
+        self.time.set_focused(focus == DateTimeFocus::Time);
+    }
+
+    /// Returns the combined formatted date & time string.
+    pub fn formatted_value(&self) -> String {
+        format!(
+            "{} {}",
+            self.calendar.selected.format_iso(),
+            self.time.formatted()
+        )
+    }
+
+    /// Returns the outer dialog rectangle for a given terminal `area`.
+    pub fn dialog_rect(&self, area: Rect) -> Rect {
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::DateTimePicker);
+        let flags = crate::ModalEvalFlags::default();
+        super::super::frame::solve_modal_in_area(
+            area,
+            DATETIME_PICKER_W,
+            DATETIME_PICKER_H,
+            &layout,
+            &flags,
+        )
+        .window_rect
+    }
+
+    /// Handles keyboard input, routing to the focused child widget.
+    pub fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) -> DateTimePickerAction {
+        if modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(code, KeyCode::Char('c') | KeyCode::Char('q'))
+        {
+            return DateTimePickerAction::Cancelled;
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                return DateTimePickerAction::Cancelled;
+            }
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.set_focus(self.focus.toggle());
+                return DateTimePickerAction::None;
+            }
+            // Global shortcuts that work regardless of which panel is focused
+            KeyCode::Char('f') | KeyCode::Char('F') => {
+                let _ = self.time.handle_key(code, modifiers);
+                return DateTimePickerAction::None;
+            }
+            KeyCode::Char('s') | KeyCode::Char('S') => {
+                let _ = self.time.handle_key(code, modifiers);
+                return DateTimePickerAction::None;
+            }
+            KeyCode::Char('w') | KeyCode::Char('W') => {
+                let _ = self.calendar.handle_key(code, modifiers);
+                return DateTimePickerAction::None;
+            }
+            _ => {}
+        }
+
+        match self.focus {
+            DateTimeFocus::Date => match self.calendar.handle_key(code, modifiers) {
+                CalendarEvent::Confirmed => DateTimePickerAction::Confirmed(self.formatted_value()),
+                CalendarEvent::Changed | CalendarEvent::None => DateTimePickerAction::None,
+            },
+            DateTimeFocus::Time => match self.time.handle_key(code, modifiers) {
+                TimeEvent::Confirmed => DateTimePickerAction::Confirmed(self.formatted_value()),
+                TimeEvent::Changed | TimeEvent::None => DateTimePickerAction::None,
+            },
+        }
+    }
+
+    /// Handles mouse input, auto-switching focus to whichever child widget was clicked/scrolled.
+    pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> DateTimePickerAction {
+        let win = self.dialog_rect(area);
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && super::super::frame::is_window_close_button_clicked(win, mouse.row, mouse.column)
+        {
+            return DateTimePickerAction::Cancelled;
+        }
+        if self.calendar.contains_point(mouse.column, mouse.row) {
+            self.set_focus(DateTimeFocus::Date);
+            let _ = self.calendar.handle_mouse(mouse);
+        } else if self.time.contains_point(mouse.column, mouse.row) {
+            self.set_focus(DateTimeFocus::Time);
+            let _ = self.time.handle_mouse(mouse);
+        }
+        DateTimePickerAction::None
+    }
+
+    /// Renders the Date-Time Picker modal using `modal-datetimepicker.html`.
+    pub fn render(&self, area: Rect, styles: &ResolvedThemeStyles, buf: &mut Buffer) {
+        let layout = crate::active_modal_layout(crate::ModalLayoutKind::DateTimePicker);
+        let flags = crate::ModalEvalFlags::default();
+        let geom = super::super::frame::render_modal_with_layout(
+            area,
+            DATETIME_PICKER_W,
+            DATETIME_PICKER_H,
+            &self.title,
+            styles,
+            buf,
+            &layout,
+            &flags,
+        );
+
+        if let Some(r) = geom.slot("datetimepicker-preview") {
+            let preview = format!(
+                "{}  •  {}",
+                self.calendar.selected.format_human(),
+                self.time.formatted()
+            );
+            draw_centered_line(buf, r, &preview, styles.accent.add_modifier(Modifier::BOLD));
+        }
+
+        if let Some(r) = geom.slot("datetimepicker-calendar") {
+            self.calendar.render(r, buf, styles);
+        }
+
+        if let Some(r) = geom.slot("datetimepicker-time") {
+            self.time.render(r, buf, styles);
+        }
+
+        if let Some(r) = geom.slot("modal-footer") {
+            draw_footer(buf, r, &self.footer, styles.help_text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn date_picker_modal_confirm_and_cancel() {
+        let mut modal =
+            DatePickerModal::new("Pick Date").with_initial_date(DateValue::new(2026, 12, 28));
+        assert_eq!(
+            modal.handle_key(KeyCode::Right, KeyModifiers::NONE),
+            DateTimePickerAction::None
+        );
+        assert_eq!(
+            modal.handle_key(KeyCode::Enter, KeyModifiers::NONE),
+            DateTimePickerAction::Confirmed("2026-12-29".to_string())
+        );
+        assert_eq!(
+            modal.handle_key(KeyCode::Esc, KeyModifiers::NONE),
+            DateTimePickerAction::Cancelled
+        );
+    }
+
+    #[test]
+    fn time_picker_modal_12h_default_and_24h_toggle() {
+        let mut modal =
+            TimePickerModal::new("Pick Time").with_initial_time(TimeValue::new(15, 45, 10));
+        assert_eq!(modal.formatted_value(), "03:45 PM");
+        modal.handle_key(KeyCode::Char('f'), KeyModifiers::NONE);
+        assert_eq!(modal.formatted_value(), "15:45");
+        modal.handle_key(KeyCode::Char('s'), KeyModifiers::NONE);
+        assert_eq!(
+            modal.handle_key(KeyCode::Enter, KeyModifiers::NONE),
+            DateTimePickerAction::Confirmed("15:45:10".to_string())
+        );
+    }
+
+    #[test]
+    fn datetime_picker_modal_switches_focus_with_tab() {
+        let mut modal = DateTimePickerModal::new("Pick Date & Time")
+            .with_initial_date(DateValue::new(2026, 12, 28))
+            .with_initial_time(TimeValue::new(13, 30, 0));
+        assert_eq!(modal.focus, DateTimeFocus::Date);
+        modal.handle_key(KeyCode::Right, KeyModifiers::NONE); // Dec 29
+        modal.handle_key(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(modal.focus, DateTimeFocus::Time);
+        modal.handle_key(KeyCode::Up, KeyModifiers::NONE); // 02:30 PM
+        assert_eq!(
+            modal.handle_key(KeyCode::Enter, KeyModifiers::NONE),
+            DateTimePickerAction::Confirmed("2026-12-29 02:30 PM".to_string())
+        );
+    }
+
+    #[test]
+    fn datetime_picker_modal_mouse_click_switches_focus() {
+        let mut modal = DateTimePickerModal::new("Pick Date & Time")
+            .with_initial_date(DateValue::new(2026, 12, 28))
+            .with_initial_time(TimeValue::new(13, 30, 0));
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        modal.render(area, &styles, &mut buf);
+        assert_eq!(modal.focus, DateTimeFocus::Date);
+
+        // Click on the right side (time panel) inside the centered 60x17 modal
+        let win = modal.dialog_rect(area);
+        let click_time = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: win.x + win.width * 3 / 4,
+            row: win.y + win.height / 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        modal.handle_mouse(click_time, area);
+        assert_eq!(modal.focus, DateTimeFocus::Time);
+    }
+}

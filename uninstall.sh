@@ -90,6 +90,15 @@ fi
 if [ "$remove_configs" = "true" ]; then
     [ -d "$CONFIG_DIR" ] && rm -rf "$CONFIG_DIR" && echo "  [-] Removed $CONFIG_DIR"
     [ -d "$CACHE_DIR" ] && rm -rf "$CACHE_DIR" && echo "  [-] Removed $CACHE_DIR"
+    USER_FONTS_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
+    USER_FONTS_LINK="$USER_FONTS_BASE/bashmenu"
+    if [ -L "$USER_FONTS_LINK" ]; then
+        rm -f "$USER_FONTS_LINK"
+        echo "  [-] Removed fontconfig symlink $USER_FONTS_LINK"
+        if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f "$USER_FONTS_BASE" 2>/dev/null || true
+        fi
+    fi
 else
     echo "  [+] Settings and notebooks kept at $CONFIG_DIR"
 fi

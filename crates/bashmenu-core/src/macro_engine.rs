@@ -3160,6 +3160,162 @@ fn apply_dir_picker_macros_inner(
 
     res
 }
+
+/// Which modular date/time picker modal a `.mnu` macro requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateTimePickerKind {
+    /// `{date_picker...}`
+    Date,
+    /// `{time_picker...}`
+    Time,
+    /// `{datetime_picker...}`
+    DateTime,
+}
+
+/// Parsed specification for `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateTimePickerSpec {
+    /// Picker variant to open.
+    pub kind: DateTimePickerKind,
+    /// When `true`, open time spinner in 24-hour mode (defaults to `false` = 12h AM/PM).
+    pub use_24h: bool,
+    /// When `true`, include seconds column (defaults to `false`).
+    pub show_seconds: bool,
+    /// When `true`, start calendar weeks on Monday (defaults to `false` = Sunday).
+    pub monday_first: bool,
+    /// When `true`, skip POSIX shell quoting during substitution.
+    pub is_raw: bool,
+}
+
+/// Regular expression matching `{date_picker...}`, `{time_picker...}`, and `{datetime_picker...}`.
+static DATETIME_PICKER_MACRO_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r"\{(date_picker|time_picker|datetime_picker)(?::([^{}]*))?\}").unwrap()
+});
+
+/// Returns `true` when the `{` at byte index `brace_pos` is escaped by an odd number
+/// of immediately preceding `{` characters (e.g. `{{date_picker}}`).
+fn is_escaped_open_brace(text: &str, brace_pos: usize) -> bool {
+    let preceding = text[..brace_pos]
+        .bytes()
+        .rev()
+        .take_while(|&b| b == b'{')
+        .count();
+    preceding % 2 == 1
+}
+
+/// Parses optional colon-delimited flags (`:24h`, `:12h`, `:seconds`/`:sec`, `:mon`/`:sun`, `:raw`)
+/// from a date/time picker macro specification.
+fn parse_datetime_picker_flags(kind: DateTimePickerKind, spec: Option<&str>) -> DateTimePickerSpec {
+    let mut out = DateTimePickerSpec {
+        kind,
+        use_24h: false,
+        show_seconds: false,
+        monday_first: false,
+        is_raw: false,
+    };
+    if let Some(raw) = spec {
+        for tok in raw.split(':').map(str::trim).filter(|s| !s.is_empty()) {
+            match tok.to_ascii_lowercase().as_str() {
+                "24h" | "24" => out.use_24h = true,
+                "12h" | "12" => out.use_24h = false,
+                "seconds" | "sec" | "s" => out.show_seconds = true,
+                "mon" | "monday" => out.monday_first = true,
+                "sun" | "sunday" => out.monday_first = false,
+                "raw" => out.is_raw = true,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Extracts the first unescaped `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}`
+/// directive from an action string (skipping double-brace `{{...}}` literals).
+pub fn extract_datetime_picker_spec(action_str: &str) -> Option<DateTimePickerSpec> {
+    let mut search_from = 0usize;
+    while let Some(caps) = DATETIME_PICKER_MACRO_RE.captures(&action_str[search_from..]) {
+        let full = caps.get(0)?;
+        let abs_start = search_from + full.start();
+        if is_escaped_open_brace(action_str, abs_start) {
+            search_from += full.end();
+            continue;
+        }
+        let kind = match caps.get(1)?.as_str() {
+            "date_picker" => DateTimePickerKind::Date,
+            "time_picker" => DateTimePickerKind::Time,
+            "datetime_picker" => DateTimePickerKind::DateTime,
+            _ => return None,
+        };
+        return Some(parse_datetime_picker_flags(
+            kind,
+            caps.get(2).map(|m| m.as_str()),
+        ));
+    }
+    None
+}
+
+/// Substitutes `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}` macros
+/// of `kind` with POSIX shell quoting (unless `:raw` is set on the macro).
+pub fn apply_datetime_picker_macros(
+    template_str: &str,
+    kind: DateTimePickerKind,
+    chosen: &str,
+) -> String {
+    apply_datetime_picker_macros_inner(template_str, kind, chosen, true)
+}
+
+/// Substitutes `{date_picker...}`, `{time_picker...}`, or `{datetime_picker...}` macros
+/// of `kind` without POSIX shell quoting.
+pub fn apply_datetime_picker_macros_raw(
+    template_str: &str,
+    kind: DateTimePickerKind,
+    chosen: &str,
+) -> String {
+    apply_datetime_picker_macros_inner(template_str, kind, chosen, false)
+}
+
+/// Core substitution pass for date/time picker macros, skipping double-brace escaped literals.
+fn apply_datetime_picker_macros_inner(
+    template_str: &str,
+    kind: DateTimePickerKind,
+    chosen: &str,
+    shell_quote: bool,
+) -> String {
+    let target_name = match kind {
+        DateTimePickerKind::Date => "date_picker",
+        DateTimePickerKind::Time => "time_picker",
+        DateTimePickerKind::DateTime => "datetime_picker",
+    };
+    if !template_str.contains(target_name) {
+        return template_str.to_string();
+    }
+
+    let mut res = template_str.to_string();
+    let mut search_from = 0usize;
+    while let Some(caps) = DATETIME_PICKER_MACRO_RE.captures(&res[search_from..]) {
+        let full = caps.get(0).unwrap();
+        let start = search_from + full.start();
+        let end = search_from + full.end();
+        if is_escaped_open_brace(&res, start) {
+            search_from = end;
+            continue;
+        }
+        let m_type = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        if m_type != target_name {
+            search_from = end;
+            continue;
+        }
+        let spec = parse_datetime_picker_flags(kind, caps.get(2).map(|m| m.as_str()));
+        let replacement = if shell_quote && !spec.is_raw {
+            shell_quote_for_context(&res, start, chosen)
+        } else {
+            chosen.to_string()
+        };
+        res.replace_range(start..end, &replacement);
+        search_from = start + replacement.len();
+    }
+    res
+}
 /// Regular expression matching toast macro directives `{toast:[duration:]"message"}`.
 static TOAST_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
     Regex::new(r#"\{toast:\s*(?:(\d+(?:\.\d+)?)\s*:\s*)?(?:"([^"]*)"|'([^']*)'|([^}]+))\s*\}"#)
@@ -5047,5 +5203,52 @@ Body: {var:title} | {var:width}x{var:height} | {var:refresh}s | {var:refresh_act
         let doc_vars4 = resolve_frontmatter_and_vars(&mut fm4, body4, &bogus, &ctx);
         assert_eq!(fm4.refresh, Some(30));
         assert_eq!(doc_vars4.get("refresh").map(String::as_str), Some("30"));
+    }
+
+    #[test]
+    fn test_datetime_picker_macros_extract_and_substitute() {
+        let s1 = extract_datetime_picker_spec("echo {date_picker:mon}").unwrap();
+        assert_eq!(s1.kind, DateTimePickerKind::Date);
+        assert!(s1.monday_first);
+        assert!(!s1.use_24h);
+
+        let s2 = extract_datetime_picker_spec("echo {time_picker:24h:seconds}").unwrap();
+        assert_eq!(s2.kind, DateTimePickerKind::Time);
+        assert!(s2.use_24h);
+        assert!(s2.show_seconds);
+
+        let s3 = extract_datetime_picker_spec("echo {datetime_picker:raw}").unwrap();
+        assert_eq!(s3.kind, DateTimePickerKind::DateTime);
+        assert!(s3.is_raw);
+        assert!(!s3.use_24h);
+
+        // Shell-quoted by default (protects space in "01:30 PM"), unquoted with :raw
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "at {time_picker} && echo {date_picker}",
+                DateTimePickerKind::Time,
+                "01:30 PM"
+            ),
+            "at '01:30 PM' && echo {date_picker}"
+        );
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "echo {datetime_picker:raw}",
+                DateTimePickerKind::DateTime,
+                "2026-12-28 01:30 PM"
+            ),
+            "echo 2026-12-28 01:30 PM"
+        );
+
+        // Escaped double braces must be ignored as literal text
+        assert_eq!(extract_datetime_picker_spec("echo {{date_picker}}"), None);
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "echo {{date_picker}} {date_picker}",
+                DateTimePickerKind::Date,
+                "2026-12-28"
+            ),
+            "echo {{date_picker}} '2026-12-28'"
+        );
     }
 }

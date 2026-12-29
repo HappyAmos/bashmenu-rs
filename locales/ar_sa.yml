@@ -296,7 +296,7 @@ menuedit:
   chk_external: "تنفيذ خارجي (external=true)"
   action_lbl_command: "أمر الصدفة (command):"
   action_lbl_script: "مسار السكربت (script):"
-  action_lbl_file: "الملف للتحرير (file):"
+  action_lbl_file: "مسار الملف (file):"
   action_lbl_config: "مفتاح الإعدادات (key):"
   action_lbl_python: "تعبير / روتين Python (python):"
   action_lbl_submenu: "إجراء القائمة الفرعية / عنوان القائمة الفرعية:"
@@ -367,7 +367,7 @@ bmpager:
   help_markdown: |-
     # عارض BashMenu — المساعدة والدليل
 
-    عارض نصوص تفاعلي بملء الشاشة لمخرجات الطرفية والملفات. يدعم الحفاظ على ألوان ANSI، التفاف الأسطر، تمييز الصيغة، تصيير CommonMark، الروابط التشعبية التفاعلية مع سجل التنقل، والتكامل مع المحرر الخارجي.
+    عارض نصوص تفاعلي بملء الشاشة لمخرجات الطرفية والملفات. يدعم الحفاظ على ألوان ANSI، التفاف الأسطر، تمييز الصيغة، تصيير CommonMark (بما يشمل 25 وسم خط Unicode وخلايا جداول متعددة الأسطر عبر `<br/>`)، الروابط التشعبية التفاعلية مع سجل التنقل، والتكامل مع المحرر الخارجي.
 
     ## الاستخدام
 
@@ -410,6 +410,7 @@ bmpager:
     | :--- | :--- |
     | `r`, `R` | التبديل بين العرض المنسّق (Markdown) والمصدر الخام |
     | `w`, `W` | تبديل التفاف الأسطر (النص العادي/ANSI/الخام) |
+    | `p` | إيقاف أو استئناف تشغيل صور GIF المتحركة في Markdown |
     | `e`, `E` | فتح الملف في المحرر (`$EDITOR` أو `bashedit` المدمج)؛ يعيد التحميل عند الحفظ |
     | `h`, `?`, `F1` | فتح / إغلاق نافذة المساعدة هذه |
     | `q`, `Q`, `ESC` | إغلاق نافذة المساعدة / الخروج من العارض |
@@ -420,7 +421,8 @@ bmpager:
     | :--- | :--- |
     | `-h`, `--help` | طباعة شاشة مساعدة سطر الأوامر والخروج |
     | `-V`, `--version` | عرض إصدار العارض |
-    | `-i`, `--imh`, `--markdown`, `--html` | تصيير الإدخال منسّقاً بصيغة Markdown/HTML |
+    | `-i`, `-m`, `--imh`, `--markdown`, `--html` | تصيير الإدخال منسّقاً بصيغة Markdown/HTML (25 خط Unicode وخلايا `<br/>`) |
+    | `-t`, `--tty` | طباعة المخرجات المنسّقة/المميّزة إلى stdout والخروج |
     | `-w`, `--wrap` | التفاف الأسطر غير المنسّقة لتناسب عرض النافذة |
     | `--remote-images` | تنزيل وتخزين صور Markdown البعيدة عبر `http(s)://` (اختياري) |
     | `--base-dir=DIR` | الدليل الأساسي لحل مسارات الصور والروابط النسبية في Markdown |
@@ -437,6 +439,10 @@ bmpager:
     | `--max-lines=N` | الحد الأقصى للأسطر المخزّنة (الافتراضي: 1,000,000) |
     | `--file=PATH` | ربط ملف هدف بالإدخال الممرّر عبر الأنبوب |
     | `--reload-cmd=CMD` | أمر لتحديث المخزن المؤقت بعد التحرير |
+    | `--local` | تحميل الإعدادات والسمات من المجلد الحالي |
+    | `--repo` | تحميل الإعدادات والسمات من مجلد `defaults/` بالمستودع |
+    | `--no-config` | تعطيل قراءة ملفات الإعدادات والسمات من القرص |
+    | `-N`, `--no-save` | تحميل الإعدادات بشكل طبيعي مع حظر جميع عمليات الحفظ (`BASHMENU_NO_SAVE=1`) |
     | `-l`, `--locale=LOC` | تجاوز رمز لغة التوطين النشطة |
   line_indicator: "سطر {line}/{total}"
   pattern_not_found: "لم يتم العثور على النمط: {pattern}"
@@ -510,7 +516,7 @@ ymlcheck:
   valid_locale: "جدول سلاسل اللغة صالح."
   valid_notebook: "ملف الدفتر صالح."
   valid_cheat: "إعدادات cheat صالحة."
-  valid_layout: "قالب HTML لتخطيط القائمة صالح."
+  valid_layout: "قالب HTML للتخطيط صالح."
   error_prefix: "خطأ في التحقق:"
 
 help:
@@ -545,6 +551,9 @@ help:
     | {{dir_picker:name}} | اسم المجلد بدون المسار الأب |
     | {{dir_picker:dir}} | مسار المجلد الأب للمجلد المختار |
     | {{dir_picker_new}} | منتقي مجلدات يسمح بإنشاء مجلدات جديدة ('n') |
+    | {{date_picker}} | منتقي تاريخ تقويمي معياري (YYYY-MM-DD؛ اختيارياً :mon/:monday, :sun/:sunday, :raw) |
+    | {{time_picker}} | منتقي وقت معياري (الافتراضي 12 ساعة hh:mm AM/PM؛ اختيارياً :24h/:24, :12h/:12, :seconds/:sec/:s, :raw) |
+    | {{datetime_picker}} | منتقي تاريخ ووقت مدمج (اختيارياً :24h/:12h, :seconds/:sec/:s, :mon/:sun, :raw) |
 
     ## عناصر النظام والمسارات النائبة
     | الماكرو | الوصف | القيمة |
@@ -564,6 +573,14 @@ help:
     | {{scripts}} | اسم بديل لـ {{scripts_dir}} | {scripts} |
     | {{templates_dir}} | مسار مجلد القوالب ({{config_dir}}/templates) | {templates_dir} |
     | {{templates}} | اسم بديل لـ {{templates_dir}} | {templates} |
+    | {{layouts_dir}} | مسار مجلد التخطيطات ({{config_dir}}/layouts) | {layouts_dir} |
+    | {{layouts}} | اسم بديل لـ {{layouts_dir}} | {layouts} |
+    | {{plugins_dir}} | مسار مجلد الإضافات ({{config_dir}}/plugins) | {plugins_dir} |
+    | {{plugins}} | اسم بديل لـ {{plugins_dir}} | {plugins} |
+    | {{imh_dir}} | مسار مجلد مستندات IMH ({{config_dir}}/imh) | {imh_dir} |
+    | {{imh}} | اسم بديل لـ {{imh_dir}} | {imh} |
+    | {{assets_dir}} | مسار الموارد ({{dev_dir}}/assets مع --repo أو {{config_dir}}/assets) | {assets_dir} |
+    | {{assets}} | اسم بديل لـ {{assets_dir}} | {assets} |
     | {{cache_dir}} | مسار مجلد التخزين المؤقت ({{home}}/.cache/bashmenu) | {cache_dir} |
     | {{cache}} | اسم بديل لـ {{cache_dir}} | {cache} |
     | {{notebooks_dir}} | مسار مجلد دفاتر الملاحظات ({{config_dir}}/notebooks أو {{config_dir}} مع --repo) | {notebooks_dir} |
@@ -637,6 +654,14 @@ help:
     | {{window_height}} | ارتفاع أسطر نافذة الطرفية الداخلية |
     | {{screen_width}} | عرض أعمدة شاشة الطرفية الكاملة |
     | {{divider}} | شريط فاصل أفقي حسب السمة ({{ascii:196}}) |
+    | {{menu.title}} | عنوان القائمة الحالية في لافتات وخلايا `menu*.html` الثابتة |
+    | {{menu.item}} | تسمية العنصر المحدد (بدون وسم `[...]`) في `menu*.html` |
+    | {{menu.data}} | نص البيانات `[...]` للعنصر المحدد في `menu*.html` |
+    | {{menu.path}} | مسار التنقل من القائمة الجذرية مفصولاً بـ ` > ` في `menu*.html` |
+    | {{menu.shortcut}} | اختصار العنصر المحدد في `menu*.html` |
+    | {{menu.index}} | ترتيب العنصر المحدد (يبدأ من 1) في `menu*.html` |
+    | {{menu.count}} | إجمالي العناصر القابلة للتحديد في القائمة الحالية في `menu*.html` |
+    | {{menu.depth}} | عمق التداخل الفرعي (`0` = الجذر) في `menu*.html` |
 
     ## الترميزات الخاصة والماكرو الديناميكية
     | الماكرو / العنصر النائب | الوصف |
@@ -648,6 +673,8 @@ help:
     | {{<placeholder>:if-true-text="...":if-false-text="..."}} | يحوّل القيم المنطقية (`true`/`false`, `yes`/`no`, `1`/`0`) أو رمز خروج `{{command:...}}`/`{{cmd:...}}` (`0`/غير صفري إذا لم يكن المخرج منطقياً) إلى نص مخصص؛ استخدم أحدهما أو كليهما (`""` = فارغ) |
     | {{toast:SECONDS:"MESSAGE"}} | يعرض إشعاراً منبثقاً غير حاجز |
     | {{nf:<char>:<hex>:<emoji>}} | رمز تكيّفي من Nerd Font / Unicode / Emoji |
+    | {{plugin_dir}} | داخل أجزاء HTML للإضافات: مسار مجلد حزمة الإضافة |
+    | {{var:<name>}} | متغير `data-<name>` للإضافة أو معامل `[IMH]` للقراءة فقط (ترويسة `vars:` < `<body data-*>` < `--var`/`vars:` بالقائمة) |
     | {{app.<key.path>}} | مفتاح إعدادات في bashmenu.yml (مثل {{app.theme}}) |
     | {{env:<var_name>}} | قيمة متغير بيئة (مثل {{env:USER}}) |
     | {{env}} / {{environment}} | نافذة فحص البيئة / جدول النظرة العامة |
@@ -690,6 +717,9 @@ help:
     | width: <1..100>[%] | عرض النافذة كنسبة مئوية من عرض الطرفية (يقبل 80 أو "80" أو "80%") |
     | height: <1..100>[%] | ارتفاع النافذة كنسبة مئوية من ارتفاع الطرفية (يقبل 70 أو "70" أو "70%") |
     | interactive: true | يفعّل كتل bashmenu-bash المحجوزة و{{input}} و{{radio}} و{{checkbox}} و{{button}} و{{run}} و{{page}}/{{clear}} و{{id:...}} المباشر |
+    | refresh: <N\|"Ns"> | فاصل زمني موجب للتحديث التلقائي بالثواني (`0`, `false`, `off`, `none` يعطّل) |
+    | refresh_action: <id> | معرّف كتلة السكربت المحجوزة المنفّذة في كل تحديث (الافتراضي أول {{run:...}}) |
+    | vars: <map> | قيم افتراضية قياسية للقراءة فقط تظهر كـ {{var:<name>}} وBASHMENU_VAR_<UPPER_SNAKE> (المفاتيح الـ 6 المعروفة تُعرّض تلقائياً) |
     | :allow-commands / --allow-commands | توجيه تفعيل اختياري على {{info:<path>:allow-commands}} أو {{imh:<path>:allow-commands}} أو سطر الأوامر --imh --allow-commands (وShift+F6 في bashedit) للسماح بتنفيذ {{command:...}} |
 
     ### أنواع الأزرار (type="...")
@@ -697,7 +727,7 @@ help:
     | :--- | :--- | :--- |
     | submit (افتراضي) | Submit | ينفّذ الإجراء الاختياري ثم ينتقل إلى {{page}} / {{clear}} التالي (أو يغلق بخروج 0) |
     | ok | OK | مثل submit (ينفّذ الإجراء الاختياري، يتقدم أو يغلق بخروج 0) |
-    | action (button / run) | Run | ينفّذ الإجراء في مكانه ويبقى في الصفحة الحالية |
+    | action (button / run) | Run | ينفّذ الإجراء في مكانه مع إبقاء النافذة مرئية بتحديث حي (يُعلّق فقط عند استدعاء --ui-rpc-param / --ui-rpc-message) ويعيد ضبط مؤقت التحديث التلقائي |
     | back | Back | ينفّذ الإجراء الاختياري ثم ينتقل إلى الصفحة السابقة |
     | forward (next) | Next | ينفّذ الإجراء الاختياري ثم ينتقل إلى الصفحة التالية |
     | clipboard-copy | Copy | ينسخ data="..." إلى حافظة النظام + يعرض إشعار "تم النسخ إلى الحافظة" (مع إجراء اختياري) |
@@ -764,6 +794,12 @@ help:
     Final result: **{{id:reply}}**
     {{button: type="back"}}    {{button: type="action": text="Go to page 1": page="page1"}}    {{button: type="ok"}}
     ~~~
+
+    ## وسوم BBCode وخطوط Unicode (25 نمطاً)
+    استخدم `[font=<name>]...[/font]` أو `[ufont=<name>]...[/ufont]` (وفي HTML: `<font face="<name>">...</font>` أو `font="<name>"`)؛ يعود تلقائياً إلى ASCII العادي على طرفيات Linux بدون خط `/dev/fb0` TTF نشط:
+
+    - **رياضية (13):** `serif-bold`, `serif-italic`, `serif-bold-italic`, `sans`, `sans-bold`, `sans-italic`, `sans-bold-italic`, `script`, `script-bold`, `fraktur`, `fraktur-bold`, `double`, `mono`
+    - **منمّقة (12):** `wide`, `smallcaps`, `sup`, `sub`, `circled`, `bubble-dark`, `squared`, `squared-dark`, `paren`, `flip`, `braille`, `runic`
   markdown_reference: |-
     # مرجع صيغة Markdown
 
@@ -785,6 +821,8 @@ help:
     | `---` or `***` | خط فاصل أفقي | [dim]────────────[/dim] |
     | ```` ```bash ```` | كتلة كود محاطة | [color=yellow]echo "hi"[/color] |
     | `\| Col 1 \| Col 2 \|` | جدول Markdown مفصول بعمود | ┌─┬─┐ │A│B│ └─┴─┘ |
+    | `<br>` / `<br/>` / `<br />` | سطر جديد داخل خلايا الجداول (يحافظ على BBCode/`[font=...]`) | سطر 1 ↵ سطر 2 |
+    | `[font=NAME]...[/font]` | 25 نمط خط Unicode (`[ufont=...]`, `<font face="NAME">`, عودة ASCII على TTY) | `serif-bold`, `script`, `fraktur`, `wide`, `runic`... |
 
 cli:
   help_template: |-
@@ -894,6 +932,7 @@ cli:
         -V, --version     طباعة الإصدار والخروج.
         -i, --imh,        تصيير الإدخال منسّقاً بصيغة Markdown/HTML.
         --markdown, --html
+        -t, --tty         طباعة المخرجات المعالجة مباشرة إلى stdout والخروج.
         -w, --wrap        التفاف الأسطر غير المنسّقة لتناسب عرض النافذة.
         --remote-images   تنزيل وتخزين صور Markdown البعيدة عبر http(s) (اختياري).
         --base-dir=DIR    الدليل الأساسي لحل الصور والروابط النسبية في Markdown.
@@ -912,6 +951,10 @@ cli:
         --max-lines=N     تخزين ما لا يزيد عن N سطراً (الافتراضي 1000000).
         --file=PATH       مسار الملف المرتبط لفتحه عند تحرير التدفقات الممرّرة.
         --reload-cmd=CMD  أمر لتحديث المخزن المؤقت بعد تحرير التدفقات الممرّرة.
+        --local           تحميل الإعدادات والسمات من المجلد الحالي.
+        --repo            تحميل الإعدادات والسمات من مجلد defaults/ بالمستودع.
+        --no-config       تعطيل قراءة ملفات الإعدادات والسمات من القرص.
+        -N, --no-save     تحميل الإعدادات بشكل طبيعي مع حظر جميع عمليات الحفظ.
         -l, --locale=LOC  تجاوز رمز لغة التوطين النشطة.
 
       المفاتيح:
@@ -922,7 +965,8 @@ cli:
         /                 بحث للأمام           n / N           المطابقة التالية/السابقة
         l o               متابعة/فتح رابط      e               فتح في المحرر
         w W               تبديل الالتفاف       r R             تبديل العرض الخام
-        h ? F1            دليل المساعدة        q Q Ctrl-C Esc  خروج
+        p                 إيقاف/استئناف GIF    h ? F1          دليل المساعدة
+        q Q Ctrl-C Esc    خروج
 
 calculator:
   title: "الآلة الحاسبة"

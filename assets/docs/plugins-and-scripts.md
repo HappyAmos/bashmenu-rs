@@ -41,26 +41,26 @@
 | `unicode.sh` | Interactive Unicode Block Explorer. |
 | `webopen.sh` | Opens URLs or files in a GUI (`-g`/`--gui`) or terminal (`-t`/`--tty`) browser across Linux, macOS, WSL, and Termux (pure POSIX `awk` reads `settings.browser` with no `python3`/`PyYAML`; `--tty` prefers `terminal-browser`, `brow6el`, and `carbonyl` before `www-browser` and text-only browsers). |
 
-### Non-Destructive Updates (Scripts, Templates, Layouts, Plugins, and IMH)
+### Non-Destructive Updates (Scripts, Templates, Layouts, Plugins, IMH & Fonts)
 
 `install.sh` never silently overwrites existing files in
 `~/.config/bashmenu/scripts/`, `~/.config/bashmenu/templates/`,
-`~/.config/bashmenu/layouts/`, `~/.config/bashmenu/plugins/`, or
-`~/.config/bashmenu/imh/` (including during `--binaries-only`,
-`bm --update --nightly --force-binary`, or
+`~/.config/bashmenu/layouts/`, `~/.config/bashmenu/plugins/`,
+`~/.config/bashmenu/imh/`, or `~/.config/bashmenu/fonts/` (including during
+`--binaries-only`, `bm --update --nightly --force-binary`, or
 `bm --update --testing --force-binary`). It records upstream file hashes in
-`.upstream-hashes` inside each directory (recursively for `plugins/`, setting
-`+x` on `*.sh`) and copies new files automatically. When an upstream file
-differs from your installed copy, `install.sh` stages the new version under
-`.updates/` inside that directory and lists the pending updates instead of
-replacing your file.
+`.upstream-hashes` inside each directory (recursively for `plugins/` and
+`fonts/`, setting `+x` on `*.sh`) and copies new files automatically. When an
+upstream file differs from your installed copy, `install.sh` stages the new
+version under `.updates/` inside that directory and lists the pending updates
+instead of replacing your file.
 
 Run `./install.sh` (or `bm --update`, or `get.sh`) with `--update-scripts`,
-`--update-templates`, `--update-layouts`, `--update-plugins`, or `--update-imh`
-to install staged upstream updates for that directory. Any locally modified or
-untracked copy is backed up to `<file>.bak` before replacement. Passing
-`--overwrite` to `install.sh` or `get.sh` replaces all config files after
-saving a `.zip` backup first.
+`--update-templates`, `--update-layouts`, `--update-plugins`, `--update-imh`,
+or `--update-fonts` to install staged upstream updates for that directory. Any
+locally modified or untracked copy is backed up to `<file>.bak` before
+replacement. Passing `--overwrite` to `install.sh` or `get.sh` replaces all
+config files after saving a `.zip` backup first.
 
 ### Script Dependency Headers (`# DEPENDENCIES:`)
 
@@ -88,8 +88,8 @@ or the first non-comment, non-blank line. Tool names must match
 
 At the end of `./install.sh`, the installer parses `# DEPENDENCIES:` across
 `defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` (currently discovering
-`chafa`, `curl`, `gh`, `git`, and `jq` with "used by" attribution) and checks
-each
+`chafa`, `curl`, `date`, `gh`, `git`, and `jq` with "used by" attribution) and
+checks each
 tool with `command -v`. Missing tools display `[!]` (along with any declared
 minimum version hint, without enforcing version comparisons) and trigger an
 individual `[y/N]` prompt using the detected package manager (`termux-pkg`,
@@ -161,7 +161,9 @@ Menu items and shortcuts support four subprocess execution modes:
    TTYs. On `/dev/fb0`, it resolves child PTY `$TERM` against installed terminfo
    (`xterm-kitty` -> `xterm-256color` -> `xterm`) and honors DEC `?2026`
    synchronized output (`250ms` timeout) for tear-free frame swaps. Also
-   available standalone via `bm-kitty`.
+   available standalone as a `/dev/fb0` framebuffer terminal emulator with
+   interactive `$SHELL`, scrollback, and `shortcuts.yml` leader-key chords
+   (see [bashmenu.md — `bm-kitty`](bashmenu.md#bm-kitty)).
 3. **Streaming Mode (`execution_mode: streaming` or `stream: true`):**
    Runs the command in the background and streams stdout/stderr live inside a
    floating `StreamOutputModal` popup.
@@ -251,15 +253,16 @@ legacy flat `plugins/<name>.html` fallback).
    ```
 
    Supported inner elements include `<br />`, `<hr />`, `<p>...</p>` (with
-   optional `token` / `color-token`, `align`, and `overflow`), plain text, and
-   `{plugin:<script>}` placeholders. Plugin `<p>`, `<div>`, and loose text
-   default to `overflow="wrap"` (measuring wrapped rows when `height="auto"` is
-   used); set `overflow="truncate"` or `overflow="marquee"` to opt out.
-   Supported `<div>` attributes include `id`, `height`, `min-height`,
-   `max-height`, `flex`, `border`, `padding` (1, 2, or 4 integers; invalid
-   values on the fragment `<div>` default to `0`), `align`, `overflow`,
-   `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
-   `tint-borders`, and `refresh`.
+   optional `token` / `color-token`, `align`, `overflow`, and `font` /
+   `unicode-font`), inline `<font face|name|font="<name>">...</font>`, plain
+   text, and `{plugin:<script>}` placeholders. Plugin `<p>`, `<div>`, and loose
+   text default to `overflow="wrap"` (measuring wrapped rows when
+   `height="auto"` is used); set `overflow="truncate"` or `overflow="marquee"`
+   to opt out. Supported `<div>` attributes include `id`, `height`,
+   `min-height`, `max-height`, `flex`, `border`, `padding` (1, 2, or 4 integers;
+   invalid values on the fragment `<div>` default to `0`), `align`, `overflow`,
+   `font` / `unicode-font`, `data-if`, `token` / `color-token`, `tint` /
+   `tint-opacity`, `tint-color`, `tint-borders`, and `refresh`.
 
 3. Embed the bundle in your menu layout (`layouts/*.html`) directly inside
    `<tbody>`, inside `<tr><td>`, or directly in `<body>` using
@@ -309,7 +312,8 @@ on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
     stepping plus a range-validated `InputModal` (default step inferred from
     decimal precision).
 
-### Bundled Plugin Bundles (`defaults/plugins/`, 15 total)
+<a id="bundled-plugins"></a>
+### Bundled Plugin Bundles (`defaults/plugins/`, 16 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 `<name>.sh`:
@@ -331,6 +335,7 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
 | `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `data-limit="3"`, `data-limit-valid="1..15"`). |
 | `gh-actions` | `30`s | GitHub Actions workflow status monitor using a single `gh run list --limit 100 --json ... --jq ...` call (`# DEPENDENCIES: gh`, Bash 3.2-compatible; `data-repo=""` auto-detects current repo, `data-workflows="all"`, `data-limit="6"`, `data-limit-valid="1..20"`, `data-title=""`). |
+| `calendar` | `3600`s | Current-month calendar grid with today highlighted (`data-start="sun"`, `data-start-valid="sun,mon"`, `data-weeks="false"`, `data-weeks-valid="true,false"`, plus `BASHMENU_PLUGIN_START` / `BASHMENU_PLUGIN_WEEKS` env fallbacks; zero `cal`/`ncal` dependency using `python3` or portable `date` + `awk` fallback with ISO-8601 week numbers). |
 
 > **Note:** Built-in menu layouts embed `<object type="plugin" name="otd" />`
 > (and `menu-clock.html`, `menu-split.html`, and `menu-dashboard.html` embed
