@@ -212,7 +212,8 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
   `action`, including `{help}`, `{theme_picker}` (theme selector),
   `{layout_picker}` (menu HTML layout picker), `{note_layout_picker}` (note
   HTML layout picker), `{mouse_settings}`, `{calculator}` (alias `{calc}`),
-  `{clock}`, and `{env}`. Legacy standalone types (`theme_selector`,
+  `{clock}`, and `{env}` (all 20 listed under [`shortcuts.yml`](#shortcuts-yml)
+  below). Legacy standalone types (`theme_selector`,
   `layout_picker`, `note_layout_picker`) remain supported for backwards
   compatibility, though new menus should use `type: builtin`.
 - **Unrecognized types:** Any unknown `type` value displays with a `[???]`
@@ -291,7 +292,7 @@ restores it on `F6` Import (when wrapped as a subfolder) or when linking via
 | `display_dividers` | bool | Show user menu dividers (`{divider}` items in `#menu`) by default (`true` when omitted). |
 | `tint_borders` | bool | Cover bordered layout container glyphs with HTML `tint` overlays (`true` by default). |
 | `tints` | map | Per-ID HTML tint overrides (`<id>: { opacity, color, tint_borders }`). |
-| `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone }`). |
+| `widget-clocks` | map | Per-theme `<object type="clock" />` overrides keyed by clock ID (`<id>: { format, seconds, blink, font, date, align, color-token, timezone, label, show-timezone, label-pos }`). |
 | `widget-plugins` | map | Per-theme `<object type="plugin" />` overrides keyed by plugin ID (`<id>: { <attr>: <value> }`). |
 | `marquee` | map | `{ char: "•", gap: 5 }`. |
 | `divider` | map | `{ char: "─", length: "{window_width}" }`. |
@@ -517,7 +518,7 @@ my_theme:
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `leader_key` | string | `"ctrl+space"` | Prefix key for multi-key chords. |
-| `leader_timeout_ms` | uint | `1500` | Chord timeout in ms (`0` = wait forever). |
+| `leader_timeout_ms` | uint | `1500` (`5000` in shipped `defaults/shortcuts.yml`) | Chord timeout in ms (`0` = wait forever). |
 | `show_leader_hint` | bool | `true` | Show which-key popup during leader wait (animates via `settings.modal_animation`). |
 | `shortcuts` | list | `[]` | Ordered list of `ShortcutEntry` items. |
 

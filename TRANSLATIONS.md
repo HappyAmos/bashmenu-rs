@@ -9,7 +9,7 @@ Welcome to the **BashMenu-RS** localization guide! This guide explains how anyon
 All user-facing strings across the entire BashMenu suite (navigation, dialogs, button labels, modal windows, error notices, status bars, and inspector labels) are organized into structured YAML files inside the [`locales/`](locales/) directory:
 
 - **Canonical Template (Source of Truth):** [`locales/en_us.yml`](locales/en_us.yml) (English / US)
-- **Reference Example:** [`locales/es_es.yml`](locales/es_es.yml) (Spanish / Spain)
+- **Bundled Translations:** [`locales/es_es.yml`](locales/es_es.yml) (Spanish / Spain) and [`locales/ar_sa.yml`](locales/ar_sa.yml) (Arabic / Saudi Arabia, RTL)
 
 Translating BashMenu requires **no Rust coding**. You only edit text strings in a single YAML file, test it live in your terminal, validate it using the built-in validator, and submit a Pull Request!
 
@@ -101,6 +101,7 @@ cargo run -p bashmenu-cli -- --locale locales/fr_fr.yml
 ### Testing Companion Tools
 All companion tools in the BashMenu suite accept the `--locale <path>` flag:
 - **Menu Editor:** `menuedit --locale locales/fr_fr.yml`
+- **Shortcuts Editor:** `shortcutedit --locale locales/fr_fr.yml`
 - **Theme Editor:** `themeedit --locale locales/fr_fr.yml`
 - **Text Editor:** `bashedit --locale locales/fr_fr.yml`
 - **Terminal Pager:** `bmpager --locale locales/fr_fr.yml README.md`

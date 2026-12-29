@@ -173,16 +173,19 @@ Quick summary:
 
 ## Branching & Release Cycle
 
-BashMenu-RS uses a **`dev` → `main` two-branch model** and
+BashMenu-RS uses an **`exp` → `dev` → `main` three-branch model** and
 [Semantic Versioning](https://semver.org/):
 
 - **`main` is the stable release branch:** `main` strictly tracks published
   releases so users cloning the default branch always receive the latest
   stable version.
-- **`dev` is the active integration branch:** Feature, bug-fix, dependency, and
-  unreleased-feature documentation PRs branch from and target **`dev`**. Code
-  PRs merged into `dev` pass full CI checks (Linux, macOS, Windows, and
-  ShellCheck).
+- **`dev` is the active integration branch:** Reviewed feature, bug-fix,
+  dependency, and unreleased-feature documentation PRs merge into **`dev`**.
+  Code PRs merged into `dev` pass full CI checks (Linux, macOS, Windows, and
+  ShellCheck) and update the rolling `nightly` pre-release.
+- **`exp` is the experimental/testing branch:** Active work batches land on
+  **`exp`** first (feeding the manually dispatched `testing` pre-release) for
+  live verification and a batched doc-sync pass before promoting into `dev`.
 - **Weekly Friday Evening Release PRs:** Every Friday at `23:00 UTC` (6:00 PM
   EST / 7:00 PM EDT),
   [`.github/workflows/weekly-release.yml`](.github/workflows/weekly-release.yml)

@@ -677,7 +677,7 @@ help:
     | {{app.<key.path>}} | Clave de configuración en bashmenu.yml (ej. {{app.theme}}) |
     | {{env:<var_name>}} | Valor de variable de entorno (ej. {{env:USER}}) |
     | {{env}} / {{environment}} | Modal / tabla de inspección de variables de entorno |
-    | {{info:<path>}} / {{imarkdown:<path>}} | Muestra archivo Markdown / Markdown interactivo con frontmatter YAML (title, width, height, interactive) |
+    | {{info:<path>}} / {{imarkdown:<path>}} / {{imh:<path>}} / {{ihtml:<path>}} | Muestra archivo Markdown / Markdown interactivo con frontmatter YAML (title, width, height, interactive) |
     | {{menu:<path>}} | Vincula un archivo `.mnu` externo como submenú en vivo (carga diferida, respeta `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | Concatena dos o más cadenas/macros (admite anidamiento, ej. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Acción integrada: abre el manual de documentación de BashMenu |
@@ -799,6 +799,7 @@ help:
 
     - **Matemáticas (13):** `serif-bold`, `serif-italic`, `serif-bold-italic`, `sans`, `sans-bold`, `sans-italic`, `sans-bold-italic`, `script`, `script-bold`, `fraktur`, `fraktur-bold`, `double`, `mono`
     - **Estilizadas (12):** `wide`, `smallcaps`, `sup`, `sub`, `circled`, `bubble-dark`, `squared`, `squared-dark`, `paren`, `flip`, `braille`, `runic`
+    - Nota: `sub` deja `b,c,d,f,g,q,w,y,z` en ASCII plano (sin puntos de código Unicode). En `/dev/fb0`, los caracteres de ancho completo `U+FF01..=U+FF5E` usan ASCII centrado en modos TTF y bitmap 8x16 (`U+3000` en blanco).
   markdown_reference: |-
     # Referencia de sintaxis Markdown
 

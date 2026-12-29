@@ -79,9 +79,9 @@ bashmenu-rs/
   1. CP437 ASCII `{ascii:NNN}` lookup (0..=255).
   2. Adaptive `{nf:[char]:[nerd]:[emoji]}` glyph resolver based on `use_nerd_fonts`.
   3. Environment variables `{env:NAME}`.
-  4. Runtime builtins (`{home}`, `{dev_dir}`/`{dev}`, `{defaults_dir}`/`{defaults}`, `{config_dir}`/`{config}`, `{scripts_dir}`/`{scripts}`, `{templates_dir}`/`{templates}`, `{notebooks_dir}`/`{notebooks}`, `{fonts_dir}`/`{fonts}`, `{cache_dir}`/`{cache}`, `{shortcuts_file}`/`{shortcuts}`, `{layout}`, `{layout_file}`, `{note_layout}`, `{note_layout_file}`, `{locale}`, `{color_mode}`, `{tty_mode}`, `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}`, `{user}`, `{host}`, `{user-mode}`, `{version}`, `{build}`, `{theme}`, `{divider}`, `{window_width}`, `{window_height}`, `{screen_width}`, `{date}`, `{time_*}`, `{date_time_*}`, `{utc_seconds}`, `{localip}`, `{battery}`, `{battery_stat}`, and profile paths).
+  4. Runtime builtins (`{home}`, `{dev_dir}`/`{dev}`, `{defaults_dir}`/`{defaults}`, `{config_dir}`/`{config}`, `{scripts_dir}`/`{scripts}`, `{templates_dir}`/`{templates}`, `{layouts_dir}`/`{layouts}`, `{plugins_dir}`/`{plugins}`, `{imh_dir}`/`{imh}`, `{assets_dir}`/`{assets}`, `{plugin_dir}`, `{notebooks_dir}`/`{notebooks}`, `{fonts_dir}`/`{fonts}`, `{cache_dir}`/`{cache}`, `{shortcuts_file}`/`{shortcuts}`, `{layout}`, `{layout_file}`, `{note_layout}`, `{note_layout_file}`, `{locale}`, `{color_mode}`, `{tty_mode}`, `{bashmenu_yml}`, `{bashmenu_mnu}`, `{bashmenu_themes}`, `{shortcuts_yml}`, `{cheat_yml}`, `{user}`, `{host}`, `{user-mode}`, `{version}`, `{build}`, `{theme}`, `{divider}`, `{window_width}`, `{window_height}`, `{screen_width}`, `{date}`, `{time_*}`, `{date_time_*}`, `{utc_seconds}`, `{localip}`, `{battery}`, `{battery_stat}`, and profile paths).
   5. Dot-notation configuration paths (`{user.<key>}`, `{settings.<key>}`, `{app.<key>}`).
-  6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{env}` / `{environment}` (environment overview modal), `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` (Markdown/`[IMH]` modal), `{menu: <path>}` (linked external `.mnu` submenu), `{concat: ...}`, `{message:...}`, `{param}`, `{file_picker}` / `{dir_picker}`, `{date_picker}` / `{time_picker}` / `{datetime_picker}`, `{toast:SECS:"MSG"}`, and `{{...}}` double-brace escaping.
+  6. Dynamic directives: `{command:<cmd>}` / `{cmd:<cmd>}` (30s cached stdout), `{installed:<name>}`, `{usergroup:user="<u>":group="<g>"}`, `{<placeholder>:if-true-text="..."[:if-false-text="..."]}`, `{var:<name>}`, `{env}` / `{environment}` (environment overview modal), `{info:<path>}` / `{imarkdown:<path>}` / `{imh:<path>}` / `{ihtml:<path>}` (Markdown/`[IMH]` modal), `{menu: <path>}` (linked external `.mnu` submenu), `{concat: ...}`, `{message:...}`, `{param}`, `{file_picker}` / `{dir_picker}`, `{date_picker}` / `{time_picker}` / `{datetime_picker}`, `{toast:SECS:"MSG"}`, and `{{...}}` double-brace escaping.
 - **Strict 4-Column Icon Slot Invariant**:
   - `format_icon_slot()` guarantees visual width `vis_w + pad_w = 4` across all emojis, Nerd Font glyphs, and double-width characters.
 
@@ -123,6 +123,14 @@ bashmenu-rs/
     operations, mixed fractions, `[ X/Y ]` toggle, memory, 4-line paper tape),
     Programmer (64-bit bitwise math, live `HEX`/`DEC`/`OCT`/`BIN`), and
     Convert (Text encoding, 6 unit categories, `A : B = C : D` ratio solver).
+  - `ClockModal` (`modals/clock.rs`): Built-in Clock, Stopwatch, and Countdown
+    Timer (`ModalLayoutKind::Clock`, `defaults/layouts/modal-clock.html`),
+    launched via `{clock}` or `bashmenu --clock`, with background persistence
+    and `BackgroundTimerAlarmGuard` alerts during child processes.
+  - `InteractiveMarkdownModal` (`modals/interactive_md.rs`): Interactive
+    Markdown/HTML (`[IMH]`) renderer supporting form widgets, multi-page flows,
+    `refresh:` auto-refresh, `{var:<name>}` parameters, and UI-RPC over a
+    private Unix domain socket.
   - `CalendarWidget` & `TimeWidget` (`modals/datetime/`): Reusable zero-dep
     Gregorian date grid (`DateValue`, `FirstWeekday`) and time spinner
     (`TimeValue`, 12h AM/PM default, optional 24h/seconds) widgets composed into
@@ -204,9 +212,9 @@ bashmenu-rs/
     with double-tap passthrough and up to 4 MiB output buffering.
 - **Linux Virtual Console (TTY) Mouse Subsystem (`tty_mouse.rs`)**:
   - Hybrid mouse and multi-touch touchpad layer for bare Linux consoles
-    (`/dev/tty1`–`/dev/tty6`), shared across `bashmenu`, `bashedit`,
-    `menuedit`, `shortcutedit`, `themeedit` (via `TerminalGuard`), and
-    `bmpager` (via `TtyMouseGuard`). Delegates directly to `crossterm::event`
+    (`/dev/tty1`–`/dev/tty6`), shared across `bashmenu`, `bm-kitty`,
+    `bashedit`, `menuedit`, `shortcutedit`, `themeedit` (via `TerminalGuard`),
+    and `bmpager` (via `TtyMouseGuard`). Delegates directly to `crossterm::event`
     with zero overhead outside Linux consoles (desktop terminals, SSH,
     macOS, Windows) or when disabled via `BASHMENU_TTY_MOUSE_DISABLE=1` or
     `settings.tty_mouse_enabled: false` (`BASHMENU_FB_DISABLE=1` does not

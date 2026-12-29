@@ -678,7 +678,7 @@ help:
     | {{app.<key.path>}} | مفتاح إعدادات في bashmenu.yml (مثل {{app.theme}}) |
     | {{env:<var_name>}} | قيمة متغير بيئة (مثل {{env:USER}}) |
     | {{env}} / {{environment}} | نافذة فحص البيئة / جدول النظرة العامة |
-    | {{info:<path>}} / {{imarkdown:<path>}} | يعرض ملف Markdown / Markdown تفاعلي مع ترويسة YAML أمامية (title, width, height, interactive) |
+    | {{info:<path>}} / {{imarkdown:<path>}} / {{imh:<path>}} / {{ihtml:<path>}} | يعرض ملف Markdown / Markdown تفاعلي مع ترويسة YAML أمامية (title, width, height, interactive) |
     | {{menu:<path>}} | يربط ملف قائمة `.mnu` خارجي كقائمة فرعية حية (تحميل عند الفتح مع احترام `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | يدمج نصين أو أكثر (يدعم التداخل، مثل {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | إجراء مدمج: يفتح دليل توثيق BashMenu |
@@ -800,6 +800,7 @@ help:
 
     - **رياضية (13):** `serif-bold`, `serif-italic`, `serif-bold-italic`, `sans`, `sans-bold`, `sans-italic`, `sans-bold-italic`, `script`, `script-bold`, `fraktur`, `fraktur-bold`, `double`, `mono`
     - **منمّقة (12):** `wide`, `smallcaps`, `sup`, `sub`, `circled`, `bubble-dark`, `squared`, `squared-dark`, `paren`, `flip`, `braille`, `runic`
+    - ملاحظة: يترك `sub` الأحرف `b,c,d,f,g,q,w,y,z` بصيغة ASCII العادية (لا توجد نقاط رمز Unicode لها). وفي `/dev/fb0`، تعود المحارف كاملة العرض `U+FF01..=U+FF5E` إلى ASCII متوسّط في وضعي TTF والنقطي 8x16 (`U+3000` فارغ).
   markdown_reference: |-
     # مرجع صيغة Markdown
 
