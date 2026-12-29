@@ -269,6 +269,11 @@ and form elements:
   (`interactive: true`, `refresh: 10`) wrapping the `gh-actions` plugin with a
   live `Repo` input, `Rollouts` vs. `All` radio toggle, and `Refresh Now` /
   `Close` buttons.
+- Interactive demo & diagnostics in `defaults/imh/`: `environment.md`
+  (collects OS, terminal, color mode, Rust, and BashMenu version for bug
+  reports with clipboard copy) and `playground.md` (multi-page demo of
+  `{run:}`, `{input}`, `{radio}`, `{checkbox}`, masked input, UI-RPC
+  write-back, and `{clear}`).
 
 ---
 

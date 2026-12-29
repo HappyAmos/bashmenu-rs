@@ -350,6 +350,13 @@ case-insensitive and normalize `_` to `-`:
 - **Bare-TTY auto-fallback:** On bare Linux virtual consoles (`TERM=linux`)
   without `/dev/fb0` TTF rendering active, tags strip cleanly to plain ASCII.
   Full Unicode renders in GUI terminals and `/dev/fb0` mode.
+- **Subscript coverage:** Unicode defines no single-codepoint subscript glyphs
+  for `b`, `c`, `d`, `f`, `g`, `q`, `w`, `y`, or `z`; `sub` leaves those
+  letters as plain ASCII.
+- **`/dev/fb0` wide/fullwidth fallback:** In framebuffer mode, fullwidth ASCII
+  characters (`U+FF01..=U+FF5E`) fall back to horizontally centered ASCII
+  glyphs in both TrueType and 8×16 bitmap modes, and ideographic space
+  (`U+3000`) renders blank (underlined when underlined).
 - **Bundled `fontconfig` fallbacks:** On Linux/BSD, `install.sh` (and
   `bm --update`) symlinks
   `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/bashmenu` ->

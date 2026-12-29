@@ -48,7 +48,7 @@ continuous integration (CI) checks (for example, `install.sh --merge` runs
 | `--allow-perl-check` | — | With `-i`/`--imh` (or auto-detect): opt in to `perl -c` (executes `BEGIN`/`use` blocks). |
 | `-l`, `--locale` | — | Validate as a locale YAML file. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`<version> \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 The mode flags (`-y`, `-c`, `-m`, `-t`, `-s`, `-n`, `-C`, `-H`, `-i`, `-l`) are
 mutually exclusive. When no explicit mode flag is given, `ymlcheck`

@@ -88,8 +88,8 @@ or the first non-comment, non-blank line. Tool names must match
 
 At the end of `./install.sh`, the installer parses `# DEPENDENCIES:` across
 `defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` (currently discovering
-`chafa`, `curl`, `gh`, `git`, and `jq` with "used by" attribution) and checks
-each
+`chafa`, `curl`, `date`, `gh`, `git`, and `jq` with "used by" attribution) and
+checks each
 tool with `command -v`. Missing tools display `[!]` (along with any declared
 minimum version hint, without enforcing version comparisons) and trigger an
 individual `[y/N]` prompt using the detected package manager (`termux-pkg`,

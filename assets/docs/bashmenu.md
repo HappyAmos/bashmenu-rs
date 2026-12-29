@@ -86,7 +86,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--update-fonts` | — | With `--update`: install updated bundled fonts into `~/.config/bashmenu/fonts` (`.bak` if modified). |
 | `--force-binary` | — | With `--update`: switch git-clone install to binaries. |
 | `-h`, `--help` | — | Print help information and exit. |
-| `-V`, `--version` | — | Print version and build channel (`0.1.18 \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
+| `-V`, `--version` | — | Print version and build channel (`<version> \| Weekly\|Nightly\|Testing\|Dev: <sha>`) and exit. |
 
 ---
 
@@ -607,6 +607,9 @@ fallbacks without duplicating files or editing terminal font configs.
 `uninstall.sh` removes that symlink when removing configs, and `.deb` packages
 symlink `/usr/share/fonts/truetype/bashmenu` ->
 `/usr/share/bashmenu/defaults/fonts` with `fc-cache -f` in `postinst`/`postrm`.
+Fullwidth characters (`U+FF01..=U+FF5E`) fall back to horizontally centered
+ASCII glyphs in both TrueType and 8×16 bitmap modes, and ideographic space
+(`U+3000`) renders blank (underlined when underlined).
 Set `BASHMENU_FB_DISABLE=1` to force plain text TTY output (without disabling
 TTY mouse support).
 

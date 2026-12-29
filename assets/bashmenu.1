@@ -194,8 +194,9 @@ Clone the repository and run \fB./install.sh\fR to compile all nine workspace
 binaries in release mode and install them into \fI~/.local/bin/\fR (or
 \fI/usr/local/bin/\fR as root). The installer also scans
 \fB# DEPENDENCIES:\fR headers across \fIdefaults/scripts/*.sh\fR and
-\fIdefaults/plugins/*/*.sh\fR (currently \fBchafa\fR, \fBcurl\fR, \fBgit\fR,
-and \fBjq\fR), prints a \fB[+]\fR/\fB[!]\fR summary with "used by"
+\fIdefaults/plugins/*/*.sh\fR (currently \fBchafa\fR, \fBcurl\fR,
+\fBdate\fR, \fBgh\fR, \fBgit\fR, and \fBjq\fR), prints a \fB[+]\fR/\fB[!]\fR
+summary with "used by"
 attribution, and prompts individually (\fB[y/N]\fR) via the detected package
 manager (\fBtermux\-pkg\fR, \fBapt\-get\fR, \fBdnf\fR, \fBpacman\fR,
 \fBzypper\fR, \fBapk\fR, \fBbrew\fR, \fBfreebsd\-pkg\fR, \fBpkg_add\fR, or
@@ -921,7 +922,10 @@ automatically see bundled Unicode fallbacks (removed by \fBuninstall.sh\fR
 when deleting configs); \fI.deb\fR packages symlink
 \fI/usr/share/fonts/truetype/bashmenu\fR to
 \fI/usr/share/bashmenu/defaults/fonts\fR with \fBfc\-cache \-f\fR in
-\fBpostinst\fR/\fBpostrm\fR. When switching away
+\fBpostinst\fR/\fBpostrm\fR. Fullwidth characters (\fBU+FF01..=U+FF5E\fR) fall
+back to horizontally centered ASCII glyphs in both TrueType and 8x16 bitmap
+modes, and ideographic space (\fBU+3000\fR) renders blank (underlined when
+underlined). When switching away
 from and back to a Linux virtual console (for example, \fItty1\fR to \fItty7\fR
 and back), as well as system suspend/resume, ACPI lid open, DRM DPMS unblank,
 and framebuffer power-state recovery (polled every 250ms while active on the
@@ -1496,6 +1500,8 @@ Applies one of 25 single-codepoint Unicode font styles: Math Alphanumeric
 reversed \fBflip\fR runs accurately, preserves nested styles on mismatched
 \fB[/font]\fR closes, and automatically falls back to plain ASCII on bare
 Linux TTYs (\fBTERM=linux\fR) without \fI/dev/fb0\fR TTF rendering active.
+Note that \fBsub\fR leaves \fIb,c,d,f,g,q,w,y,z\fR as plain ASCII because
+Unicode defines no single-codepoint subscript glyphs for them.
 .TP
 .B [/]
 Universal closing tag that resets all active style, color, and Unicode font attributes.

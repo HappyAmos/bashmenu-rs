@@ -23,13 +23,13 @@ bashmenu-rs/
 ├── get.sh                        # Pre-built release binary bootstrapper (SHA-256 verified)
 ├── install.sh                    # Multi-binary release/source installer (~/.local/bin)
 ├── uninstall.sh                  # Uninstallation script
-├── defaults/                     # Default configs, menus, themes, scripts, templates, HTML layouts
+├── defaults/                     # Default configs, menus, themes, scripts, templates, layouts, plugins, imh, fonts
 ├── assets/                       # Documentation, about/demo Markdown, wallpapers, man page
 ├── locales/                      # YAML localization catalogs (en_us, es_es, ar_sa, etc.)
 └── crates/
     ├── bashmenu-core/            # Shared data models, Serde loaders, macro & plugin engines, notebooks
     ├── bashmenu-tui/             # Reusable Ratatui widgets, custom borders, modals, wallpaper, transitions, fb
-    ├── bashmenu-cli/             # Main app (bashmenu / bm) and Kitty TTY wrapper (bm-kitty)
+    ├── bashmenu-cli/             # Main app (bashmenu / bm) and bm-kitty terminal/PTY proxy
     ├── ymlcheck-cli/             # YAML schema validator and configuration linter (ymlcheck)
     ├── menuedit-cli/             # Visual menu tree editor (menuedit) & shortcut editor (shortcutedit)
     ├── themeedit-cli/            # Visual theme & palette editor with split preview (themeedit)
@@ -174,24 +174,34 @@ bashmenu-rs/
     full-resolution wallpapers, with sibling `Bold`/`Italic`/`BoldItalic`
     variant discovery, `Modifier::ITALIC` + faux-bold fallback, up to 3
     Unicode/Math fallback fonts plus Nerd Font PUA fallback, bundled SIL OFL
-    1.1 `JetBrainsMonoNerdFontMono` and `JuliaMono` under `defaults/fonts/`,
+    1.1 `JetBrainsMonoNerdFontMono` and `JuliaMono` under `defaults/fonts/`
+    (auto-registered with `fontconfig` via symlink + `fc-cache -f` on Linux/BSD
+    and `.deb` installs), centered ASCII fallback for wide/fullwidth characters
+    (`U+FF01..=U+FF5E`, blank `U+3000`) in both TTF and 8x16 bitmap modes,
     and 8x16 bitmap + procedural box/block glyph fallbacks). Also provides
     single-pass inline pixel PNG overlay compositing (`prepare_inline_image()`,
     `render_buffer_with_overlays()`) used by `bmpager` and z-ordered frame
     compositing (`render_kitty_frame()`) used by `kitty_fb_console.rs`. When
     TTY mouse support is active, `framebuffer.rs` composites a 12×17 arrow
     software pointer with lossless backbuffer save/restore.
-- **Linux `/dev/fb0` Kitty Graphics Terminal Wrapper (`kitty_fb_console.rs`)**:
+- **Linux `/dev/fb0` Kitty Graphics Terminal Emulator & PTY Proxy (`kitty_fb_console.rs`)**:
   - Powers both `bm-kitty` and `ExecutionMode::KittyConsole` (`kitty_console`).
-    On Kitty, Ghostty, and WezTerm (or non-Linux hosts), passes commands through
-    natively with zero overhead. On bare Linux consoles with `/dev/fb0`
-    (`should_use_fb_kitty_console()`), spawns the child inside a POSIX PTY with
-    `TERM=xterm-kitty`, `COLORTERM=truecolor`, `TERM_PROGRAM=bm-kitty`, and
-    pixel `winsize`, intercepts Kitty Graphics Protocol APC commands
-    (`\x1b_G...\x1b\\`), decodes RGB/RGBA/PNG payloads (direct base64, file,
+    On bare Linux consoles with `/dev/fb0`
+    (`should_use_fb_kitty_console()`), spawns an interactive shell (`$SHELL` /
+    `/bin/bash`) or child command inside a POSIX PTY with `TERM=xterm-kitty`
+    (fallback `xterm-256color`/`xterm`), `COLORTERM=truecolor`,
+    `TERM_PROGRAM=bm-kitty`, and pixel `winsize`; intercepts Kitty Graphics APC
+    commands (`\x1b_G...\x1b\\`), decodes RGB/RGBA/PNG payloads (base64, file,
     temp file, or POSIX shared memory), and composites z-ordered images, the
-    `vt100` cell grid, and the software mouse cursor onto `/dev/fb0` in a single
-    pass.
+    `vt100` cell grid, visible DECTCEM cursor, scrollback (`--scrollback`,
+    default `2000`), alt-screen image isolation, incremental dirty-row
+    repaints, `pre_exec`/`DECSTR`/`RIS`/alt-exit resets, `TIOCSWINSZ` resizes,
+    and global `shortcuts.yml` leader-key chords onto `/dev/fb0`. On Unix
+    desktop terminals (Kitty, Ghostty, WezTerm, etc.) and SSH sessions with
+    shortcuts enabled and TTY stdin/stdout, runs as a transparent PTY shortcut
+    proxy preserving host `TERM`/`TERM_PROGRAM`/size while intercepting legacy
+    and CSI-u leader chords (ignoring `:2u`/`:3u` repeat/release while pending)
+    with double-tap passthrough and up to 4 MiB output buffering.
 - **Linux Virtual Console (TTY) Mouse Subsystem (`tty_mouse.rs`)**:
   - Hybrid mouse and multi-touch touchpad layer for bare Linux consoles
     (`/dev/tty1`–`/dev/tty6`), shared across `bashmenu`, `bashedit`,
@@ -249,10 +259,10 @@ bashmenu-rs/
   `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
   `--update-fonts`, `--force-binary`) with
   `.install-meta` (`mode=binary|git|source`) and `dpkg -S` source detection.
-- **`bm-kitty`**: Standalone Kitty Graphics Protocol terminal wrapper (`--font`,
-  `-c`/`--config`, `-V`/`--version`, `<COMMAND>...`). Passes through natively
-  on Kitty/Ghostty/WezTerm and wraps commands in `/dev/fb0` Kitty Graphics
-  emulation on bare Linux TTYs.
+- **`bm-kitty`**: Standalone Linux `/dev/fb0` framebuffer terminal emulator
+  and Unix desktop/SSH PTY shortcut proxy (`--font`, `-c`/`--config`,
+  `--shortcuts`, `--no-shortcuts`, `--scrollback`, `-V`/`--version`, optional
+  `<COMMAND>...` defaulting to interactive `$SHELL` or `/bin/bash`).
 - **`menuedit`**: Visual menu hierarchy tree editor with submenu dive/return, add/edit/delete/move actions, and type mutation.
 - **`shortcutedit` (`menuedit --shortcuts`)**: Split-screen keyboard shortcuts editor with chord capture (`KeyCaptureModal`), leader configuration, and execution mode selection.
 - **`themeedit`**: Visual theme & palette editor with split-screen live preview, 2D color/ASCII pickers, wallpaper background configuration modal with cursor inversion, and `<Ctrl+S>` direct disk save.
@@ -267,13 +277,17 @@ bashmenu-rs/
   fallback for PNG/JPEG/WebP/animated GIF/SVG/SVGZ and non-TTY pipes or
   `BASHMENU_KITTY_GRAPHICS_DISABLE=1`, and opt-in `--remote-images` /
   `--base-dir`), intentional omission of background wallpapers for maximum
-  readability, `-i`/`--imh`/`--html`, `-t`/`--tty`, `--theme`,
+  readability, 25 Unicode font tags, multi-line `<br/>` table cells,
+  `-i`/`--imh`/`--html`, `-t`/`--tty`, `--theme`,
   `--syntax`/`--no-syntax`, `-N`/`--no-save`, search navigation, and vim-like
   keybindings.
-- **`cheat`**: CLI Markdown cheatsheet lookup and search tool that renders sheets through `bmpager --markdown`.
+- **`cheat`**: CLI Markdown cheatsheet lookup and search tool (`-l`, `-s`,
+  `-d`, `-w`/`--web` via `https://cheat.sh`, `-t`/`--tty`, `-T`/`--ttyf`,
+  `-N`/`--no-save`) that renders local sheets through `bmpager --markdown`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
-  locale tables (`-l`), and all 22 app and modal HTML layouts (`-H`).
+  locale tables (`-l`), all 22 app and modal HTML layouts (`-H`), and `[IMH]`
+  documents (`-i`/`--imh`, `--no-lint-scripts`, `--allow-perl-check`).
 
 ---
 
@@ -282,5 +296,6 @@ All pull requests and commits must satisfy:
 1. `cargo fmt --all --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace` (all unit, integration, and doc tests)
-4. `shellcheck *.sh scripts/*.sh`
-5. GitHub Actions CI workflows: `.github/workflows/rust-app.yml` and `.github/workflows/shellcheck-app.yml`
+4. `shellcheck *.sh defaults/scripts/*.sh`
+5. `make ymlcheck` (defaults, layouts, `[IMH]` docs, locales)
+6. GitHub Actions CI workflows: `.github/workflows/rust-app.yml` and `.github/workflows/shellcheck-app.yml`

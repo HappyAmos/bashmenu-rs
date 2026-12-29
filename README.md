@@ -102,8 +102,8 @@ translations, provide feedback, etc.
 Install the latest stable release on Linux or macOS with `get.sh`:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL 
-https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/HappyAmos/bashmenu-rs/main/get.sh | sh
 ```
 
 **Nightly / Development (rolling pre-release):**
@@ -241,9 +241,9 @@ Prerequisites:
   - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
   - **Windows:** MSVC C++ Build Tools (via Visual Studio Build Tools)
 - Many bundled scripts and plugins declare runtime tool requirements via
-  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `gh`, `git`, and `jq`);
-  `install.sh` checks them automatically and offers to install missing ones
-  individually via your system package manager.
+  `# DEPENDENCIES:` headers (currently `chafa`, `curl`, `date`, `gh`, `git`,
+  and `jq`); `install.sh` checks them automatically and offers to install
+  missing ones individually via your system package manager.
 
 ```bash
 git clone https://github.com/HappyAmos/bashmenu-rs.git
@@ -430,7 +430,9 @@ requiring X11, Wayland, `kmscon`, or `fbterm`.
   Linux/BSD, `install.sh` and `.deb` packages auto-register bundled fonts with
   `fontconfig` via symlink + `fc-cache -f` so GUI terminals gain Unicode
   fallbacks automatically, and `uninstall.sh` removes the symlink when deleting
-  configs), with automatic full-screen repaint when switching back
+  configs; fullwidth characters `U+FF01..=U+FF5E` fall back to centered ASCII
+  glyphs in both TrueType and 8×16 bitmap modes, and `U+3000` renders blank),
+  with automatic full-screen repaint when switching back
   to the virtual console (e.g., from `tty7` to `tty1`). `bmpager`
   automatically uses `/dev/fb0` TrueColor rendering with single-pass inline
   pixel PNGs on Linux consoles, and `bm-kitty` (or

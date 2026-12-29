@@ -3,16 +3,19 @@
 This roadmap outlines planned improvements for BashMenu-RS. It builds on what
 is already released—compiled Rust binaries, `/dev/fb0` framebuffer rendering,
 full-resolution wallpapers, and the 22-family HTML layout engine—alongside
-the `v0.1.20` (`dev`) baseline (`get.sh`, `.deb` packages, `cargo-binstall`
+the `v0.1.21` baseline (`get.sh`, `.deb` packages, `cargo-binstall`
 metadata, `bm --update`, `fontdue` TrueType Nerd Font rasterization via
-`settings.framebuffer_font` and `{fonts_dir}`, `evdev` TTY touchpad support,
-`{mouse_settings}`, the 3-mode built-in Calculator, procedural 2-color
+`settings.framebuffer_font` and `{fonts_dir}`, bundled SIL OFL fonts with
+automatic `fontconfig` registration, 25 Unicode font tags, `evdev` TTY touchpad
+support, `{mouse_settings}`, the 3-mode built-in Calculator, modular
+Date/Time/DateTime pickers and the `calendar` plugin, procedural 2-color
 gradients and text-mode wallpaper fallbacks, self-contained plugin bundles
 with `data-*` ThemeEdit controls, `defaults/imh/` with `refresh:`
 auto-refresh and `{var:<name>}` parameters, `ymlcheck --imh` polyglot
-validation, live directory placeholders, and bare-TTY `/dev/fb0` wake
-auto-repaint with DEC `?2026` synchronized output), focusing on cleaner
-system integration, easier installs, and ongoing polish.
+validation, live directory placeholders, bare-TTY `/dev/fb0` wake
+auto-repaint with DEC `?2026` synchronized output, and `bm-kitty` standalone
+`/dev/fb0` terminal emulation + desktop/SSH PTY leader-key proxy), focusing
+on cleaner system integration, easier installs, and ongoing polish.
 
 > Milestones below reflect current priorities and are not fixed release dates.
 > Contributions and feedback are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -54,7 +57,7 @@ application data and prepares BashMenu-RS for clean OS package installs:
 
 ## 2. Pre-Built Binary & Packaging
 
-BashMenu-RS (`v0.1.20` / `dev`) includes multi-platform release archives with
+BashMenu-RS (`v0.1.21`) includes multi-platform release archives with
 `SHA256SUMS.txt` verification via `get.sh` (preferring static `musl` builds on
 Linux), Debian/Ubuntu `.deb` packages, `cargo-binstall` metadata in
 `crates/bashmenu-cli/Cargo.toml`, and CLI in-place updates via `bm --update`.
@@ -117,7 +120,8 @@ support, localization, and layout flexibility:
 > mouse wheel, `SCROLL -N/M` badge), incremental dirty-row `/dev/fb0` repaints,
 > `pre_exec` job-control signal resets + `DECSTR`/`RIS`/alt-exit input-mode
 > resets + `Event::Resize` `TIOCSWINSZ`, and global `shortcuts.yml` leader-key
-> interception (`--shortcuts` / `--no-shortcuts`) with double-tap passthrough.
+> interception (`--shortcuts` / `--no-shortcuts`) with double-tap passthrough
+> on `/dev/fb0` as well as a transparent desktop/SSH PTY shortcut proxy.
 
 `bm-kitty` now operates both as a single-command Kitty Graphics Protocol wrapper
 and as a general-purpose standalone Linux framebuffer terminal emulator that can
