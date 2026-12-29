@@ -929,8 +929,8 @@ cli:
       Opciones:
         -h, --help        Mostrar esta ayuda y salir.
         -V, --version     Mostrar la versión y salir.
-        -i, --imh, -m,    Renderizar entrada formateada como Markdown/HTML
-        --markdown, --html (25 fuentes Unicode, celdas multilínea <br/>).
+        -i, --imh,        Renderizar entrada formateada como Markdown/HTML.
+        --markdown, --html
         -t, --tty         Imprimir salida procesada directamente en stdout y salir.
         -w, --wrap        Ajustar líneas de texto plano al ancho de la ventana.
         --remote-images   Descargar y almacenar en caché imágenes Markdown http(s) (opcional).

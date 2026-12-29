@@ -931,8 +931,8 @@ cli:
       Options:
         -h, --help        Show this help and exit.
         -V, --version     Print the version and exit.
-        -i, --imh, -m,    Render input formatted as Markdown/HTML
-        --markdown, --html (25 Unicode font tags, multi-line <br/> table cells).
+        -i, --imh,        Render input formatted as Markdown/HTML.
+        --markdown, --html
         -t, --tty         Print processed output directly to stdout and exit.
         -w, --wrap        Soft-wrap non-markdown text lines to window width.
         --remote-images   Download and cache remote http(s) Markdown images (opt-in).
