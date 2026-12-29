@@ -324,8 +324,21 @@ where
     false
 }
 
+/// Maps Unicode Fullwidth ASCII (`U+FF01..=U+FF5E`) and Ideographic Space
+/// (`U+3000`) to their narrow ASCII equivalents when a font lacks native
+/// fullwidth glyph outlines.
+#[inline]
+fn fullwidth_to_ascii(ch: char) -> Option<char> {
+    match ch {
+        '\u{3000}' => Some(' '),
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0),
+        _ => None,
+    }
+}
+
 /// Returns an 8x16 bitmap array (`[u8; 16]`, MSB on the left) for a character.
 pub fn get_glyph_8x16(ch: char) -> [u8; 16] {
+    let ch = fullwidth_to_ascii(ch).unwrap_or(ch);
     match ch {
         ' ' => [0x00; 16],
         '!' => [
@@ -1464,12 +1477,29 @@ impl FbTtfFont {
         if cw == 0 || ch_px == 0 {
             return true;
         }
-        let Some((slot, faux_bold)) = self.resolve_face_slot(ch, bold, italic) else {
-            return false;
-        };
+        if ch == '\u{3000}' {
+            if underlined {
+                let uy = rect.y1.saturating_sub(2).max(rect.y0);
+                for px in rect.x0..rect.x1 {
+                    plot_alpha(px, uy, 255);
+                }
+            }
+            return true;
+        }
+        let (render_ch, slot, faux_bold, center_wide) =
+            if let Some((slot, faux_bold)) = self.resolve_face_slot(ch, bold, italic) {
+                (ch, slot, faux_bold, false)
+            } else if let Some(ascii) = fullwidth_to_ascii(ch) {
+                let Some((slot, faux_bold)) = self.resolve_face_slot(ascii, bold, italic) else {
+                    return false;
+                };
+                (ascii, slot, faux_bold, true)
+            } else {
+                return false;
+            };
 
         // Choose a font pixel size that fits cleanly within the cell height.
-        let pua = is_nerd_pua(ch);
+        let pua = is_nerd_pua(render_ch);
         let px_size_f = if pua {
             (ch_px as f32 * 0.90).clamp(8.0, 256.0)
         } else {
@@ -1480,7 +1510,7 @@ impl FbTtfFont {
             .font_for_slot(slot)
             .and_then(|f| f.horizontal_line_metrics(px_size as f32));
 
-        let Some(glyph) = self.get_or_rasterize(slot, ch, px_size) else {
+        let Some(glyph) = self.get_or_rasterize(slot, render_ch, px_size) else {
             return false;
         };
 
@@ -1500,7 +1530,11 @@ impl FbTtfFont {
                 } else {
                     rect.y0 as i32 + ((ch_px as f32) * 0.80).round() as i32
                 };
-                let ox = rect.x0 as i32 + glyph.xmin.max(0);
+                let ox = if center_wide {
+                    rect.x0 as i32 + ((cw as i32 - gw) / 2)
+                } else {
+                    rect.x0 as i32 + glyph.xmin.max(0)
+                };
                 let oy = baseline_y - glyph.ymin - gh;
                 (ox, oy)
             };
@@ -1650,5 +1684,68 @@ mod tests {
             jm_dedup.has_nerd_glyphs(),
             "JuliaMono should receive a Nerd Font icon fallback"
         );
+    }
+
+    #[test]
+    fn test_fullwidth_fallback_ttf_and_bitmap() {
+        assert_eq!(get_glyph_8x16('\u{3000}'), [0x00; 16]);
+        assert_eq!(get_glyph_8x16('\u{FF21}'), get_glyph_8x16('A'));
+        assert_eq!(get_glyph_8x16('\u{FF41}'), get_glyph_8x16('a'));
+        assert_eq!(get_glyph_8x16('\u{FF10}'), get_glyph_8x16('0'));
+
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let jb_reg = manifest_dir.join(
+            "../../defaults/fonts/JetBrainsMonoNerdFontMono/JetBrainsMonoNerdFontMono-Regular.ttf",
+        );
+        if !jb_reg.is_file() {
+            return;
+        }
+        let mut jb = FbTtfFont::from_file(&jb_reg).expect("bundled JetBrainsMono loads");
+        let wide_rect = CellPixelRect {
+            x0: 0,
+            y0: 0,
+            x1: 32,
+            y1: 32,
+        };
+
+        // Fullwidth 'Ａ' (U+FF21) should render via ASCII fallback centered in the 2-cell rect.
+        let mut pixels = 0usize;
+        let mut min_x = u32::MAX;
+        let mut max_x = 0u32;
+        assert!(
+            jb.draw_glyph('\u{FF21}', wide_rect, false, false, false, |px, _, a| {
+                if a > 0 {
+                    pixels += 1;
+                    min_x = min_x.min(px);
+                    max_x = max_x.max(px);
+                }
+            })
+        );
+        assert!(pixels > 0, "Expected fullwidth 'Ａ' fallback to rasterize");
+        assert!(
+            min_x > 2 && max_x < 30,
+            "Expected fullwidth 'Ａ' to be horizontally centered in 32px rect (got {min_x}..={max_x})"
+        );
+
+        // Fullwidth ideographic space (U+3000) should render blank unless underlined.
+        let mut space_pixels = 0usize;
+        assert!(
+            jb.draw_glyph('\u{3000}', wide_rect, false, false, false, |_, _, a| {
+                if a > 0 {
+                    space_pixels += 1;
+                }
+            })
+        );
+        assert_eq!(space_pixels, 0);
+
+        let mut ul_pixels = 0usize;
+        assert!(
+            jb.draw_glyph('\u{3000}', wide_rect, false, false, true, |_, _, a| {
+                if a > 0 {
+                    ul_pixels += 1;
+                }
+            })
+        );
+        assert_eq!(ul_pixels, 32);
     }
 }
