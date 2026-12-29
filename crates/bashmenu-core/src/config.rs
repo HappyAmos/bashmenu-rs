@@ -490,6 +490,10 @@ impl BashMenuConfig {
                         theme.quantization
                     },
                     mode: user.mode.or(theme.mode),
+                    renderer: user
+                        .renderer
+                        .filter(|r| !r.trim().is_empty())
+                        .or(theme.renderer),
                 })
             }
             (Some(user), None) => {

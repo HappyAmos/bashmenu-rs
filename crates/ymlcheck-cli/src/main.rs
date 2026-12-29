@@ -234,6 +234,9 @@ const VALID_WALLPAPER_SCALINGS: &[&str] = &["cover", "stretch", "fit", "center",
 /// Valid wallpaper rendering modes in `WallpaperConfig`.
 const VALID_WALLPAPER_MODES: &[&str] = &["halfblock", "quarterblock", "quadrant", "auto"];
 
+/// Valid wallpaper renderer preferences in `WallpaperConfig`.
+const VALID_WALLPAPER_RENDERERS: &[&str] = &["pixel", "ansi", "auto"];
+
 /// Command-line argument configuration for the `ymlcheck` schema linter.
 #[derive(Parser, Debug)]
 #[command(
@@ -577,6 +580,19 @@ fn validate_theme_file(path: &Path) -> bool {
             }
         }
 
+        // Validate background wallpaper settings if configured
+        if let Some(wp) = theme.wallpaper_config() {
+            if let Some(ref renderer) = wp.renderer {
+                let r = renderer.trim().to_ascii_lowercase();
+                if !VALID_WALLPAPER_RENDERERS.contains(&r.as_str()) {
+                    errors.push(format!(
+                        "'{}.background.renderer': Unknown renderer '{}' (expected pixel, ansi, or auto)",
+                        name, renderer
+                    ));
+                }
+            }
+        }
+
         // Validate toast style if configured
         if let Some(toast) = &theme.toast {
             if let Some(style) = &toast.style {
@@ -912,6 +928,15 @@ fn validate_config_file(path: &Path) -> bool {
                 errors.push(format!(
                     "'settings.background.mode': unknown mode '{}'",
                     mode
+                ));
+            }
+        }
+        if let Some(ref renderer) = wp.renderer {
+            let r = renderer.trim().to_ascii_lowercase();
+            if !VALID_WALLPAPER_RENDERERS.contains(&r.as_str()) {
+                errors.push(format!(
+                    "'settings.background.renderer': unknown renderer '{}' (expected pixel, ansi, or auto)",
+                    renderer
                 ));
             }
         }

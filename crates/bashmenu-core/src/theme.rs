@@ -531,6 +531,16 @@ pub struct WallpaperConfig {
     /// Rendering mode (e.g. "halfblock", "quarterblock")
     #[serde(default)]
     pub mode: Option<String>,
+
+    /// Background renderer preference:
+    /// - `None` / `"auto"` / `"pixel"`: use full-pixel rendering (Kitty Graphics
+    ///   Protocol or `/dev/fb0 -i`) when supported by the terminal, falling back
+    ///   to ANSI character-cell rendering otherwise.
+    /// - `"ansi"`: lock this theme to ANSI character-cell block rendering even
+    ///   on full-pixel-capable terminals (preserves dither/halftone/scanline
+    ///   character aesthetics).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renderer: Option<String>,
 }
 
 impl Default for WallpaperConfig {
@@ -547,6 +557,7 @@ impl Default for WallpaperConfig {
             clustering: 0,
             quantization: 1,
             mode: Some("halfblock".to_string()),
+            renderer: None,
         }
     }
 }
@@ -578,8 +589,21 @@ impl WallpaperConfig {
         }
     }
 
+    /// Returns `true` when this wallpaper is explicitly locked to ANSI
+    /// character-cell rendering (`renderer: ansi`) rather than full-pixel
+    /// Kitty Graphics / `/dev/fb0 -i` mode.
+    pub fn prefers_ansi_renderer(&self) -> bool {
+        self.renderer
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|r| r.eq_ignore_ascii_case("ansi"))
+    }
+
     /// Resolves the background source for full-pixel backends (Kitty Graphics / `/dev/fb0 -i`).
     pub fn effective_pixel_mode_source(&self) -> BackgroundSource<'_> {
+        if self.prefers_ansi_renderer() {
+            return BackgroundSource::None;
+        }
         match self.effective_type() {
             BackgroundType::Solid => BackgroundSource::None,
             BackgroundType::Gradient => {
@@ -1308,5 +1332,70 @@ mod tests {
         assert!(picked.is_some());
         let (name, _) = picked.unwrap();
         assert_eq!(name, "dracula");
+    }
+
+    #[test]
+    fn test_wallpaper_renderer_preference() {
+        let mut cfg = WallpaperConfig {
+            enabled: true,
+            background_type: Some("gradient".to_string()),
+            gradient: Some(GradientConfig::default()),
+            ..WallpaperConfig::default()
+        };
+
+        // Default (None): full-pixel mode enabled
+        assert!(!cfg.prefers_ansi_renderer());
+        assert!(matches!(
+            cfg.effective_pixel_mode_source(),
+            BackgroundSource::Gradient(_)
+        ));
+        assert!(matches!(
+            cfg.effective_text_mode_source(),
+            BackgroundSource::Gradient(_)
+        ));
+
+        // Explicit "pixel" or "auto": full-pixel mode enabled
+        cfg.renderer = Some("pixel".to_string());
+        assert!(!cfg.prefers_ansi_renderer());
+        assert!(matches!(
+            cfg.effective_pixel_mode_source(),
+            BackgroundSource::Gradient(_)
+        ));
+        cfg.renderer = Some("auto".to_string());
+        assert!(!cfg.prefers_ansi_renderer());
+        assert!(matches!(
+            cfg.effective_pixel_mode_source(),
+            BackgroundSource::Gradient(_)
+        ));
+
+        // Locked to "ansi" (case/whitespace-insensitive): pixel mode suppressed, text mode intact
+        cfg.renderer = Some("  ANSI ".to_string());
+        assert!(cfg.prefers_ansi_renderer());
+        assert!(matches!(
+            cfg.effective_pixel_mode_source(),
+            BackgroundSource::None
+        ));
+        assert!(matches!(
+            cfg.effective_text_mode_source(),
+            BackgroundSource::Gradient(_)
+        ));
+
+        // Same for Image background
+        let img_cfg = WallpaperConfig {
+            enabled: true,
+            background_type: Some("image".to_string()),
+            image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
+            renderer: Some("ansi".to_string()),
+            ..WallpaperConfig::default()
+        };
+        assert!(img_cfg.prefers_ansi_renderer());
+        assert!(matches!(
+            img_cfg.effective_pixel_mode_source(),
+            BackgroundSource::None
+        ));
+        assert!(matches!(
+            img_cfg.effective_text_mode_source(),
+            BackgroundSource::Image("assets/wallpapers/alaska-mountain.png")
+        ));
     }
 }

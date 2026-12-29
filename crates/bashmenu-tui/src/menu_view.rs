@@ -4535,8 +4535,16 @@ impl MenuView {
 
         _vert_span_guard.finish(buf, &b);
 
-        // 8. Composite background wallpaper if active
-        if self.framebuffer_image_mode {
+        // 8. Composite background wallpaper if active.
+        // Themes locked to `renderer: ansi` bypass pixel-mode transparency
+        // (`Color::Reset`) so `WallpaperCompositor` composites ANSI block cells
+        // directly into the Ratatui buffer even on Kitty / `/dev/fb0 -i`.
+        let use_pixel_wallpaper = self.framebuffer_image_mode
+            && self
+                .wallpaper
+                .as_ref()
+                .is_some_and(|w| !w.config.prefers_ansi_renderer());
+        if use_pixel_wallpaper {
             let wp_active = self
                 .wallpaper
                 .as_ref()
@@ -4568,6 +4576,9 @@ impl MenuView {
                 crate::wallpaper::publish_frame_tints(&[]);
             }
         } else if let Some(compositor) = &mut self.wallpaper {
+            if self.framebuffer_image_mode {
+                crate::wallpaper::publish_frame_tints(&[]);
+            }
             compositor.color_tier = Some(self.styles.tier);
             if let Some(grid) = compositor.get_grid(
                 area.width as usize,
@@ -7927,7 +7938,7 @@ mod tests {
             image: Some("assets/wallpapers/alaska-mountain.png".to_string()),
             ..Default::default()
         };
-        let mut view_solid = MenuView::new(schema, styles.clone(), false, String::new());
+        let mut view_solid = MenuView::new(schema.clone(), styles.clone(), false, String::new());
         view_solid.set_framebuffer_image_mode(true);
         view_solid.set_wallpaper(Some(solid_cfg));
         let mut buf_solid = Buffer::empty(area);
@@ -7936,6 +7947,30 @@ mod tests {
             buf_solid[(0, 0)].bg,
             styles.background,
             "pixel-mode Solid must NOT leave Color::Reset holes even when image is preserved"
+        );
+
+        // 3. Gradient locked to `renderer: ansi` in pixel mode -> composites ANSI cells instead of Color::Reset
+        let ansi_grad_cfg = bashmenu_core::WallpaperConfig {
+            enabled: true,
+            background_type: Some("gradient".to_string()),
+            gradient: Some(bashmenu_core::GradientConfig::default()),
+            renderer: Some("ansi".to_string()),
+            ..Default::default()
+        };
+        let mut view_ansi = MenuView::new(schema, styles.clone(), false, String::new());
+        view_ansi.set_framebuffer_image_mode(true);
+        view_ansi.set_wallpaper(Some(ansi_grad_cfg));
+        let mut buf_ansi = Buffer::empty(area);
+        view_ansi.render(area, &mut buf_ansi);
+        assert_ne!(
+            buf_ansi[(0, 0)].bg,
+            Color::Reset,
+            "renderer: ansi must bypass pixel-mode Color::Reset transparency and composite ANSI cells"
+        );
+        assert_ne!(
+            buf_ansi[(0, 0)].bg,
+            styles.background,
+            "renderer: ansi must actually composite the gradient into the buffer"
         );
     }
 

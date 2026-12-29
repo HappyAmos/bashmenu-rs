@@ -3279,6 +3279,17 @@ fn main() -> Result<()> {
                                 }
                                 KeyCode::Backspace => {
                                     if state.current_selected_token().is_some_and(|tok| {
+                                        matches!(tok.kind, TokenKind::WallpaperRenderer)
+                                    }) {
+                                        if let Some(msg) = state.reset_selected_token_to_default() {
+                                            toast_rack.add(ToastNotification {
+                                                title: Some("Theme Editor".to_string()),
+                                                message: msg,
+                                                severity: ToastSeverity::Information,
+                                                timeout_secs: 2.0,
+                                            });
+                                        }
+                                    } else if state.current_selected_token().is_some_and(|tok| {
                                         matches!(
                                             tok.kind,
                                             TokenKind::BackgroundType
@@ -3416,6 +3427,11 @@ fn adjust_tint_stepper_token(
             state.adjust_tint_opacity(id, delta);
             true
         }
+        // `+`/`-` toggles the binary Full Pixel <-> ANSI switch.
+        TokenKind::WallpaperRenderer => {
+            state.toggle_wallpaper_renderer();
+            true
+        }
         TokenKind::WidgetPluginAttr { plugin_id, attr } if token.is_tint_opacity_stepper() => {
             state.adjust_widget_plugin_tint(plugin_id, attr, delta);
             true
@@ -3508,6 +3524,9 @@ fn open_selected_token_picker(state: &mut ThemeEditorState, active_modal: &mut A
         }
         TokenKind::BackgroundType => {
             state.cycle_background_type();
+        }
+        TokenKind::WallpaperRenderer => {
+            state.toggle_wallpaper_renderer();
         }
         TokenKind::WallpaperImage
         | TokenKind::WallpaperOpacity
