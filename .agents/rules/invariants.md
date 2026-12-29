@@ -145,6 +145,9 @@
   `TextInput` exempted).
   Live help/status gutter tinting must cover all outer border edges (left,
   right, bottom) to match `themeedit` preview.
+  `wrap_styled_spans()` must preserve intentional leading whitespace on line 0
+  (only trim leading spaces on wrapped continuation lines, `!lines.is_empty()`)
+  so aligned plugin output (e.g., calendars) is never shifted left.
 - **Child-Menu Parity & Arrow Navigation:** Inline submenus, linked external
   menus (`type: menu`/`{menu:...}`), and notebooks share
   `MenuView::is_child_menu_item` (excluding dividers) for both `»`/`«` chevrons
@@ -186,6 +189,10 @@
   viewport position across Edit→Save→View; `TextInput`
   cursor matches fg; Unicode-safe editing + clipboard; toasts bottom-right
   (`▌`, dismiss on timeout/click, never run empty commands).
+  When adding or editing modal footer hints, verify all tokens fit inside
+  `window_w - 2*pad - 2` across the footer's row budget (keeping Rust width
+  constants in lockstep with `defaults/layouts/modal-*.html`) and guard with a
+  render test so trailing hints (`Esc:Cancel`) are never silently dropped.
 - **Scroll Clamping:** Clamp `ScrollDown` to `max_scroll` (and `ScrollUp` via
   `saturating_sub`) in input handlers—never accumulate unclamped scroll offsets
   that only clamp during `render()`. Coalesce queued mouse-scroll bursts via
@@ -261,6 +268,9 @@
   `defaults/scripts/*.sh` and `defaults/plugins/*/*.sh` to drive its interactive
   dependency wizard. Install user tools to `$HOME/.local/bin`. Wrap Markdown
   prose to <=80 cols and leave blank lines around `---` horizontal rules.
+  Keep built-in `<object>` widgets (`clock`, `banner`, `plugin`), `<widget>`,
+  and bundled plugin docs centralized in `assets/docs/widgets.md` (link from
+  `layouts.md` and `plugins-and-scripts.md` instead of duplicating).
 - **Units Standard:** All weights, measurements, and temperatures default to
   **`metric`** (`°C`, `km/h`, etc.), resolving in order:
   `CLI flag > BASHMENU_UNITS > bashmenu.yml user.units > locale inference (LC_ALL/LC_MEASUREMENT/LANG territory US/LR/MM -> imperial) > metric`.
