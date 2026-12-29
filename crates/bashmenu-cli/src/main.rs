@@ -381,6 +381,14 @@ struct Cli {
     /// Start calendar weeks on Monday in `--date-picker` / `--datetime-picker` (default: Sunday)
     #[arg(long = "monday-first")]
     picker_monday_first: bool,
+
+    /// Fill leading/trailing calendar slots with dimmed adjacent-month dates in `--date-picker` / `--datetime-picker` (default: enabled)
+    #[arg(long = "adjacent-days", conflicts_with = "picker_no_adjacent_days")]
+    picker_adjacent_days: bool,
+
+    /// Leave leading/trailing calendar slots blank in `--date-picker` / `--datetime-picker`
+    #[arg(long = "no-adjacent-days", conflicts_with = "picker_adjacent_days")]
+    picker_no_adjacent_days: bool,
 }
 
 /// Detected installation provenance recorded by `install.sh` in `.install-meta`.
@@ -1754,7 +1762,9 @@ fn main() -> Result<()> {
     } else if cli.date_picker {
         ActiveModal::DatePicker(
             None,
-            DatePickerModal::new("Select Date").with_first_weekday(first_weekday),
+            DatePickerModal::new("Select Date")
+                .with_first_weekday(first_weekday)
+                .with_adjacent_days(!cli.picker_no_adjacent_days),
         )
     } else if cli.time_picker {
         ActiveModal::TimePicker(
@@ -1768,6 +1778,7 @@ fn main() -> Result<()> {
             None,
             DateTimePickerModal::new("Select Date & Time")
                 .with_first_weekday(first_weekday)
+                .with_adjacent_days(!cli.picker_no_adjacent_days)
                 .with_24h(cli.picker_24h)
                 .with_seconds(cli.picker_seconds),
         )
@@ -6573,7 +6584,9 @@ fn main() -> Result<()> {
                                 active_modal = match dt_spec.kind {
                                     DateTimePickerKind::Date => ActiveModal::DatePicker(
                                         Some(item),
-                                        DatePickerModal::new(title).with_first_weekday(fw),
+                                        DatePickerModal::new(title)
+                                            .with_first_weekday(fw)
+                                            .with_adjacent_days(dt_spec.show_adjacent_days),
                                     ),
                                     DateTimePickerKind::Time => ActiveModal::TimePicker(
                                         Some(item),
@@ -6585,6 +6598,7 @@ fn main() -> Result<()> {
                                         Some(item),
                                         DateTimePickerModal::new(title)
                                             .with_first_weekday(fw)
+                                            .with_adjacent_days(dt_spec.show_adjacent_days)
                                             .with_24h(dt_spec.use_24h)
                                             .with_seconds(dt_spec.show_seconds),
                                     ),

@@ -3183,6 +3183,8 @@ pub struct DateTimePickerSpec {
     pub show_seconds: bool,
     /// When `true`, start calendar weeks on Monday (defaults to `false` = Sunday).
     pub monday_first: bool,
+    /// When `true`, fill leading/trailing empty calendar slots with dimmed prev/next-month dates (defaults to `true`).
+    pub show_adjacent_days: bool,
     /// When `true`, skip POSIX shell quoting during substitution.
     pub is_raw: bool,
 }
@@ -3203,7 +3205,7 @@ fn is_escaped_open_brace(text: &str, brace_pos: usize) -> bool {
     preceding % 2 == 1
 }
 
-/// Parses optional colon-delimited flags (`:24h`, `:12h`, `:seconds`/`:sec`, `:mon`/`:sun`, `:raw`)
+/// Parses optional colon-delimited flags (`:24h`, `:12h`, `:seconds`/`:sec`, `:mon`/`:sun`, `:adjacent`/`:no-adjacent`, `:raw`)
 /// from a date/time picker macro specification.
 fn parse_datetime_picker_flags(kind: DateTimePickerKind, spec: Option<&str>) -> DateTimePickerSpec {
     let mut out = DateTimePickerSpec {
@@ -3211,6 +3213,7 @@ fn parse_datetime_picker_flags(kind: DateTimePickerKind, spec: Option<&str>) -> 
         use_24h: false,
         show_seconds: false,
         monday_first: false,
+        show_adjacent_days: true,
         is_raw: false,
     };
     if let Some(raw) = spec {
@@ -3221,6 +3224,8 @@ fn parse_datetime_picker_flags(kind: DateTimePickerKind, spec: Option<&str>) -> 
                 "seconds" | "sec" | "s" => out.show_seconds = true,
                 "mon" | "monday" => out.monday_first = true,
                 "sun" | "sunday" => out.monday_first = false,
+                "adjacent" | "adj" => out.show_adjacent_days = true,
+                "no-adjacent" | "no-adj" | "noadjacent" | "noadj" => out.show_adjacent_days = false,
                 "raw" => out.is_raw = true,
                 _ => {}
             }
@@ -5210,7 +5215,29 @@ Body: {var:title} | {var:width}x{var:height} | {var:refresh}s | {var:refresh_act
         let s1 = extract_datetime_picker_spec("echo {date_picker:mon}").unwrap();
         assert_eq!(s1.kind, DateTimePickerKind::Date);
         assert!(s1.monday_first);
+        assert!(s1.show_adjacent_days);
         assert!(!s1.use_24h);
+
+        let s1_noadj = extract_datetime_picker_spec("echo {date_picker:NO-ADJACENT}").unwrap();
+        assert_eq!(s1_noadj.kind, DateTimePickerKind::Date);
+        assert!(!s1_noadj.show_adjacent_days);
+
+        let s1_noadj2 = extract_datetime_picker_spec("echo {date_picker:noadj}").unwrap();
+        assert!(!s1_noadj2.show_adjacent_days);
+
+        let s1_adj =
+            extract_datetime_picker_spec("echo {datetime_picker:no-adj:adjacent}").unwrap();
+        assert_eq!(s1_adj.kind, DateTimePickerKind::DateTime);
+        assert!(s1_adj.show_adjacent_days);
+
+        assert_eq!(
+            apply_datetime_picker_macros(
+                "echo {date_picker:no-adjacent}",
+                DateTimePickerKind::Date,
+                "2026-12-28"
+            ),
+            "echo '2026-12-28'"
+        );
 
         let s2 = extract_datetime_picker_spec("echo {time_picker:24h:seconds}").unwrap();
         assert_eq!(s2.kind, DateTimePickerKind::Time);

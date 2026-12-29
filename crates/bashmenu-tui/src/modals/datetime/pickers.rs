@@ -11,11 +11,11 @@ use super::math::{DateValue, FirstWeekday, TimeValue};
 use super::time_widget::{TimeEvent, TimeWidget};
 use crate::style::ResolvedThemeStyles;
 
-const DATE_PICKER_W: u16 = 38;
+const DATE_PICKER_W: u16 = 50;
 const DATE_PICKER_H: u16 = 16;
 const TIME_PICKER_W: u16 = 40;
 const TIME_PICKER_H: u16 = 13;
-const DATETIME_PICKER_W: u16 = 60;
+const DATETIME_PICKER_W: u16 = 64;
 const DATETIME_PICKER_H: u16 = 17;
 
 /// Shared result action for [`DatePickerModal`], [`TimePickerModal`], and [`DateTimePickerModal`].
@@ -97,8 +97,9 @@ impl DatePickerModal {
         Self {
             title: title.into(),
             calendar: CalendarWidget::today(),
-            footer: "Arrows:Day  [/]:Month  {/}:Year  t:Today  w:Mon/Sun  Enter:OK  Esc:Cancel"
-                .to_string(),
+            footer:
+                "Arrows:Day  [/]:Month  {/}:Year  t:Today  w:Mon/Sun  o:Adj  Enter:OK  Esc:Cancel"
+                    .to_string(),
         }
     }
 
@@ -111,6 +112,12 @@ impl DatePickerModal {
     /// Configures the first weekday (`Sunday` or `Monday`).
     pub fn with_first_weekday(mut self, first: FirstWeekday) -> Self {
         self.calendar = self.calendar.with_first_weekday(first);
+        self
+    }
+
+    /// Configures whether dimmed previous/next-month dates fill leading/trailing grid slots.
+    pub fn with_adjacent_days(mut self, show: bool) -> Self {
+        self.calendar = self.calendar.with_adjacent_days(show);
         self
     }
 
@@ -364,7 +371,7 @@ impl DateTimePickerModal {
             time,
             focus: DateTimeFocus::Date,
             footer:
-                "Tab:Switch  Arrows:Adjust  t:Today  n:Now  f:12h/24h  s:Sec  w:Mon/Sun  Enter:OK  Esc:Cancel"
+                "Tab:Switch  Arrows:Adjust  t:Today  n:Now  f:12h/24h  s:Sec  w:Mon/Sun  o:Adj  Enter:OK  Esc:Cancel"
                     .to_string(),
         }
     }
@@ -396,6 +403,12 @@ impl DateTimePickerModal {
     /// Configures the first weekday (`Sunday` or `Monday`).
     pub fn with_first_weekday(mut self, first: FirstWeekday) -> Self {
         self.calendar = self.calendar.with_first_weekday(first);
+        self
+    }
+
+    /// Configures whether dimmed previous/next-month dates fill leading/trailing grid slots.
+    pub fn with_adjacent_days(mut self, show: bool) -> Self {
+        self.calendar = self.calendar.with_adjacent_days(show);
         self
     }
 
@@ -460,6 +473,10 @@ impl DateTimePickerModal {
                 return DateTimePickerAction::None;
             }
             KeyCode::Char('w') | KeyCode::Char('W') => {
+                let _ = self.calendar.handle_key(code, modifiers);
+                return DateTimePickerAction::None;
+            }
+            KeyCode::Char('o') | KeyCode::Char('O') => {
                 let _ = self.calendar.handle_key(code, modifiers);
                 return DateTimePickerAction::None;
             }
@@ -607,5 +624,69 @@ mod tests {
         };
         modal.handle_mouse(click_time, area);
         assert_eq!(modal.focus, DateTimeFocus::Time);
+
+        // 'o' toggles adjacent days globally even while focus is on the Time panel
+        assert!(modal.calendar.show_adjacent_days);
+        modal.handle_key(KeyCode::Char('o'), KeyModifiers::NONE);
+        assert!(!modal.calendar.show_adjacent_days);
+    }
+
+    #[test]
+    fn date_and_datetime_picker_footers_render_without_dropping_tokens() {
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 80, 24);
+
+        let dp = DatePickerModal::new("Pick Date");
+        let mut buf_dp = Buffer::empty(area);
+        dp.render(area, &styles, &mut buf_dp);
+        let dp_text: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf_dp[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for tok in [
+            "Arrows:Day",
+            "t:Today",
+            "w:Mon/Sun",
+            "o:Adj",
+            "Enter:OK",
+            "Esc:Cancel",
+        ] {
+            assert!(
+                dp_text.contains(tok),
+                "DatePickerModal footer dropped token '{tok}':\n{dp_text}"
+            );
+        }
+
+        let dtp = DateTimePickerModal::new("Pick Date & Time");
+        let mut buf_dtp = Buffer::empty(area);
+        dtp.render(area, &styles, &mut buf_dtp);
+        let dtp_text: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf_dtp[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for tok in [
+            "Tab:Switch",
+            "t:Today",
+            "n:Now",
+            "f:12h/24h",
+            "s:Sec",
+            "w:Mon/Sun",
+            "o:Adj",
+            "Enter:OK",
+            "Esc:Cancel",
+        ] {
+            assert!(
+                dtp_text.contains(tok),
+                "DateTimePickerModal footer dropped token '{tok}':\n{dtp_text}"
+            );
+        }
     }
 }

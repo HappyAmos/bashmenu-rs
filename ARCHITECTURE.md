@@ -258,8 +258,9 @@ bashmenu-rs/
   suspension (including `kitty_console` via `kitty_fb_console.rs`), config
   bundle `--export`/`--import`, standalone `--imarkdown`/`--imh`,
   `--calc`/`--calculator`, `--clock`, `--date-picker`, `--time-picker`,
-  `--datetime-picker` (with `--24h`, `--seconds`, `--monday-first`, rendering on
-  `/dev/tty` or `stderr` for clean stdout capture), `-i`/`--image`,
+  `--datetime-picker` (with `--24h`, `--seconds`, `--monday-first`,
+  `--adjacent-days`/`--no-adjacent-days`, rendering on `/dev/tty` or `stderr`
+  for clean stdout capture), `-i`/`--image`,
   `-l`/`--locale`,
   `--no-config`, `-N`/`--no-save`, and in-place `--update`
   (`--weekly`/`--stable`, `--nightly`, `--testing`, `--update-version`,

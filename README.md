@@ -310,8 +310,10 @@ selected_dt=$(bm --datetime-picker)
 ```
 
 The built-in date/time pickers (`--date-picker`, `--time-picker`,
-`--datetime-picker`, plus `--24h`, `--seconds`, and `--monday-first`) default
-to 12-hour AM/PM (`hh:mm AM/PM`), Sunday-first weeks, and no seconds. They draw
+`--datetime-picker`, plus `--24h`, `--seconds`, `--monday-first`,
+`--adjacent-days`, and `--no-adjacent-days`) default to 12-hour AM/PM
+(`hh:mm AM/PM`), Sunday-first weeks, no seconds, and dimmed adjacent-month
+dates (toggle live with `o`; click to jump). They draw
 the TUI on `/dev/tty` (falling back to `stderr`) so command substitution
 captures clean stdout with no ANSI escape codes, and exit `1` on cancel. Use
 `{date_picker}`, `{time_picker}`, or `{datetime_picker}` in `.mnu` items.

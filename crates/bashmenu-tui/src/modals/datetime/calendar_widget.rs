@@ -34,8 +34,8 @@ struct CalendarHitCache {
     prev_month_rect: Option<Rect>,
     /// Click target for the `>` next-month arrow.
     next_month_rect: Option<Rect>,
-    /// Click targets for each rendered day cell `(rect, day_of_month)`.
-    day_rects: Vec<(Rect, u32)>,
+    /// Click targets for each rendered day cell `(rect, date)`.
+    day_rects: Vec<(Rect, DateValue)>,
 }
 
 /// Interactive monthly calendar grid widget.
@@ -47,6 +47,8 @@ pub struct CalendarWidget {
     pub today: DateValue,
     /// First day of the week (`Sunday` or `Monday`).
     pub first_weekday: FirstWeekday,
+    /// Whether to display dimmed previous/next-month dates in leading/trailing empty slots.
+    pub show_adjacent_days: bool,
     /// Whether this widget currently owns keyboard focus.
     pub focused: bool,
     /// Cached click regions from the most recent `render()` call.
@@ -60,6 +62,7 @@ impl CalendarWidget {
             selected: initial,
             today: DateValue::today(),
             first_weekday: FirstWeekday::Sunday,
+            show_adjacent_days: true,
             focused: true,
             hit_cache: RefCell::new(CalendarHitCache::default()),
         }
@@ -72,6 +75,7 @@ impl CalendarWidget {
             selected: today,
             today,
             first_weekday: FirstWeekday::Sunday,
+            show_adjacent_days: true,
             focused: true,
             hit_cache: RefCell::new(CalendarHitCache::default()),
         }
@@ -80,6 +84,12 @@ impl CalendarWidget {
     /// Sets the first day of the week (`Sunday` or `Monday`).
     pub fn with_first_weekday(mut self, first: FirstWeekday) -> Self {
         self.first_weekday = first;
+        self
+    }
+
+    /// Sets whether dimmed previous/next-month dates fill leading/trailing empty grid slots.
+    pub fn with_adjacent_days(mut self, show: bool) -> Self {
+        self.show_adjacent_days = show;
         self
     }
 
@@ -146,6 +156,10 @@ impl CalendarWidget {
                 self.first_weekday = self.first_weekday.toggle();
                 CalendarEvent::Changed
             }
+            KeyCode::Char('o') | KeyCode::Char('O') => {
+                self.show_adjacent_days = !self.show_adjacent_days;
+                CalendarEvent::Changed
+            }
             KeyCode::Home => {
                 self.selected = DateValue::new(self.selected.year, self.selected.month, 1);
                 CalendarEvent::Changed
@@ -182,10 +196,9 @@ impl CalendarWidget {
                         return CalendarEvent::Changed;
                     }
                 }
-                for &(r, day) in &cache.day_rects {
+                for &(r, date) in &cache.day_rects {
                     if rect_contains(r, col, row) {
-                        self.selected =
-                            DateValue::new(self.selected.year, self.selected.month, day);
+                        self.selected = date;
                         return CalendarEvent::Changed;
                     }
                 }
@@ -279,12 +292,49 @@ impl CalendarWidget {
         }
         y += 1;
 
-        // Rows 2..8: 6-row day grid
+        // Rows 2..8: 4..6-row day grid (optionally filling leading/trailing slots with dimmed adjacent-month days)
         let offset = first_day_offset(self.selected.year, self.selected.month, self.first_weekday);
         let dim = days_in_month(self.selected.year, self.selected.month);
+        let total_cells = (offset + dim).div_ceil(7) * 7;
 
-        for day in 1..=dim {
-            let slot = offset + (day - 1);
+        // Guard 0001-01 and 9999-12 so adjacent-month spillover never underflows/overflows DateValue bounds.
+        let prev_ym = if self.selected.year == 1 && self.selected.month == 1 {
+            None
+        } else if self.selected.month == 1 {
+            Some((self.selected.year - 1, 12u32))
+        } else {
+            Some((self.selected.year, self.selected.month - 1))
+        };
+        let next_ym = if self.selected.year == 9999 && self.selected.month == 12 {
+            None
+        } else if self.selected.month == 12 {
+            Some((self.selected.year + 1, 1u32))
+        } else {
+            Some((self.selected.year, self.selected.month + 1))
+        };
+
+        fn draw_adjacent_day(
+            buf: &mut Buffer,
+            cache: &mut CalendarHitCache,
+            styles: &ResolvedThemeStyles,
+            today: DateValue,
+            cx: u16,
+            cy: u16,
+            date: DateValue,
+        ) {
+            let adj_style = if date == today {
+                styles
+                    .help_text
+                    .add_modifier(Modifier::DIM | Modifier::UNDERLINED)
+            } else {
+                styles.help_text.add_modifier(Modifier::DIM)
+            };
+            let label = format!("{:2}", date.day);
+            buf.set_string(cx, cy, &label, adj_style);
+            cache.day_rects.push((Rect::new(cx, cy, 2, 1), date));
+        }
+
+        for slot in 0..total_cells {
             let row_idx = (slot / 7) as u16;
             let col_idx = (slot % 7) as u16;
             let cy = y + row_idx;
@@ -292,30 +342,79 @@ impl CalendarWidget {
                 break;
             }
             let cx = start_x + col_idx * 3;
-            let is_selected = day == self.selected.day;
-            let is_today = self.selected.year == self.today.year
-                && self.selected.month == self.today.month
-                && day == self.today.day;
 
-            let cell_style = if is_selected {
-                if self.focused {
-                    styles.highlight.add_modifier(Modifier::BOLD)
-                } else {
+            if slot < offset {
+                if !self.show_adjacent_days {
+                    continue;
+                }
+                if let Some((py, pm)) = prev_ym {
+                    let prev_dim = days_in_month(py, pm);
+                    // Map slot 0..offset onto the final `offset` days of the previous month.
+                    let day = prev_dim - (offset - 1 - slot);
+                    draw_adjacent_day(
+                        buf,
+                        &mut cache,
+                        styles,
+                        self.today,
+                        cx,
+                        cy,
+                        DateValue {
+                            year: py,
+                            month: pm,
+                            day,
+                        },
+                    );
+                }
+            } else if slot < offset + dim {
+                let day = slot - offset + 1;
+                let date = DateValue {
+                    year: self.selected.year,
+                    month: self.selected.month,
+                    day,
+                };
+                let is_selected = day == self.selected.day;
+                let is_today = date == self.today;
+
+                let cell_style = if is_selected {
+                    if self.focused {
+                        styles.highlight.add_modifier(Modifier::BOLD)
+                    } else {
+                        styles
+                            .accent
+                            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+                    }
+                } else if is_today {
                     styles
                         .accent
-                        .add_modifier(Modifier::BOLD | Modifier::REVERSED)
-                }
-            } else if is_today {
-                styles
-                    .accent
-                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-            } else {
-                styles.text
-            };
+                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                } else {
+                    styles.text
+                };
 
-            let label = format!("{:2}", day);
-            buf.set_string(cx, cy, &label, cell_style);
-            cache.day_rects.push((Rect::new(cx, cy, 2, 1), day));
+                let label = format!("{:2}", day);
+                buf.set_string(cx, cy, &label, cell_style);
+                cache.day_rects.push((Rect::new(cx, cy, 2, 1), date));
+            } else {
+                if !self.show_adjacent_days {
+                    continue;
+                }
+                if let Some((ny, nm)) = next_ym {
+                    let day = slot - (offset + dim) + 1;
+                    draw_adjacent_day(
+                        buf,
+                        &mut cache,
+                        styles,
+                        self.today,
+                        cx,
+                        cy,
+                        DateValue {
+                            year: ny,
+                            month: nm,
+                            day,
+                        },
+                    );
+                }
+            }
         }
     }
 }
@@ -386,5 +485,104 @@ mod tests {
         assert_eq!(ev, CalendarEvent::Changed);
         assert_eq!(cal.selected.month, 1);
         assert_eq!(cal.selected.year, 2027);
+    }
+
+    #[test]
+    fn calendar_widget_adjacent_days_render_click_and_toggle() {
+        let mut cal = CalendarWidget::new(DateValue::new(2026, 12, 28));
+        assert!(cal.show_adjacent_days);
+        let styles = ResolvedThemeStyles::default();
+        let area = Rect::new(0, 0, 24, 9);
+        let mut buf = Buffer::empty(area);
+        cal.render(area, &mut buf, &styles);
+
+        // Dec 2026 (Sun-first) has Nov 29..30 leading and Jan 1..2 trailing (35 cells total).
+        let rects = cal.hit_cache.borrow().day_rects.clone();
+        assert_eq!(rects.len(), 35);
+        assert_eq!(rects[0].1, DateValue::new(2026, 11, 29));
+        assert_eq!(rects[1].1, DateValue::new(2026, 11, 30));
+        assert_eq!(rects[2].1, DateValue::new(2026, 12, 1));
+        assert_eq!(rects[33].1, DateValue::new(2027, 1, 1));
+        assert_eq!(rects[34].1, DateValue::new(2027, 1, 2));
+
+        // Clicking leading Nov 29, 2026 jumps directly to that date.
+        let nov29_rect = rects[0].0;
+        let ev_prev = cal.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: nov29_rect.x,
+            row: nov29_rect.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(ev_prev, CalendarEvent::Changed);
+        assert_eq!(cal.selected, DateValue::new(2026, 11, 29));
+
+        // Reset to Dec 2026 and click trailing Jan 2, 2027.
+        cal.selected = DateValue::new(2026, 12, 28);
+        cal.render(area, &mut buf, &styles);
+        let jan2_rect = cal.hit_cache.borrow().day_rects[34].0;
+        let ev = cal.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: jan2_rect.x,
+            row: jan2_rect.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(ev, CalendarEvent::Changed);
+        assert_eq!(cal.selected, DateValue::new(2027, 1, 2));
+
+        // Pressing 'o' / 'O' toggles adjacent days; Ctrl+O is ignored.
+        assert_eq!(
+            cal.handle_key(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            CalendarEvent::None
+        );
+        assert!(cal.show_adjacent_days);
+        assert_eq!(
+            cal.handle_key(KeyCode::Char('o'), KeyModifiers::NONE),
+            CalendarEvent::Changed
+        );
+        assert!(!cal.show_adjacent_days);
+        let mut buf2 = Buffer::empty(area);
+        cal.render(area, &mut buf2, &styles);
+        assert_eq!(cal.hit_cache.borrow().day_rects.len(), 31);
+        assert_eq!(
+            cal.handle_key(KeyCode::Char('O'), KeyModifiers::NONE),
+            CalendarEvent::Changed
+        );
+        assert!(cal.show_adjacent_days);
+
+        // Leap-year March 2024 (Sun-first) includes Feb 29, 2024 in leading row,
+        // and when `today` falls on an adjacent day it renders with DIM | UNDERLINED.
+        let mut leap_cal = CalendarWidget::new(DateValue::new(2024, 3, 15));
+        leap_cal.today = DateValue::new(2024, 2, 29);
+        let mut buf_leap = Buffer::empty(area);
+        leap_cal.render(area, &mut buf_leap, &styles);
+        let feb29_entry = leap_cal
+            .hit_cache
+            .borrow()
+            .day_rects
+            .iter()
+            .copied()
+            .find(|(_, d)| *d == DateValue::new(2024, 2, 29))
+            .expect("March 2024 leading row should contain Feb 29, 2024");
+        let feb29_mod = buf_leap[(feb29_entry.0.x, feb29_entry.0.y)].modifier;
+        assert!(feb29_mod.contains(Modifier::DIM | Modifier::UNDERLINED));
+
+        // Year boundaries 0001-01 and 9999-12 never emit out-of-range prev/next dates.
+        let min_cal = CalendarWidget::new(DateValue::new(1, 1, 1));
+        let mut buf_min = Buffer::empty(area);
+        min_cal.render(area, &mut buf_min, &styles);
+        let min_rects = min_cal.hit_cache.borrow().day_rects.clone();
+        assert_eq!(min_rects.len(), 34);
+        assert!(min_rects
+            .iter()
+            .all(|(_, d)| d.year == 1 && (d.month == 1 || d.month == 2)));
+
+        let max_cal = CalendarWidget::new(DateValue::new(9999, 12, 31));
+        let mut buf_max = Buffer::empty(area);
+        max_cal.render(area, &mut buf_max, &styles);
+        let max_rects = max_cal.hit_cache.borrow().day_rects.clone();
+        assert_eq!(max_rects.len(), 34);
+        assert!(max_rects
+            .iter()
+            .all(|(_, d)| d.year == 9999 && (d.month == 11 || d.month == 12)));
     }
 }

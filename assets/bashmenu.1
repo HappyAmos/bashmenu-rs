@@ -25,6 +25,7 @@ bashmenu \- lightweight Ratatui TUI menu engine and settings manager
 [\fB\-\-24h\fR]
 [\fB\-\-seconds\fR]
 [\fB\-\-monday\-first\fR]
+[\fB\-\-adjacent\-days\fR|\fB\-\-no\-adjacent\-days\fR]
 .br
 .B bashmenu
 \fB\-\-update\fR
@@ -1033,7 +1034,10 @@ Launch the modular calendar and time spinner pickers standalone with
 \fBbashmenu \-\-date\-picker\fR (\fIYYYY\-MM\-DD\fR),
 \fBbashmenu \-\-time\-picker\fR (default 12-hour \fIhh:mm AM/PM\fR), or
 \fBbashmenu \-\-datetime\-picker\fR (\fIYYYY\-MM\-DD <time>\fR), plus optional
-\fB\-\-24h\fR, \fB\-\-seconds\fR, and \fB\-\-monday\-first\fR flags. Standalone
+\fB\-\-24h\fR, \fB\-\-seconds\fR, \fB\-\-monday\-first\fR,
+\fB\-\-adjacent\-days\fR (default on), and \fB\-\-no\-adjacent\-days\fR flags.
+Press \fBo\fR (\fBo:Adj\fR) to toggle dimmed adjacent-month dates live
+(clicking one jumps to that date). Standalone
 pickers draw the TUI on \fI/dev/tty\fR (falling back to \fIstderr\fR) so
 command substitution captures clean stdout with no ANSI escape codes, exit
 \fB0\fR on confirm, and exit \fB1\fR on cancel. Customize their HTML templates
@@ -1248,7 +1252,9 @@ substitutes the selected value (POSIX single-quote escaped by default; escape
 literally with doubled braces such as \fI{{date_picker}}\fR). Optional
 colon-delimited modifiers: \fB:24h\fR (\fB:24\fR), \fB:12h\fR (\fB:12\fR),
 \fB:seconds\fR (\fB:sec\fR, \fB:s\fR), \fB:mon\fR (\fB:monday\fR),
-\fB:sun\fR (\fB:sunday\fR), and \fB:raw\fR (disable shell quoting).
+\fB:sun\fR (\fB:sunday\fR), \fB:adjacent\fR (\fB:adj\fR, default),
+\fB:no\-adjacent\fR (\fB:no\-adj\fR, \fB:noadjacent\fR, \fB:noadj\fR), and
+\fB:raw\fR (disable shell quoting).
 .SS Path Modifiers for Pickers
 Pickers support suffix modifiers to extract subcomponents of the chosen path prior to shell execution:
 .TP

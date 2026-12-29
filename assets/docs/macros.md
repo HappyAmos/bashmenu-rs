@@ -33,17 +33,18 @@ are passed directly without shell quoting.
 | `{file_picker_new}` / `{file_picker:new}` | File chooser that lets you create **new files** by pressing `n` or `N`. | `title`, `start_dir`, `:path:<dir>` |
 | `{dir_picker}` | Opens a visual directory chooser dialog. | `title`, `start_dir`, `:path:<dir>`, `:raw` |
 | `{dir_picker_new}` / `{dir_picker:new}` | Directory chooser that lets you create **new folders** by pressing `n` or `N`. | `title`, `start_dir`, `:path:<dir>` |
-| `{date_picker}` | Opens the modular calendar date picker (`YYYY-MM-DD`). | `:mon`/`:sun`, `:raw` |
+| `{date_picker}` | Opens the modular calendar date picker (`YYYY-MM-DD`). | `:mon`/`:sun`, `:adjacent`/`:no-adjacent`, `:raw` |
 | `{time_picker}` | Opens the modular time spinner (default 12h `hh:mm AM/PM`). | `:24h`/`:12h`, `:seconds`/`:sec`/`:s`, `:raw` |
-| `{datetime_picker}` | Opens the combined calendar + time picker (`YYYY-MM-DD <time>`). | `:24h`/`:12h`, `:seconds`/`:sec`/`:s`, `:mon`/`:sun`, `:raw` |
+| `{datetime_picker}` | Opens the combined calendar + time picker (`YYYY-MM-DD <time>`). | `:24h`/`:12h`, `:seconds`/`:sec`/`:s`, `:mon`/`:sun`, `:adjacent`/`:no-adjacent`, `:raw` |
 
 <a id="datetime-picker-modifiers"></a>
 ### Date & Time Picker Modifiers
 
 `{date_picker}`, `{time_picker}`, and `{datetime_picker}` accept optional
 colon-delimited flags in any order. Defaults are 12-hour AM/PM
-(`hh:mm AM/PM`), Sunday-first weeks, no seconds, and POSIX single-quote shell
-escaping (escaped double braces such as `{{date_picker}}` remain literal):
+(`hh:mm AM/PM`), Sunday-first weeks, no seconds, dimmed adjacent-month dates
+enabled (toggle live with `o`), and POSIX single-quote shell escaping (escaped
+double braces such as `{{date_picker}}` remain literal):
 
 | Modifier | Aliases | Effect |
 | :--- | :--- | :--- |
@@ -52,6 +53,8 @@ escaping (escaped double braces such as `{{date_picker}}` remain literal):
 | `:seconds` | `:sec`, `:s` | Show the seconds column initially (`:SS`). |
 | `:mon` | `:monday` | Start calendar weeks on Monday. |
 | `:sun` | `:sunday` | Start calendar weeks on Sunday (default). |
+| `:adjacent` | `:adj` | Fill leading/trailing slots with dimmed adjacent-month dates (default). |
+| `:no-adjacent` | `:no-adj`, `:noadjacent`, `:noadj` | Leave leading/trailing calendar slots blank. |
 | `:raw` | — | Insert the value without POSIX single-quote escaping. |
 
 ```yaml

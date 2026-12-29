@@ -71,6 +71,8 @@ You can also launch it with the `bm` symlink created by the installer.
 | `--24h` | — | With `--time-picker` / `--datetime-picker`: start in 24-hour mode (`HH:MM`; default 12h AM/PM). |
 | `--seconds` | — | With `--time-picker` / `--datetime-picker`: show the seconds column initially. |
 | `--monday-first` | — | With `--date-picker` / `--datetime-picker`: start calendar weeks on Monday (default Sunday). |
+| `--adjacent-days` | — | With `--date-picker` / `--datetime-picker`: fill leading/trailing calendar slots with dimmed adjacent-month dates (default: enabled). |
+| `--no-adjacent-days` | — | With `--date-picker` / `--datetime-picker`: leave leading/trailing calendar slots blank. |
 | `--update` | — | Update BashMenu-RS in-place (auto-detects install mode). |
 | `--weekly`, `--stable` | — | With `--update`: pull latest stable release (default). |
 | `--nightly` | — | With `--update`: pull rolling `nightly` pre-release (`dev`). |
@@ -345,19 +347,21 @@ selected_dt=$(bm --datetime-picker)
   ANSI escape sequences. Confirming exits `0`; pressing `Esc`, `q`, `Ctrl+C`,
   `Ctrl+Q`, or clicking `[X]` exits `1`.
 - **Defaults & formats:** Defaults to 12-hour AM/PM (`hh:mm AM/PM`),
-  Sunday-first weeks, and no seconds column. Date values format as `YYYY-MM-DD`;
-  24-hour times format as `HH:MM` (or `HH:MM:SS` with `--seconds`).
+  Sunday-first weeks, no seconds column, and dimmed adjacent-month dates. Date
+  values format as `YYYY-MM-DD`; 24-hour times format as `HH:MM` (or `HH:MM:SS`
+  with `--seconds`).
 - **Date controls:** Arrow keys or `h`/`j`/`k`/`l` move by day or week,
   `PgUp`/`PgDn` or `[`/`]` step months, `{`/`}` step years, `Home`/`End` jump
-  to month bounds, `t` jumps to today, `w` toggles Sunday/Monday start, and
-  clicking `<`/`>` or scrolling the mouse wheel changes months.
+  to month bounds, `t` jumps to today, `w` toggles Sunday/Monday start, `o`
+  (`o:Adj`) toggles dimmed previous/next-month dates (clicking one jumps to
+  that date), and clicking `<`/`>` or scrolling the mouse wheel changes months.
 - **Time controls:** Arrow keys or `h`/`l` switch columns and `j`/`k` step
   values, digits `0`–`9` enter numbers directly, `a`/`p` or `Space` set AM/PM,
   `f` toggles 12h/24h, `s` toggles seconds, `n` jumps to now, and clicking
   `▲`/`▼` or scrolling adjusts columns.
 - **Combined picker:** Press `Tab` / `Shift+Tab` (or click a panel) to switch
-  focus between the calendar and time spinner. Shortcuts `f`, `s`, and `w` work
-  from either panel.
+  focus between the calendar and time spinner. Shortcuts `f`, `s`, `w`, and `o`
+  work from either panel.
 - **Custom layouts:** Override `defaults/layouts/modal-datepicker.html`,
   `modal-timepicker.html`, or `modal-datetimepicker.html` via
   `settings.datepicker_layout`, `settings.timepicker_layout`, or

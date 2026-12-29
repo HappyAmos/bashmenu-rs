@@ -85,7 +85,7 @@ menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
   `{file_picker}`, `{dir_picker}`, `{date_picker}`, `{time_picker}`, and
   `{datetime_picker}`
 - [Date & Time Picker Modifiers](macros.md#datetime-picker-modifiers) — `:24h`,
-  `:12h`, `:seconds`, `:mon`, `:sun`, and `:raw`
+  `:12h`, `:seconds`, `:mon`, `:sun`, `:adjacent`, `:no-adjacent`, and `:raw`
 - [System, Path & Action Placeholders](macros.md#placeholders) —
   `{config_dir}`, `{fonts_dir}`, `{var:<name>}`, `{installed:...}`, and
   built-in macros
