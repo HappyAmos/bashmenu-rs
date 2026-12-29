@@ -68,7 +68,7 @@ retries for transient network/CDN errors (\fBcurl \-\-retry 3 \-\-retry\-delay 2
 \fB\-\-weekly\fR / \fB\-\-stable\fR (default), \fB\-\-nightly\fR, \fB\-\-testing\fR,
 \fB\-\-version TAG\fR, \fB\-\-binaries\-only\fR, \fB\-\-merge\fR,
 \fB\-\-update\-menu\fR, \fB\-\-update\-scripts\fR, \fB\-\-update\-layouts\fR,
-\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-update\-fonts\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR.
+\fB\-\-update\-plugins\fR, \fB\-\-update\-templates\fR, \fB\-\-update\-imh\fR, \fB\-\-update\-fonts\fR, \fB\-\-overwrite\fR, and \fB\-y\fR/\fB\-\-yes\fR (passes \fB\-\-yes\fR to \fIinstall.sh\fR to skip interactive prompts, including staged update review).
 .TP
 .I install.sh
 Universal POSIX installation script. When pre\-built binaries are not present in
@@ -85,6 +85,8 @@ binaries, assets, locales, and man page without modifying user configs),
 \fB\-\-binaries\-only\fR, recursively tracking \fIplugins/\fR and setting
 \fB+x\fR on \fI*.sh\fR\(emcreating \fI.bak\fR backups for modified or untracked
 local copies), \fB\-\-overwrite\fR,
+\fB\-y\fR/\fB\-\-yes\fR (skip interactive prompts, including \fB\-\-overwrite\fR
+and staged update review),
 \fB\-\-no\-deps\fR (skip the post-install runtime dependency check and
 wizard; also skipped with \fB\-\-binaries\-only\fR),
 \fB\-\-nothin\fR/\fB\-\-no\-lto\fR (disable thin LTO for faster local release
@@ -93,7 +95,20 @@ builds), and \fB\-d\fR/\fB\-\-debug\fR. On Linux/BSD, also symlinks
 \fI~/.config/bashmenu/fonts\fR and runs \fBfc\-cache \-f\fR so GUI terminals
 automatically pick up bundled \fIJuliaMono\fR and
 \fIJetBrainsMonoNerdFontMono\fR Unicode fallbacks (skipping if a non-symlink
-already exists).
+already exists). Before printing the final installation summary (including
+during \fB\-\-binaries\-only\fR and \fBbm \-\-update \-\-force\-binary\fR),
+\fIinstall.sh\fR runs an interactive per-file \fB[y/N/d]\fR review (default
+\fBNo\fR) for any files staged under
+\fI~/.config/bashmenu/{scripts,templates,layouts,plugins,imh,fonts}/.updates/\fR:
+\fBd\fR shows \fBdiff \-u\fR (skipping binaries via extension and NUL-byte
+checks so text files such as \fIOFL.txt\fR still diff), \fBy\fR backs up
+modified or untracked files and readable symlink targets to \fI.bak\fR,
+installs the update (preserving \fB+x\fR on \fI*.sh\fR), updates
+\fI.upstream\-hashes\fR, removes the staged copy and empty \fI.updates/\fR
+directories, and runs \fBfc\-cache \-f\fR on Linux/BSD when a font changes,
+and \fBn\fR/Enter keeps the local copy and leaves the staged file in
+\fI.updates/\fR. Non-interactive runs (such as piped \fBcurl ... | sh\fR) and
+\fB\-y\fR/\fB\-\-yes\fR skip the prompt automatically.
 .TP
 .I uninstall.sh
 Universal POSIX uninstallation script removing installed files, links, and
@@ -267,6 +282,11 @@ or untracked local copies).
 .TP
 .B \-\-force\-binary
 Override git-clone detection and switch to pre-built release binaries.
+.TP
+.B \-y, \-\-yes
+Skip interactive confirmation prompts and the post-install staged-update
+review (also skipped automatically on non-interactive stdin such as piped
+\fBcurl ... | sh\fR).
 .PP
 .B Automatic Install-Source Detection:
 On Linux, if the running binary is under \fI/usr/bin\fR and owned by

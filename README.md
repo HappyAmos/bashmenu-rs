@@ -142,7 +142,8 @@ network or CDN errors), verifies the SHA-256 checksum, and runs
 testing pre-release), `--version vX.Y.Z`, `--binaries-only`
 (skip user config initialization/prompts), `--merge`, `--update-scripts`,
 `--update-layouts`, `--update-plugins`, `--update-templates`, `--update-imh`,
-`--update-fonts`, `--overwrite`, or `-y` via `sh -s -- ...`:
+`--update-fonts`, `--overwrite`, or `-y` (skips interactive prompts such as
+`--overwrite` and staged update review) via `sh -s -- ...`:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -223,7 +224,10 @@ How `bm --update` detects your install source:
   `--weekly`/`--stable` fetches from `main`). Note that `scripts/`,
   `layouts/`, `plugins/`, `templates/`, `imh/`, and `fonts/` always sync
   non-destructively via `.upstream-hashes` and `.updates/` staging even during
-  `--binaries-only`.
+  `--binaries-only`. In interactive terminals (unless `-y` / `--yes` is
+  passed), `install.sh` prompts per staged file (`[y/N/d]`, default `N`)
+  before printing the final summary banner; piped runs such as `curl ... | sh`
+  leave `.updates/` staged for manual review or `--update-*` flags.
 
 ### Build from Source
 
@@ -265,6 +269,20 @@ post-install runtime dependency check and wizard (non-interactive sessions
 print a manual install command without prompting; note that `get.sh` does not
 currently forward `--no-deps`). Pass `./install.sh --nothin` (alias
 `--no-lto`) to disable thin LTO for faster local release builds.
+
+Before printing the final `BashMenu-RS Successfully Installed!` banner
+(including with `--binaries-only` or `bm --update --force-binary`),
+`install.sh` checks `~/.config/bashmenu/<dir>/.updates/` across `scripts`,
+`templates`, `layouts`, `plugins`, `imh`, and `fonts`. If any staged upstream
+files exist in an interactive terminal without `-y` / `--yes`, it prompts
+per file with `[y/N/d]` (default **No**): press `d` to view `diff -u`
+(binary files are skipped automatically so text files such as `OFL.txt`
+still diff), `y` to back up modified or untracked files (and readable
+symlink targets) to `.bak`, install the update (preserving `+x` on `*.sh`),
+update `.upstream-hashes`, clean up empty `.updates/` folders, and refresh
+`fc-cache` on Linux/BSD when a font changes, or `n` / Enter to keep your
+current copy and leave the staged file in `.updates/`. Non-interactive runs
+and `-y` / `--yes` skip the prompt automatically.
 
 ### Uninstalling
 

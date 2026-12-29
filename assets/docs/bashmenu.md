@@ -56,7 +56,7 @@ You can also launch it with the `bm` symlink created by the installer.
 | `-N`, `--no-save` | — | Load configs normally, but block all saves in `bashmenu` and child apps. |
 | `--export` | `<FILE>` | Export active config folder to a `.zip` bundle and exit. |
 | `--import` | `<FILE>` | Import a `.zip` bundle into the active config folder and exit. |
-| `-y`, `--yes` | — | Auto-confirm overwrite prompts (such as `--import`). |
+| `-y`, `--yes` | — | Auto-confirm overwrite prompts (such as `--import`), and skip interactive prompts during `--update` (including staged-update review). |
 | `-i`, `--image` | — | Draw wallpaper via Linux framebuffer. |
 | `-l`, `--locale` | `<CODE>` | Override active locale (e.g., `es_ES`). |
 | `--imarkdown` | `<FILE>` | Run an `[IMH]` document standalone. |
@@ -495,6 +495,20 @@ sessions print a manual install command without prompting). Pass
 `--binaries-only` when updating from source to keep user configs untouched,
 or `--nothin` (`--no-lto`) to disable thin LTO for faster local builds.
 
+Before printing the final `BashMenu-RS Successfully Installed!` banner
+(including with `--binaries-only` or `bm --update --force-binary`),
+`install.sh` checks `~/.config/bashmenu/<dir>/.updates/` across `scripts`,
+`templates`, `layouts`, `plugins`, `imh`, and `fonts`. If any staged upstream
+files exist in an interactive terminal without `-y` / `--yes`, it prompts
+per file with `[y/N/d]` (default **No**): press `d` to view `diff -u`
+(binary files are skipped automatically so text files such as `OFL.txt`
+still diff), `y` to back up modified or untracked files (and readable
+symlink targets) to `.bak`, install the update (preserving `+x` on `*.sh`),
+update `.upstream-hashes`, clean up empty `.updates/` folders, and refresh
+`fc-cache` on Linux/BSD when a font changes, or `n` / Enter to keep your
+current copy and leave the staged file in `.updates/`. Non-interactive runs
+and `-y` / `--yes` skip the prompt automatically.
+
 ---
 
 <a id="self-update"></a>
@@ -527,7 +541,14 @@ locales, and the manual page without touching your personal configuration files
   `.bak` backup if a local copy was modified or untracked, setting `+x` on
   `*.sh` inside `plugins/`; otherwise pending changes are staged under
   `.updates/` via `.upstream-hashes` without overwriting your files, including
-  during `--binaries-only`). Add `-y` / `--yes` to skip confirmation prompts.
+  during `--binaries-only`). In interactive terminals, `install.sh` reviews
+  staged `.updates/` files per file (`[y/N/d]`, default **No**) before the
+  final summary banner, supporting `diff -u` (`d`, skipping binaries while
+  still diffing text files like `OFL.txt`), `.bak` backups and install (`y`,
+  including `fc-cache` refresh for updated fonts on Linux/BSD), or keeping
+  your copy staged (`n` / Enter). Non-interactive runs (such as piped
+  `curl ... | sh`) and `-y` / `--yes` skip confirmation and staged-update
+  review prompts automatically.
 
 `bashmenu` automatically detects how it was installed so it does not clobber
 local checkouts or fight system package managers:

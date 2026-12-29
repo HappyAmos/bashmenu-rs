@@ -55,6 +55,29 @@ upstream file differs from your installed copy, `install.sh` stages the new
 version under `.updates/` inside that directory and lists the pending updates
 instead of replacing your file.
 
+Right before printing the final `BashMenu-RS Successfully Installed!` summary
+(including during `--binaries-only` and `bm --update --force-binary`),
+`install.sh` runs an interactive per-file review prompt (`[y/N/d]`, default
+**No**) for any staged files in `.updates/` across `scripts`, `templates`,
+`layouts`, `plugins`, `imh`, and `fonts`:
+
+- **`d` / `diff`:** Shows `diff -u` against your local file (or `/dev/null`
+  for new files). Binary files are skipped automatically via an extension list
+  and an 8 KiB NUL-byte check, so text files such as `OFL.txt` in `fonts/`
+  still diff cleanly.
+- **`y` / `yes`:** Backs up locally modified or untracked files (and readable
+  symlink targets, removing the symlink first) to `<file>.bak`, installs the
+  staged file (preserving `+x` on `*.sh`), updates `.upstream-hashes`, removes
+  the staged copy and empty `.updates/` directories, and runs `fc-cache -f`
+  on Linux/BSD if any font file was updated. Existing modified files that are
+  not readable are skipped.
+- **`n` / `no` / Enter (default):** Keeps your local file untouched and leaves
+  the staged copy in `.updates/`.
+
+Non-interactive runs (such as piped `curl ... | sh`) and `-y` / `--yes` skip
+this prompt automatically, leaving `.updates/` staged for manual inspection or
+the flags below.
+
 Run `./install.sh` (or `bm --update`, or `get.sh`) with `--update-scripts`,
 `--update-templates`, `--update-layouts`, `--update-plugins`, `--update-imh`,
 or `--update-fonts` to install staged upstream updates for that directory. Any
