@@ -8,7 +8,7 @@
 - [2. All 22 Layout Types & Required Parts](#layout-types)
 - [3. Valid HTML Tags & Arbitrary Extra HTML](#valid-tags)
 - [4. Valid Attributes & Properties](#valid-attributes)
-- [5. Big-Font `<object>` Widgets (`clock` & `banner`)](#big-font-objects)
+- [5. `<object>` Widgets, Plugins & Modal Slots](#big-font-objects)
 - [6. Border-Aware `height="auto"`](#border-aware-auto)
 - [7. Discovery, Configuration & Validation](#discovery-config)
 
@@ -379,6 +379,9 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 | :--- | :--- | :--- |
 | `char` | single char or `{theme.divider.char}` | Repeating horizontal rule glyph (defaults to `─`). |
 | `length` | `100%`, `<N>%`, `window`, `border`, `{theme.divider.length}` | Rule span and outer-wall connection mode. |
+| `id` | string | Optional section identifier (standalone or sibling `<hr>`). |
+| `token` | theme token name | Optional color token override (defaults to `divider`). |
+| `data-if` | predicate name | Conditional visibility flag for standalone/sibling `<hr>`. |
 
 - **`length="100%"` or `<N>%`:** Draws inside the cell or section's inner
   content area. Values below `100%` (such as `length="80%"`) center the rule
@@ -389,156 +392,132 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
   `left_tee`/`right_tee` fallback such as `+`). When `<body border="none">`,
   the rule spans the full window width without T-junctions.
 
+### `<br>`, `<row>` & `<widget>` Attributes
+
+- **`<br />`:** Inserts a 1-row spacer inside a section or cell. Supports
+  `data-if` for conditional visibility.
+- **Standalone `<row>`:** Outside a `<tbody>` or `<td>`, creates a single-row
+  section supporting `id`, `data-for`, `data-when`, `data-if`, `token`,
+  `active-token`, `height` / `flex`, `min-height`, `max-height`,
+  `expanded-max-height`, `border`, `padding`, `align`, `tint` / `tint-opacity`,
+  and `tint-color` (`padding` and `tint` apply once to the outer section).
+- **`<widget id="..." />`:** Requires a non-empty `id` attribute and accepts
+  `height` / `flex`, `min-height`, `max-height`, `expanded-max-height`,
+  `border`, `padding`, `align`, `data-if`, `token`, `tint` / `tint-opacity`, and
+  `tint-color`. See [widgets.md — `<widget>` Mount Points](widgets.md#widget-element).
+
 ---
 
 <a id="big-font-objects"></a>
-## 5. Big-Font `<object>` Widgets (`clock` & `banner`)
+## 5. `<object>` Widgets, Plugins & Modal Slots
 
-You can embed enlarged ANSI/Unicode block-character (or plain 1-row) widgets
-in menu or modal layouts using `<object type="clock" />` and
-`<object type="banner" />` inside a `<td>` (or directly in `<body>`). Both
-widgets default to `token="accent"` and render with a built-in zero-dependency
-8-style font engine:
+Menu and modal layouts embed three reusable widget types plus 60 specialized
+modal slots:
 
-| Style (`font` / `style`) | Aliases | Height | Appearance |
-| :--- | :--- | :--- | :--- |
-| `system` | `plain`, `normal`, `tiny`, `1row` | 1 row | Plain 1-row terminal text with colon-blink support. |
-| `mini` | `small`, `3row`, `half-mini` | 3 rows | Compact 3-row half-block glyphs (bare-TTY safe). |
-| `thin` | `line`, `wire` | 3 rows | Cap-aligned 3-row box-drawing line-art glyphs. |
-| `led` | `7seg`, `digital` | 4 rows | Crisp 1-pixel 7-segment LED (bare-TTY safe). |
-| `led-bold` | `led_bold`, `ledbold` | 4 rows | Chunky 2-pixel 7-segment LED (bare-TTY safe). |
-| `block` | `half`, `half-block` | 4 rows | Bold retro half-block glyphs (bare-TTY safe). |
-| `compact` | `quad`, `quadrant` | 4 rows | Half-width 2x2 quadrant-block glyphs. |
-| `tall` | `banner`, `big` | 7 rows | Solid full-block banner glyphs (bare-TTY safe). |
-
-When a `<tbody>` (or nested child section) uses `height="auto"` around an
-`<object type="clock" />` or `<object type="banner" />`, the solver
-automatically reserves the font's natural row height (`1` row for `system`;
-`3` rows for `mini` and `thin`; `4` rows for `led`, `led-bold`, `block`, and
-`compact`; `7` rows for `tall`; plus `+1` row when `<object type="clock"
-date="true" />` is enabled—for example, `2` rows for `system` with
-`date="true"`, `4` rows for `mini`/`thin` with `date="true"`, `5` rows for
-`led` with `date="true"`).
-
-### Responsive Fallback
-
-When a widget's solved area is smaller than the requested font, the engine
-scales down automatically without awkward clipping:
-
-1. If height is `3` rows and the requested font is taller than `3`, it steps
-   down to `mini`.
-2. If `tall` is selected and height is under `7` rows, it steps down to
-   `block`.
-3. If the rendered text is wider than the available columns and height is at
-   least `4`, it tries `compact`.
-4. If it still does not fit or height is under `3` rows, it falls back to
-   plain single-line text.
-
-### `<object type="clock" />` Attributes
-
-Clicking a live `<object type="clock" />` widget in a menu layout opens the
-built-in `{clock}` modal. Supported attributes:
-
-| Attribute | Values | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | string | `clock` | Optional unique ID (`clock`, `clock_2`, … when omitted) for per-clock theme overrides. |
-| `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `led` | Clock font style (`system` renders 1-row plain text). |
-| `format` | `12h`, `24h` | `24h` | 12-hour or 24-hour clock display. |
-| `seconds` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Include `:SS` seconds in output. |
-| `blink` | `true`, `false` (`1`/`0`, `yes`/`no`) | `true` | Jitter-free blinking `:` separators. |
-| `date` | `true`, `false` (`1`/`0`, `yes`/`no`) | `false` | Show date below digits (`>= 2` rows for `system`, `>= 4` for `mini`/`thin`, `5`+ for `led`+). |
-| `timezone` | `local`/`auto`, UTC offset, IANA zone | `local` | Fixed offset (`UTC`, `GMT`, `Z`, `UTC-5`, `+05:30`, `-0500`, max `±14:00`) or IANA name (`America/New_York`) via `/usr/share/zoneinfo` / `$TZDIR`. IANA names are recommended for automatic DST transitions. |
-| `label` | string | none | Optional custom clock label (for example, `Eastern` or `Tokyo HQ`). |
-| `show-timezone` | `auto`, `true`, `false` (`1`/`0`, `yes`/`no`) | `auto` | `auto` appends live DST-aware `(UTC±H[:MM])` and derives a place name from IANA zones (e.g., `America/New_York` -> `New York (UTC-5)`) when a non-local `timezone` is set; compact `date="false"` inline clocks stay 1 row tall unless `label`, `show-timezone="true"`, or non-inline `label-pos` is set. `true` always shows timezone info (including `local`); `false` hides it. |
-| `label-pos` | `inline`, `top` (`above`), `bottom` (`below`), `left`, `right`, `start`, `end` | `inline` | Label placement relative to digits. `inline` combines with the date line (narrow fallback: full date + label -> short date + label -> label only). `top`/`bottom` add a dedicated row; `left`/`right`/`start`/`end` sit beside the clock (`start`/`end` mirror in RTL; narrow big-font panes fall back to `inline`). |
-| `token` / `color-token` | theme token name | `accent` | Theme color token used for clock digits (`color-token` aliases `token`). |
-
-Per-theme `widget-clocks.<id>` settings in `bashmenu.themes` override matching
-HTML `<object type="clock" />` attributes (and resize `#clock` automatically in
-both 1D and 2D layout solving), falling back to HTML attributes and then
-built-in defaults (`24h`, `seconds: true`, `blink: true`, `font: led`,
-`date: false`, `align: left`, `color-token: accent`, `timezone: local`, no
-custom `label`, `show-timezone: auto`, `label-pos: inline`).
-
-### `<object type="banner" />` Attributes
-
-| Attribute | Values | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `text` / `data` | string | `""` | Text to render (also reads inner `<td>` text; expands `{locale.<key>}`, `{menu.*}`, and safe placeholders). |
-| `font` / `style` | `system`, `mini`, `thin`, `led`, `led-bold`, `block`, `compact`, `tall` | `block` | Banner font style. |
+- **Big-font `<object type="clock" />` & `<object type="banner" />`:** See
+  [widgets.md — Clock](widgets.md#clock-object),
+  [widgets.md — Banner](widgets.md#banner-object), and the
+  [8-Style Big-Font Engine](widgets.md#big-font-engine).
 
 <a id="plugin-objects"></a>
-### `<object type="plugin" />` Plugin Bundles
+- **Plugin bundles (`<object type="plugin" />`):** See
+  [widgets.md — Plugin Bundles](widgets.md#plugin-objects),
+  [Plugin Variables (`data-*`)](widgets.md#plugin-variables), and the
+  [16 Bundled Plugins](widgets.md#bundled-plugins).
 
-Menu layouts can embed self-contained plugin folder bundles directly inside
-`<tbody>` (without `<tr><td>`), inside `<tr><td>`, or directly in `<body>`:
+<a id="modal-objects"></a>
+### Modal `<object type="..." />` Slots (60 across 15 families)
 
-```html
-<tbody id="plugins" border="theme">
-  <object type="plugin" name="otd" />
-</tbody>
-```
+Every `<object type="..." />` below marks a specialized widget slot inside one
+of the 15 modal layout families (see [Section 2](#layout-types) for template
+names). Modal slots accept `data-slot="..."` as an alias for `type="..."` and
+all generic `<object>` attributes from [Section 4](#valid-attributes).
 
-- **Bundle resolution:** Accepts a plugin folder name via `name`, `src`, or
-  `data`, resolving `{config_dir}/plugins/<name>/` first, then
-  `defaults/plugins/<name>/`. Inside each folder it loads `<name>.html`,
-  falling back to `index.html` (there is no legacy flat `plugins/<name>.html`
-  fallback). Single folder names only—paths containing `/`, `\`, `..`, `{`, or
-  `}` are rejected. Missing bundles are skipped silently. The 16 bundled
-  plugins in `defaults/plugins/` are `otd`, `vitals`, `weather`, `memory`,
-  `gpu`, `man-roulette`, `sys-info`, `git-pulse`, `watchdog`, `peers`,
-  `storage`, `top-procs`, `notes-digest`, `sys-alerts`, `gh-actions`, and
-  `calendar`.
-- **Plugin fragment format:** Wrap content in a root `<div>` (with `id`
-  defaulting to the folder name when omitted). Use `{plugin_dir}` inside the
-  fragment to reference scripts bundled in the same folder:
+> **Note on `<body>` `width` / `height`:** Although several default
+> `modal-*.html` files include `width="..."` and `height="..."` attributes on
+> `<body>`, the layout parser reads only `max-width` and `max-height` on
+> `<body>`—modal dimensions are determined by each modal's built-in sizing
+> logic.
 
-```html
-<div id="otd" height="auto" tint="0%" token="text" refresh="3600">
-  <br />
-  <p>{plugin:{plugin_dir}/otd.sh}</p>
-  <br />
-</div>
-```
+#### Modal `data-if` Predicates
 
-- **Supported `<div>` attributes:** `id`, `height`, `min-height`, `max-height`,
-  `expanded-max-height`, `flex`, `border`, `padding` (invalid values on the
-  fragment `<div>` silently default to `0`), `align`, `overflow` (`wrap` by
-  default; `truncate`/`nowrap` or `marquee` to opt out), `font` /
-  `unicode-font` (Unicode font style fallback for `<p>` and loose text),
-  `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, `tint-color`,
-  `tint-borders`, `data-<name>` plugin variables (delivered via POSIX-quoted
-  `{var:<name>}` and `BASHMENU_PLUGIN_<UPPER_SNAKE>` env vars, excluding
-  `data-if` and `data-<name>-valid`), optional sibling
-  `data-<name>-valid="..."` constraint metadata (hidden from the `themeedit`
-  sidebar, `(N)` badge count, and runtime env), and `refresh` (cache lifetime
-  in seconds, default `300`; `0` refreshes on every tick).
-- **Supported inner tags:** `<br />` (blank row outside `<p>`, newline inside
-  `<p>`), `<hr />` (`char`, `length`), `<p>...</p>` (with optional `token` /
-  `color-token`, `align`, `overflow`, and `font` / `unicode-font`), inline
-  `<font face|name|font="<name>">...</font>`, plain text, and
-  `{plugin:<script>}` placeholders. Both `<p>` and loose plugin text wrap by
-  default.
-- **Overrides & `<tbody>` collapsing:** `<object type="plugin" ... />` (and an
-  enclosing single-plugin `<tbody>`) accepts `border`, `padding` (invalid
-  values raise a parse error), `height` / `flex`,
-  `min-height`, `max-height`, `expanded-max-height`, `align`, `overflow`,
-  `data-if`, `token` / `color-token`, `tint` / `tint-opacity`, and `tint-color`
-  overrides. When a `<tbody>` wraps a single direct `<object type="plugin" />`,
-  it collapses into that plugin section; if it wraps multiple
-  `<object type="plugin" />` tags or `<tr>` rows, `<tbody>`'s `border`,
-  `padding`, and `tint` stay on the outer wrapper instead.
-- **Attribute precedence (highest to lowest):**
-  1. Theme `widget-plugins.<id>` (`bashmenu.themes`)
-  2. Explicit attributes on `<object type="plugin" ... />`
-  3. Explicit attributes on an enclosing single-plugin `<tbody>`
-  4. Plugin fragment `<div>` defaults (for example, `otd/otd.html`)
-- **`themeedit` integration:** Merged layout/style attributes from the `<div>`,
-  a collapsed `<tbody>`, and `<object type="plugin" />` (excluding `id`,
-  `type`, `name`, `src`, `data`, `width`, and `data-*-valid`) appear in
-  `themeedit` under `Widgets:` -> `<plugin-id>`. See
-  [plugins-and-scripts.md](plugins-and-scripts.md#plugin-variables) for
-  `data-*` and `data-*-valid` constraint rules.
+Modal templates toggle optional sections using these boolean flags (prefix
+with `!` to negate):
+
+| Predicate | Active When | Used In |
+| :--- | :--- | :--- |
+| `has_header` | Modal displays a header block | `modal.html` |
+| `has_buttons` | Modal displays action buttons | `modal.html`, `modal-filepicker.html` |
+| `has_footer` | Modal displays a footer hint bar | `modal.html`, `modal-filepicker.html` |
+| `has_checkboxes` | Color picker shows checkbox options | `modal-colorpicker.html` |
+| `is_save_as` | File picker is in Save As / filename-entry mode | `modal-filepicker.html` |
+| `has_leader` | Shortcut edit modal shows leader prefix row | `modal-shortcutedit.html` |
+| `is_streaming` | Shortcut edit modal uses streaming/interactive sizing | `modal-shortcutedit.html` |
+
+#### Slot Reference by Modal Family
+
+| Modal Family | `<object type="..." />` | Req / Opt | Role |
+| :--- | :--- | :--- | :--- |
+| Universal (`modal.html`) | `modal-header` | Opt (`has_header`) | Dialog header text or metadata row |
+| | `modal-body` | Req | Primary scrollable content (`scrollbar="true\|false"`) |
+| | `modal-buttons` | Opt (`has_buttons`) | Centered action button row *(reused by other modals)* |
+| | `modal-footer` | Opt (`has_footer`) | Bottom help/keybinding bar *(reused by other modals)* |
+| Wallpaper (`modal-background.html`) | `bg-image` | Req | Wallpaper image path input and browse trigger |
+| | `bg-opacity` | Req | Opacity factor control (`0.0`–`1.0`) |
+| | `bg-scaling` | Req | Scaling mode selector (`cover`, `fit`, etc.) |
+| | `bg-mode` | Req | Glyph rendering mode (`halfblock`, `quarterblock`, `auto`) |
+| | `bg-clustering` | Req | Horizontal clustering threshold (`0`–`128`) |
+| | `bg-quantization` | Req | Channel quantization step (`1`–`32`) |
+| | `bg-fallback-mode` | Opt | Text-mode fallback selector (`same`, `none`, `gradient`) |
+| | `bg-fallback-image` | Opt | Custom fallback image path and browse button |
+| Calculator (`modal-calculator.html`) | `calc-mode` | Req | Mode tabs (`Standard`, `Programmer`, `Convert`) |
+| | `calc-tape` | Req | 4-line clickable history paper tape |
+| | `calc-display` | Req | Active expression, result, and base readouts |
+| | `calc-keypad` | Req | Interactive button keypad / converter controls |
+| Clock / Timer (`modal-clock.html`) | `clock-mode` | Req | Mode tabs (`Clock`, `Stopwatch`, `Timer`) |
+| | `clock-display` | Req | Live big-font time / countdown readout |
+| | `clock-controls` | Req | Start/pause, lap, reset, preset, and mute controls |
+| | `clock-list` | Req | Scrollable lap splits or timer info area |
+| Color Picker (`modal-colorpicker.html`) | `color-tabs` | Req | 4-tab bar (`256`, `TrueColor`, `Hex`, `Theme`) |
+| | `color-surface` | Req | Active palette grid, HSV canvas, or hex input |
+| | `color-swatch` | Req | Preview swatch for current vs. selected color |
+| | `color-footer` | Req | Key hints and active color code readout |
+| | `color-checkboxes` | Opt (`has_checkboxes`) | Apply-to-base / derive-from-wallpaper toggles |
+| Date Picker (`modal-datepicker.html`) | `datepicker-preview` | Req | Selected `YYYY-MM-DD` preview header |
+| | `datepicker-calendar` | Req | Interactive Gregorian month calendar grid |
+| Date & Time Picker (`modal-datetimepicker.html`) | `datetimepicker-preview` | Req | Combined date + time selection preview header |
+| | `datetimepicker-calendar` | Req | Month calendar grid pane |
+| | `datetimepicker-time` | Req | Time spinner pane |
+| File Picker (`modal-filepicker.html`) | `file-path` | Req | Current directory path header |
+| | `file-list` | Req | Scrollable directory/file listing |
+| | `filename-input` | Opt (`is_save_as`) | Save As / new filename text input |
+| Grid Picker (`modal-gridpicker.html`) | `grid-surface` | Req | 16×16 ANSI color or CP437 character grid |
+| | `grid-status` | Req | Hovered code and selection hint row |
+| Item Edit (`modal-itemedit.html`) | `item-type-bar` | Req | Item type selector bar |
+| | `item-form` | Req | Scrollable item property fields and live preview |
+| Leader Settings (`modal-leaders.html`) | `leader-key` | Req | Leader key capture/display row |
+| | `leader-timeout` | Req | Chord timeout (ms) input row |
+| | `leader-popup-toggle` | Req | Which-key popup overlay toggle |
+| | `leader-error` | Opt | Validation error message area |
+| Mouse Settings (`modal-mouse.html`) | `mouse-enabled` | Req | Master Linux TTY mouse toggle |
+| | `mouse-touchpad` | Req | `evdev` multi-touch touchpad toggle |
+| | `mouse-speed` | Req | Pointer speed multiplier selector |
+| | `mouse-natural-scroll` | Req | 2-finger natural scroll toggle |
+| | `mouse-status` | Req | Active TTY mouse backend status readout |
+| Shortcut Edit (`modal-shortcutedit.html`) | `sc-desc` | Req | Shortcut description input |
+| | `sc-key` | Req | Key combination / chord capture row |
+| | `sc-type` | Req | Shortcut action type selector |
+| | `sc-target` | Req | Target command, script, file, or macro input |
+| | `sc-mode` | Req | Execution mode selector |
+| | `sc-flags` | Req | Boolean flags (`enabled`, `show_in_gutter`, etc.) |
+| | `sc-prefix` | Opt (`has_leader`) | Leader prefix indicator row |
+| | `sc-win-size` | Opt (`is_streaming`) | Floating modal `window_percent` input |
+| | `sc-error` | Opt | Validation error message area |
+| Spell Check (`modal-spellcheck.html`) | `spell-word` | Req | Highlighted misspelled word header |
+| | `spell-context` | Req | Quoted surrounding text excerpt |
+| | `spell-suggestions` | Req | Numbered `1`–`8` replacement suggestions list |
+| Time Picker (`modal-timepicker.html`) | `timepicker-preview` | Req | Selected time preview header |
+| | `timepicker-spinner` | Req | Hour, minute, optional second, and AM/PM spinner |
 
 <a id="layout-placeholders"></a>
 ### Dynamic `{menu.*}` & Safe Placeholders (`menu*.html`)
@@ -597,7 +576,8 @@ any left/right border walls):
 - `<object type="clock" />` and `<object type="banner" />` widgets resolve to
   their font row height (`1` row for `system`, `3` rows for `mini`/`thin`, `4`
   rows for `led`/`led-bold`/`block`/`compact`, `7` rows for `tall`, plus `+1`
-  row for `clock` `date="true"`).
+  row for `clock` `date="true"`, or `+2` when combined with
+  `label-pos="top|bottom"`).
 - `#menu` with `height="auto"` resolves into remaining vertical space up to its
   visible item count (clamped by `max-height` if set, with a `min-height` or
   up to `3`-row floor on tiny terminals) and scrolls when more items exist than

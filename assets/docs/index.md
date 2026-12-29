@@ -30,10 +30,11 @@ specification, or feature guide.
 | Chapter | Topic | Summary |
 | :--- | :--- | :--- |
 | [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`, and HTML layouts. |
-| [layouts.md](layouts.md) | HTML Layouts Reference | All 22 app and modal layout types, valid tags, attributes (multi-edge `border`, `padding`, default text wrapping), `<object type="clock" />` (`label`, `show-timezone`, `label-pos`) / `<object type="banner" />`, `<hr length="window" />`, and `height="auto"`. |
+| [layouts.md](layouts.md) | HTML Layouts Reference | All 22 app and modal layout types, valid tags, attributes (multi-edge `border`, `padding`, default text wrapping), all 60 modal `<object>` slots, `<hr length="window" />`, and `height="auto"`. |
+| [widgets.md](widgets.md) | Layout Widgets & Plugins | `<object type="clock" />`, `<object type="banner" />`, `<object type="plugin" />`, `<widget id="..." />`, 8-style big-font engine, `data-*` variables, and all 16 bundled plugins. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
 | [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
-| [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Plugins | Bundled scripts and templates, `inject_block`, execution modes, multi-platform notes, and 16 plugin folder bundles. |
+| [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Execution Modes | Bundled scripts and templates, `# DEPENDENCIES:`, `inject_block`, execution modes, multi-platform notes, and pointer to [widgets.md](widgets.md). |
 
 ---
 
@@ -63,9 +64,12 @@ menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
 - [Attributes: `border`, `padding` & `tint`](layouts.md#valid-attributes) —
   multi-edge borders with T-junctions, `height="auto"`, `width="auto"`, and
   `overflow`
-- [Big-Font `<object type="clock" />` & `banner`](layouts.md#big-font-objects)
-  — 8 font styles, `timezone`, `label`, `show-timezone`, and `label-pos`
-- [`<object type="plugin" />` & `data-*` Attributes](layouts.md#plugin-objects)
+- [Modal `<object type="..." />` Slots (60 across 15 families)](layouts.md#modal-objects)
+  — required/optional slots and 7 modal `data-if` predicates
+- [Big-Font `<object type="clock" />` & `banner`](widgets.md#clock-object)
+  — 8 font styles, `timezone`, `label`, `show-timezone`, `label-pos`, and
+  [banner attributes](widgets.md#banner-object)
+- [`<object type="plugin" />` & `data-*` Attributes](widgets.md#plugin-objects)
   — fragment precedence, `refresh`, and `data-*-valid`
 - [Dynamic `{menu.*}` Layout Placeholders](layouts.md#layout-placeholders) —
   `{menu.title}`, `{menu.path}`, `{menu.index}`, `{menu.count}`, and more
@@ -115,9 +119,9 @@ menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
   flags, and submenu structure
 - [Execution Modes](plugins-and-scripts.md#execution-modes) — `console`,
   `kitty_console`, `streaming`, and `interactive`
-- [Custom Plugin Bundles & `data-*` Variables](plugins-and-scripts.md#plugin-variables)
+- [Custom Plugin Bundles & `data-*` Variables](widgets.md#plugin-variables)
   — `widget-plugins` overrides and `data-*-valid` constraints
-- [16 Bundled Plugins (`defaults/plugins/`)](plugins-and-scripts.md#bundled-plugins)
+- [16 Bundled Plugins (`defaults/plugins/`)](widgets.md#bundled-plugins)
   — including `calendar` and `gh-actions`
 - [Utility Scripts (`defaults/scripts/`)](plugins-and-scripts.md#scripts) and
   [Templates (`defaults/templates/`)](plugins-and-scripts.md#templates)

@@ -1418,7 +1418,10 @@ fn wrap_styled_spans(
 
     for tok in tokens {
         if tok.is_ws {
-            if cur_w == 0 {
+            // Preserve intentional leading indentation on the first output line,
+            // while still stripping inter-word spaces at the start of wrapped
+            // continuation lines.
+            if cur_w == 0 && !lines.is_empty() {
                 continue;
             }
             if cur_w + tok.width <= max_w {
@@ -1426,8 +1429,11 @@ fn wrap_styled_spans(
                     push_styled_span(&mut cur_line, ch.text, ch.style);
                 }
                 cur_w += tok.width;
-            } else {
-                lines.push(std::mem::take(&mut cur_line));
+            } else if cur_w > 0 {
+                trim_trailing_ws(&mut cur_line);
+                if !cur_line.is_empty() {
+                    lines.push(std::mem::take(&mut cur_line));
+                }
                 cur_w = 0;
             }
             continue;
@@ -1436,7 +1442,9 @@ fn wrap_styled_spans(
         if tok.width <= max_w {
             if cur_w > 0 && cur_w + tok.width > max_w {
                 trim_trailing_ws(&mut cur_line);
-                lines.push(std::mem::take(&mut cur_line));
+                if !cur_line.is_empty() {
+                    lines.push(std::mem::take(&mut cur_line));
+                }
                 cur_w = 0;
             }
             for ch in tok.chunks {
@@ -1447,7 +1455,9 @@ fn wrap_styled_spans(
             // Oversized token: start on a fresh line if needed, then break char-by-char.
             if cur_w > 0 {
                 trim_trailing_ws(&mut cur_line);
-                lines.push(std::mem::take(&mut cur_line));
+                if !cur_line.is_empty() {
+                    lines.push(std::mem::take(&mut cur_line));
+                }
                 cur_w = 0;
             }
             for chunk in tok.chunks {
@@ -6352,5 +6362,47 @@ mod note_layout_tests {
         let mr_row3: String = (0..30).map(|x| buf_mr[(x, 3)].symbol()).collect();
         assert!(mr_row0.contains("Eastern (UTC-5)"), "mr_row0: {mr_row0}");
         assert!(mr_row3.contains("ROW2"), "mr_row3: {mr_row3}");
+    }
+
+    #[test]
+    fn test_wrap_styled_spans_preserves_leading_indentation() {
+        let base = ratatui::style::Style::default();
+        let flatten = |lines: Vec<Vec<ratatui::text::Span<'static>>>| -> Vec<String> {
+            lines
+                .into_iter()
+                .map(|line| {
+                    line.into_iter()
+                        .map(|sp| sp.content.into_owned())
+                        .collect::<String>()
+                })
+                .collect()
+        };
+
+        // Calendar-style leading spaces must stay intact on line 0.
+        let cal_row1 = vec![ratatui::text::Span::styled("       1  2  3  4  5", base)];
+        assert_eq!(
+            flatten(wrap_styled_spans(cal_row1, 30)),
+            vec!["       1  2  3  4  5"]
+        );
+        let cal_row2 = vec![ratatui::text::Span::styled(" 6  7  8  9 10 11 12", base)];
+        assert_eq!(
+            flatten(wrap_styled_spans(cal_row2, 30)),
+            vec![" 6  7  8  9 10 11 12"]
+        );
+
+        // Wrapped continuation lines must still NOT begin with stray whitespace.
+        let prose = vec![ratatui::text::Span::styled("  alpha beta gamma", base)];
+        assert_eq!(
+            flatten(wrap_styled_spans(prose, 12)),
+            vec!["  alpha beta", "gamma"]
+        );
+
+        // Narrow pane where leading spaces + first word exceed max_w must not emit a blank line.
+        let narrow = vec![ratatui::text::Span::styled("    hello", base)];
+        assert_eq!(flatten(wrap_styled_spans(narrow, 6)), vec!["hello"]);
+
+        // Narrow pane where leading spaces alone exceed max_w must not emit a blank line.
+        let super_narrow = vec![ratatui::text::Span::styled("       1", base)];
+        assert_eq!(flatten(wrap_styled_spans(super_narrow, 5)), vec!["1"]);
     }
 }

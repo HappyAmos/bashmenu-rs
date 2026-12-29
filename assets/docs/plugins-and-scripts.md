@@ -209,139 +209,26 @@ BashMenu detects your platform, color depth, and terminal session at startup:
 <a id="plugins"></a>
 ## Background HTML Plugin Fragments
 
-BashMenu runs background scripts via HTML plugin fragments embedded in menu
-layouts and displays their cached output without blocking keyboard navigation.
+BashMenu runs background scripts asynchronously via self-contained plugin folder
+bundles embedded in menu layouts with `<object type="plugin" name="<name>" />`.
+Output is fetched in detached worker threads (5-second timeout), cached in
+memory for `refresh` seconds (default `300`), and refreshed immediately on
+`F5`. Menu items always keep vertical priority over plugin rows.
 
-### How Plugins Work
+For the complete plugin specification, create-a-bundle walkthrough, `data-*`
+/ `data-*-valid` variables, override precedence, `widget-plugins` theme
+overrides, and all 16 bundled plugins (`defaults/plugins/`), see the
+authoritative reference in [widgets.md](widgets.md):
 
-1. **Detached worker threads:** `{plugin:<script>}` placeholders inside a
-   fragment run asynchronously in background threads so slow commands or network
-   calls never freeze the TUI.
-2. **In-memory cache (`refresh`):** Output stays cached for `refresh` seconds
-   (default `300`; set `refresh="0"` to update on every tick). Press `F5` to
-   force an immediate refresh.
-3. **Menu priority:** Menu items always keep vertical priority; plugin sections
-   size cleanly via `height="auto"`, `min-height`, and `max-height`.
-4. **Per-theme overrides (`widget-plugins`):** Every attribute declared on the
-   plugin's `<div>` wrapper can be overridden per theme under `widget-plugins:`
-   in `bashmenu.themes` or in `themeedit` under `Widgets:` -> `<plugin-id>`.
-
-### Creating a Custom Plugin Bundle
-
-Plugins are self-contained folders under `{config_dir}/plugins/<name>/` (no
-legacy flat `plugins/<name>.html` fallback).
-
-1. Create `{config_dir}/plugins/my_plugin/my_plugin.sh` and make it executable:
-
-   ```bash
-   #!/usr/bin/env bash
-   # DEPENDENCIES: none
-   UPTIME=$(uptime -p | sed 's/up //')
-   echo "[b]System Uptime:[/b] [color=cyan]${UPTIME}[/color]"
-   ```
-
-2. Create `{config_dir}/plugins/my_plugin/my_plugin.html` (or `index.html` as
-   fallback inside the folder) wrapped in a root `<div>`, referencing scripts
-   with `{plugin_dir}`:
-
-   ```html
-   <div id="my_plugin" height="auto" tint="0%" token="text" refresh="60">
-     <br />
-     <p>{plugin:{plugin_dir}/my_plugin.sh}</p>
-     <br />
-   </div>
-   ```
-
-   Supported inner elements include `<br />`, `<hr />`, `<p>...</p>` (with
-   optional `token` / `color-token`, `align`, `overflow`, and `font` /
-   `unicode-font`), inline `<font face|name|font="<name>">...</font>`, plain
-   text, and `{plugin:<script>}` placeholders. Plugin `<p>`, `<div>`, and loose
-   text default to `overflow="wrap"` (measuring wrapped rows when
-   `height="auto"` is used); set `overflow="truncate"` or `overflow="marquee"`
-   to opt out. Supported `<div>` attributes include `id`, `height`,
-   `min-height`, `max-height`, `flex`, `border`, `padding` (1, 2, or 4 integers;
-   invalid values on the fragment `<div>` default to `0`), `align`, `overflow`,
-   `font` / `unicode-font`, `data-if`, `token` / `color-token`, `tint` /
-   `tint-opacity`, `tint-color`, `tint-borders`, and `refresh`.
-
-3. Embed the bundle in your menu layout (`layouts/*.html`) directly inside
-   `<tbody>`, inside `<tr><td>`, or directly in `<body>` using
-   `<object type="plugin" />` with the folder name (accepts `name`, `src`, or
-   `data`; single folder names only—paths containing `/`, `\`, `..`, `{`, or
-   `}` are rejected). You can also override layout attributes (`border`,
-   `padding`—invalid values raise a parse error, `height`/`flex`,
-   `min-height`, `max-height`, `expanded-max-height`, `align`, `overflow`,
-   `data-if`, `token`/`color-token`, `tint`/`tint-opacity`, `tint-color`) on
-   `<object>` or an enclosing single-plugin `<tbody>`:
-
-   ```html
-   <object type="plugin" name="my_plugin" />
-   ```
-
-<a id="plugin-variables"></a>
-### Plugin Variables (`data-*` & `data-*-valid`)
-
-Declare configurable plugin parameters as HTML5 `data-<name>="..."` attributes
-on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
-
-```html
-<div id="top-procs" height="auto" token="text" refresh="10"
-     data-limit="4" data-limit-valid="1..20"
-     data-sort="cpu" data-sort-valid="cpu,mem">
-  <p>{plugin:{plugin_dir}/top-procs.sh --limit {var:limit} --sort {var:sort}}</p>
-</div>
-```
-
-- **How values reach your script:** BashMenu resolves each variable using
-  `widget-plugins.<id>` (theme) > `<object type="plugin" ... />` (layout) >
-  fragment `<div>` default, invalidating the plugin cache immediately on
-  change. Values are delivered in two ways:
-  1. `{var:<name>}` inside `{plugin:...}` (POSIX single-quote escaped; defaults
-     to `''` when unset).
-  2. `BASHMENU_PLUGIN_<UPPER_SNAKE>` environment variables (lowercase variable
-     name without `data-`, hyphens converted to `_`, uppercased).
-- **Optional `data-<name>-valid` constraints:** Add a sibling
-  `data-<name>-valid="..."` attribute to constrain editing in `themeedit`.
-  These metadata attributes are hidden from the `themeedit` sidebar, the `(N)`
-  badge count, and the runtime environment:
-  - **Choice list (`"cpu,mem"` or `"cpu:CPU %,mem:Memory %"`):** Opens
-    `RadioModal` on `Enter` and supports inline `[-]` / `[+]` cycling.
-  - **Integer range (`"1..20"`, `"0..100:5"`, `"-10..10:2"`):** Inline `[-]` /
-    `[+]` stepping plus a range-validated `InputModal` (default step `1`).
-  - **Float range (`"0.0..1.0"`, `"0.0..1.0:0.25"`):** Inline `[-]` / `[+]`
-    stepping plus a range-validated `InputModal` (default step inferred from
-    decimal precision).
-
-<a id="bundled-plugins"></a>
-### Bundled Plugin Bundles (`defaults/plugins/`, 16 total)
-
-Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
-`<name>.sh`:
-
-| Bundle | Refresh | Config / Notes |
-| :--- | :--- | :--- |
-| `otd` | `3600`s | Random "On This Day" historical event from `today.zenquotes.io`. |
-| `vitals` | `5`s | Cross-platform CPU sparkline, RAM, disk, and Linux temp (CLI flag > `BASHMENU_UNITS` > `user.units` > locale `US`/`LR`/`MM` -> `imperial` > `metric`). |
-| `weather` | `1800`s | Open-Meteo current conditions and daily high/low (`lat,lon` -> ZIP/postal -> IP fallback; CLI flag > `BASHMENU_UNITS` > `user.units` > locale `US`/`LR`/`MM` -> `imperial` > `metric`). |
-| `memory` | `5`s | Zero-dep cross-platform RAM, page cache, and swap usage bars (8-cell green/yellow/red RAM & Swap bars + cyan Cache bar; Linux `/proc/meminfo`, macOS `sysctl`/`vm_stat`, `free -m` fallback). |
-| `gpu` | `5`s | Zero-required-dep GPU utilization, VRAM, and temperature monitor (NVIDIA `nvidia-smi`, AMD/Intel Linux `/sys/class/drm` sysfs with optional `lspci`, macOS `ioreg`, headless fallback; honors unified `user.units` / locale precedence for `°C`/`°F`). |
-| `man-roulette` | `3600`s | Random CLI/manpage tip from `apropos`, `whatis` on `$PATH`, or a built-in command bank. |
-| `sys-info` | `3600`s | Zero-dep cross-platform OS/distro, kernel + architecture, shell, editor (`$VISUAL`/`$EDITOR`), and `$TERM` summary. |
-| `git-pulse` | `60`s | Scans repos for dirty/ahead/behind status (`data-dirs="~/github"`, `data-max="6"`, `data-max-valid="1..20"`). |
-| `watchdog` | `15`s | Local TCP port and systemd/process health pills (`data-targets="ssh:22,docker:svc,tailscaled:svc"` as `label:spec` where `spec` is `<port> \| svc \| svc:<unit_or_proc>`). |
-| `peers` | `30`s | Active SSH sessions, Tailscale peers (via `tailscale status --self=false` and `awk`, no `jq` required), and LAN hosts (`data-hosts=""`, `data-max-ts="6"`, `data-max-ts-valid="1..20"`). |
-| `storage` | `60`s | Zero-dep `df -P -h` mounted filesystem usage bars (`data-limit="5"`, `data-limit-valid="1..20"`). |
-| `top-procs` | `10`s | Zero-dep cross-platform top CPU/memory processes snapshot (`--sort cpu\|mem`, with `memory`/`ram`/`rss` sorting by exact integer RSS KiB; dimmed `CPU     MEM      RAM  PROCESS` header, zero-padded `%05.1f%%`/`%04.1f%%` and fixed-width `K`/`M`/`G`/`T` RSS columns; `data-limit="4"`, `data-limit-valid="1..20"`, `data-sort="cpu"`, `data-sort-valid="cpu,mem"`). |
-| `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
-| `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`emerg`..`warning`; `data-limit="3"`, `data-limit-valid="1..15"`). |
-| `gh-actions` | `30`s | GitHub Actions workflow status monitor using a single `gh run list --limit 100 --json ... --jq ...` call (`# DEPENDENCIES: gh`, Bash 3.2-compatible; `data-repo=""` auto-detects current repo, `data-workflows="all"`, `data-limit="6"`, `data-limit-valid="1..20"`, `data-title=""`). |
-| `calendar` | `3600`s | Current-month calendar grid with today highlighted (`data-start="sun"`, `data-start-valid="sun,mon"`, `data-weeks="false"`, `data-weeks-valid="true,false"`, plus `BASHMENU_PLUGIN_START` / `BASHMENU_PLUGIN_WEEKS` env fallbacks; zero `cal`/`ncal` dependency using `python3` or portable `date` + `awk` fallback with ISO-8601 week numbers). |
+- [Plugin Bundles & Fragment Format (`<object type="plugin" />`)](widgets.md#plugin-objects)
+- [Plugin Variables (`data-*` & `data-*-valid`)](widgets.md#plugin-variables)
+- [Bundled Plugins (`defaults/plugins/`, 16 total)](widgets.md#bundled-plugins)
 
 > **Note:** Built-in menu layouts embed `<object type="plugin" name="otd" />`
-> (and `menu-clock.html`, `menu-split.html`, and `menu-dashboard.html` embed
-> additional bundled plugins). Missing bundles are skipped silently. Legacy
-> `settings.plugins` entries in `bashmenu.yml` are ignored by the runtime engine
-> (tolerated on load so older configs do not fail).
+> (and `menu-clock.html`, `menu-clock-split.html`, `menu-split.html`, and
+> `menu-dashboard.html` embed additional bundled plugins). Legacy
+> `settings.plugins` entries in `bashmenu.yml` are ignored at runtime
+> (tolerated on load for backwards compatibility).
 
 ---
 
@@ -349,7 +236,8 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 ## Related Documentation
 
 - [index.md — Documentation Index](index.md)
-- [layouts.md — HTML Plugin Fragments](layouts.md)
+- [widgets.md — Layout Widgets & Plugins Reference](widgets.md)
+- [layouts.md — HTML Layouts Reference](layouts.md)
 - [schema.md — `bashmenu.themes` (`widget-plugins`)](schema.md#bashmenu-themes)
 - [themeedit.md — `Widgets:` Controls](themeedit.md)
 - [macros.md — Macros, Placeholders & Formatting](macros.md)

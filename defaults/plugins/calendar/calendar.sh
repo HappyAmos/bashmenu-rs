@@ -94,7 +94,7 @@ for week in cal.monthdatescalendar(today.year, today.month):
     cells = []
     for d in week:
         if d.month != today.month:
-            cells.append("  ")
+            cells.append(f"[dim]{d.day:2d}[/dim]")
         elif d == today:
             cells.append(f"[b][cyan]{d.day:2d}[/cyan][/b]")
         else:
@@ -170,6 +170,9 @@ else
     BEGIN {
         mname = ENVIRON["CAL_MONTH_NAME"]
         dim = dim_of(year, month)
+        prev_y = (month == 1) ? year - 1 : year
+        prev_m = (month == 1) ? 12 : month - 1
+        prev_dim = dim_of(prev_y, prev_m)
         fdow = dow_sun0(year, month, 1)
 
         title = mname " " year
@@ -203,8 +206,10 @@ else
             thurs_day_num = r * 7 + thurs_col - offset + 1
             for (c = 0; c < 7; c++) {
                 d = r * 7 + c - offset + 1
-                if (d < 1 || d > dim) {
-                    cell = "  "
+                if (d < 1) {
+                    cell = sprintf("[dim]%2d[/dim]", prev_dim + d)
+                } else if (d > dim) {
+                    cell = sprintf("[dim]%2d[/dim]", d - dim)
                 } else if (d == today) {
                     cell = sprintf("[b][cyan]%2d[/cyan][/b]", d)
                 } else {

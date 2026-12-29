@@ -45,7 +45,7 @@ as HTML5 `data-*` attributes on their root `<div>` (overridable via
 reading `user.*` keys from `bashmenu.yml`. Global user settings `user.units`
 (`vitals`, `weather`, `gpu`) and `user.postal_code` (`weather`) remain in
 `bashmenu.yml`. See
-[plugins-and-scripts.md](plugins-and-scripts.md#plugin-variables).
+[widgets.md](widgets.md#plugin-variables).
 
 ### `settings` Keys
 
@@ -155,7 +155,7 @@ plugins are now declared as self-contained folder bundles
 (`plugins/<name>/<name>.html` or `index.html`) embedded via
 `<object type="plugin" name="<name>" />` in menu layouts, with per-theme
 overrides under `widget-plugins` in `bashmenu.themes`. See
-[plugins-and-scripts.md](plugins-and-scripts.md#plugins).
+[widgets.md](widgets.md#plugin-objects).
 
 ```yaml
 version: "0.0.1"
