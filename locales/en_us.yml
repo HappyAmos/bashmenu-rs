@@ -679,7 +679,7 @@ help:
     | {{app.<key.path>}} | Configuration key in bashmenu.yml (e.g. {{app.theme}}) |
     | {{env:<var_name>}} | Environment variable value (e.g. {{env:USER}}) |
     | {{env}} / {{environment}} | Environment inspection modal / overview table |
-    | {{info:<path>}} / {{imarkdown:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
+    | {{info:<path>}} / {{imarkdown:<path>}} / {{imh:<path>}} / {{ihtml:<path>}} | Renders Markdown / interactive Markdown file with YAML frontmatter (title, width, height, interactive) |
     | {{menu:<path>}} | Links an external `.mnu` menu file as a live submenu (lazy-loaded, respects `settings.max_menu_depth`) |
     | {{concat: <s1>: <s2>}} | Concatenates two or more strings/macros (supports nesting, e.g. {{concat: "wel": "come"}} -> welcome) |
     | {{help}} | Built-in action: opens BashMenu documentation manual |
@@ -801,6 +801,7 @@ help:
 
     - **Math (13):** `serif-bold`, `serif-italic`, `serif-bold-italic`, `sans`, `sans-bold`, `sans-italic`, `sans-bold-italic`, `script`, `script-bold`, `fraktur`, `fraktur-bold`, `double`, `mono`
     - **Stylized (12):** `wide`, `smallcaps`, `sup`, `sub`, `circled`, `bubble-dark`, `squared`, `squared-dark`, `paren`, `flip`, `braille`, `runic`
+    - Note: `sub` leaves `b,c,d,f,g,q,w,y,z` as plain ASCII (no Unicode codepoints). On `/dev/fb0`, fullwidth `U+FF01..=U+FF5E` fall back to centered ASCII in TTF and 8x16 bitmap modes (`U+3000` blank).
   markdown_reference: |-
     # Markdown Syntax Reference
 

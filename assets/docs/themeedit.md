@@ -98,8 +98,8 @@ stays blank for non-color tokens or category headings.
 <a id="pickers"></a>
 ## Color, Border, and Glyph Pickers
 
-- **Color Picker:** Supports `1: 256 Palette`, `2: TrueColor`, and
-  `3: Hex Code` tabs, plus `[F2] Apply to Base (1:Menu)` on override tabs
+- **Color Picker:** Supports `1: 256 Palette`, `2: TrueColor`, `3: Hex Code`,
+  and `4: Theme` tabs, plus `[F2] Apply to Base (1:Menu)` on override tabs
   and `[F3] Derive From Background Image` when a wallpaper is configured.
 - **Auto-Derive (`F5`):** Derives palette colors from the configured
   wallpaper image after confirmation.
@@ -172,8 +172,8 @@ stays blank for non-color tokens or category headings.
     `Show Timezone` (`auto`, `true`, `false`), and `Label Position` (`inline`,
     `top`, `bottom`, `left`, `right`, `start`, `end`). Inherited fields show
     `<default> (auto)` (or `auto (<default>)` for booleans). Press `Enter`, `Space`, or click to
-    cycle values (or edit `Timezone` inline, leaving blank to reset), or
-    `Delete` to reset a field to the layout default (pruning empty
+    cycle values (or edit `Label` and `Timezone` inline, leaving blank to
+    reset), or `Delete` to reset a field to the layout default (pruning empty
     `widget-clocks` entries automatically).
   - **Plugin widget controls (`<plugin-id>` sub-groups):** Each detected
     `<object type="plugin" />` (or saved `widget-plugins.<id>` entry) gets a
