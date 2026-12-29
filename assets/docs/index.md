@@ -20,7 +20,7 @@ specification, or feature guide.
 | [themeedit.md](themeedit.md) | `themeedit` | Visual theme and palette editor with live preview, 256/TrueColor picker, and wallpapers. |
 | [shortcutedit.md](shortcutedit.md) | `shortcutedit` | Custom keyboard shortcut and leader-key chord editor (`F9`). |
 | [bmpager.md](bmpager.md) | `bmpager` | Terminal pager with Markdown/HTML rendering, 25 Unicode font tags, multi-line `<br/>` table cells, clickable links, and inline images. |
-| [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup. |
+| [cheat.md](cheat.md) | `cheat` | Cheatsheet search tool with local YAML frontmatter filtering and `cheat.sh` web lookup (with TTY spinner). |
 | [ymlcheck.md](ymlcheck.md) | `ymlcheck` | Standalone validator for configs, menus, themes, layouts, shortcuts, `[IMH]` documents (with script linting), and locales. |
 
 ---
@@ -31,7 +31,7 @@ specification, or feature guide.
 | :--- | :--- | :--- |
 | [schema.md](schema.md) | File Formats & Schemas | Complete specs for `bashmenu.yml`, `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`, and HTML layouts. |
 | [layouts.md](layouts.md) | HTML Layouts Reference | All 22 app and modal layout types, valid tags, attributes (multi-edge `border`, `padding`, default text wrapping), all 60 modal `<object>` slots, `<hr length="window" />`, and `height="auto"`. |
-| [widgets.md](widgets.md) | Layout Widgets & Plugins | `<object type="clock" />`, `<object type="banner" />`, `<object type="plugin" />`, `<widget id="..." />`, 8-style big-font engine, `data-*` variables, and all 16 bundled plugins. |
+| [widgets.md](widgets.md) | Layout Widgets & Plugins | `<object type="clock" />`, `<object type="banner" />`, `<object type="spinner" />`, `<object type="plugin" />`, `<widget id="..." />`, 8-style big-font engine, `data-*` variables, and all 16 bundled plugins. |
 | [macros.md](macros.md) | Macros, Placeholders & Formatting | Dynamic input prompts, file/dir pickers, system placeholders, Nerd Fonts/emoji icons, and BBCode styling. |
 | [imh.md](imh.md) | Interactive Markdown/HTML (`[IMH]`) | Building interactive terminal forms and multi-language scripted apps with `bashmenu --imh`. |
 | [plugins-and-scripts.md](plugins-and-scripts.md) | Scripts, Templates & Execution Modes | Bundled scripts and templates, `# DEPENDENCIES:`, `inject_block`, execution modes, multi-platform notes, and pointer to [widgets.md](widgets.md). |
@@ -128,7 +128,8 @@ menus, plugins, or `[IMH]` documents (every link works inside `bmpager` via
 - [`shortcuts.yml` Schema](schema.md#shortcuts-yml) and
   [Standalone `bm-kitty` Terminal Emulator](bashmenu.md#bm-kitty)
 - [Standalone Loading Spinner (`bm --spinner`)](bashmenu.md#spinner) — 9
-  monochrome styles, `stderr`-only animation, and exit-code preservation
+  monochrome styles, automatic in-app/inline/`cheat -w` spinners, and exit-code
+  preservation
 
 ---
 

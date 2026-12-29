@@ -208,7 +208,7 @@ primary signature slot (listed first below):
 | `wrap` | `true`, `false` | Wrap-around navigation (defaults to `true` for carousels, `false` for lists). |
 | `item-width` | integer (`>= 6`) | Target column width per item in `horizontal-carousel` (default `24`). |
 | `visible-siblings` | integer (`>= 0`) | Max siblings on each side of centered carousel item (alias: `siblings`). |
-| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content. |
+| `align` | `left`, `center`, `right`, `start`, `end` | Horizontal alignment for section content (inherited by child cells left at default `start`, including `<object type="clock|banner|spinner">` and plugins; explicit child `align` is preserved unless overridden by theme `widget-plugins.<id>.align` or `widget-clocks.<id>.align`). |
 | `tint` | `0..=100` (optional `%`) | Background tint strength percentage for this section (alias: `tint-opacity`, clamped to `0..=100`). |
 | `tint-color` | token, `#rrggbb`, ANSI name, `0..=255` | Target color for `tint` blending (defaults to `background`). |
 
@@ -411,13 +411,16 @@ Modal templates place `<object />` tags inside `<td>` cells (or directly in
 <a id="big-font-objects"></a>
 ## 5. `<object>` Widgets, Plugins & Modal Slots
 
-Menu and modal layouts embed three reusable widget types plus 60 specialized
-modal slots:
+Menu and modal layouts embed four reusable widget types plus 60 specialized
+modal slots (see [widgets.md](widgets.md) as the single source of truth for
+widget attributes):
 
 - **Big-font `<object type="clock" />` & `<object type="banner" />`:** See
   [widgets.md — Clock](widgets.md#clock-object),
   [widgets.md — Banner](widgets.md#banner-object), and the
   [8-Style Big-Font Engine](widgets.md#big-font-engine).
+- **Animated `<object type="spinner" />`:** See
+  [widgets.md — Spinner](widgets.md#spinner-object).
 
 <a id="plugin-objects"></a>
 - **Plugin bundles (`<object type="plugin" />`):** See

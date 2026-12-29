@@ -209,6 +209,15 @@ pub enum MarkdownFormBlock {
         /// Optional reading direction override (`ltr` / `rtl`).
         dir: Option<crate::html::TextDir>,
     },
+    /// Multi-line aligned/directional container (`<div align="...">...</div>`, `<center>...</center>`, `<p align="...">...</p>`).
+    AlignedGroup {
+        /// Optional horizontal alignment inherited by child blocks (`None` preserves outer alignment).
+        align: Option<crate::html::Align>,
+        /// Optional reading direction override (`ltr` / `rtl`).
+        dir: Option<crate::html::TextDir>,
+        /// Nested child blocks rendered with this alignment.
+        children: Vec<MarkdownFormBlock>,
+    },
     /// Embedded interactive `{input:...}` widget with optional same-line label prefix.
     Input {
         /// Preceding text on the same line for single-line inline inputs
@@ -1821,6 +1830,91 @@ pub fn parse_interactive_markdown_doc_with_vars(
             continue;
         }
 
+        // Check for single-line aligned / directional HTML container holding controls (e.g. `<div align="center"><button ...>Go</button></div>`)
+        if let Some((inner_body, grp_align, grp_dir)) = parse_html_aligned_single_line_group(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let sub_doc = parse_interactive_markdown_doc_with_vars(&inner_body, doc_vars);
+            reserved_scripts.extend(sub_doc.reserved_scripts);
+            body_vars.extend(sub_doc.body_vars);
+            let children: Vec<MarkdownFormBlock> = sub_doc.pages.into_iter().flatten().collect();
+            current_page.push(MarkdownFormBlock::AlignedGroup {
+                align: grp_align,
+                dir: grp_dir,
+                children,
+            });
+            continue;
+        }
+
+        // Check for multi-line aligned / directional container (`<div align="...">`, `<center>`, `<p align="...">`)
+        if let Some((tag_name, grp_align, grp_dir)) = parse_html_aligned_container_open(line) {
+            flush_text(&mut text_buf, &mut current_page);
+            let close_prefix = format!("</{tag_name}");
+            let mut inner_lines = String::new();
+            let mut depth = 1usize;
+            let mut in_fence: Option<(char, usize)> = None;
+            for inner_line in lines.by_ref() {
+                let t = inner_line.trim();
+                // Track fenced code blocks so HTML tags inside ``` or ~~~ don't skew depth
+                if let Some((fch, flen)) = in_fence {
+                    let count = t.chars().take_while(|&c| c == fch).count();
+                    if count >= flen && t[count * fch.len_utf8()..].trim().is_empty() {
+                        in_fence = None;
+                    }
+                    inner_lines.push_str(inner_line);
+                    continue;
+                } else if t.starts_with("```") || t.starts_with("~~~") {
+                    let fch = t.chars().next().unwrap();
+                    let flen = t.chars().take_while(|&c| c == fch).count();
+                    in_fence = Some((fch, flen));
+                    inner_lines.push_str(inner_line);
+                    continue;
+                }
+
+                let mut closed_outer = false;
+                for tok in crate::html::tokenize_html(t) {
+                    match tok {
+                        crate::html::HtmlToken::StartTag {
+                            name,
+                            self_closing: false,
+                            ..
+                        } if name == tag_name => {
+                            depth += 1;
+                        }
+                        crate::html::HtmlToken::EndTag { name } if name == tag_name => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                closed_outer = true;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if closed_outer {
+                    let tl = t.to_ascii_lowercase();
+                    if let Some(close_pos) = find_closing_tag_pos(&tl, &close_prefix) {
+                        let before_close = &t[..close_pos];
+                        if !before_close.trim().is_empty() {
+                            inner_lines.push_str(before_close);
+                            inner_lines.push('\n');
+                        }
+                    }
+                    break;
+                }
+                inner_lines.push_str(inner_line);
+            }
+            let sub_doc = parse_interactive_markdown_doc_with_vars(&inner_lines, doc_vars);
+            reserved_scripts.extend(sub_doc.reserved_scripts);
+            body_vars.extend(sub_doc.body_vars);
+            let children: Vec<MarkdownFormBlock> = sub_doc.pages.into_iter().flatten().collect();
+            current_page.push(MarkdownFormBlock::AlignedGroup {
+                align: grp_align,
+                dir: grp_dir,
+                children,
+            });
+            continue;
+        }
+
         // Check for HTML `<form action="#handler">` / `</form>`
         if let Some(action_opt) = parse_html_form_open(line) {
             flush_text(&mut text_buf, &mut current_page);
@@ -2586,6 +2680,88 @@ fn parse_html_aligned_text_line(
     ))
 }
 
+/// Finds a closing HTML tag `</tag>` (allowing whitespace before `>`) at the end of `lower_line`
+/// and returns its byte offset within `lower_line`.
+fn find_closing_tag_pos(lower_line: &str, close_prefix: &str) -> Option<usize> {
+    let pos = lower_line.rfind(close_prefix)?;
+    let after = &lower_line[pos + close_prefix.len()..];
+    let after_ws = after.trim_start();
+    if after_ws == ">" {
+        Some(pos)
+    } else {
+        None
+    }
+}
+
+/// Parses a single-line aligned/directional container wrapping interactive controls
+/// (e.g. `<div align="center"><button type="ok">Go</button></div>`).
+fn parse_html_aligned_single_line_group(
+    line: &str,
+) -> Option<(
+    String,
+    Option<crate::html::Align>,
+    Option<crate::html::TextDir>,
+)> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('<') || !trimmed.ends_with('>') {
+        return None;
+    }
+    let open_end = trimmed.find('>')?;
+    let open_tag = &trimmed[..=open_end];
+    let (tag_name, align, dir) = parse_html_aligned_container_open(open_tag)?;
+    let close_prefix = format!("</{tag_name}");
+    let rest = &trimmed[open_end + 1..];
+    let rest_lower = rest.to_ascii_lowercase();
+    let close_pos = find_closing_tag_pos(&rest_lower, &close_prefix)?;
+    let inner = rest[..close_pos].trim();
+    if inner.is_empty() {
+        return None;
+    }
+    Some((inner.to_string(), align, dir))
+}
+
+/// Parses a multi-line opening container tag with alignment or direction:
+/// `<center>`, `<div align="center">`, `<p align="right">`, `<div dir="rtl">`.
+fn parse_html_aligned_container_open(
+    line: &str,
+) -> Option<(
+    String,
+    Option<crate::html::Align>,
+    Option<crate::html::TextDir>,
+)> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('<') || !trimmed.ends_with('>') || trimmed.ends_with("/>") {
+        return None;
+    }
+    let tokens = crate::html::tokenize_html(trimmed);
+    if tokens.len() != 1 {
+        return None;
+    }
+    let crate::html::HtmlToken::StartTag {
+        name,
+        attrs,
+        self_closing,
+    } = tokens.first()?
+    else {
+        return None;
+    };
+    if *self_closing {
+        return None;
+    }
+    let align = if name == "center" {
+        Some(crate::html::Align::Center)
+    } else if matches!(name.as_str(), "div" | "p") {
+        crate::html::extract_html_align(attrs)
+    } else {
+        return None;
+    };
+    let dir = crate::html::extract_html_dir(attrs);
+    if align.is_none() && dir.is_none() {
+        return None;
+    }
+    Some((name.clone(), align, dir))
+}
+
 /// Computes concrete terminal column widths for a `<row>` given `avail_w` and `gap`.
 /// Returns `None` if `avail_w < stack_below` or any column would shrink below 16 cells
 /// (indicating the row should stack vertically).
@@ -2993,6 +3169,7 @@ pub fn has_interactive_markdown_form(body: &str) -> bool {
                     | MarkdownFormBlock::Fieldset { .. }
                     | MarkdownFormBlock::Row { .. }
                     | MarkdownFormBlock::AlignedText { .. }
+                    | MarkdownFormBlock::AlignedGroup { .. }
             )
         })
 }
@@ -3634,5 +3811,54 @@ echo ok
 ```
 ";
         assert!(!has_unnamed_inline_scripts(named_only));
+    }
+
+    #[test]
+    fn test_multiline_aligned_container_parses_aligned_group() {
+        let md = "\
+<div align=\"center\">
+Line one
+<div dir=\"rtl\">Single-line nested RTL</div>
+Still centered
+<div dir=\"rtl\">
+Nested RTL
+</div>
+{button:label=\"Go\":type=\"ok\"}
+Hello</div>
+";
+        let doc = parse_interactive_markdown_doc(md);
+        assert_eq!(doc.pages.len(), 1);
+        assert_eq!(doc.pages[0].len(), 1);
+        match &doc.pages[0][0] {
+            MarkdownFormBlock::AlignedGroup {
+                align,
+                dir,
+                children,
+            } => {
+                assert_eq!(*align, Some(crate::html::Align::Center));
+                assert_eq!(*dir, None);
+                // Single-line nested `<div dir="rtl">...</div>` must NOT prematurely close outer group
+                assert!(children.iter().any(|b| matches!(
+                    b,
+                    MarkdownFormBlock::Text(t) if t.contains("Still centered")
+                )));
+                // Nested `<div dir="rtl">` must preserve `align: None` so it inherits Center
+                assert!(children.iter().any(|b| matches!(
+                    b,
+                    MarkdownFormBlock::AlignedGroup {
+                        align: None,
+                        dir: Some(crate::html::TextDir::Rtl),
+                        ..
+                    }
+                )));
+                // Button must parse with ButtonType::Ok
+                assert!(children.iter().any(|b| matches!(
+                    b,
+                    MarkdownFormBlock::Buttons(btns)
+                        if btns.len() == 1 && btns[0].button_type == ButtonType::Ok
+                )));
+            }
+            other => panic!("expected AlignedGroup, got {other:?}"),
+        }
     }
 }

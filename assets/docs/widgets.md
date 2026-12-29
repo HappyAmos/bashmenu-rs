@@ -8,10 +8,11 @@
 - [2. 8-Style Big-Font Engine & Responsive Fallback](#big-font-engine)
 - [3. `<object type="clock" />`](#clock-object)
 - [4. `<object type="banner" />`](#banner-object)
-- [5. `<object type="plugin" />` Plugin Bundles](#plugin-objects)
-- [6. Plugin Variables (`data-*` & `data-*-valid`)](#plugin-variables)
-- [7. Bundled Plugins (`defaults/plugins/`, 16 total)](#bundled-plugins)
-- [8. `<widget id="..." />` Mount Points](#widget-element)
+- [5. `<object type="spinner" />`](#spinner-object)
+- [6. `<object type="plugin" />` Plugin Bundles](#plugin-objects)
+- [7. Plugin Variables (`data-*` & `data-*-valid`)](#plugin-variables)
+- [8. Bundled Plugins (`defaults/plugins/`, 16 total)](#bundled-plugins)
+- [9. `<widget id="..." />` Mount Points](#widget-element)
 - [Related Documentation](#related)
 
 ---
@@ -26,6 +27,8 @@ HTML layout templates (`layouts/*.html`):
   label, and click-to-open `{clock}` modal support.
 - **`<object type="banner" />`** — Enlarged static or dynamic title banner
   (`{menu.*}`, `{locale.<key>}`, and safe placeholders).
+- **`<object type="spinner" />`** — Animated monochrome loading spinner with
+  optional label (zero idle CPU when inactive).
 - **`<object type="plugin" />`** — Self-contained asynchronous plugin folder
   bundles with `data-*` variables and per-theme `widget-plugins` overrides.
 - **`<widget id="..." />`** — Native interactive widget mount point.
@@ -109,7 +112,7 @@ Embeds a live clock inside a `<td>` (or directly in `<body>`). Clicking a live
 | `label` | string | none | Optional custom label (e.g., `Eastern` or `Tokyo HQ`). |
 | `show-timezone` | `auto`, `true`, `false` (`1`/`0`, `yes`/`no`) | `auto` | `auto` shows DST-aware `(UTC±H[:MM])` and derived IANA place name when non-local `timezone` is set (and `date`, `label`, or non-inline `label-pos` is active). `true` always shows timezone info (including `local`); `false` hides it. |
 | `label-pos` | `inline`, `top` (`above`), `bottom` (`below`), `left`, `right`, `start`, `end` | `inline` | Label placement relative to digits. `inline` combines with the date line (narrow fallback: full date + label → short date + label → label only); `top`/`bottom` add a row; `left`/`right`/`start`/`end` sit beside digits (`start`/`end` mirror in RTL; narrow panes fall back to `inline`). |
-| `align` | `left`, `center`, `right`, `start`, `end` | `left` | Horizontal alignment inside the cell. |
+| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (inherits enclosing section `align` when left at default `start`). |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for clock digits (`color-token` aliases `token`). |
 | Layout attributes | `width`, `height`, `flex`, `max-width`, `min-height`, `border`, `padding`, `data-if`, `tint`, `tint-opacity`, `tint-color` | — | Behave identically to generic `<object>` / `<td>` attributes (see [layouts.md](layouts.md#valid-attributes)). |
 
@@ -139,7 +142,7 @@ Default font is `block` and default color token is `accent`.
 | :--- | :--- | :--- | :--- |
 | `text` / `data` | string | `""` | Text to render (expands `{locale.<key>}`, `{menu.*}`, and safe placeholders; `{command:...}`/`{cmd:...}` are blocked). Render fallback order: `text` → `data` → inner `<td>` text. |
 | `font` / `style` | 8 big-font names | `block` | Banner font style. |
-| `align` | `left`, `center`, `right`, `start`, `end` | `left` | Horizontal alignment inside the cell. |
+| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (inherits enclosing section `align` when left at default `start`). |
 | `token` / `color-token` | theme token name | `accent` | Theme color token used for banner glyphs. |
 | Layout attributes | `width`, `height`, `flex`, `max-width`, `min-height`, `border`, `padding`, `data-if`, `tint`, `tint-opacity`, `tint-color` | — | Behave identically to generic `<object>` / `<td>` attributes (see [layouts.md](layouts.md#valid-attributes)). |
 
@@ -154,8 +157,40 @@ for the full list of `{menu.*}` metadata tokens.
 
 ---
 
+<a id="spinner-object"></a>
+## 5. `<object type="spinner" />`
+
+Embeds a monochrome animated loading spinner inside a `<td>` (or directly in
+`<body>`). The event loop ticks at the spinner frame interval only while a
+spinner is actively visible or running, keeping idle CPU at 0% otherwise.
+
+```html
+<object type="spinner" style="arc" label="Syncing..."
+        align="center" token="accent" />
+```
+
+### Supported Attributes
+
+| Attribute | Values | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `style` | 9 spinner style names | active config/theme (`braille`) | Monochrome style (`braille`, `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`). Omitted or invalid values inherit `theme.spinner_style` > `settings.spinner_style` > `braille`. Non-ASCII styles fall back to `ascii` on bare Linux TTYs without `/dev/fb0` TTF. |
+| `label` | string | `""` | Optional text printed after the spinner frame (separated by one space). Fallback order: `label` → `text` → `data` → inner `<td>` text. Expands `{locale.<key>}`, `{menu.*}`, and safe placeholders (`{command:...}` / `{cmd:...}` blocked). |
+| `align` | `left`, `center`, `right`, `start`, `end` | `start` | Horizontal alignment inside the cell (inherits enclosing section `align` when left at default `start`). |
+| `token` / `color-token` | theme token name | `accent` | Theme color token used for the spinner and label (`color-token` aliases `token`). |
+| Layout attributes | `id`, `width`, `height`, `flex`, `max-width`, `min-height`, `border`, `padding`, `data-if`, `tint`, `tint-opacity`, `tint-color` | — | Behave identically to generic `<object>` / `<td>` attributes (see [layouts.md](layouts.md#valid-attributes)). |
+
+> **Sizing & attribute notes:** `<object type="spinner" />` reads `style`
+> (not `font`). With `width="auto"`, the solver reserves the style's maximum
+> frame width plus the space and resolved `label` width; `height="auto"`
+> resolves to `1` row (plus border and padding overhead).
+
+See [bashmenu.md — Standalone Loading Spinner](bashmenu.md#spinner) for the
+full 9-style frame and interval table.
+
+---
+
 <a id="plugin-objects"></a>
-## 5. `<object type="plugin" />` Plugin Bundles
+## 6. `<object type="plugin" />` Plugin Bundles
 
 Menu layouts embed self-contained asynchronous plugin folder bundles directly
 inside `<tbody>` (without `<tr><td>`), inside `<tr><td>`, or directly in
@@ -190,6 +225,11 @@ inside `<tbody>` (without `<tr><td>`), inside `<tr><td>`, or directly in
 - **Non-blocking workers:** `{plugin:<script>}` placeholders run in detached
   background threads with a 5-second timeout and thread-safe in-memory caching.
   Slow scripts or network calls never block keyboard navigation.
+- **Automatic loading & refresh spinners:** When an uncached plugin is running
+  in the background, it displays `[dim]<spinner> Loading...[/dim]` using the
+  active `spinner_style`. While refreshing cached plugins (`F5` or periodic),
+  cached output stays visible and an animated `<spinner>` frame prefixes
+  `settings.status_gutter` (when configured).
 - **Menu priority:** Menu items always keep vertical priority; plugin sections
   size via `height="auto"`, `min-height`, and `max-height`.
 
@@ -227,6 +267,12 @@ name) and use `{plugin_dir}` to reference scripts in the same bundle folder:
   2. Explicit attributes on `<object type="plugin" ... />`
   3. Explicit attributes on an enclosing single-plugin `<tbody>`
   4. Plugin fragment `<div>` defaults
+- **Alignment inheritance (`align`):** Theme `widget-plugins.<id>.align`
+  overrides every child line inside the plugin (including explicit
+  `<p align="...">`). Without a theme override, HTML section-level `align`
+  (from `<object type="plugin" align="..." />`, enclosing `<tbody>`, or
+  fragment `<div>`) applies only to child cells left at default (`start`), so
+  explicit child `align` values remain intact.
 - **`themeedit` integration:** Merged attributes (excluding `id`, `type`,
   `name`, `src`, `data`, `width`, and `data-*-valid`) appear in `themeedit`
   under `Widgets: -> <plugin-id>`.
@@ -234,7 +280,7 @@ name) and use `{plugin_dir}` to reference scripts in the same bundle folder:
 ---
 
 <a id="plugin-variables"></a>
-## 6. Plugin Variables (`data-*` & `data-*-valid`)
+## 7. Plugin Variables (`data-*` & `data-*-valid`)
 
 Declare configurable plugin parameters as HTML5 `data-<name>="..."` attributes
 on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
@@ -267,7 +313,7 @@ on the fragment's root `<div>` (excluding `data-if` and `data-<name>-valid`):
 ---
 
 <a id="bundled-plugins"></a>
-## 7. Bundled Plugins (`defaults/plugins/`, 16 total)
+## 8. Bundled Plugins (`defaults/plugins/`, 16 total)
 
 Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 `<name>.sh`:
@@ -289,12 +335,12 @@ Each bundle lives in `defaults/plugins/<name>/` with `<name>.html` and
 | `notes-digest` | `30`s | Pure POSIX `awk` pending checklist digest from `notes.yml` (`data-note="Testing Checklist"`, `data-limit="4"`, `data-limit-valid="1..20"`, `data-file=""`). |
 | `sys-alerts` | `30`s | Zero-dep uptime, load averages, and recent `journalctl -p warning` alerts (`data-limit="3"`, `data-limit-valid="1..15"`). |
 | `gh-actions` | `30`s | GitHub Actions workflow monitor via single `gh run list --limit 100 --json ... --jq ...` call (`# DEPENDENCIES: gh`, Bash 3.2-compatible; `data-repo=""`, `data-workflows="all"`, `data-limit="6"`, `data-limit-valid="1..20"`, `data-title=""`). |
-| `calendar` | `3600`s | Current-month calendar grid with today highlighted and dimmed previous/next-month dates (`data-start="sun"`, `data-start-valid="sun,mon"`, `data-weeks="false"`, `data-weeks-valid="true,false"`, plus `BASHMENU_PLUGIN_START` / `BASHMENU_PLUGIN_WEEKS` env fallbacks; zero `cal`/`ncal` dependency with `python3` or portable `date` + `awk` fallback and ISO-8601 week numbers). |
+| `calendar` | `3600`s | Current-month calendar grid with today highlighted and dimmed previous/next-month dates (`data-start="sun"`, `data-start-valid="sun,mon"`, `data-weeks="false"`, `data-weeks-valid="true,false"`, plus `BASHMENU_PLUGIN_START` / `BASHMENU_PLUGIN_WEEKS` env fallbacks; zero `cal`/`ncal` dependency with `python3` or portable `date` + `awk` fallback and ISO-8601 week numbers). Month title is right-padded to grid width (`20` cols, or `24` with `data-weeks="true"`) so centered and right-aligned calendars render symmetrically. |
 
 ---
 
 <a id="widget-element"></a>
-## 8. `<widget id="..." />` Mount Points
+## 9. `<widget id="..." />` Mount Points
 
 Standalone `<widget id="..." />` elements mark a native interactive widget
 mount point (an alternative to `<tbody id="menu">` when validating menu

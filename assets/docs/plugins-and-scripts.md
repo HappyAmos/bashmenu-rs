@@ -236,7 +236,15 @@ BashMenu runs background scripts asynchronously via self-contained plugin folder
 bundles embedded in menu layouts with `<object type="plugin" name="<name>" />`.
 Output is fetched in detached worker threads (5-second timeout), cached in
 memory for `refresh` seconds (default `300`), and refreshed immediately on
-`F5`. Menu items always keep vertical priority over plugin rows.
+`F5`. While an uncached plugin runs, it automatically displays
+`<spinner> Loading...` using the active `spinner_style`; during `F5` or
+periodic refreshes, cached output stays visible and an animated `<spinner>`
+prefix appears in `settings.status_gutter` (when set). Plugin output also
+supports inline BBCode spinner tags (`[spinner]`, `[spinner=<style>]`,
+`[spinner style="<style>"]`, `[spinner=<style>]Label[/spinner]`; see
+[macros.md — BBCode](macros.md#bbcode)). The event loop only ticks at spinner
+cadence while a spinner is actively in-flight or visible (0% idle CPU). Menu
+items always keep vertical priority over plugin rows.
 
 For the complete plugin specification, create-a-bundle walkthrough, `data-*`
 / `data-*-valid` variables, override precedence, `widget-plugins` theme

@@ -929,6 +929,114 @@ impl<'s> RatatuiMarkdownRenderer<'s> {
             }
             return;
         }
+        if lower == "</spinner>" {
+            return;
+        }
+        if lower.starts_with("<spinner")
+            && lower
+                .as_bytes()
+                .get("<spinner".len())
+                .is_some_and(|b| matches!(b, b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n'))
+        {
+            let tokens = bashmenu_core::tokenize_html(trimmed);
+            let mut sp_style = crate::spinner::SpinnerStyle::default();
+            let mut is_self_closing = trimmed.ends_with("/>");
+            let mut inline_text = String::new();
+            let mut trailing_text = String::new();
+            let mut closed_spinner = false;
+            for tok in &tokens {
+                match tok {
+                    bashmenu_core::HtmlToken::StartTag {
+                        name,
+                        attrs,
+                        self_closing,
+                    } if name == "spinner" && !closed_spinner => {
+                        if let Some(raw_style) = bashmenu_core::html_attr(attrs, "style") {
+                            if let Some(parsed) = crate::spinner::SpinnerStyle::parse(raw_style) {
+                                sp_style = parsed;
+                            }
+                        }
+                        if *self_closing {
+                            is_self_closing = true;
+                            closed_spinner = true;
+                        }
+                    }
+                    bashmenu_core::HtmlToken::EndTag { name } if name == "spinner" => {
+                        closed_spinner = true;
+                    }
+                    bashmenu_core::HtmlToken::Text(t) => {
+                        if closed_spinner {
+                            trailing_text.push_str(t);
+                        } else {
+                            inline_text.push_str(t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let frame = sp_style.current_frame();
+            let clean_inner = inline_text.trim();
+            let rendered = if clean_inner.is_empty() {
+                frame.to_string()
+            } else {
+                format!("{frame} {clean_inner}")
+            };
+            let needs_space_before_trail = |trail: &str| -> bool {
+                trail.chars().next().is_some_and(|ch| {
+                    !matches!(ch, ')' | ']' | '}' | ',' | '.' | ';' | ':' | '!' | '?')
+                })
+            };
+            if self.in_table {
+                let st = self.active_inline_style(self.styles.accent);
+                let cell_text = if !is_self_closing && !closed_spinner && clean_inner.is_empty() {
+                    format!("{rendered} ")
+                } else {
+                    rendered
+                };
+                self.current_cell.push(Span::styled(cell_text, st));
+                let clean_trail = trailing_text.trim();
+                if !clean_trail.is_empty() {
+                    let tst = self.active_inline_style(self.styles.text);
+                    let formatted = if needs_space_before_trail(clean_trail) {
+                        format!(" {clean_trail}")
+                    } else {
+                        clean_trail.to_string()
+                    };
+                    self.current_cell.push(Span::styled(formatted, tst));
+                }
+            } else if self.heading_level.is_some() {
+                let base = self.heading_base_style();
+                let h_text = if !is_self_closing && !closed_spinner && clean_inner.is_empty() {
+                    format!("{rendered} ")
+                } else {
+                    rendered
+                };
+                self.heading_spans.push(Span::styled(h_text, base));
+                let clean_trail = trailing_text.trim();
+                if !clean_trail.is_empty() {
+                    let formatted = if needs_space_before_trail(clean_trail) {
+                        format!(" {clean_trail}")
+                    } else {
+                        clean_trail.to_string()
+                    };
+                    self.heading_spans.push(Span::styled(formatted, base));
+                }
+            } else {
+                let st = self.active_inline_style(self.styles.accent);
+                self.emit_styled_run(&rendered, st, raw_line);
+                if !is_self_closing && !closed_spinner && clean_inner.is_empty() {
+                    self.pending_space = true;
+                }
+                let clean_trail = trailing_text.trim();
+                if !clean_trail.is_empty() {
+                    if needs_space_before_trail(clean_trail) {
+                        self.pending_space = true;
+                    }
+                    self.emit_styled_text(clean_trail, raw_line);
+                }
+            }
+            return;
+        }
         let mut stripped = String::with_capacity(trimmed.len());
         let mut in_tag = false;
         for ch in trimmed.chars() {
@@ -1576,6 +1684,60 @@ See [red](https://example.com) and ``[dim](code)[/dim]``.
         assert!(
             !plain.contains("<br") && !plain.contains("[font=") && !plain.contains("[/font]"),
             "raw tags must not leak into output:\n{plain}"
+        );
+    }
+
+    #[test]
+    fn test_inline_html_spinner_tag_renders_frame_and_label() {
+        let styles = ResolvedThemeStyles::default();
+        let md = "Status: <spinner style=\"ascii\">Working...</spinner>";
+        let lines = render_commonmark_lines(
+            md,
+            60,
+            &styles,
+            CommonMarkRenderOptions {
+                allow_bbcode: true,
+                fill_background: true,
+                ..Default::default()
+            },
+        );
+        let plain: String = lines
+            .into_iter()
+            .map(|(_, l)| {
+                l.spans
+                    .into_iter()
+                    .map(|s| s.content.into_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            plain.contains("Status:") && plain.contains("Working..."),
+            "expected Status and Working in rendered output: {plain:?}"
+        );
+        assert!(
+            !plain.contains("<spinner") && !plain.contains("</spinner>"),
+            "raw <spinner> tags must not leak: {plain:?}"
+        );
+
+        // Trailing punctuation after </spinner> must not get a stray space.
+        let punct_lines = render_commonmark_lines(
+            "<spinner style=\"ascii\">Loading</spinner>.",
+            60,
+            &styles,
+            CommonMarkRenderOptions {
+                allow_bbcode: true,
+                fill_background: true,
+                ..Default::default()
+            },
+        );
+        let punct_plain: String = punct_lines
+            .into_iter()
+            .flat_map(|(_, l)| l.spans.into_iter().map(|s| s.content.into_owned()))
+            .collect();
+        assert!(
+            punct_plain.contains("Loading.") && !punct_plain.contains("Loading ."),
+            "expected no space before period: {punct_plain:?}"
         );
     }
 }

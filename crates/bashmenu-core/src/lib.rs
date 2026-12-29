@@ -23,6 +23,7 @@ pub mod menu_merge;
 pub mod notebook;
 pub mod plugin;
 pub mod shortcuts;
+pub mod spinner;
 pub mod syntax;
 pub mod theme;
 
@@ -106,6 +107,7 @@ pub use shortcuts::{
     resolve_builtin_description, resolve_shortcuts_path, save_shortcuts, validate_key_spec,
     ShortcutEntry, ShortcutsConfig, BUILTIN_ACTIONS, SHORTCUTS_HEADER,
 };
+pub use spinner::{register_unicode_detector, spinner_unicode_enabled, Spinner, SpinnerStyle};
 pub use syntax::{
     classify_scope_stack, detect_syntax, global_syntax_set, highlight_text_lines,
     DocumentHighlighter, SyntaxSpan, SyntaxToken, MAX_HIGHLIGHT_LINES, MAX_HIGHLIGHT_LINE_BYTES,

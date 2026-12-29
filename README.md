@@ -339,7 +339,11 @@ to `ascii` on bare Linux TTYs without `/dev/fb0` TTF). Style precedence is
 (validated by `ymlcheck -c` and `ymlcheck -t`). It animates on `stderr` only
 when `stderr` is a TTY (silent when piped), inherits child `stderr` so prompts
 like `sudo` still work, and preserves exact exit codes (`127`, `126`, `2`, or
-`128 + sig` on Unix `SIGINT`/`SIGTERM`/`SIGHUP`).
+`128 + sig` on Unix `SIGINT`/`SIGTERM`/`SIGHUP`). The same `spinner_style`
+powers automatic in-app busy spinners (uncached plugin loading, status-gutter
+refresh prefixes, IMH `Running...`/`Refreshing...` titles, and `cheat --web`
+fetches), inline `[spinner]`/`<spinner>` tags, and `<object type="spinner" />`
+layout widgets with 0% idle CPU when inactive.
 
 The built-in date/time pickers (`--date-picker`, `--time-picker`,
 `--datetime-picker`, plus `--24h`, `--seconds`, `--monday-first`,
@@ -697,7 +701,8 @@ Cheat is basically a wrapper for `bmpager`. It's a command-line tool for
 searching your cheatsheets directory by filename or by YAML frontmatter tag, or
 querying the online `https://cheat.sh` web service via `curl` with `-w` /
 `--web` (e.g., `cheat --web curl`, or `cheat --web` for the standard
-`https://cheat.sh` document).
+`https://cheat.sh` document), showing an animated `stderr` spinner on TTYs
+(respecting `spinner_style`, with clean `Ctrl+C` cursor restoration).
 
 ---
 

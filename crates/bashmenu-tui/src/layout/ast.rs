@@ -1094,6 +1094,11 @@ impl LayoutTemplate {
                 .any(SectionDef::contains_clock_object)
     }
 
+    /// Returns `true` if this layout declares at least one `<object type="spinner" />`.
+    pub fn has_spinner_object(&self) -> bool {
+        self.has_slot("spinner")
+    }
+
     /// Returns the ordered list of menu item slots declared in `<tbody id="menu">`
     /// (`indicator`, `icon`, `shortcut`, `label`, `tag`) in exact HTML document order.
     ///

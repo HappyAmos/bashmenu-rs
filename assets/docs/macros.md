@@ -305,6 +305,7 @@ prompts, and static HTML layout cells using nested BBCode-style tags.
 | `[color=<c>]...[/color]` / `[fg=<c>]...[/fg]` / `[<c>]...[/<c>]` | Sets foreground color `<c>`. |
 | `[bg=<c>]...[/bg]` / `[on <c>]...[/on]` | Sets background color `<c>`. |
 | `[font=<name>]...[/font]` / `[ufont=<name>]...[/ufont]` | Applies a single-codepoint Unicode font style (25 styles; see below). |
+| `[spinner]` / `[spinner=<style>]` / `[spinner style="<style>"]` / `[spinner=<style>]Label[/spinner]` | Renders an animated monochrome spinner frame (default `braille`; see note below). |
 | `[/]` | Resets all active styles, colors, and Unicode font. |
 
 <a id="unicode-fonts"></a>
@@ -395,6 +396,15 @@ case-insensitive and normalize `_` to `-`:
   `<u>`, `<s>`/`<del>`/`<strike>`, `<font face|name|font="<name>">`), plus
   `font="<name>"` / `unicode-font="<name>"` attributes, stripping tags when
   measuring visible width (see [HTML Layouts Reference](layouts.md#valid-tags)).
+- **Inline spinners (`[spinner]`):** Works in menu titles/items, status
+  gutters, plugin outputs, and `[IMH]` documents (the event loop ticks at the
+  spinner frame interval only while a spinner is active). Omitting the style
+  (`[spinner]`) uses `braille`; Unicode styles fall back to `ascii` on bare
+  Linux TTYs without `/dev/fb0` TTF (see
+  [bashmenu.md — Spinners](bashmenu.md#spinner)). A single space is inserted
+  automatically before non-whitespace, non-tag, non-punctuation label text
+  (so `[spinner=clock]Loading[/spinner]` renders with a space, while
+  `([spinner=ascii])` does not). Closing `[/spinner]` is optional.
 
 ---
 

@@ -789,7 +789,7 @@ Close modal or exit pager.
 Searches, lists, and displays Markdown cheatsheets from ~/.config/bashmenu/cheat.yml (dir: ~/cheat, overridable via CHEAT_CONFIG). Renders local files via bmpager --markdown with raw standard output fallback. Also supports online lookups via the https://cheat.sh web service using curl.
 .TP
 .B cheat [query], -l/--list [query], -s/--search [query], -d/--directory, -w/--web [query], -t/--tty, -T/--ttyf, --local, --repo, -L/--locale CODE, -N/--no-save
-View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document), print raw output (-t/--tty) or formatted Markdown (-T/--ttyf) directly to stdout, isolate config to CWD (--local) or repository defaults (--repo), override locale, or block saving/creating cheat.yml with -N/--no-save.
+View matching local cheatsheet, list or search cheatsheets with frontmatter tags, print configured directory path, fetch an online cheatsheet from https://cheat.sh via curl (omitting query returns the standard https://cheat.sh document; displays a TTY-only animated stderr spinner honoring theme.spinner_style > settings.spinner_style > braille with clean SIGINT/SIGTERM/SIGHUP cursor restoration), print raw output (-t/--tty) or formatted Markdown (-T/--ttyf) directly to stdout, isolate config to CWD (--local) or repository defaults (--repo), override locale, or block saving/creating cheat.yml with -N/--no-save.
 .SS Custom Keyboard Shortcuts Editor (shortcutedit)
 Split-screen visual editor for shortcuts.yml. Launch via shortcutedit [-f|--file FILE] [--layout NAME] [-L|--locale CODE] [--local] [--repo] [-N|--no-save], menuedit --shortcuts, or F9 from the main menu.
 .TP
@@ -897,9 +897,11 @@ validate across 22 layout families (7 app layouts and 15 modal layouts,
 including \fImodal-clock.html\fR, \fImodal-datepicker.html\fR,
 \fImodal-timepicker.html\fR, and \fImodal-datetimepicker.html\fR) and support \fB<object type="clock" />\fR
 (\fBid\fR defaulting to \fIclock\fR / \fIclock_2\fR..., \fBfont\fR/\fBstyle\fR, \fBformat="12h|24h"\fR, \fBseconds\fR, \fBblink\fR,
-\fBdate\fR, \fBtimezone\fR) and \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
+\fBdate\fR, \fBtimezone\fR), \fB<object type="banner" />\fR (\fBtext\fR/\fBdata\fR with
 \fI{locale.<key>}\fR, \fI{menu.*}\fR, and safe placeholder expansion—\fI{command:...}\fR/\fI{cmd:...}\fR
-are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR) powered by an 8-style
+are blocked for safety and render performance; \fBfont\fR/\fBstyle\fR), and
+\fB<object type="spinner" />\fR (\fBstyle\fR, \fBlabel\fR, \fBalign\fR, \fBtoken\fR),
+with clocks and banners powered by an 8-style
 font engine (\fBsystem\fR, \fBmini\fR, \fBthin\fR, \fBled\fR, \fBled-bold\fR, \fBblock\fR, \fBcompact\fR,
 \fBtall\fR) with automatic responsive fallback (stepping fonts taller than 3 rows down to \fBmini\fR at height 3, and falling back to plain single-line text below 3 rows). In \fImenu*.html\fR layouts,
 \fB<head><title>...</title></head>\fR is HTML document metadata only (not
@@ -1113,6 +1115,16 @@ Preserves the child's exact exit code; returns \fB2\fR for missing
 found, \fB126\fR on permission denied, and \fB128 + sig\fR on Unix
 \fBSIGINT\fR/\fBSIGTERM\fR/\fBSIGHUP\fR (forwards the signal and waits up to
 1 second for child cleanup traps before killing it).
+.TP
+.B Automatic In-App, Inline & Layout Spinners
+The same \fIspinner_style\fR drives uncached plugin loading (\fB<spinner> Loading...\fR),
+status-gutter prefixes during \fBF5\fR/periodic plugin refreshes, IMH modal
+title indicators (\fB<spinner> Running...\fR / \fB<spinner> Refreshing...\fR),
+and \fBcheat \-\-web\fR TTY \fIstderr\fR fetches. Inline BBCode
+(\fB[spinner]\fR, \fB[spinner=<style>]\fR, \fB[spinner style="<style>"]\fR,
+\fB[spinner=<style>]Label[/spinner]\fR), inline HTML (\fB<spinner>\fR), and
+layout \fB<object type="spinner" />\fR widgets are supported; the event loop
+only ticks at spinner cadence while a spinner is active (0% idle CPU).
 .SS Menu Structure (bashmenu.mnu)
 The menu is defined as a hierarchical YAML items list using label-as-key mappings (with backward-compatible support for explicit \fBlabel\fR keys). Items can utilize the following configuration keys:
 .TP
@@ -1723,7 +1735,7 @@ HA Bash Menu runs background plugin scripts asynchronously via self-contained pl
 \fB{plugin:<script>}\fR placeholders run in detached background worker threads with thread-safe caching so slow commands or network calls never lag the TUI. Output stays cached for \fBrefresh\fR seconds (default \fB300\fR; \fBrefresh="0"\fR refreshes on every tick, and \fBF5\fR forces an immediate refresh).
 .IP \(bu 2
 .B Wrapper Attributes, Inner Elements & Precedence:
-A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBfont\fR/\fBunicode-font\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults. Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, \fIsys-alerts\fR, \fIgh-actions\fR, and \fIcalendar\fR (hourly \fIrefresh="3600"\fR, \fIdata-start="sun"\fR/\fIsun,mon\fR, \fIdata-weeks="false"\fR/\fItrue,false\fR, zero \fBcal\fR/\fBncal\fR dependency with \fBpython3\fR or portable \fBdate\fR + \fBawk\fR fallback and ISO-8601 week numbers).
+A plugin fragment's root \fB<div>\fR supports \fBid\fR (defaults to folder name), \fBheight\fR, \fBmin-height\fR, \fBmax-height\fR, \fBexpanded-max-height\fR, \fBflex\fR, \fBborder\fR, \fBpadding\fR, \fBalign\fR, \fBoverflow\fR (\fBwrap\fR by default; \fBtruncate\fR/\fBnowrap\fR or \fBmarquee\fR to opt out), \fBfont\fR/\fBunicode-font\fR, \fBdata-if\fR, \fBtoken\fR/\fBcolor-token\fR, \fBtint\fR/\fBtint-opacity\fR, \fBtint-color\fR, \fBtint-borders\fR, and \fBrefresh\fR; inner elements support \fB<br />\fR, \fB<hr />\fR, \fB<p>...</p>\fR, plain text, and \fB{plugin:<script>}\fR (with \fB<p>\fR and loose text defaulting to \fBoverflow="wrap"\fR). When \fB<tbody>\fR wraps a single direct \fB<object type="plugin" />\fR, it collapses into that plugin section (if it wraps multiple plugins or \fB<tr>\fR rows, \fB<tbody>\fR keeps its outer \fBborder\fR/\fBtint\fR). Precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR attributes > single-plugin \fB<tbody>\fR attributes > fragment \fB<div>\fR defaults (theme \fBwidget-plugins.<id>.align\fR overrides all child alignment, while HTML section-level \fBalign\fR is inherited only by child cells left at default \fBstart\fR, preserving explicit child \fBalign\fR). Bundled plugin folders in \fIdefaults/plugins/\fR include \fIotd\fR, \fIvitals\fR, \fIweather\fR, \fImemory\fR, \fIgpu\fR, \fIman-roulette\fR, \fIsys-info\fR, \fIgit-pulse\fR, \fIwatchdog\fR, \fIpeers\fR, \fIstorage\fR, \fItop-procs\fR, \fInotes-digest\fR, \fIsys-alerts\fR, \fIgh-actions\fR, and \fIcalendar\fR (hourly \fIrefresh="3600"\fR, \fIdata-start="sun"\fR/\fIsun,mon\fR, \fIdata-weeks="false"\fR/\fItrue,false\fR, zero \fBcal\fR/\fBncal\fR dependency with \fBpython3\fR or portable \fBdate\fR + \fBawk\fR fallback and ISO-8601 week numbers; month title right-padded to grid width 20 or 24 for symmetric centered/right alignment).
 .IP \(bu 2
 .B Plugin Variables (data-* & data-*-valid):
 Plugin fragments may declare configurable variables via HTML5 \fBdata-<name>="<default>"\fR attributes on their root \fB<div>\fR (excluding \fBdata-if\fR). Resolved values (precedence: \fBwidget-plugins.<id>\fR > \fB<object>\fR > \fB<div>\fR) are delivered to scripts both via POSIX-shell-quoted \fB{var:<name>}\fR placeholders inside \fB{plugin:...}\fR and as \fBBASHMENU_PLUGIN_<UPPER_SNAKE>\fR environment variables, with immediate cache invalidation when a variable changes. Optional sibling \fBdata-<name>-valid="..."\fR metadata attributes declare choice lists (e.g. \fBcpu,mem\fR or \fBcpu:CPU %,mem:Memory %\fR -> RadioModal + inline stepping) or integer/float ranges (e.g. \fB1..20\fR, \fB0..100:5\fR, \fB0.0..1.0\fR -> inline \fB[-]\fR/\fB[+]\fR steppers + range-validated input) and are hidden from the \fBthemeedit\fR sidebar, \fI(N)\fR badge count, and runtime environment.
@@ -1781,7 +1793,11 @@ and the inactivity timer is automatically re-armed.
 Markdown and HTML files containing \fBinteractive: true\fR in their YAML frontmatter
 (\fB--- ... ---\fR) render as interactive TUI apps blending Markdown, semantic HTML
 (\fB<section>\fR, \fB<form>\fR, \fB<fieldset>\fR, \fB<row>\fR/\fB<col>\fR,
-\fB<script lang="...">\fR, \fBalign\fR, \fBdir="rtl"\fR), and polyglot script
+\fB<script lang="...">\fR, \fBalign\fR, \fBdir="rtl"\fR, multi-line
+\fB<div align="...">\fR/\fB<center>\fR/\fB<p align="...">\fR/\fB<div dir="rtl">\fR
+containers preserving outer \fBalign\fR with aligned button rows and
+single-line aligned control wrappers, and inline \fB<spinner>\fR/\fB[spinner]\fR),
+and polyglot script
 execution. Launch them either inside BashMenu via \fB{imarkdown:<path>}\fR,
 \fB{imh:<path>}\fR, or \fB{info:<path>}\fR (or \fBtype: imarkdown\fR /
 \fBtype: imh\fR in \fBmenuedit\fR) or directly from the terminal with

@@ -427,6 +427,29 @@ inactive, the 7 Unicode styles fall back to `ascii` (`| / - \`).
   (forwards the signal and waits up to 1 second for cleanup before killing
   the child).
 
+### Automatic In-App, Inline & Layout Spinners
+
+The same `spinner_style` powers automatic busy indicators and inline spinners
+with zero wrapper code:
+
+- **Uncached plugins:** When an HTML layout plugin has no cached output yet and
+  runs in the background, it shows `<spinner> Loading...`.
+- **Plugin refresh (`F5` / periodic):** Cached output stays visible while an
+  animated `<spinner>` frame prefixes `settings.status_gutter` (when set).
+- **IMH busy states:** Active in-place `type="action"` runs show
+  `<spinner> Running...` and background `refresh:` ticks show
+  `<spinner> Refreshing...` in the modal title bar.
+- **`cheat -w` web fetches:** Shows an animated `stderr` spinner
+  (`Fetching https://cheat.sh/...`) on TTYs while `curl` runs, restoring the
+  cursor cleanly on `Ctrl+C` (see [cheat.md](cheat.md#web-lookups)).
+- **Inline & layout markup:** Use BBCode `[spinner]`, `[spinner=<style>]`,
+  `[spinner style="<style>"]`, or `[spinner=<style>]Label[/spinner]` (see
+  [macros.md](macros.md#bbcode)), inline HTML `<spinner>` (see
+  [imh.md](imh.md#html-frontend)), or `<object type="spinner" ... />` in HTML
+  layouts (see [widgets.md](widgets.md#spinner-object)).
+- **0% idle CPU:** The event loop only ticks at the spinner frame interval while
+  a spinner is actively in-flight or visible on screen.
+
 ---
 
 <a id="macros"></a>

@@ -680,8 +680,8 @@ See the complete [HTML Layouts Reference (`layouts.md`)](layouts.md) for:
 - Required `data-slot`, `<object type="..." />`, and `src="..."` markers for
   all 22 layout types.
 - Valid HTML tags, attributes, nested `<td><table>...</table></td>` tables,
-  `<object type="clock" />` / `<object type="banner" />` big-font widgets, and
-  arbitrary extra HTML elements.
+  `<object type="clock" />`, `<object type="banner" />`, and
+  `<object type="spinner" />` widgets, and arbitrary extra HTML elements.
 - `<hr length="window" />` outer-wall T-junction rules and border-aware
   `height="auto"` sizing.
 - Validation with `ymlcheck -H <file.html>`.
@@ -716,7 +716,8 @@ semantic HTML layout tags, and executable `bashmenu-<lang>` script blocks.
 | `<input>` / `<textarea>` / `<button>` | `id`/`name`, `type`, `value`, `width`, `rows` | HTML equivalents of form control macros. |
 | `<fieldset>` / `<legend>` | `align`, `dir` | Bordered group box with optional title. |
 | `<row>` / `<col>` | `gap` (default `2`), `stack-below` (default `60`), `dir`, `width` (`auto`, `50%`, or fixed cols) | Responsive multi-column grid with auto-stacking. |
-| `<p>` / `<div>` / `<center>` | `align`, `dir` | Aligned or RTL/LTR text blocks. |
+| `<p>` / `<div>` / `<center>` | `align`, `dir` | Single- or multi-line aligned and RTL/LTR containers (nested `dir` preserves outer `align`; wraps text, button rows, and single-line controls). |
+| `<spinner>` | `style` | Inline animated monochrome spinner (`<spinner>`, `<spinner style="<style>" />`, `<spinner style="<style>">Label</spinner>`). |
 
 ### Reserved Script Blocks and UI-RPC
 

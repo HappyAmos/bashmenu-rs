@@ -161,6 +161,10 @@ pub struct MenuView {
     plugin_rows: Vec<PluginDisplayRow>,
     /// Cached `{plugin:<script>}` output lines for `<object type="plugin" />` fragments
     plugin_outputs: std::collections::HashMap<String, Vec<String>>,
+    /// Plugin command keys currently executing in background threads
+    plugin_in_flight: std::collections::HashSet<String>,
+    /// Active spinner animation style for loading placeholders and `<object type="spinner">`
+    spinner_style: crate::spinner::SpinnerStyle,
     /// Active runtime configuration parameters
     pub config: BashMenuConfig,
     /// Background wallpaper compositor for full-window backdrop rendering
@@ -247,6 +251,8 @@ impl MenuView {
             show_dividers: true,
             plugin_rows: Vec::new(),
             plugin_outputs: std::collections::HashMap::new(),
+            plugin_in_flight: std::collections::HashSet::new(),
+            spinner_style: crate::spinner::SpinnerStyle::Braille,
             config,
             wallpaper: None,
             framebuffer_image_mode: false,
@@ -568,6 +574,30 @@ impl MenuView {
         self.layout.has_clock_object()
     }
 
+    /// Returns `true` if the active HTML layout contains an `<object type="spinner" />`
+    /// or any visible menu title/item/gutter/plugin text contains inline `[spinner...]` / `<spinner...>`.
+    pub fn has_spinner_widget(&self) -> bool {
+        if self.layout.has_spinner_object() {
+            return true;
+        }
+        if crate::bbcode::contains_spinner_markup(&self.status_gutter) {
+            return true;
+        }
+        let level = self.current_level();
+        if crate::bbcode::contains_spinner_markup(&level.title)
+            || level
+                .items
+                .iter()
+                .any(|item| crate::bbcode::contains_spinner_markup(&item.label))
+        {
+            return true;
+        }
+        self.plugin_outputs
+            .values()
+            .flatten()
+            .any(|line| crate::bbcode::contains_spinner_markup(line))
+    }
+
     /// Updates the live background clock/timer/stopwatch badge shown in the status
     /// gutter. Returns `true` if changed and a redraw is needed.
     pub fn set_clock_badge(&mut self, badge: Option<String>) -> bool {
@@ -833,6 +863,16 @@ impl MenuView {
     /// Update cached `{plugin:<script>}` outputs for HTML plugin fragments
     pub fn set_plugin_outputs(&mut self, outputs: std::collections::HashMap<String, Vec<String>>) {
         self.plugin_outputs = outputs;
+    }
+
+    /// Update the set of in-flight plugin command keys currently executing in background threads.
+    pub fn set_plugin_in_flight(&mut self, in_flight: std::collections::HashSet<String>) {
+        self.plugin_in_flight = in_flight;
+    }
+
+    /// Update the active spinner animation style used for loading placeholders and layout spinners.
+    pub fn set_spinner_style(&mut self, style: crate::spinner::SpinnerStyle) {
+        self.spinner_style = style;
     }
 
     /// Current active menu items
@@ -2563,10 +2603,13 @@ impl MenuView {
 
         let styles_for_measure = self.styles.clone();
         let plugin_outputs_for_measure = self.plugin_outputs.clone();
+        let plugin_in_flight_for_measure = self.plugin_in_flight.clone();
         let safe_macro_ctx_for_measure = macro_ctx.clone().with_allow_command_macros(false);
         let layout_text_ctx_for_measure = crate::layout::LayoutTextContext {
             macro_ctx: Some(&safe_macro_ctx_for_measure),
             plugin_outputs: Some(&plugin_outputs_for_measure),
+            plugin_in_flight: Some(&plugin_in_flight_for_measure),
+            spinner_style: self.spinner_style,
             ..crate::layout::LayoutTextContext::default()
         };
         let generic_content_h = |sec: &crate::layout::SectionDef, avail_w: u16| -> u16 {
@@ -2948,6 +2991,8 @@ impl MenuView {
             menu_depth: Some(self.stack.len().saturating_sub(1)),
             macro_ctx: Some(&safe_macro_ctx),
             plugin_outputs: Some(&self.plugin_outputs),
+            plugin_in_flight: Some(&self.plugin_in_flight),
+            spinner_style: self.spinner_style,
             marquee_offset: self.marquee_tracker.offset,
             marquee_char: Some(&self.styles.marquee_char),
             marquee_gap: Some(self.styles.marquee_gap),

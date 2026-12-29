@@ -1236,6 +1236,18 @@ fn build_interactive_form_modal(
                 }
                 bashmenu_core::MarkdownFormBlock::Run { id, args }
             }
+            bashmenu_core::MarkdownFormBlock::AlignedGroup {
+                align,
+                dir,
+                children,
+            } => bashmenu_core::MarkdownFormBlock::AlignedGroup {
+                align,
+                dir,
+                children: children
+                    .into_iter()
+                    .map(|c| interpolate_form_block(c, safe_ctx, doc_vars))
+                    .collect(),
+            },
             bashmenu_core::MarkdownFormBlock::Fieldset {
                 legend,
                 align,
@@ -2067,11 +2079,12 @@ fn main() -> Result<()> {
     };
 
     let standalone_picker = cli.date_picker || cli.time_picker || cli.datetime_picker;
+    let standalone_imarkdown = cli.imarkdown.is_some();
 
     // 5. Initialize Plugin Engine (driven by HTML <object type="plugin" /> fragments; settings.plugins is ignored)
     let (plugin_tx, plugin_rx) = mpsc::channel();
     let plugin_engine = PluginEngine::new().with_sender(plugin_tx);
-    if !standalone_picker {
+    if !standalone_picker && !standalone_imarkdown {
         plugin_engine.trigger_html_plugins(
             &config,
             &make_macro_ctx!(&config),
@@ -2090,6 +2103,7 @@ fn main() -> Result<()> {
     } else {
         TerminalGuard::init_with_framebuffer(fb_device)?
     };
+    let mut cached_base_gutter = status_gutter.clone();
     let mut menu_view = MenuView::new(menu, styles.clone(), use_nerd, status_gutter)
         .with_layout(initial_layout)
         .with_config(config.clone())
@@ -2156,6 +2170,7 @@ fn main() -> Result<()> {
     let mut pending_action: Option<MenuAction> = None;
     let mut last_plugin_check = Instant::now();
     let mut last_marquee_tick = Instant::now();
+    let mut last_spinner_tick = Instant::now();
     let mut last_interaction = Instant::now();
     let mut toast_rack = ToastRack::new();
     if let Some(err_msg) = startup_config_err {
@@ -2694,25 +2709,88 @@ fn main() -> Result<()> {
         };
 
         if last_plugin_check.elapsed() >= gutter_interval {
-            plugin_engine.trigger_html_plugins(
-                &config,
-                &make_macro_ctx!(&config),
-                &menu_view
-                    .layout()
-                    .plugin_commands(Some(&styles.widget_plugins)),
-                false,
-            );
+            if !standalone_picker && !standalone_imarkdown {
+                plugin_engine.trigger_html_plugins(
+                    &config,
+                    &make_macro_ctx!(&config),
+                    &menu_view
+                        .layout()
+                        .plugin_commands(Some(&styles.widget_plugins)),
+                    false,
+                );
+            }
             if let Some(ref gutter_tmpl) = config.settings.status_gutter {
                 let mut ctx = make_macro_ctx!(&config);
                 ctx.window_width = size.width as usize;
                 ctx.window_height = size.height as usize;
                 ctx.screen_width = size.width as usize;
-                let gutter_str = interpolate_placeholders(gutter_tmpl, &ctx);
-                if menu_view.update_status_gutter(gutter_str) {
-                    need_redraw = true;
-                }
+                cached_base_gutter = interpolate_placeholders(gutter_tmpl, &ctx);
             }
             last_plugin_check = Instant::now();
+        }
+
+        let active_spinner_style =
+            resolve_spinner_style(None, &config, &themes).unwrap_or_default();
+        let plugins_in_flight =
+            !standalone_picker && !standalone_imarkdown && plugin_engine.has_any_in_flight();
+        menu_view.set_spinner_style(active_spinner_style);
+        if plugins_in_flight {
+            menu_view.set_plugin_in_flight(plugin_engine.in_flight_keys());
+        } else {
+            menu_view.set_plugin_in_flight(std::collections::HashSet::new());
+        }
+
+        // Sync busy spinner state on active IMH modal (manual action or background refresh)
+        if let ActiveModal::InteractiveForm { ref mut modal, .. } = active_modal {
+            match &imh_in_place_run {
+                ImhInPlaceRunMode::ManualAction { .. } => {
+                    if modal.set_busy_if_changed("Running...", active_spinner_style) {
+                        need_redraw = true;
+                    }
+                }
+                ImhInPlaceRunMode::AutoRefresh => {
+                    if modal.set_busy_if_changed("Refreshing...", active_spinner_style) {
+                        need_redraw = true;
+                    }
+                }
+                ImhInPlaceRunMode::None => {
+                    if modal.is_busy() {
+                        modal.clear_busy();
+                        need_redraw = true;
+                    }
+                }
+            }
+        }
+
+        // Keep status gutter refresh spinner in sync using the cached base gutter (no per-tick macro re-eval)
+        if config.settings.status_gutter.is_some() {
+            let effective_gutter = if plugins_in_flight {
+                let frame = active_spinner_style.current_frame();
+                if cached_base_gutter.is_empty() {
+                    frame.to_string()
+                } else {
+                    format!("{frame} {cached_base_gutter}")
+                }
+            } else {
+                cached_base_gutter.clone()
+            };
+            if menu_view.update_status_gutter(effective_gutter) {
+                need_redraw = true;
+            }
+        }
+
+        // Advance spinner animation only when a spinner is actually in-flight or visible on screen
+        let spinner_active = plugins_in_flight
+            || (matches!(active_modal, ActiveModal::None) && menu_view.has_spinner_widget())
+            || matches!(
+                active_modal,
+                ActiveModal::InteractiveForm { ref modal, .. }
+                    if modal.is_busy() || modal.has_inline_spinner()
+            );
+        let spinner_interval = active_spinner_style.tick_interval();
+        if spinner_active && last_spinner_tick.elapsed() >= spinner_interval {
+            need_redraw = true;
+            last_spinner_tick = Instant::now();
         }
 
         // Periodic check to advance marquee ticker (only when a visible row or radio modal overflows)
@@ -3094,6 +3172,9 @@ fn main() -> Result<()> {
             poll_timeout = poll_timeout.min(Duration::from_millis(15));
         } else if let ActiveModal::Clock(ref m) = active_modal {
             poll_timeout = poll_timeout.min(m.poll_interval());
+        } else if spinner_active {
+            let rem = spinner_interval.saturating_sub(last_spinner_tick.elapsed());
+            poll_timeout = poll_timeout.min(rem.max(Duration::from_millis(16)));
         } else if matches!(
             active_modal,
             ActiveModal::InteractiveForm { ref frontmatter, .. } if frontmatter.refresh.is_some()

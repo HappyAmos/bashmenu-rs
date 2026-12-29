@@ -1240,16 +1240,24 @@ fn render_generic_leaf_cell_in_window(
     if let Some(ref hr) = cell.hr {
         let tok = cell.token.as_deref().or(row_token).or(section_token);
         render_hr_divider(inner, hr, window_rect, body_border, tok, styles, buf);
-    } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
+    } else if cell.slot.as_deref().is_some_and(|s| {
+        s.eq_ignore_ascii_case("clock")
+            || s.eq_ignore_ascii_case("banner")
+            || s.eq_ignore_ascii_case("spinner")
+    }) {
         let tok = cell.token.as_deref().or(row_token).or(section_token);
-        render_big_object_cell(inner, cell, tok, dir, styles, text_ctx, buf);
+        render_big_object_cell(inner, cell, tok, None, dir, styles, text_ctx, buf);
     } else if let Some(ref txt) = cell.static_text {
         let st = resolve_layout_token(
             styles,
             cell.token.as_deref().or(row_token).or(section_token),
         );
         let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
-        if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+        let plugin_in_flight = text_ctx.and_then(|c| c.plugin_in_flight);
+        let spinner_style = text_ctx.map(|c| c.spinner_style).unwrap_or_default();
+        if let Some(expanded) =
+            expand_plugin_lines_with_loading(txt, plugin_outputs, plugin_in_flight, spinner_style)
+        {
             let mut cur_y = inner.y;
             let cell_max_y = inner.bottom();
             for line in expanded {
@@ -1821,7 +1829,11 @@ fn measure_static_cell_rows(
 ) -> u16 {
     let base = ratatui::style::Style::default();
     let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
-    if let Some(lines) = expand_plugin_lines(txt, plugin_outputs) {
+    let plugin_in_flight = text_ctx.and_then(|c| c.plugin_in_flight);
+    let spinner_style = text_ctx.map(|c| c.spinner_style).unwrap_or_default();
+    if let Some(lines) =
+        expand_plugin_lines_with_loading(txt, plugin_outputs, plugin_in_flight, spinner_style)
+    {
         if overflow != OverflowMode::Wrap {
             return lines.len() as u16;
         }
@@ -2146,6 +2158,36 @@ pub fn natural_cell_content_width_with_styles(
                 .unwrap_or(resolved.len() as u16);
             Some(banner_w.max(1).saturating_add(border_w))
         }
+        Some(s) if s.eq_ignore_ascii_case("spinner") => {
+            let default_style = text_ctx.map(|c| c.spinner_style).unwrap_or_default();
+            let sp_style = cell
+                .object_attrs
+                .get("style")
+                .and_then(|v| crate::spinner::SpinnerStyle::parse(v))
+                .unwrap_or(default_style);
+            let frame_w =
+                sp_style.max_display_width(crate::unicode_font::unicode_fonts_enabled()) as u16;
+            let raw_label = cell
+                .object_attrs
+                .get("label")
+                .or_else(|| cell.object_attrs.get("text"))
+                .or(cell.object_data.as_ref())
+                .or(cell.static_text.as_ref())
+                .map(String::as_str)
+                .unwrap_or("");
+            let label_w = if raw_label.is_empty() {
+                0u16
+            } else {
+                let resolved = resolve_layout_text(raw_label, text_ctx);
+                (UnicodeWidthStr::width(resolved.as_str()) as u16).saturating_add(1)
+            };
+            Some(
+                frame_w
+                    .saturating_add(label_w)
+                    .max(1)
+                    .saturating_add(border_w),
+            )
+        }
         Some(_) => None,
         None => cell
             .static_text
@@ -2185,6 +2227,10 @@ pub struct LayoutTextContext<'a> {
     pub macro_ctx: Option<&'a bashmenu_core::MacroContext<'a>>,
     /// Cached output lines for `{plugin:<script>}` placeholders.
     pub plugin_outputs: Option<&'a std::collections::HashMap<String, Vec<String>>>,
+    /// Plugin command keys currently executing in background threads.
+    pub plugin_in_flight: Option<&'a std::collections::HashSet<String>>,
+    /// Active spinner animation style for loading placeholders and `<object type="spinner">`.
+    pub spinner_style: crate::spinner::SpinnerStyle,
     /// Current marquee column scroll offset (used by `overflow="marquee"` cells).
     pub marquee_offset: usize,
     /// Spacer character used between marquee cycles (defaults to `" "` when `None`).
@@ -2202,6 +2248,23 @@ pub struct LayoutTextContext<'a> {
 pub fn expand_plugin_lines(
     raw: &str,
     plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+) -> Option<Vec<String>> {
+    expand_plugin_lines_with_loading(
+        raw,
+        plugin_outputs,
+        None,
+        crate::spinner::SpinnerStyle::Braille,
+    )
+}
+
+/// Expands `{plugin:<script>}` placeholders in `raw`, showing an animated
+/// `<spinner> Loading...` placeholder for uncached plugins that are currently
+/// executing in the background.
+pub fn expand_plugin_lines_with_loading(
+    raw: &str,
+    plugin_outputs: Option<&std::collections::HashMap<String, Vec<String>>>,
+    plugin_in_flight: Option<&std::collections::HashSet<String>>,
+    spinner_style: crate::spinner::SpinnerStyle,
 ) -> Option<Vec<String>> {
     fn find_next_plugin(s: &str) -> Option<(usize, usize, &str)> {
         let start = s.find("{plugin:")?;
@@ -2231,11 +2294,20 @@ pub fn expand_plugin_lines(
     let prefix = &raw[..first_start];
     let rest = &raw[first_end..];
     if prefix.is_empty() && rest.is_empty() {
-        let lines = plugin_outputs
+        let cached = plugin_outputs
             .and_then(|map| map.get(first_key))
-            .cloned()
-            .unwrap_or_default();
-        return Some(lines);
+            .filter(|v| !v.is_empty())
+            .cloned();
+        if let Some(lines) = cached {
+            return Some(lines);
+        }
+        if plugin_in_flight.is_some_and(|set| set.contains(first_key)) {
+            return Some(vec![format!(
+                "[dim]{} Loading...[/dim]",
+                spinner_style.current_frame()
+            )]);
+        }
+        return Some(Vec::new());
     }
 
     let mut current = raw.to_string();
@@ -2248,7 +2320,14 @@ pub fn expand_plugin_lines(
                 any_non_empty = true;
                 v.join("\n")
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                if plugin_in_flight.is_some_and(|set| set.contains(key)) {
+                    any_non_empty = true;
+                    format!("[dim]{} Loading...[/dim]", spinner_style.current_frame())
+                } else {
+                    String::new()
+                }
+            });
         current.replace_range(start..end, &replacement);
     }
     if !any_non_empty && current.trim().is_empty() {
@@ -2394,14 +2473,10 @@ fn render_generic_layout_section_in_window(
                 .or_else(|| styles.plugin_widget_attr(pid, "color-token"))
         })
         .or(sec.token.as_deref());
-    let effective_sec_align = plugin_id
+    let theme_sec_align = plugin_id
         .and_then(|pid| styles.plugin_widget_attr(pid, "align"))
-        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
-            "left" | "start" => Some(bashmenu_core::Align::Left),
-            "center" | "centre" | "middle" => Some(bashmenu_core::Align::Center),
-            "right" | "end" => Some(bashmenu_core::Align::Right),
-            _ => None,
-        });
+        .and_then(bashmenu_core::parse_align_value);
+    let effective_sec_align = theme_sec_align.or(sec.align);
     let effective_border = plugin_id
         .and_then(|pid| styles.plugin_widget_attr(pid, "border"))
         .map(|raw| parser::parse_section_border(Some(raw)))
@@ -2441,6 +2516,8 @@ fn render_generic_layout_section_in_window(
             .any(|c| matches!(c.slot.as_deref(), Some("clock") | Some("banner")));
 
     let plugin_outputs = text_ctx.and_then(|c| c.plugin_outputs);
+    let plugin_in_flight = text_ctx.and_then(|c| c.plugin_in_flight);
+    let spinner_style = text_ctx.map(|c| c.spinner_style).unwrap_or_default();
     let mut cursor_y = inner.y;
     let max_y = inner.y.saturating_add(inner.height);
 
@@ -2466,7 +2543,12 @@ fn render_generic_layout_section_in_window(
                     .saturating_sub(section_border_cols(c.border))
                     .saturating_sub(c.padding.horizontal_overhead());
                 let c_content_h = if let Some(txt) = c.static_text.as_deref() {
-                    if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+                    if let Some(expanded) = expand_plugin_lines_with_loading(
+                        txt,
+                        plugin_outputs,
+                        plugin_in_flight,
+                        spinner_style,
+                    ) {
                         expanded
                             .iter()
                             .map(|l| {
@@ -2573,14 +2655,27 @@ fn render_generic_layout_section_in_window(
                         .saturating_add(1)
                         .saturating_add(cell_bot_overhead),
                 );
-            } else if matches!(cell.slot.as_deref(), Some("clock") | Some("banner")) {
+            } else if cell.slot.as_deref().is_some_and(|s| {
+                s.eq_ignore_ascii_case("clock")
+                    || s.eq_ignore_ascii_case("banner")
+                    || s.eq_ignore_ascii_case("spinner")
+            }) {
                 has_non_plugin_cell = true;
                 let tok = cell
                     .token
                     .as_deref()
                     .or(row.token.as_deref())
                     .or(effective_sec_token);
-                render_big_object_cell(c_rect, cell, tok, dir, styles, text_ctx, buf);
+                render_big_object_cell(
+                    c_rect,
+                    cell,
+                    tok,
+                    effective_sec_align,
+                    dir,
+                    styles,
+                    text_ctx,
+                    buf,
+                );
                 consumed_rows = consumed_rows.max(
                     c_rect
                         .bottom()
@@ -2595,8 +2690,19 @@ fn render_generic_layout_section_in_window(
                         .or(row.token.as_deref())
                         .or(effective_sec_token),
                 );
-                let align = effective_sec_align.unwrap_or(cell.align);
-                if let Some(expanded) = expand_plugin_lines(txt, plugin_outputs) {
+                let align = theme_sec_align.unwrap_or_else(|| {
+                    if cell.align == bashmenu_core::Align::Start {
+                        sec.align.unwrap_or(cell.align)
+                    } else {
+                        cell.align
+                    }
+                });
+                if let Some(expanded) = expand_plugin_lines_with_loading(
+                    txt,
+                    plugin_outputs,
+                    plugin_in_flight,
+                    spinner_style,
+                ) {
                     let mut cur_y = c_rect.y;
                     let cell_max_y = c_rect.bottom().min(max_y);
                     for line in expanded {
@@ -2670,13 +2776,14 @@ fn render_generic_layout_section_in_window(
     }
 }
 
-/// Renders an `<object type="clock" ... />` or `<object type="banner" ... />`
-/// widget inside `rect` using the built-in block-character font engine.
+/// Renders an `<object type="clock" ... />`, `<object type="banner" ... />`,
+/// or `<object type="spinner" ... />` widget inside `rect`.
 #[allow(clippy::too_many_arguments)]
 fn render_big_object_cell(
     rect: ratatui::layout::Rect,
     cell: &CellDef,
     token: Option<&str>,
+    section_align: Option<bashmenu_core::Align>,
     dir: bashmenu_core::TextDir,
     styles: &ResolvedThemeStyles,
     text_ctx: Option<&LayoutTextContext<'_>>,
@@ -2692,7 +2799,7 @@ fn render_big_object_cell(
         .get("font")
         .or_else(|| cell.object_attrs.get("style"))
         .map(String::as_str);
-    match cell.slot.as_deref() {
+    match cell.slot.as_deref().map(str::to_ascii_lowercase).as_deref() {
         Some("clock") => {
             let clock = resolve_clock_settings(Some(styles), cell, token);
             let st = resolve_layout_token(styles, clock.color_token.or(Some("accent")));
@@ -2700,9 +2807,14 @@ fn render_big_object_cell(
             let time_str = now.format_time(clock.use_12h, clock.show_seconds, false);
             let hide_colons = clock.blink && now.second % 2 == 1;
             let label_text = format_clock_label_text(&clock);
+            let eff_clock_align = if clock.align == bashmenu_core::Align::Start {
+                section_align.unwrap_or(clock.align)
+            } else {
+                clock.align
+            };
 
             let aligned_x = |area: ratatui::layout::Rect, vis: u16| -> u16 {
-                match bashmenu_core::resolve_align(clock.align, dir) {
+                match bashmenu_core::resolve_align(eff_clock_align, dir) {
                     bashmenu_core::ResolvedAlign::Left => area.x,
                     bashmenu_core::ResolvedAlign::Center => {
                         area.x.saturating_add(area.width.saturating_sub(vis) / 2)
@@ -2939,7 +3051,68 @@ fn render_big_object_cell(
                 }
                 let clipped: String = line.chars().take(rect.width as usize).collect();
                 let vis = UnicodeWidthStr::width(clipped.as_str()) as u16;
-                let x = match bashmenu_core::resolve_align(cell.align, dir) {
+                let eff_align = if cell.align == bashmenu_core::Align::Start {
+                    section_align.unwrap_or(cell.align)
+                } else {
+                    cell.align
+                };
+                let x = match bashmenu_core::resolve_align(eff_align, dir) {
+                    bashmenu_core::ResolvedAlign::Left => rect.x,
+                    bashmenu_core::ResolvedAlign::Center => {
+                        rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
+                    }
+                    bashmenu_core::ResolvedAlign::Right => {
+                        rect.x.saturating_add(rect.width.saturating_sub(vis))
+                    }
+                };
+                buf.set_string(x, y, &clipped, st);
+            }
+        }
+        Some("spinner") => {
+            let st = resolve_layout_token(styles, token.or(Some("accent")));
+            let default_style = text_ctx.map(|c| c.spinner_style).unwrap_or_default();
+            let sp_style = cell
+                .object_attrs
+                .get("style")
+                .and_then(|s| crate::spinner::SpinnerStyle::parse(s))
+                .unwrap_or(default_style);
+            let frame = sp_style.current_frame();
+            let raw_label = cell
+                .object_attrs
+                .get("label")
+                .or_else(|| cell.object_attrs.get("text"))
+                .or(cell.object_data.as_ref())
+                .or(cell.static_text.as_ref())
+                .map(String::as_str)
+                .unwrap_or("");
+            let resolved_label = if raw_label.is_empty() {
+                String::new()
+            } else {
+                resolve_layout_text(raw_label, text_ctx)
+            };
+            let display = if resolved_label.is_empty() {
+                frame.to_string()
+            } else {
+                format!("{frame} {resolved_label}")
+            };
+            let eff_align = if cell.align == bashmenu_core::Align::Start {
+                section_align.unwrap_or(cell.align)
+            } else {
+                cell.align
+            };
+            let y = rect.y.saturating_add(rect.height / 2);
+            if y < rect.y + rect.height {
+                let mut clipped = String::new();
+                let mut vis: u16 = 0;
+                for ch in display.chars() {
+                    let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) as u16;
+                    if vis.saturating_add(cw) > rect.width {
+                        break;
+                    }
+                    clipped.push(ch);
+                    vis = vis.saturating_add(cw);
+                }
+                let x = match bashmenu_core::resolve_align(eff_align, dir) {
                     bashmenu_core::ResolvedAlign::Left => rect.x,
                     bashmenu_core::ResolvedAlign::Center => {
                         rect.x.saturating_add(rect.width.saturating_sub(vis) / 2)
@@ -6404,5 +6577,116 @@ mod note_layout_tests {
         // Narrow pane where leading spaces alone exceed max_w must not emit a blank line.
         let super_narrow = vec![ratatui::text::Span::styled("       1", base)];
         assert_eq!(flatten(wrap_styled_spans(super_narrow, 5)), vec!["1"]);
+    }
+
+    #[test]
+    fn test_section_align_fallback_and_spinner_object_and_loading_placeholder() {
+        // 1. expand_plugin_lines_with_loading shows spinner placeholder while in-flight & uncached
+        let empty_outputs = std::collections::HashMap::new();
+        let mut in_flight = std::collections::HashSet::new();
+        in_flight.insert("cal".to_string());
+        let loading = expand_plugin_lines_with_loading(
+            "{plugin:cal}",
+            Some(&empty_outputs),
+            Some(&in_flight),
+            crate::spinner::SpinnerStyle::Ascii,
+        )
+        .expect("plugin placeholder should expand");
+        assert_eq!(loading.len(), 1);
+        assert!(
+            loading[0].contains("Loading..."),
+            "expected loading placeholder, got {:?}",
+            loading
+        );
+
+        // Once cached, cached output takes precedence over in-flight loading placeholder
+        let mut cached = std::collections::HashMap::new();
+        cached.insert("cal".to_string(), vec!["Cached Calendar".to_string()]);
+        let done = expand_plugin_lines_with_loading(
+            "{plugin:cal}",
+            Some(&cached),
+            Some(&in_flight),
+            crate::spinner::SpinnerStyle::Ascii,
+        )
+        .expect("cached plugin should expand");
+        assert_eq!(done, vec!["Cached Calendar"]);
+
+        // 2. <object type="spinner" ... /> is detected by has_spinner_object() and renders aligned
+        let html = r#"<html><body>
+            <tbody id="hdr"><tr><td><object type="spinner" style="ascii" label="Syncing" align="center" /></td></tr></tbody>
+            <tbody id="menu"><tr data-for="item in menu.items"><td data-slot="label"></td></tr></tbody>
+        </body></html>"#;
+        let tpl =
+            parse_layout_template("spinner-test", html).expect("valid layout with spinner object");
+        assert!(tpl.has_spinner_object());
+
+        let styles = ResolvedThemeStyles::default();
+        let area = ratatui::layout::Rect::new(0, 0, 40, 5);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        let hdr = tpl.section_by_id("hdr").expect("hdr section");
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 40, 1),
+            hdr,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf,
+        );
+        let row: String = (0..40).map(|x| buf[(x, 0)].symbol()).collect::<String>();
+        assert!(
+            row.contains("Syncing"),
+            "expected spinner label in row, got {row:?}"
+        );
+        let start_col = row.find("Syncing").unwrap();
+        assert!(
+            start_col > 5,
+            "expected centered spinner label, got col {start_col} in {row:?}"
+        );
+
+        // 3. Section-level align="center" applies to child static/plugin text cells
+        let html_align = r#"<html><body>
+            <tbody id="box" align="center"><tr><td flex="1">Centered</td></tr></tbody>
+            <tbody id="menu"><tr data-for="item in menu.items"><td data-slot="label"></td></tr></tbody>
+        </body></html>"#;
+        let tpl_align =
+            parse_layout_template("align-test", html_align).expect("valid aligned section");
+        let box_sec = tpl_align.section_by_id("box").expect("box section");
+        let mut buf2 = ratatui::buffer::Buffer::empty(area);
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 40, 1),
+            box_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf2,
+        );
+        let row2: String = (0..40).map(|x| buf2[(x, 0)].symbol()).collect::<String>();
+        let col2 = row2.find("Centered").expect("Centered should render");
+        assert!(
+            (14..=18).contains(&col2),
+            "expected Centered near column 16, got col {col2} in {row2:?}"
+        );
+
+        // 4. Plugin fragment with align="center" centers its <p> rows
+        let (mut plugin_sec, _) =
+            parser::parse_plugin_fragment("cal", r#"<div><p>December 2026</p></div>"#);
+        plugin_sec.align = Some(bashmenu_core::Align::Center);
+        let mut buf3 = ratatui::buffer::Buffer::empty(area);
+        render_generic_layout_section_with_context(
+            ratatui::layout::Rect::new(0, 0, 40, 1),
+            &plugin_sec,
+            bashmenu_core::TextDir::Ltr,
+            &styles,
+            None,
+            &mut buf3,
+        );
+        let row3: String = (0..40).map(|x| buf3[(x, 0)].symbol()).collect::<String>();
+        let col3 = row3
+            .find("December 2026")
+            .expect("December 2026 should render");
+        assert!(
+            (12..=15).contains(&col3),
+            "expected December 2026 near column 13, got col {col3} in {row3:?}"
+        );
     }
 }

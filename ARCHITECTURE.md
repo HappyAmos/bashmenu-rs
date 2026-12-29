@@ -74,6 +74,13 @@ bashmenu-rs/
   (`normalize_key_spec`), chord validation, and header comment preservation
   (`SHORTCUTS_HEADER`).
 - **`notebook.rs`**: Parses YAML notebooks (`Notebook`, `NotebookNote`) with markdown formatting, multi-line notes, and CRUD state management. Handles swap files (`.<stem>.note.<slug>.swp`) and non-conflicting 3-way line merges (`merge_note_content`) with conflict markers.
+- **`spinner.rs`**: Houses `SpinnerStyle` (9 monochrome styles: `braille`,
+  `dots`, `arc`, `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`),
+  stateful `Spinner`, `sanitize_spinner_label()`, and POSIX
+  `SpinnerSignalGuard` (`SIGINT`, `SIGTERM`, `SIGHUP`) so headless tools like
+  `cheat` stay lean without pulling in `ratatui`. Uses a shared monotonic
+  epoch, automatic `ascii` fallback on bare Linux TTYs (`TERM=linux`), and
+  `register_unicode_detector()` for runtime TTF capability wiring.
 
 ### 3.2 Macro & Glyph Interpolation Engine (`bashmenu-core`)
 - **6-Tier Recursive Evaluation**:
@@ -144,12 +151,15 @@ bashmenu-rs/
     `TERM=xterm-256color` and `COLORTERM=truecolor` so tools like `chafa`,
     `btop`, and `bat` emit 24-bit TrueColor even when running on a bare Linux
     TTY (`/dev/fb0`).
-- **Loading Spinner Engine (`spinner.rs`)**:
-  - Provides `SpinnerStyle` (9 monochrome styles: `braille`, `dots`, `arc`,
-    `quarter`, `bounce`, `blocks`, `clock`, `moon`, `ascii`) and stateful
-    `Spinner` with a shared monotonic epoch and automatic `ascii` fallback on
-    bare Linux virtual consoles (`TERM=linux`) when `/dev/fb0` TTF is inactive
-    (`bounce` and `ascii` stay unchanged).
+- **Loading Spinner Integration (`spinner.rs`)**:
+  - Re-exports `Spinner` and `SpinnerStyle` from `bashmenu-core::spinner`
+    (`SpinnerSignalGuard` remains in `bashmenu-core::spinner`) and provides
+    `init_tui_spinner_unicode_detector()` to link Unicode detection with
+    `unicode_fonts_enabled()` (`/dev/fb0` TTF state). Powers automatic in-app
+    busy spinners (uncached plugin loading, status-gutter refresh prefix, IMH
+    `Running...`/`Refreshing...`), BBCode `[spinner]` tags (`bbcode.rs`),
+    inline HTML `<spinner>` (`markdown.rs`), and `<object type="spinner" />`
+    (`layout/`), ticking the event loop only while a spinner is active.
 - **Modal Text Clamping & Word Wrapping Invariant**:
   - Text inside popup modals MUST NEVER exceed visible window width. Prompts, error messages, and status lines are word-wrapped via `wrap_prompt_text()` or clamped to available inner columns.
 - **Wallpaper Compositor (`wallpaper.rs`)**:
@@ -303,6 +313,10 @@ bashmenu-rs/
 - **`cheat`**: CLI Markdown cheatsheet lookup and search tool (`-l`, `-s`,
   `-d`, `-w`/`--web` via `https://cheat.sh`, `-t`/`--tty`, `-T`/`--ttyf`,
   `-N`/`--no-save`) that renders local sheets through `bmpager --markdown`.
+  Web fetches display a TTY-only animated `stderr` spinner via
+  `bashmenu-core::spinner` (respecting `theme.spinner_style` >
+  `settings.spinner_style` > `braille` with `SpinnerSignalGuard` cursor
+  restoration) without depending on `ratatui`.
 - **`ymlcheck`**: Standalone validator and schema linter for `bashmenu.yml`,
   `bashmenu.mnu`, `bashmenu.themes`, `shortcuts.yml`, `notes.yml`, `cheat.yml`,
   locale tables (`-l`), all 22 app and modal HTML layouts (`-H`), and `[IMH]`

@@ -27,12 +27,14 @@ static FRAMEBUFFER_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Records whether `/dev/fb0` pixel rendering is active so auto-detection enables
 /// Unicode font substitution on bare Linux consoles running with framebuffer TTF.
 pub fn set_framebuffer_unicode_active(active: bool) {
+    crate::spinner::init_tui_spinner_unicode_detector();
     FRAMEBUFFER_ACTIVE.store(active, Ordering::Relaxed);
 }
 
 /// Explicitly overrides Unicode font rendering (`Some(true)` forces enabled,
 /// `Some(false)` forces plain ASCII fallback, `None` restores auto-detection).
 pub fn set_unicode_fonts_override(enabled: Option<bool>) {
+    crate::spinner::init_tui_spinner_unicode_detector();
     let val = match enabled {
         None => 0,
         Some(true) => 1,

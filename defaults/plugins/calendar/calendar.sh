@@ -75,7 +75,8 @@ cal = calendar.Calendar(firstweekday=first_weekday)
 month_title = today.strftime("%B %Y")
 grid_width = 24 if show_weeks else 20
 pad_left = max(0, (grid_width - len(month_title)) // 2)
-print(f"{' ' * pad_left}[b]{month_title}[/b]")
+pad_right = max(0, grid_width - len(month_title) - pad_left)
+print(f"{' ' * pad_left}[b]{month_title}[/b]{' ' * pad_right}")
 
 if start_day == "mon":
     headers = "Mo Tu We Th Fr Sa Su"
@@ -179,7 +180,9 @@ else
         grid_w = (show_weeks == "true") ? 24 : 20
         pad = int((grid_w - length(title)) / 2)
         if (pad < 0) pad = 0
-        printf "%*s[b]%s[/b]\n", pad, "", title
+        pad_r = grid_w - length(title) - pad
+        if (pad_r < 0) pad_r = 0
+        printf "%*s[b]%s[/b]%*s\n", pad, "", title, pad_r, ""
 
         if (start == "mon") {
             hdr = "Mo Tu We Th Fr Sa Su"
